@@ -119,11 +119,27 @@ function isDuplicateKeyOn(error: unknown, indexName: string): boolean {
   return code === 11000 && typeof message === 'string' && message.includes(indexName);
 }
 
-/** Which installs a status transition applies to. */
-export type InstalledAppTarget = { appId: AppId } | { ownerId: string };
+/**
+ * Which installs a status transition applies to: one install, or an owner's installs, optionally
+ * only those of one organization scope (`null` is the owner's personal installs).
+ */
+export type InstalledAppTarget = { appId: AppId } | { ownerId: string; organizationId?: string | null };
 
-/** The status an install must be in for a transition to apply; `reason` narrows a disabled or revoked state. */
+/** A status an install may be in for a transition to apply; `reason` narrows a disabled or revoked state. */
 export type InstalledAppStatusMatch = { state: InstalledAppState; reason?: string };
+
+function targetFilter(target: InstalledAppTarget): Record<string, unknown> {
+  if ('appId' in target) return { app_id: target.appId };
+  return target.organizationId === undefined
+    ? { owner_id: target.ownerId }
+    : { owner_id: target.ownerId, organization_id: target.organizationId };
+}
+
+function statusMatchFilter(match: InstalledAppStatusMatch): Record<string, unknown> {
+  return match.reason === undefined
+    ? { 'status.state': match.state }
+    : { 'status.state': match.state, 'status.reason': match.reason };
+}
 
 export type InstalledAppPage = { items: InstalledApp[]; nextAfterId: string | null };
 
@@ -180,22 +196,65 @@ export const installedAppRepository = {
   },
 
   /**
-   * Moves every targeted install in status `from` to `to`, atomically per record, so a concurrent
-   * transition never overwrites another. Returns how many records changed.
+   * Moves every targeted install that is in any of the `from` statuses to `to`, in one conditional
+   * update per record, so a concurrent transition is never overwritten and never slips between two
+   * checks. Returns how many records changed.
    */
   async transitionStatus(
     target: InstalledAppTarget,
-    from: InstalledAppStatusMatch,
+    from: readonly InstalledAppStatusMatch[],
     to: InstalledAppStatus,
     at: Date
   ): Promise<number> {
-    const targetFilter = 'appId' in target ? { app_id: target.appId } : { owner_id: target.ownerId };
-    const statusFilter = from.reason === undefined ? {} : { 'status.reason': from.reason };
+    if (from.length === 0) return 0;
     const result = await InstalledAppModel.updateMany(
-      { ...targetFilter, 'status.state': from.state, ...statusFilter },
+      { ...targetFilter(target), $or: from.map(statusMatchFilter) },
       { $set: { status: to, updated_at: at } },
       { runValidators: true }
     );
     return result.modifiedCount;
+  },
+
+  /** How many of the owner's installs are live (active or disabled). */
+  async countLiveByOwner(ownerId: string): Promise<number> {
+    return InstalledAppModel.countDocuments({
+      owner_id: ownerId,
+      'status.state': { $in: [...LIVE_INSTALLED_APP_STATES] },
+    });
+  },
+
+  /** Whether the owner has a live install pinning this artifact version. */
+  async hasLivePin(ownerId: string, artifactId: string, artifactVersion: number): Promise<boolean> {
+    const found = await InstalledAppModel.exists({
+      owner_id: ownerId,
+      artifact_id: artifactId,
+      artifact_version: artifactVersion,
+      'status.state': { $in: [...LIVE_INSTALLED_APP_STATES] },
+    });
+    return found !== null;
+  },
+
+  /** The organization scopes (`null` for personal) the owner has live installs in. */
+  async liveOrganizationScopes(ownerId: string): Promise<(string | null)[]> {
+    const scopes: unknown[] = await InstalledAppModel.distinct('organization_id', {
+      owner_id: ownerId,
+      'status.state': { $in: [...LIVE_INSTALLED_APP_STATES] },
+    });
+    return scopes.map(scope => (typeof scope === 'string' ? scope : null));
+  },
+
+  /** Deletes the owner's revoked installs beyond the `keep` most recently changed. Returns how many it deleted. */
+  async pruneRevoked(ownerId: string, keep: number): Promise<number> {
+    const stale = await InstalledAppModel.find({ owner_id: ownerId, 'status.state': 'revoked' })
+      .sort({ updated_at: -1, _id: -1 })
+      .skip(keep)
+      .select({ _id: 1 })
+      .lean<{ _id: mongoose.Types.ObjectId }[]>();
+    if (stale.length === 0) return 0;
+    const result = await InstalledAppModel.deleteMany({
+      _id: { $in: stale.map(document => document._id) },
+      'status.state': 'revoked',
+    });
+    return result.deletedCount;
   },
 };

@@ -85,7 +85,7 @@ describe('installedAppRepository', () => {
     expect(await installedAppRepository.insert(record({ artifact_id: 'same' }))).toBe('duplicate');
     expect(await installedAppRepository.insert(record({ artifact_id: 'same', owner_id: OTHER }))).toBe('created');
 
-    await installedAppRepository.transitionStatus({ appId: first.app_id }, { state: 'active' }, revokedStatus, AT);
+    await installedAppRepository.transitionStatus({ appId: first.app_id }, [{ state: 'active' }], revokedStatus, AT);
     expect(await installedAppRepository.insert(record({ artifact_id: 'same' }))).toBe('created');
   });
 
@@ -102,7 +102,7 @@ describe('installedAppRepository', () => {
     await installedAppRepository.insert(app);
     expect((await installedAppRepository.findLiveByOwnerAndArtifact(OWNER, 'live'))?.app_id).toBe(app.app_id);
 
-    await installedAppRepository.transitionStatus({ appId: app.app_id }, { state: 'active' }, revokedStatus, AT);
+    await installedAppRepository.transitionStatus({ appId: app.app_id }, [{ state: 'active' }], revokedStatus, AT);
     expect(await installedAppRepository.findLiveByOwnerAndArtifact(OWNER, 'live')).toBeNull();
   });
 
@@ -134,7 +134,9 @@ describe('installedAppRepository', () => {
     await installedAppRepository.insert(active);
     await installedAppRepository.insert(revoked);
 
-    expect(await installedAppRepository.transitionStatus({ ownerId: OWNER }, { state: 'active' }, orgOff, at)).toBe(1);
+    expect(await installedAppRepository.transitionStatus({ ownerId: OWNER }, [{ state: 'active' }], orgOff, at)).toBe(
+      1
+    );
     expect(await installedAppRepository.findByAppId(active.app_id)).toMatchObject({
       status: orgOff,
       updated_at: at.toISOString(),
@@ -142,11 +144,102 @@ describe('installedAppRepository', () => {
     expect((await installedAppRepository.findByAppId(revoked.app_id))?.status).toEqual(revokedStatus);
 
     const restore = { state: 'disabled' as const, reason: 'access_lost' };
-    expect(await installedAppRepository.transitionStatus({ ownerId: OWNER }, restore, { state: 'active' }, at)).toBe(0);
+    expect(await installedAppRepository.transitionStatus({ ownerId: OWNER }, [restore], { state: 'active' }, at)).toBe(
+      0
+    );
     const matching = { state: 'disabled' as const, reason: 'organization_setting' };
-    expect(await installedAppRepository.transitionStatus({ ownerId: OWNER }, matching, { state: 'active' }, at)).toBe(
+    expect(await installedAppRepository.transitionStatus({ ownerId: OWNER }, [matching], { state: 'active' }, at)).toBe(
       1
     );
+  });
+
+  it('moves a record from any of several states in one update, and from none outside them', async () => {
+    const disabled: InstalledAppStatus = {
+      state: 'disabled',
+      reason: 'access_lost',
+      disabled_at: AT.toISOString(),
+      disabled_by: { kind: 'system' },
+    };
+    const app = record({ status: disabled });
+    await installedAppRepository.insert(app);
+    const live = [{ state: 'active' as const }, { state: 'disabled' as const }];
+
+    expect(await installedAppRepository.transitionStatus({ appId: app.app_id }, live, revokedStatus, AT)).toBe(1);
+    expect(await installedAppRepository.transitionStatus({ appId: app.app_id }, live, { state: 'active' }, AT)).toBe(0);
+    expect((await installedAppRepository.findByAppId(app.app_id))?.status).toEqual(revokedStatus);
+  });
+
+  it('never lets a concurrent restore leave a revoke without a revoked record', async () => {
+    const disabled: InstalledAppStatus = {
+      state: 'disabled',
+      reason: 'access_lost',
+      disabled_at: AT.toISOString(),
+      disabled_by: { kind: 'system' },
+    };
+    for (let round = 0; round < 10; round += 1) {
+      const app = record({ status: disabled });
+      await installedAppRepository.insert(app);
+      const [revokedCount] = await Promise.all([
+        installedAppRepository.transitionStatus(
+          { appId: app.app_id },
+          [{ state: 'active' }, { state: 'disabled' }],
+          revokedStatus,
+          AT
+        ),
+        installedAppRepository.transitionStatus(
+          { appId: app.app_id },
+          [{ state: 'disabled', reason: 'access_lost' }],
+          { state: 'active' },
+          AT
+        ),
+      ]);
+      expect(revokedCount).toBe(1);
+      expect((await installedAppRepository.findByAppId(app.app_id))?.status.state).toBe('revoked');
+    }
+  });
+
+  it('scopes an owner transition to one organization, or to personal installs with null', async () => {
+    const personal = record();
+    const orgA = record({ organization_id: '64a00000000000000000a0a0' });
+    await installedAppRepository.insert(personal);
+    await installedAppRepository.insert(orgA);
+    const off: InstalledAppStatus = {
+      state: 'disabled',
+      reason: 'organization_setting',
+      disabled_at: AT.toISOString(),
+      disabled_by: { kind: 'system' },
+    };
+
+    expect(
+      await installedAppRepository.transitionStatus(
+        { ownerId: OWNER, organizationId: '64a00000000000000000a0a0' },
+        [{ state: 'active' }],
+        off,
+        AT
+      )
+    ).toBe(1);
+    expect((await installedAppRepository.findByAppId(personal.app_id))?.status.state).toBe('active');
+    expect(await installedAppRepository.liveOrganizationScopes(OWNER)).toEqual(
+      expect.arrayContaining([null, '64a00000000000000000a0a0'])
+    );
+  });
+
+  it('counts live installs, finds a live pin, and prunes the oldest revoked records', async () => {
+    const live = record({ artifact_id: 'pinned', artifact_version: 2 });
+    await installedAppRepository.insert(live);
+    const revoked = Array.from({ length: 4 }, (_, index) =>
+      record({ status: revokedStatus, updated_at: new Date(AT.getTime() + index * 1000).toISOString() })
+    );
+    for (const app of revoked) await installedAppRepository.insert(app);
+
+    expect(await installedAppRepository.countLiveByOwner(OWNER)).toBe(1);
+    expect(await installedAppRepository.hasLivePin(OWNER, 'pinned', 2)).toBe(true);
+    expect(await installedAppRepository.hasLivePin(OWNER, 'pinned', 1)).toBe(false);
+
+    expect(await installedAppRepository.pruneRevoked(OWNER, 2)).toBe(2);
+    const remaining = await InstalledAppModel.find({ 'status.state': 'revoked' }).lean();
+    expect(remaining.map(document => document.app_id).sort()).toEqual([revoked[2]!.app_id, revoked[3]!.app_id].sort());
+    expect(await installedAppRepository.findByAppId(live.app_id)).not.toBeNull();
   });
 
   it('fails loudly on a stored record that no longer matches the contract', async () => {
@@ -168,29 +261,47 @@ describe('installedAppBundleRepository', () => {
     },
     files: [{ path: 'index.html', size: 3, hash: HASH, content_type: 'text/html; charset=utf-8' }],
   };
+  const source = { ownerId: OWNER, artifactId: 'artifact_html_app_1_1', artifactVersion: 1 };
 
-  it('stores content once per hash, also under concurrent writes, and returns it unchanged', async () => {
-    const hash = await computeAppBundleHash(content);
-    await Promise.all(Array.from({ length: 4 }, () => installedAppBundleRepository.insertIfAbsent(hash, content, AT)));
+  async function stored() {
+    return { hash: await computeAppBundleHash(content), content, runtimePaths: [] };
+  }
 
-    expect(await InstalledAppBundleModel.countDocuments({ hash })).toBe(1);
-    const stored = await installedAppBundleRepository.findContentByHash(hash);
-    expect(stored).toEqual(content);
-    expect(await computeAppBundleHash(stored!)).toBe(hash);
+  it('stores one bundle per owner and version, also under concurrent writes, and returns it unchanged', async () => {
+    const bundle = await stored();
+    await Promise.all(Array.from({ length: 4 }, () => installedAppBundleRepository.insertIfAbsent(source, bundle, AT)));
+    await installedAppBundleRepository.insertIfAbsent({ ...source, ownerId: OTHER }, bundle, AT);
+
+    expect(await InstalledAppBundleModel.countDocuments({ hash: bundle.hash })).toBe(2);
+    const found = await installedAppBundleRepository.findBySource(source);
+    expect(found).toEqual(bundle);
+    expect(await computeAppBundleHash(found!.content)).toBe(bundle.hash);
   });
 
-  it('never overwrites stored content', async () => {
-    const hash = await computeAppBundleHash(content);
-    await installedAppBundleRepository.insertIfAbsent(hash, content, AT);
+  it('never overwrites a stored bundle', async () => {
+    const bundle = await stored();
+    await installedAppBundleRepository.insertIfAbsent(source, bundle, AT);
     await installedAppBundleRepository.insertIfAbsent(
-      hash,
-      { ...content, manifest: { ...content.manifest, name: 'Other' } },
+      source,
+      { ...bundle, content: { ...content, manifest: { ...content.manifest, name: 'Other' } } },
       AT
     );
-    expect((await installedAppBundleRepository.findContentByHash(hash))?.manifest.name).toBe('App');
+    expect((await installedAppBundleRepository.findBySource(source))?.content.manifest.name).toBe('App');
   });
 
-  it('returns null for an unknown hash', async () => {
-    expect(await installedAppBundleRepository.findContentByHash(HASH)).toBeNull();
+  it('deletes a bundle, reports what it held, and answers which files the owner still lists', async () => {
+    const bundle = await stored();
+    await installedAppBundleRepository.insertIfAbsent(source, bundle, AT);
+    await installedAppBundleRepository.insertIfAbsent({ ...source, artifactVersion: 2 }, bundle, AT);
+
+    expect(await installedAppBundleRepository.deleteBySource(source)).toEqual(bundle);
+    expect(await installedAppBundleRepository.findBySource(source)).toBeNull();
+    expect(await installedAppBundleRepository.ownerReferencesFile(OWNER, HASH)).toBe(true);
+    expect(await installedAppBundleRepository.ownerReferencesFile(OTHER, HASH)).toBe(false);
+    expect(await installedAppBundleRepository.deleteBySource(source)).toBeNull();
+  });
+
+  it('returns null for an unknown source', async () => {
+    expect(await installedAppBundleRepository.findBySource(source)).toBeNull();
   });
 });

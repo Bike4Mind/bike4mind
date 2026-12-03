@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { ALICE, BOB, createHarness, ORG_A, type Harness } from './__tests__/harness';
+import { ALICE, BOB, createHarness, ORG_A, ORG_B, type Harness } from './__tests__/harness';
 import { install } from './install';
 import { list } from './list';
 import { revoke } from './revoke';
@@ -10,8 +10,8 @@ beforeEach(() => {
   h = createHarness();
 });
 
-async function installFor(userId: string, artifactId: string) {
-  h.addArtifact({ id: artifactId, userId });
+async function installFor(userId: string, artifactId: string, organizationId?: string) {
+  h.addArtifact({ id: artifactId, userId, organizationId });
   return install(userId, { artifact_id: artifactId, artifact_version: 1, grants: [] }, h.adapters);
 }
 
@@ -31,11 +31,11 @@ describe('list', () => {
     expect(pageTwo.nextAfterId).toBeNull();
   });
 
-  describe('organization setting', () => {
-    it('disables active installs when it goes off and restores them when it comes back', async () => {
+  describe('setting', () => {
+    it("disables the organization's active installs when it goes off and restores them when it comes back", async () => {
       h.joinOrg(ALICE, ORG_A);
-      const installed = await installFor(ALICE, 'a1');
-      const revoked = await installFor(ALICE, 'a2');
+      const installed = await installFor(ALICE, 'a1', ORG_A);
+      const revoked = await installFor(ALICE, 'a2', ORG_A);
       await revoke(ALICE, revoked.app_id, h.adapters);
 
       h.setOrgSetting(ORG_A, false);
@@ -68,15 +68,66 @@ describe('list', () => {
         disabled_at: '2026-12-01T00:00:00.000Z',
         disabled_by: { kind: 'system' as const },
       };
-      await h.installedApps.transitionStatus({ appId: installed.app_id }, { state: 'active' }, accessLost, new Date());
+      await h.installedApps.transitionStatus(
+        { appId: installed.app_id },
+        [{ state: 'active' }],
+        accessLost,
+        new Date()
+      );
 
       const page = await list(ALICE, { limit: 10 }, h.adapters);
       expect(page.items[0]?.status).toEqual(accessLost);
     });
 
+    it("applies an organization's switch only to that organization's installs", async () => {
+      h.joinOrg(ALICE, ORG_A);
+      h.joinOrg(ALICE, ORG_B);
+      const personal = await installFor(ALICE, 'p1');
+      const orgA = await installFor(ALICE, 'oa', ORG_A);
+      const orgB = await installFor(ALICE, 'ob', ORG_B);
+      h.setOrgSetting(ORG_A, false);
+
+      const page = await list(ALICE, { limit: 10 }, h.adapters);
+      const state = (appId: string) => page.items.find(item => item.app_id === appId)?.status;
+      expect(state(orgA.app_id)).toMatchObject({ state: 'disabled', reason: 'organization_setting' });
+      expect(state(personal.app_id)).toEqual({ state: 'active' });
+      expect(state(orgB.app_id)).toEqual({ state: 'active' });
+    });
+
+    it('disables with platform_setting when the platform turns Artifacts off, and restores it', async () => {
+      h.joinOrg(ALICE, ORG_A);
+      const personal = await installFor(ALICE, 'p1');
+      const orgA = await installFor(ALICE, 'oa', ORG_A);
+      h.setArtifactsEnabled(false);
+
+      const off = await list(ALICE, { limit: 10 }, h.adapters);
+      for (const item of off.items)
+        expect(item.status).toMatchObject({ state: 'disabled', reason: 'platform_setting' });
+
+      h.setArtifactsEnabled(true);
+      const on = await list(ALICE, { limit: 10 }, h.adapters);
+      expect(on.items.map(item => item.status)).toEqual([{ state: 'active' }, { state: 'active' }]);
+      expect([personal.app_id, orgA.app_id]).toEqual(expect.arrayContaining(on.items.map(item => item.app_id)));
+    });
+
+    it('relabels a platform-disabled install when the platform comes back but its organization is still off', async () => {
+      h.joinOrg(ALICE, ORG_A);
+      const orgA = await installFor(ALICE, 'oa', ORG_A);
+      h.setArtifactsEnabled(false);
+      await list(ALICE, { limit: 10 }, h.adapters);
+      h.setOrgSetting(ORG_A, false);
+      h.setArtifactsEnabled(true);
+
+      const page = await list(ALICE, { limit: 10 }, h.adapters);
+      expect(page.items.find(item => item.app_id === orgA.app_id)?.status).toMatchObject({
+        state: 'disabled',
+        reason: 'organization_setting',
+      });
+    });
+
     it("never touches other users' installs", async () => {
       h.joinOrg(ALICE, ORG_A);
-      const bobs = await installFor(BOB, 'b1');
+      const bobs = await installFor(BOB, 'b1', ORG_A);
       h.setOrgSetting(ORG_A, false);
       await list(ALICE, { limit: 10 }, h.adapters);
       expect((await h.installedApps.findByAppId(bobs.app_id))?.status.state).toBe('active');

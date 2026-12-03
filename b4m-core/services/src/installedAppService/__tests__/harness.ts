@@ -1,7 +1,6 @@
 import {
   SettingScopeLevel,
   UnprocessableEntityError,
-  type AppBundleContent,
   type AppContentHash,
   type IArtifactDocument,
   type InstalledApp,
@@ -9,7 +8,14 @@ import {
   type ScopeRef,
 } from '@bike4mind/common';
 import { invalidateScopedSettingsCache, invalidateSettingsCache } from '@bike4mind/utils';
-import type { AppFileStorage, AppSourceRenderer, InstalledAppBundleStore, InstalledAppStore } from '../adapters';
+import type {
+  AppBundleSource,
+  AppFileStorage,
+  AppSourceRenderer,
+  InstalledAppBundleStore,
+  InstalledAppStore,
+  StoredAppBundle,
+} from '../adapters';
 import type { InstallAppAdapters } from '../install';
 
 // In-memory stand-ins with the same semantics as the Mongo repositories (InstalledAppModel.ts,
@@ -72,49 +78,106 @@ export function createInstalledAppStore() {
       let changed = 0;
       for (const row of rows) {
         const matchesTarget =
-          'appId' in target ? row.record.app_id === target.appId : row.record.owner_id === target.ownerId;
+          'appId' in target
+            ? row.record.app_id === target.appId
+            : row.record.owner_id === target.ownerId &&
+              (target.organizationId === undefined || row.record.organization_id === target.organizationId);
         const status = row.record.status as { state: string; reason?: string };
-        const matchesStatus =
-          status.state === from.state && (from.reason === undefined || status.reason === from.reason);
+        const matchesStatus = from.some(
+          match => status.state === match.state && (match.reason === undefined || status.reason === match.reason)
+        );
         if (!matchesTarget || !matchesStatus) continue;
         row.record = { ...row.record, status: structuredClone(to), updated_at: at.toISOString() };
         changed += 1;
       }
       return changed;
     },
+    async countLiveByOwner(ownerId) {
+      return rows.filter(row => row.record.owner_id === ownerId && LIVE.has(row.record.status.state)).length;
+    },
+    async hasLivePin(ownerId, artifactId, artifactVersion) {
+      return rows.some(
+        row =>
+          row.record.owner_id === ownerId &&
+          row.record.artifact_id === artifactId &&
+          row.record.artifact_version === artifactVersion &&
+          LIVE.has(row.record.status.state)
+      );
+    },
+    async liveOrganizationScopes(ownerId) {
+      const live = rows.filter(row => row.record.owner_id === ownerId && LIVE.has(row.record.status.state));
+      return [...new Set(live.map(row => row.record.organization_id))];
+    },
+    async pruneRevoked(ownerId, keep) {
+      const revoked = rows
+        .filter(row => row.record.owner_id === ownerId && row.record.status.state === 'revoked')
+        .sort((a, b) => b.record.updated_at.localeCompare(a.record.updated_at) || b.seq - a.seq);
+      const stale = new Set(revoked.slice(keep));
+      for (let index = rows.length - 1; index >= 0; index -= 1) {
+        if (stale.has(rows[index]!)) rows.splice(index, 1);
+      }
+      return stale.size;
+    },
   };
   return store;
 }
 
+export const sourceKey = (source: AppBundleSource) =>
+  `${source.ownerId}|${source.artifactId}|${source.artifactVersion}`;
+
 export function createBundleStore() {
-  const bundles = new Map<AppContentHash, AppBundleContent>();
+  const bundles = new Map<string, StoredAppBundle & { ownerId: string }>();
   const store: InstalledAppBundleStore & { bundles: typeof bundles; inserts: number } = {
     bundles,
     inserts: 0,
-    async findContentByHash(hash) {
-      const content = bundles.get(hash);
-      return content ? structuredClone(content) : null;
+    async findBySource(source) {
+      const stored = bundles.get(sourceKey(source));
+      if (!stored) return null;
+      const { ownerId: _ownerId, ...bundle } = structuredClone(stored);
+      return bundle;
     },
-    async insertIfAbsent(hash, content) {
+    async insertIfAbsent(source, bundle) {
       store.inserts += 1;
-      if (!bundles.has(hash)) bundles.set(hash, structuredClone(content));
+      const key = sourceKey(source);
+      if (!bundles.has(key)) bundles.set(key, { ...structuredClone(bundle), ownerId: source.ownerId });
+    },
+    async deleteBySource(source) {
+      const stored = await store.findBySource(source);
+      bundles.delete(sourceKey(source));
+      return stored;
+    },
+    async ownerReferencesFile(ownerId, fileHash: AppContentHash) {
+      return [...bundles.values()].some(
+        bundle => bundle.ownerId === ownerId && bundle.content.files.some(file => file.hash === fileHash)
+      );
     },
   };
   return store;
 }
 
+export type SignedDownload = { key: string; expiresInSeconds: number };
+
 export function createFileStorage() {
   const objects = new Map<string, { body: Uint8Array; contentType: string }>();
-  const storage: AppFileStorage & { objects: typeof objects; puts: number } = {
+  const signed: SignedDownload[] = [];
+  const storage: AppFileStorage & { objects: typeof objects; puts: number; signed: typeof signed } = {
     objects,
     puts: 0,
+    signed,
     async putIfAbsent(key, body, contentType) {
       storage.puts += 1;
       if (!objects.has(key)) objects.set(key, { body, contentType });
     },
-    async signedGetUrl(key, expiresInSeconds) {
+    async signedDownloadUrl(key, expiresInSeconds) {
       if (!objects.has(key)) throw new Error(`Signing a missing object: ${key}`);
+      signed.push({ key, expiresInSeconds });
       return `https://files.example.test/${key}?expires=${expiresInSeconds}`;
+    },
+    async delete(key) {
+      objects.delete(key);
+    },
+    async deletePrefix(prefix) {
+      for (const key of [...objects.keys()]) if (key.startsWith(prefix)) objects.delete(key);
     },
   };
   return storage;
@@ -128,7 +191,12 @@ export const fakeRenderSource: AppSourceRenderer = async ({ kind, source, entryP
   if (kind === 'html') return [entry];
   return [
     entry,
-    { path: 'static/lib/react@18.x.js', bytes: encoder.encode('/* react */'), contentType: 'text/javascript' },
+    {
+      path: 'static/lib/react@18.x.js',
+      bytes: encoder.encode('/* react */'),
+      contentType: 'text/javascript',
+      runtime: true,
+    },
   ];
 };
 
@@ -149,7 +217,8 @@ export function createHarness() {
   const artifacts = new Map<string, ArtifactFixture>();
   const memberships = new Map<string, string[]>();
   const admins = new Map<string, string[]>();
-  const platform: Record<string, string> = {};
+  // The shipped default is off (settings.ts); tests start with it on and turn it off where they test that.
+  const platform: Record<string, string> = { EnableInstalledApps: 'true' };
   const overrides: Array<Partial<IScopedSetting>> = [];
   let now = T0;
   invalidateSettingsCache();
@@ -242,8 +311,9 @@ export function createHarness() {
       invalidateSettingsCache();
       invalidateScopedSettingsCache();
     },
-    setPlatformSetting(value: boolean) {
-      platform.EnableInstalledApps = String(value);
+    setPlatformSetting(value: boolean | undefined) {
+      if (value === undefined) delete platform.EnableInstalledApps;
+      else platform.EnableInstalledApps = String(value);
       invalidateSettingsCache();
       invalidateScopedSettingsCache();
     },

@@ -8,17 +8,19 @@ function storageDouble(uploadError?: unknown) {
       return destination;
     }),
     getSignedUrl: vi.fn(async (path: string) => `https://bucket.example.test/${path}?sig=1`),
+    deletePermanently: vi.fn(async () => {}),
+    deletePrefixPermanently: vi.fn(async () => 0),
   };
 }
 
 describe('createAppFileStorage', () => {
-  it('writes create-only, with the given content type and an immutable cache policy', async () => {
+  it('writes create-only, with the given content type and no shared cache', async () => {
     const storage = storageDouble();
     await createAppFileStorage(storage).putIfAbsent('k', new Uint8Array([1, 2]), 'text/html; charset=utf-8');
 
     expect(storage.upload).toHaveBeenCalledWith(Buffer.from([1, 2]), 'k', {
       ContentType: 'text/html; charset=utf-8',
-      CacheControl: 'public, max-age=31536000, immutable',
+      CacheControl: 'private, no-store',
       IfNoneMatch: '*',
     });
   });
@@ -83,14 +85,24 @@ describe('createAppFileStorage', () => {
     );
   });
 
-  it('signs a browser-audience GET that serves the file with its content type', async () => {
+  it('signs a browser-audience GET that downloads as an attachment and cannot render as a page', async () => {
     const storage = storageDouble();
-    const url = await createAppFileStorage(storage).signedGetUrl('k', 900, 'text/javascript');
+    const url = await createAppFileStorage(storage).signedDownloadUrl('k', 900);
     expect(url).toBe('https://bucket.example.test/k?sig=1');
     expect(storage.getSignedUrl).toHaveBeenCalledWith('k', 'get', {
       expiresIn: 900,
       audience: 'browser',
-      ResponseContentType: 'text/javascript',
+      ResponseContentType: 'application/octet-stream',
+      ResponseContentDisposition: 'attachment',
     });
+  });
+
+  it('deletes permanently, so a versioned bucket keeps no copy of the owner content', async () => {
+    const storage = storageDouble();
+    const files = createAppFileStorage(storage);
+    await files.delete('installed-apps/owners/u1/files/sha256/aa');
+    await files.deletePrefix('installed-apps/owners/u1/');
+    expect(storage.deletePermanently).toHaveBeenCalledWith('installed-apps/owners/u1/files/sha256/aa');
+    expect(storage.deletePrefixPermanently).toHaveBeenCalledWith('installed-apps/owners/u1/');
   });
 });

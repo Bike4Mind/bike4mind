@@ -1,4 +1,5 @@
 import {
+  UnprocessableEntityError,
   APP_BRIDGE_API_VERSION,
   APP_BUNDLE_FORMAT_VERSION,
   APP_BUNDLE_MAX_FILES,
@@ -14,21 +15,48 @@ import {
 } from '@bike4mind/common';
 import {
   currentTime,
+  type AppBundleSource,
   type AppSourceFile,
   type AppSourceRenderer,
   type ArtifactSourceKind,
   type InstalledAppBundleAdapters,
+  type InstalledAppStore,
+  type StoredAppBundle,
 } from './adapters';
 
 export const APP_ENTRY_PATH = 'index.html';
 
+/** Largest total size of a bundle's files, and of the source it is built from, in bytes. */
+export const APP_BUNDLE_MAX_TOTAL_BYTES = 20 * 1024 * 1024;
+
 const MANIFEST_NAME_MAX = 80;
 const MANIFEST_DESCRIPTION_MAX = 500;
 const FALLBACK_APP_NAME = 'Untitled app';
+const SAFE_KEY_SEGMENT = /^[A-Za-z0-9_-]+$/;
 
-/** Object-storage key of a bundle file's bytes. Keyed by content alone, so equal bytes are stored once. */
-export function bundleFileKey(hash: AppContentHash): string {
-  return `installed-apps/files/${hash.replace(':', '/')}`;
+function ownerSegment(ownerId: string): string {
+  if (!SAFE_KEY_SEGMENT.test(ownerId)) throw new Error('Owner id is not a safe storage key segment');
+  return ownerId;
+}
+
+/** Every stored file of one owner lives under this prefix, so erasure can remove them in one sweep. */
+export function ownerFilesPrefix(ownerId: string): string {
+  return `installed-apps/owners/${ownerSegment(ownerId)}/`;
+}
+
+/** Object-storage key of one of the owner's bundle files. */
+export function ownerFileKey(ownerId: string, hash: AppContentHash): string {
+  return `${ownerFilesPrefix(ownerId)}files/${hash.replace(':', '/')}`;
+}
+
+/** Object-storage key of a blessed runtime script: identical for every tenant, so stored once. */
+export function runtimeFileKey(hash: AppContentHash): string {
+  return `installed-apps/runtime/${hash.replace(':', '/')}`;
+}
+
+/** Where a bundle file's bytes are stored. */
+export function bundleFileKey(ownerId: string, bundle: StoredAppBundle, file: AppBundleFile): string {
+  return bundle.runtimePaths.includes(file.path) ? runtimeFileKey(file.hash) : ownerFileKey(ownerId, file.hash);
 }
 
 /**
@@ -67,9 +95,18 @@ function assertRenderedFiles(files: readonly AppSourceFile[]): void {
     paths.add(file.path);
   }
   if (!paths.has(APP_ENTRY_PATH)) throw new Error(`App source rendered no ${APP_ENTRY_PATH}`);
+  assertWithinByteCap(files.reduce((total, file) => total + file.bytes.byteLength, 0));
 }
 
-type HashedFile = { entry: AppBundleFile; bytes: Uint8Array };
+function assertWithinByteCap(bytes: number): void {
+  if (bytes > APP_BUNDLE_MAX_TOTAL_BYTES) {
+    throw new UnprocessableEntityError(
+      `This artifact is too large to install as an app (limit ${APP_BUNDLE_MAX_TOTAL_BYTES} bytes)`
+    );
+  }
+}
+
+type HashedFile = { entry: AppBundleFile; bytes: Uint8Array; runtime: boolean };
 
 async function hashFile(file: AppSourceFile): Promise<HashedFile> {
   return {
@@ -80,19 +117,24 @@ async function hashFile(file: AppSourceFile): Promise<HashedFile> {
       content_type: file.contentType,
     },
     bytes: file.bytes,
+    runtime: file.runtime === true,
   };
 }
 
-async function storeFiles(files: readonly HashedFile[], adapters: InstalledAppBundleAdapters): Promise<void> {
-  const unique = new Map(files.map(file => [file.entry.hash, file]));
-  await Promise.all(
-    [...unique.values()].map(file =>
-      adapters.storage.putIfAbsent(bundleFileKey(file.entry.hash), file.bytes, file.entry.content_type)
-    )
-  );
+function storageKey(ownerId: string, file: HashedFile): string {
+  return file.runtime ? runtimeFileKey(file.entry.hash) : ownerFileKey(ownerId, file.entry.hash);
 }
 
-export type BuiltAppBundle = { hash: AppContentHash; content: AppBundleContent };
+async function storeFiles(
+  ownerId: string,
+  files: readonly HashedFile[],
+  adapters: InstalledAppBundleAdapters
+): Promise<void> {
+  const unique = new Map(files.map(file => [storageKey(ownerId, file), file]));
+  await Promise.all(
+    [...unique].map(([key, file]) => adapters.storage.putIfAbsent(key, file.bytes, file.entry.content_type))
+  );
+}
 
 export type BuildAppBundleAdapters = InstalledAppBundleAdapters & {
   renderSource: AppSourceRenderer;
@@ -100,14 +142,20 @@ export type BuildAppBundleAdapters = InstalledAppBundleAdapters & {
 };
 
 /**
- * Builds the immutable bundle for one artifact version and stores it content-addressed. Idempotent:
- * the same source always yields the same hash, and content already stored is not written again.
- * Files are stored before the bundle record, so a stored bundle never names a missing file.
+ * The owner's bundle of one artifact version, built and stored on first use. An existing bundle is
+ * returned without rendering, so repeat installs cost a lookup. Files are stored before the bundle
+ * record, so a stored bundle never names a missing file. Source or output over
+ * APP_BUNDLE_MAX_TOTAL_BYTES is a 422.
  */
 export async function buildAppBundle(
+  source: AppBundleSource,
   input: { kind: ArtifactSourceKind; source: string; title: string; description?: string | null },
   adapters: BuildAppBundleAdapters
-): Promise<BuiltAppBundle> {
+): Promise<StoredAppBundle> {
+  const existing = await adapters.db.installedAppBundles.findBySource(source);
+  if (existing) return existing;
+  assertWithinByteCap(new TextEncoder().encode(input.source).byteLength);
+
   const manifest = deriveAppManifest(input);
   const rendered = await adapters.renderSource({
     kind: input.kind,
@@ -118,12 +166,45 @@ export async function buildAppBundle(
   assertRenderedFiles(rendered);
   const files = await Promise.all(rendered.map(hashFile));
   const content: AppBundleContent = { manifest, files: files.map(file => file.entry) };
-  const hash = await computeAppBundleHash(content);
+  const built: StoredAppBundle = {
+    hash: await computeAppBundleHash(content),
+    content,
+    runtimePaths: files.filter(file => file.runtime).map(file => file.entry.path),
+  };
 
-  if (await adapters.db.installedAppBundles.findContentByHash(hash)) return { hash, content };
-  await storeFiles(files, adapters);
-  await adapters.db.installedAppBundles.insertIfAbsent(hash, content, currentTime(adapters));
-  return { hash, content };
+  await storeFiles(source.ownerId, files, adapters);
+  await adapters.db.installedAppBundles.insertIfAbsent(source, built, currentTime(adapters));
+  // A concurrent build of the same version may have stored first; serve the stored one.
+  return (await adapters.db.installedAppBundles.findBySource(source)) ?? built;
+}
+
+export type ReleaseAppBundleAdapters = InstalledAppBundleAdapters & {
+  db: { installedApps: Pick<InstalledAppStore, 'hasLivePin'> };
+};
+
+/**
+ * Deletes the owner's bundle of an artifact version, and the stored files no other bundle of the
+ * owner lists, once no live install of the owner pins it. Called when an install stops being live
+ * (revoked) and when an install attempt fails after building. Shared runtime scripts are never
+ * deleted here. An install racing this release rebuilds its bundle (install.ts), so file deletion
+ * is skipped whenever a live pin reappears.
+ */
+export async function releaseAppBundle(source: AppBundleSource, adapters: ReleaseAppBundleAdapters): Promise<void> {
+  const pinned = () => adapters.db.installedApps.hasLivePin(source.ownerId, source.artifactId, source.artifactVersion);
+  if (await pinned()) return;
+  const removed = await adapters.db.installedAppBundles.deleteBySource(source);
+  if (!removed || (await pinned())) return;
+  const ownerFiles = removed.content.files.filter(file => !removed.runtimePaths.includes(file.path));
+  const hashes = [...new Set(ownerFiles.map(file => file.hash))];
+  for (const hash of hashes) {
+    if (await adapters.db.installedAppBundles.ownerReferencesFile(source.ownerId, hash)) continue;
+    await adapters.storage.delete(ownerFileKey(source.ownerId, hash));
+  }
+}
+
+/** Removes every bundle file the owner has stored (erasure). Bundle records go with the registry. */
+export async function purgeOwnerBundleFiles(ownerId: string, storage: InstalledAppBundleAdapters['storage']) {
+  await storage.deletePrefix(ownerFilesPrefix(ownerId));
 }
 
 /** The descriptor an install serves: its pinned artifact version plus the stored content. */

@@ -134,6 +134,7 @@ export function createAppSourceRenderer(deps: AppSourceRendererDeps = {}): AppSo
         path: blessedPath.slice(1),
         bytes: await loadScript(blessedPath),
         contentType: SCRIPT_CONTENT_TYPE,
+        runtime: true as const,
       }))
     );
     return [{ path: entryPath, bytes: encoder.encode(html), contentType: HTML_CONTENT_TYPE }, ...scripts];

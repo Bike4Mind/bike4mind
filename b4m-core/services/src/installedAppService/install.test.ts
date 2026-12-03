@@ -10,9 +10,9 @@ import {
   UnprocessableEntityError,
   type AppGrantedCapability,
 } from '@bike4mind/common';
-import { ALICE, BOB, createHarness, ORG_A, ORG_B, T0, type Harness } from './__tests__/harness';
+import { ALICE, BOB, createHarness, ORG_A, ORG_B, sourceKey, T0, type Harness } from './__tests__/harness';
 import { bundleFileKey, toBundleDescriptor } from './bundle';
-import { install } from './install';
+import { install, MAX_LIVE_INSTALLS_PER_USER } from './install';
 import { revoke } from './revoke';
 
 const ART = 'art-own';
@@ -50,20 +50,24 @@ describe('install', () => {
     expect(await h.installedApps.findByAppId(record.app_id)).toEqual(record);
   });
 
-  it('stores the bundle content-addressed and the stored descriptor verifies against its hash', async () => {
+  it("stores the owner's bundle and the stored descriptor verifies against its hash", async () => {
     h.addArtifact({ id: ART, userId: ALICE, type: 'react', versions: { 1: 'export default () => null' } });
 
     const record = await installAs(ALICE, ART);
 
-    const content = h.installedAppBundles.bundles.get(record.bundle_hash);
-    expect(content?.manifest).toMatchObject({ entry: 'index.html', capabilities: [] });
-    expect(content?.files.map(file => file.path)).toEqual(['index.html', 'static/lib/react@18.x.js']);
-    for (const file of content?.files ?? []) {
-      const stored = h.storage.objects.get(bundleFileKey(file.hash));
-      expect(stored?.body.byteLength).toBe(file.size);
-      expect(stored?.contentType).toBe(file.content_type);
+    const stored = h.installedAppBundles.bundles.get(
+      sourceKey({ ownerId: ALICE, artifactId: ART, artifactVersion: 1 })
+    );
+    expect(stored?.hash).toBe(record.bundle_hash);
+    const content = stored!.content;
+    expect(content.manifest).toMatchObject({ entry: 'index.html', capabilities: [] });
+    expect(content.files.map(file => file.path)).toEqual(['index.html', 'static/lib/react@18.x.js']);
+    for (const file of content.files) {
+      const object = h.storage.objects.get(bundleFileKey(ALICE, stored!, file));
+      expect(object?.body.byteLength).toBe(file.size);
+      expect(object?.contentType).toBe(file.content_type);
     }
-    const read = await readAppBundle(toBundleDescriptor(record, content!));
+    const read = await readAppBundle(toBundleDescriptor(record, content));
     expect(read.status).toBe('ok');
   });
 
@@ -153,7 +157,7 @@ describe('install', () => {
 
       await h.installedApps.transitionStatus(
         { appId: first.app_id },
-        { state: 'active' },
+        [{ state: 'active' }],
         { state: 'disabled', reason: 'access_lost', disabled_at: T0.toISOString(), disabled_by: { kind: 'system' } },
         T0
       );
@@ -169,21 +173,51 @@ describe('install', () => {
       expect(second.app_id).not.toBe(first.app_id);
     });
 
+    it('answers 409 once the caller holds the maximum number of live installs', async () => {
+      for (let index = 0; index < MAX_LIVE_INSTALLS_PER_USER; index += 1) {
+        h.addArtifact({ id: `art-${index}`, userId: ALICE });
+        await installAs(ALICE, `art-${index}`);
+      }
+      h.addArtifact({ id: ART, userId: ALICE });
+      await expect(installAs(ALICE, ART)).rejects.toThrow(ConflictError);
+      expect(h.installedAppBundles.bundles.size).toBe(MAX_LIVE_INSTALLS_PER_USER);
+    });
+
     it('counts per owner: another user may install the same artifact', async () => {
       h.addArtifact({ id: ART, userId: ALICE, visibility: 'public' });
       await installAs(ALICE, ART);
       await expect(installAs(BOB, ART)).resolves.toMatchObject({ owner_id: BOB });
     });
 
-    it('answers 409 when a concurrent install wins the race at the store', async () => {
+    it('answers 409 when a concurrent install wins the race at the store, releasing the bundle it built', async () => {
       h.addArtifact({ id: ART, userId: ALICE });
       h.installedApps.forceDuplicate = true;
       await expect(installAs(ALICE, ART)).rejects.toThrow(ConflictError);
+      expect(h.installedAppBundles.bundles.size).toBe(0);
+      expect(h.storage.objects.size).toBe(0);
+    });
+
+    it('restores the bundle when a release removed it between lookup and insert', async () => {
+      h.addArtifact({ id: ART, userId: ALICE });
+      const insert = h.installedApps.insert.bind(h.installedApps);
+      h.installedApps.insert = async record => {
+        h.installedAppBundles.bundles.clear();
+        return insert(record);
+      };
+      const record = await installAs(ALICE, ART);
+      const stored = await h.installedAppBundles.findBySource({ ownerId: ALICE, artifactId: ART, artifactVersion: 1 });
+      expect(stored?.hash).toBe(record.bundle_hash);
     });
   });
 
-  describe('organization setting', () => {
+  describe('setting', () => {
     beforeEach(() => h.addArtifact({ id: ART, userId: ALICE }));
+
+    it('is off by default: with no platform value, installs are refused', async () => {
+      h.setPlatformSetting(undefined);
+      await expect(installAs(ALICE, ART)).rejects.toThrow(new ForbiddenError('Installed apps are turned off'));
+      expect(h.installedApps.rows).toHaveLength(0);
+    });
 
     it('refuses every install when the platform turns the feature off', async () => {
       h.setPlatformSetting(false);
@@ -197,24 +231,32 @@ describe('install', () => {
       expect(h.installedApps.rows).toHaveLength(0);
     });
 
-    it('refuses when any organization the caller belongs to turns it off, even for a personal artifact', async () => {
+    it("refuses an install of an organization's artifact when that organization turns it off", async () => {
+      h.joinOrg(ALICE, ORG_A);
+      h.addArtifact({ id: 'org-art', userId: BOB, organizationId: ORG_A, canRead: [ALICE] });
+      h.setOrgSetting(ORG_A, false);
+      await expect(installAs(ALICE, 'org-art')).rejects.toThrow(
+        new ForbiddenError('Installed apps are turned off for this organization')
+      );
+    });
+
+    it("does not let one organization's switch reach a personal install or another organization's", async () => {
       h.joinOrg(ALICE, ORG_A);
       h.joinOrg(ALICE, ORG_B);
       h.setOrgSetting(ORG_B, false);
-      await expect(installAs(ALICE, ART)).rejects.toThrow(ForbiddenError);
+      h.addArtifact({ id: 'org-a-art', userId: BOB, organizationId: ORG_A, canRead: [ALICE] });
+
+      await expect(installAs(ALICE, ART)).resolves.toMatchObject({ organization_id: null });
+      await expect(installAs(ALICE, 'org-a-art')).resolves.toMatchObject({ organization_id: ORG_A });
     });
 
-    it('does not affect users outside the organization that turned it off', async () => {
-      h.joinOrg(BOB, ORG_B);
-      h.setOrgSetting(ORG_B, false);
-      await expect(installAs(ALICE, ART)).resolves.toMatchObject({ status: { state: 'active' } });
-    });
-
-    it('lets an organization turn it back on over a platform default of off', async () => {
+    it('lets an organization turn it on for its artifacts over a platform default of off', async () => {
       h.setPlatformSetting(false);
       h.joinOrg(ALICE, ORG_A);
       h.setOrgSetting(ORG_A, true);
-      await expect(installAs(ALICE, ART)).resolves.toMatchObject({ status: { state: 'active' } });
+      h.addArtifact({ id: 'org-art', userId: BOB, organizationId: ORG_A, canRead: [ALICE] });
+      await expect(installAs(ALICE, 'org-art')).resolves.toMatchObject({ status: { state: 'active' } });
+      await expect(installAs(ALICE, ART)).rejects.toThrow(ForbiddenError);
     });
   });
 
@@ -239,7 +281,7 @@ describe('install', () => {
       await expect(installAs(ALICE, ART)).rejects.toThrow('transpiler unreachable');
     });
 
-    it('is idempotent: identical content builds one bundle and stores each file once', async () => {
+    it('keeps one bundle per owner and version: equal content hashes alike but is never shared', async () => {
       const source = '<!doctype html><html><body>same</body></html>';
       h.addArtifact({ id: 'one', userId: ALICE, title: 'Same', versions: { 1: source } });
       h.addArtifact({ id: 'two', userId: BOB, title: 'Same', visibility: 'public', versions: { 4: source } });
@@ -249,10 +291,12 @@ describe('install', () => {
       const third = await installAs(BOB, 'two', [], 4);
 
       expect(new Set([first.bundle_hash, second.bundle_hash, third.bundle_hash]).size).toBe(1);
-      expect(h.installedAppBundles.bundles.size).toBe(1);
-      expect(h.installedAppBundles.inserts).toBe(1);
-      expect(h.storage.objects.size).toBe(1);
-      expect(h.storage.puts).toBe(1);
+      expect(h.installedAppBundles.bundles.size).toBe(3);
+      // One stored object per owner: Alice's two bundles share her copy of the bytes.
+      const keys = [...h.storage.objects.keys()];
+      expect(keys.filter(key => key.startsWith(`installed-apps/owners/${ALICE}/`))).toHaveLength(1);
+      expect(keys.filter(key => key.startsWith(`installed-apps/owners/${BOB}/`))).toHaveLength(1);
+      expect(keys).toHaveLength(2);
     });
 
     it('builds a different bundle for a different version', async () => {

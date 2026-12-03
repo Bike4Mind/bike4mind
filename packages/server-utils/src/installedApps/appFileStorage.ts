@@ -3,8 +3,12 @@ import type { installedAppService } from '@bike4mind/services';
 
 type AppFileStorage = installedAppService.AppFileStorage;
 
-// Bundle files are immutable and named by their hash, so any cache may keep them forever.
-const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+// Bundle files hold the owner's artifact content and are deleted with it, so no shared cache keeps them.
+const BUNDLE_FILE_CACHE_CONTROL = 'private, no-store';
+
+// Downloads are bytes for the desktop app to verify and serve, never a page a browser renders.
+const DOWNLOAD_CONTENT_TYPE = 'application/octet-stream';
+const DOWNLOAD_DISPOSITION = 'attachment';
 
 const RACING_WRITE_RETRY_DELAY_MS = 250;
 
@@ -27,13 +31,15 @@ function isRacingWriteError(error: unknown): boolean {
 }
 
 /** Bundle file storage on the published-artifacts bucket, under `installed-apps/`. */
-export function createAppFileStorage(storage: Pick<S3Storage, 'upload' | 'getSignedUrl'>): AppFileStorage {
+export function createAppFileStorage(
+  storage: Pick<S3Storage, 'upload' | 'getSignedUrl' | 'deletePermanently' | 'deletePrefixPermanently'>
+): AppFileStorage {
   return {
     async putIfAbsent(key, body, contentType) {
       const write = () =>
         storage.upload(Buffer.from(body), key, {
           ContentType: contentType,
-          CacheControl: IMMUTABLE_CACHE_CONTROL,
+          CacheControl: BUNDLE_FILE_CACHE_CONTROL,
           IfNoneMatch: '*',
         });
       try {
@@ -49,11 +55,17 @@ export function createAppFileStorage(storage: Pick<S3Storage, 'upload' | 'getSig
         }
       }
     },
-    signedGetUrl: (key, expiresInSeconds, contentType) =>
+    signedDownloadUrl: (key, expiresInSeconds) =>
       storage.getSignedUrl(key, 'get', {
         expiresIn: expiresInSeconds,
         audience: 'browser',
-        ResponseContentType: contentType,
+        ResponseContentType: DOWNLOAD_CONTENT_TYPE,
+        ResponseContentDisposition: DOWNLOAD_DISPOSITION,
       }),
+    // Permanent: a versioned bucket would otherwise keep the owner's content as a noncurrent version.
+    delete: key => storage.deletePermanently(key),
+    async deletePrefix(prefix) {
+      await storage.deletePrefixPermanently(prefix);
+    },
   };
 }
