@@ -281,7 +281,7 @@ describe("Home opened with a launch request (Settings' rail)", () => {
     await mount({ place: 'artifacts' });
     expect(shellLaunches.at(-1)).toEqual({ place: 'artifacts' });
 
-    await act(async () => resolveState({ ...base, status: 'signed-out', user: null }));
+    await act(async () => resolveState({ ...base, status: 'signed-out', user: undefined }));
 
     expect(shellLaunches.at(-1)).toEqual({ place: 'artifacts' });
   });
