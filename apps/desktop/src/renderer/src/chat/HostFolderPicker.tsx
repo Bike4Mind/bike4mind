@@ -17,6 +17,7 @@ import Modal from '@mui/joy/Modal';
 import ModalDialog from '@mui/joy/ModalDialog';
 import Typography from '@mui/joy/Typography';
 import type { RecentFolder } from '@shared/chat';
+import { isValidFolderName } from '@shared/hostProtocol';
 import { hostChat, type FolderListing } from '../host/hostChat';
 import { hostServes, useHostEntries } from '../host/hostRegistry';
 import { ArrowUpIcon, FolderIcon } from './icons';
@@ -34,9 +35,6 @@ const hostFolderSource: FolderSource = {
   recent: hostId => hostChat.listRecentFolders(hostId),
   createFolder: (hostId, parent, name) => hostChat.createFolder(hostId, parent, name),
 };
-
-// Mirrors the host's own check (host/fs/createDirectory.ts), so an obvious mistake costs no call.
-const isValidFolderName = (name: string) => name !== '' && name !== '.' && name !== '..' && !/[/\\\0]/.test(name);
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -106,18 +104,25 @@ export function HostFolderPicker({
   // The host expands `~` and relative paths; an empty field means its home.
   const typedPath = () => draft.trim() || undefined;
   const dirty = !!listing && draft.trim() !== listing.path;
+  // Navigation waits for a create too, so its closing browse never yanks the user back.
+  const busy = loading || creating;
+
+  /** The folder the path field shows, browsed first when the user typed a path not yet entered. */
+  const shownFolder = async (): Promise<FolderListing | null> => (dirty ? browse(typedPath()) : listing);
 
   const createFolder = async () => {
-    if (!listing || newFolderName === null || creating) return;
+    if (!listing || newFolderName === null || busy) return;
     const name = newFolderName.trim();
     if (!isValidFolderName(name)) {
-      setError('A folder name cannot be empty, "." or "..", or contain / or \\.');
+      setError('A folder name cannot be empty, "." or "..", too long, or contain / or \\.');
       return;
     }
     setCreating(true);
     setError(null);
     try {
-      const created = await source.createFolder(hostId, listing.path, name);
+      const parent = await shownFolder();
+      if (!parent) return;
+      const created = await source.createFolder(hostId, parent.path, name);
       setNewFolderName(null);
       await browse(created.path);
     } catch (cause) {
@@ -128,13 +133,8 @@ export function HostFolderPicker({
   };
 
   const choose = async () => {
-    if (!listing) return;
-    if (!dirty) {
-      onPick(listing.path);
-      return;
-    }
-    const resolved = await browse(typedPath());
-    if (resolved) onPick(resolved.path);
+    const folder = await shownFolder();
+    if (folder) onPick(folder.path);
   };
 
   useEffect(() => {
@@ -162,7 +162,7 @@ export function HostFolderPicker({
               size="sm"
               variant="plain"
               aria-label="Parent folder"
-              disabled={!listing?.parent || loading}
+              disabled={!listing?.parent || busy}
               onClick={() => listing?.parent && void browse(listing.parent)}
               data-testid="host-folder-picker-up-btn"
             >
@@ -171,7 +171,7 @@ export function HostFolderPicker({
             <Input
               size="sm"
               value={draft}
-              disabled={loading}
+              disabled={busy}
               placeholder="~"
               onChange={event => setDraft(event.target.value)}
               onKeyDown={event => {
@@ -187,7 +187,7 @@ export function HostFolderPicker({
               size="sm"
               variant="outlined"
               color="neutral"
-              disabled={loading}
+              disabled={busy}
               onClick={() => void browse(typedPath())}
               data-testid="host-folder-picker-go-btn"
             >
@@ -198,7 +198,7 @@ export function HostFolderPicker({
                 size="sm"
                 variant="plain"
                 color="neutral"
-                disabled={!listing || loading || newFolderName !== null}
+                disabled={!listing || busy || newFolderName !== null}
                 onClick={() => {
                   setError(null);
                   setNewFolderName('');
@@ -288,7 +288,7 @@ export function HostFolderPicker({
                 {visible.map(entry => (
                   <ListItem key={entry.path}>
                     <ListItemButton
-                      disabled={loading}
+                      disabled={busy}
                       onClick={() => void browse(entry.path)}
                       data-testid="host-folder-picker-entry"
                     >
@@ -323,11 +323,7 @@ export function HostFolderPicker({
           )}
         </DialogContent>
         <DialogActions>
-          <Button
-            disabled={!listing || loading}
-            onClick={() => void choose()}
-            data-testid="host-folder-picker-choose-btn"
-          >
+          <Button disabled={!listing || busy} onClick={() => void choose()} data-testid="host-folder-picker-choose-btn">
             Open this folder
           </Button>
           <Button variant="plain" color="neutral" onClick={onClose} data-testid="host-folder-picker-cancel-btn">

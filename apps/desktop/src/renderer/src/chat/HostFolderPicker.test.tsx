@@ -200,15 +200,68 @@ describe('HostFolderPicker', () => {
     expect(pathInput().value).toBe('/home/me');
   });
 
-  it.each(['a/b', '..', '.', 'a\\b', '   '])('refuses the name %j without asking the host', async name => {
+  it('creates the folder in a typed path, and nowhere when the host refuses that path', async () => {
     const source = fakeSource();
     await mount(source, true);
     await act(async () => byTestId('host-folder-picker-new-folder-btn')?.click());
-    await typeInto(NAME_INPUT, name);
+    await typePath('/nope');
+    await typeInto(NAME_INPUT, 'fresh');
     await press(NAME_INPUT, 'Enter');
+    expect(source.createFolder).not.toHaveBeenCalled();
     expect(byTestId('host-folder-picker-error')).not.toBeNull();
+
+    await typePath('/home/me/app');
+    await press(NAME_INPUT, 'Enter');
+    expect(source.createFolder).toHaveBeenCalledWith('devbox', '/home/me/app', 'fresh');
+  });
+
+  it('does not create while a browse is still loading', async () => {
+    const base = fakeSource();
+    const source = fakeSource({
+      browse: vi.fn((hostId: string, path?: string) =>
+        path === '/home/me/app' ? new Promise<FolderListing>(() => undefined) : base.browse(hostId, path)
+      ),
+    });
+    await mount(source, true);
+    await act(async () => byTestId('host-folder-picker-new-folder-btn')?.click());
+    await typeInto(NAME_INPUT, 'fresh');
+    await act(async () => allByTestId('host-folder-picker-entry')[0]?.click());
+    await press(NAME_INPUT, 'Enter');
     expect(source.createFolder).not.toHaveBeenCalled();
   });
+
+  it('holds navigation while a create is in flight', async () => {
+    let finish: (created: { path: string }) => void = () => undefined;
+    const source = fakeSource({
+      createFolder: vi.fn(() => new Promise<{ path: string }>(resolve => (finish = resolve))),
+    });
+    await mount(source, true);
+    await act(async () => byTestId('host-folder-picker-new-folder-btn')?.click());
+    await typeInto(NAME_INPUT, 'fresh');
+    await press(NAME_INPUT, 'Enter');
+    expect(pathInput().disabled).toBe(true);
+    expect((byTestId('host-folder-picker-go-btn') as HTMLButtonElement).disabled).toBe(true);
+    expect((byTestId('host-folder-picker-up-btn') as HTMLButtonElement).disabled).toBe(true);
+    expect((byTestId('host-folder-picker-choose-btn') as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => finish({ path: '/home/me/fresh' }));
+    await flush();
+    expect(pathInput().value).toBe('/home/me/fresh');
+    expect(pathInput().disabled).toBe(false);
+  });
+
+  it.each(['a/b', '..', '.', 'a\\b', '   ', '\u00e9'.repeat(128)])(
+    'refuses the name %j without asking the host',
+    async name => {
+      const source = fakeSource();
+      await mount(source, true);
+      await act(async () => byTestId('host-folder-picker-new-folder-btn')?.click());
+      await typeInto(NAME_INPUT, name);
+      await press(NAME_INPUT, 'Enter');
+      expect(byTestId('host-folder-picker-error')).not.toBeNull();
+      expect(source.createFolder).not.toHaveBeenCalled();
+    }
+  );
 
   it('closes the name field on Escape without closing the picker', async () => {
     const { onClose } = await mount(fakeSource(), true);

@@ -154,6 +154,12 @@ function createDirectoryMessage(failure: { reason: CreateDirectoryFailureReason;
       return `${failure.path} is not a folder`;
     case 'permissionDenied':
       return `No permission to create ${failure.path}`;
+    case 'nameTooLong':
+      return `${failure.path} is too long a path`;
+    case 'readOnly':
+      return `${failure.path} is on a read-only disk`;
+    case 'noSpace':
+      return `No space left to create ${failure.path}`;
   }
 }
 
