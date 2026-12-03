@@ -75,6 +75,15 @@ describe('Annotation dustbin TTL index', () => {
   });
 });
 
+describe('Annotation comment inbox index', () => {
+  it('declares { publicId, deletedAt, updatedAt } for the cross-page inbox', async () => {
+    await Annotation.syncIndexes();
+    const keys = (await Annotation.collection.indexes()).map(i => i.key);
+
+    expect(keys).toContainEqual({ publicId: 1, deletedAt: 1, updatedAt: 1 });
+  });
+});
+
 describe('Annotation anchor elementText', () => {
   it('round-trips the text, rejects over 200 chars, and still saves without an anchor', async () => {
     const saved = await comment('pub1', 'u1', { anchor: { x: 0.5, y: 0.5, elementText: 'Pricing' } });
