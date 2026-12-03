@@ -50,6 +50,7 @@ export * from './updateDataLake';
 export * from './updateFallbackLakeSettings';
 export * from './setLakeVisibility';
 export * from './listDataLakes';
+export * from './describeLakeForViewer';
 export * from './redactLakeForActor';
 export * from './browsePublicDataLakes';
 export * from './archiveDataLake';
