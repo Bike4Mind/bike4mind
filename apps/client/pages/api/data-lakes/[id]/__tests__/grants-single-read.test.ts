@@ -54,7 +54,10 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: { findAllByEmailsOrUsernames: repos.findAllByEmailsOrUsernames },
   // The recipient is a member of the lake's org, so every grant here lands instantly rather than as an offer.
   organizationRepository: { findMembershipOrgIds: vi.fn().mockResolvedValue(['org-1']) },
-  dataLakeGrantOfferRepository: {},
+  dataLakeGrantOfferRepository: {
+    findPendingFor: vi.fn().mockResolvedValue(null),
+    resolve: vi.fn().mockResolvedValue(null),
+  },
   lakeConfigChangeEventRepository: { record: repos.record },
   adminSettingsRepository: {
     findBySettingNames: vi.fn().mockResolvedValue([]),
