@@ -324,6 +324,10 @@ const HOT_ROUTES: Array<[string, string[], string[]?]> = [
   ['packages/server-utils/src/utils/ssrfProtection.ts', []],
   ['packages/server-utils/src/services/operationsModelService.ts', []],
   ['b4m-core/services/src/userApiKeyService/index.ts', []],
+  ['b4m-core/services/src/creditService/index.ts', []],
+  ['b4m-core/services/src/userService/signupRisk.ts', []],
+  ['b4m-core/services/src/llm/tools/implementation/webfetch/index.ts', []],
+  ['packages/database/src/mongoose.ts', []],
 ];
 
 describe.each(HOT_ROUTES)('%s root barrels', (entry, allowed, allowedFirstUse = []) => {
