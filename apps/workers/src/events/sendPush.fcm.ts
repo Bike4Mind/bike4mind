@@ -55,14 +55,17 @@ export function createServiceAccountAssertion(
 
 /** The message body of messages:send's `message` field (`token` is added per device by the transport). */
 export type FcmMessage = {
-  notification: { title: string; body: string };
+  /** Absent on a data-only message, which the app draws itself (see buildFcmMessage in sendPush.ts). */
+  notification?: { title: string; body: string };
   /** Values must be strings: FCM rejects any other type in `data`. */
   data: Record<string, string>;
   android: {
     priority: 'HIGH' | 'NORMAL';
     /** Replaces an earlier undelivered message with the same key (the APNs collapse-id counterpart). */
     collapse_key: string;
-    notification: { tag: string };
+    notification?: { tag: string };
+    /** How long FCM keeps an undelivered message, as seconds with an `s` suffix (e.g. `"900s"`). */
+    ttl?: string;
   };
 };
 

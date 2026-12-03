@@ -21,6 +21,8 @@ sealed interface ModelCapabilities {
 
     data class Video(
         val modes: List<String> = listOf("text_to_video"),
+        /** The `inputs[]` roles the model takes ([VideoInputRole.wire]) and the most of each one request may carry. */
+        val inputRoles: Map<String, Int> = emptyMap(),
         val duration: DurationRule? = null,
         val aspectRatios: List<String> = emptyList(),
         val resolutions: List<String> = emptyList(),

@@ -20,8 +20,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 /**
  * Hand-written client for Studio's public v1 routes: the image, video and music model lists and jobs. Twin of apps/ios
@@ -63,6 +66,16 @@ class StudioWire(private val environment: ServerEnvironment, private val http: H
         }
         if (jobs.isEmpty()) throw MalformedMediaException()
         return jobs.map { GenerationHandle(request.kind, it.id, request.prompt, startedAt, request.modelId, request.params) }
+    }
+
+    override suspend fun editImage(request: ImageEditRequest, startedAt: Long): GenerationHandle {
+        val response = http.post(environment.baseUrl + jobsPath(GenerationKind.IMAGE)) {
+            contentType(ContentType.Application.Json)
+            setBody(editBody(request).toString())
+        }
+        if (!response.status.isSuccess()) throw refusal(response)
+        val job = decode(response, WireImageJobs.serializer()).data.firstOrNull() ?: throw MalformedMediaException()
+        return GenerationHandle(GenerationKind.IMAGE, job.id, request.summaryPrompt, startedAt, request.modelId)
     }
 
     override suspend fun status(handle: GenerationHandle): GenerationStatus {
@@ -133,6 +146,17 @@ class StudioWire(private val environment: ServerEnvironment, private val http: H
                     params[ParamKey.ASPECT_RATIO]?.text?.let { put("aspect_ratio", it) }
                     params[ParamKey.RESOLUTION]?.text?.let { put("resolution", it) }
                     params[ParamKey.AUDIO]?.flag?.let { put("audio", it) }
+                    // Omitted when empty, so the server infers text_to_video.
+                    if (request.inputs.isNotEmpty()) {
+                        putJsonArray("inputs") {
+                            request.inputs.forEach { input ->
+                                addJsonObject {
+                                    put("file_id", input.fileId)
+                                    put("role", input.role.wire)
+                                }
+                            }
+                        }
+                    }
                 }
                 GenerationKind.MUSIC -> {
                     // Music takes whole seconds only.
@@ -140,6 +164,28 @@ class StudioWire(private val environment: ServerEnvironment, private val http: H
                     val instrumental = params[ParamKey.INSTRUMENTAL]?.flag == true
                     if (instrumental) put("instrumental", true)
                     params[ParamKey.LYRICS]?.text?.takeIf { !instrumental && it.isNotEmpty() }?.let { put("lyrics", it) }
+                }
+            }
+            put("organization_id", JsonNull)
+        }
+
+        /** A region edit: the source image as `edit_source`, and one `edit_regions` entry per box. */
+        fun editBody(request: ImageEditRequest): JsonObject = buildJsonObject {
+            put("model", request.modelId)
+            put("mode", "edit")
+            put("prompt", request.summaryPrompt)
+            putJsonArray("inputs") {
+                addJsonObject {
+                    put("role", "edit_source")
+                    put("file_id", request.sourceFileId)
+                }
+            }
+            putJsonArray("edit_regions") {
+                request.regions.forEach { region ->
+                    addJsonObject {
+                        put("prompt", region.prompt.trim())
+                        putJsonArray("bbox") { region.bbox.forEach { add(it) } }
+                    }
                 }
             }
             put("organization_id", JsonNull)
@@ -234,7 +280,7 @@ private data class WireImageModels(val models: List<Model>) {
     }
 
     @Serializable
-    data class InputRole(val role: String, val required: Boolean? = null)
+    data class InputRole(val role: String, val required: Boolean? = null, val max: Int? = null)
 
     @Serializable
     data class Sizing(val kind: String, val presets: List<String>? = null, @SerialName("default_size") val defaultSize: String? = null)
@@ -278,6 +324,7 @@ private data class WireJobModels(val models: List<Model>) {
         @SerialName("display_name") val displayName: String? = null,
         val modes: List<String>? = null,
         @SerialName("deprecation_date") val deprecationDate: String? = null,
+        @SerialName("input_roles") val inputRoles: List<WireImageModels.InputRole>? = null,
         val duration: Duration? = null,
         @SerialName("aspect_ratios") val aspectRatios: List<String>? = null,
         val resolutions: List<String>? = null,
@@ -291,6 +338,7 @@ private data class WireJobModels(val models: List<Model>) {
         val videoCapabilities: ModelCapabilities.Video
             get() = ModelCapabilities.Video(
                 modes = modes ?: listOf("text_to_video"),
+                inputRoles = inputRoles.orEmpty().mapNotNull { role -> role.max?.let { role.role to it } }.distinctBy { it.first }.toMap(),
                 duration = videoDuration,
                 aspectRatios = aspectRatios.orEmpty(),
                 resolutions = resolutions.orEmpty(),

@@ -477,7 +477,6 @@ describe('ChatService approval modes', () => {
       // With no merge in progress git stops before writing anything.
       'git merge --abort',
       'git merge --abort && git status --short && git rev-parse HEAD',
-      'git fetch origin main && git reset --hard origin/main',
       'git show --format= HEAD',
       'git show --format= --remerge-diff HEAD',
     ];

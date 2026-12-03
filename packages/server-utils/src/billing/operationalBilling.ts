@@ -1,4 +1,6 @@
-import { creditTransactionRepository, organizationRepository, userRepository } from '@bike4mind/database';
+import { creditTransactionRepository } from '@bike4mind/database/models/billing/CreditTransactionModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import type { OperationalBillingAdapters } from '@bike4mind/services';
 import { activePlanResolver } from '../entitlements/activeSubscriptions';
 

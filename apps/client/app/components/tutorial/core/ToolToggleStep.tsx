@@ -18,7 +18,15 @@ import type { TutorialStepProps } from '../types';
  * persisted. Steps after this one cannot assume the tool is still on.
  *
  * Next is not held back when the tools panel would refuse the toggle: the tool's provider key is missing,
- * Fast mode (the panel disables every tool), or a model without tool support (the panel has no toggle).
+ * Fast mode (the panel disables every tool), a model without tool support (the panel has no toggle), or a model
+ * list that failed to load (the panel has no toggle either). A list still loading keeps Next held back.
+ *
+ * Must stay in sync with the tools panel's own unsupported-model early return in ToolsSection.tsx, which is what
+ * decides whether there is a switch to press at all. One deliberate difference: the panel treats a loading list
+ * and a failed one alike, while this step holds Next back until the load has actually failed.
+ *
+ * `pagehide` also fires when the page enters the back-forward cache, so after Back the tool is off again and Next
+ * is held back until it is re-enabled; accepted, since the step stays completable.
  */
 export function ToolToggleStep({ step, complete, markDone }: TutorialStepProps) {
   const raw = step.params?.tool;
@@ -28,11 +36,16 @@ export function ToolToggleStep({ step, complete, markDone }: TutorialStepProps) 
   const toolMode = useLLM(state => state.toolMode);
   const model = useLLM(state => state.model);
   const { data: serverConfig } = useConfig();
-  const { data: modelInfo } = useModelInfo();
+  const { data: modelInfo, isError: modelInfoFailed } = useModelInfo();
   // Unsupported only once model info has loaded, so a slow load does not open the gate.
   const modelHasNoTools = modelInfo !== undefined && !modelInfo.find(m => m.id === model)?.supportsTools;
+  // A failed list (after the query's retries) leaves the panel with no switch, the same as a model without tools.
+  const modelInfoUnavailable = modelInfo === undefined && modelInfoFailed;
   const cannotToggle = tool
-    ? isToolKeyMissing(tool, serverConfig?.toolAvailability) || toolMode === 'fast' || modelHasNoTools
+    ? isToolKeyMissing(tool, serverConfig?.toolAvailability) ||
+      toolMode === 'fast' ||
+      modelHasNoTools ||
+      modelInfoUnavailable
     : false;
 
   const wasOff = useRef<boolean | undefined>(undefined);

@@ -4,7 +4,14 @@ import { DEFAULT_LAMBDA_ENVIRONMENT } from './constants';
 import { lambdaVpc } from './vpc';
 import { fabFileBucket, generatedImagesBucket, appFilesBucket } from './buckets';
 import { eventBus } from './bus';
-import { notebookCurationQueue, riskEvidenceQueue, riskEvidenceQueueDLQ, sreFixQueue, sreFixQueueDLQ } from './queues';
+import {
+  notebookCurationQueue,
+  overwatchAnalyticsEmitDLQ,
+  riskEvidenceQueue,
+  riskEvidenceQueueDLQ,
+  sreFixQueue,
+  sreFixQueueDLQ,
+} from './queues';
 import { createEventBusDeadLetter } from './eventBusDeadLetter';
 import { otcEmailConfigurationSet } from './otcEmailMetrics';
 import { mailTransportEnvironment, sesSendPermissions } from './mailTransport';
@@ -27,7 +34,8 @@ const stripeInvoicePaymentSucceededSubscription = eventBus.subscribe(
   {
     handler: 'apps/workers/src/events/stripe/invoicePaymentSucceeded.handler',
     runtime: 'nodejs24.x',
-    link: [...allSecrets, websocketApi, eventBus],
+    // overwatchAnalyticsEmitDLQ: billing analytics emits that ingest refused are dead-lettered there.
+    link: [...allSecrets, websocketApi, eventBus, overwatchAnalyticsEmitDLQ],
     vpc: lambdaVpc,
     timeout: '1 minute',
     environment: {
@@ -58,7 +66,8 @@ const stripeCustomerSubscriptionUpdatedSubscription = eventBus.subscribe(
   {
     handler: 'apps/workers/src/events/stripe/customerSubscriptionUpdated.handler',
     runtime: 'nodejs24.x',
-    link: [...allSecrets, websocketApi, eventBus],
+    // overwatchAnalyticsEmitDLQ: billing analytics emits that ingest refused are dead-lettered there.
+    link: [...allSecrets, websocketApi, eventBus, overwatchAnalyticsEmitDLQ],
     vpc: lambdaVpc,
     timeout: '1 minute',
     environment: {
