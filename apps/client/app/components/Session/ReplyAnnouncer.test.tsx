@@ -60,6 +60,14 @@ describe('replyAnnouncementText', () => {
     );
   });
 
+  it('keeps the final answer when an earlier reply part ends in a choices block', () => {
+    const first = 'Here are two ways to go.\n\n```choices\n{"options":[{"label":"A"},{"label":"B"}]}\n```';
+    const second = 'I checked the file. The subtitle now reads Bring a friend.';
+    expect(replyAnnouncementText({ reply: first + second, replies: [first, second] })).toBe(
+      'Here are two ways to go. I checked the file. The subtitle now reads Bring a friend.'
+    );
+  });
+
   it('gives image- and video-only replies a cue, and text wins over media', () => {
     expect(replyAnnouncementText({ reply: '', images: ['a.png'] })).toBe('Image ready');
     expect(replyAnnouncementText({ reply: null, videos: ['a.mp4'] })).toBe('Video ready');
