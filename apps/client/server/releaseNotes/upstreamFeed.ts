@@ -12,6 +12,7 @@ import {
 } from '@bike4mind/common';
 import { isUpstreamMediaUrl } from '@server/releaseNotes/publicMedia';
 import { deploymentMediaOrigins } from '@server/utils/deploymentMediaOrigins';
+import { safeFetch } from '@bike4mind/server-utils/utils/ssrfProtection';
 import { decodeCursor, encodeCursor } from '@server/utils/cursorPagination';
 
 export type UpstreamFeedPage = { data: PublicReleaseNote[]; next_cursor: string | null };
@@ -144,8 +145,6 @@ async function fetchPage(
     }, TIMEOUT_MS);
   });
   try {
-    // Loaded here so the route's other requests never load undici, which the pinned fetch imports.
-    const { safeFetch } = await import('@bike4mind/server-utils/utils/ssrfProtection');
     const response = await Promise.race([
       safeFetch(
         url.toString(),
