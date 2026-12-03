@@ -372,6 +372,22 @@ describe('GET /api/admin/dlq/messages', () => {
     expect(JSON.stringify(row)).not.toContain('123456');
   });
 
+  it('resolves a display-name recipient to its address and withholds a body with an unparseable recipient', async () => {
+    h.findUsersByEmail.mockResolvedValue([{ email: 'a@example.com', isAdmin: true }]);
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"Admin Person <A@example.com>","body":"code 123456"}}' },
+    ]);
+    expect((await peek(['logs:read_restricted'], 'restricted')).messages[0]).toMatchObject({ bodyWithheld: true });
+    expect(h.findUsersByEmail).toHaveBeenLastCalledWith(['a@example.com'], []);
+
+    h.findUsersByEmail.mockClear();
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"b@example.com, undisclosed-recipients:;","body":"code 123456"}}' },
+    ]);
+    expect((await peek(['logs:read_restricted'], 'restricted')).messages[0]).toMatchObject({ bodyWithheld: true });
+    expect(h.findUsersByEmail).not.toHaveBeenCalled();
+  });
+
   it('withholds a restricted body from a delegate calling with an API key, but not from a full admin', async () => {
     h.findUsersByEmail.mockResolvedValue([]);
     h.receiveFromQueue.mockResolvedValue([

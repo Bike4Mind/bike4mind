@@ -12,10 +12,12 @@ function recipientsOf(body: string | undefined): string[] {
   try {
     const to: unknown = (JSON.parse(body) as { detail?: { to?: unknown } } | null)?.detail?.to;
     if (typeof to !== 'string') return [];
-    return to
+    // `Name <addr>` resolves to addr; a recipient that is not a bare address leaves the body withheld.
+    const addresses = to
       .split(',')
-      .map(address => address.trim().toLowerCase())
+      .map(part => (/<([^<>]*)>\s*$/.exec(part)?.[1] ?? part).trim().toLowerCase())
       .filter(Boolean);
+    return addresses.every(address => /^[^\s<>@",]+@[^\s<>@",]+$/.test(address)) ? addresses : [];
   } catch {
     return [];
   }
