@@ -83,8 +83,10 @@ const mockCreateKey = vi.hoisted(() =>
 );
 const mockFilterManaged = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/services', () => ({
-  userApiKeyService: { createUserApiKey: (...a: unknown[]) => mockCreateKey(...a) },
   dataLakeService: { filterStillManagedLakes: (...a: unknown[]) => mockFilterManaged(...a) },
+}));
+vi.mock('@bike4mind/services/userApiKeyService', () => ({
+  createUserApiKey: (...a: unknown[]) => mockCreateKey(...a),
 }));
 
 const mockLogEvent = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));

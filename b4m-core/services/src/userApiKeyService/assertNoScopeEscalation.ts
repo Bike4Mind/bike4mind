@@ -1,5 +1,5 @@
 import type { ApiKeyScopeValue } from '@bike4mind/common';
-import { ForbiddenError } from '@bike4mind/utils';
+import { ForbiddenError } from '@bike4mind/common';
 
 /**
  * The no-escalation rule shared by create, rotate and callback-secret rotation: an API-key caller

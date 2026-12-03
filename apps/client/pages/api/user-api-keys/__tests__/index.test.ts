@@ -65,8 +65,10 @@ const createUserApiKey = vi.hoisted(() =>
 const listUserApiKeys = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 const listOrganizationApiKeys = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 const findIdsAdministeredBy = vi.hoisted(() => vi.fn().mockResolvedValue([]));
-vi.mock('@bike4mind/services', () => ({
-  userApiKeyService: { createUserApiKey, listUserApiKeys, listOrganizationApiKeys },
+vi.mock('@bike4mind/services/userApiKeyService', () => ({
+  createUserApiKey,
+  listUserApiKeys,
+  listOrganizationApiKeys,
 }));
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
 const legacyWindow = vi.hoisted(() => ({ cutoff: null as Date | null, endsAt: null as Date | null }));

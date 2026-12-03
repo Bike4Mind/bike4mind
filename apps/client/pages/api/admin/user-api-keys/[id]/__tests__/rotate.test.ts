@@ -46,8 +46,8 @@ vi.mock('@bike4mind/database', () => ({
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: { findById: h.findKey, marker: 'keys' } }));
 vi.mock('@bike4mind/services', () => ({
   authSessionService: { endRealtimeConnections: h.endRealtime },
-  userApiKeyService: { rotateUserApiKey: h.rotate },
 }));
+vi.mock('@bike4mind/services/userApiKeyService', () => ({ rotateUserApiKey: h.rotate }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async () => {
   const { BadRequestError: BadRequest } = await import('@bike4mind/common');
   return {

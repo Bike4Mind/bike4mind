@@ -1,5 +1,5 @@
 import { ImageModels, ModelInfo } from '@bike4mind/common';
-import { ICompletionBackend } from '@bike4mind/llm-adapters';
+import type { ICompletionBackend } from '@bike4mind/llm-adapters';
 import { ModelBackend, ApiKeyType } from '@bike4mind/common';
 
 export interface OperationsModelConfig {

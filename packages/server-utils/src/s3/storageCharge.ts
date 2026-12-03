@@ -1,4 +1,6 @@
-import { changeStorageSize, FabFile, organizationRepository, User, userRepository } from '@bike4mind/database';
+import { changeStorageSize, User, userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { FabFile } from '@bike4mind/database/models/content/FabFileModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { chargedBytes, storageOwnerOf, type IUserDocument, type StorageOwner } from '@bike4mind/common';
 import type { ClientSession, Types } from 'mongoose';
 

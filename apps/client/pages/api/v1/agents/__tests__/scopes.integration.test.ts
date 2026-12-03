@@ -88,6 +88,17 @@ vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
     userRepository: { findById: (...a: unknown[]) => mockFindUser(...a) },
   };
 });
+vi.mock('@bike4mind/database/models/ai/AgentModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  agentRepository: {
+    create: (...a: unknown[]) => mockCreate(...a),
+    countByUserId: (...a: unknown[]) => mockCount(...a),
+  },
+}));
+vi.mock('@bike4mind/db-core', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  withTransaction: (fn: () => Promise<unknown>) => fn(),
+}));
 
 vi.mock('@server/auth/auth', async orig => ({
   ...(await orig<Record<string, unknown>>()),

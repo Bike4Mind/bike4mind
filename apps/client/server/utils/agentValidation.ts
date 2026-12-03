@@ -5,9 +5,9 @@
  * MongoDB (no schema-level cap on string-array length).
  */
 
-import { BadRequestError } from '@bike4mind/utils';
 import { Logger } from '@bike4mind/observability';
 import {
+  BadRequestError,
   CONFIDENCE_GATE_MODES,
   OrchestrationDefaultsSchema,
   type ConfidenceGateMode,

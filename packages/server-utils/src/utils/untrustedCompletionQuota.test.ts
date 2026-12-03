@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@bike4mind/observability', () => ({ Logger: { globalInstance: { warn: mocks.warn } } }));
 
-vi.mock('@bike4mind/services', () => ({ userApiKeyService: { loadApiKeyTrustSettings: mocks.loadSettings } }));
+vi.mock('@bike4mind/services/userApiKeyService', () => ({ loadApiKeyTrustSettings: mocks.loadSettings }));
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   cacheRepository: {
