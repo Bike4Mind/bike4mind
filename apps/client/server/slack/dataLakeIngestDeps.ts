@@ -12,6 +12,7 @@ import { FabFile } from '@bike4mind/database/content';
 import { fabFilesService } from '@bike4mind/services';
 import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
+import { lakeMembershipAuditDb } from '@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb';
 import type { DataLakeCommandRepo } from './handleDataLakeCommand';
 import type { SlackLakeIngestDeps } from './dataLakeFileIngest';
 import type { SlackLinkIngestDeps } from './dataLakeLinkIngest';
@@ -54,6 +55,7 @@ export function buildSlackLakeIngestDeps(args: {
     // lever would resolve platform-only and a per-lake enforcement setting would silently do
     // nothing on the Slack door.
     scopedSettings: scopedSettingsRepository,
+    ...lakeMembershipAuditDb,
   };
   const storage = {
     upload: async (

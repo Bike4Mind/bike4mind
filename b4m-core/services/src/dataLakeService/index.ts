@@ -72,6 +72,7 @@ export * from './lakeAdmissionGate';
 export * from './loadMembershipRepairPlan';
 export * from './recordMembershipDecision';
 export * from './recordMembershipTransitions';
+export * from './recordCreatedFileJoins';
 export * from './executeLakeMembershipRepair';
 export * from './removeFileFromDataLake';
 export * from './addFileToDataLake';
