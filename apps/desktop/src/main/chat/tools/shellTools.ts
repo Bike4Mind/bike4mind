@@ -35,6 +35,7 @@ import {
 import { folderReaches, namesRuleFile, shellReachesProtected } from '../permissions/rules';
 import type { ApprovalReasonCode } from '../permissions/approvalReasons';
 import { refusedShellCommand, shellFloorReasons } from '../permissions/hardFloor';
+import { shellEffectReasons } from '../permissions/shellEffects';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
 import {
@@ -803,6 +804,10 @@ export async function shellApproval(
     writes: scan.writes,
   })) {
     reasonList.push(shellReason(code, sentence, { auto: true, full: true }));
+  }
+  // Effects whose question is whether the user meant them: they stop auto, where the judge weighs them.
+  for (const [code, sentence] of shellEffectReasons(scan.commands)) {
+    reasonList.push(shellReason(code, sentence, { auto: true }));
   }
   const scriptAsks = reasonList.some(reason => reason.stopsAuto);
   const scriptAsksInFull = reasonList.some(reason => reason.stopsFull);

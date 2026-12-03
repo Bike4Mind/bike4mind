@@ -8,7 +8,14 @@ import {
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../packages/database/src/__test__/createMongoServer';
 import { ApiKeyScope, ApiKeyStatus } from '@bike4mind/common';
-import { AdminAuditLogModel, Cache, CreditTransaction, User, UserApiKey } from '@bike4mind/database';
+import {
+  AdminAuditLogModel,
+  Cache,
+  CreditTransaction,
+  User,
+  UserApiKey,
+  shadowDetectionRepository,
+} from '@bike4mind/database';
 import { AdminSettings } from '@bike4mind/database/infra';
 import {
   AdminUsersBulkResultSchema,
@@ -235,6 +242,56 @@ describe('users bulk actions on a real replica set', () => {
     await undo(adminId, tag.batchId);
     expect((await userState(target))?.tags).toEqual([]);
     expect((await userState(tagged))?.tags).toEqual(['vip']);
+  });
+
+  it('grades the brief detection with the batch, audits it, and undo removes that grade', async () => {
+    const adminId = await seedUser({ isAdmin: true });
+    const target = await seedUser();
+    const detectionId = await shadowDetectionRepository.record({
+      detector: 'signupNetworkBurst',
+      policyVersion: 1,
+      wouldAction: 'contain',
+      summary: '3 self-serve signups from one IP in 180 minutes',
+      userIds: [target],
+      network: null,
+      signals: [],
+      windowMinutes: 180,
+      group: null,
+      payment: null,
+      detectedAt: new Date(),
+    });
+
+    const body = {
+      ...request([target], { type: 'suspend' }, [target]),
+      detectionGrade: { items: [{ id: detectionId, expectedRevision: 0 }] },
+    };
+    const result = await run(adminId, body);
+
+    expect(result).toMatchObject({ applied: 1, detectionGrade: { graded: 1, notGraded: 0 } });
+    const graded = await shadowDetectionRepository.findById(detectionId);
+    expect(graded?.verdict).toBe('confirmed_abuse');
+    expect(graded?.verdicts).toEqual([
+      expect.objectContaining({ batchId: result.batchId, reviewerId: adminId, source: 'review', reason: REASON }),
+    ]);
+    expect(
+      await AdminAuditLogModel.countDocuments({
+        action: 'security.detection.reviewed',
+        'details.batchId': result.batchId,
+        'details.source': 'users_bulk',
+      })
+    ).toBe(1);
+
+    const undone = await undo(adminId, result.batchId);
+
+    expect(undone).toMatchObject({ restored: 1, detectionGradesReverted: 1 });
+    const reverted = await shadowDetectionRepository.findById(detectionId);
+    expect(reverted).toMatchObject({ verdict: null, verdicts: [], revision: 2 });
+    expect(
+      await AdminAuditLogModel.countDocuments({
+        action: 'security.detection.reviewed',
+        'details.source': 'users_bulk_undone',
+      })
+    ).toBe(1);
   });
 
   it('cancels Stripe subscriptions after a suspend commits, audits it, and undo says they stay canceled', async () => {

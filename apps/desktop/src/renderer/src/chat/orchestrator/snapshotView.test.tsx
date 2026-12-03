@@ -180,6 +180,16 @@ describe('viewSnapshot', () => {
       expect(view).not.toHaveProperty('model');
       expect(view).not.toHaveProperty('branch');
     });
+
+    it("carries a review child's seal as display data, valid against the schema", () => {
+      const pr = { owner: 'acme', repo: 'app', number: 7, url: 'https://github.com/acme/app/pull/7' };
+      const agent = agentFixture('a', 'done', {
+        review: { pr, kind: 'approved', submittedAt: '2026-10-01T00:00:00.000Z', stale: true },
+      });
+      const snapshot = toViewSnapshot('root', [agent], {});
+      expect(snapshot.agents[0].review).toEqual({ kind: 'approved', number: 7, repo: 'acme/app', stale: true });
+      expect(viewSnapshotSchema.safeParse(snapshot).success).toBe(true);
+    });
   });
 
   it('lists quick approvals only for the root and agents on the roster', () => {

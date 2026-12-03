@@ -25,6 +25,7 @@ const PANEL_ACTIONS = [
   'reconnect',
   'disconnect',
   'update',
+  'installDesktopBuild',
   'signIn',
   'signInApp',
   'install',

@@ -15,11 +15,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const appendMemoryEventMock = vi.fn();
 const readProfileMock = vi.fn();
 
-vi.mock('@bike4mind/database', () => ({
-  memoryLedgerRepository: {},
-  memoryPrincipalKeyRepository: {},
-  userRepository: {},
-}));
+vi.mock('@bike4mind/database/models/ai/MemoryLedgerEventModel', () => ({ memoryLedgerRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/MemoryPrincipalKeyModel', () => ({ memoryPrincipalKeyRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: {} }));
 vi.mock('@bike4mind/common', () => ({
   MEMENTO_DEDUP_SIMILARITY: 0.85,
   isExperimentalFeatureEnabled: () => false,

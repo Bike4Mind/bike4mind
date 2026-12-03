@@ -74,12 +74,15 @@ import com.bike4mind.kit.networking.UpgradeRequiredException
 import com.bike4mind.kit.networking.requireBody
 import com.bike4mind.kit.obligations.ObligationHandoffController
 import com.bike4mind.kit.obligations.ObligationsWire
+import com.bike4mind.kit.push.NotificationAnswerer
 import com.bike4mind.kit.push.PushRegistrationCoordinator
 import com.bike4mind.kit.push.PushTokenWire
 import com.bike4mind.kit.realtime.RealtimeConnection
 import com.bike4mind.kit.sessions.SessionsRepository
 import com.bike4mind.kit.studio.FileGenerationStore
 import com.bike4mind.kit.studio.GenerationTracker
+import com.bike4mind.kit.studio.PhotoUploader
+import com.bike4mind.kit.studio.RegionEditController
 import com.bike4mind.kit.studio.StudioCreateController
 import com.bike4mind.kit.studio.StudioModelCatalog
 import com.bike4mind.kit.studio.StudioWire
@@ -143,12 +146,16 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     private val account = AccountWire(environment, http) { session.accessToken()?.let(AccountProfile::userId) }
     private val stepUp = StepUpWire(environment, http)
     private val chatSend = ChatSendWire(environment, http)
+    private val pendingActions = PendingActionWire(environment, http)
     private val chatBackend = LiveChatBackend(
         sessions,
         chatSend,
         RealtimeConnection(environment, http),
-        PendingActionWire(environment, http),
+        pendingActions,
     )
+
+    /** Answers a notification's Approve or Deny (push/NotificationActionReceiver). */
+    val notificationAnswers = NotificationAnswerer(pendingActions, briefs)
 
     // Agent runs outlive the chat that started them, so they are followed from this scope, not a screen's.
     private val agentRunScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -163,6 +170,9 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     /** Gallery tiles and full images, fetched from presigned storage URLs through [storageHttp]. */
     val mediaImages = MediaImageLoader(storageHttp, File(context.cacheDir, "media-thumbnails"), environment)
     private val captureWire = CaptureWire(environment, http, storageHttp)
+
+    /** Uploads a photo for Studio to start a video from. */
+    val photos = PhotoUploader(captureWire, media)
     private val transcription = TranscriptionWire(environment, http, storageHttp)
     private val obligations = ObligationsWire(environment, http)
 
@@ -235,6 +245,8 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     val generations = GenerationTracker(studio, FileGenerationStore(File(appContext.filesDir, "studio"), environment), studioScope)
 
     fun studioCreate(scope: CoroutineScope) = StudioCreateController(studio, studioModels, generations, scope)
+
+    fun regionEdit(item: MediaItem, scope: CoroutineScope) = RegionEditController(item, studio, generations, scope)
 
     /**
      * The session ended: queued shares belong to the account that made them, and the next account must never see

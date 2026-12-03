@@ -68,6 +68,21 @@ describe('POST /api/projects -- Zod validation', () => {
     expect(createProject).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['spaces', '  '],
+    ['tab and newline', '\t\n'],
+  ])('rejects a whitespace-only name (%s) before reaching the service', async (_label, name) => {
+    const { req, res } = makeReq({ name, description: 'A project' });
+    await expect(mockRefs.postHandler!(req, res)).rejects.toThrow(ZodError);
+    expect(createProject).not.toHaveBeenCalled();
+  });
+
+  it('passes a padded name through untrimmed', async () => {
+    const { req, res } = makeReq({ name: ' Foo ', description: 'A project' });
+    await mockRefs.postHandler!(req, res);
+    expect(createProject.mock.calls[0][1]).toMatchObject({ name: ' Foo ' });
+  });
+
   it('accepts a project with no description', async () => {
     const { req, res } = makeReq({ name: 'My Project' });
     await mockRefs.postHandler!(req, res);

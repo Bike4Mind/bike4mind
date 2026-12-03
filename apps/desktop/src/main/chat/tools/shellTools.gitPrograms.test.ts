@@ -1389,7 +1389,7 @@ describe('shell approval of git programs, sourced files and fresh folders', () =
       'git switch -c feat && git add -A && git commit -m x',
       'git checkout -b x && git commit -m x',
       'git init && git add . && git commit -m init',
-      'git checkout -- a.ts && git commit -m x',
+      'git restore --staged a.ts && git commit -m x',
       'git config user.email a@b && git commit -m x',
       'git rebase main && git commit -m x',
       'git clone origin.git cl && cd cl && git log -1',

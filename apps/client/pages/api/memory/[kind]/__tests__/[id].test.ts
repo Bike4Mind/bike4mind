@@ -74,6 +74,13 @@ vi.mock('@bike4mind/services', () => ({
     }),
   },
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/services/dataLakeService/lakeMembership', async () => {
+  const root = await import('@bike4mind/services');
+  return {
+    lakeMembershipSignals: root.dataLakeService.lakeMembershipSignals,
+  };
+});
 
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: h.toAccessContext }));
 vi.mock('@bike4mind/server-utils/utils/auditLog', () => ({

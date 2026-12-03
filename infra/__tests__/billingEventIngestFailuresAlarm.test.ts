@@ -38,3 +38,24 @@ describe('billingEventIngestFailures alarm', () => {
     expect(EMITTER_SOURCE).toMatch(/INGEST_FAILURE_METRIC\.name, 1, \{ Stage: Config\.STAGE \}/);
   });
 });
+
+const lostAlarm = ALARMS_SOURCE.match(
+  /new aws\.cloudwatch\.MetricAlarm\('billingEventIngestLost', \{[\s\S]*?\n {2}\}\);/
+)?.[0];
+
+describe('billingEventIngestLost alarm', () => {
+  it('is found in infra/alarms.ts', () => {
+    expect(lostAlarm).toBeDefined();
+  });
+
+  it('pages on a single lost event, on the series the emitter writes', () => {
+    expect(lostAlarm).toMatch(/metricName: 'IngestEmitLost'/);
+    expect(lostAlarm).toMatch(/namespace: 'Lumina5\/Analytics'/);
+    expect(lostAlarm).toMatch(/dimensions: \{ Stage: \$app\.stage \}/);
+    expect(lostAlarm).toMatch(/threshold: 1,/);
+    expect(lostAlarm).toMatch(/alarmActions: \[dlqAlarmTopic\.arn\]/);
+
+    expect(EMITTER_SOURCE).toMatch(/namespace: 'Lumina5\/Analytics', name: 'IngestEmitLost'/);
+    expect(EMITTER_SOURCE).toMatch(/INGEST_LOST_METRIC\.name, 1, \{ Stage: Config\.STAGE \}/);
+  });
+});

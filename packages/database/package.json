@@ -58,6 +58,10 @@
       "types": "./dist/utils/ability.d.mts",
       "default": "./dist/utils/ability.mjs"
     },
+    "./uniqueIndexes": {
+      "types": "./dist/utils/uniqueIndexes.d.mts",
+      "default": "./dist/utils/uniqueIndexes.mjs"
+    },
     "./mongoose": {
       "types": "./dist/mongoose.d.mts",
       "default": "./dist/mongoose.mjs"

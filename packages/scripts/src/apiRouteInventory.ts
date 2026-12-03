@@ -63,7 +63,7 @@ export type ScopeTable = {
 };
 
 const ROUTE_FILE_PATTERN = /\.(ts|tsx)$/;
-const OPTIONAL_AUTH_PATTERN = /\b(optionalAuth|optionalJwtAuth)\b/;
+const OPTIONAL_AUTH_PATTERN = /\b(optionalAuth|optionalJwtAuth|createOptionalAuth)\b/;
 
 function parse(fileName: string, text: string): ts.SourceFile {
   return ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);

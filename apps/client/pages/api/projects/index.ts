@@ -4,6 +4,7 @@ import {
   ProjectEvents,
   projectResponseSchema,
   HTTPError,
+  ProjectNameSchema,
   InternalServerError,
   UnprocessableEntityError,
 } from '@bike4mind/common';
@@ -25,7 +26,7 @@ import { withReadableProjectItems } from '@server/projects/projectItemReach';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
 
 const createProjectBodySchema = z.object({
-  name: z.string().min(1),
+  name: ProjectNameSchema,
   description: z.string().optional(),
   organizationId: z.string().optional(),
   sessionIds: z.array(z.string()).optional(),

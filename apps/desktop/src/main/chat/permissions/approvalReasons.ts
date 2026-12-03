@@ -47,6 +47,18 @@ export const APPROVAL_REASON_CODES = [
   'credential-outbound',
   'credential-write',
   'environment-dump',
+  'pr-merge',
+  'volume-delete',
+  // Effects a shell command reports that stop Approve for me but not Full access, for the judge to weigh
+  // (permissions/shellEffects.ts).
+  'outbound-write',
+  'broad-cleanup',
+  'remote-package',
+  'discards-changes',
+  // An MCP tool the server does not mark read-only (permissions/mcpApproval.ts).
+  'mcp-unmarked',
+  'mcp-changes',
+  'mcp-destructive',
   // A command the hard floor refuses outright, before any card.
   'refused',
   // A tool that asks by design: a folder request, an MCP server config, a question to the user.

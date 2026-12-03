@@ -3,6 +3,7 @@ import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
+  ChatAttachment,
   ChatSession,
   ChatSessionSummary,
   ChatStreamEvent,
@@ -157,7 +158,7 @@ describe('opening a chat', () => {
       expect(reads).toBe(2);
       expect(conversation.session?.title).toBe('Done');
       expect(conversation.sendError).toBeNull();
-      expect(conversation.openFailedFor).toBeNull();
+      expect(conversation.openFailure).toBeNull();
     });
 
     it('reads the chat again rather than putting back a transcript read before it', async () => {
@@ -212,7 +213,7 @@ describe('opening a chat', () => {
       await act(async () => rejectFirstRead(new Error('superseded read failed')));
       expect(getSession).toHaveBeenCalledTimes(2);
       expect(conversation.session?.title).toBe('Updated');
-      expect(conversation.openFailedFor).toBeNull();
+      expect(conversation.openFailure).toBeNull();
       expect(conversation.sendError).toBeNull();
     });
 
@@ -225,7 +226,7 @@ describe('opening a chat', () => {
       expect(conversation.streaming).toBe(true);
       expect(conversation.turn).not.toBeNull();
       await act(async () => root.render(<Harness id="s2" />));
-      expect(conversation.openFailedFor).toBe('s2');
+      expect(conversation.openFailure?.sessionId).toBe('s2');
       expect(conversation.streaming).toBe(false);
       expect(conversation.turn).toBeNull();
     });
@@ -235,22 +236,23 @@ describe('opening a chat', () => {
         new Error("Error invoking remote method 'chat:get-session': Error: database locked")
       );
       await act(async () => root.render(<Harness id="s1" />));
-      expect(conversation.sendError).toBe('Could not open this conversation. database locked');
+      expect(conversation.openFailure?.detail).toBe('database locked');
     });
 
     it('shows the reason and ends the opening state when the first read fails', async () => {
       getSession.mockRejectedValue(new Error('database locked'));
       await act(async () => root.render(<Harness id="s1" />));
-      expect(conversation.sendError).toContain('database locked');
-      expect(conversation.openFailedFor).toBe('s1');
+      expect(conversation.openFailure?.detail).toBe('database locked');
+      expect(conversation.sendError).toBeNull();
+      expect(conversation.openFailure?.sessionId).toBe('s1');
       expect(conversation.session).toBeNull();
     });
 
     it('does the same for a non-Error rejection', async () => {
       getSession.mockRejectedValue('gone');
       await act(async () => root.render(<Harness id="s1" />));
-      expect(conversation.sendError).toContain('gone');
-      expect(conversation.openFailedFor).toBe('s1');
+      expect(conversation.openFailure?.detail).toBe('gone');
+      expect(conversation.openFailure?.sessionId).toBe('s1');
     });
 
     it('shows the reason and ends the opening state when the re-read fails', async () => {
@@ -266,8 +268,8 @@ describe('opening a chat', () => {
       await act(async () => conversation.setApprovalMode('auto'));
       await act(async () => answerFirst(sessionFor('s1')));
       expect(reads).toBe(2);
-      expect(conversation.sendError).toContain('read timed out');
-      expect(conversation.openFailedFor).toBe('s1');
+      expect(conversation.openFailure?.detail).toBe('read timed out');
+      expect(conversation.openFailure?.sessionId).toBe('s1');
     });
 
     it('ignores a failure that lands after a switch to another chat', async () => {
@@ -280,15 +282,15 @@ describe('opening a chat', () => {
       await act(async () => failFirst(new Error('late failure')));
       expect(conversation.session?.id).toBe('s2');
       expect(conversation.sendError).toBeNull();
-      expect(conversation.openFailedFor).toBeNull();
+      expect(conversation.openFailure).toBeNull();
     });
 
     it('opens normally again after a failed read when the chat is selected once more', async () => {
       getSession.mockRejectedValueOnce(new Error('database locked'));
       await act(async () => root.render(<Harness id="s1" />));
-      expect(conversation.openFailedFor).toBe('s1');
+      expect(conversation.openFailure?.sessionId).toBe('s1');
       await act(async () => root.render(<Harness id="s2" />));
-      expect(conversation.openFailedFor).toBeNull();
+      expect(conversation.openFailure).toBeNull();
       expect(conversation.sendError).toBeNull();
       expect(conversation.session?.id).toBe('s2');
     });
@@ -2023,6 +2025,25 @@ describe('refused send', () => {
       expect(conversation.sendError).toBe('No local model is available.');
       expect(conversation.messages).toEqual([]);
       expect(conversation.returned?.messages.map(message => message.text)).toEqual(['keep this draft']);
+    });
+
+    it('keeps the files of a local-copy question left open by switching chats', async () => {
+      function Switchable({ id }: { id: string }) {
+        conversation = useConversation(id, () => {});
+        return null;
+      }
+      const file = { id: 'att-1', kind: 'text', name: 'a.txt', mediaType: 'text/plain', byteSize: 1 } as ChatAttachment;
+      sendMessage.mockResolvedValue({ ok: false, error: 'Too large.', localCopy: 'attachment' });
+      await act(async () => root.render(<Switchable id="s1" />));
+      await act(async () => {
+        await conversation.send('read this', [file]);
+      });
+      expect(conversation.localCopy?.attachments).toEqual([file]);
+
+      await act(async () => root.render(<Switchable id="s2" />));
+      await act(async () => root.render(<Switchable id="s1" />));
+      expect(conversation.returned?.attachments).toEqual([file]);
+      expect(conversation.returned?.messages.map(message => message.text)).toEqual(['read this']);
     });
 
     it('reports true when main accepts the turn', async () => {

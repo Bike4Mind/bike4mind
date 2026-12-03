@@ -224,6 +224,18 @@ const ALLOWED_ENDPOINTS = [
   'PUT /api/v1/functions/:id/sources',
   'POST /api/v1/functions/:id/test-runs',
   'GET /api/v1/functions/mine',
+  'GET /api/agent-executions/:id',
+  'POST /api/blog/generate-featured-image',
+  'POST /api/briefcase/catalog',
+  'POST /api/mementos/create',
+  'GET /api/mementos',
+  'GET /api/organizations',
+  'GET /api/organizations/:id',
+  'GET /api/reg-invites',
+  'GET /api/settings/fetch',
+  'GET /api/settings/serverConfig',
+  'GET /api/usage',
+  'GET /api/users',
 ];
 
 // Routes whose door admits ai:generate but whose per-method check narrows it, so the registry omits them.
@@ -237,17 +249,29 @@ const UNRESOLVABLE_DOOR_ALLOWLIST: Record<string, string> = {
 // Scoped routes an exchange key may not use (credential management, other users' profiles,
 // gamification, delegations): each refuses an exchange key in its handler.
 const REFUSING_ROUTES = [
+  'agent-executions/[id]/index.ts',
+  'blog/generate-featured-image.ts',
+  'briefcase/catalog.ts',
   'gears/status.ts',
+  'mementos/create.ts',
+  'mementos/index.ts',
   'oauth/userinfo.ts',
+  'organizations/[id]/index.ts',
+  'organizations/index.ts',
+  'reg-invites/index.ts',
+  'settings/fetch.ts',
+  'settings/serverConfig.ts',
   'transforms/batch.ts',
   'transforms/batch/[id].ts',
+  'usage/index.ts',
   'user-api-keys/[id]/callback-secret.ts',
   'users/[id]/index.ts',
-  'v1/delegations/index.ts',
-  'v1/delegations/[id].ts',
-  'v1/obligations/index.ts',
-  'v1/obligations/[id].ts',
+  'users/index.ts',
   'v1/completion-runs/[runId]/evaluation.ts',
+  'v1/delegations/[id].ts',
+  'v1/delegations/index.ts',
+  'v1/obligations/[id].ts',
+  'v1/obligations/index.ts',
 ];
 
 // Scope-less credential and account routes. They stay closed only while they declare no exchange scope.
