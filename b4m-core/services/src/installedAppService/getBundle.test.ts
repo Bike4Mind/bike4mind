@@ -76,6 +76,16 @@ describe('getBundle', () => {
     await expect(getBundle(ALICE, installed.app_id, h.adapters)).resolves.toHaveProperty('bundle');
   });
 
+  it('answers 403 while the platform Artifacts setting is off', async () => {
+    const installed = await installReact(ALICE, 'a1');
+    h.setArtifactsEnabled(false);
+
+    await expect(getBundle(ALICE, installed.app_id, h.adapters)).rejects.toThrow(ForbiddenError);
+
+    h.setArtifactsEnabled(true);
+    await expect(getBundle(ALICE, installed.app_id, h.adapters)).resolves.toHaveProperty('bundle');
+  });
+
   it('revokes the install for good when the pinned artifact is deleted', async () => {
     const installed = await installReact(ALICE, 'a1');
     h.updateArtifact('a1', { deletedAt: new Date('2026-12-01T00:00:00Z') });

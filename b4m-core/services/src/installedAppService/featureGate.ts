@@ -3,7 +3,8 @@ import { resolveScopedSetting, scopeForCaller } from '../settings';
 import { currentTime, type InstalledAppCoreAdapters } from './adapters';
 
 /**
- * Whether installed apps are on for a user in `memberOrgIds`. Every one of those organizations must
+ * Whether installed apps are on for a user in `memberOrgIds`. Off whenever the platform `EnableArtifacts`
+ * setting is off, as with callable functions. Otherwise every one of those organizations must
  * allow them: an organization that turns the feature off turns it off for its members, whatever the
  * artifact's origin. A user in no organization gets the platform value. Read failures throw.
  */
@@ -12,6 +13,10 @@ export async function installedAppsEnabledFor(
   memberOrgIds: readonly string[],
   adapters: Pick<InstalledAppCoreAdapters, 'db'>
 ): Promise<boolean> {
+  const artifacts = await resolveScopedSetting('EnableArtifacts', scopeForCaller({ userId }), adapters.db.settings, {
+    readFailureMode: 'throw',
+  });
+  if (artifacts.value !== true) return false;
   const scopes =
     memberOrgIds.length > 0
       ? memberOrgIds.map(organizationId => scopeForCaller({ userId, organizationId }))

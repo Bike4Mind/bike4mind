@@ -191,6 +191,12 @@ describe('install', () => {
       expect(h.installedApps.rows).toHaveLength(0);
     });
 
+    it('refuses every install when the platform turns Artifacts off', async () => {
+      h.setArtifactsEnabled(false);
+      await expect(installAs(ALICE, ART)).rejects.toThrow(ForbiddenError);
+      expect(h.installedApps.rows).toHaveLength(0);
+    });
+
     it('refuses when any organization the caller belongs to turns it off, even for a personal artifact', async () => {
       h.joinOrg(ALICE, ORG_A);
       h.joinOrg(ALICE, ORG_B);
