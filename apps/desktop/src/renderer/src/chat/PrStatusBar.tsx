@@ -78,7 +78,7 @@ export function PrHeadline({ state }: { state: PrBarState }) {
     <Stack direction="row" alignItems="center" spacing={0.75} sx={{ minWidth: 0 }} data-testid="pr-bar-headline">
       <StateIcon state={state} />
       <Typography level="body-xs" fontWeight="lg" noWrap>{`#${binding.number}`}</Typography>
-      {snapshot && (
+      {snapshot && !isReviewerBinding(binding) && (
         <DiffCount
           added={snapshot.additions}
           removed={snapshot.deletions}
@@ -213,7 +213,8 @@ export function PrStatusBar({
         </Typography>
       ) : (
         <>
-          {snapshot && (
+          {/* A reviewer is not the one changing the branch, so its name and diff are noise there. */}
+          {snapshot && !reviewer && (
             <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0 }}>
               <Tooltip title={snapshot.headRefName} size="sm" variant="soft" placement="left">
                 <Typography
