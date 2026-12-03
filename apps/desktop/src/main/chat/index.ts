@@ -672,6 +672,7 @@ export function registerChat(
     path: join(userData, 'pull-requests.json'),
     reviewsPath: join(userData, 'review-targets.json'),
     autoFixAttemptsPath: join(userData, 'auto-fix-attempts.json'),
+    automationDefaultsPath: join(userData, 'pr-automation-defaults.json'),
     chat: () => service,
     store,
     logger,

@@ -34,6 +34,13 @@ import { ConnectionsSettings, connectionsAttention, connectionsSummary } from '.
 import { ModelServersSettings, modelServersSummary, useModelServers } from './ModelServersSettings';
 import { WorktreesSettings } from './WorktreesSettings';
 import { AutoFixAttemptsSettings, autoFixAttemptsSummary, useAutoFixAttempts } from './AutoFixAttemptsSettings';
+import {
+  PrAutomationDefaultsSettings,
+  prAutomationDefaultsSummary,
+  usePrAutomationDefaults,
+} from './PrAutomationDefaultsSettings';
+import type { PrAutomationDefaults } from '@shared/prAutomationDefaults';
+import type { PrOption } from '@shared/pullRequest';
 import { TurnExtensionsSettings, turnExtensionsSummary, useTurnExtensions } from './TurnExtensionsSettings';
 import { shellSandboxSummary, useShellSandbox } from './ShellSandboxSetting';
 import type { ShellSandboxSetting } from '@shared/chat';
@@ -230,6 +237,22 @@ function worktreeEntry(enabled: boolean, toggle: () => void): ConfigEntry {
         }}
       />
     ),
+  };
+}
+
+function prAutomationDefaultsEntry(
+  defaults: PrAutomationDefaults | null,
+  onChange: (option: PrOption, enabled: boolean) => void,
+  error: string | null
+): ConfigEntry {
+  return {
+    id: 'pr-automation-defaults',
+    icon: <PullRequestIcon />,
+    label: 'Pull request automations',
+    summary: prAutomationDefaultsSummary(defaults),
+    description:
+      'Which boxes on the pull request bar start ticked when a conversation gets a new pull request. You can still change them for each one.',
+    control: <PrAutomationDefaultsSettings defaults={defaults} onChange={onChange} error={error} />,
   };
 }
 
@@ -823,6 +846,7 @@ function useSettingsEntries(
   const setSortByAttention = usePrAttentionSort(state => state.setSortByAttention);
   const [orchestratorSound, toggleOrchestratorSound] = useOrchestratorSound();
   const [autoFixAttempts, setAutoFixAttempts, autoFixAttemptsError] = useAutoFixAttempts();
+  const [prDefaults, setPrDefault, prDefaultsError] = usePrAutomationDefaults();
   const [turnExtensions, setTurnExtensions, turnExtensionsError] = useTurnExtensions();
   const [shellSandbox, setShellSandbox, shellSandboxError] = useShellSandbox();
   const [menuBar, toggleMenuBar] = useMenuBarSetting();
@@ -845,6 +869,7 @@ function useSettingsEntries(
     orchestratorSoundMixEntry(),
     spawnLocationEntry(spawnLocation, setSpawnLocation),
     worktreeEntry(worktreeDefault, toggleWorktreeDefault),
+    prAutomationDefaultsEntry(prDefaults, (option, enabled) => void setPrDefault(option, enabled), prDefaultsError),
     autoFixAttemptsEntry(autoFixAttempts, next => void setAutoFixAttempts(next), autoFixAttemptsError),
     turnExtensionsEntry(turnExtensions, next => void setTurnExtensions(next), turnExtensionsError),
     {
