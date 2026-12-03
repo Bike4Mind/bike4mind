@@ -76,6 +76,16 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     }
   ),
   broker(
+    'queue:infra/dataRetentionEnforcement.ts:dataRetentionEnforcementDlq',
+    'c7620000ae0dad42c9d853aa7f1cedb4f481a34159d152daf09ba9d0e77fdb1c'
+  ),
+  gapBecause(
+    'schedule:infra/dataRetentionEnforcement.ts:dataRetentionEnforcement',
+    '0403536db9935a752b5bda678197ebaf98cc3078f5d69f1f96a67f6a65550c39',
+    'Data-subject retention enforcement is not scheduled on self-host yet; its run metrics use hosted CloudWatch.',
+    ['cloudwatch:PutMetricData']
+  ),
+  broker(
     'queue:infra/adminMorningBrief.ts:adminMorningBriefDlq',
     '924cc3b4b957815197b48d2b07e01f4f3e0232a7abb28c84013680c7c0790a3e'
   ),
