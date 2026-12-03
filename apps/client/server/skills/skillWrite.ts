@@ -103,10 +103,16 @@ export async function insertSkill(
 }
 
 // The scan and its classifier bring the LLM backends, which only a global skill's update needs.
-// Shared by concurrent updates: under vitest, a second concurrent import() of a mocked module gets the real one.
+// Concurrent updates share one in-flight load; a failed load is retried by the next update.
 let skillScanModules: ReturnType<typeof importSkillScan> | undefined;
 function importSkillScan() {
   return Promise.all([import('@server/skillMarket/globalSkillUpdate'), import('@server/skillMarket/classifySkill')]);
+}
+function loadSkillScan() {
+  return (skillScanModules ??= importSkillScan().catch(error => {
+    skillScanModules = undefined;
+    throw error;
+  }));
 }
 
 /**
@@ -138,7 +144,7 @@ export async function applySkillUpdate(
 
   const scanMode = globalSkillScanFor(skill, patch, actor);
   if (scanMode !== 'none') {
-    const [{ scanGlobalSkillUpdate }, { getOperationsClassifierLlm }] = await (skillScanModules ??= importSkillScan());
+    const [{ scanGlobalSkillUpdate }, { getOperationsClassifierLlm }] = await loadSkillScan();
     await scanGlobalSkillUpdate({ ...skill, ...patch }, scanMode, req, res, {
       getClassifier: () => getOperationsClassifierLlm(req.logger, actor.id),
       logger: req.logger,
