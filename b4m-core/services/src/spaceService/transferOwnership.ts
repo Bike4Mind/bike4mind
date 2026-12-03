@@ -71,8 +71,6 @@ export async function transferOwnership(
     actorUserId: user.id,
     action: 'ownership.transferred',
     targetUserId: newOwnerId,
-    oldRole: 'admin',
-    newRole: 'admin',
     metadata: { parentCleared: clearParent },
   });
   return updated;

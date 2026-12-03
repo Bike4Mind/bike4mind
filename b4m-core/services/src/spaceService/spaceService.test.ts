@@ -335,8 +335,6 @@ describe('spaceService', () => {
         actorUserId: 'owner',
         action: 'ownership.transferred',
         targetUserId: 'admin',
-        oldRole: 'admin',
-        newRole: 'admin',
         metadata: { parentCleared: false },
       });
     });
