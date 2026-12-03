@@ -26,7 +26,7 @@ The table gives examples of current route coverage. A permission does not automa
 | `users:export` | Request and download a data subject export of a user's account (step-up verification required) |
 | `settings:manage` | Edit admin settings, manage tags and modals, configure Slack workspaces and start a Slack app install, manage partner signup rules, and recalculate a user's storage usage |
 | `models:curate` | Publish curated model catalog versions |
-| `analytics:read` | Open the Dashboard, Revenue & payments, and Credits tabs and read the reports behind them (see [Analytics access](#analytics-access)) |
+| `analytics:read` | Open the Dashboard, Revenue & payments, and Credits tabs and read the reports behind them, which include payer and subscriber names and emails (see [Analytics access](#analytics-access)) |
 | `credits:self_grant` | Add credits to your own account, or an organization you belong to, without a second admin approving (see [Credit grants to your own account](#credit-grants-to-your-own-account)). Super Admins hold it |
 | `credits:approve_self_grant` | Approve credits another admin adds to their own account, or an organization they belong to. Super Admins hold it |
 
@@ -58,7 +58,7 @@ Credit, grant, and subscription reads accept either `support:read` or `credits:a
 
 ## Analytics access
 
-`analytics:read` opens the Dashboard, Revenue & payments, and Credits tabs and the reports only they use. `support:read` alone no longer opens those tabs. Reads those tabs share with other pages, such as the model price list and the analytics overview, accept either `support:read` or `analytics:read`. The Analytics tab still opens with `support:read`. The Billing role template includes `analytics:read`. A role created from that template earlier keeps the permissions it was created with, so add `analytics:read` to it to keep its holders on Revenue & payments. Subscription tile sparklines also need `analytics:read`.
+`analytics:read` opens the Dashboard, Revenue & payments, and Credits tabs and the reports only they use. `support:read` alone no longer opens those tabs. Reads those tabs share with other pages, such as the model price list and the analytics overview, accept either `support:read` or `analytics:read`. The Analytics tab still opens with `support:read`. The Billing role template includes `analytics:read`. A role created from that template earlier keeps the permissions it was created with, so add `analytics:read` to it to keep its holders on Revenue & payments. Subscription tile sparklines also need `analytics:read`. The Credits tab's User credits list stays full-admin-only: `analytics:read` opens Economy, Margins, Org usage, API usage, Side apps, ElevenLabs, Ledger and Adjustments, but not the user search.
 
 As a credit delegate, you cannot change your own account, an account with admin access, or an organization you belong to. This includes organizations you own, administer, or have joined. Full administrators retain their existing action-specific self-target checks. Grants above the configured approval threshold require a different approver with `credits:adjust`.
 

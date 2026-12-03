@@ -149,7 +149,10 @@ export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string;
   'users:export': { label: 'Export user data', description: "Download a user's data subject export." },
   'settings:manage': { label: 'Manage settings', description: 'Change admin settings, tags and product access.' },
   'models:curate': { label: 'Curate models', description: 'Change which models are offered.' },
-  'analytics:read': { label: 'Analytics read', description: 'View the Dashboard, Revenue and Credits tabs.' },
+  'analytics:read': {
+    label: 'Analytics read',
+    description: 'View the Dashboard, Revenue and Credits tabs, including payer and subscriber names and emails.',
+  },
   'credits:self_grant': {
     label: 'Self-grant credits',
     description: 'Add credits to their own account without a second admin approving. Super Admins hold it.',
