@@ -102,7 +102,7 @@ export async function apiReadApiKeyTrustSettings(
   adminToken: string
 ): Promise<ApiKeyTrustSettings> {
   const settings = await apiFetchSettings(request, adminToken);
-  const read = <K extends keyof typeof settingsMap>(key: K) =>
+  const read = <K extends keyof typeof settingsMap & string>(key: K) =>
     settings.has(key) ? settings.get(key) : settingsMap[key].schema.parse(undefined);
   return {
     gateEnabled: read('apiKeyTrustGateEnabled') as boolean,
