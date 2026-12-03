@@ -326,6 +326,46 @@ describe('KnowledgeViewer following a reply before any card has resolved its ide
       Promise.resolve({ data: url === '/api/artifacts/by-identifier' ? { artifact: id ? { id } : null } : {} })
     );
 
+  const openUncachedSavedViewer = async (identifier: string, rowId: string) => {
+    h.useRealResolverCache = true;
+    h.api.get.mockImplementation((url: string, options?: { params?: { identifier?: string } }) =>
+      Promise.resolve({
+        data:
+          url === '/api/artifacts/by-identifier'
+            ? {
+                artifact: {
+                  id: options?.params?.identifier === identifier ? rowId : `saved-${options?.params?.identifier}`,
+                },
+              }
+            : {},
+      })
+    );
+    const resolver = renderHook(() => useArtifactIdResolver());
+    const resolvedId = await resolver.result.current.resolveArtifactId(
+      'html',
+      identifier,
+      V1,
+      'message-1',
+      0,
+      SESSION_ID
+    );
+    expect(resolvedId).toBe(rowId);
+    resolver.unmount();
+
+    const viewer = render(viewerTree());
+    openInViewer(htmlArtifact(resolvedId, 'Saved flyer', V1));
+    // The resolver cache can evict an entry independently of the viewer's retained tabs.
+    await Promise.all(
+      Array.from({ length: 501 }, (_, index) =>
+        findArtifactIdForIdentifier('html', `other-saved-row-${index}`, SESSION_ID)
+      )
+    );
+    expect(getCachedArtifactId('html', identifier, SESSION_ID)).toBeNull();
+    expect(shownHtml()).toMatchObject({ id: rowId, content: V1 });
+
+    return viewer;
+  };
+
   it('follows the recorded tutorial reply for step 3 into the open viewer', async () => {
     const first = recordedFlyer(0);
     const updated = recordedFlyer(1);
@@ -427,6 +467,33 @@ describe('KnowledgeViewer following a reply before any card has resolved its ide
     }
   );
 
+  it.each([
+    ['vertical', 'horizontal'],
+    ['horizontal', 'vertical'],
+  ] as const)('follows a pending lookup when the visible viewer changes from %s to %s', async (from, to) => {
+    const lookup = Promise.withResolvers<{ data: { artifact: { id: string } } }>();
+    h.api.get.mockImplementation((url: string) =>
+      url === '/api/artifacts/by-identifier' ? lookup.promise : Promise.resolve({ data: {} })
+    );
+    render(viewerTree());
+    openInViewer(htmlArtifact(ROW_ID, 'Plant swap flyer', V1));
+    act(() => setSessionLayout({ layout: from }));
+    sendMessage();
+    const message = {
+      action: 'streamed_chat_completion',
+      quest: { id: 'visible-layout-reply', sessionId: SESSION_ID, status: 'done', replies: [flyerBlock(V2)] },
+    } as unknown as IMessageDataToClient;
+    const handled = Promise.all([...h.handlers].map(handler => (handler as Handler)(message)));
+    await vi.waitFor(() => expect(h.api.get).toHaveBeenCalledWith('/api/artifacts/by-identifier', expect.anything()));
+    act(() => setSessionLayout({ layout: to }));
+    await act(async () => {
+      lookup.resolve({ data: { artifact: { id: ROW_ID } } });
+      await handled;
+    });
+    expect(useSessionLayout.getState().layout).toBe(to);
+    expect(shownHtml()).toMatchObject({ id: ROW_ID, content: V2 });
+  });
+
   it('leaves the reply unhandled while no row exists, so a later frame for it can still move the viewer', async () => {
     rowLookup(null);
     render(viewerTree());
@@ -444,43 +511,9 @@ describe('KnowledgeViewer following a reply before any card has resolved its ide
   it.each(['reopened viewer', 'same viewer'] as const)(
     'ignores an old lookup after a manual choice and another send in the %s',
     async viewerLifetime => {
-      h.useRealResolverCache = true;
       const identifier = 'retained-saved-row';
       const rowId = 'saved-row-for-lifetime-regression';
-      h.api.get.mockImplementation((url: string, options?: { params?: { identifier?: string } }) =>
-        Promise.resolve({
-          data:
-            url === '/api/artifacts/by-identifier'
-              ? {
-                  artifact: {
-                    id: options?.params?.identifier === identifier ? rowId : `saved-${options?.params?.identifier}`,
-                  },
-                }
-              : {},
-        })
-      );
-      const resolver = renderHook(() => useArtifactIdResolver());
-      const resolvedId = await resolver.result.current.resolveArtifactId(
-        'html',
-        identifier,
-        V1,
-        'message-1',
-        0,
-        SESSION_ID
-      );
-      expect(resolvedId).toBe(rowId);
-      resolver.unmount();
-
-      const originalViewer = render(viewerTree());
-      openInViewer(htmlArtifact(resolvedId, 'Saved flyer', V1));
-      // The resolver cache can evict an entry independently of the viewer's retained tabs.
-      await Promise.all(
-        Array.from({ length: 501 }, (_, index) =>
-          findArtifactIdForIdentifier('html', `other-saved-row-${index}`, SESSION_ID)
-        )
-      );
-      expect(getCachedArtifactId('html', identifier, SESSION_ID)).toBeNull();
-      expect(shownHtml()).toMatchObject({ id: rowId, content: V1 });
+      const originalViewer = await openUncachedSavedViewer(identifier, rowId);
 
       const pendingLookup = Promise.withResolvers<{ data: { artifact: { id: string } } }>();
       h.api.get.mockClear();
@@ -520,4 +553,102 @@ describe('KnowledgeViewer following a reply before any card has resolved its ide
       expect(shownHtml()).toMatchObject({ id: rowId, content: V3 });
     }
   );
+
+  it('shows the newest of overlapping finished replies sharing one pending lookup', async () => {
+    const identifier = 'overlapping-reply-artifact';
+    const rowId = 'overlapping-reply-row';
+    await openUncachedSavedViewer(identifier, rowId);
+    const lookup = Promise.withResolvers<{ data: { artifact: { id: string } } }>();
+    h.api.get.mockClear();
+    h.api.get.mockImplementation((url: string) =>
+      url === '/api/artifacts/by-identifier' ? lookup.promise : Promise.resolve({ data: {} })
+    );
+    sendMessage();
+    const startReply = (id: string, content: string) => {
+      const message = {
+        action: 'streamed_chat_completion',
+        quest: { id, sessionId: SESSION_ID, status: 'done', replies: [flyerBlock(content, identifier)] },
+      } as unknown as IMessageDataToClient;
+      return Promise.all([...h.handlers].map(handler => (handler as Handler)(message)));
+    };
+    const first = startReply('earlier-finished-reply', V2);
+    const second = startReply('later-finished-reply', V3);
+    await vi.waitFor(() => expect(h.api.get).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      lookup.resolve({ data: { artifact: { id: rowId } } });
+      await Promise.all([first, second]);
+    });
+    expect(shownHtml()).toMatchObject({ id: rowId, content: V3 });
+  });
+
+  it('does not roll back a newer reply when an older reply lookup completes last', async () => {
+    const identifier = 'reordered-reply-artifact';
+    const rowId = 'reordered-reply-row';
+    await openUncachedSavedViewer(identifier, rowId);
+    const shownLookup = Promise.withResolvers<{ data: { artifact: { id: string } } }>();
+    const otherLookup = Promise.withResolvers<{ data: { artifact: { id: string } } }>();
+    h.api.get.mockClear();
+    h.api.get.mockImplementation((url: string, options?: { params?: { identifier?: string } }) => {
+      if (url !== '/api/artifacts/by-identifier') return Promise.resolve({ data: {} });
+      return options?.params?.identifier === identifier ? shownLookup.promise : otherLookup.promise;
+    });
+    sendMessage();
+    const message = {
+      action: 'streamed_chat_completion',
+      quest: {
+        id: 'older-multiple-artifacts',
+        sessionId: SESSION_ID,
+        status: 'done',
+        replies: [flyerBlock(V2, identifier) + '\n' + flyerBlock(page('Other artifact'), 'another-artifact')],
+      },
+    } as unknown as IMessageDataToClient;
+    const older = Promise.all([...h.handlers].map(handler => (handler as Handler)(message)));
+    await vi.waitFor(() => expect(h.api.get).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      shownLookup.resolve({ data: { artifact: { id: rowId } } });
+      await vi.waitFor(() => expect(getCachedArtifactId('html', identifier, SESSION_ID)).toBe(rowId));
+    });
+    expect(shownHtml()).toMatchObject({ id: rowId, content: V1 });
+    await deliverReply('newer-matching-reply', flyerBlock(V3, identifier));
+    expect(shownHtml()).toMatchObject({ id: rowId, content: V3 });
+    await act(async () => {
+      otherLookup.resolve({ data: { artifact: { id: 'unrelated-row' } } });
+      await older;
+    });
+    expect(shownHtml()).toMatchObject({ id: rowId, content: V3 });
+  });
+
+  it('still applies an older matching reply when a newer unrelated lookup finishes first', async () => {
+    const identifier = 'matching-before-unrelated';
+    const rowId = 'matching-before-unrelated-row';
+    await openUncachedSavedViewer(identifier, rowId);
+    const shownLookup = Promise.withResolvers<{ data: { artifact: { id: string } } }>();
+    const otherLookup = Promise.withResolvers<{ data: { artifact: { id: string } } }>();
+    h.api.get.mockClear();
+    h.api.get.mockImplementation((url: string, options?: { params?: { identifier?: string } }) => {
+      if (url !== '/api/artifacts/by-identifier') return Promise.resolve({ data: {} });
+      return options?.params?.identifier === identifier ? shownLookup.promise : otherLookup.promise;
+    });
+    sendMessage();
+    const startReply = (id: string, reply: string) => {
+      const message = {
+        action: 'streamed_chat_completion',
+        quest: { id, sessionId: SESSION_ID, status: 'done', replies: [reply] },
+      } as unknown as IMessageDataToClient;
+      return Promise.all([...h.handlers].map(handler => (handler as Handler)(message)));
+    };
+    const matching = startReply('older-matching', flyerBlock(V2, identifier));
+    const unrelated = startReply('newer-unrelated', flyerBlock(page('Other artifact'), 'unrelated-later'));
+    await vi.waitFor(() => expect(h.api.get).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      otherLookup.resolve({ data: { artifact: { id: 'other-row' } } });
+      await unrelated;
+    });
+    expect(shownHtml()).toMatchObject({ id: rowId, content: V1 });
+    await act(async () => {
+      shownLookup.resolve({ data: { artifact: { id: rowId } } });
+      await matching;
+    });
+    expect(shownHtml()).toMatchObject({ id: rowId, content: V2 });
+  });
 });
