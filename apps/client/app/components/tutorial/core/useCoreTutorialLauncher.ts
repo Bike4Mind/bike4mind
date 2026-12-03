@@ -1,11 +1,11 @@
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { toast } from 'sonner';
 import { walkIsCurrent, type TutorialRunModule } from '@bike4mind/common';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { useTutorialHost } from '../hostBase';
+import { notify } from '../notify';
 import { tutorialProgressKey } from '../tutorialKeys';
 import { useTutorialStoreApi } from '../useTutorialStore';
 import { useTutorialPicker } from './tutorialPickerStore';
@@ -85,7 +85,7 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
       started = await transport.start({ moduleId });
     } catch (error) {
       console.warn('Tutorial start failed', error);
-      toast(START_FAILED_NOTICE);
+      notify(START_FAILED_NOTICE);
       return;
     }
     void queryClient.invalidateQueries({ queryKey: tutorialProgressKey(apiBase) });
@@ -128,7 +128,7 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
       });
     } catch (error) {
       console.warn('Tutorial progress failed', error);
-      toast(RESUME_FAILED_NOTICE);
+      notify(RESUME_FAILED_NOTICE);
       return;
     }
     const entry = progress[moduleId];
@@ -143,10 +143,10 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
       // A transient failure must not throw the saved walk away for a fresh one.
       if (!resumeRefused(error)) {
         console.warn('Tutorial resume failed', error);
-        toast(RESUME_FAILED_NOTICE);
+        notify(RESUME_FAILED_NOTICE);
         return;
       }
-      toast(RESUME_FELL_BACK_NOTICE);
+      notify(RESUME_FELL_BACK_NOTICE);
       await startNow(moduleId);
       return;
     } finally {
