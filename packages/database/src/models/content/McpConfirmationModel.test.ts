@@ -1,7 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../__test__/createMongoServer';
-import { MCP_CONFIRMATION_TTL_MS, McpConfirmationModel, mcpConfirmationRepository } from './McpConfirmationModel';
+import {
+  MCP_CONFIRMATION_EXECUTION_BOUND_MS,
+  MCP_CONFIRMATION_OUTCOME_UNKNOWN,
+  MCP_CONFIRMATION_TTL_MS,
+  McpConfirmationModel,
+  mcpConfirmationRepository,
+} from './McpConfirmationModel';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -91,10 +97,13 @@ describe('mcpConfirmationRepository', () => {
     expect((await mcpConfirmationRepository.findById(_id))?.status).toBe('pending');
 
     await mcpConfirmationRepository.claim(_id, 'owner', NOW);
-    await mcpConfirmationRepository.settle(_id, { status: 'failed', error: 'confirmation_stale' });
+    await mcpConfirmationRepository.settle(_id, {
+      status: 'failed',
+      errorCode: 'confirmation_stale',
+      error: 'The page changed',
+    });
     const settled = await mcpConfirmationRepository.findById(_id);
-    expect(settled?.status).toBe('failed');
-    expect(settled?.error).toBe('confirmation_stale');
+    expect(settled).toMatchObject({ status: 'failed', errorCode: 'confirmation_stale', error: 'The page changed' });
 
     await mcpConfirmationRepository.settle(_id, { status: 'approved', result: {} });
     expect((await mcpConfirmationRepository.findById(_id))?.status).toBe('failed');
@@ -109,5 +118,48 @@ describe('mcpConfirmationRepository', () => {
     ]);
     expect(results.filter(Boolean)).toHaveLength(1);
     expect((await mcpConfirmationRepository.findById(_id))?.status).toBe('expired');
+  });
+
+  it('fails an action stuck executing past the bound, once, with an unknown outcome', async () => {
+    const { _id } = await create();
+    await mcpConfirmationRepository.claim(_id, 'owner', NOW);
+    const justInside = new Date(NOW.getTime() + MCP_CONFIRMATION_EXECUTION_BOUND_MS - 1);
+    expect(await mcpConfirmationRepository.failIfStuck(_id, justInside)).toBeNull();
+
+    const past = new Date(NOW.getTime() + MCP_CONFIRMATION_EXECUTION_BOUND_MS);
+    const results = await Promise.all([
+      mcpConfirmationRepository.failIfStuck(_id, past),
+      mcpConfirmationRepository.failIfStuck(_id, past),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await mcpConfirmationRepository.findById(_id)).toMatchObject({
+      status: 'failed',
+      errorCode: MCP_CONFIRMATION_OUTCOME_UNKNOWN,
+    });
+    // A late settle from the request that died does not overwrite it.
+    await mcpConfirmationRepository.settle(_id, { status: 'approved', result: {} });
+    expect((await mcpConfirmationRepository.findById(_id))?.status).toBe('failed');
+  });
+
+  it('reports an allowance entry in use while a sibling holding it ran, runs or may have run', async () => {
+    const c1 = await create();
+    const c2 = await create();
+    const inUse = () => mcpConfirmationRepository.allowanceInUse('owner', 'action-1', c2._id);
+    expect(await inUse()).toBe(false);
+    await mcpConfirmationRepository.claim(c1._id, 'owner', NOW);
+    expect(await inUse()).toBe(true);
+    await mcpConfirmationRepository.settle(c1._id, { status: 'approved', result: {} });
+    expect(await inUse()).toBe(true);
+    expect(await mcpConfirmationRepository.allowanceInUse('owner', 'action-1', c1._id)).toBe(false);
+    expect(await mcpConfirmationRepository.allowanceInUse('owner', 'action-2', c2._id)).toBe(false);
+    expect(await mcpConfirmationRepository.allowanceInUse('someone-else', 'action-1', c2._id)).toBe(false);
+
+    await McpConfirmationModel.updateOne(
+      { _id: c1._id },
+      { $set: { status: 'failed', errorCode: MCP_CONFIRMATION_OUTCOME_UNKNOWN } }
+    );
+    expect(await inUse()).toBe(true);
+    await McpConfirmationModel.updateOne({ _id: c1._id }, { $set: { errorCode: 'confirmation_stale' } });
+    expect(await inUse()).toBe(false);
   });
 });

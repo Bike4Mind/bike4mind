@@ -9,6 +9,8 @@ const m = vi.hoisted(() => ({
     decline: vi.fn(),
     withdraw: vi.fn(),
     expireIfDue: vi.fn(),
+    failIfStuck: vi.fn(),
+    allowanceInUse: vi.fn(),
   },
   findUser: vi.fn(),
   validateById: vi.fn(),
@@ -20,6 +22,15 @@ const m = vi.hoisted(() => ({
   deletePublishedPage: vi.fn(),
   createShareLink: vi.fn(),
   finalizeBundle: vi.fn(),
+  publishStoredArtifact: vi.fn(),
+  republishStoredArtifact: vi.fn(),
+  unpublishStoredArtifact: vi.fn(),
+  loadArtifactForPublish: vi.fn(),
+  resolveFileSource: vi.fn(),
+  buildResolver: vi.fn(),
+  restorePublishedVersion: vi.fn(),
+  createAnnotation: vi.fn(),
+  updateAnnotation: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -37,9 +48,9 @@ vi.mock('@bike4mind/server-utils/auth/adminRoles', () => ({ resolveRoleAdminPerm
 vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({ isApiKeyAccessAllowed: m.accessAllowed }));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({ assertOutboundActionAllowed: m.assertOutbound }));
 vi.mock('@server/billing/apiKeyBillingOrg', () => ({ apiKeyBillingOrgId: () => 'org-of-key' }));
-vi.mock('@server/artifacts/publishStoredArtifactHelpers', () => ({ loadArtifactForPublish: vi.fn() }));
+vi.mock('@server/artifacts/publishStoredArtifactHelpers', () => ({ loadArtifactForPublish: m.loadArtifactForPublish }));
 vi.mock('@server/publish/v1PublishedPageRoute', () => ({ toBundlePublisher: (u: unknown) => u }));
-vi.mock('./annotations', () => ({ createAnnotation: vi.fn() }));
+vi.mock('./annotations', () => ({ createAnnotation: m.createAnnotation, updateAnnotation: m.updateAnnotation }));
 vi.mock('./managePublishedPages', () => ({
   updatePublishedPage: m.updatePublishedPage,
   deletePublishedPage: m.deletePublishedPage,
@@ -47,12 +58,12 @@ vi.mock('./managePublishedPages', () => ({
 vi.mock('./publishBundle', () => ({ finalizeBundle: m.finalizeBundle }));
 vi.mock('./publishRateLimit', () => ({ refundPublishAction: m.refund }));
 vi.mock('./publishStoredArtifact', () => ({
-  publishStoredArtifact: vi.fn(),
-  republishStoredArtifact: vi.fn(),
-  unpublishStoredArtifact: vi.fn(),
+  publishStoredArtifact: m.publishStoredArtifact,
+  republishStoredArtifact: m.republishStoredArtifact,
+  unpublishStoredArtifact: m.unpublishStoredArtifact,
 }));
-vi.mock('./resolvePublishFileSource', () => ({ buildPublishFileSourceResolver: vi.fn() }));
-vi.mock('./restorePublishedVersion', () => ({ restorePublishedVersion: vi.fn() }));
+vi.mock('./resolvePublishFileSource', () => ({ buildPublishFileSourceResolver: m.buildResolver }));
+vi.mock('./restorePublishedVersion', () => ({ restorePublishedVersion: m.restorePublishedVersion }));
 vi.mock('./shareLinks', () => ({ createShareLink: m.createShareLink }));
 
 import {
@@ -107,6 +118,17 @@ beforeEach(() => {
   m.assertOutbound.mockResolvedValue(undefined);
   m.refund.mockResolvedValue(undefined);
   m.updatePublishedPage.mockResolvedValue(undefined);
+  m.repo.allowanceInUse.mockResolvedValue(false);
+  m.repo.failIfStuck.mockResolvedValue(null);
+  m.buildResolver.mockReturnValue(m.resolveFileSource);
+  m.loadArtifactForPublish.mockResolvedValue({ artifact: { id: 'art-1' }, content: 'html' });
+});
+
+const credentialFor = (operation: string, frozen: Row) => ({
+  billingOrganizationId: 'org-of-key',
+  keyId: 'key-1',
+  exposureCeiling: 'private',
+  confirmation: { id: ID, operation, frozen },
 });
 
 describe('approveMcpConfirmation', () => {
@@ -189,7 +211,10 @@ describe('approveMcpConfirmation', () => {
     const settled = await approveMcpConfirmation(ID, OWNER, logger);
 
     expect(m.updatePublishedPage).not.toHaveBeenCalled();
-    expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'failed', error: 'credential_revoked' });
+    expect(m.repo.settle).toHaveBeenCalledWith(
+      ID,
+      expect.objectContaining({ status: 'failed', errorCode: 'credential_revoked' })
+    );
     expect(m.refund).toHaveBeenCalledTimes(1);
     expect(settled.status).toBe('failed');
   });
@@ -202,7 +227,10 @@ describe('approveMcpConfirmation', () => {
     await approveMcpConfirmation(ID, OWNER, logger);
 
     expect(m.updatePublishedPage).not.toHaveBeenCalled();
-    expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'failed', error: 'credential_revoked' });
+    expect(m.repo.settle).toHaveBeenCalledWith(
+      ID,
+      expect.objectContaining({ status: 'failed', errorCode: 'credential_revoked' })
+    );
   });
 
   it('records the service refusal code when policy changed since the action was frozen, and refunds', async () => {
@@ -214,7 +242,11 @@ describe('approveMcpConfirmation', () => {
 
     await approveMcpConfirmation(ID, OWNER, logger);
 
-    expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'failed', error: 'public_sharing_blocked' });
+    expect(m.repo.settle).toHaveBeenCalledWith(ID, {
+      status: 'failed',
+      errorCode: 'public_sharing_blocked',
+      error: 'Your organization does not allow public links',
+    });
     expect(m.refund).toHaveBeenCalledWith(OWNER, 'action-1');
   });
 
@@ -225,7 +257,175 @@ describe('approveMcpConfirmation', () => {
 
     await approveMcpConfirmation(ID, OWNER, logger);
 
-    expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'failed', error: 'The action failed' });
+    expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'failed', errorCode: null, error: 'The action failed' });
+  });
+
+  const OPS: [string, Row, () => unknown, Row, Row][] = [
+    [
+      'finalize',
+      { params: { draftId: 'draft-1' } },
+      () => m.finalizeBundle,
+      { user: ownerUser, logger, draftId: 'draft-1', resolveFileSource: m.resolveFileSource },
+      { public_id: 'pg-new' },
+    ],
+    [
+      'publishStored',
+      { params: { artifactId: 'art-1', slug: 'notes', visibility: 'public', accessGate: null } },
+      () => m.publishStoredArtifact,
+      {
+        user: ownerUser,
+        artifact: { id: 'art-1' },
+        content: 'html',
+        logger,
+        slug: 'notes',
+        visibility: 'public',
+        accessGate: undefined,
+      },
+      { public_id: 'pg-new' },
+    ],
+    [
+      'republishStored',
+      { params: { artifactId: 'art-1' } },
+      () => m.republishStoredArtifact,
+      { user: ownerUser, artifact: { id: 'art-1' }, content: 'html', logger },
+      { public_id: 'pg-new' },
+    ],
+    [
+      'updateSettings',
+      { params: { patch: { visibility: 'public' } } },
+      () => m.updatePublishedPage,
+      { user: ownerUser, logger, publicId: 'pg1', patch: { visibility: 'public' } },
+      { public_id: 'pg1' },
+    ],
+    [
+      'createShareLink',
+      { params: { regenerate: true, additional: false, expiresAt: '2030-01-01T00:00:00.000Z' } },
+      () => m.createShareLink,
+      {
+        user: ownerUser,
+        logger,
+        publicId: 'pg1',
+        regenerate: true,
+        additional: false,
+        expiresAt: '2030-01-01T00:00:00.000Z',
+      },
+      { public_id: 'pg1', share_link_id: 'link-1', share_url: 'https://app.test/s/x' },
+    ],
+    [
+      'restore',
+      { params: { sha: 'sha-old' } },
+      () => m.restorePublishedVersion,
+      { user: ownerUser, logger, publicId: 'pg1', sha: 'sha-old' },
+      { public_id: 'pg1' },
+    ],
+    [
+      'unpublish',
+      { params: {} },
+      () => m.deletePublishedPage,
+      { user: ownerUser, logger, publicId: 'pg1' },
+      { public_id: 'pg1' },
+    ],
+    [
+      'unpublishStored',
+      { params: { artifactId: 'art-1' } },
+      () => m.unpublishStoredArtifact,
+      { user: ownerUser, artifactId: 'art-1', logger },
+      { public_id: 'pg1' },
+    ],
+    [
+      'createComment',
+      { params: { input: { body: 'hi' } } },
+      () => m.createAnnotation,
+      { user: ownerUser, logger, publicId: 'pg1', input: { body: 'hi' } },
+      { public_id: 'pg1', comment_id: 'cm-1' },
+    ],
+    [
+      'updateComment',
+      { params: { id: 'cm-1', input: { body: 'new' } } },
+      () => m.updateAnnotation,
+      { user: ownerUser, publicId: 'pg1', id: 'cm-1', input: { body: 'new' } },
+      { public_id: 'pg1', comment_id: 'cm-1' },
+    ],
+  ];
+
+  it.each(OPS)(
+    'replays %s with its frozen params and the key credential',
+    async (operation, frozen, service, args, result) => {
+      m.finalizeBundle.mockResolvedValue({ publicId: 'pg-new' });
+      m.publishStoredArtifact.mockResolvedValue({ publicId: 'pg-new' });
+      m.republishStoredArtifact.mockResolvedValue({ publicId: 'pg-new' });
+      m.createShareLink.mockResolvedValue({ id: 'link-1', shareUrl: 'https://app.test/s/x' });
+      m.createAnnotation.mockResolvedValue({ id: 'cm-1' });
+      m.updateAnnotation.mockResolvedValue({ id: 'cm-1' });
+      rows(row({ operation, frozen }));
+      m.repo.claim.mockResolvedValue(row({ operation, frozen, status: 'executing' }));
+
+      await approveMcpConfirmation(ID, OWNER, logger);
+
+      const fn = service() as ReturnType<typeof vi.fn>;
+      expect(fn).toHaveBeenCalledTimes(1);
+      expect(fn).toHaveBeenCalledWith({ ...args, credential: credentialFor(operation, frozen) });
+      expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'approved', result });
+    }
+  );
+
+  it.each([
+    ['the access gate refuses the key', () => m.accessAllowed.mockResolvedValue(false), 'credential_revoked'],
+    [
+      'the key now belongs to another user',
+      () => m.validateById.mockResolvedValue({ ...freshKey, userId: 'someone-else' }),
+      'credential_revoked',
+    ],
+    [
+      'the outbound gate refuses the owner',
+      () =>
+        m.assertOutbound.mockRejectedValue(new HTTPError(403, 'Verify your account', { errorCode: 'trust_required' })),
+      'trust_required',
+    ],
+  ])('fails the action when %s, runs nothing and refunds', async (_label, arrange, errorCode) => {
+    arrange();
+    rows(row());
+    m.repo.claim.mockResolvedValue(row({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.updatePublishedPage).not.toHaveBeenCalled();
+    expect(m.repo.settle).toHaveBeenCalledWith(ID, expect.objectContaining({ status: 'failed', errorCode }));
+    expect(m.refund).toHaveBeenCalledTimes(1);
+    expect(m.refund).toHaveBeenCalledWith(OWNER, 'action-1');
+  });
+
+  it('neither refunds nor reports failure when the run succeeded but recording it threw', async () => {
+    rows(row(), row({ status: 'executing' }));
+    m.repo.claim.mockResolvedValue(row({ status: 'executing' }));
+    m.repo.settle.mockRejectedValueOnce(new Error('connection reset'));
+
+    const doc = await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.updatePublishedPage).toHaveBeenCalledTimes(1);
+    expect(m.repo.settle).toHaveBeenCalledTimes(1);
+    expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'approved', result: { public_id: 'pg1' } });
+    expect(m.refund).not.toHaveBeenCalled();
+    expect(doc.status).toBe('executing');
+  });
+});
+
+describe('loadMcpConfirmation', () => {
+  it('settles an action stuck executing as failed with outcome_unknown, without a refund', async () => {
+    rows(row({ status: 'executing' }));
+    m.repo.failIfStuck.mockResolvedValue(row({ status: 'failed', errorCode: 'outcome_unknown' }));
+
+    const doc = await loadMcpConfirmation(ID, { credentialKeyId: 'key-1' });
+
+    expect(m.repo.failIfStuck).toHaveBeenCalledWith(ID);
+    expect(doc).toMatchObject({ status: 'failed', errorCode: 'outcome_unknown' });
+    expect(m.refund).not.toHaveBeenCalled();
+  });
+
+  it('leaves an action that is still within its execution bound executing', async () => {
+    rows(row({ status: 'executing' }));
+
+    expect((await loadMcpConfirmation(ID, { userId: OWNER })).status).toBe('executing');
   });
 });
 
@@ -262,6 +462,18 @@ describe('withdrawMcpConfirmation', () => {
     expect(m.repo.withdraw).toHaveBeenCalledWith(ID, { credentialKeyId: 'key-1' });
     expect(doc.status).toBe('withdrawn');
     expect(m.refund).toHaveBeenCalledTimes(1);
+    expect(m.refund).toHaveBeenCalledWith(OWNER, 'action-1');
+  });
+
+  it('keeps the allowance counted when a sibling action on the same draft was approved', async () => {
+    rows(row({ _id: 'c2', operation: 'finalize' }));
+    m.repo.withdraw.mockResolvedValue(row({ _id: 'c2', operation: 'finalize', status: 'withdrawn' }));
+    m.repo.allowanceInUse.mockResolvedValue(true);
+
+    await withdrawMcpConfirmation('c2', { credentialKeyId: 'key-1' });
+
+    expect(m.repo.allowanceInUse).toHaveBeenCalledWith(OWNER, 'action-1', 'c2');
+    expect(m.refund).not.toHaveBeenCalled();
   });
 
   it('withdraws for the owner', async () => {

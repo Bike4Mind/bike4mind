@@ -27,18 +27,20 @@ export const confirmationJob: JobKind = {
     if (res.status < 200 || res.status >= 300) {
       return { state: 'failed', error: `Confirmation lookup was refused with HTTP ${res.status}.` };
     }
-    const body = (res.json ?? {}) as { status?: unknown };
+    const body = (res.json ?? {}) as { status?: unknown; error?: unknown };
     const state = typeof body.status === 'string' ? (STATE[body.status] ?? 'pending') : 'pending';
+    const reason = typeof body.error === 'string' && body.error ? ` ${body.error}` : '';
     return {
       state,
-      ...(state === 'failed' ? { error: `Confirmation ${String(body.status)}.` } : {}),
+      ...(state === 'failed' ? { error: `Confirmation ${String(body.status)}.${reason}` } : {}),
       result: res.json,
     };
   },
 
   async stop(id, ctx, signal) {
     const res = await ctx.transport.call('withdrawMcpConfirmation', { params: { id }, signal });
-    if (res.status === 404) return false;
+    // 404: no such action. 409: it was already answered, withdrawn or expired, so nothing is left to stop.
+    if (res.status === 404 || res.status === 409) return false;
     if (res.status < 200 || res.status >= 300)
       throw new Error(`withdrawing the confirmation returned HTTP ${res.status}`);
     return true;

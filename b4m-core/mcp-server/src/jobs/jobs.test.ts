@@ -147,6 +147,14 @@ describe('wait_for_job', () => {
     expect(res.structuredContent).toMatchObject({ result: { jobs: [{ job: JOB, state }] } });
   });
 
+  it("passes on the server's reason for a failed confirmation", async () => {
+    const transport = mockTransport(async () => json(200, { status: 'failed', error: 'The key was revoked' }));
+    const res = await run(waitForJob, { jobs: [JOB] }, makeCtx({ transport }));
+    expect(res.structuredContent).toMatchObject({
+      result: { jobs: [{ state: 'failed', error: 'Confirmation failed. The key was revoked' }] },
+    });
+  });
+
   it('keeps an executing confirmation pending', async () => {
     const transport = mockTransport(async () => json(200, { status: 'executing' }));
     const p = run(waitForJob, { jobs: [JOB], max_wait_seconds: 2 }, makeCtx({ transport }));
@@ -197,6 +205,12 @@ describe('stop_job', () => {
 
   it('reports not_found for a confirmation that no longer exists', async () => {
     const res = await stopJob.handler({ job: JOB }, makeCtx({ transport: mockTransport(async () => json(404, {})) }));
+    expect(res.isError).toBeUndefined();
+    expect(res.structuredContent).toMatchObject({ status: 'done', result: { state: 'not_found' } });
+  });
+
+  it('reports not_found for a confirmation that was already answered', async () => {
+    const res = await stopJob.handler({ job: JOB }, makeCtx({ transport: mockTransport(async () => json(409, {})) }));
     expect(res.isError).toBeUndefined();
     expect(res.structuredContent).toMatchObject({ status: 'done', result: { state: 'not_found' } });
   });

@@ -37,6 +37,13 @@ export type McpConfirmationStatus = (typeof MCP_CONFIRMATION_STATUSES)[number];
 
 /** How long the owner has to answer, in ms. */
 export const MCP_CONFIRMATION_TTL_MS = 60 * 60 * 1000;
+/**
+ * How long an approved action may stay `executing`, in ms. Well past any API request's timeout, so a row
+ * still executing after it belongs to a request that died between claim and settle.
+ */
+export const MCP_CONFIRMATION_EXECUTION_BOUND_MS = 15 * 60 * 1000;
+/** A failed action's `errorCode` when its request died mid-run: the replay may or may not have written. */
+export const MCP_CONFIRMATION_OUTCOME_UNKNOWN = 'outcome_unknown';
 const PURGE_AFTER_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface McpConfirmationSummary {
@@ -58,6 +65,8 @@ export interface McpConfirmation {
   allowanceActionId: string | null;
   status: McpConfirmationStatus;
   result: Record<string, unknown> | null;
+  /** A failed action's machine-readable reason, from the error that stopped it; `error` is its message. */
+  errorCode: string | null;
   error: string | null;
   expiresAt: Date;
   purgeAt: Date;
@@ -78,6 +87,7 @@ const schema = new Schema<McpConfirmation>(
     allowanceActionId: { type: String, default: null },
     status: { type: String, enum: MCP_CONFIRMATION_STATUSES, default: 'pending' },
     result: { type: Schema.Types.Mixed, default: null },
+    errorCode: { type: String, default: null },
     error: { type: String, default: null },
     expiresAt: { type: Date, required: true },
     purgeAt: { type: Date, required: true },
@@ -131,7 +141,9 @@ export const mcpConfirmationRepository = {
   /** Records the outcome of a claimed action. */
   async settle(
     id: string,
-    outcome: { status: 'approved'; result: Record<string, unknown> } | { status: 'failed'; error: string }
+    outcome:
+      | { status: 'approved'; result: Record<string, unknown> }
+      | { status: 'failed'; errorCode: string | null; error: string }
   ): Promise<void> {
     await McpConfirmationModel.updateOne({ _id: id, status: 'executing' }, { $set: outcome }, { runValidators: true });
   },
@@ -150,6 +162,42 @@ export const mcpConfirmationRepository = {
       { $set: { status: 'withdrawn', decidedAt: now } },
       { new: true, runValidators: true }
     ).lean<McpConfirmation>();
+  },
+
+  /**
+   * Fails an action left `executing` past {@link MCP_CONFIRMATION_EXECUTION_BOUND_MS} with an unknown outcome.
+   * Resolves to the row only for the one caller whose update won.
+   */
+  async failIfStuck(id: string, now: Date = new Date()): Promise<McpConfirmation | null> {
+    return McpConfirmationModel.findOneAndUpdate(
+      {
+        _id: id,
+        status: 'executing',
+        decidedAt: { $lte: new Date(now.getTime() - MCP_CONFIRMATION_EXECUTION_BOUND_MS) },
+      },
+      {
+        $set: {
+          status: 'failed',
+          errorCode: MCP_CONFIRMATION_OUTCOME_UNKNOWN,
+          error: 'The action was interrupted; it may or may not have run',
+        },
+      },
+      { new: true, runValidators: true }
+    ).lean<McpConfirmation>();
+  },
+
+  /**
+   * True when another of the user's actions holding the same allowance entry ran, is running or may have
+   * run, so that entry now pays for it and must not be handed back.
+   */
+  async allowanceInUse(userId: string, allowanceActionId: string, exceptId: string): Promise<boolean> {
+    const used = await McpConfirmationModel.exists({
+      userId,
+      allowanceActionId,
+      $or: [{ status: { $in: ['executing', 'approved'] } }, { errorCode: MCP_CONFIRMATION_OUTCOME_UNKNOWN }],
+      _id: { $ne: exceptId },
+    });
+    return used !== null;
   },
 
   /** Marks a lapsed pending action expired. Resolves to the row only for the one caller whose update won. */

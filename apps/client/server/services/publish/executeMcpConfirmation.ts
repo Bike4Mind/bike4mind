@@ -55,18 +55,27 @@ export function toMcpConfirmationResource(doc: McpConfirmation): McpConfirmation
     summary: doc.summary,
     expires_at: doc.expiresAt.toISOString(),
     result: doc.result ?? undefined,
+    error_code: doc.errorCode ?? undefined,
     error: doc.error ?? undefined,
   };
 }
 
-/** Hands back the allowance an upload took for a publish that will now never run. */
+/**
+ * Hands back the allowance an upload took for a publish that will now never run. Each finalize of one draft
+ * freezes its own action around the draft's single allowance entry, so the entry stays counted while a
+ * sibling action holding it ran, runs or may have run.
+ */
 async function refundAllowance(doc: McpConfirmation): Promise<void> {
-  if (doc.allowanceActionId) await refundPublishAction(doc.userId, doc.allowanceActionId);
+  if (!doc.allowanceActionId) return;
+  if (await mcpConfirmationRepository.allowanceInUse(doc.userId, doc.allowanceActionId, doc._id)) return;
+  await refundPublishAction(doc.userId, doc.allowanceActionId);
 }
 
 /**
  * Loads an action for `access`, expiring it on the way if it lapsed (refunding once, for whichever caller
- * wins the update). Anyone else's action is a 404, exactly like a missing one.
+ * wins the update). An action left `executing` by a request that died is settled `failed` with
+ * `outcome_unknown` and is not refunded, since its replay may have published. Anyone else's action is a
+ * 404, exactly like a missing one.
  */
 export async function loadMcpConfirmation(
   id: string,
@@ -80,6 +89,10 @@ export async function loadMcpConfirmation(
     const expired = await mcpConfirmationRepository.expireIfDue(id);
     if (expired) await refundAllowance(expired);
     return (await mcpConfirmationRepository.findById(id)) ?? doc;
+  }
+  if (doc.status === 'executing') {
+    const failed = await mcpConfirmationRepository.failIfStuck(id);
+    if (failed) return failed;
   }
   return doc;
 }
@@ -250,20 +263,29 @@ export async function approveMcpConfirmation(id: string, approverId: string, log
   const claimed = await mcpConfirmationRepository.claim(id, approverId);
   if (!claimed) notAnswerable((await mcpConfirmationRepository.findById(id)) ?? doc);
 
+  let result: Record<string, unknown>;
   try {
-    const result = await replay(claimed, logger);
-    await mcpConfirmationRepository.settle(id, { status: 'approved', result });
+    result = await replay(claimed, logger);
   } catch (error) {
     const code =
       error instanceof HTTPError && typeof error.additionalInfo?.errorCode === 'string'
         ? error.additionalInfo.errorCode
-        : undefined;
+        : null;
     if (!(error instanceof HTTPError)) logger.error(`[PUBLISH] confirmed action ${id} failed`, error);
     await mcpConfirmationRepository.settle(id, {
       status: 'failed',
-      error: code ?? (error instanceof HTTPError ? error.message : 'The action failed'),
+      errorCode: code,
+      error: error instanceof HTTPError ? error.message : 'The action failed',
     });
     await refundAllowance(claimed);
+    return (await mcpConfirmationRepository.findById(id)) ?? claimed;
+  }
+  // Outside the replay's try: the action ran, so a failed settle must neither refund nor report it failed.
+  // The row stays `executing` until loadMcpConfirmation settles it `outcome_unknown`.
+  try {
+    await mcpConfirmationRepository.settle(id, { status: 'approved', result });
+  } catch (error) {
+    logger.error(`[PUBLISH] confirmed action ${id} ran but could not be recorded`, error);
   }
   return (await mcpConfirmationRepository.findById(id)) ?? claimed;
 }
