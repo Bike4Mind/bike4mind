@@ -220,6 +220,60 @@ describe('GET /api/v1/data-lakes', () => {
     }
   });
 
+  describe('public_lakes', () => {
+    const ID = (n: number) => `65b00000000000000000000${n}`;
+    const mixedRows = () => [
+      { ...lakeConfig(ID(1)), isOwn: true, isPublic: true },
+      { ...lakeConfig(ID(2)), isPublic: true },
+      { ...lakeConfig(ID(3)), isPublic: true, organizationId: 'org1' },
+      { ...lakeConfig(ID(4)), isPublic: true },
+      { ...lakeConfig(ID(5)), isPublic: true, requiredUserTag: 'vip' },
+      { ...lakeConfig(ID(6)), isPublic: true },
+    ];
+    const followingTwo = () => {
+      const resolved = callerFollowing([ID(2)]);
+      return {
+        ...resolved,
+        caller: { ...resolved.caller, organizationIds: ['org1'], grantedLakeIds: [ID(4)], userTags: ['vip'] },
+      };
+    };
+    const reasons = (body: { data: Array<{ id: string; access_reason: string }> }) =>
+      Object.fromEntries(body.data.map(l => [l.id, l.access_reason]));
+
+    beforeEach(() => {
+      mockListDataLakes.mockResolvedValue(mixedRows());
+      mockResolveCaller.mockResolvedValue(followingTwo());
+    });
+
+    it('keeps an unfollowed public lake by default', async () => {
+      const body = (await run())._getJSONData();
+      expect(reasons(body)[ID(6)]).toBe('public');
+      expect(body.data).toHaveLength(6);
+    });
+
+    it("drops only the unfollowed public lake with 'followed'", async () => {
+      const body = (await run({ public_lakes: 'followed' }))._getJSONData();
+      expect(ListDataLakesResponseSchema.safeParse(body).success).toBe(true);
+      expect(reasons(body)).toEqual({
+        [ID(1)]: 'owner',
+        [ID(2)]: 'followed',
+        [ID(3)]: 'organization',
+        [ID(4)]: 'shared',
+        [ID(5)]: 'tag',
+      });
+    });
+
+    it("keeps every public lake with 'followed' while EnableLakeFollow is off", async () => {
+      mockResolveCaller.mockResolvedValue({ ...followingTwo(), followedLakeIds: undefined });
+      const body = (await run({ public_lakes: 'followed' }))._getJSONData();
+      expect(body.data).toHaveLength(6);
+    });
+
+    it('rejects an unknown value with a 422', async () => {
+      expect((await errorOf({ public_lakes: 'some' })).name).toBe('ZodError');
+    });
+  });
+
   it('returns each lake tag, the value a session lakeScope takes', async () => {
     const body = (await run())._getJSONData();
     expect(body.data.map((lake: { datalake_tag: string }) => lake.datalake_tag)).toEqual(
