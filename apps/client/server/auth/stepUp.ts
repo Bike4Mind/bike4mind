@@ -109,10 +109,10 @@ export async function requireStepUp(req: Pick<Request, 'user'>, options: StepUpO
  * that is only bounced for verification does not spend the caller's allowance.
  */
 export const stepUpGate =
-  (options: { skip?: (req: Request) => boolean | Promise<boolean>; windowMs?: number } = {}): RequestHandler =>
+  (options: { skip?: (req: Request) => boolean | Promise<boolean> } = {}): RequestHandler =>
   async (req, _res, next) => {
     try {
-      if (!(await options.skip?.(req))) await requireStepUp(req, { windowMs: options.windowMs });
+      if (!(await options.skip?.(req))) await requireStepUp(req);
       next();
     } catch (error) {
       next(error);
@@ -120,15 +120,10 @@ export const stepUpGate =
   };
 
 /** Stamp this session as stepped up now; returns the window's end, or null if the session is gone. */
-export async function markStepUp(
-  user: StepUpUser,
-  now = new Date(),
-  options: StepUpOptions = {}
-): Promise<Date | null> {
-  const windowMs = resolveWindowMs(options);
+export async function markStepUp(user: StepUpUser, now = new Date()): Promise<Date | null> {
   if (!user.sid) return null;
   const session = await authSessionRepository.markStepUp(user.sid, user.id, now);
-  return session ? new Date(now.getTime() + windowMs) : null;
+  return session ? new Date(now.getTime() + STEP_UP_WINDOW_MS) : null;
 }
 
 /**

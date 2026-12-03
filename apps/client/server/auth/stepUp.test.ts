@@ -158,36 +158,21 @@ describe('windowMs option', () => {
     expect((await getStepUpUntil(user, NOW, { windowMs: HOUR_MS }))?.getTime()).toBe(NOW.getTime() + 30 * 60_000);
   });
 
+  it('accepts a stamp one millisecond inside the override window and rejects it at the boundary', async () => {
+    mockFindBySid.mockResolvedValue(aged(HOUR_MS - 1));
+    await expect(requireStepUp({ user } as Request, { windowMs: HOUR_MS })).resolves.toBeUndefined();
+    mockFindBySid.mockResolvedValue(aged(HOUR_MS));
+    await expect(requireStepUp({ user } as Request, { windowMs: HOUR_MS })).rejects.toMatchObject({ statusCode: 403 });
+  });
+
   it('rejects a stamp older than the override window', async () => {
     mockFindBySid.mockResolvedValue(aged(HOUR_MS + 1));
     await expect(requireStepUp({ user } as Request, { windowMs: HOUR_MS })).rejects.toMatchObject({ statusCode: 403 });
   });
 
-  it('forwards the window through stepUpGate', async () => {
-    mockFindBySid.mockResolvedValue(aged(30 * 60_000));
-    const run = async (gate: ReturnType<typeof stepUpGate>) => {
-      const next = vi.fn();
-      await gate({ user } as Request, {} as Response, next as unknown as NextFunction);
-      return next.mock.calls[0];
-    };
-    expect(await run(stepUpGate({ windowMs: HOUR_MS }))).toEqual([]);
-    expect((await run(stepUpGate()))[0]).toMatchObject({ additionalInfo: { code: 'step_up_required' } });
-  });
-
-  it('reports the override window end from markStepUp and keeps the default without options', async () => {
-    mockMarkStepUp.mockResolvedValue(session());
-    expect((await markStepUp(user, NOW, { windowMs: HOUR_MS }))?.getTime()).toBe(NOW.getTime() + HOUR_MS);
-    expect((await markStepUp(user, NOW))?.getTime()).toBe(NOW.getTime() + STEP_UP_WINDOW_MS);
-    expect(mockMarkStepUp).toHaveBeenCalledWith('sid-1', 'user-1', NOW);
-  });
-
   it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])('throws a RangeError for a window of %s', async windowMs => {
     await expect(requireStepUp({ user } as Request, { windowMs })).rejects.toBeInstanceOf(RangeError);
     await expect(getStepUpUntil(user, NOW, { windowMs })).rejects.toBeInstanceOf(RangeError);
-    await expect(markStepUp(user, NOW, { windowMs })).rejects.toBeInstanceOf(RangeError);
-    const next = vi.fn();
-    await stepUpGate({ windowMs })({ user } as Request, {} as Response, next as unknown as NextFunction);
-    expect(next.mock.calls[0][0]).toBeInstanceOf(RangeError);
   });
 });
 
