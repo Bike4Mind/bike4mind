@@ -7,6 +7,8 @@ export default defineConfig({
   test: {
     ...sharedTest,
     environment: 'jsdom',
+    // Render tests assert the local-time-plus-UTC wording, so the viewer's zone is pinned away from UTC.
+    env: { TZ: 'America/Los_Angeles' },
     setupFiles: ['./vitest.setup.ts'],
   },
 });
