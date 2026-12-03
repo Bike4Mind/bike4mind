@@ -109,6 +109,20 @@ const { sessions, authSessionRepository } = vi.hoisted(() => {
   return { sessions, authSessionRepository };
 });
 
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authSessionRepository: root.authSessionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/PasskeyCredentialModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    passkeyCredentialRepository: root.passkeyCredentialRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   userRepository: {
     findByIdWithPassword: h.findByIdWithPassword,

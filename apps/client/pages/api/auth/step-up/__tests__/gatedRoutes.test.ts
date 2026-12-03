@@ -79,6 +79,20 @@ vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({ EmailEvents: { Send: 
 vi.mock('@server/auth/trustedDevice', () => ({ clearTrustedDeviceCookie: vi.fn() }));
 vi.mock('@server/auth/issueSession', () => ({ issueBrowserSession: vi.fn() }));
 
+vi.mock('@bike4mind/database/models/auth/PasskeyCredentialModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    passkeyCredentialRepository: root.passkeyCredentialRepository,
+  };
+});
+vi.mock('@bike4mind/auth/mfaService/utils', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userHasMFAConfigured: root.mfaService.userHasMFAConfigured,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   authSessionRepository: { findBySid: h.findBySid },
   userRepository: {

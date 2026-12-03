@@ -1,6 +1,6 @@
 import { DATA_LAKE_PLAN_REQUIRED_CODE, hasDeveloperUserTag } from '@bike4mind/common';
-import { adminSettingsRepository } from '@bike4mind/database';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import {
   getRequestActiveSubscriptions,

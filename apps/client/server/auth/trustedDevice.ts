@@ -2,11 +2,11 @@ import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import type { Request, Response } from 'express';
 import {
   TRUSTED_DEVICE_TTL_MS,
-  adminSettingsRepository,
   trustedDeviceRepository,
   type ITrustedDeviceDocument,
-} from '@bike4mind/database';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+} from '@bike4mind/database/models/auth/TrustedDeviceModel';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 
 // "Remember this device": lets a returning user skip the SECOND factor (TOTP) for

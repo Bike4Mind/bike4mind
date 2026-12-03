@@ -38,6 +38,27 @@ vi.mock('@server/middlewares/baseApi', () => ({
   methodNotAllowedHandler: () => (_req: unknown, res: { status: (n: number) => { json: (b: unknown) => void } }) =>
     res.status(405).json({ error: 'Method not allowed' }),
 }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    dataLakeAccessGrantRepository: root.dataLakeAccessGrantRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    dataLakeRepository: root.dataLakeRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    organizationRepository: root.organizationRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   agentRepository: {},
   dataLakeAccessGrantRepository: {},

@@ -46,6 +46,13 @@ vi.mock('@client/app/premium-generated/premiumWorkspaceCopyEntitlements.generate
 }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn() }));
 vi.mock('@bike4mind/services', () => ({ sessionService: { cloneSession: h.cloneSession } }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    organizationRepository: root.organizationRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   agentRepository: {},
   fabFileRepository: {},

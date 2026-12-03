@@ -44,6 +44,51 @@ vi.mock('@server/auth/tokenGenerator', () => ({
     verifyRefreshToken: (...a: unknown[]) => mockVerifyRefreshToken(...a),
   },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    User: root.User,
+    userRepository: root.userRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authSessionRepository: root.authSessionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/social/realtimeConnectionRepository', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    realtimeConnectionRepository: root.realtimeConnectionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/security/SecretRotationModel', async importOriginal => {
+  const root = await import('@bike4mind/database/infra');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    secretRotationRepository: root.secretRotationRepository,
+  };
+});
+vi.mock('@bike4mind/auth/tokens', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    isTokenVersionCurrent: root.isTokenVersionCurrent,
+  };
+});
+vi.mock('@bike4mind/services/authSessionService', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    isOpaqueRefreshToken: root.authSessionService.isOpaqueRefreshToken,
+    issueSession: root.authSessionService.issueSession,
+    revokeSession: root.authSessionService.revokeSession,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   User: {
     findById: (...a: unknown[]) =>
