@@ -13,6 +13,7 @@ import {
   ImageModels,
   joinReplySlots,
   PROMPT_TEXT_MAX,
+  ProjectNameSchema,
   PublishVisibilitySchema,
   questReplyText,
   SLUG_OWNED_BY_OTHER,
@@ -347,7 +348,7 @@ const getProjectShape = {
 };
 
 const createProjectShape = {
-  name: z.string().min(1).describe('Name for the new project; must be unique among your projects'),
+  name: ProjectNameSchema.describe('Name for the new project; must be unique among your projects'),
   description: z.string().min(1).describe('Short description of the project'),
   sessionIds: z.array(z.string()).optional().describe('Notebook (session) ids to add to the project'),
   fileIds: z.array(z.string()).optional().describe('File ids to add to the project'),

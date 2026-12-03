@@ -1554,6 +1554,7 @@ describe('registerTools', () => {
     const shape = z.object(collectTools(mockClient({})).schemas.get('create_project')!);
     expect(shape.safeParse({ name: 'n' }).success).toBe(false);
     expect(shape.safeParse({ name: '', description: 'd' }).success).toBe(false);
+    expect(shape.safeParse({ name: '  ', description: 'd' }).success).toBe(false);
     expect(shape.parse({ name: 'n', description: 'd', sessionIds: ['s1'], fileIds: ['f1'] })).toEqual({
       name: 'n',
       description: 'd',
