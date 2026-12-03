@@ -11,6 +11,7 @@ export const ADMIN_PERMISSIONS = [
   'users:export',
   'settings:manage',
   'models:curate',
+  'analytics:read',
   'credits:self_grant',
   'credits:approve_self_grant',
 ] as const;
@@ -107,6 +108,18 @@ export const MODERATION_PAGE_READ = ['support:read', 'users:moderate'] as const 
 
 /** The same for credits: the credit, grant and subscription reads a `credits:adjust` delegate needs beside its writes. */
 export const CREDITS_PAGE_READ = ['support:read', 'credits:adjust'] as const satisfies readonly AdminPermissionId[];
+
+/**
+ * Reads the Revenue, Credits and Dashboard tabs share with pages that stay open to `support:read`, so
+ * an `analytics:read` delegate can load them without narrowing those other pages.
+ */
+export const ANALYTICS_PAGE_READ = ['support:read', 'analytics:read'] as const satisfies readonly AdminPermissionId[];
+
+/** The credit reads a `credits:adjust` delegate needs, plus the Credits tab's `analytics:read` delegates. */
+export const CREDITS_ANALYTICS_READ = [
+  ...CREDITS_PAGE_READ,
+  'analytics:read',
+] as const satisfies readonly AdminPermissionId[];
 
 /**
  * Settings that constrain delegated admins themselves, so `settings:manage` alone must not loosen them:
