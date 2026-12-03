@@ -31,6 +31,15 @@ class FakeStudioApi : StudioApi {
         return jobIds.map { GenerationHandle(request.kind, it, request.prompt, startedAt, request.modelId, request.params) }
     }
 
+    var editFailure: Exception? = null
+    val edits = mutableListOf<ImageEditRequest>()
+
+    override suspend fun editImage(request: ImageEditRequest, startedAt: Long): GenerationHandle {
+        editFailure?.let { throw it }
+        edits += request
+        return GenerationHandle(GenerationKind.IMAGE, jobIds.first(), request.summaryPrompt, startedAt, request.modelId)
+    }
+
     override suspend fun status(handle: GenerationHandle): GenerationStatus {
         statusCalls += handle.id
         val answers = statuses[handle.id] ?: return GenerationStatus(GenerationPhase.Running(null))

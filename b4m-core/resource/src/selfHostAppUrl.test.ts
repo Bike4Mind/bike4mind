@@ -43,9 +43,6 @@ describe('self-host APP_URL', () => {
     expectBareOrigin(envValue('.env.selfhost.example', 'APP_URL'));
   });
 
-  // SELF_HOST.md Path B points operators at this block as "the full copy-pasteable" set of exposure
-  // vars. An APP_URL missing here leaves a public deployment on the template's localhost default,
-  // which is the same 403 relocated to the origin they actually browse from.
   it('is overridden in the public-exposure block, not left at the localhost default', () => {
     const exposed = envValue('selfhost/env-additions.txt', 'APP_URL');
     expectBareOrigin(exposed);

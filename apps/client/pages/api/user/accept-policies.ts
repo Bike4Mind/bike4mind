@@ -1,3 +1,4 @@
+import { ApiKeyScope } from '@bike4mind/common';
 import { userRepository } from '@bike4mind/database';
 import { userService } from '@bike4mind/services';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -14,7 +15,10 @@ const acceptPoliciesResponseSchema = z.object({ user: selfUserResponseSchema });
  * lives in userService.recordPolicyAcceptance. On the consent-gate allowlist (auth.ts) so a
  * brand-new OAuth/SAML/Okta account - blocked from all other authenticated surface - can reach it.
  */
-const handler = baseApi().post(async (req: Request<unknown, unknown, { ageAttestation?: boolean }>, res) => {
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+}).post(async (req: Request<unknown, unknown, { ageAttestation?: boolean }>, res) => {
   const user = req.user;
   if (!user) {
     return res.status(401).json({ error: 'Authentication required.' });

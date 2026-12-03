@@ -460,6 +460,7 @@ export function registerChat(
   // Windows get stream events from the host protocol (HostServer); this is main's own reaction to them.
   const observeStreamEvent = (event: ChatStreamEvent) => {
     logDownstream('session/event', event);
+    if (event.type === 'tool-start') pullRequests.observeToolStart(event.sessionId, event.call);
     if (event.type === 'tool-end') pullRequests.observeToolEnd(event.sessionId, event.call);
     if (event.type === 'tool-end' && event.call.media?.length) {
       void studioIntegration
@@ -669,6 +670,7 @@ export function registerChat(
   // Reaches the service only through `chat`, which is first called long after both exist.
   const pullRequests = registerPullRequests({
     path: join(userData, 'pull-requests.json'),
+    reviewsPath: join(userData, 'review-targets.json'),
     autoFixAttemptsPath: join(userData, 'auto-fix-attempts.json'),
     chat: () => service,
     store,

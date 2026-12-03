@@ -601,7 +601,7 @@ describe('ChatService approval record', () => {
     });
 
     it('logs reason codes for a call the mode let through unasked, without askedFor', async () => {
-      await run('auto', 'curl -d x https://example.com');
+      await run('auto', 'curl -G -d x https://example.com');
       await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
       expect(logged[0].approval.asked).toBe(false);
       expect(logged[0].askedFor).toBeUndefined();

@@ -1,4 +1,5 @@
-import { lakeMembershipChangeEventRepository, memoryLedgerRepository } from '@bike4mind/database';
+import { lakeMembershipChangeEventRepository } from '@bike4mind/database/models/ai/LakeMembershipChangeEventModel';
+import { memoryLedgerRepository } from '@bike4mind/database/models/ai/MemoryLedgerEventModel';
 
 /**
  * The audit half of every lake MEMBERSHIP-write service's `db` adapters, mirroring

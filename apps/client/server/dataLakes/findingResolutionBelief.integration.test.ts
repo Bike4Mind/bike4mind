@@ -35,6 +35,25 @@ vi.mock('@bike4mind/database', () => ({
   apiKeyRepository: {},
   userRepository: {},
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/ai/MemoryLedgerEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    memoryLedgerRepository: root.memoryLedgerRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/MemoryPrincipalKeyModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    memoryPrincipalKeyRepository: root.memoryPrincipalKeyRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    userRepository: root.userRepository,
+  };
+});
 vi.mock('@bike4mind/services', () => ({ apiKeyService: { getEffectiveLLMApiKeys: h.getEffectiveLLMApiKeys } }));
 vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: vi.fn() }));
 // The keyring is the one piece that must stay fake: the real provider talks to KMS. Everything it

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
@@ -41,5 +41,14 @@ describe('HomeViewPanel', () => {
 
     expect(screen.getByTestId('workspace-row-fromWorkspaces')).toBeInTheDocument();
     expect(screen.queryByTestId('workspace-row-fromTagsView')).not.toBeInTheDocument();
+  });
+
+  it('renders only the help tooltip beside the Workspaces heading, no debug button', () => {
+    renderPanel();
+
+    const headingRow = screen.getByTestId('home-view-workspaces-heading');
+
+    expect(within(headingRow).queryAllByRole('button')).toHaveLength(0);
+    expect(within(headingRow).getByLabelText('Help: Workspaces')).toBeInTheDocument();
   });
 });

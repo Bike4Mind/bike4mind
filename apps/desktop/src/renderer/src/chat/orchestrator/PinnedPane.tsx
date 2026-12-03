@@ -17,6 +17,7 @@ export interface PaneSessionSource {
   statuses: ReadonlyMap<string, ChatSessionStatus>;
   prSummaries: ReadonlyMap<string, PrSummary>;
   preparing?: ReadonlyMap<string, SessionSetupStep>;
+  unreadReplies?: ReadonlySet<string>;
 }
 
 interface PinnedPaneProps {
@@ -47,7 +48,15 @@ export function PinnedPane({
   presenting,
   settled,
 }: PinnedPaneProps) {
-  const roster = useOrchestratorRoster(rootId, source.sessions, source.statuses, source.prSummaries, source.preparing);
+  const roster = useOrchestratorRoster(
+    rootId,
+    source.sessions,
+    source.statuses,
+    source.prSummaries,
+    source.preparing,
+    undefined,
+    source.unreadReplies
+  );
   const presenterNumbers = usePresenterNumbers(presenting, roster.agents);
   const shown = useMemo(
     () => (presenting ? redactForPresenter({ ...roster, approvals: [] }, presenterNumbers) : roster),

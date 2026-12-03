@@ -171,18 +171,20 @@ if (isMonitoredStage) {
    * Alarm: Billing Event Ingest Failures
    *
    * Fires when billing and account events (purchase, payment_failed, subscription_ended, ...)
-   * repeatedly fail to reach Overwatch's ingest endpoint: a network failure or timeout, a 5xx, or
-   * a 4xx or redirect, which means a bad key or OVERWATCH_INGEST_URL. Each failure is an event
-   * dropped for good, since the webhook or worker that sent it succeeds and is not retried, so
-   * revenue and churn reporting would otherwise go quietly short. Three in an hour, not one, so a
-   * single ingest blip stays quiet.
+   * repeatedly fail to reach Overwatch's ingest endpoint: a network failure, timeout, 5xx, 408 or
+   * 429 that outlasted the emitter's retries, or a 4xx or redirect, which means a bad key or
+   * OVERWATCH_INGEST_URL. Each such event is sent to overwatchAnalyticsEmitDLQ for replay rather
+   * than dropped, but revenue and churn reporting stays short until someone replays it. Three in an
+   * hour, not one, so a single ingest blip stays quiet; a dead-letter that also failed is
+   * billingEventIngestLost below.
    *
-   * Metric emitted by: apps/client/server/analytics/emitActiveEvent.ts (INGEST_FAILURE_METRIC)
+   * Metric emitted by: packages/server-utils/src/analytics/emitActiveEvent.ts (INGEST_FAILURE_METRIC)
    * Namespace: Lumina5/Analytics / IngestEmitFailed
    */
   new aws.cloudwatch.MetricAlarm('billingEventIngestFailures', {
     name: `${$app.name}-${$app.stage}-billing-event-ingest-failures`,
-    alarmDescription: 'Billing events are failing to reach Overwatch ingest and are being dropped',
+    alarmDescription:
+      'Billing events are failing to reach Overwatch ingest after retries; they are dead-lettered to overwatchAnalyticsEmitDLQ for replay',
     comparisonOperator: 'GreaterThanOrEqualToThreshold',
     evaluationPeriods: 1,
     metricName: 'IngestEmitFailed',
@@ -197,6 +199,36 @@ if (isMonitoredStage) {
     tags: {
       Application: 'Analytics',
       Severity: 'Medium',
+    },
+  });
+
+  /**
+   * Alarm: Billing Event Ingest Lost
+   *
+   * Fires when a billing event failed ingest and could not be dead-lettered either (no queue URL
+   * resolvable in that Lambda, or the SQS send failed). That event is gone for good, so one is
+   * enough to page.
+   *
+   * Metric emitted by: packages/server-utils/src/analytics/emitActiveEvent.ts (INGEST_LOST_METRIC)
+   * Namespace: Lumina5/Analytics / IngestEmitLost
+   */
+  new aws.cloudwatch.MetricAlarm('billingEventIngestLost', {
+    name: `${$app.name}-${$app.stage}-billing-event-ingest-lost`,
+    alarmDescription: 'Billing events failed Overwatch ingest and could not be dead-lettered; they are dropped',
+    comparisonOperator: 'GreaterThanOrEqualToThreshold',
+    evaluationPeriods: 1,
+    metricName: 'IngestEmitLost',
+    namespace: 'Lumina5/Analytics',
+    dimensions: { Stage: $app.stage },
+    period: 300, // 5 minutes
+    statistic: 'Sum',
+    threshold: 1,
+    treatMissingData: 'notBreaching',
+    alarmActions: [dlqAlarmTopic.arn],
+    okActions: [dlqAlarmTopic.arn],
+    tags: {
+      Application: 'Analytics',
+      Severity: 'High',
     },
   });
 

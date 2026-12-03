@@ -16,18 +16,28 @@ vi.mock('@server/utils/browserUploadUrl', () => ({ resolveBrowserUploadUrl: (_id
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getFilesStorage: () => ({ upload: vi.fn(), getSignedUrl: vi.fn() }),
 }));
-vi.mock('@bike4mind/database', () => ({
-  organizationRepository: {},
-  fabFileRepository: {},
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ organizationRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { getSettingsValue: vi.fn() },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/ScopedSettingModel', () => ({
   scopedSettingsRepository: { findOverrides: vi.fn().mockResolvedValue([]) },
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({
   dataLakeRepository: { findByDatalakeTag: vi.fn(), find: vi.fn().mockResolvedValue([]) },
   dataLakeBatchRepository: {},
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({
   dataLakeAccessGrantRepository: { listByLake: vi.fn().mockResolvedValue([]) },
-  FabFile: {},
-  // The personal quota check re-reads the uploader before the hourly allowance is spent.
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ FabFile: {}, fabFileRepository: {} }));
+// The personal quota check re-reads the uploader before the hourly allowance is spent.
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: { findById: vi.fn(async (id: string) => ({ id, isAdmin: false })) },
   userRepository: { findById: vi.fn(async (id: string) => ({ id, isAdmin: false })) },
+}));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({
@@ -39,10 +49,10 @@ vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({
     administeredOrgIds: h.administeredOrgIds,
   })),
 }));
-vi.mock('@bike4mind/services', async importOriginal => {
-  const actual = await importOriginal<typeof import('@bike4mind/services')>();
-  return { ...actual, fabFilesService: { ...actual.fabFilesService, createFabFile: h.createFabFile } };
-});
+vi.mock('@bike4mind/services/fabFileService/create', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/services/fabFileService/create')>()),
+  createFabFile: h.createFabFile,
+}));
 vi.mock('sst', () => ({ Resource: { fabFileBucket: { name: 'test-fab-bucket' } } }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { JWT_SECRET: 'test-jwt-secret' } }));
 

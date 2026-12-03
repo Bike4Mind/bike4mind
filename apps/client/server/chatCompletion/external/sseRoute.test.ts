@@ -104,6 +104,25 @@ vi.mock('@bike4mind/database', () => ({
   userApiKeyRepository: { findById: vi.fn().mockResolvedValue({ id: 'key-1', name: 'cli' }) },
   platformEndUserRepository: { recordSeen: mockRecordPlatformEndUser },
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/auth/UserModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    userRepository: root.userRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CompletionRunModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    completionRunRepository: root.completionRunRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    cacheRepository: root.cacheRepository,
+  };
+});
 
 const mockResolveActiveOrg = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/utils/resolveActiveOrg', () => ({ resolveActiveOrg: mockResolveActiveOrg }));

@@ -21,6 +21,7 @@ import {
   generationJobQueue,
   riskEvidenceQueue,
   contributedQueues,
+  overwatchAnalyticsEmitDLQ,
 } from './queues';
 import { lambdaVpc } from './vpc';
 import { callableFunctionDataForEraser } from './callableFunctionData';
@@ -273,6 +274,7 @@ const accountDeletionSweep =
             historyImportBucket,
             publishedArtifactsBucket,
             routerDistributionId,
+            overwatchAnalyticsEmitDLQ,
           ],
           environment: {
             ...DEFAULT_LAMBDA_ENVIRONMENT,

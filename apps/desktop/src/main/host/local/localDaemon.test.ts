@@ -110,6 +110,59 @@ describe('the local daemon host', () => {
     expect(await active()).toBe('1.1.0');
   });
 
+  describe('a different build of this release on this computer', () => {
+    const SOURCE_RUN = '1.1.0-dev.g1a2b3c4.dirty';
+    const CANARY = '1.1.0-canary.20261202093015.1a2b3c4d5e6f';
+
+    // Both directions: a source run used to replace a canary here on its own (cores only).
+    const pairs = [
+      ['a source run, from a canary Desktop', SOURCE_RUN, CANARY],
+      ['a canary, from a source run', CANARY, SOURCE_RUN],
+    ] as const;
+
+    it.each(pairs)(
+      'keeps %s at startup, without the quiet replacement an older install gets',
+      async (_name, installed, desktop) => {
+        await host(installed).connector.prepare?.();
+        progress = [];
+        await host(desktop).connector.prepare?.();
+        expect(await active()).toBe(installed);
+        expect(progress).toEqual([]);
+      }
+    );
+
+    it.each(pairs)('never updates %s on its own when connected to it', async (_name, installed, desktop) => {
+      await host(installed).connector.prepare?.();
+      const daemon = await fakeDaemon(fixture.root, installed);
+      try {
+        const runningWork = vi.fn(async () => IDLE);
+        host(desktop, runningWork).observe([connected(installed)]);
+        await new Promise(resolve => setTimeout(resolve, 50));
+        expect(runningWork).not.toHaveBeenCalled();
+        expect(await active()).toBe(installed);
+      } finally {
+        await daemon.close();
+      }
+    });
+
+    it("installs this Desktop's build over it on the user's update, asking first while it has work", async () => {
+      await host(SOURCE_RUN).connector.prepare?.();
+      const daemon = await fakeDaemon(fixture.root, SOURCE_RUN);
+      try {
+        const busy = await host(CANARY, async () => BUSY).provisioner.update(LOCAL_HOST_ID, { force: false });
+        expect(busy).toEqual({ status: 'confirmationRequired', work: BUSY });
+        expect(await active()).toBe(SOURCE_RUN);
+
+        const result = await host(CANARY).provisioner.update(LOCAL_HOST_ID, { force: false });
+        expect(result).toEqual({ status: 'installed', version: CANARY, restarted: true });
+        expect(await active()).toBe(CANARY);
+        expect(reconnect).toHaveBeenCalledOnce();
+      } finally {
+        await daemon.close();
+      }
+    });
+  });
+
   describe('an update while the older daemon runs', () => {
     it('connects to the older daemon first, and needs consent while it has work', async () => {
       await host('1.0.0').connector.prepare?.();
