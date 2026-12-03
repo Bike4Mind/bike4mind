@@ -67,7 +67,7 @@ export function registerPullRequests(options: RegisterPullRequestsOptions): PrMo
     },
     emit: event => send(IPC_CHANNELS.prReviewChanged, event),
     // Lazy: the monitor is built just below, and owns the pause both obey.
-    pausedUntil: () => monitor.readsPausedUntil(),
+    pausedUntil: (): number => monitor.readsPausedUntil(),
     logger,
   });
   const monitor = new PrMonitor({
