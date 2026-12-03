@@ -40,6 +40,21 @@ vi.mock('./signupClientId', () => ({
 vi.mock('@server/subscriptions/grantIndividualAdminSubscription', () => ({
   grantIndividualAdminSubscription: vi.fn(),
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    User: root.User,
+    userRepository: root.userRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   User: {
     findOne: (...args: unknown[]) => mockFindOne(...args),

@@ -157,6 +157,27 @@ const mockTryAdd = vi.fn(async (_key: string, _amount: number, _limit: number, _
   count: 0,
   expiresAt: new Date(Date.now() + 60_000),
 }));
+vi.mock('@bike4mind/services/authSessionService', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    issueSession: root.authSessionService.issueSession,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CreditLotModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    creditLotRepository: root.creditLotRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    creditTransactionRepository: root.creditTransactionRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   cacheRepository: {
     tryIncrementWithinLimitFixedWindow: (...a: any[]) => mockTryIncrement(...a),

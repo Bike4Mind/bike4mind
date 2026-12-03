@@ -1,6 +1,8 @@
 import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { baseApi } from '@server/middlewares/baseApi';
-import { usageEventRepository, creditTransactionRepository, userApiKeyRepository } from '@bike4mind/database';
+import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
+import { creditTransactionRepository } from '@bike4mind/database/models/billing/CreditTransactionModel';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
 import {
   ApiKeyScope,
   CreditHolderType,

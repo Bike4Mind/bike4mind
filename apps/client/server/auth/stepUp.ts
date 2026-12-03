@@ -7,8 +7,9 @@ import {
   type IUserDocument,
   type StepUpMethod,
 } from '@bike4mind/common';
-import { mfaService } from '@bike4mind/services';
-import { authSessionRepository, passkeyCredentialRepository } from '@bike4mind/database';
+import { userHasMFAConfigured, userHasTotpConfigured } from '@bike4mind/auth/mfaService/utils';
+import { authSessionRepository } from '@bike4mind/database/models/auth/AuthSessionModel';
+import { passkeyCredentialRepository } from '@bike4mind/database/models/auth/PasskeyCredentialModel';
 
 /**
  * Recent verification ("step-up") for sensitive account changes. A session re-proves the user's
@@ -118,8 +119,8 @@ export async function markStepUp(user: StepUpUser, now = new Date()): Promise<Da
  */
 export async function stepUpMethodsFor(user: IUserDocument): Promise<StepUpMethod[]> {
   const methods: StepUpMethod[] = [];
-  if (mfaService.userHasMFAConfigured(user)) {
-    if (mfaService.userHasTotpConfigured(user)) methods.push('totp');
+  if (userHasMFAConfigured(user)) {
+    if (userHasTotpConfigured(user)) methods.push('totp');
     if ((await passkeyCredentialRepository.countByUser(user.id)) > 0) methods.push('passkey');
     return methods;
   }
