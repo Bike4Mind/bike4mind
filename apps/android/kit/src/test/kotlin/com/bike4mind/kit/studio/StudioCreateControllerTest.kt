@@ -280,4 +280,45 @@ class StudioCreateControllerTest {
         assertEquals(emptyList(), api.generated.single().inputs)
         assertEquals(1, controller.state.value.inputs.size, "kept for when the person goes back to video")
     }
+
+    @Test
+    fun attachingImagesCarriesTheSettingsToTheModelThatTakesThem() = runTest {
+        api.models[GenerationKind.VIDEO] = listOf(
+            wide,
+            GenerationModel(
+                "veo-4-i2v",
+                "Veo 4 from an image",
+                ModelCapabilities.Video(modes = listOf("image_to_video"), inputRoles = mapOf("first_frame" to 1), resolutions = listOf("720p"), defaultResolution = "720p"),
+            ),
+        )
+        val controller = setup().controller
+        controller.selectKind(GenerationKind.VIDEO)
+        runCurrent()
+        controller.setParam(controller.state.value.controls.first { it.key == ParamKey.RESOLUTION }, ParamValue.Text("1080p"))
+        controller.setPrompt("waves")
+
+        controller.apply(StudioSeed(GenerationKind.VIDEO, "", listOf(StudioInput(VideoInputRole.FIRST_FRAME, photo))))
+        runCurrent()
+        assertEquals(ParamsNote.Reset("Veo 4 from an image", listOf(ParamKey.RESOLUTION)), controller.state.value.note)
+
+        controller.submit()
+        runCurrent()
+        assertEquals("veo-4-i2v", api.generated.single().modelId)
+        assertNull(api.generated.single().params.values[ParamKey.RESOLUTION])
+    }
+
+    @Test
+    fun aFailedSendKeepsTheAttachedImages() = runTest {
+        api.models[GenerationKind.VIDEO] = listOf(wide, animator)
+        val controller = setup().controller
+        controller.apply(StudioSeed(GenerationKind.VIDEO, "waves", listOf(StudioInput(VideoInputRole.FIRST_FRAME, photo))))
+        runCurrent()
+
+        api.generateFailure = IOException("offline")
+        controller.submit()
+        runCurrent()
+
+        assertEquals(1, controller.state.value.inputs.size)
+        assertTrue(controller.state.value.error != null)
+    }
 }

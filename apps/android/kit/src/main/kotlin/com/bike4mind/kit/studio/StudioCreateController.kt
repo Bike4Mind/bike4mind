@@ -88,6 +88,21 @@ data class StudioCreateState(
             return !submitting && selectedModel != null && inputIssue == null && trimmed.isNotEmpty() && trimmed.length <= MAXIMUM_PROMPT_LENGTH
         }
 
+    /**
+     * Pins the selection to the model actually in use and carries the settings to it. Attaching images can narrow the
+     * list so the selection silently moves to another model; its settings must follow, as in a model switch.
+     */
+    fun fitted(): StudioCreateState {
+        val model = selectedModel ?: return this
+        if (selectedModelIds[kind] == model.id) return this
+        val (kept, dropped) = params.carriedTo(model.capabilities)
+        return copy(
+            selectedModelIds = selectedModelIds + (kind to model.id),
+            paramsByKind = paramsByKind + (kind to kept),
+            note = if (dropped.isEmpty()) note else ParamsNote.Reset(model.name, dropped),
+        )
+    }
+
     companion object {
         /** The video and music routes cap prompts at this length; the image route accepts the same. */
         const val MAXIMUM_PROMPT_LENGTH = 4000
@@ -113,7 +128,7 @@ class StudioCreateController(
         scope.launch {
             catalog.lists.collect { lists ->
                 // A fallback stays until the server's list lands; the catalog never stores one.
-                mutableState.update { it.copy(models = it.models + lists) }
+                mutableState.update { it.copy(models = it.models + lists).fitted() }
             }
         }
     }
@@ -140,7 +155,7 @@ class StudioCreateController(
         catalog.refresh(kind)
         // Copied here rather than left to the collector, so a caller reading the list next sees it.
         catalog.lists.value[kind]?.let { list ->
-            mutableState.update { it.copy(models = it.models + (kind to list)) }
+            mutableState.update { it.copy(models = it.models + (kind to list)).fitted() }
             return
         }
         val fallback = GenerationModel.fallback(kind) ?: return
@@ -186,13 +201,13 @@ class StudioCreateController(
                 prompt = seed.prompt.ifBlank { it.prompt },
                 note = null,
                 error = null,
-            )
+            ).fitted()
         }
         loadModels()
     }
 
     fun removeInput(input: StudioInput) {
-        mutableState.update { state -> state.copy(inputs = state.inputs.filterNot { it.id == input.id }) }
+        mutableState.update { state -> state.copy(inputs = state.inputs.filterNot { it.id == input.id }).fitted() }
     }
 
     fun dismissError() {
@@ -250,7 +265,7 @@ class StudioCreateController(
                         submitting = false,
                         prompt = if (it.prompt == current.prompt) "" else it.prompt,
                         inputs = if (inputs.isNotEmpty() && it.inputs == current.inputs) emptyList() else it.inputs,
-                    )
+                    ).fitted()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
