@@ -70,6 +70,7 @@ vi.mock('@bike4mind/services/authSessionService', async importOriginal => {
   return {
     ...(await importOriginal<Record<string, unknown>>()),
     isOpaqueRefreshToken: root.authSessionService.isOpaqueRefreshToken,
+    rotateSession: root.authSessionService.rotateSession,
     issueSession: root.authSessionService.issueSession,
     revokeSession: root.authSessionService.revokeSession,
   };
