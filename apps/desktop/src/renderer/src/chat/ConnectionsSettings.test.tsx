@@ -133,6 +133,7 @@ describe('this computer in Connections', () => {
         progress: { phase: 'failed', failure },
       })
     );
+    expect(byTestId('connections-host-operation')).not.toBeNull();
     expect(byTestId('connections-host-failure')).toBeNull();
     await act(async () => hostOperations.dismiss(LOCAL));
   });
@@ -403,6 +404,7 @@ describe('Connections page', () => {
     await click('connections-action-install-btn');
     await click('host-install-consent-confirm-btn');
     await settle();
+    expect(byTestId('connections-host-operation')).not.toBeNull();
     await act(async () => bridge.remote?.setState(current));
     await settle();
     expect(byTestId('connections-host-operation')).toBeNull();

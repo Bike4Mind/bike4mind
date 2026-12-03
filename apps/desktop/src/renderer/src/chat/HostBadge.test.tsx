@@ -106,10 +106,14 @@ describe('host badge', () => {
     let finish: (value: { status: 'installed'; version: string; restarted: boolean }) => void = () => undefined;
     vi.spyOn(window.b4m.host, 'update').mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
     await click('host-badge');
+    expect(textOf('host-panel-detail')).toContain(DESKTOP_VERSION);
     await click('host-panel-action-update-btn');
+    expect(byTestId('host-panel-detail')).toBeNull();
     expect(allByTestId('host-panel-action-reconnect-btn')).toHaveLength(0);
     expect(allByTestId('host-panel-action-update-btn')).toHaveLength(0);
     await act(async () => finish({ status: 'installed', version: DESKTOP_VERSION, restarted: true }));
+    await settle();
+    expect(allByTestId('host-panel-action-reconnect-btn')).toHaveLength(1);
   });
 
   it('offers no Update for a host newer than this Desktop, and says to update Desktop', async () => {

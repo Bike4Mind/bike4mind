@@ -236,9 +236,10 @@ export function sendBlockAction(state: HostConnectionState): 'reconnect' | 'sign
 }
 
 /**
- * The action buttons a host in this state offers, primary first. The local host offers only an
- * install or an update of its daemon (main/host/local), never disconnect or remove; the in-process
- * local host is always this Desktop's version, so it offers none.
+ * The action buttons a host in this state offers, in display order; primaryHostAction picks the
+ * filled one. The local host offers only an install or an update of its daemon (main/host/local),
+ * never disconnect or remove; the in-process local host is always this Desktop's version, so it
+ * offers none.
  */
 export function hostActions(entry: HostEntry, desktopVersion: string): HostAction[] {
   if (entry.kind === 'local') return localHostActions(entry.state, desktopVersion);
