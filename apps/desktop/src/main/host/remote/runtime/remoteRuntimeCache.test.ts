@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -218,6 +218,44 @@ describe('verification', () => {
   });
 });
 
+/** A response whose body records whether it was cancelled. */
+function trackedResponse(options: { length?: number } = {}) {
+  const state = { cancelled: false };
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(new Uint8Array(ARCHIVE.subarray(0, 1024)));
+    },
+    cancel() {
+      state.cancelled = true;
+    },
+  });
+  const length = options.length ?? ARCHIVE.length;
+  return { state, response: new Response(body, { status: 200, headers: { 'content-length': String(length) } }) };
+}
+
+describe('releasing the connection', () => {
+  it('cancels the body of a response rejected for its declared size', async () => {
+    const { state, response } = trackedResponse({ length: 1000 });
+    const result = await provider(() => response, { maxArchiveBytes: 100 }).ensure(LINUX_ARM);
+    expect(result).toEqual({ kind: 'tooLarge', limitBytes: 100 });
+    expect(state.cancelled).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32')('cancels the body when the partial file cannot be created', async () => {
+    const versionFolder = join(cacheDir, VERSION);
+    await mkdir(versionFolder, { recursive: true });
+    await chmod(versionFolder, 0o500);
+    try {
+      const { state, response } = trackedResponse();
+      const result = await provider(() => response).ensure(LINUX_ARM);
+      expect(result.kind).toBe('io');
+      expect(state.cancelled).toBe(true);
+    } finally {
+      await chmod(versionFolder, 0o700);
+    }
+  });
+});
+
 describe('limits on the transfer', () => {
   it('rejects a declared size over the cap before writing any file', async () => {
     const result = await provider(() => okResponse(Buffer.alloc(10), { length: 1000, hang: true }), {
@@ -344,6 +382,32 @@ describe('concurrent callers', () => {
     release();
     await Promise.all([first, second]);
     expect(shared.filter(bytes => bytes === ARCHIVE.length)).toHaveLength(2);
+  });
+
+  it('survives a late joiner whose callback throws, and still cancels when everyone leaves', async () => {
+    let hang = true;
+    const runtime = provider(() => okResponse(ARCHIVE, { hang, length: null }));
+    const first = new AbortController();
+    const seen: number[] = [];
+    const pending = runtime.ensure(LINUX_ARM, { signal: first.signal, onProgress: p => seen.push(p.receivedBytes) });
+    // Wait until progress has flowed, so the late joiner has something replayed to it.
+    await vi.waitFor(() => expect(seen.length).toBeGreaterThan(0));
+
+    const second = new AbortController();
+    const joiner = runtime.ensure(LINUX_ARM, {
+      signal: second.signal,
+      onProgress: () => {
+        throw new Error('late bug');
+      },
+    });
+    first.abort();
+    second.abort();
+    expect(await pending).toEqual({ kind: 'aborted' });
+    expect(await joiner).toEqual({ kind: 'aborted' });
+    expect(calls[0]?.signal.aborted).toBe(true);
+
+    hang = false;
+    expect(await runtime.ensure(LINUX_ARM)).toMatchObject({ kind: 'ready' });
   });
 
   it('survives a progress callback that throws', async () => {

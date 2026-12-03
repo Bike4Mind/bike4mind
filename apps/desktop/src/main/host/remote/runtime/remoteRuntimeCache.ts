@@ -256,9 +256,12 @@ export function createRemoteRuntimeProvider(deps: RemoteRuntimeProviderDeps): Re
       }
     };
 
+    let response: Response | undefined;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let completed = false;
     try {
       armStallTimer();
-      const response = await network(fetchFromOrigin(pin.url, transfer.signal));
+      response = await network(fetchFromOrigin(pin.url, transfer.signal));
       // Content-Length counts encoded bytes; only trust it as the body size when nothing decoded it.
       const encoding = response.headers.get('content-encoding');
       const declared = Number(response.headers.get('content-length'));
@@ -268,7 +271,7 @@ export function createRemoteRuntimeProvider(deps: RemoteRuntimeProviderDeps): Re
         throw new RuntimeFailure({ kind: 'tooLarge', limitBytes: maxBytes });
       if (response.body === null) throw new RuntimeFailure({ kind: 'offline', message: 'the response had no body' });
 
-      const reader = response.body.getReader();
+      reader = response.body.getReader();
       const hash = createHash('sha256');
       const file = await open(partialPath, 'wx', 0o600);
       let receivedBytes = 0;
@@ -291,9 +294,6 @@ export function createRemoteRuntimeProvider(deps: RemoteRuntimeProviderDeps): Re
           throw new RuntimeFailure({ kind: 'offline', message: 'the connection closed before the download finished' });
         }
         await file.sync();
-      } catch (error) {
-        await reader.cancel().catch(() => undefined);
-        throw error;
       } finally {
         await file.close();
       }
@@ -302,6 +302,7 @@ export function createRemoteRuntimeProvider(deps: RemoteRuntimeProviderDeps): Re
       if (actual !== pin.sha256) throw new RuntimeFailure({ kind: 'hashMismatch', expected: pin.sha256, actual });
       emit({ receivedBytes, totalBytes: receivedBytes });
       await renameWithRetry(partialPath, finalPath);
+      completed = true;
       return {
         kind: 'ready',
         path: finalPath,
@@ -313,6 +314,12 @@ export function createRemoteRuntimeProvider(deps: RemoteRuntimeProviderDeps): Re
     } finally {
       clearTimeout(stallTimer);
       outerSignal.removeEventListener('abort', abortTransfer);
+      // Whatever ended the download early (size cap, a file that cannot be opened, a failed
+      // check), release the connection now instead of holding it until garbage collection.
+      if (!completed) {
+        transfer.abort();
+        await (reader ?? response?.body)?.cancel().catch(() => undefined);
+      }
       await rm(partialPath, { force: true }).catch(error =>
         warn(`Could not remove ${partialPath}: ${messageOf(error)}`)
       );
@@ -385,6 +392,15 @@ export function createRemoteRuntimeProvider(deps: RemoteRuntimeProviderDeps): Re
     }
   }
 
+  /** Calls a caller's progress callback so that a throwing one cannot break the download or another caller. */
+  function notify(listener: (progress: RemoteRuntimeProgress) => void, progress: RemoteRuntimeProgress): void {
+    try {
+      listener(progress);
+    } catch (error) {
+      warn(`A remote runtime progress listener threw: ${messageOf(error)}`);
+    }
+  }
+
   function startDownload(pin: RemoteRuntimePin): Download {
     const controller = new AbortController();
     const entry: Download = {
@@ -397,13 +413,7 @@ export function createRemoteRuntimeProvider(deps: RemoteRuntimeProviderDeps): Re
     };
     const emit = (progress: RemoteRuntimeProgress) => {
       entry.lastProgress = progress;
-      for (const listener of entry.listeners) {
-        try {
-          listener(progress);
-        } catch (error) {
-          warn(`A remote runtime progress listener threw: ${messageOf(error)}`);
-        }
-      }
+      for (const listener of entry.listeners) notify(listener, progress);
     };
     entry.result = run(pin, controller.signal, emit).finally(() => {
       entry.settled = true;
@@ -427,7 +437,7 @@ export function createRemoteRuntimeProvider(deps: RemoteRuntimeProviderDeps): Re
       const listener = onProgress ? (progress: RemoteRuntimeProgress) => onProgress(progress) : undefined;
       if (listener) {
         entry.listeners.add(listener);
-        if (entry.lastProgress) listener(entry.lastProgress);
+        if (entry.lastProgress) notify(listener, entry.lastProgress);
       }
 
       let onAbort: (() => void) | undefined;
