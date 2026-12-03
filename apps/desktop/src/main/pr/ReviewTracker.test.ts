@@ -86,10 +86,11 @@ function harness(
       for (const callback of pending.splice(0)) callback();
       await new Promise(resolve => setTimeout(resolve, 20));
     },
-    /** Fire, and expect the firing to have read GitHub. */
+    /** Fire, and expect the firing itself to have read GitHub (a new call, not an earlier one). */
     async tick() {
+      const before = github.reviews.mock.calls.length;
       await this.fire();
-      await vi.waitFor(() => expect(github.reviews).toHaveBeenCalled());
+      await vi.waitFor(() => expect(github.reviews.mock.calls.length).toBeGreaterThan(before));
     },
   };
 }
@@ -137,7 +138,7 @@ describe('ReviewTracker', () => {
       review: { state: 'commented', submittedAt: '2026-12-01T11:00:00.000Z' },
     }));
     await h.tick();
-    expect(h.last('child')?.failure).toBeUndefined();
+    await vi.waitFor(() => expect(h.last('child')?.failure).toBeUndefined());
   });
 
   it('marks a post parked at the approval gate, and clears it when the call ends', async () => {
