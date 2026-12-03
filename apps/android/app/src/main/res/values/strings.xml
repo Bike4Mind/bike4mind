@@ -88,6 +88,12 @@
     <string name="notification_denied_body">The agent will not run that action.</string>
     <string name="notification_open_brief_title">Open the brief to answer</string>
     <string name="notification_open_brief_body">This brief changed since the notification was sent.</string>
+    <string name="notification_approving">Approving&#8230;</string>
+    <string name="notification_denying">Denying&#8230;</string>
+    <string name="notification_approve_sent">Approval sent</string>
+    <string name="notification_deny_sent">Denial sent</string>
+    <string name="notification_sent_body">This is taking a while. Open Bike4Mind to see how it went.</string>
+    <string name="notification_locked_body">Unlock your phone, then approve in Bike4Mind.</string>
 
     <!-- Brief -->
     <!-- Studio gallery (apps/ios Features/Media) -->

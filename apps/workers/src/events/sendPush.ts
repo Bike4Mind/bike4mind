@@ -689,7 +689,10 @@ function buildFcmMessage(
   const deadlineMs = approvalDeadlineMs(event, nowMs);
   const live = approval && deadlineMs > nowMs ? approval : undefined;
   const actions = live ? FCM_APPROVAL_ACTIONS : fcmBriefActionsFor(event);
-  if (!actions) {
+  // A resolved approval is data-only too, so the app can keep the answer it already shows from its own button
+  // instead of the tray replacing it and alerting again.
+  const resolved = event.category === 'approval_needed' && event.approvalResolved !== undefined;
+  if (!actions && !resolved) {
     return {
       notification: { title, body },
       data,
@@ -707,7 +710,7 @@ function buildFcmMessage(
       title,
       body,
       tag: collapseId,
-      actions,
+      ...(actions && { actions }),
       ...(live && { pendingActionTs: String(live.pendingActionTs) }),
     },
     android: {

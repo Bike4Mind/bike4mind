@@ -13,10 +13,14 @@ import com.bike4mind.kit.briefs.BriefDecisionEdit
 import com.bike4mind.kit.briefs.BriefDecisionOutcome
 import com.bike4mind.kit.briefs.BriefStatus
 import com.bike4mind.kit.networking.ApiException
+import com.bike4mind.kit.networking.ClientUpgradeNotice
+import com.bike4mind.kit.networking.UpgradeRequiredException
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 
 class PushActionsTest {
@@ -115,10 +119,44 @@ class PushActionsTest {
             ApiException(401) to PendingActionFailure.SignedOut,
             ApiException(404) to PendingActionFailure.NotFound,
             ApiException(503) to PendingActionFailure.ServerError,
+            ApiException(429) to PendingActionFailure.RateLimited,
+            ApiException(409) to PendingActionFailure.AlreadyResolved,
+            ApiException(403) to PendingActionFailure.Refused(null),
+            UpgradeRequiredException(ClientUpgradeNotice(null)) to PendingActionFailure.UpgradeRequired,
+            IllegalStateException("unexpected") to PendingActionFailure.Unavailable,
         )
         for ((thrown, expected) in cases) {
             val answer = NotificationAnswerer(api, FakeBriefs { throw thrown }).answer(PushActions.BriefApproval("brief-1"), PendingActionDecision.DENY)
             assertEquals(NotificationAnswer.Failed(PendingActionDecision.DENY, expected), answer)
         }
+    }
+
+    @Test
+    fun aCancelledReadIsNotTurnedIntoAnAnswer() = runTest {
+        val api = FakePendingActions(PendingActionOutcome.Answered(PendingActionResult(PendingActionDecision.DENY)))
+        assertFailsWith<CancellationException> {
+            NotificationAnswerer(api, FakeBriefs { throw CancellationException("gone") }).answer(PushActions.BriefApproval("brief-1"), PendingActionDecision.DENY)
+        }
+    }
+
+    @Test
+    fun aBriefApprovalTheServerRefusesSaysWhy() = runTest {
+        val api = FakePendingActions(PendingActionOutcome.Failed(PendingActionFailure.Replaced))
+        val answer = NotificationAnswerer(api, FakeBriefs { brief(approvalDecision) }).answer(PushActions.BriefApproval("brief-1"), PendingActionDecision.APPROVE)
+        assertEquals(NotificationAnswer.Failed(PendingActionDecision.APPROVE, PendingActionFailure.Replaced), answer)
+    }
+
+    @Test
+    fun aPushWithoutAUsableBriefOrTitleIsNotDrawnWithButtons() {
+        assertNull(PushActions.from(data("actions" to "brief_approval", "briefId" to "../b")))
+        assertNull(PushActions.from(data("actions" to "brief_approval")))
+        assertNull(DrawnPush.from(data("title" to "  ", "body" to "x")))
+        assertEquals("", DrawnPush.from(data("title" to "Approve?"))?.body)
+    }
+
+    @Test
+    fun aResolvedApprovalIsDrawnWithoutButtons() {
+        val drawn = DrawnPush.from(data("title" to "Approval handled", "body" to "This request was denied.", "tag" to "t1", "approvalResolved" to "denied"))
+        assertEquals(DrawnPush("Approval handled", "This request was denied.", "t1", actions = null, resolved = true), drawn)
     }
 }

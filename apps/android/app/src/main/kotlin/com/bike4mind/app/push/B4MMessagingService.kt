@@ -26,7 +26,12 @@ class B4MMessagingService : FirebaseMessagingService() {
         val notification = message.notification
         if (notification == null) {
             val drawn = DrawnPush.from(message.data::get) ?: return
-            PushNotifications.show(this, drawn.title, drawn.body, drawn.tag ?: message.collapseKey, message.data, drawn.actions)
+            val tag = drawn.tag ?: message.collapseKey
+            if (drawn.resolved) {
+                PushNotifications.showResolved(this, drawn.title, drawn.body, tag, message.data)
+            } else {
+                PushNotifications.show(this, drawn.title, drawn.body, tag, message.data, drawn.actions)
+            }
             return
         }
         PushNotifications.show(

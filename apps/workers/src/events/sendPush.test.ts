@@ -69,6 +69,7 @@ vi.mock('./sendPush.apns', async importOriginal => ({
 }));
 
 import {
+  APPROVAL_RESOLVED_COPY,
   deliverLiveActivityPush,
   deliverPush,
   handler,
@@ -1100,10 +1101,6 @@ describe('deliverPush over FCM', () => {
   it.each([
     ['an approval with no pending action', { category: 'approval_needed' as const }],
     [
-      'a resolved approval',
-      { category: 'approval_needed' as const, pendingActionTs: 5, approvalResolved: 'approved' as const },
-    ],
-    [
       'a brief whose decision is a question',
       { category: 'brief_ready' as const, briefId: 'brief-1', briefAction: 'question' as const },
     ],
@@ -1115,6 +1112,25 @@ describe('deliverPush over FCM', () => {
 
     expect(sentFcm[0].message.notification).toBeDefined();
     expect(sentFcm[0].message.data.actions).toBeUndefined();
+  });
+
+  it('sends a resolved approval data-only with no buttons, so the app can keep an answer it shows', async () => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+
+    await deliverPush(
+      { ...EVENT, category: 'approval_needed', pendingActionTs: 5, approvalResolved: 'denied' },
+      deps,
+      logger
+    );
+
+    const message = sentFcm[0].message;
+    expect(message.notification).toBeUndefined();
+    expect(message.data.actions).toBeUndefined();
+    expect(message.data.pendingActionTs).toBeUndefined();
+    expect(message.data.approvalResolved).toBe('denied');
+    expect(message.data.title).toBe(APPROVAL_RESOLVED_COPY.denied.title);
+    expect(message.data.tag).toBeDefined();
+    expect(message.android.ttl).toBeUndefined();
   });
 
   it('sends an approval past its deadline as a notification message with no buttons', async () => {

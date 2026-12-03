@@ -6,6 +6,7 @@ import com.bike4mind.kit.approvals.PendingActionFailure
 import com.bike4mind.kit.approvals.PendingActionOutcome
 import com.bike4mind.kit.approvals.PendingActionResult
 import com.bike4mind.kit.approvals.PendingActionTarget
+import com.bike4mind.kit.approvals.PendingActionWire
 import com.bike4mind.kit.briefs.BriefApi
 import com.bike4mind.kit.links.Route
 import com.bike4mind.kit.networking.ApiException
@@ -41,11 +42,18 @@ sealed interface PushActions {
  * A push the app draws itself: a data-only message carries its copy and tag in `data`, since there is no
  * `notification` block. Null for anything else, which the system tray (or the foreground path) shows as sent.
  */
-data class DrawnPush(val title: String, val body: String, val tag: String?, val actions: PushActions?) {
+data class DrawnPush(
+    val title: String,
+    val body: String,
+    val tag: String?,
+    val actions: PushActions?,
+    /** An approval answered somewhere: shown silently, and not over an answer the notification already shows. */
+    val resolved: Boolean = false,
+) {
     companion object {
         fun from(data: (String) -> String?): DrawnPush? {
             val title = data("title")?.takeIf { it.isNotBlank() } ?: return null
-            return DrawnPush(title, data("body").orEmpty(), data("tag"), PushActions.from(data))
+            return DrawnPush(title, data("body").orEmpty(), data("tag"), PushActions.from(data), resolved = data("approvalResolved") != null)
         }
     }
 }
@@ -55,6 +63,12 @@ sealed interface NotificationAnswer {
     data class Answered(val result: PendingActionResult) : NotificationAnswer
 
     data class Failed(val decision: PendingActionDecision, val failure: PendingActionFailure) : NotificationAnswer
+
+    /** Sent, but no reply in time: an approval may still be running its tool, so this is not a failure. */
+    data class TimedOut(val decision: PendingActionDecision) : NotificationAnswer
+
+    /** Approve reached the app while the device was locked; nothing was sent. */
+    data object Locked : NotificationAnswer
 
     /** Nothing single to answer from the notification (the brief changed): the person opens the brief. */
     data class OpenBrief(val briefId: String) : NotificationAnswer
@@ -92,13 +106,7 @@ class NotificationAnswerer(private val pendingActions: PendingActionApi, private
     private fun failureOf(failure: Exception): PendingActionFailure = when (failure) {
         is UpgradeRequiredException -> PendingActionFailure.UpgradeRequired
         is IOException -> PendingActionFailure.Offline
-        is ApiException -> when (failure.status) {
-            401 -> PendingActionFailure.SignedOut
-            404 -> PendingActionFailure.NotFound
-            429 -> PendingActionFailure.RateLimited
-            in 500..599 -> PendingActionFailure.ServerError
-            else -> PendingActionFailure.Unavailable
-        }
+        is ApiException -> PendingActionWire.failureFor(failure.status)
         else -> PendingActionFailure.Unavailable
     }
 }
