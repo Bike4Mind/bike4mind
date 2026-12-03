@@ -283,6 +283,10 @@ export function OrchestratorStage({
     if (!prAgent) setPrAgentId(null);
   }, [prAgent]);
   useEffect(() => setPrAgentId(null), [rootId]);
+  // The shell passes a fresh arrow each render; a stable context value keeps every PR chip from re-rendering.
+  const prLinkRef = useRef(onOpenPrLink);
+  prLinkRef.current = onOpenPrLink;
+  const openPrLink = useCallback((sessionId: string, url: string) => prLinkRef.current?.(sessionId, url), []);
   const openPr = (id: string) => {
     if (!presenting && agents.some(agent => agent.id === id && agent.pr)) setPrAgentId(id);
   };
@@ -811,7 +815,9 @@ export function OrchestratorStage({
       )}
     </Box>
   );
-  return <AgentPrLinkContext.Provider value={onOpenPrLink}>{stage}</AgentPrLinkContext.Provider>;
+  return (
+    <AgentPrLinkContext.Provider value={onOpenPrLink ? openPrLink : undefined}>{stage}</AgentPrLinkContext.Provider>
+  );
 }
 
 function PresentingBadge() {
