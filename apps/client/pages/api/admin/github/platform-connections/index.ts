@@ -38,6 +38,7 @@ function sameStoredKey(stored: string | undefined, supplied: string): boolean {
 
 const handler = adminApi({
   adminPermissions: { POST: 'settings:manage', GET: 'support:read' },
+  auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
 })
   .use(

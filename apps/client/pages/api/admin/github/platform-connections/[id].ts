@@ -48,6 +48,7 @@ async function loadMaskedKey(id: string): Promise<string | undefined> {
 
 const handler = adminApi({
   adminPermissions: { GET: 'support:read', PUT: 'settings:manage', DELETE: 'settings:manage' },
+  auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
 })
   .use(

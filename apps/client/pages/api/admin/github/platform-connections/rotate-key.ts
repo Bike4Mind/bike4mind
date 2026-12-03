@@ -21,6 +21,7 @@ const logger = new Logger({ metadata: { component: 'admin-github-platform-rotate
 
 const handler = adminApi({
   adminPermissions: { POST: 'settings:manage' },
+  auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
 })
   .use(
