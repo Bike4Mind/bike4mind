@@ -303,7 +303,6 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
     [
       'GET admin/security-dashboard/overview.ts',
       'GET admin/security-dashboard/web.ts',
-      'GET admin/security-dashboard/cloud.ts',
       'GET admin/security-dashboard/cloud-prowler.ts',
       'GET admin/security-dashboard/waf-traffic.ts',
       'GET admin/security-dashboard/waf-blocked-requests.ts',

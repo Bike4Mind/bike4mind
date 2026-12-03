@@ -133,11 +133,9 @@ export function getTargetUrlForStage(stage: string): string {
  * @param scanType - The type of security scan
  * @returns Workflow file name
  */
-export function getWorkflowIdForScanType(scanType: 'web' | 'cloud'): string | null {
+export function getWorkflowIdForScanType(scanType: 'web'): string | null {
   const workflowMap: Record<string, string> = {
     web: 'website-owasp-zap.yml',
-    // Cloud scans run directly in Lambda, not via GitHub workflow
-    cloud: '',
   };
 
   return workflowMap[scanType] || null;

@@ -1630,11 +1630,6 @@
       "count": 1
     }
   },
-  "apps/client/pages/api/admin/security-dashboard/cloud.ts": {
-    "b4m/no-raw-entity-response": {
-      "count": 1
-    }
-  },
   "apps/client/pages/api/admin/security-dashboard/web-owasp-ingest.ts": {
     "b4m/no-raw-entity-response": {
       "count": 1

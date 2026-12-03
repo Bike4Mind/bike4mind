@@ -3,7 +3,6 @@
  *
  * Runs every hour to check for scheduled security scans that are due to run.
  * Triggers the GitHub Actions workflow for web scans.
- * Runs cloud scans directly via Lambda function.
  *
  * Schedule: Every hour (rate(1 hour))
  * Enabled: production, dev
@@ -20,7 +19,6 @@ import {
   getTargetUrlForStage,
   getWorkflowIdForScanType,
 } from '@bike4mind/server-utils/integrations/github/githubWorkflowTrigger';
-import { handler as runCloudScan } from '@bike4mind/server-utils/security/cloudScan';
 import { calculateNextRunTime } from '@bike4mind/server-utils/utils/scheduleCalculator';
 import { logAuditEvent, AdminConfigAuditEvents } from '@bike4mind/server-utils/utils/auditLog';
 
@@ -33,41 +31,24 @@ interface ScanResult {
   error?: string;
 }
 
-async function triggerScan(scanType: SecurityScanType, stage: string, logger: Logger): Promise<void> {
-  switch (scanType) {
-    case 'web': {
-      const targetUrl = getTargetUrlForStage(stage);
-      const workflowId = getWorkflowIdForScanType(scanType);
+async function triggerWebScan(stage: string, logger: Logger): Promise<void> {
+  const targetUrl = getTargetUrlForStage(stage);
+  const workflowId = getWorkflowIdForScanType('web');
 
-      if (!workflowId) {
-        throw new Error('No workflow configured for web scans');
-      }
-
-      await triggerGitHubWorkflow({
-        workflowId,
-        inputs: {
-          reason: 'scheduled-weekly',
-          target: targetUrl,
-          stage,
-        },
-      });
-
-      logger.info('Triggered web security scan', { stage, targetUrl, workflowId });
-      break;
-    }
-
-    case 'cloud': {
-      // Cloud scans run directly in Lambda, not via GitHub workflow
-      await runCloudScan();
-      logger.info('Triggered cloud security scan', { stage });
-      break;
-    }
-
-    default: {
-      const exhaustiveCheck: never = scanType;
-      throw new Error(`Unsupported scan type: ${exhaustiveCheck}`);
-    }
+  if (!workflowId) {
+    throw new Error('No workflow configured for web scans');
   }
+
+  await triggerGitHubWorkflow({
+    workflowId,
+    inputs: {
+      reason: 'scheduled-weekly',
+      target: targetUrl,
+      stage,
+    },
+  });
+
+  logger.info('Triggered web security scan', { stage, targetUrl, workflowId });
 }
 
 export const handler = async (event: unknown, context: Context) => {
@@ -83,8 +64,11 @@ export const handler = async (event: unknown, context: Context) => {
     const now = new Date();
     logger.info('Current time', { now: now.toISOString() });
 
-    // Find all enabled schedules where nextRunAt <= now
-    const dueScans = await securityScanScheduleRepository.findDueScans(now);
+    // Find all enabled schedules where nextRunAt <= now. Only website scans are started; a stored
+    // schedule of a scan type that no longer runs is left as it is.
+    const dueScans = (await securityScanScheduleRepository.findDueScans(now)).filter(
+      schedule => schedule.scanType === 'web'
+    );
 
     logger.info(`Found ${dueScans.length} scan(s) due to run`, {
       count: dueScans.length,
@@ -159,7 +143,7 @@ export const handler = async (event: unknown, context: Context) => {
           continue;
         }
 
-        await triggerScan(scanType, stage, logger);
+        await triggerWebScan(stage, logger);
 
         const nextRunAt = calculateNextRunTime(schedule.dayOfWeek, schedule.timeOfDay);
         await securityScanScheduleRepository.updateById(schedule.id, {

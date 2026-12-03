@@ -181,7 +181,7 @@ export const useGetApiUsage = (options?: { refetchInterval?: number }) => {
 // Security Dashboard (Admin)
 export type SecurityCheckStatus = 'pass' | 'warning' | 'fail' | 'disabled';
 
-export type SecurityCheckId = 'web' | 'cloud';
+export type SecurityCheckId = 'web';
 
 export interface SecurityCheckSummary {
   id: SecurityCheckId;
@@ -255,31 +255,6 @@ export const useSecurityDashboardWeb = () => {
     refetchOnMount: true,
   });
 };
-
-export interface RunSecurityScanResponse {
-  canRun: boolean;
-  queued?: boolean;
-  reason?: string;
-  hoursRemaining?: number;
-}
-
-export interface SecurityDashboardCloudSnapshot {
-  stage: string;
-  scanType: 'cloud';
-  targetUrl: string;
-  status: SecurityCheckStatus; // 'pass' | 'warning' | 'fail'
-  score: number;
-  summary: string;
-  findings: Array<{
-    id: string;
-    title: string;
-    severity: 'critical' | 'high' | 'medium' | 'low';
-    description: string;
-    recommendation?: string;
-    documentationUrl?: string;
-  }>;
-  checkedAt: string;
-}
 
 export interface SecurityDashboardProwlerSnapshot {
   stage: string;
@@ -382,23 +357,6 @@ export interface SecurityDashboardWafLogsInsightsOverview {
   };
   reason?: 'no-webacl' | 'no-logging-config' | 'no-log-destination' | 'no-data';
 }
-
-export const SECURITY_DASHBOARD_CLOUD_QUERY_KEY = ['admin', 'security-dashboard', 'cloud'] as const;
-
-export const useSecurityDashboardCloud = (refetchInterval: number | false = false) => {
-  return useQuery<SecurityDashboardCloudSnapshot>({
-    queryKey: SECURITY_DASHBOARD_CLOUD_QUERY_KEY,
-    queryFn: async () => {
-      const res = await api.get<SecurityDashboardCloudSnapshot>('/api/admin/security-dashboard/cloud');
-      return res.data;
-    },
-    refetchInterval,
-    staleTime: 5 * 60 * 1000, // 5 minutes
-    refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
-    refetchOnMount: true,
-  });
-};
 
 export const SECURITY_DASHBOARD_PROWLER_QUERY_KEY = ['admin', 'security-dashboard', 'cloud-prowler'] as const;
 
@@ -507,15 +465,6 @@ export const useSecurityDashboardWafBlockedRequests = (params: { range: WafRange
   });
 };
 
-export const useRunCloudSecurityScan = () => {
-  return useMutation<RunSecurityScanResponse>({
-    mutationFn: async () => {
-      const res = await api.post<RunSecurityScanResponse>('/api/admin/security-dashboard/cloud');
-      return res.data;
-    },
-  });
-};
-
 export interface IssueFilingRun {
   /** The scan source the findings came from, e.g. 'web-owasp' or 'cloud'. */
   scanSource: string;
@@ -605,7 +554,6 @@ export const useSecurityScanSchedule = (scanType: string) => {
  */
 export interface SecurityScanSchedules {
   web: Omit<SecurityScanSchedule, 'stage' | 'scanType'> | null;
-  cloud: Omit<SecurityScanSchedule, 'stage' | 'scanType'> | null;
 }
 
 /**

@@ -64,7 +64,7 @@ export function ScanPanelHeader({
 }
 
 /** The weekly schedule switch of a scan that the scheduler can start; it applies when toggled. */
-export function WeeklyScheduleToggle({ scanType, testId }: { scanType: 'web' | 'cloud'; testId: string }) {
+export function WeeklyScheduleToggle({ scanType, testId }: { scanType: 'web'; testId: string }) {
   const { data: schedule } = useSecurityScanSchedule(scanType);
   const updateSchedule = useUpdateSecurityScanSchedule(scanType);
   return (

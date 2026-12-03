@@ -95,7 +95,7 @@ function FiledCell({
 }
 
 function checkRow(
-  id: 'web' | 'cloud',
+  id: 'web',
   label: string,
   check: SecurityCheckSummary | undefined,
   overview: { loading: boolean; failed: boolean },
@@ -147,10 +147,8 @@ export function ScanSummaryTable({
   const checks = overview.data?.checks ?? [];
   const schedulesFailed = !schedules.data && schedules.isError;
   const schedulesLoading = !schedules.data && !schedules.isError;
-  const scheduled = (key: 'web' | 'cloud') => {
-    const schedule = schedules.data?.[key];
-    return schedule?.enabled && schedule.nextRunAt ? schedule.nextRunAt : null;
-  };
+  const webSchedule = schedules.data?.web;
+  const webNextRunAt = webSchedule?.enabled && webSchedule.nextRunAt ? webSchedule.nextRunAt : null;
 
   const prowlerSnapshot = prowler.data;
   const prowlerCounts = prowlerSnapshot ? countSeverities(prowlerSnapshot.findings ?? []) : null;
@@ -170,16 +168,7 @@ export function ScanSummaryTable({
       'Website',
       checks.find(check => check.id === 'web'),
       overviewState,
-      scheduled('web'),
-      schedulesFailed,
-      schedulesLoading
-    ),
-    checkRow(
-      'cloud',
-      'Cloud baseline',
-      checks.find(check => check.id === 'cloud'),
-      overviewState,
-      scheduled('cloud'),
+      webNextRunAt,
       schedulesFailed,
       schedulesLoading
     ),

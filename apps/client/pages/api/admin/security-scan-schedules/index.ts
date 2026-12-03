@@ -6,8 +6,7 @@
  *
  * Response format:
  * {
- *   web: { enabled: boolean, nextRunAt: string, ... },
- *   cloud: { enabled: boolean, nextRunAt: string, ... }
+ *   web: { enabled: boolean, nextRunAt: string, ... }
  * }
  */
 
@@ -23,10 +22,7 @@ const handler = adminApi({
 }).get(async (req: Request, res: Response) => {
   const stage = resolveStage();
 
-  const [web, cloud] = await Promise.all([
-    securityScanScheduleRepository.findByStageAndScanType(stage, 'web'),
-    securityScanScheduleRepository.findByStageAndScanType(stage, 'cloud'),
-  ]);
+  const web = await securityScanScheduleRepository.findByStageAndScanType(stage, 'web');
 
   return res.status(200).json({
     web: web
@@ -36,15 +32,6 @@ const handler = adminApi({
           lastRunAt: web.lastRunAt?.toISOString() ?? null,
           dayOfWeek: web.dayOfWeek,
           timeOfDay: web.timeOfDay,
-        }
-      : null,
-    cloud: cloud
-      ? {
-          enabled: cloud.enabled,
-          nextRunAt: cloud.nextRunAt?.toISOString() ?? null,
-          lastRunAt: cloud.lastRunAt?.toISOString() ?? null,
-          dayOfWeek: cloud.dayOfWeek,
-          timeOfDay: cloud.timeOfDay,
         }
       : null,
   });

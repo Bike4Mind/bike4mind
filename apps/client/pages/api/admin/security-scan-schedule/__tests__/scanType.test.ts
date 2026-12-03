@@ -32,7 +32,6 @@ const repo = vi.hoisted(() => ({
 }));
 vi.mock('@bike4mind/database', () => ({
   securityScanScheduleRepository: repo,
-  SECURITY_SCAN_TYPES: ['web', 'cloud'] as const,
 }));
 vi.mock('@bike4mind/server-utils/security/resolveStage', () => ({ resolveStage: () => 'dev' }));
 
@@ -41,8 +40,8 @@ import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/admi
 state.current = 'schedule';
 await import('../[scanType]');
 
-const post = (enabled: boolean) => {
-  const { req, res } = createMocks({ method: 'POST', query: { scanType: 'web' }, body: { enabled } });
+const post = (enabled: boolean, scanType = 'web') => {
+  const { req, res } = createMocks({ method: 'POST', query: { scanType }, body: { enabled } });
   (req as any).user = { id: 'admin-1', isAdmin: true };
   return { req, res };
 };
@@ -92,5 +91,14 @@ describe('POST /api/admin/security-scan-schedule/[scanType] audit entries', () =
         details: expect.objectContaining({ newSchedule: true }),
       })
     );
+  });
+
+  it('rejects a scan type the scheduler does not start, before reading or writing a schedule', async () => {
+    const { req, res } = post(true, 'cloud');
+
+    await expect(handlers.schedule.post(req, res)).rejects.toThrow('Invalid scan type. Must be: web');
+    expect(repo.findByStageAndScanType).not.toHaveBeenCalled();
+    expect(repo.create).not.toHaveBeenCalled();
+    expect(recordAdminActionFromRequest).not.toHaveBeenCalled();
   });
 });

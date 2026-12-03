@@ -152,7 +152,6 @@ apps/client/pages/api/admin/security-dashboard/attack-simulation-ingest.ts
 apps/client/pages/api/admin/security-dashboard/attack-simulation.ts
 apps/client/pages/api/admin/security-dashboard/cloud-prowler-ingest.ts
 apps/client/pages/api/admin/security-dashboard/cloud-prowler.ts
-apps/client/pages/api/admin/security-dashboard/cloud.ts
 apps/client/pages/api/admin/security-dashboard/overview.ts
 apps/client/pages/api/admin/security-dashboard/run-attack-simulation.ts
 apps/client/pages/api/admin/security-dashboard/waf-blocked-requests.ts
