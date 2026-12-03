@@ -14,7 +14,7 @@ afterEach(() => {
   for (const directory of temporaryDirectories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-function runInstall(failures: number, hangs = 0, attemptTimeout: string | undefined = '1') {
+function runInstall(failures: number, hangs = 0, attemptTimeout: string | null = '1') {
   const directory = mkdtempSync(path.join(tmpdir(), 'ci-sst-install-'));
   temporaryDirectories.push(directory);
   const counterPath = path.join(directory, 'count');
@@ -45,7 +45,7 @@ printf '%s\\n' "$1" >> "$SST_INSTALL_TEST_DELAYS"
 
   const timeoutArgumentsPath = path.join(directory, 'timeout-arguments');
   writeFileSync(timeoutArgumentsPath, '');
-  if (attemptTimeout === undefined) {
+  if (attemptTimeout === null) {
     // Records how the script invokes timeout, then runs the wrapped command without a real bound.
     writeFileSync(
       path.join(directory, 'timeout'),
@@ -72,7 +72,7 @@ exec "$@"
       SST_INSTALL_TEST_FAILURES: String(failures),
       SST_INSTALL_TEST_HANGS: String(hangs),
       SST_INSTALL_TEST_TIMEOUT_ARGUMENTS: timeoutArgumentsPath,
-      ...(attemptTimeout === undefined ? {} : { SST_INSTALL_ATTEMPT_TIMEOUT_SECONDS: attemptTimeout }),
+      ...(attemptTimeout === null ? {} : { SST_INSTALL_ATTEMPT_TIMEOUT_SECONDS: attemptTimeout }),
     },
   });
   if (result.error) throw result.error;
@@ -115,7 +115,7 @@ describe('CI SST installation', () => {
   );
 
   it('bounds each attempt at 60 seconds by default, with a kill grace period', () => {
-    const result = runInstall(0, 0, undefined);
+    const result = runInstall(0, 0, null);
     expect(result.status).toBe(0);
     expect(result.timeoutArguments).toEqual(['--kill-after=30 60 pnpm sst install --print-logs']);
   });
