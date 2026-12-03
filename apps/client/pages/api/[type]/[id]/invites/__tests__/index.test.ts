@@ -65,6 +65,7 @@ vi.mock('@server/utils/mailer/inviteNotificationEmail', () => ({
 }));
 
 vi.mock('@bike4mind/database', () => ({
+  spaceAuditRepository: { record: vi.fn(async () => undefined) },
   spaceRepository: {},
   cacheRepository: { tryAddWithinLimitFixedWindow, decrementCounter },
   User: { find: () => ({ collation: () => ({ lean: () => Promise.resolve(mockRefs.accounts) }) }) },

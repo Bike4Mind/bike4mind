@@ -41,6 +41,7 @@ vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: Handler)
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({ rateLimit: () => (_r: unknown) => undefined }));
 vi.mock('@bike4mind/database', () => ({
   spaceRepository: { findLiveById: mocks.findLiveById, searchAll: mocks.searchAll },
+  spaceAuditRepository: {},
   userRepository: { findByIds: mocks.findByIds, findAllByEmailsOrUsernames: mocks.findAllByEmailsOrUsernames },
   orgDomainClaimRepository: { countBySpace: mocks.countBySpace, listBySpace: mocks.listBySpace },
   inviteRepository: { findAllByDocumentId: mocks.findAllByDocumentId },

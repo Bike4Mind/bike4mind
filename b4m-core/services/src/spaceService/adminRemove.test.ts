@@ -34,6 +34,7 @@ describe('admin Space removal', () => {
       cancelPendingRecipient: vi.fn(),
     },
     orgDomainClaims: { deleteBySpace: vi.fn(async () => 1) },
+    spaceAudit: { record: vi.fn(async () => undefined) },
     users: { findById: vi.fn(async (id: string) => ({ id, email: 'Member@Example.com' }) as IUserDocument) },
   });
 
@@ -70,6 +71,14 @@ describe('admin Space removal', () => {
       expect(db.spaces.removeMember).toHaveBeenCalledWith('space1', 'member', { block: true });
       expect(db.invites.cancelPendingRecipient).toHaveBeenCalledTimes(1);
       expect(db.invites.cancelPendingRecipient).toHaveBeenCalledWith('inv1', 'member@example.com');
+      expect(db.spaceAudit.record).toHaveBeenCalledWith({
+        spaceId: 'space1',
+        actorUserId: platformAdmin.id,
+        action: 'member.removed',
+        targetUserId: 'member',
+        oldRole: 'member',
+        metadata: { blocked: true, byPlatformAdmin: true },
+      });
     });
 
     it('removes a Space admin too', async () => {

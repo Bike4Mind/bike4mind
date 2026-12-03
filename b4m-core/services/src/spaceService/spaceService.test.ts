@@ -70,7 +70,8 @@ describe('spaceService', () => {
       cancelPendingRecipient: vi.fn(),
     };
     const orgDomainClaims = { deleteBySpace: vi.fn(async () => 1) };
-    return { spaces, organizations, users, invites, orgDomainClaims };
+    const spaceAudit = { record: vi.fn(async () => undefined) };
+    return { spaces, organizations, users, invites, orgDomainClaims, spaceAudit };
   };
   let db: ReturnType<typeof buildAdapters>;
 
@@ -207,11 +208,20 @@ describe('spaceService', () => {
       await run(member);
       expect(db.spaces.removeMember).toHaveBeenCalledWith('space1', 'member', { block: false });
       expectNoOrgOrUserWrite();
+      expect(db.spaceAudit.record).toHaveBeenCalledWith({
+        spaceId: 'space1',
+        actorUserId: 'member',
+        action: 'member.removed',
+        targetUserId: 'member',
+        oldRole: 'member',
+        metadata: { blocked: false },
+      });
     });
 
     it('is idempotent when a concurrent change already removed the row', async () => {
       db.spaces.removeMember.mockResolvedValueOnce(null as never);
       await expect(run(member)).resolves.toBeUndefined();
+      expect(db.spaceAudit.record).not.toHaveBeenCalled();
     });
   });
 
@@ -226,6 +236,14 @@ describe('spaceService', () => {
       expect(db.spaces.removeMember).toHaveBeenNthCalledWith(1, 'space1', 'admin', { block: true, actor: actorOwner });
       expect(db.spaces.removeMember).toHaveBeenNthCalledWith(2, 'space1', 'member', { block: true, actor: actorOwner });
       expectNoOrgOrUserWrite();
+      expect(db.spaceAudit.record).toHaveBeenCalledWith({
+        spaceId: 'space1',
+        actorUserId: 'owner',
+        action: 'member.removed',
+        targetUserId: 'admin',
+        oldRole: 'admin',
+        metadata: { blocked: true },
+      });
     });
 
     it('lets an admin remove plain members only', async () => {
@@ -238,6 +256,7 @@ describe('spaceService', () => {
       db.spaces.removeMember.mockResolvedValueOnce(null as never);
       await expect(run(admin, 'member')).rejects.toBeInstanceOf(ConflictError);
       expect(db.invites.findAllByDocumentId).not.toHaveBeenCalled();
+      expect(db.spaceAudit.record).not.toHaveBeenCalled();
     });
 
     it('cancels the removed user pending named invites so they cannot accept them', async () => {
@@ -255,6 +274,7 @@ describe('spaceService', () => {
     it('refuses a plain member and reports an unknown target', async () => {
       await expect(run(member, 'admin')).rejects.toBeInstanceOf(ForbiddenError);
       await expect(run(owner, 'nobody')).rejects.toBeInstanceOf(NotFoundError);
+      expect(db.spaceAudit.record).not.toHaveBeenCalled();
     });
   });
 
@@ -267,6 +287,26 @@ describe('spaceService', () => {
       expect(db.spaces.setMemberRole).toHaveBeenCalledWith('space1', 'member', 'admin');
       await expect(run(admin)).rejects.toBeInstanceOf(ForbiddenError);
       expectNoOrgOrUserWrite();
+    });
+
+    it('records the old and new role', async () => {
+      await run(owner);
+      expect(db.spaceAudit.record).toHaveBeenCalledTimes(1);
+      expect(db.spaceAudit.record).toHaveBeenCalledWith({
+        spaceId: 'space1',
+        actorUserId: 'owner',
+        action: 'member.role_changed',
+        targetUserId: 'member',
+        oldRole: 'member',
+        newRole: 'admin',
+      });
+    });
+
+    it('writes nothing for a refused or failed change', async () => {
+      await expect(run(admin)).rejects.toBeInstanceOf(ForbiddenError);
+      db.spaces.setMemberRole.mockResolvedValueOnce(null as never);
+      await expect(run(owner)).rejects.toBeInstanceOf(NotFoundError);
+      expect(db.spaceAudit.record).not.toHaveBeenCalled();
     });
 
     it('reports a target that is not a member', async () => {
@@ -290,6 +330,13 @@ describe('spaceService', () => {
       await run(owner);
       expect(db.spaces.transferOwnership).toHaveBeenCalledWith('space1', 'owner', 'admin', { clearParent: false });
       expectNoOrgOrUserWrite();
+      expect(db.spaceAudit.record).toHaveBeenCalledWith({
+        spaceId: 'space1',
+        actorUserId: 'owner',
+        action: 'ownership.transferred',
+        targetUserId: 'admin',
+        metadata: { parentCleared: false },
+      });
     });
 
     it('clears the parent when the new owner does not administer it', async () => {
@@ -303,6 +350,7 @@ describe('spaceService', () => {
       await expect(run(owner, 'member')).rejects.toBeInstanceOf(BadRequestError);
       await expect(run(owner, 'owner')).rejects.toBeInstanceOf(BadRequestError);
       expect(db.spaces.transferOwnership).not.toHaveBeenCalled();
+      expect(db.spaceAudit.record).not.toHaveBeenCalled();
     });
 
     it('refuses a banned new owner and reports a lost race', async () => {
@@ -311,6 +359,7 @@ describe('spaceService', () => {
       usersById.admin = admin;
       db.spaces.transferOwnership.mockResolvedValueOnce(null as never);
       await expect(run(owner)).rejects.toBeInstanceOf(ConflictError);
+      expect(db.spaceAudit.record).not.toHaveBeenCalled();
     });
   });
 });

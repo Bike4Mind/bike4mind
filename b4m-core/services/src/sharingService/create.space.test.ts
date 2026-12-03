@@ -32,6 +32,7 @@ describe('sharingService - createInvite (Space arm)', () => {
       organizations: { findById: vi.fn() },
       groups: { findById: vi.fn() },
       spaces: { findLiveById: vi.fn(async () => space) },
+      spaceAudit: { record: vi.fn(async () => undefined) },
     };
   });
 
@@ -56,6 +57,33 @@ describe('sharingService - createInvite (Space arm)', () => {
     expect(built.allowedDomains).toEqual(['example.com']);
     expect(built.isLinkOnly).toBe(true);
     expect(built.permissions).not.toContain(Permission.update);
+  });
+
+  it('audits a minted link and a named invite, and nothing when the mint is refused', async () => {
+    await link(asUser('admin'));
+    expect(db.spaceAudit.record).toHaveBeenLastCalledWith({
+      spaceId: SPACE_ID,
+      actorUserId: 'admin',
+      action: 'invite_link.created',
+      targetLinkId: 'invite-1',
+      metadata: { available: 5 },
+    });
+    db.invites.findAllByDocumentId = vi.fn(async () => []);
+    await createInvite(
+      asUser('owner'),
+      { id: SPACE_ID, type: InviteType.Space, permissions: [Permission.read], recipients: ['x@y.com'] } as never,
+      { db }
+    );
+    expect(db.spaceAudit.record).toHaveBeenLastCalledWith({
+      spaceId: SPACE_ID,
+      actorUserId: 'owner',
+      action: 'member.invited',
+      targetLinkId: 'invite-1',
+      metadata: { recipientCount: 1 },
+    });
+    db.spaceAudit.record.mockClear();
+    await expect(link(asUser('stranger'))).rejects.toBeInstanceOf(NotFoundError);
+    expect(db.spaceAudit.record).not.toHaveBeenCalled();
   });
 
   it('lets an admin mint a link', async () => {

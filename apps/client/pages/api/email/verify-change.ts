@@ -1,5 +1,5 @@
 import { asyncHandler } from '@server/middlewares/asyncHandler';
-import { spaceRepository, userRepository } from '@bike4mind/database';
+import { spaceAuditRepository, spaceRepository, userRepository } from '@bike4mind/database';
 import { baseApi } from '@server/middlewares/baseApi';
 import { spaceService, userService } from '@bike4mind/services';
 import { commitWithSessionEnd } from '@server/auth/endUserSessions';
@@ -79,7 +79,7 @@ const handler = baseApi({ auth: false })
                 user.id,
                 { oldEmail, newEmail },
                 {
-                  db: { spaces: spaceRepository },
+                  db: { spaces: spaceRepository, spaceAudit: spaceAuditRepository },
                   isDomainJoinable,
                 }
               );

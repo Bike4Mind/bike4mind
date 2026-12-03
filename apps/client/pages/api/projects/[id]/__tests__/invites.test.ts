@@ -48,6 +48,7 @@ vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async import
   };
 });
 vi.mock('@bike4mind/database', () => ({
+  spaceAuditRepository: { record: vi.fn(async () => undefined) },
   spaceRepository: {},
   cacheRepository: { tryAddWithinLimitFixedWindow, decrementCounter },
   projectRepository: {
