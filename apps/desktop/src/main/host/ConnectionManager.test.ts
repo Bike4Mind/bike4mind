@@ -70,6 +70,7 @@ type SetUpOptions = {
   /** Failures the first connects reject with; connect() runs as soon as the host is registered. */
   failures?: HostConnectFailure[];
   online?: boolean;
+  label?: string;
 };
 
 function setUp(options: SetUpOptions = {}) {
@@ -110,7 +111,7 @@ function setUp(options: SetUpOptions = {}) {
     if (state && history.at(-1) !== state.status) history.push(state.status);
   });
   manager.register('devbox', host.connector, {
-    label: 'devbox',
+    label: options.label ?? 'devbox',
     kind: options.kind ?? 'remote',
     ...(options.connect === undefined ? {} : { connect: options.connect }),
   });
@@ -481,18 +482,28 @@ describe('ConnectionManager: requests', () => {
     expect(host.connections).toHaveLength(1);
   });
 
-  it('fails fast with capabilityUnavailable when the host is not connected', async () => {
-    const { manager, host } = setUp({ failures: [failure('notInstalled')] });
+  it('fails fast with capabilityUnavailable when the host is not connected, naming the host by its label', async () => {
+    const { manager, host } = setUp({ failures: [failure('notInstalled')], label: 'devbox-alias' });
     await settle();
     await expect(manager.request(fakeWindow(1).endpoint, 'devbox', 'session/list', undefined)).resolves.toEqual({
       ok: false,
       error: {
         code: HOST_ERROR_CODES.capabilityUnavailable,
-        message: 'Host devbox is not connected (needsInstall)',
+        message: 'Host devbox-alias is not connected (needsInstall)',
         data: { state: 'needsInstall' },
       },
     });
     expect(host.connections).toHaveLength(0);
+  });
+
+  it('names a relabeled host by its new label when it is not connected', async () => {
+    const { manager } = setUp({ failures: [failure('notInstalled')], label: 'devbox-alias' });
+    await settle();
+    manager.relabel('devbox', 'devbox-renamed');
+    await expect(manager.request(fakeWindow(1).endpoint, 'devbox', 'session/list', undefined)).resolves.toMatchObject({
+      ok: false,
+      error: { message: 'Host devbox-renamed is not connected (needsInstall)' },
+    });
   });
 
   it('lets the host/* methods through to a host that waits for sign-in, and nothing else', async () => {
