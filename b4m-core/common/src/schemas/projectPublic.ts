@@ -46,11 +46,12 @@ export const PROJECT_NAME_REQUIRED_MESSAGE = 'Project name is required.';
  * Matches one visible character: anything outside whitespace, control and format characters,
  * variation selectors and blank fillers. A single non-u character class, so it stays linear and
  * emits as a portable OpenAPI `pattern`; \uDB40 plus the low surrogates excludes the tag and
- * variation-selector supplement planes, while every other astral character still matches.
+ * variation-selector supplement planes, while every other astral character still matches. \uDB40
+ * must not precede \uDC00: under the u flag that pair reads as U+E0000 and breaks the range.
  */
 const VISIBLE_CHARACTER_PATTERN =
   // eslint-disable-next-line no-control-regex, no-misleading-character-class -- these code units are what the class excludes
-  /[^\s\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB\uDB40\uDC00-\uDFFF]/;
+  /[^\s\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB\uDC00-\uDFFF\uDB40]/;
 
 /**
  * Rejects empty names and names with no visible character. Does not trim, so a padded name passes

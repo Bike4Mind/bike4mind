@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { PROJECT_NAME_REQUIRED_MESSAGE, ProjectNameSchema } from './projectPublic';
 
 const cp = (...codePoints: number[]) => String.fromCodePoint(...codePoints);
@@ -40,5 +41,14 @@ describe('ProjectNameSchema', () => {
     ['CJK', cp(0x4e2d)],
   ])('accepts a %s name unchanged', (_label, name) => {
     expect(ProjectNameSchema.parse(name)).toBe(name);
+  });
+
+  it('emits a pattern that also compiles with the unicode flag and accepts visible names', () => {
+    const { pattern } = z.toJSONSchema(ProjectNameSchema) as { pattern: string };
+    const unicodePattern = new RegExp(pattern, 'u');
+    for (const name of ['Foo', cp(0x4e2d), cp(0x5e9), `e${cp(0x301)}`, cp(0x1f600)]) {
+      expect(unicodePattern.test(name)).toBe(true);
+    }
+    expect(unicodePattern.test('  ')).toBe(false);
   });
 });
