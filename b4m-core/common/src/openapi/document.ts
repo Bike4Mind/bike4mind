@@ -149,7 +149,9 @@ export function infoDescription(scopes: readonly string[] = PUBLIC_DOC_API_KEY_S
       '"needs_confirmation"` instead of running. This applies to `PATCH /api/v1/published-pages/{public_id}`, ' +
       '`DELETE /api/v1/published-pages/{public_id}`, `POST /api/v1/published-pages/uploads/{draft_id}/finalize`, ' +
       '`POST /api/v1/published-pages/{public_id}/share-links`, `POST /api/v1/published-pages/{public_id}/restore`, ' +
-      '`POST /api/v1/published-pages/{public_id}/comments`, `POST /api/v1/artifacts/{id}/publish`, ' +
+      '`POST /api/v1/published-pages/{public_id}/comments`, ' +
+      '`PATCH /api/v1/published-pages/{public_id}/comments/{comment_id}` (a new comment text), ' +
+      '`POST /api/v1/artifacts/{id}/publish`, ' +
       '`DELETE /api/v1/artifacts/{id}/publish` and `POST /api/v1/artifacts/{id}/republish`. The key owner ' +
       'approves it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` with `confirmation_id` until ' +
       '`status` is `approved`, `failed`, `declined`, `expired` or `withdrawn`.',

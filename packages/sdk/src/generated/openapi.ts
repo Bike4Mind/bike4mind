@@ -7212,7 +7212,9 @@ export interface components {
       result?: {
         [key: string]: unknown;
       };
-      /** @description With `failed`: why the approved action did not run. */
+      /** @description With `failed`: the machine-readable reason, e.g. `credential_revoked` (the key can no longer act), `confirmation_stale` (the page changed after it was confirmed), `outcome_unknown` (the run was interrupted and may or may not have taken effect), or the `errorCode` the publish route would return. */
+      error_code?: string;
+      /** @description With `failed`: why the approved action did not run, for a person. */
       error?: string;
     };
     withdrawMcpConfirmationResponse200: {
@@ -7233,7 +7235,9 @@ export interface components {
       result?: {
         [key: string]: unknown;
       };
-      /** @description With `failed`: why the approved action did not run. */
+      /** @description With `failed`: the machine-readable reason, e.g. `credential_revoked` (the key can no longer act), `confirmation_stale` (the page changed after it was confirmed), `outcome_unknown` (the run was interrupted and may or may not have taken effect), or the `errorCode` the publish route would return. */
+      error_code?: string;
+      /** @description With `failed`: why the approved action did not run, for a person. */
       error?: string;
     };
     withdrawMcpConfirmationResponse409: {
@@ -7246,6 +7250,11 @@ export interface components {
       name?: string;
       /** @enum {string} */
       errorCode?: 'action_expired' | 'action_already_resolved';
+      /**
+       * @description With `action_already_resolved`: the status the action already has.
+       * @enum {string}
+       */
+      status?: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
     };
     approveMcpConfirmationResponse200: {
       id: string;
@@ -7265,7 +7274,9 @@ export interface components {
       result?: {
         [key: string]: unknown;
       };
-      /** @description With `failed`: why the approved action did not run. */
+      /** @description With `failed`: the machine-readable reason, e.g. `credential_revoked` (the key can no longer act), `confirmation_stale` (the page changed after it was confirmed), `outcome_unknown` (the run was interrupted and may or may not have taken effect), or the `errorCode` the publish route would return. */
+      error_code?: string;
+      /** @description With `failed`: why the approved action did not run, for a person. */
       error?: string;
     };
     approveMcpConfirmationResponse409: {
@@ -7278,6 +7289,11 @@ export interface components {
       name?: string;
       /** @enum {string} */
       errorCode?: 'action_expired' | 'action_already_resolved';
+      /**
+       * @description With `action_already_resolved`: the status the action already has.
+       * @enum {string}
+       */
+      status?: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
     };
     denyMcpConfirmationResponse200: {
       id: string;
@@ -7297,7 +7313,9 @@ export interface components {
       result?: {
         [key: string]: unknown;
       };
-      /** @description With `failed`: why the approved action did not run. */
+      /** @description With `failed`: the machine-readable reason, e.g. `credential_revoked` (the key can no longer act), `confirmation_stale` (the page changed after it was confirmed), `outcome_unknown` (the run was interrupted and may or may not have taken effect), or the `errorCode` the publish route would return. */
+      error_code?: string;
+      /** @description With `failed`: why the approved action did not run, for a person. */
       error?: string;
     };
     denyMcpConfirmationResponse409: {
@@ -7310,6 +7328,11 @@ export interface components {
       name?: string;
       /** @enum {string} */
       errorCode?: 'action_expired' | 'action_already_resolved';
+      /**
+       * @description With `action_already_resolved`: the status the action already has.
+       * @enum {string}
+       */
+      status?: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
     };
     composeBriefResponse202: {
       id: string;
@@ -15918,6 +15941,16 @@ export interface components {
       artifact_version_sha: string | null;
       resolved_at: string | null;
       created_at: string;
+    };
+    updatePublishedPageCommentResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
     };
     updatePublishedPageCommentResponse403: {
       error: string;
@@ -47956,6 +47989,29 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['updatePublishedPageCommentResponse200'];
+        };
+      };
+      /** @description Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['updatePublishedPageCommentResponse202'];
         };
       };
       /** @description Missing or invalid credentials. */
