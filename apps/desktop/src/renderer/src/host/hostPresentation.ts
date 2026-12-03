@@ -285,9 +285,18 @@ export function hostAcceptsWork(state: HostConnectionState | undefined): boolean
 
 /** The sentence under a disabled composer or a stale project: why nothing can be sent, in the state's own words. */
 export function sendBlockedReason(label: string, state: HostConnectionState | undefined, now: number): string | null {
+  return notConnected(label, state, now, 'Your message is kept; send it once the host is back.');
+}
+
+/** sendBlockedReason for a conversation that could not be read: it is read-only until the host is back. */
+export function openBlockedReason(label: string, state: HostConnectionState | undefined, now: number): string | null {
+  return notConnected(label, state, now, 'This conversation is read-only until it is back.');
+}
+
+function notConnected(label: string, state: HostConnectionState | undefined, now: number, then: string): string | null {
   if (!state || hostAcceptsWork(state)) return null;
   const view = hostStatusView(state, '', now);
-  return `${label} is not connected (${view.label.toLowerCase()}). Your message is kept; send it once the host is back.`;
+  return `${label} is not connected (${view.label.toLowerCase()}). ${then}`;
 }
 
 /**

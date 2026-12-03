@@ -49,6 +49,7 @@ import {
   type DesktopApi,
 } from '@shared/ipc';
 import type { PrBarState, PrOption, PrSummaryEvent } from '@shared/pullRequest';
+import type { ReviewRecordEvent } from '@shared/reviewStatus';
 import type { TerminalCreateRequest, TerminalDataEvent, TerminalsChangedEvent } from '@shared/terminal';
 import type { SkinSummary, SoundPackSummary } from '@shared/mods';
 import type { UpdateState } from '@shared/update';
@@ -645,6 +646,12 @@ const api: DesktopApi = {
       const handler = (_event: unknown, summary: PrSummaryEvent) => listener(summary);
       ipcRenderer.on(IPC_CHANNELS.prSummaryChanged, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.prSummaryChanged, handler);
+    },
+    getReviews: () => ipcRenderer.invoke(IPC_CHANNELS.prGetReviews),
+    onReviewChanged: listener => {
+      const handler = (_event: unknown, event: ReviewRecordEvent) => listener(event);
+      ipcRenderer.on(IPC_CHANNELS.prReviewChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.prReviewChanged, handler);
     },
   },
   terminal: {

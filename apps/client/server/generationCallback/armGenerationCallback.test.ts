@@ -12,8 +12,10 @@ const h = vi.hoisted(() => ({
   getGenerationCallbackQueueUrl: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/content/QuestModel', () => ({
   questRepository: { armCallback: h.armCallback },
+}));
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', () => ({
   userApiKeyRepository: { findCallbackSigningSecret: h.findCallbackSigningSecret },
 }));
 

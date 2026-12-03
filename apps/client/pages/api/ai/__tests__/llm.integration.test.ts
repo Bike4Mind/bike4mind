@@ -96,42 +96,13 @@ vi.mock('@bike4mind/services/llm/ChatCompletionInvoke', async orig => {
   };
 });
 
-vi.mock('@bike4mind/utils', async orig => ({
-  ...(await orig<Record<string, unknown>>()),
-  SQSService: class {},
-}));
+vi.mock('@bike4mind/utils/queue', () => ({ SQSService: class {} }));
 
+vi.mock('@bike4mind/database/models/billing/SpendFreezeModel', () => ({
+  spendFreezeRepository: { findActiveForSubject: (...a: unknown[]) => mockFindActiveFreeze(...a) },
+}));
 // connectDB must not hit Mongo; User.findById backs apiKeyAuth's user lookup, and
 // cacheRepository backs the route's own in-memory rateLimit middleware.
-vi.mock('@bike4mind/database', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  const RealUser = actual.User as Record<string, unknown>;
-  return {
-    ...actual,
-    connectDB: vi.fn().mockResolvedValue(undefined),
-    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockUserFindById(...a) }),
-    userRepository: {
-      ...(actual.userRepository as object),
-      update: (...a: unknown[]) => mockUserUpdate(...a),
-    },
-    cacheRepository: {
-      ...(actual.cacheRepository as object),
-      tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockTryIncrement(...a),
-    },
-    spendFreezeRepository: { findActiveForSubject: (...a: unknown[]) => mockFindActiveFreeze(...a) },
-    // resolveBillingOrgId -> resolveActiveOrg run for real here; only the org-membership repo call
-    // is stubbed, so the billing wiring (route -> resolver -> gate) is exercised end to end.
-    organizationRepository: {
-      ...(actual.organizationRepository as object),
-      // The org-billed key path reads the key's org via organizationRepository.findById.
-      findById: (...a: unknown[]) => mockOrgFindById(...a),
-      shareable: {
-        ...((actual.organizationRepository as { shareable?: object })?.shareable ?? {}),
-        findAccessibleById: (...a: unknown[]) => mockOrgFindAccessibleById(...a),
-      },
-    },
-  };
-});
 vi.mock('@bike4mind/database/connect', () => ({
   connectDB: vi.fn().mockResolvedValue(undefined),
 }));

@@ -81,6 +81,19 @@
     <string name="approval_failed_server">Bike4Mind had a problem. Try again in a moment.</string>
     <string name="approval_failed_signed_out">Your session ended. Sign in to Bike4Mind and try again.</string>
     <string name="approval_failed_upgrade">Update Bike4Mind to answer approvals.</string>
+    <string name="notification_approve_failed">Couldn\'t approve</string>
+    <string name="notification_deny_failed">Couldn\'t deny</string>
+    <string name="notification_approved_body">The agent is continuing.</string>
+    <string name="notification_approved_tool_failed_body">The tool reported a problem.</string>
+    <string name="notification_denied_body">The agent will not run that action.</string>
+    <string name="notification_open_brief_title">Open the brief to answer</string>
+    <string name="notification_open_brief_body">This brief changed since the notification was sent.</string>
+    <string name="notification_approving">Approving&#8230;</string>
+    <string name="notification_denying">Denying&#8230;</string>
+    <string name="notification_approve_sent">Approval sent</string>
+    <string name="notification_deny_sent">Denial sent</string>
+    <string name="notification_sent_body">This is taking a while. Open Bike4Mind to see how it went.</string>
+    <string name="notification_locked_body">Unlock your phone, then approve in Bike4Mind.</string>
 
     <!-- Brief -->
     <!-- Studio gallery (apps/ios Features/Media) -->
@@ -123,6 +136,18 @@
     <string name="media_export_write_failed">Couldn\'t save the file there. Try again or pick another place.</string>
     <string name="media_export_dismiss">Dismiss</string>
 
+    <!-- Studio region edit -->
+    <string name="region_edit_title">Edit regions</string>
+    <string name="region_edit_cancel">Cancel</string>
+    <string name="region_edit_submit">Edit</string>
+    <string name="region_edit_hint">Drag on the image to mark an area to change. Drag a box to move it.</string>
+    <string name="region_edit_limit">You can mark up to %1$d areas.</string>
+    <string name="region_edit_prompt">What should change here?</string>
+    <string name="region_edit_region">Region %1$d</string>
+    <string name="region_edit_remove">Remove region %1$d</string>
+    <string name="region_edit_canvas">Image. Drag to mark an area to change.</string>
+    <string name="region_edit_load_failed">Couldn\'t load this image</string>
+
     <!-- Studio create bar, settings and generation tiles -->
     <string name="studio_kind_image">Image</string>
     <string name="studio_kind_video">Video</string>
@@ -131,6 +156,26 @@
     <string name="studio_prompt_video">Describe a video</string>
     <string name="studio_prompt_music">Describe a song</string>
     <string name="studio_generate">Generate</string>
+    <string name="studio_photo">Start from a photo</string>
+    <string name="studio_photo_choose">Choose photo</string>
+    <string name="studio_photo_blocked">This photo was blocked by the safety scan and can\'t be used.</string>
+    <string name="studio_photo_not_ready">The photo is still being checked. Try again in a moment.</string>
+    <string name="studio_photo_failed">The photo couldn\'t be uploaded. Try again.</string>
+    <string name="studio_photo_read_failed">That photo couldn\'t be opened. Try another.</string>
+    <string name="studio_role_start">Start</string>
+    <string name="studio_role_end">End</string>
+    <string name="studio_role_reference">Reference</string>
+    <string name="studio_role_style">Style</string>
+    <string name="studio_input_remove">Remove %1$s image</string>
+    <string name="studio_input_needs_start">Add a start frame: the video needs an image to begin from.</string>
+    <string name="studio_input_no_model">No video model takes these images. Remove one to continue.</string>
+    <string name="studio_turn_into">Turn into</string>
+    <string name="studio_turn_into_animate">Animate</string>
+    <string name="studio_turn_into_arrive">Arrive at this</string>
+    <string name="studio_turn_into_morph">Morph into another image</string>
+    <string name="studio_morph_title">Morph into</string>
+    <string name="studio_morph_none">There are no other images in your gallery yet.</string>
+    <string name="studio_morph_cancel">Cancel</string>
     <string name="studio_model">Model, %1$s</string>
     <string name="studio_no_models">No models available</string>
     <string name="studio_model_defaults">Model defaults</string>

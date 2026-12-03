@@ -61,11 +61,25 @@ const sessionIdParams = z.object({ sessionId: z.string() });
 
 const recentFoldersResult = z.object({ folders: z.array(z.object({ path: z.string(), name: z.string() })) });
 
-/** The facts a client shows before archiving a parent; `status` stays a string so a newer host may add one. */
+/** A review sub-session whose review never reached GitHub; `state` is 'unposted' or 'failed', a string for newer hosts. */
+const archiveReviewSchema = z.object({
+  number: z.number().int().positive(),
+  repo: z.string(),
+  state: z.string(),
+  reason: z.string().optional(),
+});
+
+/**
+ * The facts a client shows before archiving a parent, or a review sub-session with an unposted
+ * review (`review` with no children); `status` stays a string so a newer host may add one.
+ */
 export const archiveConfirmationSchema = z.object({
   parentTitle: z.string(),
-  finished: z.array(z.object({ id: z.string(), title: z.string() })),
-  kept: z.array(z.object({ id: z.string(), title: z.string(), status: z.string() })),
+  review: archiveReviewSchema.optional(),
+  finished: z.array(z.object({ id: z.string(), title: z.string(), review: archiveReviewSchema.optional() })),
+  kept: z.array(
+    z.object({ id: z.string(), title: z.string(), status: z.string(), review: archiveReviewSchema.optional() })
+  ),
 });
 
 /**

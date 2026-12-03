@@ -65,6 +65,7 @@ import {
   sreFixQueueDLQ,
   sreJobQueueDLQ,
   overwatchAnalyticsQueueDLQ,
+  overwatchAnalyticsEmitDLQ,
   agentContinuationQueueDLQ,
   optihashiRunCompletionQueueDLQ,
   bobRunQueueDLQ,
@@ -595,6 +596,13 @@ const DLQ_DESCRIPTORS: InfraDlqDescriptor[] = [
     application: 'OverwatchAnalytics',
     sourceQueue: 'overwatchAnalyticsQueue',
     queue: overwatchAnalyticsQueueDLQ,
+  },
+  {
+    label: 'overwatch-analytics-emit',
+    displayName: 'Overwatch Analytics Emit',
+    application: 'OverwatchAnalytics',
+    sourceQueue: 'overwatchAnalyticsQueue',
+    queue: overwatchAnalyticsEmitDLQ,
   },
   // queues.ts - agent executor
   {
