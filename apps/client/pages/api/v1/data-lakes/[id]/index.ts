@@ -51,6 +51,8 @@ const handler = nextRouteForContract(getDataLakeContract, {
       reasonCaller: caller,
       followedLakeIds: followedLakeIds ? new Set(followedLakeIds) : undefined,
     });
+    // A member context is never a platform admin, so the reason is always labelled here.
+    if (!viewer.accessReason) throw new Error('lake access reason missing for a member context');
     return res.json(
       toPublicDataLake(lake, liveStats, viewer.canManage, {
         reason: viewer.accessReason,
