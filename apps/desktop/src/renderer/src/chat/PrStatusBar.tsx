@@ -15,7 +15,7 @@ import {
   type PrViewerReview,
 } from '@shared/pullRequest';
 import { DiffCount } from './DiffCount';
-import { CloseIcon, ExternalLinkIcon, PullRequestIcon, ReloadIcon } from './icons';
+import { CloseIcon, ExternalLinkIcon, PullRequestIcon, ReloadIcon, ReviewPullRequestIcon } from './icons';
 import { ghFixLine, lifecycleLabel, middleTruncate, timeAgo } from './prBarModel';
 import { PrAutomations, autoFixDescription, autoMergeDescription, autoReviewDescription } from './PrAutomations';
 import { PrCiMenu } from './PrCiMenu';
@@ -46,17 +46,21 @@ export function viewerReviewChip(
 
 function StateIcon({ state }: { state: PrBarState }) {
   const snapshot = state.snapshot;
+  const reviewing = isReviewerBinding(state.binding);
   if (!snapshot) {
     return (
       <Box sx={{ display: 'flex', color: 'text.tertiary', flexShrink: 0 }} data-testid="pr-bar-reading-icon">
-        <PullRequestIcon />
+        {reviewing ? <ReviewPullRequestIcon /> : <PullRequestIcon />}
       </Box>
     );
   }
-  const status = prIconStatus(snapshot, {
-    queued: !!state.autoMerge.queued,
-    appAutoMerge: state.autoMerge.mode !== null,
-  });
+  const status = {
+    ...prIconStatus(snapshot, {
+      queued: !!state.autoMerge.queued,
+      appAutoMerge: state.autoMerge.mode !== null,
+    }),
+    ...(reviewing ? { reviewing: true } : {}),
+  };
   return (
     <PrStateIcon status={status} label={prIconLabel(snapshot.number, status)} testId={`pr-bar-${status.state}-icon`} />
   );
@@ -64,7 +68,8 @@ function StateIcon({ state }: { state: PrBarState }) {
 
 /**
  * State, number and diff on one line: what the session panel's collapsed Pull request header
- * says, so the figures are still on screen with the section shut.
+ * says, so the figures are still on screen with the section shut. A reviewer binding drops the
+ * diff, for the reason the bar's own branch row carries.
  */
 export function PrHeadline({ state }: { state: PrBarState }) {
   const binding = state.binding;
@@ -74,7 +79,7 @@ export function PrHeadline({ state }: { state: PrBarState }) {
     <Stack direction="row" alignItems="center" spacing={0.75} sx={{ minWidth: 0 }} data-testid="pr-bar-headline">
       <StateIcon state={state} />
       <Typography level="body-xs" fontWeight="lg" noWrap>{`#${binding.number}`}</Typography>
-      {snapshot && (
+      {snapshot && !isReviewerBinding(binding) && (
         <DiffCount
           added={snapshot.additions}
           removed={snapshot.deletions}
@@ -209,7 +214,8 @@ export function PrStatusBar({
         </Typography>
       ) : (
         <>
-          {snapshot && (
+          {/* A reviewer is not the one changing the branch, so its name and diff are noise there. */}
+          {snapshot && !reviewer && (
             <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0 }}>
               <Tooltip title={snapshot.headRefName} size="sm" variant="soft" placement="left">
                 <Typography

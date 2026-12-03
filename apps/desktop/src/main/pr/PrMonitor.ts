@@ -1308,12 +1308,22 @@ export class PrMonitor {
     const queued = !!this.live.get(sessionId)?.queued;
     const repo = `${binding.owner}/${binding.repo}`;
     const appAutoMerge = binding.autoMerge === true;
-    if (snapshot) return { number: binding.number, ...prIconStatus(snapshot, { queued, appAutoMerge }), repo };
+    const reviewing = isReviewerBinding(binding) ? { reviewing: true } : {};
+    if (snapshot) {
+      return { number: binding.number, ...prIconStatus(snapshot, { queued, appAutoMerge }), repo, ...reviewing };
+    }
     if (!binding.lastState) return null;
     const state = prDisplayState(binding.lastState, binding.lastDraft);
     // A finished PR will not change again, so its stored state is not merely last known.
-    if (isFinishedState(binding.lastState)) return { number: binding.number, state, repo };
-    return { number: binding.number, state, ...storedExtras(binding, state === 'open'), stale: true, repo };
+    if (isFinishedState(binding.lastState)) return { number: binding.number, state, repo, ...reviewing };
+    return {
+      number: binding.number,
+      state,
+      ...storedExtras(binding, state === 'open'),
+      stale: true,
+      repo,
+      ...reviewing,
+    };
   }
 
   private async sidebarSummaries(): Promise<Map<string, PrSummary>> {
