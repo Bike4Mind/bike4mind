@@ -133,7 +133,7 @@ export default $config({
     // provider's 30m default and failed a deploy. 60m still fits under the deploy step's timeout.
     // Also a resource option, so no diff or replacement.
     $transform(aws.route53.Record, (_args, opts) => {
-      opts.customTimeouts = { ...opts.customTimeouts, create: '60m', update: '60m' };
+      opts.customTimeouts = { ...opts.customTimeouts, create: '60m', update: '60m', delete: '60m' };
     });
 
     // Watch for changes in the core packages and rebuild them.
