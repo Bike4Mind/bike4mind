@@ -328,6 +328,8 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         ...(described ? { summary: described } : {}),
         key: `${APP_LAUNCH_TOOL_NAME}\x00${cwd}\x00${command}`,
         askInAuto: true,
+        // Each launch hands over a new app's windows, so no answer stands for the next one.
+        allowOnce: true,
       };
     },
 

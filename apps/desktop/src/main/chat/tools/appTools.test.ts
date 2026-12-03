@@ -147,9 +147,10 @@ describe('app tools', () => {
     await call('app_launch', { command: 'pnpm dev' });
   }
 
-  it('asks before launching, in auto mode too, naming the command and what the agent may do', async () => {
+  it('asks before every launch, in auto mode too, with no standing answer, naming the command and what the agent may do', async () => {
     const prompt = await ask('app_launch', { command: 'pnpm dev' });
     expect(prompt.askInAuto).toBe(true);
+    expect(prompt.allowOnce).toBe(true);
     expect(prompt.key).toBe(`app_launch\x00${dir}\x00pnpm dev`);
     expect(prompt.detail).toContain('cannot type passwords or one-time codes');
   });
