@@ -22,7 +22,14 @@ const ORGANIZATION_ID = 'abcdefabcdefabcdefabcdef';
 const ACTOR_ID = 'cccccccccccccccccccccccc';
 const RECIPIENT_ID = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const req = {
-  user: { id: ACTOR_ID, isAdmin: true, name: 'Approver', email: 'approver@example.test' },
+  // A delegated granter: a Super Admin holds credits:approve_self_grant, whose 500,000 limit these cases do not reach.
+  user: {
+    id: ACTOR_ID,
+    isAdmin: false,
+    adminPermissions: ['credits:adjust'],
+    name: 'Granter',
+    email: 'granter@example.test',
+  },
   headers: {},
   url: '/api/admin/subscriptions',
   logger: { error: vi.fn() },
