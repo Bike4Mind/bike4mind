@@ -14,7 +14,6 @@ import {
   ApiKeyStatus,
   BadRequestError,
   MCP_FORBIDDEN_API_KEY_SCOPES,
-  MCP_API_KEY_RATE_LIMIT_DEFAULTS,
   API_KEY_RATE_LIMIT_DEFAULTS,
   CreditHolderType,
   IUserApiKeyRepository,
@@ -1307,12 +1306,25 @@ describe('createUserApiKey - MCP key', () => {
   it('defaults an MCP key to the MCP rate limits and keeps one the minter set', async () => {
     const minted = mint({});
     await minted.result;
-    expect(minted.repo.createIfUnderCap.mock.calls[0][0].rateLimit).toEqual(MCP_API_KEY_RATE_LIMIT_DEFAULTS);
+    expect(minted.repo.createIfUnderCap.mock.calls[0][0].rateLimit).toEqual({
+      requestsPerMinute: 240,
+      requestsPerDay: 5000,
+    });
 
     const own = { requestsPerMinute: 10, requestsPerDay: 100 };
     const custom = mint({ rateLimit: own });
     await custom.result;
     expect(custom.repo.createIfUnderCap.mock.calls[0][0].rateLimit).toEqual(own);
+  });
+
+  it.each([
+    [{}, { requestsPerMinute: 240, requestsPerDay: 5000 }],
+    [{ requestsPerMinute: 500 }, { requestsPerMinute: 500, requestsPerDay: 5000 }],
+    [{ requestsPerDay: 9000 }, { requestsPerMinute: 240, requestsPerDay: 9000 }],
+  ])('fills the ceilings a partial rate limit %j leaves out from the MCP defaults', async (rateLimit, expected) => {
+    const { repo, result } = mint({ rateLimit });
+    await result;
+    expect(repo.createIfUnderCap.mock.calls[0][0].rateLimit).toEqual(expected);
   });
 
   it('lets the functions scopes sit beside the ordinary ones', async () => {
@@ -1365,5 +1377,18 @@ describe('createUserApiKey - MCP key', () => {
     expect(doc).not.toHaveProperty('explicitScopeOnly');
     expect(doc.expiresAt).toBeUndefined();
     expect(doc.rateLimit).toEqual(API_KEY_RATE_LIMIT_DEFAULTS);
+  });
+
+  it.each([
+    [{}, { requestsPerMinute: 60, requestsPerDay: 1000 }],
+    [{ requestsPerMinute: 500 }, { requestsPerMinute: 500, requestsPerDay: 1000 }],
+  ])('fills an ordinary key partial rate limit %j from the generic defaults', async (rateLimit, expected) => {
+    const repo = makeRepo();
+    await createUserApiKey(
+      'user-1',
+      { name: 'k', scopes: [ApiKeyScope.ME_READ], metadata: { createdFrom: 'dashboard' }, rateLimit },
+      adapters(repo)
+    );
+    expect(repo.createIfUnderCap.mock.calls[0][0].rateLimit).toEqual(expected);
   });
 });

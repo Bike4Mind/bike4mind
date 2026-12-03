@@ -303,10 +303,28 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
     : PRESETS.find(p => sameScopeSet(formData.scopes, scopeModel.presetScopes[p.id]))?.id;
   const isCustom = !activePreset && !functionsOnly && !mcpKey;
 
+  // Switching key kind moves each ceiling to the new kind's default, unless the user already changed it.
+  const swapRateDefaults = (
+    rateLimit: CreateUserApiKeyRequest['rateLimit'],
+    from: typeof API_KEY_RATE_LIMIT_DEFAULTS,
+    to: typeof API_KEY_RATE_LIMIT_DEFAULTS
+  ) => ({
+    requestsPerMinute:
+      rateLimit?.requestsPerMinute === undefined || rateLimit.requestsPerMinute === from.requestsPerMinute
+        ? to.requestsPerMinute
+        : rateLimit.requestsPerMinute,
+    requestsPerDay:
+      rateLimit?.requestsPerDay === undefined || rateLimit.requestsPerDay === from.requestsPerDay
+        ? to.requestsPerDay
+        : rateLimit.requestsPerDay,
+  });
   const leaveMcp = (fd: CreateUserApiKeyRequest): CreateUserApiKeyRequest => {
     if (!fd.explicitScopeOnly) return fd;
     const { explicitScopeOnly: _flag, exposureCeiling: _ceiling, ...rest } = fd;
-    return { ...rest, rateLimit: { ...API_KEY_RATE_LIMIT_DEFAULTS } };
+    return {
+      ...rest,
+      rateLimit: swapRateDefaults(fd.rateLimit, MCP_API_KEY_RATE_LIMIT_DEFAULTS, API_KEY_RATE_LIMIT_DEFAULTS),
+    };
   };
   const applyPreset = (id: PresetId) =>
     setFormData(fd => ({ ...leaveMcp(fd), scopes: [...scopeModel.presetScopes[id]] }));
@@ -321,7 +339,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
       explicitScopeOnly: true,
       exposureCeiling: 'private',
       // An MCP key is charged once per tool call, so it starts with higher ceilings than an ordinary key.
-      rateLimit: { ...MCP_API_KEY_RATE_LIMIT_DEFAULTS },
+      rateLimit: swapRateDefaults(fd.rateLimit, API_KEY_RATE_LIMIT_DEFAULTS, MCP_API_KEY_RATE_LIMIT_DEFAULTS),
     }));
     setExpirationDays(String(MCP_API_KEY_DEFAULT_TTL_DAYS));
   };
@@ -618,6 +636,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                         <FormLabel className="project-api-keys-rate-limit-label">Requests per minute</FormLabel>
                         <Input
                           type="number"
+                          data-testid="api-key-rate-per-minute-input"
                           value={formData.rateLimit?.requestsPerMinute}
                           onChange={e => {
                             const val = parseInt(e.target.value);
@@ -635,6 +654,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                         <FormLabel>Requests per day</FormLabel>
                         <Input
                           type="number"
+                          data-testid="api-key-rate-per-day-input"
                           value={formData.rateLimit?.requestsPerDay}
                           onChange={e => {
                             const val = parseInt(e.target.value);

@@ -14,6 +14,7 @@ export const CREDENTIAL_MESSAGES = {
   notMcpKey: `This endpoint accepts only an MCP key; sessions, OAuth tokens and other API keys are refused. ${MCP_KEY_HELP}`,
   expired: `This MCP key has expired. ${MCP_KEY_HELP}`,
   invalid: `This MCP key is not valid: it may be revoked, disabled or mistyped. ${MCP_KEY_HELP}`,
+  refused: `This MCP key was refused. Check that the key and the account that owns it are active. ${MCP_KEY_HELP}`,
 } as const;
 
 // Query names a client might put a key under. Refused rather than ignored, so a key in a URL is never accepted.
@@ -51,8 +52,12 @@ export function screenKey(info: KeyInfo | undefined): string | null {
     : CREDENTIAL_MESSAGES.notMcpKey;
 }
 
-/** The message the route answers a credential failure from its auth chain with, keyed by the validation reason. */
+/**
+ * The message the route answers a 401 from its auth chain with, keyed by the validation reason. The credential has
+ * already passed screenCredential, so a 401 without a reason (e.g. the owner is banned) is about the key's account,
+ * not its kind.
+ */
 export function chainRefusalMessage(reason: string | undefined): string {
   if (reason === 'expired') return CREDENTIAL_MESSAGES.expired;
-  return reason ? CREDENTIAL_MESSAGES.invalid : CREDENTIAL_MESSAGES.notMcpKey;
+  return reason ? CREDENTIAL_MESSAGES.invalid : CREDENTIAL_MESSAGES.refused;
 }

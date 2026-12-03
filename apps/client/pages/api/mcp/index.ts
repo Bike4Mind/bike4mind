@@ -5,7 +5,7 @@
  * runs its route in-process with that key (server/mcp/hosted/inProcessTransport.ts).
  */
 import type { Request, Response } from 'express';
-import { MCP_API_KEY_SCOPES, type ApiKeyScopeValue } from '@bike4mind/common';
+import { MCP_API_KEY_SCOPES, TooManyRequestsError, type ApiKeyScopeValue } from '@bike4mind/common';
 import {
   ALL_TOOLS,
   parseToolsets,
@@ -19,9 +19,9 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { resolveDocOrigin } from '@bike4mind/server-utils/services/publish/viewerSecurity';
 import { resolveRequestMcpClient } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
 import { baseApi } from '@server/middlewares/baseApi';
-import { chainRefusalMessage, screenCredential, screenKey } from '@server/mcp/hosted/credential';
+import { chainRefusalMessage, CREDENTIAL_MESSAGES, screenCredential, screenKey } from '@server/mcp/hosted/credential';
 import { createInProcessTransport, dispatchUserAgent } from '@server/mcp/hosted/inProcessTransport';
-import { acquireToolCallSlot, MCP_MAX_IN_FLIGHT } from '@server/mcp/hosted/inFlight';
+import { acquireToolCallSlot, chargeHandshake, MCP_MAX_IN_FLIGHT } from '@server/mcp/hosted/inFlight';
 
 const MAX_BODY_BYTES = 6 * 1024 * 1024;
 
@@ -75,6 +75,9 @@ function toWebRequest(req: Request): globalThis.Request {
   return new globalThis.Request(`http://localhost${req.url ?? '/api/mcp'}`, { method: 'POST', headers });
 }
 
+// The route's own res.json, kept for refusals that must not pass back through the rewording override below.
+const routeJson = new WeakMap<Response, Response['json']>();
+
 const handler = baseApi({
   // Any one MCP scope: a confined key is refused on a route that names none of its scopes.
   requiredScopes: [...MCP_API_KEY_SCOPES] as ApiKeyScopeValue[],
@@ -83,9 +86,17 @@ const handler = baseApi({
   skipApiKeyRateLimit: isHandshake,
   authChallenge: 'Bearer',
 })
-  .use((req, res, next) => {
+  .use(async (req, res, next) => {
     const refusal = screenKey(req.apiKeyInfo);
-    return refusal ? refuse(req, res, refusal) : next();
+    if (refusal) return refuse(req, res, refusal, routeJson.get(res));
+    if (isHandshake(req)) {
+      const retryAfter = await chargeHandshake(req.apiKeyInfo!.keyId, req.apiKeyInfo!.rateLimit.requestsPerMinute);
+      if (retryAfter !== null) {
+        res.setHeader('Retry-After', retryAfter);
+        throw new TooManyRequestsError(`Too many MCP handshakes for this key. Try again in ${retryAfter} seconds.`);
+      }
+    }
+    return next();
   })
   .post(async (req, res) => {
     // The 2025-06-18 protocol dropped batching; one message per request keeps the limiter's count honest.
@@ -105,37 +116,39 @@ const handler = baseApi({
 
     let release: (() => Promise<void>) | undefined;
     if (isToolCall(req)) {
-      const name = message(req).params?.name;
-      req.mcpTool = typeof name === 'string' && TOOL_NAMES.has(name) ? name : 'unknown';
-      const slot = await acquireToolCallSlot(req.apiKeyInfo!.keyId);
-      if (!slot) {
+      release = (await acquireToolCallSlot(req.apiKeyInfo!.keyId)) ?? undefined;
+      // No tool name on this row: the instant refusal would skew the tool's latency.
+      if (!release) {
         return res.json(
           toolErrorBody(req, `This key already has ${MCP_MAX_IN_FLIGHT} tool calls running. Retry when one finishes.`)
         );
       }
-      release = slot;
+      const name = message(req).params?.name;
+      req.mcpTool = typeof name === 'string' && TOOL_NAMES.has(name) ? name : 'unknown';
     }
 
-    const server = new McpServer(SERVER_INFO);
-    registerBike4MindTools(server, {
-      transport: createInProcessTransport({
-        outer: req,
-        signal: AbortSignal.timeout(WAIT_BUDGET_SECONDS.http * 1000),
-        mcpClient: resolveRequestMcpClient(req),
-      }),
-      kind: 'http',
-      scopes: req.apiKeyInfo!.scopes,
-      // Narrowest audience until the publishing tools carry the key's own ceiling.
-      exposureCeiling: 'private',
-      toolsets,
-      waitBudgetSeconds: WAIT_BUDGET_SECONDS.http,
-      baseUrl: resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto']),
-    });
-    const transport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true,
-    });
+    let server: McpServer | undefined;
     try {
+      server = new McpServer(SERVER_INFO);
+      registerBike4MindTools(server, {
+        transport: createInProcessTransport({
+          outer: req,
+          signal: AbortSignal.timeout(WAIT_BUDGET_SECONDS.http * 1000),
+          mcpClient: resolveRequestMcpClient(req),
+          logger: req.logger,
+        }),
+        kind: 'http',
+        scopes: req.apiKeyInfo!.scopes,
+        // Narrowest audience until the publishing tools carry the key's own ceiling.
+        exposureCeiling: 'private',
+        toolsets,
+        waitBudgetSeconds: WAIT_BUDGET_SECONDS.http,
+        baseUrl: resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto']),
+      });
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+      });
       await server.connect(transport);
       const answer = await transport.handleRequest(toWebRequest(req), { parsedBody: req.body });
       answer.headers.forEach((value, name) => res.setHeader(name, value));
@@ -143,8 +156,11 @@ const handler = baseApi({
       res.status(answer.status);
       return body ? res.send(body) : res.end();
     } finally {
-      await server.close();
-      await release?.().catch(error => req.logger.warn('Failed to release an MCP in-flight slot', { error }));
+      try {
+        await server?.close();
+      } finally {
+        await release?.().catch(error => req.logger.warn('Failed to release an MCP in-flight slot', { error }));
+      }
     }
   });
 
@@ -161,12 +177,13 @@ export default async function mcpRoute(req: Request, res: Response) {
     req.headers['user-agent'] = dispatchUserAgent(req.headers['user-agent']?.split('/')[0]?.trim());
   }
 
-  const json = res.json.bind(res);
+  const json = res.json.bind(res) as Response['json'];
+  routeJson.set(res, json);
   res.json = ((body: unknown) => {
     const scopeRefusal =
       res.statusCode === 403 && !!body && typeof body === 'object' && 'required_scopes' in body && !req.apiKeyInfo;
-    if (res.statusCode === 401 || scopeRefusal)
-      return refuse(req, res, chainRefusalMessage(req.apiKeyFailureReason), json);
+    if (scopeRefusal) return refuse(req, res, CREDENTIAL_MESSAGES.notMcpKey, json);
+    if (res.statusCode === 401) return refuse(req, res, chainRefusalMessage(req.apiKeyFailureReason), json);
     return json(body);
   }) as Response['json'];
 

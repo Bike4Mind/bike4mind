@@ -411,8 +411,11 @@ const mintUserApiKey = async (
   const { key, keyPrefix, keyDigest } = generateApiKey();
   const callbackSigningSecret = generateCallbackSigningSecret();
 
-  const rateLimit =
-    params.rateLimit || (explicitScopeOnly ? MCP_API_KEY_RATE_LIMIT_DEFAULTS : API_KEY_RATE_LIMIT_DEFAULTS);
+  const rateLimitDefaults = explicitScopeOnly ? MCP_API_KEY_RATE_LIMIT_DEFAULTS : API_KEY_RATE_LIMIT_DEFAULTS;
+  const rateLimit = {
+    requestsPerMinute: params.rateLimit?.requestsPerMinute ?? rateLimitDefaults.requestsPerMinute,
+    requestsPerDay: params.rateLimit?.requestsPerDay ?? rateLimitDefaults.requestsPerDay,
+  };
 
   const docToCreate = {
     userId,

@@ -7,13 +7,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import { createMocks } from 'node-mocks-http';
 
-const { mockValidate, mockFindUser, mockLogUsage, mockCheckRateLimit, mockAcquire, mockRelease } = vi.hoisted(() => ({
+const {
+  mockValidate,
+  mockFindUser,
+  mockLogUsage,
+  mockCheckRateLimit,
+  mockAcquire,
+  mockRelease,
+  mockHandshakeWindow,
+  mockRegister,
+  innerRoute,
+} = vi.hoisted(() => ({
   mockValidate: vi.fn(),
   mockFindUser: vi.fn(),
   mockLogUsage: vi.fn(),
   mockCheckRateLimit: vi.fn(),
   mockAcquire: vi.fn(),
   mockRelease: vi.fn(),
+  mockHandshakeWindow: vi.fn(),
+  mockRegister: vi.fn(),
+  innerRoute: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/apiKeyAnomalyDetection', () => ({
@@ -49,6 +62,47 @@ vi.mock('@bike4mind/services', async orig => {
     },
   };
 });
+// The request path imports these per file (baseApi, apiKeyAuth, inFlight), so the barrel mocks below do not reach them.
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindUser(...a) }),
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  cacheRepository: {
+    tryAcquireLease: (...a: unknown[]) => mockAcquire(...a),
+    releaseLease: (...a: unknown[]) => mockRelease(...a),
+    tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockHandshakeWindow(...a),
+  },
+}));
+vi.mock('@bike4mind/mcp-server', async orig => {
+  const actual = await orig<typeof import('@bike4mind/mcp-server')>();
+  mockRegister.mockImplementation(actual.registerBike4MindTools);
+  return { ...actual, registerBike4MindTools: (...a: unknown[]) => mockRegister(...a) };
+});
+// whats_new dispatches listWhatsNew: a baseApi stub stands in for the route, so the inner chain (auth, limiter) runs.
+vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
+  const actual = await orig<typeof import('@server/mcp/hosted/operationHandlers')>();
+  const listWhatsNew = async () => {
+    const { baseApi } = await import('@server/middlewares/baseApi');
+    return {
+      default: baseApi({ requiredScopes: ['me:read'] as never }).get((req, res) => {
+        innerRoute(req);
+        res.json({ items: [], next_cursor: null });
+      }),
+    };
+  };
+  return { ...actual, OPERATION_HANDLERS: { ...actual.OPERATION_HANDLERS, listWhatsNew } };
+});
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
   const RealUser = actual.User as Record<string, unknown>;
@@ -57,15 +111,13 @@ vi.mock('@bike4mind/database', async orig => {
     connectDB: vi.fn().mockResolvedValue(undefined),
     User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindUser(...a) }),
     userRepository: { findById: (...a: unknown[]) => mockFindUser(...a) },
-    cacheRepository: {
-      tryAcquireLease: (...a: unknown[]) => mockAcquire(...a),
-      releaseLease: (...a: unknown[]) => mockRelease(...a),
-    },
   };
 });
 
 import { API_KEY_RATE_LIMIT_HEADER_NAMES, ApiKeyScope, CreditHolderType, MCP_API_KEY_SCOPES } from '@bike4mind/common';
 import { CREDENTIAL_MESSAGES } from '@server/mcp/hosted/credential';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import route from '../index';
 
 const USER_ID = '65a000000000000000000001';
@@ -143,10 +195,14 @@ beforeEach(() => {
   });
   mockAcquire.mockResolvedValue(true);
   mockRelease.mockResolvedValue(undefined);
+  mockHandshakeWindow.mockResolvedValue({ success: true, count: 1, expiresAt: new Date(Date.now() + 60_000) });
   withKey();
 });
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 describe('credential screen', () => {
   it.each([
@@ -158,6 +214,7 @@ describe('credential screen', () => {
       {},
       CREDENTIAL_MESSAGES.notMcpKey,
     ],
+    ['a malformed b4m_ Bearer value', { authorization: 'Bearer b4m_abc-def' }, {}, CREDENTIAL_MESSAGES.notMcpKey],
     ['a key in x-api-key', { authorization: '', 'x-api-key': 'b4m_live_test' }, {}, CREDENTIAL_MESSAGES.xApiKey],
     ['a key in the URL', {}, { api_key: 'b4m_live_test' }, CREDENTIAL_MESSAGES.inUrl],
   ])('refuses %s with a 401 Bearer challenge before any key lookup', async (_label, headers, query, message) => {
@@ -205,6 +262,13 @@ describe('credential screen', () => {
     60_000
   );
 
+  it('says the key was refused, not that it is the wrong kind, when the chain refuses it without a reason', async () => {
+    mockFindUser.mockResolvedValue(null);
+    const res = await post(initialize('2025-06-18'));
+    expect(res.status).toBe(401);
+    expect(res.json).toMatchObject({ error: CREDENTIAL_MESSAGES.refused });
+  }, 60_000);
+
   it('answers a refused tools/call with HTTP 200 and a tool error, so the client does not start OAuth', async () => {
     mockValidate.mockResolvedValue({ isValid: false, reason: 'expired' });
     const res = await post(toolCall('about_bike4mind'));
@@ -251,6 +315,11 @@ describe('protocol', () => {
   it('refuses a body over 6 MB with 413', async () => {
     const res = await post(rpc('tools/list'), { headers: { 'content-length': String(6 * 1024 * 1024 + 1) } });
     expect(res.status).toBe(413);
+  }, 60_000);
+
+  it('takes a body up to its 6 MB limit, past the 1 MB default', async () => {
+    const res = await post(rpc('tools/list'), { headers: { 'content-length': String(5 * 1024 * 1024) } });
+    expect(res.status).toBe(200);
   }, 60_000);
 
   it('refuses GET', async () => {
@@ -308,6 +377,9 @@ describe('tools/call', () => {
     expect(res.json).toMatchObject({ id: 1, result: { isError: true } });
     expect(res.json.result.content[0].text).toMatch(/already has 4 tool calls running/);
     expect(mockRelease).not.toHaveBeenCalled();
+    expect(mockRegister).not.toHaveBeenCalled();
+    expect(mockLogUsage).toHaveBeenCalledTimes(1);
+    expect(mockLogUsage.mock.calls[0][0].mcpTool).toBeUndefined();
   }, 60_000);
 
   it('charges the key rate limit for a tool call but not for the handshake', async () => {
@@ -317,6 +389,67 @@ describe('tools/call', () => {
     await post(toolCall('about_bike4mind'));
     expect(mockCheckRateLimit).toHaveBeenCalledTimes(1);
   }, 60_000);
+});
+
+describe('handshake volume', () => {
+  it("counts handshakes in their own per-key window of twice the key's per-minute ceiling", async () => {
+    await post(initialize('2025-11-25'));
+    expect(mockHandshakeWindow).toHaveBeenCalledWith('mcp-handshake:k1', 480, 60_000);
+    await post(toolCall('about_bike4mind'));
+    expect(mockHandshakeWindow).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
+  it('refuses a handshake past that window with 429 and Retry-After', async () => {
+    mockHandshakeWindow.mockResolvedValue({ success: false, count: 480, expiresAt: new Date(Date.now() + 30_000) });
+    const res = await post(initialize('2025-11-25'));
+    expect(res.status).toBe(429);
+    expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+    expect(mockRegister).not.toHaveBeenCalled();
+  }, 60_000);
+});
+
+describe('one charge per tool call', () => {
+  it('charges the key once for a tool call whose tool dispatches a route, and never for the inner route', async () => {
+    const res = await post(toolCall('whats_new'));
+    expect(res.status).toBe(200);
+    expect(innerRoute).toHaveBeenCalledTimes(1);
+    // Outer request and inner route each authenticate the key; only the outer one is charged.
+    expect(mockValidate).toHaveBeenCalledTimes(2);
+    expect(mockCheckRateLimit).toHaveBeenCalledTimes(1);
+  }, 60_000);
+});
+
+describe('in-flight slot release', () => {
+  const heldSlot = () => mockAcquire.mock.calls[0][1];
+
+  it.each([
+    [
+      'tool registration throws',
+      () =>
+        mockRegister.mockImplementationOnce(() => {
+          throw new Error('register failed');
+        }),
+    ],
+    [
+      'the transport throws',
+      () =>
+        vi
+          .spyOn(WebStandardStreamableHTTPServerTransport.prototype, 'handleRequest')
+          .mockRejectedValueOnce(new Error('transport failed')),
+    ],
+    [
+      'server.close() rejects',
+      () => vi.spyOn(McpServer.prototype, 'close').mockRejectedValueOnce(new Error('close failed')),
+    ],
+  ])(
+    'releases the slot when %s',
+    async (_label, arrange) => {
+      arrange();
+      await post(toolCall('about_bike4mind'));
+      expect(mockRelease).toHaveBeenCalledWith('mcp-inflight:k1', heldSlot());
+    },
+    60_000
+  );
 });
 
 describe('self-host', () => {

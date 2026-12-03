@@ -772,6 +772,20 @@ describe('UserApiKeysTab - MCP access level', () => {
     expect(sent.rateLimit).toEqual({ requestsPerMinute: 60, requestsPerDay: 1000 });
   });
 
+  it('keeps rate limits the user typed when the key kind is switched either way', () => {
+    const setRate = (which: 'minute' | 'day', value: string) =>
+      fireEvent.change(screen.getByTestId(`api-key-rate-per-${which}-input`).querySelector('input')!, {
+        target: { value },
+      });
+    openModal();
+    setRate('minute', '30');
+    fireEvent.click(mcpChip());
+    setRate('day', '7000');
+    fireEvent.click(screen.getByTestId('api-key-preset-read').querySelector('button')!);
+    fireEvent.click(mcpChip());
+    expect(submit().rateLimit).toEqual({ requestsPerMinute: 30, requestsPerDay: 7000 });
+  });
+
   it('keeps the ticked functions scope, the ceiling and the expiry when the active MCP chip is clicked again', () => {
     h.functionsEnabled = true;
     try {

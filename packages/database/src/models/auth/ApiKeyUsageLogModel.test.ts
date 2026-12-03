@@ -41,6 +41,15 @@ describe('ApiKeyUsageLog schema', () => {
     const row = await ApiKeyUsageLog.findById(created._id).lean();
     expect(row).toMatchObject({ source: 'mcp', mcpClient: 'claude-code' });
   });
+
+  it('persists the mcpTool a hosted MCP tool call names, up to 128 characters', async () => {
+    const created = await ApiKeyUsageLog.create({ ...log('u1', 'k1', now), source: 'mcp', mcpTool: 'whats_new' });
+    expect(await ApiKeyUsageLog.findById(created._id).lean()).toMatchObject({ mcpTool: 'whats_new' });
+
+    await expect(
+      ApiKeyUsageLog.create({ ...log('u1', 'k1', now), source: 'mcp', mcpTool: 'x'.repeat(129) })
+    ).rejects.toThrow(/mcpTool/);
+  });
 });
 
 describe('ApiKeyUsageLogRepository latency statistics', () => {
