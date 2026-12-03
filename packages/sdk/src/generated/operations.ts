@@ -617,6 +617,10 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/public-data-lakes',
   },
+  listPublishedPageCommentInbox: {
+    method: 'GET',
+    path: '/api/v1/published-pages/comments',
+  },
   listPublishedPageComments: {
     method: 'GET',
     path: '/api/v1/published-pages/{public_id}/comments',

@@ -56,6 +56,11 @@ export const OPERATIONS = {
     sdkOperationId: 'revokePublishedPageShareLink',
   },
   listPublishedPageComments: { method: 'GET', path: `${PAGE}/comments`, sdkOperationId: 'listPublishedPageComments' },
+  listPublishedPageCommentInbox: {
+    method: 'GET',
+    path: '/api/v1/published-pages/comments',
+    sdkOperationId: 'listPublishedPageCommentInbox',
+  },
   createPublishedPageComment: {
     method: 'POST',
     path: `${PAGE}/comments`,
