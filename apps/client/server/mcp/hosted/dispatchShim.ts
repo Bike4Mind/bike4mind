@@ -88,13 +88,17 @@ export function buildDispatchRequest(outer: OuterRequest, target: DispatchTarget
   req.method = target.method;
   req.url = `${url.pathname}${url.search}`;
   req.headers = headers;
-  // Next merges the matched route's params over the query string.
+  // Next merges the matched route's params over the query string; only the template's names are matched.
   const query: Record<string, string | string[]> = {};
   for (const [key, value] of url.searchParams) {
     const prior = query[key];
     query[key] = prior === undefined ? value : [...(Array.isArray(prior) ? prior : [prior]), value];
   }
-  req.query = { ...query, ...target.params };
+  for (const [, name] of target.path.matchAll(/\{(\w+)\}/g)) {
+    const value = target.params?.[name];
+    if (value !== undefined) query[name] = value;
+  }
+  req.query = query;
   req.cookies = {};
   req.body = target.body === undefined ? {} : JSON.parse(json!);
   // The stream carries the body too, for a route that reads it raw.

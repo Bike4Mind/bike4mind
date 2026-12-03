@@ -1,8 +1,29 @@
 import type { OperationName } from '@bike4mind/mcp-server';
 
 /** A route's default export, typed loosely: next-connect routers take express types the dispatcher only shims. */
-export type RouteModule = { default: (req: never, res: never) => unknown };
+export type RouteModule = {
+  default: (req: never, res: never) => unknown;
+  config?: { api?: { bodyParser?: boolean | { sizeLimit?: string | number } } };
+};
 export type RouteLoader = () => Promise<RouteModule>;
+
+// Next's default bodyParser.sizeLimit.
+const DEFAULT_BODY_LIMIT = '1mb';
+const UNITS: Record<string, number> = { b: 1, kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3 };
+
+/**
+ * The body limit Next would enforce for a route, in bytes, read from its `config.api.bodyParser.sizeLimit` with
+ * the same 1024-based units; undefined when the route turns body parsing off.
+ */
+export function routeBodyLimit(route: Pick<RouteModule, 'config'>): number | undefined {
+  const parser = route.config?.api?.bodyParser;
+  if (parser === false) return undefined;
+  const limit = (typeof parser === 'object' ? parser.sizeLimit : undefined) ?? DEFAULT_BODY_LIMIT;
+  if (typeof limit === 'number') return limit;
+  const match = /^\s*(\d+(?:\.\d+)?)\s*(b|kb|mb|gb)?\s*$/i.exec(limit);
+  if (!match) throw new Error(`Unparseable bodyParser.sizeLimit: ${limit}`);
+  return Math.floor(Number(match[1]) * UNITS[(match[2] ?? 'b').toLowerCase()]);
+}
 
 /**
  * The route module each MCP operation dispatches to in-process. Keyed by the OPERATIONS map in

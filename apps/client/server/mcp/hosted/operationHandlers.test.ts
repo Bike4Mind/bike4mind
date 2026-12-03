@@ -3,7 +3,7 @@ import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { OPERATIONS } from '@bike4mind/mcp-server';
 import { PENDING_ROUTES } from '../../__tests__/mcpOperationScopeGateLedger';
-import { OPERATION_HANDLERS } from './operationHandlers';
+import { OPERATION_HANDLERS, routeBodyLimit } from './operationHandlers';
 
 const PAGES_API = path.resolve(__dirname, '../../../pages');
 
@@ -31,7 +31,20 @@ describe('OPERATION_HANDLERS', () => {
       const direct = await import(/* @vite-ignore */ file!);
       expect(typeof loaded.default, name).toBe('function');
       expect(loaded.default, name).toBe(direct.default);
+      expect(() => routeBodyLimit(loaded), name).not.toThrow();
     },
     60_000
   );
+});
+
+describe('routeBodyLimit', () => {
+  it("reads a route's bodyParser.sizeLimit in Next's 1024-based units, defaulting to 1mb", () => {
+    expect(routeBodyLimit({})).toBe(1024 ** 2);
+    expect(routeBodyLimit({ config: { api: { bodyParser: true } } })).toBe(1024 ** 2);
+    expect(routeBodyLimit({ config: { api: { bodyParser: { sizeLimit: '256kb' } } } })).toBe(256 * 1024);
+    expect(routeBodyLimit({ config: { api: { bodyParser: { sizeLimit: '1.5MB' } } } })).toBe(1.5 * 1024 ** 2);
+    expect(routeBodyLimit({ config: { api: { bodyParser: { sizeLimit: 500 } } } })).toBe(500);
+    expect(routeBodyLimit({ config: { api: { bodyParser: false } } })).toBeUndefined();
+    expect(() => routeBodyLimit({ config: { api: { bodyParser: { sizeLimit: 'lots' } } } })).toThrow(/Unparseable/);
+  });
 });

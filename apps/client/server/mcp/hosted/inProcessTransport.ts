@@ -4,10 +4,11 @@
  * apply as they do over HTTP. Only the operation name picks the route; tool input supplies params, query and body.
  */
 import { MCP_CLIENT_NAME } from '@bike4mind/common';
+import type { Logger } from '@bike4mind/observability';
 import { OPERATIONS, type ApiTransport, type TransportResponse } from '@bike4mind/mcp-server';
 import { markInProcessDispatch } from './dispatchMarker';
 import { buildDispatchRequest, buildDispatchResponse, type DispatchResult, type OuterRequest } from './dispatchShim';
-import { OPERATION_HANDLERS, type RouteLoader } from './operationHandlers';
+import { OPERATION_HANDLERS, routeBodyLimit, type RouteLoader } from './operationHandlers';
 
 export interface InProcessTransportOptions {
   /** The authenticated outer MCP request; its credential and CDN headers are carried to each dispatched route. */
@@ -16,6 +17,8 @@ export interface InProcessTransportOptions {
   signal: AbortSignal;
   /** MCP host name for usage attribution; anything outside MCP_CLIENT_NAME becomes `hosted`. */
   mcpClient?: string;
+  /** Where a route that fails to load or throws is logged; the tool only sees a generic 500. */
+  logger?: Pick<Logger, 'error'>;
   /** Test seam; defaults to OPERATION_HANDLERS. */
   handlers?: Partial<Record<keyof typeof OPERATIONS, RouteLoader | null>>;
 }
@@ -40,10 +43,10 @@ function mapResult({ status, headers, bytes }: DispatchResult): TransportRespons
   return { ...base, bytes };
 }
 
-const notDispatchable = (message: string): TransportResponse => ({
-  status: 501,
+const jsonError = (status: number, error: string): TransportResponse => ({
+  status,
   headers: { 'content-type': 'application/json' },
-  json: { error: message },
+  json: { error },
 });
 
 function abortError(signal: AbortSignal): Error {
@@ -54,6 +57,7 @@ export function createInProcessTransport({
   outer,
   signal,
   mcpClient,
+  logger,
   handlers = OPERATION_HANDLERS,
 }: InProcessTransportOptions): ApiTransport {
   const userAgent = dispatchUserAgent(mcpClient);
@@ -62,7 +66,7 @@ export function createInProcessTransport({
     async call(operation, request = {}) {
       const def = OPERATIONS[operation];
       const load = handlers[operation];
-      if (!load) return notDispatchable(`${operation} is not available on this server yet.`);
+      if (!load) return jsonError(501, `${operation} is not available on this server yet.`);
 
       const abort = request.signal ? AbortSignal.any([signal, request.signal]) : signal;
       if (abort.aborted) throw abortError(abort);
@@ -77,9 +81,16 @@ export function createInProcessTransport({
       const onAbort = () => res.destroy();
       abort.addEventListener('abort', onAbort, { once: true });
       try {
-        const handler = (await load()).default as (req: unknown, res: unknown) => unknown;
+        const route = await load();
         // Aborted while the module loaded: the caller already sees a failure, so a mutating route must not run.
         if (abort.aborted) throw abortError(abort);
+        // Next's apiResolver enforces each route's own bodyParser.sizeLimit before the route runs.
+        const limit = routeBodyLimit(route);
+        if (limit !== undefined && Number(req.headers['content-length'] ?? 0) > limit) {
+          res.destroy();
+          return jsonError(413, 'Request entity too large');
+        }
+        const handler = route.default as (req: unknown, res: unknown) => unknown;
         // The route's promise can settle before its response does; `done` is the answer unless the route throws.
         const handled = Promise.resolve(handler(req, res)).then(
           () => done,
@@ -91,7 +102,9 @@ export function createInProcessTransport({
         return mapResult(await Promise.race([done, handled]));
       } catch (error) {
         if (abort.aborted) throw abortError(abort);
-        throw error;
+        // As Next answers a route rejection: the detail goes to the log, never to the caller.
+        logger?.error('MCP in-process dispatch failed', { operation, error });
+        return jsonError(500, 'Internal server error');
       } finally {
         abort.removeEventListener('abort', onAbort);
       }

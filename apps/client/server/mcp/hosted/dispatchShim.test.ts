@@ -39,6 +39,20 @@ describe('buildDispatchRequest', () => {
     expect(req.socket.remoteAddress).toBe('10.0.0.5');
   });
 
+  it('merges only the params the route template names, so an extra key cannot shadow the query', () => {
+    const req = buildDispatchRequest(
+      outer,
+      {
+        method: 'GET',
+        path: '/api/v1/published-pages/{public_id}/files/download',
+        params: { public_id: 'p_1', path: 'spoof.html' },
+        query: { path: 'index.html' },
+      },
+      UA
+    );
+    expect(req.query).toEqual({ path: 'index.html', public_id: 'p_1' });
+  });
+
   it('encodes a param value into one segment and refuses one that could leave it', () => {
     const req = buildDispatchRequest(
       outer,
@@ -62,7 +76,7 @@ describe('buildDispatchRequest', () => {
   });
 
   it('carries only the allowlisted headers, sets the MCP user agent and describes the body', async () => {
-    const body = { title: 'café' };
+    const body = { title: 'caf\u00e9' };
     const req = buildDispatchRequest(
       outer,
       { method: 'POST', path: '/api/v1/artifacts/{id}/publish', params: { id: 'x' }, body },

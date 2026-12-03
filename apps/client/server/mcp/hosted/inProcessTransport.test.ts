@@ -46,6 +46,20 @@ vi.mock('@bike4mind/services', async orig => {
     },
   };
 });
+// The request path imports these per file (baseApi, apiKeyAuth), so the barrel mocks below do not reach them.
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindUser(...a) }),
+  };
+});
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
   const RealUser = actual.User as Record<string, unknown>;
@@ -190,13 +204,16 @@ describe('createInProcessTransport dispatch mechanics', () => {
 
   it('rejects on abort, destroying the response so its close hooks run', async () => {
     const closed = vi.fn();
+    let running!: () => void;
+    const started = new Promise<void>(resolve => (running = resolve));
     const handler = (_req: never, res: EventEmitter) => {
       res.on('close', closed);
+      running();
       // Never answers.
     };
     const controller = new AbortController();
     const pending = transport({ getMe: route(handler) }, controller.signal).call('getMe');
-    await vi.waitFor(() => expect(closed).not.toHaveBeenCalled());
+    await started;
     controller.abort(new Error('budget spent'));
     await expect(pending).rejects.toThrow('budget spent');
     expect(closed).toHaveBeenCalled();
@@ -213,6 +230,18 @@ describe('createInProcessTransport dispatch mechanics', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
+  it("refuses a body over the route's own bodyParser.sizeLimit with 413, before the route runs", async () => {
+    const uploads = await import('@pages/api/v1/published-pages/uploads/index');
+    const handler = vi.fn(uploads.default);
+    const res = await transport({ createPublishedPageUpload: async () => ({ ...uploads, default: handler }) }).call(
+      'createPublishedPageUpload',
+      { body: { pad: 'x'.repeat(256 * 1024) } }
+    );
+    expect(res.status).toBe(413);
+    expect(handler).not.toHaveBeenCalled();
+    expect(mockValidate).not.toHaveBeenCalled();
+  }, 60_000);
+
   it('honours the per-call signal as well as the transport one', async () => {
     const controller = new AbortController();
     controller.abort(new Error('tool gave up'));
@@ -220,9 +249,26 @@ describe('createInProcessTransport dispatch mechanics', () => {
     expect(mockValidate).not.toHaveBeenCalled();
   });
 
-  it('surfaces a route that throws instead of answering', async () => {
-    const res = transport({ getMe: route(() => Promise.reject(new Error('boom'))) }).call('getMe');
-    await expect(res).rejects.toThrow('boom');
+  it('answers a generic 500 when the route throws or fails to load, logging the detail', async () => {
+    const logger = { error: vi.fn() };
+    const failing = (handlers: Parameters<typeof transport>[0]) =>
+      createInProcessTransport({ outer, signal: new AbortController().signal, logger, handlers });
+
+    for (const [handlers, detail] of [
+      [{ getMe: route(() => Promise.reject(new Error('boom: /var/task/secret'))) }, 'boom'],
+      [{ getMe: () => Promise.reject(new Error('Cannot find module /var/task/x')) }, 'Cannot find module'],
+    ] as const) {
+      const res = await failing(handlers).call('getMe');
+      expect(res).toMatchObject({ status: 500, json: { error: 'Internal server error' } });
+      expect(JSON.stringify(res.json)).not.toContain(detail);
+      expect(logger.error).toHaveBeenLastCalledWith(
+        'MCP in-process dispatch failed',
+        expect.objectContaining({
+          operation: 'getMe',
+          error: expect.objectContaining({ message: expect.stringContaining(detail) }),
+        })
+      );
+    }
   });
 
   it('refuses a path param that could reach another route before any route runs', async () => {
