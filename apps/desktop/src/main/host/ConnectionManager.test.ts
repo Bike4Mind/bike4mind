@@ -483,13 +483,13 @@ describe('ConnectionManager: requests', () => {
   });
 
   it('fails fast with capabilityUnavailable when the host is not connected, naming the host by its label', async () => {
-    const { manager, host } = setUp({ failures: [failure('notInstalled')], label: 'devbox-alias' });
+    const { manager, host } = setUp({ failures: [failure('notInstalled')], label: 'staging-alias' });
     await settle();
     await expect(manager.request(fakeWindow(1).endpoint, 'devbox', 'session/list', undefined)).resolves.toEqual({
       ok: false,
       error: {
         code: HOST_ERROR_CODES.capabilityUnavailable,
-        message: 'Host devbox-alias is not connected (needsInstall)',
+        message: 'staging-alias is not connected (needsInstall)',
         data: { state: 'needsInstall' },
       },
     });
@@ -497,12 +497,12 @@ describe('ConnectionManager: requests', () => {
   });
 
   it('names a relabeled host by its new label when it is not connected', async () => {
-    const { manager } = setUp({ failures: [failure('notInstalled')], label: 'devbox-alias' });
+    const { manager } = setUp({ failures: [failure('notInstalled')], label: 'staging-alias' });
     await settle();
-    manager.relabel('devbox', 'devbox-renamed');
+    manager.relabel('devbox', 'staging-renamed');
     await expect(manager.request(fakeWindow(1).endpoint, 'devbox', 'session/list', undefined)).resolves.toMatchObject({
       ok: false,
-      error: { message: 'Host devbox-renamed is not connected (needsInstall)' },
+      error: { message: 'staging-renamed is not connected (needsInstall)' },
     });
   });
 
