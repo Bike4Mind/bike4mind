@@ -18,7 +18,7 @@ import { z } from 'zod';
 const QuerySchema = z.object({
   sessionId: z.string().min(1),
   // Required for non-admins: the org the session's spend was billed to. Admins
-  // (support:read) read any session cross-org and may omit it.
+  // (support:read or analytics:read) read any session cross-org and may omit it.
   organizationId: z.string().min(1).optional(),
 });
 
@@ -28,7 +28,7 @@ const QuerySchema = z.object({
  * ran in the session with its per-model iteration billing. Answers "why did
  * this session cost what it did?".
  *
- * Access: admins with `support:read` read any session, cross-org. A non-admin must pass
+ * Access: admins with `support:read` or `analytics:read` read any session, cross-org. A non-admin must pass
  * the org's `viewUsage` gate (verifyOrgPermission) AND the session's spend must be
  * billed to that org - sessions carry no org of their own, so ownership is
  * proven off the usage events. Mismatches 404 (same as no access, to avoid
