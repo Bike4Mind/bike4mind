@@ -21,7 +21,10 @@ import type { Logger } from '@bike4mind/observability';
 import { MAX_HEADLINE_CHARS, MAX_ITEM_CHARS, MAX_SUMMARY_CHARS, trimToBoundary } from './limits';
 
 /** Sends one user prompt and resolves with the full reply text. */
-export type CompleteFn = (prompt: string, callKey?: string) => Promise<string>;
+export type CompleteFn = ((prompt: string, callKey?: string) => Promise<string>) & {
+  authorizeOptionalFallback?: (prompt: string, phase: string, fallback: unknown) => Promise<void>;
+  acceptOptionalFallback?: (error: unknown, phase: string, fallback: unknown) => Promise<boolean>;
+};
 
 export interface TokenUsage {
   inputTokens: number;
@@ -77,17 +80,29 @@ async function completeValidated<T>(
   usage: TokenUsage,
   label: string,
   logger?: Pick<Logger, 'warn'>,
-  phase = label
+  phase = label,
+  optionalFallback?: T
 ): Promise<T> {
   let currentPrompt = prompt;
   let lastErrors: string[] = [];
   let fallback: T | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     let reply: string;
+    const callKey = `${phase}.${attempt}`;
+    const availableFallback = fallback ?? optionalFallback;
+    if (availableFallback !== undefined)
+      await complete.authorizeOptionalFallback?.(currentPrompt, callKey, availableFallback);
     try {
-      reply = await complete(currentPrompt, `${phase}.${attempt}`);
+      reply = await complete(currentPrompt, callKey);
     } catch (error) {
-      if (isPlatformCompletionAccountingError(error)) throw error;
+      if (isPlatformCompletionAccountingError(error)) {
+        if (
+          availableFallback === undefined ||
+          !(await complete.acceptOptionalFallback?.(error, callKey, availableFallback))
+        )
+          throw error;
+        fallback = availableFallback;
+      }
       if (fallback === undefined) throw error;
       const reason = error instanceof Error ? error.message : String(error);
       logger?.warn(`[releaseNotes] ${label} repair call failed (${reason}); keeping the best draft so far`);
@@ -270,7 +285,8 @@ async function triageBatch(
     usage,
     'triage',
     logger,
-    phase
+    phase,
+    phase === 'triage.omitted' ? [] : undefined
   );
 }
 
@@ -459,5 +475,8 @@ export async function createReleaseNotesCompleter(
     if (!callKey) throw new PlatformCompletionAccountingError('invalid_call_key');
     return run.completeCall(llm, model, prompt, callKey);
   };
+  complete.authorizeOptionalFallback = (prompt, phase, fallback) =>
+    run.authorizeOptionalFallback(model, prompt, phase, fallback);
+  complete.acceptOptionalFallback = (error, phase, fallback) => run.acceptOptionalFallback(error, phase, fallback);
   return { complete, modelId: model.id };
 }

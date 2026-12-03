@@ -11,6 +11,7 @@ import {
   type ReleaseNotesJobPayload,
 } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
+import { isPlatformCompletionAccountingError } from '@bike4mind/services';
 import {
   createReleaseNotesCompleter,
   triageReleaseNotes,
@@ -205,22 +206,23 @@ export async function runReleaseNotesJob(
   runtime: ReleaseNotesRuntime
 ): Promise<void> {
   logger.updateMetadata({ releaseTag: payload.releaseTag });
-  const currentConfig = await loadConfig(logger);
-  const run = await ReleaseNotesRun.acquire(payload, currentConfig, runtime);
-  if (!run) {
-    logger.info(`[releaseNotes] ${SETTING_NAME} is disabled; skipping ${payload.releaseTag}`);
-    return;
-  }
-  if (run.completed) return;
-  if (!currentConfig?.enabled) {
-    await run.complete();
-    logger.info('[releaseNotes] accounting recovered; generation is disabled');
-    return;
-  }
-  const config = run.config;
   const environment = runtime.stage;
   const startedAt = Date.now();
+  let run: ReleaseNotesRun | null | undefined;
   try {
+    const currentConfig = await loadConfig(logger);
+    run = await ReleaseNotesRun.acquire(payload, currentConfig, runtime);
+    if (!run) {
+      logger.info(`[releaseNotes] ${SETTING_NAME} is disabled; skipping ${payload.releaseTag}`);
+      return;
+    }
+    if (run.completed) return;
+    if (!currentConfig?.enabled) {
+      await run.complete();
+      logger.info('[releaseNotes] accounting recovered; generation is disabled');
+      return;
+    }
+    const config = run.config;
     const edited = await releaseNoteRepository.findOne({ releaseTag: payload.releaseTag });
     if (edited?.editedAt) {
       await run.complete();
@@ -268,8 +270,21 @@ export async function runReleaseNotesJob(
     ]);
     await run.complete();
   } catch (error) {
+    if (
+      isPlatformCompletionAccountingError(error) &&
+      ['provider_usage_unresolved', 'manual_recovery_required'].includes(error.reason)
+    ) {
+      logger.warn('[releaseNotes] release generation needs operator recovery', {
+        reason: error.reason,
+        releaseTag: payload.releaseTag,
+        generationId: payload.generationId,
+        providerCallId: error.providerCallId,
+        recovery:
+          'Inspect unresolved provider spend before deliberately enqueueing a fresh generationId; retrying this intent will not repeat the uncertain call.',
+      });
+    }
     try {
-      await run.retryable();
+      if (run) await run.retryable();
     } catch (recoveryError) {
       logger.warn('[releaseNotes] execution ownership requires recovery', { error: recoveryError });
     }
@@ -281,7 +296,11 @@ export async function runReleaseNotesJob(
           dimensions: {
             environment,
             releaseTag: payload.releaseTag,
-            errorType: error instanceof Error ? error.name : 'UnknownError',
+            errorType: isPlatformCompletionAccountingError(error)
+              ? error.reason
+              : error instanceof Error
+                ? error.name
+                : 'UnknownError',
           },
           unit: StandardUnit.Count,
         },

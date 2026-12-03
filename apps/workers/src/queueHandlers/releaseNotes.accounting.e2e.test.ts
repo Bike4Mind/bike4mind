@@ -14,7 +14,7 @@ import {
 } from '@bike4mind/database';
 import { ChatModels, ModelBackend, ReleaseNotesJobPayloadSchema, platformAccountingPayload } from '@bike4mind/common';
 import { SafetyRefusalError, type ICompletionBackend } from '@bike4mind/llm-adapters';
-import { createPlatformProviderCallId } from '@bike4mind/services';
+import { createPlatformProviderCallId, PlatformCompletionAccountingError } from '@bike4mind/services';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
 
 const h = vi.hoisted(() => ({ provider: vi.fn(), settings: vi.fn(), slack: vi.fn(), metrics: vi.fn() }));
@@ -210,6 +210,127 @@ describe('release-note native financial and business replay', () => {
     expect((await ReleaseNote.findOne().lean())?.headline).toBe('Human headline');
   });
 
+  const failOptionalRepair = () => {
+    h.provider.mockImplementation(async (...args: Parameters<ICompletionBackend['complete']>) => {
+      const prompt = String(args[1][0].content);
+      if (prompt.includes('Your previous reply was rejected')) throw new Error('provider connection reset');
+      await args[3]([prompt.includes('You triage') ? triage() : editorial('a'.repeat(300))], {
+        inputTokens: 10,
+        outputTokens: 4,
+      });
+    });
+  };
+
+  it('keeps a durably authorized editorial draft on an unresolved optional repair without fabricating usage', async () => {
+    failOptionalRepair();
+    await run();
+    await run();
+    expect(h.provider).toHaveBeenCalledTimes(3);
+    expect(await ReleaseNote.countDocuments()).toBe(1);
+    expect(await UsageEvent.countDocuments()).toBe(2);
+    expect(await PlatformAttempt.countDocuments({ state: 'unresolved' })).toBe(1);
+    expect(await cacheRepository.readDedup(key)).toMatchObject({
+      state: 'completed',
+      optionalFallbacks: { 'editorial.0.1': { state: 'accepted' } },
+    });
+    expect(h.slack).toHaveBeenCalledOnce();
+  });
+
+  it('recovers a crash after unresolved persistence but before fallback acceptance with no new dispatch', async () => {
+    failOptionalRepair();
+    vi.spyOn(ReleaseNotesRun.prototype, 'acceptOptionalFallback').mockRejectedValueOnce(
+      new PlatformCompletionAccountingError('simulated_crash')
+    );
+    await expect(run()).rejects.toMatchObject({ reason: 'simulated_crash' });
+    expect(await cacheRepository.readDedup(key)).toMatchObject({
+      optionalFallbacks: { 'editorial.0.1': { state: 'authorized' } },
+    });
+    await run();
+    expect(h.provider).toHaveBeenCalledTimes(3);
+    expect(await ReleaseNote.countDocuments()).toBe(1);
+    expect(await PlatformAttempt.countDocuments({ state: 'unresolved' })).toBe(1);
+  });
+
+  it.each(['providerCallId', 'artifact'])('refuses a tampered optional authorization %s on recovery', async field => {
+    failOptionalRepair();
+    vi.spyOn(ReleaseNotesRun.prototype, 'acceptOptionalFallback').mockRejectedValueOnce(
+      new PlatformCompletionAccountingError('simulated_crash')
+    );
+    await expect(run()).rejects.toMatchObject({ reason: 'simulated_crash' });
+    const receipt = (await cacheRepository.readDedup(key)) as {
+      ownerToken: string;
+      optionalFallbacks: Record<string, Record<string, unknown>>;
+    };
+    receipt.optionalFallbacks['editorial.0.1'][field] = field === 'artifact' ? '' : 'another-attempt';
+    expect(await cacheRepository.casUpdateDedup(key, 'ownerToken', receipt.ownerToken, receipt)).toBe(true);
+    await expect(run()).rejects.toMatchObject({
+      reason: field === 'artifact' ? 'execution_receipt_invalid' : 'manual_recovery_required',
+    });
+    expect(h.provider).toHaveBeenCalledTimes(3);
+    expect(await ReleaseNote.countDocuments()).toBe(0);
+  });
+
+  it.each(['disabled', 'edited'])(
+    'recovers accepted optional spend before the %s shortcut without forcing publication',
+    async shortcut => {
+      failOptionalRepair();
+      vi.spyOn(ReleaseNotesRun.prototype, 'acceptOptionalFallback').mockRejectedValueOnce(
+        new PlatformCompletionAccountingError('simulated_crash')
+      );
+      await expect(run()).rejects.toMatchObject({ reason: 'simulated_crash' });
+      if (shortcut === 'disabled')
+        h.settings.mockResolvedValue({ releaseNotesConfig: JSON.stringify({ ...enabled, enabled: false }) });
+      else {
+        await releaseNoteRepository.upsertGenerated({
+          releaseTag: payload.releaseTag,
+          deployedSha: payload.deployedSha,
+          deployedAt: new Date(payload.deployedAt),
+          headline: 'Human note',
+          summary: 'Kept',
+          items: [],
+        } as never);
+        await ReleaseNote.updateOne({ releaseTag: payload.releaseTag }, { $set: { editedAt: new Date() } });
+      }
+      await run();
+      expect(h.provider).toHaveBeenCalledTimes(3);
+      expect(h.slack).not.toHaveBeenCalled();
+      expect(await cacheRepository.readDedup(key)).toMatchObject({
+        state: 'completed',
+        optionalFallbacks: { 'editorial.0.1': { state: 'accepted' } },
+      });
+      expect(await PlatformAttempt.countDocuments({ state: 'unresolved' })).toBe(1);
+    }
+  );
+
+  it('does not accept an optional fallback when unresolved receipt persistence failed', async () => {
+    failOptionalRepair();
+    vi.spyOn(platformAttemptRepository, 'markUnresolved').mockRejectedValueOnce(new Error('attempt store unavailable'));
+    await expect(run()).rejects.toMatchObject({ reason: 'unresolved_persistence_failed' });
+    expect(await ReleaseNote.countDocuments()).toBe(0);
+    expect(await cacheRepository.readDedup(key)).toMatchObject({
+      optionalFallbacks: { 'editorial.0.1': { state: 'authorized' } },
+    });
+    expect(h.provider).toHaveBeenCalledTimes(3);
+    expect(h.slack).not.toHaveBeenCalled();
+  });
+
+  it('keeps existing primary entries when optional omitted triage has unresolved usage', async () => {
+    let triageCalls = 0;
+    h.provider.mockImplementation(async (...args: Parameters<ICompletionBackend['complete']>) => {
+      const prompt = String(args[1][0].content);
+      if (prompt.includes('You triage')) {
+        if (++triageCalls === 3) throw new Error('provider unavailable');
+        await args[3]([triage()], { inputTokens: 10, outputTokens: 4 });
+      } else await args[3]([editorial()], { inputTokens: 10, outputTokens: 4 });
+    });
+    const p = { ...payload, prs: [...payload.prs, { ...payload.prs[0], number: 2 }] };
+    await run(p);
+    await run(p);
+    expect(h.provider).toHaveBeenCalledTimes(4);
+    expect(await PlatformAttempt.countDocuments({ state: 'unresolved' })).toBe(1);
+    expect(await ReleaseNote.countDocuments()).toBe(1);
+  });
+
   it('never advances past an unresolved paid phase', async () => {
     h.provider.mockImplementationOnce(async (...args: Parameters<ICompletionBackend['complete']>) => {
       await args[3]([triage()]);
@@ -219,6 +340,18 @@ describe('release-note native financial and business replay', () => {
     expect(h.provider).toHaveBeenCalledOnce();
     expect(h.slack).not.toHaveBeenCalled();
     expect(await PlatformAttempt.countDocuments({ state: 'unresolved' })).toBe(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('operator recovery'),
+      expect.objectContaining({ recovery: expect.stringContaining('fresh generationId') })
+    );
+    expect(h.metrics.mock.calls.flatMap(([metrics]) => metrics)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'Failure',
+          dimensions: expect.objectContaining({ errorType: 'manual_recovery_required' }),
+        }),
+      ])
+    );
   });
 
   it('does not repeat the best-effort announcement after a metrics failure', async () => {

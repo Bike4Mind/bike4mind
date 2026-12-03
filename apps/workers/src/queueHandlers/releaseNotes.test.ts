@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
   triageReleaseNotes: vi.fn(),
   createCompleter: vi.fn(),
   fetch: vi.fn(),
+  acquireFailure: undefined as unknown,
+  retryable: vi.fn(),
   config: { STAGE: 'test', SECRET_ENCRYPTION_KEY: 'a'.repeat(64) } as Record<string, string | undefined>,
 }));
 // Real encryptToken/decryptToken run against this key.
@@ -39,8 +41,9 @@ vi.mock('./releaseNotes/generate', () => ({
 vi.mock('./releaseNotes/accounting', () => ({
   RELEASE_NOTES_BUDGET_MS: 240_000,
   ReleaseNotesRun: {
-    acquire: async (_payload: unknown, config: { enabled?: boolean }) =>
-      config?.enabled
+    acquire: async (_payload: unknown, config: { enabled?: boolean }) => {
+      if (h.acquireFailure) throw h.acquireFailure;
+      return config?.enabled
         ? {
             config,
             completed: false,
@@ -49,9 +52,10 @@ vi.mock('./releaseNotes/accounting', () => ({
             shouldAnnounce: async () => true,
             announced: async () => {},
             complete: async () => {},
-            retryable: async () => {},
+            retryable: h.retryable,
           }
-        : null,
+        : null;
+    },
   },
 }));
 vi.mock('./whatsNewHighlights', () => ({ runHighlightsJob: vi.fn() }));
@@ -99,6 +103,7 @@ const setConfig = (value: unknown) =>
 describe('releaseNotes queue handler', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    h.acquireFailure = undefined;
     setConfig({ enabled: false });
     h.createCompleter.mockResolvedValue({ complete: vi.fn(), modelId: 'gpt-4o-mini' });
     h.triageReleaseNotes.mockResolvedValue({ notes: new Map([[1, 'Search is faster']]), omitted: [], usage });
@@ -381,6 +386,20 @@ describe('releaseNotes queue handler', () => {
       complete: expect.any(Function),
     });
   });
+
+  it.each(['execution_in_progress', 'execution_identity_conflict', 'manual_recovery_required'])(
+    'emits Failure when acquisition fails with %s without compensating an unowned run',
+    async reason => {
+      const { PlatformCompletionAccountingError } = await import('@bike4mind/services');
+      setConfig(enabledConfig);
+      h.acquireFailure = new PlatformCompletionAccountingError(reason);
+      await expect(run(JSON.stringify(validPayload))).rejects.toBe(h.acquireFailure);
+      expect(h.retryable).not.toHaveBeenCalled();
+      expect(h.emitModalGenerationMetrics).toHaveBeenCalledWith([
+        expect.objectContaining({ name: 'Failure', dimensions: expect.objectContaining({ errorType: reason }) }),
+      ]);
+    }
+  );
 
   it('emits a failure metric and rethrows when generation fails', async () => {
     setConfig(enabledConfig);

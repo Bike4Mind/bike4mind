@@ -12,7 +12,7 @@ import { runHighlightsJob } from './whatsNewHighlights';
 const isLegacyPayload = (body: unknown): boolean =>
   typeof body === 'object' && body !== null && 'generatedDate' in body;
 
-export const dispatch = dispatchWithLogger(async (event, _context, logger) => {
+export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   logger.updateMetadata({ handler: 'whatsNewJob' });
 
   for (const record of event.Records) {
@@ -36,7 +36,7 @@ export const dispatch = dispatchWithLogger(async (event, _context, logger) => {
       case 'release-notes':
         await runReleaseNotesJob(message, logger, {
           stage: Config.STAGE,
-          deadlineAt: Date.now() + _context.getRemainingTimeInMillis(),
+          deadlineAt: Date.now() + context.getRemainingTimeInMillis(),
         });
         break;
       case 'highlights':

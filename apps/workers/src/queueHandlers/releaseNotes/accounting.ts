@@ -58,6 +58,34 @@ const finalSchema = z
   })
   .strict();
 export type ReleaseNotesFinalResult = z.infer<typeof finalSchema>;
+const optionalPhases = new Set([
+  'triage.primary.1',
+  'triage.omitted.0',
+  'triage.omitted.1',
+  'editorial.0.1',
+  'editorial.1.1',
+]);
+const optionalFallbackSchema = z
+  .object({
+    promptHash: z.string(),
+    modelId: z.string(),
+    providerCallId: z.string(),
+    admissionGeneration: z.number().int().min(0).max(2),
+    artifact: z
+      .string()
+      .min(2)
+      .max(100_000)
+      .refine(value => {
+        try {
+          const parsed = JSON.parse(value);
+          return parsed !== null && typeof parsed === 'object' && platformAccountingPayload(parsed) === value;
+        } catch {
+          return false;
+        }
+      }),
+    state: z.enum(['authorized', 'accepted']),
+  })
+  .strict();
 const receiptSchema = z
   .object({
     ownerToken: z.string(),
@@ -78,6 +106,7 @@ const receiptSchema = z
         })
         .strict()
     ),
+    optionalFallbacks: z.record(z.string(), optionalFallbackSchema).default({}),
     final: finalSchema.optional(),
     announcement: z.enum(['pending', 'attempted', 'finished']),
   })
@@ -166,6 +195,7 @@ export class ReleaseNotesRun {
       config: config ?? ReleaseNotesConfigSchema.parse({}),
       calls: {},
       admissions: {},
+      optionalFallbacks: {},
       announcement: 'pending',
     };
     if (!found && !config?.enabled) {
@@ -223,6 +253,81 @@ export class ReleaseNotesRun {
     if (!this.receipt.modelId) await this.replace({ ...this.receipt, modelId });
   }
 
+  async authorizeOptionalFallback(model: ModelInfo, prompt: string, phase: string, fallback: unknown): Promise<void> {
+    if (!optionalPhases.has(phase)) throw failure('invalid_optional_phase');
+    await this.assertOwned();
+    const promptHash = digest(prompt);
+    const admission = this.receipt.admissions[phase] ?? {
+      generation: 0,
+      callKey: `${phase}.admission.0`,
+      promptHash,
+      modelId: model.id,
+    };
+    if (admission.promptHash !== promptHash || admission.modelId !== model.id)
+      throw failure('execution_input_conflict');
+    let artifact: string;
+    try {
+      artifact = optionalFallbackSchema.shape.artifact.parse(platformAccountingPayload(fallback));
+    } catch (error) {
+      throw failure('optional_fallback_invalid', error);
+    }
+    const previous = this.receipt.optionalFallbacks[phase];
+    if (
+      previous &&
+      (previous.artifact !== artifact || previous.promptHash !== promptHash || previous.modelId !== model.id)
+    )
+      throw failure('execution_input_conflict');
+    const decision = {
+      promptHash,
+      modelId: model.id,
+      artifact,
+      providerCallId: createPlatformProviderCallId(this.context.attribution, admission.callKey),
+      admissionGeneration: admission.generation,
+      state: previous?.state ?? ('authorized' as const),
+    };
+    await this.replace({
+      ...this.receipt,
+      admissions: { ...this.receipt.admissions, [phase]: admission },
+      optionalFallbacks: { ...this.receipt.optionalFallbacks, [phase]: decision },
+    });
+  }
+
+  async acceptOptionalFallback(error: unknown, phase: string, fallback: unknown): Promise<boolean> {
+    if (!isPlatformCompletionAccountingError(error) || error.reason !== 'provider_usage_unresolved') return false;
+    await this.assertOwned();
+    const decision = this.optionalDecision(phase);
+    if (
+      !decision ||
+      error.providerCallId !== decision.providerCallId ||
+      decision.artifact !== platformAccountingPayload(fallback)
+    )
+      throw failure('optional_fallback_conflict');
+    const attempt = await readAttempt(decision.providerCallId);
+    if (attempt?.state !== 'unresolved') throw failure('optional_fallback_not_unresolved');
+    if (decision.state !== 'accepted')
+      await this.replace({
+        ...this.receipt,
+        optionalFallbacks: { ...this.receipt.optionalFallbacks, [phase]: { ...decision, state: 'accepted' } },
+      });
+    return true;
+  }
+
+  private optionalDecision(phase: string) {
+    const decision = this.receipt.optionalFallbacks[phase];
+    const admission = this.receipt.admissions[phase];
+    if (!decision) return undefined;
+    if (
+      !optionalPhases.has(phase) ||
+      !admission ||
+      decision.promptHash !== admission.promptHash ||
+      decision.modelId !== admission.modelId ||
+      decision.admissionGeneration !== admission.generation ||
+      decision.providerCallId !== createPlatformProviderCallId(this.context.attribution, admission.callKey)
+    )
+      throw failure('optional_fallback_conflict');
+    return decision;
+  }
+
   async completeCall(backend: ICompletionBackend, model: ModelInfo, prompt: string, phase: string): Promise<string> {
     if (!(phases as readonly string[]).includes(phase)) throw failure('invalid_call_key');
     await this.assertOwned();
@@ -244,6 +349,20 @@ export class ReleaseNotesRun {
       callId = createPlatformProviderCallId(this.context.attribution, admission.callKey);
       existing = await readAttempt(callId);
     }
+    const optional = this.receipt.optionalFallbacks[phase];
+    if (optional && (optional.providerCallId !== callId || optional.admissionGeneration !== admission.generation)) {
+      if (optional.state !== 'authorized') throw failure('optional_fallback_conflict');
+      await this.replace({
+        ...this.receipt,
+        optionalFallbacks: {
+          ...this.receipt.optionalFallbacks,
+          [phase]: { ...optional, providerCallId: callId, admissionGeneration: admission.generation },
+        },
+      });
+    }
+    const decision = this.optionalDecision(phase);
+    if (existing?.state === 'unresolved' && decision?.state === 'accepted')
+      throw new PlatformCompletionAccountingError('provider_usage_unresolved', callId);
     const saved = this.receipt.calls[phase];
     if (saved) {
       if (saved.promptHash !== promptHash || saved.modelId !== model.id) throw failure('execution_input_conflict');
@@ -402,7 +521,20 @@ export class ReleaseNotesRun {
           if (attempt.leaseExpiresAt.getTime() <= Date.now())
             await platformAttemptRepository.markUnresolved(attempt.providerCallId, 'expired_intent', new Date());
           unsafe = true;
-        } else if (attempt.state === 'unresolved') unsafe = true;
+        } else if (attempt.state === 'unresolved') {
+          const phase = Object.keys(this.receipt.optionalFallbacks).find(
+            key => this.receipt.optionalFallbacks[key].providerCallId === attempt.providerCallId
+          );
+          const decision = phase ? this.optionalDecision(phase) : undefined;
+          if (!phase || !decision) unsafe = true;
+          else if (decision.state !== 'accepted') {
+            await this.assertOwned();
+            await this.replace({
+              ...this.receipt,
+              optionalFallbacks: { ...this.receipt.optionalFallbacks, [phase]: { ...decision, state: 'accepted' } },
+            });
+          }
+        }
       }
       if (unsafe) throw failure('manual_recovery_required');
       if (!diagnostic.nextCursor) return;
