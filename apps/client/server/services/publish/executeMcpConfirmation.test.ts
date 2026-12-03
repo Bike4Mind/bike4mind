@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HTTPError } from '@bike4mind/common';
+import { MCP_CONFIRMATION_OPERATIONS } from '@bike4mind/database/models/content/McpConfirmationModel';
 
 const m = vi.hoisted(() => ({
   repo: {
@@ -260,13 +261,19 @@ describe('approveMcpConfirmation', () => {
     expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'failed', errorCode: null, error: 'The action failed' });
   });
 
-  const OPS: [string, Row, () => unknown, Row, Row][] = [
+  const OPS: [string, Row, () => unknown, Row, Row, (() => void)?][] = [
     [
       'finalize',
       { params: { draftId: 'draft-1' } },
       () => m.finalizeBundle,
       { user: ownerUser, logger, draftId: 'draft-1', resolveFileSource: m.resolveFileSource },
       { public_id: 'pg-new' },
+      () =>
+        expect(m.buildResolver).toHaveBeenCalledWith({
+          user: ownerUser,
+          logger,
+          apiKeyInfo: { keyId: 'key-1', scopes: freshKey.scopes },
+        }),
     ],
     [
       'publishStored',
@@ -282,6 +289,7 @@ describe('approveMcpConfirmation', () => {
         accessGate: undefined,
       },
       { public_id: 'pg-new' },
+      () => expect(m.loadArtifactForPublish).toHaveBeenCalledWith(OWNER, 'art-1'),
     ],
     [
       'republishStored',
@@ -289,6 +297,7 @@ describe('approveMcpConfirmation', () => {
       () => m.republishStoredArtifact,
       { user: ownerUser, artifact: { id: 'art-1' }, content: 'html', logger },
       { public_id: 'pg-new' },
+      () => expect(m.loadArtifactForPublish).toHaveBeenCalledWith(OWNER, 'art-1'),
     ],
     [
       'updateSettings',
@@ -350,7 +359,7 @@ describe('approveMcpConfirmation', () => {
 
   it.each(OPS)(
     'replays %s with its frozen params and the key credential',
-    async (operation, frozen, service, args, result) => {
+    async (operation, frozen, service, args, result, sideCalls) => {
       m.finalizeBundle.mockResolvedValue({ publicId: 'pg-new' });
       m.publishStoredArtifact.mockResolvedValue({ publicId: 'pg-new' });
       m.republishStoredArtifact.mockResolvedValue({ publicId: 'pg-new' });
@@ -366,8 +375,13 @@ describe('approveMcpConfirmation', () => {
       expect(fn).toHaveBeenCalledTimes(1);
       expect(fn).toHaveBeenCalledWith({ ...args, credential: credentialFor(operation, frozen) });
       expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'approved', result });
+      sideCalls?.();
     }
   );
+
+  it('has a replay case for every operation', () => {
+    expect(OPS.map(([op]) => op).sort()).toEqual([...MCP_CONFIRMATION_OPERATIONS].sort());
+  });
 
   it.each([
     ['the access gate refuses the key', () => m.accessAllowed.mockResolvedValue(false), 'credential_revoked'],
@@ -474,6 +488,25 @@ describe('withdrawMcpConfirmation', () => {
 
     expect(m.repo.allowanceInUse).toHaveBeenCalledWith(OWNER, 'action-1', 'c2');
     expect(m.refund).not.toHaveBeenCalled();
+  });
+
+  it('hands a shared allowance entry back only once no sibling holding it can still run', async () => {
+    const status: Record<string, string> = { c1: 'pending', c2: 'pending' };
+    const sibling = (id: string) => row({ _id: id, operation: 'finalize', status: status[id] });
+    m.repo.findById.mockImplementation(async (id: string) => sibling(id));
+    m.repo.allowanceInUse.mockImplementation(async (_user: string, _entry: string, exceptId: string) =>
+      Object.entries(status).some(([id, s]) => id !== exceptId && ['pending', 'executing', 'approved'].includes(s))
+    );
+    m.repo.withdraw.mockImplementation(async (id: string) => ((status[id] = 'withdrawn'), sibling(id)));
+    m.repo.decline.mockImplementation(async (id: string) => ((status[id] = 'declined'), sibling(id)));
+
+    await withdrawMcpConfirmation('c2', { credentialKeyId: 'key-1' });
+    expect(m.repo.allowanceInUse).toHaveBeenCalledWith(OWNER, 'action-1', 'c2');
+    expect(m.refund).not.toHaveBeenCalled();
+
+    await denyMcpConfirmation('c1', OWNER);
+    expect(m.refund).toHaveBeenCalledTimes(1);
+    expect(m.refund).toHaveBeenCalledWith(OWNER, 'action-1');
   });
 
   it('withdraws for the owner', async () => {

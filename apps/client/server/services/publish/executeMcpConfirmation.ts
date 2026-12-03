@@ -40,7 +40,7 @@ import { createShareLink } from './shareLinks';
  * of its own authority reaches the replay.
  */
 
-/** Reported in a failed action's `error` when the key that asked for it can no longer act. */
+/** Reported in a failed action's `errorCode` (`error_code` on the poll) when the key that asked for it can no longer act. */
 export const CREDENTIAL_REVOKED_ERROR_CODE = 'credential_revoked';
 
 type Params = Record<string, unknown>;

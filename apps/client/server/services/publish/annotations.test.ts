@@ -539,7 +539,10 @@ describe('annotation services', () => {
       });
       const changed = { ...row(), body: 'edited meanwhile' };
       db.findOne.mockResolvedValue(changed);
-      expect(await rejection(edit('rewritten', credential))).toMatchObject({ statusCode: 409 });
+      expect(await rejection(edit('rewritten', credential))).toMatchObject({
+        statusCode: 409,
+        additionalInfo: { errorCode: 'confirmation_stale' },
+      });
       expect(changed.save).not.toHaveBeenCalled();
 
       const ann = row();

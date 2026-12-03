@@ -255,7 +255,7 @@ describe('createShareLink exposure ceiling', () => {
           expiresAt,
           credential: key('private', { confirmation: { id: 'c', operation, frozen } }),
         })
-      ).rejects.toMatchObject({ statusCode: 400 });
+      ).rejects.toMatchObject({ statusCode: 400, errorCode: 'INVALID_SHARE_LINK_EXPIRY' });
       expect(mockFindOneAndUpdate).not.toHaveBeenCalled();
     });
   });
