@@ -75,13 +75,41 @@ test.describe('deep research tutorial', () => {
     await expect(page.getByTestId('tutorial-picker')).toBeVisible();
   };
 
+  // Phones have no Tools button in the composer row: the + menu's Tools row opens the panel as a modal.
+  const openToolsPanel = async (page: Page, phone: boolean) => {
+    if (phone) {
+      await page.getByTestId('attach-files-btn').click();
+      await page.getByTestId('attach-menu-tools-btn').click();
+    } else {
+      await page.getByTestId('session-tools-dropdown-toggle').click();
+    }
+  };
+
+  // The coach card steps aside while the panel is open. Ask what is on top at the row's centre instead of
+  // checking the card's visibility, so any other overlay over the rows fails this too.
+  const expectRowUncovered = async (page: Page) => {
+    const row = page.getByTestId('tool-row-deep_research');
+    await row.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() =>
+        row.evaluate(el => {
+          const box = el.getBoundingClientRect();
+          const target = el.closest('[data-tool-disabled]') ?? el;
+          const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          return top !== null && target.contains(top);
+        })
+      )
+      .toBe(true);
+  };
+
   // The step lets Next through when the panel would refuse the toggle (no provider key). A gated row is only dimmed
   // by a data-tool-disabled wrapper with pointer events off, and its switch still reports enabled, so check the
   // wrapper rather than isEnabled(), or the click waits for an element that never takes a pointer event.
-  const turnOnDeepResearch = async (page: Page) => {
-    await page.getByTestId('session-tools-dropdown-toggle').click();
+  const turnOnDeepResearch = async (page: Page, phone = false) => {
+    await openToolsPanel(page, phone);
     const toggle = page.getByTestId('tool-row-deep_research').getByRole('switch');
     await expect(toggle).toBeVisible();
+    if (phone) await expectRowUncovered(page);
     const gated = page.locator('[data-tool-disabled="true"] [data-testid="tool-row-deep_research"]');
     if ((await gated.count()) === 0) await toggle.click();
     await page.keyboard.press('Escape');
@@ -114,7 +142,7 @@ test.describe('deep research tutorial', () => {
     await expect(page.getByTestId(`tutorial-picker-status-${MODULE_ID}`)).toContainText(/finished/i);
   });
 
-  test('replays at phone width, skipping every step and resuming after leaving', async ({ page }) => {
+  test('replays at phone width, turning it on from the + menu and resuming after leaving', async ({ page }) => {
     await page.setViewportSize(PHONE);
     await page.goto('/new');
     await settle(page);
@@ -122,7 +150,11 @@ test.describe('deep research tutorial', () => {
     await page.getByTestId(`tutorial-picker-start-${MODULE_ID}`).click();
 
     await expectStep(page, 'Step 1 of 3', 'Turn on Deep Research');
-    await page.getByTestId('tutorial-coach-skip').click();
+    await turnOnDeepResearch(page, true);
+    // Closing the panel brings the card back with Next available.
+    await expect(card(page)).toBeVisible();
+    await expect(page.getByTestId('tutorial-step-next')).toBeEnabled();
+    await page.getByTestId('tutorial-step-next').click();
     await expectStep(page, 'Step 2 of 3', 'Ask a big question');
     await page.getByTestId('tutorial-coach-leave').click();
     await expect(card(page)).toBeHidden();
