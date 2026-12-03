@@ -49,7 +49,18 @@ export class UntrustedSenderError extends Error {
 type InvokeListener = (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown;
 type EventListener = (event: IpcMainEvent, ...args: unknown[]) => void;
 
-type GatedIpcMain = Pick<IpcMain, 'handle' | 'handleOnce' | 'on' | 'once' | 'removeListener' | 'off'>;
+type GatedIpcMain = Pick<
+  IpcMain,
+  | 'handle'
+  | 'handleOnce'
+  | 'on'
+  | 'addListener'
+  | 'once'
+  | 'prependListener'
+  | 'prependOnceListener'
+  | 'removeListener'
+  | 'off'
+>;
 
 const raw = new WeakMap<object, { handle: GatedIpcMain['handle'] }>();
 
@@ -61,6 +72,8 @@ export function installIpcSenderGate(ipcMain: GatedIpcMain): void {
     handleOnce: ipcMain.handleOnce.bind(ipcMain),
     on: ipcMain.on.bind(ipcMain),
     once: ipcMain.once.bind(ipcMain),
+    prependListener: ipcMain.prependListener.bind(ipcMain),
+    prependOnceListener: ipcMain.prependOnceListener.bind(ipcMain),
     removeListener: ipcMain.removeListener.bind(ipcMain),
   };
   raw.set(ipcMain, { handle: original.handle });
@@ -92,8 +105,17 @@ export function installIpcSenderGate(ipcMain: GatedIpcMain): void {
     original.on(channel, gateEvent(channel, listener));
     return ipcMain as IpcMain;
   };
+  ipcMain.addListener = ipcMain.on;
   ipcMain.once = (channel, listener) => {
     original.once(channel, gateEvent(channel, listener));
+    return ipcMain as IpcMain;
+  };
+  ipcMain.prependListener = (channel, listener) => {
+    original.prependListener(channel, gateEvent(String(channel), listener));
+    return ipcMain as IpcMain;
+  };
+  ipcMain.prependOnceListener = (channel, listener) => {
+    original.prependOnceListener(channel, gateEvent(String(channel), listener));
     return ipcMain as IpcMain;
   };
   const remove = (channel: string, listener: EventListener) => {

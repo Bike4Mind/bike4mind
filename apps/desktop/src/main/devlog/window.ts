@@ -1,5 +1,6 @@
 import { join } from 'node:path';
-import { BrowserWindow, type WebContents } from 'electron';
+import { BrowserWindow, shell, type WebContents } from 'electron';
+import { isExternallyOpenable } from '@shared/externalLinks';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { trustRendererWindow } from '../ipcGate';
 import { markDeveloperWindow } from '../windows';
@@ -72,6 +73,15 @@ function createDevLogWindow(): BrowserWindow {
   // The renderer is one html document shared with the app, so its <title> would otherwise
   // rename this window to the app's name.
   window.on('page-title-updated', event => event.preventDefault());
+  // Trusted with the full preload, so it never shows anything but its own document.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (isExternallyOpenable(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  window.webContents.on('will-navigate', (event, url) => {
+    if (url === window.webContents.getURL()) return;
+    event.preventDefault();
+  });
   attachDevLogShortcut(window.webContents);
 
   // The sink captures only while a window is attached, so this is also what turns capture on.

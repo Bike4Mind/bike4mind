@@ -240,7 +240,8 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
   ): Promise<InstalledAppOpenResult> {
     const opened = await opening;
     if (opened.status === 'failed') {
-      this.running.delete(appId);
+      // A newer window for the same app may have opened while this one was loading; it keeps running.
+      if (!this.deps.windows.isOpen(appId)) this.running.delete(appId);
       this.emit();
       return refused({ reason: 'unavailable', detail: opened.message });
     }
@@ -299,8 +300,14 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     const slot = appSlot(scopeTagOf(scope), appId);
     this.deps.windows.destroy(appId);
     this.running.delete(appId);
-    await this.deps.sessions.clearData(slot);
+    // The partition delete is what guarantees the bytes go, so it is scheduled before the
+    // best-effort live clear, whose failure must not leave the record or window state behind.
     await this.deps.partitions.schedule(slot);
+    try {
+      await this.deps.sessions.clearData(slot);
+    } catch (error) {
+      console.warn(`INSTALLED APPS: could not clear live storage for ${appId}: ${String(error)}`);
+    }
     await this.deps.windowStates.forget(slot);
     await this.deps.cache.markRemoved(scope, appId);
   }

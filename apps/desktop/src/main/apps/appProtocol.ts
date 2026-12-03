@@ -1,4 +1,5 @@
-import { AppBundlePathSchema, appIdFromUrl, type AppId } from '@bike4mind/common';
+import type { CustomScheme } from 'electron';
+import { APP_URL_SCHEME, AppBundlePathSchema, appIdFromUrl, type AppId } from '@bike4mind/common';
 import type { AppBundleFileRead, VerifiedAppBundle } from './bundleStore';
 
 /**
@@ -78,8 +79,12 @@ export function contentTypeFor(path: string): string {
  * `standard` gives each app a real origin (`b4m-app://<appId>`) for storage and `'self'`;
  * `secure` makes it a secure context; `supportFetchAPI` lets an app fetch its own files under
  * `connect-src 'self'`. Not `bypassCSP`, not `corsEnabled`: nothing reads across apps.
+ * Declared with every other scheme (main/privilegedSchemes.ts).
  */
-export const INSTALLED_APP_SCHEME_PRIVILEGES = { standard: true, secure: true, supportFetchAPI: true } as const;
+export const INSTALLED_APP_PRIVILEGED_SCHEME: CustomScheme = {
+  scheme: APP_URL_SCHEME,
+  privileges: { standard: true, secure: true, supportFetchAPI: true },
+};
 
 /**
  * What an app session may request at all: its own origin, and the in-page `data:`/`blob:` URLs

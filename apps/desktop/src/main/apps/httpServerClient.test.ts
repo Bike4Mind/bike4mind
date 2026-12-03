@@ -67,6 +67,23 @@ describe('downloadFile', () => {
     expect(pulled).toBeLessThan(10);
   });
 
+  it('bounds the download with a timeout and reports a body cut off midway as a network failure', async () => {
+    let signal: AbortSignal | null | undefined;
+    const stalled = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(1));
+        controller.error(new DOMException('The operation timed out.', 'TimeoutError'));
+      },
+    });
+    const client = server(async (_url, init) => {
+      signal = init.signal;
+      return respond(stalled, { url: URL_OK });
+    });
+
+    await expect(client.downloadFile(URL_OK, { size: 10 })).rejects.toMatchObject({ failure: { kind: 'network' } });
+    expect(signal).toBeInstanceOf(AbortSignal);
+  });
+
   it('reports an error status and a network failure as server failures', async () => {
     await expect(
       server(async () => respond('no', { status: 403, url: URL_OK })).downloadFile(URL_OK, { size: 2 })

@@ -33,16 +33,13 @@ import { attachDevLogShortcut, closeDevLogWindow, registerDevLog } from './devlo
 import { registerFleet } from './fleet';
 import { registerLocalHost } from './localHost';
 import { registerModels } from './models';
-import { registerArtifactScheme } from './chat/artifacts/sandboxProtocol';
-import { registerModelScheme } from './chat/model3d/engineProtocol';
-import { registerMediaScheme } from './chat/media/protocol';
 import { isExternallyOpenable } from '@shared/externalLinks';
 import { persistConsoleWarnings } from './logFile';
 import { initialMainWindowPlacement, MainWindowStateStore, trackMainWindowState } from './mainWindowState';
-import { registerSkinScheme } from './mods/skinProtocol';
 import { registerSkins } from './mods';
 import { trustRendererWindow } from './ipcGate';
-import { registerInstalledApps, registerInstalledAppScheme } from './apps';
+import { registerInstalledApps } from './apps';
+import { registerPrivilegedSchemes } from './privilegedSchemes';
 import { registerRendererErrorLog } from './rendererErrors';
 import { claimSingleInstance } from './singleInstance';
 import { registerUpdates } from './update';
@@ -62,11 +59,7 @@ const rendererDevUrl = process.env.ELECTRON_RENDERER_URL;
 
 // Before `whenReady`, which is the only point a scheme's privileges can still be declared;
 // the handlers that serve them are installed later, in registerChat.
-registerMediaScheme();
-registerArtifactScheme();
-registerModelScheme();
-registerSkinScheme();
-registerInstalledAppScheme();
+registerPrivilegedSchemes();
 
 const mainWindowState = new MainWindowStateStore(join(app.getPath('userData'), 'main-window.json'));
 

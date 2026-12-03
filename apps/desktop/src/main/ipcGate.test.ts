@@ -26,6 +26,13 @@ function fakeIpcMain() {
     once: vi.fn((channel: string, listener: Listener) =>
       listeners.set(channel, [...(listeners.get(channel) ?? []), listener])
     ),
+    addListener: vi.fn(),
+    prependListener: vi.fn((channel: string, listener: Listener) =>
+      listeners.set(channel, [listener, ...(listeners.get(channel) ?? [])])
+    ),
+    prependOnceListener: vi.fn((channel: string, listener: Listener) =>
+      listeners.set(channel, [listener, ...(listeners.get(channel) ?? [])])
+    ),
     removeListener: vi.fn((channel: string, listener: Listener) =>
       listeners.set(
         channel,
@@ -106,6 +113,25 @@ describe('the IPC sender gate', () => {
 
     fake.send('log:write', mainFrame(trusted.id));
     expect(listener).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('gates every listener alias, not only on and once', () => {
+    const fake = fakeIpcMain();
+    installIpcSenderGate(fake.ipcMain);
+    const listener = vi.fn();
+    fake.ipcMain.addListener('log:write', listener);
+    fake.ipcMain.prependListener('log:write', listener);
+    fake.ipcMain.prependOnceListener('log:write', listener);
+    const trusted = trustedWindow();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    fake.send('log:write', mainFrame(trusted.id + 5000));
+    expect(listener).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(3);
+
+    fake.send('log:write', mainFrame(trusted.id));
+    expect(listener).toHaveBeenCalledTimes(3);
     warn.mockRestore();
   });
 

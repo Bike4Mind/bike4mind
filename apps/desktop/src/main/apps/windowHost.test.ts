@@ -139,6 +139,26 @@ describe('AppWindowHost', () => {
     expect(host.isOpen(APP_ONE)).toBe(false);
   });
 
+  it('does not close a newer window for the app when an older load fails late', async () => {
+    let failFirstLoad: (error: Error) => void = () => undefined;
+    const firstLoad = new Promise<never>((_resolve, reject) => {
+      failFirstLoad = reject;
+    });
+    const { createWindow, created } = fakeWindowFactory(async window =>
+      window === created[0] ? firstLoad : undefined
+    );
+    const host = new AppWindowHost({ createWindow, identity: new AppIdentityRegistry(), onClosed: vi.fn() });
+
+    const opening = host.open(spec(), 'index.html');
+    host.destroy(APP_ONE);
+    expect(await host.open(spec(), 'index.html')).toEqual({ status: 'opened' });
+    failFirstLoad(new Error('ERR_ABORTED'));
+
+    expect((await opening).status).toBe('failed');
+    expect(created[1].destroy).not.toHaveBeenCalled();
+    expect(host.isOpen(APP_ONE)).toBe(true);
+  });
+
   it('unmaps a window it destroys at once, before Electron reports it closed', async () => {
     const identity = new AppIdentityRegistry();
     const onClosed = vi.fn();

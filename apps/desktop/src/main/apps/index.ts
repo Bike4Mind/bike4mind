@@ -1,6 +1,5 @@
 import { join } from 'node:path';
-import { app, BrowserWindow, ipcMain, net, protocol, screen, session as electronSession, type Session } from 'electron';
-import { APP_URL_SCHEME } from '@bike4mind/common';
+import { app, BrowserWindow, ipcMain, net, screen, session as electronSession, type Session } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc';
 import type { AuthState } from '@shared/auth';
 import type { AuthService } from '../auth/AuthService';
@@ -9,7 +8,7 @@ import { trackMainWindowState } from '../mainWindowState';
 import { privateFile } from '../privateFile';
 import { appWindows, markInstalledAppWindow } from '../windows';
 import { handleFromUntrustedRenderer } from '../ipcGate';
-import { createAppRequestHandler, INSTALLED_APP_SCHEME_PRIVILEGES } from './appProtocol';
+import { createAppRequestHandler } from './appProtocol';
 import { applyAppSessionPolicy } from './appSessionPolicy';
 import { AppSessionFactory, type AppSessionPort } from './appSessions';
 import { appWindowPort } from './appWindowPolicy';
@@ -33,11 +32,6 @@ import { APP_WINDOW_MIN_SIZE, AppWindowStateStore } from './windowState';
 
 // Attach points left for later work: a deep link (`open app <appId>` only) and a macOS launcher
 // bundle both end in InstalledAppRuntime.open; an update flow replaces the record and calls it again.
-
-/** Before `whenReady`, with the other schemes in main/index.ts. */
-export function registerInstalledAppScheme(): void {
-  protocol.registerSchemesAsPrivileged([{ scheme: APP_URL_SCHEME, privileges: INSTALLED_APP_SCHEME_PRIVILEGES }]);
-}
 
 /** Dev only: serve installed apps from a folder instead of the server (devFixtureServer.ts). */
 const DEV_FIXTURES_ENV = 'B4M_DESKTOP_DEV_INSTALLED_APPS';

@@ -123,10 +123,10 @@ export class AppWindowHost<S> {
       // the window on an app URL is the app running. Anything else (a blocked redirect before the
       // entry committed, a window closed meanwhile) did not open it.
       if (this.windows.get(appId) === window && isOwnAppUrl(appId, load.currentUrl)) return { status: 'opened' };
-      this.destroy(appId);
+      this.destroyIfCurrent(appId, window);
       return { status: 'failed', message: 'The app navigated away before its entry loaded' };
     } catch (error) {
-      this.destroy(appId);
+      this.destroyIfCurrent(appId, window);
       return { status: 'failed', message: error instanceof Error ? error.message : String(error) };
     }
   }
@@ -142,6 +142,11 @@ export class AppWindowHost<S> {
     this.windows.delete(appId);
     this.deps.identity.forget(window.webContentsId);
     window.destroy();
+  }
+
+  /** A load that settles late must not close a newer window opened for the same app meanwhile. */
+  private destroyIfCurrent(appId: AppId, window: AppWindowPort): void {
+    if (this.windows.get(appId) === window) this.destroy(appId);
   }
 
   destroyAll(): void {

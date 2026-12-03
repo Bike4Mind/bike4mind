@@ -8,6 +8,11 @@ import {
   type InstalledAppsServer,
 } from './serverClient';
 
+/** Per API call, in ms: a stalled server must not hold a refresh or an open forever. */
+export const INSTALLED_APPS_API_TIMEOUT_MS = 30_000;
+/** Per bundle file, in ms, headers and body together. */
+export const BUNDLE_FILE_DOWNLOAD_TIMEOUT_MS = 120_000;
+
 type HttpServerDeps = {
   getApiClient(): AuthenticatedApiClient | null;
   /** Electron's `net.fetch` in production. */
@@ -31,15 +36,20 @@ export function createHttpInstalledAppsServer(deps: HttpServerDeps): InstalledAp
       call(client =>
         client.get(INSTALLED_APPS_PATH, {
           params: { limit: INSTALLED_APPS_PAGE_LIMIT, ...(cursor ? { cursor } : {}) },
+          timeout: INSTALLED_APPS_API_TIMEOUT_MS,
         })
       ),
-    revokeInstalledApp: appId => call(client => client.delete(`${INSTALLED_APPS_PATH}/${appId}`)),
-    fetchBundle: appId => call(client => client.get(`${INSTALLED_APPS_PATH}/${appId}/bundle`)),
+    revokeInstalledApp: appId =>
+      call(client => client.delete(`${INSTALLED_APPS_PATH}/${appId}`, { timeout: INSTALLED_APPS_API_TIMEOUT_MS })),
+    fetchBundle: appId =>
+      call(client => client.get(`${INSTALLED_APPS_PATH}/${appId}/bundle`, { timeout: INSTALLED_APPS_API_TIMEOUT_MS })),
     downloadFile: async (url, expected) => {
       if (!isHttpsUrl(url)) throw new BundleFileRejectedError('malformed', 'Bundle file URL is not https');
+      // The signal also bounds the body read below, so a host that stalls mid-stream is cut off too.
+      const signal = AbortSignal.timeout(BUNDLE_FILE_DOWNLOAD_TIMEOUT_MS);
       let response: Response;
       try {
-        response = await deps.fetch(url, { credentials: 'omit', cache: 'no-store' });
+        response = await deps.fetch(url, { credentials: 'omit', cache: 'no-store', signal });
       } catch (error) {
         throw new InstalledAppsServerError({ kind: 'network', message: errorMessage(error) });
       }
@@ -52,7 +62,12 @@ export function createHttpInstalledAppsServer(deps: HttpServerDeps): InstalledAp
           message: `Bundle file download failed with ${response.status}`,
         });
       }
-      return readAtMost(response, expected.size);
+      try {
+        return await readAtMost(response, expected.size);
+      } catch (error) {
+        if (error instanceof BundleFileRejectedError) throw error;
+        throw new InstalledAppsServerError({ kind: 'network', message: errorMessage(error) });
+      }
     },
   };
 }

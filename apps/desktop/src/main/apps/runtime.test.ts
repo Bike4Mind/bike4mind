@@ -489,6 +489,23 @@ describe('InstalledAppRuntime scopes', () => {
 });
 
 describe('InstalledAppRuntime.uninstall', () => {
+  it('still schedules the partition and forgets the app when the live clear fails', async () => {
+    const one = await buildBundle({ 'index.html': 'one' });
+    const h = await harness({ records: [installRecord('app-one', one.descriptor.hash)], bundles: { 'app-one': one } });
+    await h.runtime.open('app-one');
+    const session = h.sessions.get(partitionOf('app-one'));
+    if (!session) throw new Error('app-one has no session');
+    vi.mocked(session.clearData).mockRejectedValueOnce(new Error('EBUSY'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    expect(await h.runtime.uninstall('app-one')).toEqual({ status: 'uninstalled' });
+
+    expect(slotIds(h.partitions.schedule.mock.calls)).toEqual(['app-one']);
+    expect(slotIds(h.windowStates.forget.mock.calls)).toEqual(['app-one']);
+    expect(await h.runtime.open('app-one')).toMatchObject({ status: 'refused' });
+    warn.mockRestore();
+  });
+
   it("revokes on the server and wipes only that app's local data", async () => {
     const one = await buildBundle({ 'index.html': 'one' });
     const two = await buildBundle({ 'index.html': 'two' });
