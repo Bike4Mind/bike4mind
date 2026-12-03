@@ -10,18 +10,33 @@ import { MAX_UPLOAD_BYTES } from '../../host/attachments/AttachmentUploads';
 import { IMAGE_INPUT_MAX, TEXT_BYTE_CAP } from '../chat/attachments';
 import { AttachmentUploader, type AttachmentBatch } from './AttachmentUploader';
 
-type Upload = { name: string; mediaType?: string; byteSize: number; sourceBytes?: number; chunks: Buffer[] };
+type Upload = {
+  name: string;
+  mediaType?: string;
+  byteSize: number;
+  sourceBytes?: number;
+  chunks: Buffer[];
+  receivedBytes: number;
+};
 
 const CHUNK = 4;
+// The truncated text head (TEXT_BYTE_CAP + 1) at CHUNK bytes would be ~32k chunk calls, which
+// runs near the test timeout; this still splits it across several chunks.
+const LARGE_CHUNK = 16 * 1024;
 
 /**
  * A host's attachment/upload* methods kept in memory, checking what a real host checks: chunks
  * in order, the declared size and the hash. `onChunk` runs before each chunk is answered, so a
  * test can cancel or cut the connection mid-upload; its HostError, when it returns one, is the
- * answer.
+ * answer. `chunkBytes` is the chunk size the host offers (CHUNK unless set).
  */
 function fakeHost(
-  options: { onChunk?: (index: number) => HostError | void; refuse?: HostError; refuseCommit?: HostError } = {}
+  options: {
+    onChunk?: (index: number) => HostError | void;
+    refuse?: HostError;
+    refuseCommit?: HostError;
+    chunkBytes?: number;
+  } = {}
 ) {
   const uploads = new Map<string, Upload>();
   const committed: Upload[] = [];
@@ -45,8 +60,9 @@ function fakeHost(
           byteSize: params.byteSize as number,
           ...(method === 'attachment/uploadBeginTruncated' ? { sourceBytes: params.sourceBytes as number } : {}),
           chunks: [],
+          receivedBytes: 0,
         });
-        return ok({ uploadId, chunkBytes: CHUNK });
+        return ok({ uploadId, chunkBytes: options.chunkBytes ?? CHUNK });
       }
       case 'attachment/uploadChunk': {
         const upload = uploads.get(params.uploadId as string);
@@ -61,8 +77,10 @@ function fakeHost(
         }
         const refusal = options.onChunk?.(index);
         if (refusal) return fail(refusal);
-        upload.chunks.push(Buffer.from(params.data as string, 'base64'));
-        return ok({ receivedBytes: upload.chunks.reduce((sum, chunk) => sum + chunk.length, 0) });
+        const chunk = Buffer.from(params.data as string, 'base64');
+        upload.chunks.push(chunk);
+        upload.receivedBytes += chunk.length;
+        return ok({ receivedBytes: upload.receivedBytes });
       }
       case 'attachment/uploadCommit': {
         const upload = uploads.get(params.uploadId as string);
@@ -236,7 +254,7 @@ describe('AttachmentUploader', () => {
   });
 
   it('sends only the head of pasted text over the largest upload, telling the host its real size', async () => {
-    const host = fakeHost();
+    const host = fakeHost({ chunkBytes: LARGE_CHUNK });
     const big = new Uint8Array(MAX_UPLOAD_BYTES + 10).fill(0x61);
     const input: ChatAttachmentInput = { source: 'bytes', name: 'big.log', mediaType: 'text/plain', data: big };
 
@@ -244,6 +262,7 @@ describe('AttachmentUploader', () => {
 
     expect(host.calls[0]).toBe('attachment/uploadBeginTruncated');
     expect(host.committed[0]).toMatchObject({ byteSize: TEXT_BYTE_CAP + 1, sourceBytes: big.length });
+    expect(host.committed[0].chunks.length).toBeGreaterThan(1);
     expect(result.attachments).toEqual([expect.objectContaining({ sourceBytes: big.length })]);
   });
 
@@ -252,12 +271,13 @@ describe('AttachmentUploader', () => {
     const path = join(directory, 'huge.log');
     await writeFile(path, 'line\n');
     await truncate(path, MAX_UPLOAD_BYTES + 5);
-    const host = fakeHost();
+    const host = fakeHost({ chunkBytes: LARGE_CHUNK });
 
     await new AttachmentUploader(null).upload(batchOf(host, [{ source: 'path', path }]));
 
     expect(host.calls[0]).toBe('attachment/uploadBeginTruncated');
     expect(host.committed[0]).toMatchObject({ byteSize: TEXT_BYTE_CAP + 1, sourceBytes: MAX_UPLOAD_BYTES + 5 });
+    expect(host.committed[0].chunks.length).toBeGreaterThan(1);
   });
 
   it('refuses text over the largest upload up front on a host without truncated uploads (1.4)', async () => {

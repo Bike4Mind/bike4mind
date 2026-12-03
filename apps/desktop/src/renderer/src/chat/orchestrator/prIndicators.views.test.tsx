@@ -81,22 +81,12 @@ describe('PR indicators across Show agents views', () => {
       expect(badge.parentElement?.closest('button')).toBeNull();
       act(() => {
         badge.focus();
-        badge.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
         badge.click();
       });
       await act(async () => undefined);
-      expect(openExternal).toHaveBeenCalledWith(`https://github.com/acme/app/pull/${agent.pr!.number}`);
-      expect(onOpenPr).not.toHaveBeenCalled();
-      expect(onSelect).not.toHaveBeenCalled();
-      act(() => {
-        shiftClick(badge);
-      });
-      expect(onOpenPr).toHaveBeenCalledWith(agent.id);
-      onOpenPr.mockClear();
-      act(() => {
-        badge.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }));
-      });
       expect(onOpenPr).toHaveBeenCalledTimes(1);
+      expect(onOpenPr).toHaveBeenCalledWith(agent.id);
+      expect(openExternal).not.toHaveBeenCalled();
       expect(onSelect).not.toHaveBeenCalled();
     }
   );

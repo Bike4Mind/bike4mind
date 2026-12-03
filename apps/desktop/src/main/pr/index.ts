@@ -1,12 +1,14 @@
 import { ipcMain } from 'electron';
 import type { ChatSessionSummary } from '@shared/chat';
-import type { PrBarState, PrOption } from '@shared/pullRequest';
+import { isReviewerBinding, type PrBarState, type PrOption } from '@shared/pullRequest';
 import { IPC_CHANNELS } from '@shared/ipc';
 import type { ChatService } from '../chat/ChatService';
 import type { SessionStore } from '../chat/SessionStore';
 import { currentBranch } from '../chat/project/git';
 import { AutoFixAttemptsPreference } from './AutoFixAttemptsPreference';
 import { registerAutoFixAttemptsIpc } from './autoFixAttemptsIpc';
+import { PrAutomationDefaultsPreference } from './PrAutomationDefaultsPreference';
+import { registerPrAutomationDefaultsIpc } from './prAutomationDefaultsIpc';
 import { runGh } from './gh';
 import { PrGithub } from './github';
 import { PrBindingStore } from './PrBindingStore';
@@ -14,7 +16,7 @@ import { PrMonitor, type PrMonitorLogger } from './PrMonitor';
 import { ReviewStore } from './ReviewStore';
 import { ReviewTracker } from './ReviewTracker';
 
-const OPTIONS: readonly PrOption[] = ['autoFix', 'autoMerge', 'autoArchive'];
+const OPTIONS: readonly PrOption[] = ['autoFix', 'autoMerge', 'autoArchive', 'autoReview'];
 
 export interface RegisterPullRequestsOptions {
   path: string;
@@ -22,6 +24,8 @@ export interface RegisterPullRequestsOptions {
   reviewsPath: string;
   /** Where the Settings auto-fix attempt budget is kept. */
   autoFixAttemptsPath: string;
+  /** Where the Settings defaults for a new PR's automations are kept. */
+  automationDefaultsPath: string;
   /** Lazy, because the service is built after this and is only needed once a session acts. */
   chat: () => ChatService;
   store: SessionStore;
@@ -36,6 +40,7 @@ export function registerPullRequests(options: RegisterPullRequestsOptions): PrMo
   const { store, logger, send, chat, sessionSummary } = options;
   const watchedSenders = new Set<number>();
   const autoFixAttempts = new AutoFixAttemptsPreference(options.autoFixAttemptsPath);
+  const automationDefaults = new PrAutomationDefaultsPreference(options.automationDefaultsPath);
   const bindings = new PrBindingStore(options.path);
   const github = new PrGithub(runGh);
   const reviews = new ReviewTracker({
@@ -55,14 +60,19 @@ export function registerPullRequests(options: RegisterPullRequestsOptions): PrMo
         ...(session.mode === 'code' && session.project && { workingDirectory: session.project.workingDirectory }),
       };
     },
-    authoredBinding: sessionId => bindings.get(sessionId),
+    // A PR bound for review is not one the session wrote.
+    authoredBinding: async sessionId => {
+      const binding = await bindings.get(sessionId);
+      return binding && !isReviewerBinding(binding) && binding.source !== 'review' ? binding : null;
+    },
     emit: event => send(IPC_CHANNELS.prReviewChanged, event),
     // Lazy: the monitor is built just below, and owns the pause both obey.
-    pausedUntil: () => monitor.readsPausedUntil(),
+    pausedUntil: (): number => monitor.readsPausedUntil(),
     logger,
   });
   const monitor = new PrMonitor({
     autoFixAttempts: () => autoFixAttempts.read(),
+    automationDefaults: () => automationDefaults.read(),
     store: bindings,
     github,
     reviews,
@@ -137,5 +147,6 @@ export function registerPullRequests(options: RegisterPullRequestsOptions): PrMo
     preference: autoFixAttempts,
     apply: attempts => monitor.setAutoFixAttempts(attempts),
   });
+  registerPrAutomationDefaultsIpc(ipcMain, automationDefaults);
   return monitor;
 }

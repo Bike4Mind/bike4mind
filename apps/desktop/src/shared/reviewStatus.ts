@@ -4,8 +4,9 @@
  * reviews on it, and the renderer derives one ReviewStatus from that record plus whether the child
  * is still running.
  *
- * Kept apart from PrBinding on purpose: binding a reviewer to the PR it reviews would arm
- * auto-fix, auto-merge and auto-archive on somebody else's work.
+ * Kept apart from PrBinding: this records what a review child posted, for Agent View. A session
+ * that reviews in its own right gets a reviewer PrBinding instead (see PrRole), which never
+ * offers auto-fix and arms nothing until the user ticks a box.
  */
 
 import type { AgentState } from './agentState';

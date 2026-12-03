@@ -13,6 +13,7 @@
  */
 
 import { AuditLogFiltersSchema, type AuditLogFilters } from '../types/entities/adminAuditQuery';
+import { resolveSettingDefinition, SETTING_TABS } from '../schemas/settings';
 
 /** Search-param names. Shared so a builder and its reader cannot drift onto different spellings. */
 export const ADMIN_TAB_PARAM = 'tab';
@@ -109,6 +110,27 @@ export function adminDlqReplayPath(queueLabel?: string): string {
  */
 export function adminUserProfilePath(userId: string): string {
   const params = new URLSearchParams({ [ADMIN_TAB_PARAM]: ADMIN_USERS_TAB_SLUG, [USER_ID_PARAM]: userId });
+  return `/admin?${params.toString()}`;
+}
+
+/** Admin console Settings tab slug; same stability rule as ADMIN_FEEDBACK_TAB_SLUG. */
+export const ADMIN_SETTINGS_TAB_SLUG = 'admin-settings';
+/** Which Settings section (a SETTING_TABS `id`) the tab opens on. */
+export const ADMIN_SETTINGS_SECTION_PARAM = 'section';
+/** The setting key the Settings tab scrolls to and highlights. */
+export const ADMIN_SETTING_KEY_PARAM = 'setting';
+
+/**
+ * Deep link to one setting in the admin Settings tab: opens the section that holds it, scrolls to
+ * it and highlights it. Shared by the command palette and the admin assistant so both emit the
+ * same link. An unknown key still yields a link to the tab, just without a section.
+ */
+export function adminSettingPath(settingKey: string): string {
+  const params = new URLSearchParams({ [ADMIN_TAB_PARAM]: ADMIN_SETTINGS_TAB_SLUG });
+  const category = resolveSettingDefinition(settingKey)?.category;
+  const section = category && Object.values(SETTING_TABS).find(tab => tab.categories.includes(category));
+  if (section) params.set(ADMIN_SETTINGS_SECTION_PARAM, section.id);
+  params.set(ADMIN_SETTING_KEY_PARAM, settingKey);
   return `/admin?${params.toString()}`;
 }
 

@@ -294,6 +294,46 @@ describe('POST /api/v1/image-generations (integration - contract auth + validati
     mockFindCallbackById.mockResolvedValue(null);
   });
 
+  it.each([true, false])(
+    'threads a fresh server resolver intent for API-key auth=%s without changing image billing',
+    async useKey => {
+      validateWithScopes([ApiKeyScope.AI_GENERATE], {
+        billingOwnerType: CreditHolderType.Organization,
+        organizationId: HOME_ORG,
+      });
+      const options = { apiKey: useKey ? VALID_KEY : null };
+      const first = fire(options);
+      await handler(first.req, first.res);
+      const a = mockResolveImagePrompt.mock.calls[0][0];
+      const second = fire(options);
+      await handler(second.req, second.res);
+      const b = mockResolveImagePrompt.mock.calls[1][0];
+      expect(first.res._getStatusCode()).toBe(200);
+      expect(second.res._getStatusCode()).toBe(200);
+      expect(a).toMatchObject({
+        endUserId: useKey ? USER.id : JWT_USER.id,
+        execution: { id: expect.any(String), stage: expect.any(String) },
+      });
+      expect(a.execution.id).not.toBe(b.execution.id);
+      expect(mockInvoke.mock.calls[0][0].body.organizationId).toBe(useKey ? HOME_ORG : null);
+    }
+  );
+
+  it.each(['settlement_failed', 'unresolved_persistence_failed', 'recovery_pending'])(
+    'does not enqueue or charge the image after resolver %s',
+    async reason => {
+      validateWithScopes([ApiKeyScope.AI_GENERATE]);
+      mockResolveImagePrompt.mockRejectedValueOnce(
+        Object.assign(new Error('Image prompt accounting failed'), { reason })
+      );
+      const { req, res } = fire();
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(500);
+      expect(mockInvoke).not.toHaveBeenCalled();
+      expect(mockArmCallback).not.toHaveBeenCalled();
+    }
+  );
+
   it('rejects a key lacking ai:generate (403) before enqueuing generation', async () => {
     validateWithScopes([ApiKeyScope.READ_FILES]);
     const { req, res } = fire();

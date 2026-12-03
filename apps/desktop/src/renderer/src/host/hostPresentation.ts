@@ -57,20 +57,25 @@ export function differentBuildInstalled(state: HostConnectionState, desktopVersi
 }
 
 /**
- * The line under a connected host whose build is not this Desktop's and not simply older. A newer
- * host gets no action, since installing this Desktop's build would be a downgrade; a different
- * build of this release says so plainly beside the action that replaces it.
+ * The line under a connected host whose build is not this Desktop's. An older host names the
+ * version Update installs. A newer host gets no action, since installing this Desktop's build would
+ * be a downgrade; a different build of this release says so plainly beside the action that replaces it.
  */
 export function hostBuildNote(state: HostConnectionState, desktopVersion: string): string | null {
   if (state.status !== 'connected') return null;
   const relation = hostBuildRelation(state, desktopVersion);
   const { hostVersion } = state.info;
+  if (relation.kind === 'hostOlder') return updateTargetNote(desktopVersion);
   if (relation.kind === 'hostNewer')
     return `The host program (${hostVersion}) is newer than this Desktop (${desktopVersion}). Update Desktop to match; the host is left as it is.`;
   if (relation.kind === 'differentBuild')
     return `This machine has a different build of ${relation.core} (${hostVersion}). This Desktop is ${desktopVersion}.`;
   return null;
 }
+
+/** What Update puts on the machine; null while this Desktop's version is not known yet. */
+const updateTargetNote = (desktopVersion: string): string | null =>
+  desktopVersion === '' ? null : `Update installs ${desktopVersion}, this Desktop's version.`;
 
 const OFFLINE_DETAIL: Record<HostOfflineReason, string> = {
   disconnected: 'Turned off. Connect to use it again.',
@@ -173,7 +178,7 @@ export function hostStatusView(
     case 'reconnecting':
       return { label: 'Reconnecting', tone: 'warning', detail: `Attempt ${state.attempt}` };
     case 'connected':
-      if (updateAvailable(state, desktopVersion)) return { label: 'Update available', tone: 'primary' };
+      // Still usable while an update waits, so the pill stays Connected and the update shows in the detail and actions.
       return { label: 'Connected', tone: 'success', detail: hostBuildNote(state, desktopVersion) ?? undefined };
     case 'offline':
       return {
@@ -187,6 +192,7 @@ export function hostStatusView(
       return {
         label: state.required ? 'Update required' : 'Update available',
         tone: state.required ? 'warning' : 'primary',
+        detail: updateTargetNote(desktopVersion) ?? undefined,
       };
     case 'needsSignIn':
       return { label: 'Needs sign-in', tone: 'warning', detail: 'Sign in so the host can use your account.' };
@@ -199,6 +205,21 @@ export function hostStatusView(
     case 'failed':
       return { label: 'Failed', tone: 'danger', detail: failureTitle(state.failure, hostKind) };
   }
+}
+
+/** Actions that stop something are never the highlighted one. */
+const QUIET: ReadonlySet<HostAction> = new Set(['disconnect', 'remove']);
+
+/**
+ * The one action drawn filled, or null for none: the first offered, unless it stops something. A
+ * connected host already works, so only Update is pressed for it; Reconnect and the opt-in
+ * installDesktopBuild (which can interrupt another Desktop's host) stay outlined.
+ */
+export function primaryHostAction(state: HostConnectionState, actions: readonly HostAction[]): HostAction | null {
+  const first = actions[0];
+  if (first === undefined || QUIET.has(first)) return null;
+  if (state.status === 'connected' && first !== 'update') return null;
+  return first;
 }
 
 const OFFLINE_RECOVERY: Record<HostOfflineReason, HostAction> = {
@@ -215,9 +236,10 @@ export function sendBlockAction(state: HostConnectionState): 'reconnect' | 'sign
 }
 
 /**
- * The action buttons a host in this state offers, primary first. The local host offers only an
- * install or an update of its daemon (main/host/local), never disconnect or remove; the in-process
- * local host is always this Desktop's version, so it offers none.
+ * The action buttons a host in this state offers, in display order; primaryHostAction picks the
+ * filled one. The local host offers only an install or an update of its daemon (main/host/local),
+ * never disconnect or remove; the in-process local host is always this Desktop's version, so it
+ * offers none.
  */
 export function hostActions(entry: HostEntry, desktopVersion: string): HostAction[] {
   if (entry.kind === 'local') return localHostActions(entry.state, desktopVersion);
