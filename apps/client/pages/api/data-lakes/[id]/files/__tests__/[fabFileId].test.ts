@@ -70,6 +70,31 @@ vi.mock('@bike4mind/database', () => ({
   lakeMembershipRemovalRepository: { upsertRemoval: vi.fn(), findLive: vi.fn().mockResolvedValue(null) },
   scopedSettingsRepository: { findOverrides: vi.fn().mockResolvedValue([]) },
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    lakeConfigChangeEventRepository: root.lakeConfigChangeEventRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/LakeMembershipChangeEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    lakeMembershipChangeEventRepository: root.lakeMembershipChangeEventRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/MemoryLedgerEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    memoryLedgerRepository: root.memoryLedgerRepository,
+  };
+});
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: h.toAccessContext }));
 
 import handler from '../[fabFileId]';

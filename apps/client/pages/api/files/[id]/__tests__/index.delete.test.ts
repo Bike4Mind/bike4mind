@@ -83,6 +83,18 @@ vi.mock('@bike4mind/database', async importOriginal => ({
   userRepository: { findById: h.userFindById },
   withTransaction: (fn: (session?: unknown) => Promise<unknown>) => fn(undefined),
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  adminSettingsRepository: {
+    findBySettingNames: vi.fn().mockResolvedValue([]),
+    findAll: vi.fn().mockResolvedValue([]),
+  },
+}));
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  lakeConfigChangeEventRepository: { record: h.recordConfigChange },
+}));
 vi.mock('@bike4mind/database/models/content/QuestModel', async importOriginal => ({
   ...(await importOriginal<Record<string, unknown>>()),
   questRepository: { findSessionIdsByMedia: async () => ['s1'] },

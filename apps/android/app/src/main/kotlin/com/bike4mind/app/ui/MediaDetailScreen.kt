@@ -91,6 +91,8 @@ fun MediaDetailScreen(
     onBack: () -> Unit,
     onOpen: (MediaItem) -> Unit,
     onEditRegions: ((imageUrl: String) -> Unit)? = null,
+    /** Studio's "Turn into..." for the shown item; absent elsewhere, which hides it. */
+    turnInto: (@Composable (MediaItem) -> Unit)? = null,
 ) {
     val controller = session.detail
     val state by controller.state.collectAsStateWithLifecycle()
@@ -107,6 +109,7 @@ fun MediaDetailScreen(
                 title = { Text(shown.displayTitle ?: kindName(shown.kind), maxLines = 1) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("media-detail-back-btn")) },
                 actions = {
+                    turnInto?.invoke(shown)
                     val editable = state.playableUrl?.takeIf { shown.kind == MediaKind.IMAGE && !state.refreshing && state.error == null }
                     if (onEditRegions != null && editable != null) {
                         TopBarIconButton(

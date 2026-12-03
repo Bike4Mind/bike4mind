@@ -436,7 +436,15 @@ export class HostRuntime {
 
   /** Archiving a parent with sub-sessions needs `decision.confirmed`; without it the result carries the question. */
   setSessionArchived(sessionId: string, archived: boolean, decision?: ArchiveDecision): Promise<SessionArchiveResult> {
-    return archiveFromSidebar(this.service, this.store, sessionId, archived, decision);
+    const reviews = this.pullRequests?.().reviews;
+    return archiveFromSidebar(
+      this.service,
+      this.store,
+      sessionId,
+      archived,
+      decision,
+      reviews && (id => reviews.recordOf(id))
+    );
   }
 
   /** `allowDiscard` only from a client that showed what cleanup discards; see ChatService.deleteSession. */

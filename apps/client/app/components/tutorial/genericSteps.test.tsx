@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentModeCue } from './agentMode';
@@ -31,7 +32,8 @@ vi.mock('@client/app/hooks/useChatInput', () => ({
   },
 }));
 
-import { AttachStep, PromptStep } from './genericSteps';
+import { getThemeConfig } from '@client/app/utils/themes';
+import { AttachStep, PointStep, PromptStep } from './genericSteps';
 
 const renderPrompt = (setAnchor: TutorialStepProps['setAnchor']) =>
   render(
@@ -227,5 +229,238 @@ describe('AttachStep', () => {
     expect(actions.some(hidden)).toBe(false);
     pill.remove();
     expect(actions.every(hidden)).toBe(true);
+  });
+});
+
+describe('PointStep once the dialog holding Next back closes', () => {
+  const appTheme = extendTheme({ ...getThemeConfig() });
+  const nextStep = { id: 'files', type: 'point', anchor: 'files-btn' };
+  let dialog: HTMLElement;
+
+  const add = (html: string, parent: HTMLElement = document.body) => {
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    const el = host.firstElementChild as HTMLElement;
+    parent.appendChild(el);
+    return el;
+  };
+  const renderPoint = (container?: HTMLElement) =>
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <PointStep
+          {...({
+            step: { id: 'name', type: 'point', body: 'Name it.' },
+            next: nextStep,
+            sessionId: 's1',
+            quests: [],
+            complete: vi.fn(),
+            setAnchor: vi.fn(),
+          } as unknown as TutorialStepProps)}
+        />
+      </CssVarsProvider>,
+      container ? { container } : undefined
+    );
+  const nextBtn = () => screen.getByTestId('tutorial-step-next');
+  const closeDialog = async () => {
+    act(() => dialog.remove());
+    await waitFor(() => expect(nextBtn()).not.toBeDisabled());
+    await act(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))));
+  };
+
+  beforeEach(() => {
+    dialog = add('<div role="dialog" aria-modal="true" data-testid="create-project-modal-dialog"></div>');
+  });
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('takes focus from the heading the page focused after its route changed', async () => {
+    const heading = add('<h1 tabindex="-1" data-testid="page-heading">New project</h1>');
+    renderPoint();
+    expect(nextBtn()).toBeDisabled();
+    // As the notebook layout does: one frame after the route change, focus on <body> moves to the heading.
+    act(() => {
+      dialog.remove();
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) heading.focus();
+      });
+    });
+    await waitFor(() => expect(nextBtn()).toHaveFocus());
+  });
+
+  it('takes focus from the body', async () => {
+    renderPoint();
+    expect(document.activeElement).toBe(document.body);
+    await closeDialog();
+    expect(nextBtn()).toHaveFocus();
+  });
+
+  it('takes focus from the coach card itself', async () => {
+    const card = add('<div role="dialog" tabindex="-1" data-testid="tutorial-coach-card"></div>');
+    renderPoint(card);
+    act(() => card.focus());
+    await closeDialog();
+    expect(nextBtn()).toHaveFocus();
+  });
+
+  it('leaves focus on a control the user tabbed to', async () => {
+    const control = add('<button type="button" data-testid="page-control-btn">Rename</button>');
+    renderPoint();
+    act(() => control.focus());
+    await closeDialog();
+    expect(control).toHaveFocus();
+  });
+
+  it('leaves focus on a custom control in the tab order', async () => {
+    const control = add('<div role="button" tabindex="0" data-testid="page-control-btn">Rename</div>');
+    renderPoint();
+    act(() => control.focus());
+    await closeDialog();
+    expect(control).toHaveFocus();
+  });
+
+  it('leaves focus on a control kept out of the tab order that the user clicked', async () => {
+    const control = add('<button type="button" tabindex="-1" data-testid="page-control-btn">Rename</button>');
+    renderPoint();
+    act(() => control.focus());
+    await closeDialog();
+    expect(control).toHaveFocus();
+  });
+
+  it('leaves focus parked on a dialog the next step works in', async () => {
+    renderPoint();
+    const nested = add('<div role="dialog" aria-modal="true" tabindex="-1" data-testid="files-dialog"></div>');
+    add('<button type="button" data-testid="files-btn">Files</button>', nested);
+    act(() => nested.focus());
+    await waitFor(() => expect(nextBtn()).not.toBeDisabled());
+    await act(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))));
+    expect(nested).toHaveFocus();
+  });
+});
+
+describe('PointStep reached by a route change', () => {
+  const appTheme = extendTheme({ ...getThemeConfig() });
+  const steps = {
+    name: { id: 'name', type: 'point', body: 'Name it.' },
+    files: { id: 'files', type: 'point', anchor: 'files-btn', body: 'Add a file.' },
+    pick: { id: 'pick', type: 'point', anchor: 'pick-btn', body: 'Pick the file.' },
+  };
+
+  const add = (html: string) => {
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    const el = host.firstElementChild as HTMLElement;
+    document.body.appendChild(el);
+    return el;
+  };
+  const point = (step: 'name' | 'files') => (
+    <CssVarsProvider theme={appTheme}>
+      <PointStep
+        key={step}
+        {...({
+          step: steps[step],
+          next: step === 'name' ? steps.files : steps.pick,
+          sessionId: 's1',
+          quests: [],
+          complete: vi.fn(),
+          setAnchor: vi.fn(),
+        } as unknown as TutorialStepProps)}
+      />
+    </CssVarsProvider>
+  );
+  const nextBtn = () => screen.getByTestId('tutorial-step-next');
+  // As the notebook layout does after the path changes: focus left on <body> moves to the page's heading. Measured
+  // on a preview at about 27 ms after the next step mounted.
+  const layoutFocusesHeading = (heading: HTMLElement, ms = 27) =>
+    setTimeout(() => {
+      if (document.activeElement === document.body) heading.focus();
+    }, ms);
+  const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 60)));
+
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.innerHTML = '';
+  });
+
+  it('takes focus from the heading the layout focuses after the next step mounts', async () => {
+    const dialog = add('<div role="dialog" aria-modal="true" data-testid="create-project-modal-dialog"></div>');
+    const heading = add('<h1 tabindex="-1" data-testid="route-heading">Website refresh</h1>');
+    const { rerender } = render(point('name'));
+    expect(nextBtn()).toBeDisabled();
+    act(() => {
+      dialog.remove();
+      rerender(point('files'));
+      layoutFocusesHeading(heading);
+    });
+    expect(nextBtn()).not.toBeDisabled();
+    expect(document.activeElement).toBe(document.body);
+    await waitFor(() => expect(nextBtn()).toHaveFocus());
+  });
+
+  it('takes focus from the heading the layout focused before the next step mounted', () => {
+    const heading = add('<h1 tabindex="-1" data-testid="route-heading">Website refresh</h1>');
+    act(() => heading.focus());
+    render(point('files'));
+    expect(nextBtn()).toHaveFocus();
+  });
+
+  it('leaves focus on a field the user is in when the step mounts', async () => {
+    const heading = add('<h1 tabindex="-1" data-testid="route-heading">Website refresh</h1>');
+    const field = add('<input data-testid="page-name-input" />');
+    act(() => field.focus());
+    render(point('files'));
+    act(() => {
+      layoutFocusesHeading(heading);
+    });
+    await settle();
+    expect(field).toHaveFocus();
+  });
+
+  it('leaves focus on a control the user moves to while the page settles', async () => {
+    const control = add('<button type="button" data-testid="page-control-btn">Rename</button>');
+    render(point('files'));
+    act(() => control.focus());
+    await settle();
+    expect(control).toHaveFocus();
+  });
+
+  it('leaves focus on the page the user clicked into while the page settles', async () => {
+    const main = add('<main tabindex="-1" data-testid="page-main"><p>Some text</p></main>');
+    render(point('files'));
+    act(() => {
+      fireEvent.pointerDown(main.firstElementChild as HTMLElement);
+      main.focus();
+    });
+    await settle();
+    expect(main).toHaveFocus();
+  });
+
+  it('leaves focus on a menu row the user arrows to while the page settles', async () => {
+    const menu = add('<ul role="menu"><li role="menuitem" tabindex="-1" data-testid="menu-row">Settings</li></ul>');
+    const row = menu.firstElementChild as HTMLElement;
+    render(point('files'));
+    act(() => {
+      fireEvent.keyDown(menu, { key: 'ArrowDown' });
+      row.focus();
+    });
+    await settle();
+    expect(row).toHaveFocus();
+  });
+
+  it('leaves the body alone on a step that mounts without a route change', async () => {
+    render(point('files'));
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('leaves a heading focused once the page has settled', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const heading = add('<h1 tabindex="-1" data-testid="route-heading">Projects</h1>');
+    render(point('files'));
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    act(() => heading.focus());
+    expect(heading).toHaveFocus();
   });
 });

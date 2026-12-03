@@ -125,19 +125,8 @@ private fun status(state: ApprovalCardState, lapsed: Boolean): String = when (st
 }
 
 @Composable
-private fun failure(failure: PendingActionFailure): String = when (failure) {
-    PendingActionFailure.Replaced -> stringResource(R.string.approval_failed_replaced)
-    PendingActionFailure.Expired -> stringResource(R.string.approval_failed_expired)
-    PendingActionFailure.AlreadyResolved -> stringResource(R.string.approval_failed_already_answered)
-    PendingActionFailure.NotFound -> stringResource(R.string.approval_failed_not_found)
-    PendingActionFailure.Unavailable -> stringResource(R.string.approval_failed_unavailable)
-    is PendingActionFailure.Refused -> failure.reason ?: stringResource(R.string.approval_failed_unavailable)
-    PendingActionFailure.Offline -> stringResource(R.string.approval_failed_offline)
-    PendingActionFailure.RateLimited -> stringResource(R.string.approval_failed_rate_limited)
-    PendingActionFailure.ServerError -> stringResource(R.string.approval_failed_server)
-    PendingActionFailure.SignedOut -> stringResource(R.string.approval_failed_signed_out)
-    PendingActionFailure.UpgradeRequired -> stringResource(R.string.approval_failed_upgrade)
-}
+private fun failure(failure: PendingActionFailure): String =
+    (failure as? PendingActionFailure.Refused)?.reason ?: stringResource(failure.messageRes())
 
 private const val LAPSE_CHECK_MS = 30_000L
 private const val COLLAPSED_PARAM_LINES = 2

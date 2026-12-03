@@ -42,6 +42,8 @@ data class GenerationRequest(
     val prompt: String,
     val modelId: String,
     val params: GenerationParams = GenerationParams(),
+    /** Video only: the attached images and what each is for. */
+    val inputs: List<GenerationInput> = emptyList(),
 )
 
 /** A generation the server accepted: enough to find it again after a relaunch. [id] is the job id. */

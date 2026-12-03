@@ -109,6 +109,19 @@ describe('host badge', () => {
     expect(textOf('host-panel-state')).toBe('Connected');
   });
 
+  it("offers Install this Desktop's version in the panel for a different build of this release", async () => {
+    const hostVersion = `${DESKTOP_VERSION}-dev.g1a2b3c4.dirty`;
+    await mountWith({ ...connected, info: { ...connected.info, hostVersion } }, <HostBadge hostId={HOST_ID} />);
+    expect(byTestId('host-badge-text')).toBeNull();
+    await click('host-badge');
+    expect(textOf('host-panel-state')).toBe('Connected');
+    expect(textOf('host-panel-detail')).toBe(
+      `This machine has a different build of ${DESKTOP_VERSION} (${hostVersion}). This Desktop is ${DESKTOP_VERSION}.`
+    );
+    expect(byTestId('host-panel-action-installDesktopBuild-btn')).not.toBeNull();
+    expect(byTestId('host-panel-action-update-btn')).toBeNull();
+  });
+
   it('offers Sign in, not Reconnect, for a host that is offline because this computer is signed out', async () => {
     await mountWith({ status: 'offline', reason: 'signedOut', lastSeenAt: null }, <HostBadge hostId={HOST_ID} />);
     await click('host-badge');

@@ -73,6 +73,9 @@ export default defineConfig({
     'src/user.ts',
     'src/file.ts',
     'src/cachedSignedUrl.ts',
+    // SQSService and the shared tokenizer for the chat routes, without the utils barrel.
+    'src/queue/index.ts',
+    'src/tokenCounting.ts',
   ],
   format: ['esm', 'cjs'],
   dts: true,

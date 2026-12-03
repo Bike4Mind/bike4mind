@@ -299,7 +299,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
       const { isRetry, isImageEdit, isVariation, correctsQuestId } = options;
       if (readOnly) return;
       if (!sessionId) return;
-      if (!messageData.prompt) return;
+      if (!messageData.prompt?.trim()) return;
       if (isRetry && !messageData.id) return;
 
       const llmSettings: LLMSettings = {

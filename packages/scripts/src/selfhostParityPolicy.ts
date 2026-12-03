@@ -332,6 +332,16 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'Records access to the provider admin key store, which exists only on hosted stages that run scheduled jobs; self-host reads the keys from its own configuration.',
     ['cloudwatch:PutMetricData']
   ),
+  hostedOnly(
+    'eventRule:infra/secretsAtRestKeyAccess.ts:createMonitoring()',
+    '3bd6eca39f72a0dccd39945c826fe89c883382f1e6189725397e66b75a60d853',
+    'Records refused Decrypts and changes of the hosted KMS key that wraps the stage data key; self-host has no KMS key.'
+  ),
+  hostedOnly(
+    'function:infra/secretsAtRestKeyAccess.ts:SecretsAtRestUnwrapProbe',
+    'dcaf3449efdf5f42c022e2691e87bdd4448411cb7ced16daa0ae6615a506145a',
+    'Manual check that a VPC function reaches KMS; self-host has no KMS key or VPC.'
+  ),
   gap(
     'function:infra/agentExecutor.ts:AgentExecutor',
     '94cecca0dfa9f0164a3e541e48ddddd2fb37b633802bddf651698c94d31d80d6',
@@ -1363,7 +1373,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'service:infra/chatCompletion.ts:ChatCompletion',
-    'd470f5a1a8252e8f8e52d1c4aaa25913019ceb915bb2bff8c3889a717d489f10',
+    '4e1bc0ef36b12493c84694f80cdfec347ed89649db67849267122b07be4b8372',
     [
       'bedrock:*',
       'cloudwatch:PutMetricData',

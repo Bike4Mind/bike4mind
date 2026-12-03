@@ -62,6 +62,8 @@ class StudioWireTest {
         val kling = models[1].capabilities as ModelCapabilities.Video
         assertEquals(DurationRule.Range(3.0, 10.0, 1.0), kling.duration)
         assertEquals(AudioSupport.NONE, kling.audio, "an unknown audio value reads as none")
+        assertEquals(mapOf("first_frame" to 1), veo.inputRoles)
+        assertEquals(emptyMap(), kling.inputRoles)
     }
 
     @Test
@@ -150,6 +152,18 @@ class StudioWireTest {
         val body = StudioWire.body(GenerationRequest(GenerationKind.VIDEO, "waves", "veo-4", params))
 
         assertEquals(setOf("model", "prompt", "aspect_ratio", "duration_seconds", "audio", "organization_id"), body.keys)
+    }
+
+    @Test
+    fun aVideoBodyCarriesItsImagesWithTheirRoles() {
+        val inputs = listOf(GenerationInput(VideoInputRole.FIRST_FRAME, "f1"), GenerationInput(VideoInputRole.LAST_FRAME, "f2"))
+        val body = StudioWire.body(GenerationRequest(GenerationKind.VIDEO, "waves", "veo-4", inputs = inputs))
+
+        assertEquals(
+            """[{"file_id":"f1","role":"first_frame"},{"file_id":"f2","role":"last_frame"}]""",
+            body["inputs"].toString(),
+        )
+        assertEquals(null, StudioWire.body(GenerationRequest(GenerationKind.VIDEO, "waves", "veo-4"))["inputs"], "omitted with no images")
     }
 
     @Test

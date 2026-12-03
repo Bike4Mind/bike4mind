@@ -1,8 +1,8 @@
 import { defineConfig } from 'tsdown';
 
 export default defineConfig({
-  // endUserId, modelDataProviders and resolveDeprecatedModel have their own entries so the database UserModel,
-  // its connect and the API rate limiter reach them without the provider SDKs.
+  // endUserId, modelDataProviders, resolveDeprecatedModel and PipelineTimer have their own entries so the database
+  // UserModel, its connect, the API rate limiter and the chat route reach them without the provider SDKs.
   entry: [
     'src/index.ts',
     'src/backend.ts',
@@ -10,6 +10,7 @@ export default defineConfig({
     'src/endUserId.ts',
     'src/modelDataProviders.ts',
     'src/resolveDeprecatedModel.ts',
+    'src/PipelineTimer.ts',
   ],
   format: ['esm', 'cjs'],
   dts: true,
