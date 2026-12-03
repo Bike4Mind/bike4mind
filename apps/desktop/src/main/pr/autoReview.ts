@@ -128,7 +128,7 @@ export function autoReviewPrompt(
   } else {
     lines.push('', `Read the whole PR with \`gh pr diff ${snapshot.number} ${repoFlag}\`.`);
   }
-  const mayStayQuiet = reason === 'addressed' && !!previous && previous !== head;
+  const mayStayQuiet = reason === 'addressed' && !snapshot.reviewRequestedFromViewer && !!previous && previous !== head;
   lines.push(
     '',
     `Post a verdict with \`gh pr review ${snapshot.number} ${repoFlag}\` and one of \`--approve\`,`,

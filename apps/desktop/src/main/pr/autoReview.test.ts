@@ -136,6 +136,12 @@ describe('planAutoReview', () => {
     expect(autoReviewPrompt(reviewed({ headSha: 'sha-2' }), 'rerequested', 1, 3)).toContain('gh pr review 611');
   });
 
+  it('always posts when the author pushed and also asked again, even though the trigger is addressed', () => {
+    const both = reviewed({ headSha: 'sha-2', reviewRequestedFromViewer: true });
+    expect(autoReviewTrigger(both, new Set())?.reason).toBe('addressed');
+    expect(autoReviewPrompt(both, 'addressed', 1, 3)).not.toContain('do NOT post anything');
+  });
+
   it('does nothing while off, or on an author binding', () => {
     expect(planAutoReview(binding({ autoReview: false }), pushed, SETTLED).kind).toBe('none');
     expect(planAutoReview(binding({ role: 'author' }), pushed, SETTLED).kind).toBe('none');
