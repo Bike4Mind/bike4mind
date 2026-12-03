@@ -92,6 +92,7 @@ describe('host badge', () => {
       <HostBadge hostId={HOST_ID} />
     );
     await click('host-badge');
+    expect(textOf('host-panel-state')).toBe('Connected');
     expect(byTestId('host-panel-action-update-btn')).not.toBeNull();
     expect(byTestId('host-panel-action-remove-btn')).toBeNull();
     expect(byTestId('host-panel-action-install-btn')).toBeNull();

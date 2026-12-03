@@ -124,8 +124,12 @@ describe('hostBuildNote', () => {
     );
   });
 
-  it('says nothing for the same, an older, or an unreadable build', () => {
-    expect(hostBuildNote(connected('1.0.0'), '2.0.0')).toBeNull();
+  it('names the version Update installs on an older host, and nothing while that version is unknown', () => {
+    expect(hostBuildNote(connected('1.0.0'), '2.0.0')).toBe("Update installs 2.0.0, this Desktop's version.");
+    expect(hostBuildNote(connected('1.0.0'), '')).toBeNull();
+  });
+
+  it('says nothing for the same or an unreadable build', () => {
     expect(hostBuildNote(connected('2.0.0'), '2.0.0')).toBeNull();
     expect(hostBuildNote(connected('not-a-version'), '2.0.0')).toBeNull();
   });
@@ -157,6 +161,23 @@ describe('hostStatusView', () => {
       tone: 'success',
       detail: `This machine has a different build of 2.0.0 (${DEV}). This Desktop is ${CANARY}.`,
     });
+  });
+
+  it('keeps an older connected host Connected, naming the version Update installs', () => {
+    expect(hostStatusView(connected('1.0.0'), '2.0.0', NOW)).toEqual({
+      label: 'Connected',
+      tone: 'success',
+      detail: "Update installs 2.0.0, this Desktop's version.",
+    });
+  });
+
+  it('names the target version for a host that needs an update, and no target while it is unknown', () => {
+    expect(hostStatusView({ status: 'needsUpdate', required: true }, '2.0.0', NOW)).toEqual({
+      label: 'Update required',
+      tone: 'warning',
+      detail: "Update installs 2.0.0, this Desktop's version.",
+    });
+    expect(hostStatusView({ status: 'needsUpdate', required: false }, '', NOW).detail).toBeUndefined();
   });
 
   it('names the failure kind for a failed host', () => {

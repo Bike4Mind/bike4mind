@@ -195,7 +195,8 @@ describe('Connections page', () => {
 
   it('offers an update when the host program differs from this Desktop', async () => {
     await mountWith({ ...current, info: { ...current.info, hostVersion: '1.0.0' } });
-    expect(textOf('connections-host-status')).toBe('Update available');
+    expect(textOf('connections-host-status')).toBe('Connected');
+    expect(textOf('connections-host-detail')).toContain(DESKTOP_VERSION);
     expect(actionsShown()[0]).toBe('update');
   });
 
