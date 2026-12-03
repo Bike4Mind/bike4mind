@@ -26,7 +26,7 @@ The table gives examples of current route coverage. A permission does not automa
 | `users:export` | Request and download a data subject export of a user's account (step-up verification required) |
 | `settings:manage` | Edit admin settings, manage tags and modals, configure Slack workspaces and start a Slack app install, manage partner signup rules, and recalculate a user's storage usage |
 | `models:curate` | Publish curated model catalog versions |
-| `status:manage` | Create, publish, update, resolve, reopen and annotate status page incidents, and pin or suppress a component's state or edit how it is shown. Changes to public output need a step-up verification that stays valid for an hour. Retracting an incident, correcting component history, and any public change to a security-classified incident need a full administrator |
+| `status:manage` | Create, publish, update, resolve, reopen and annotate status page incidents, and pin or suppress a component's state or edit how it is shown. Changes to public output need a step-up verification that stays valid for an hour. Retracting an incident, correcting component history, lowering an incident's classification, and any public change to a security-classified incident need a full administrator. `support:read` can also read the status page, but not the drafts, internal notes or detection evidence of a security-classified incident |
 | `credits:self_grant` | Add credits to your own account, or an organization you belong to, without a second admin approving (see [Credit grants to your own account](#credit-grants-to-your-own-account)). Super Admins hold it |
 | `credits:approve_self_grant` | Approve credits another admin adds to their own account, or an organization they belong to. Super Admins hold it |
 
