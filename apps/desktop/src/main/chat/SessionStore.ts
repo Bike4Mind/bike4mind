@@ -1711,6 +1711,9 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
             }
           : {};
         const imported = { ...existing, ...session, ...kept };
+        if (existing && session.importOrigin?.kind === 'b4m-web') {
+          imported.messages = keepSentAttachments(session.messages, existing.messages);
+        }
         // A carried-over binding whose checkout has since been removed (the normal end of a
         // worktree) yields to the importer's fresh one, which projectFor already checked.
         // Answering 'removed' here would freeze the copy for good: callers read it as deleted.
@@ -2210,6 +2213,21 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
 }
 
 /** Stamp or drop a synced web chat's running mark, a lease that isLinkedReplyRunning reads. */
+/**
+ * A synced web chat's re-sync brings messages without files (webSessionMapper maps none), so a
+ * prompt sent from here with attachments keeps them; dropping them would let prune delete their
+ * bytes. Same rule as carryAttachments (claudeImport/ClaudeCodeSync.ts).
+ */
+function keepSentAttachments(incoming: ChatMessage[], existing: readonly ChatMessage[]): ChatMessage[] {
+  const held = new Map<string, NonNullable<ChatMessage['attachments']>>();
+  for (const message of existing) if (message.attachments?.length) held.set(message.id, message.attachments);
+  if (held.size === 0) return incoming;
+  return incoming.map(message => {
+    const kept = held.get(message.id);
+    return kept && !message.attachments?.length ? { ...message, attachments: kept } : message;
+  });
+}
+
 function markLinkedRunning(session: ChatSession, running: boolean, at: string): void {
   if (!session.importOrigin) return;
   if (running) {
