@@ -1,0 +1,259 @@
+import {
+  ApiKeyScope,
+  type McpConfirmationResource,
+  PENDING_ACTION_ALREADY_RESOLVED_ERROR_CODE,
+  PENDING_ACTION_EXPIRED_ERROR_CODE,
+} from '@bike4mind/common';
+import { User, mcpConfirmationRepository, type McpConfirmation } from '@bike4mind/database';
+import { userApiKeyRepository } from '@bike4mind/database/auth';
+import type { Logger } from '@bike4mind/observability';
+import { userApiKeyService } from '@bike4mind/services';
+import { apiKeyGrantsAdmin, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
+import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
+import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
+import { isApiKeyAccessAllowed } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
+import { ConflictError, HTTPError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
+import { apiKeyBillingOrgId } from '@server/billing/apiKeyBillingOrg';
+import { loadArtifactForPublish } from '@server/artifacts/publishStoredArtifactHelpers';
+import { toBundlePublisher } from '@server/publish/v1PublishedPageRoute';
+import { createAnnotation } from './annotations';
+import { deletePublishedPage, updatePublishedPage, type PublishedPagePatch } from './managePublishedPages';
+import type { PublicationCredential } from './organizationPolicy';
+import { finalizeBundle } from './publishBundle';
+import { refundPublishAction } from './publishRateLimit';
+import {
+  publishStoredArtifact,
+  republishStoredArtifact,
+  unpublishStoredArtifact,
+  type StoredAccessGate,
+} from './publishStoredArtifact';
+import { buildPublishFileSourceResolver } from './resolvePublishFileSource';
+import { restorePublishedVersion } from './restorePublishedVersion';
+import { createShareLink } from './shareLinks';
+
+/**
+ * Answers an API key's frozen publish action (exposureCeiling.ts) for its owner. Approve claims the action
+ * once, re-validates the key, rebuilds the owner as that key would see them, and replays the operation through
+ * the same service a key request reaches, so ownership, org policy and the trust gate run again there. The
+ * service accepts the replay only on unchanged frozen state. The approver's session only says "yes": nothing
+ * of its own authority reaches the replay.
+ */
+
+/** Reported in a failed action's `error` when the key that asked for it can no longer act. */
+export const CREDENTIAL_REVOKED_ERROR_CODE = 'credential_revoked';
+
+type Params = Record<string, unknown>;
+
+/** The poll view of an action, shared by the key's poll and the owner's answer. */
+export function toMcpConfirmationResource(doc: McpConfirmation): McpConfirmationResource {
+  return {
+    id: doc._id,
+    status: doc.status,
+    operation: doc.operation,
+    public_id: doc.publicId,
+    summary: doc.summary,
+    expires_at: doc.expiresAt.toISOString(),
+    result: doc.result ?? undefined,
+    error: doc.error ?? undefined,
+  };
+}
+
+/** Hands back the allowance an upload took for a publish that will now never run. */
+async function refundAllowance(doc: McpConfirmation): Promise<void> {
+  if (doc.allowanceActionId) await refundPublishAction(doc.userId, doc.allowanceActionId);
+}
+
+/**
+ * Loads an action for `access`, expiring it on the way if it lapsed (refunding once, for whichever caller
+ * wins the update). Anyone else's action is a 404, exactly like a missing one.
+ */
+export async function loadMcpConfirmation(
+  id: string,
+  access: { userId: string } | { credentialKeyId: string }
+): Promise<McpConfirmation> {
+  const doc = await mcpConfirmationRepository.findById(id);
+  const visible =
+    doc && ('userId' in access ? doc.userId === access.userId : doc.credentialKeyId === access.credentialKeyId);
+  if (!doc || !visible) throw new NotFoundError('Confirmation not found');
+  if (doc.status === 'pending' && doc.expiresAt <= new Date()) {
+    const expired = await mcpConfirmationRepository.expireIfDue(id);
+    if (expired) await refundAllowance(expired);
+    return (await mcpConfirmationRepository.findById(id)) ?? doc;
+  }
+  return doc;
+}
+
+function notAnswerable(doc: McpConfirmation): never {
+  if (doc.status === 'expired') {
+    throw new ConflictError('This action expired before it was answered', {
+      errorCode: PENDING_ACTION_EXPIRED_ERROR_CODE,
+    });
+  }
+  throw new ConflictError(`This action was already ${doc.status}`, {
+    errorCode: PENDING_ACTION_ALREADY_RESOLVED_ERROR_CODE,
+    status: doc.status,
+  });
+}
+
+/** Withdraws a pending action: by the key that asked for it, or by its owner. */
+export async function withdrawMcpConfirmation(
+  id: string,
+  by: { userId: string } | { credentialKeyId: string }
+): Promise<McpConfirmation> {
+  const doc = await loadMcpConfirmation(id, by);
+  const withdrawn = await mcpConfirmationRepository.withdraw(id, by);
+  if (!withdrawn) notAnswerable((await mcpConfirmationRepository.findById(id)) ?? doc);
+  await refundAllowance(withdrawn);
+  return withdrawn;
+}
+
+export async function denyMcpConfirmation(id: string, approverId: string): Promise<McpConfirmation> {
+  const doc = await loadMcpConfirmation(id, { userId: approverId });
+  const declined = await mcpConfirmationRepository.decline(id, approverId);
+  if (!declined) notAnswerable((await mcpConfirmationRepository.findById(id)) ?? doc);
+  await refundAllowance(declined);
+  return declined;
+}
+
+/**
+ * The owner as the key would act: the account gates apiKeyAuth applies, and no admin role unless the key
+ * holds the admin scope. Throws when the key or its owner can no longer act.
+ */
+async function loadKeyActor(doc: McpConfirmation) {
+  const key = await userApiKeyService.validateUserApiKeyById(
+    doc.credentialKeyId,
+    { db: { userApiKeys: userApiKeyRepository } },
+    { recordUse: false }
+  );
+  if (!key.isValid || key.userId !== doc.userId || !key.scopes?.includes(ApiKeyScope.ARTIFACTS_PUBLISH)) {
+    throw new ConflictError('The API key that asked for this action is no longer valid', {
+      errorCode: CREDENTIAL_REVOKED_ERROR_CODE,
+    });
+  }
+  const user = await User.findById(doc.userId);
+  if (!user) throw new NotFoundError('Confirmation not found');
+  assertAccountStateUsable(user);
+  await resolveRoleAdminPermissions(user);
+  if (!(await isApiKeyAccessAllowed(user, key))) {
+    throw new ConflictError('The API key that asked for this action is no longer valid', {
+      errorCode: CREDENTIAL_REVOKED_ERROR_CODE,
+    });
+  }
+  if (!apiKeyGrantsAdmin(key.scopes)) withholdAdminRole(user);
+  const credential: PublicationCredential = {
+    billingOrganizationId: apiKeyBillingOrgId(key),
+    keyId: key.keyId,
+    exposureCeiling: key.exposureCeiling,
+    confirmation: { id: doc._id, operation: doc.operation, frozen: doc.frozen },
+  };
+  return { user, credential, apiKeyInfo: { keyId: key.keyId!, scopes: key.scopes } };
+}
+
+/** Replays the frozen operation through its service and returns what the key's poll reports. */
+async function replay(doc: McpConfirmation, logger: Logger): Promise<Record<string, unknown>> {
+  const { user, credential, apiKeyInfo } = await loadKeyActor(doc);
+  await assertOutboundActionAllowed(user);
+  const params = (doc.frozen.params ?? {}) as Params;
+  const publicId = doc.publicId ?? '';
+  const userId = String(user.id);
+
+  switch (doc.operation) {
+    case 'finalize': {
+      const published = await finalizeBundle({
+        user: toBundlePublisher(user),
+        logger,
+        draftId: String(params.draftId),
+        resolveFileSource: buildPublishFileSourceResolver({ user, logger, apiKeyInfo }),
+        credential,
+      });
+      return { public_id: published.publicId };
+    }
+    case 'publishStored': {
+      const { artifact, content } = await loadArtifactForPublish(userId, String(params.artifactId));
+      const page = await publishStoredArtifact({
+        user,
+        artifact,
+        content,
+        logger,
+        credential,
+        slug: params.slug as string,
+        visibility: params.visibility as Parameters<typeof publishStoredArtifact>[0]['visibility'],
+        accessGate: (params.accessGate as StoredAccessGate | null) ?? undefined,
+      });
+      return { public_id: page.publicId };
+    }
+    case 'republishStored': {
+      const { artifact, content } = await loadArtifactForPublish(userId, String(params.artifactId));
+      const page = await republishStoredArtifact({ user, artifact, content, logger, credential });
+      return { public_id: page.publicId };
+    }
+    case 'updateSettings':
+      await updatePublishedPage({ user, logger, publicId, patch: params.patch as PublishedPagePatch, credential });
+      return { public_id: publicId };
+    case 'createShareLink': {
+      const created = await createShareLink({
+        user,
+        logger,
+        publicId,
+        regenerate: params.regenerate === true,
+        additional: params.additional === true,
+        expiresAt: params.expiresAt ?? undefined,
+        credential,
+      });
+      return { public_id: publicId, share_link_id: created.id, share_url: created.shareUrl };
+    }
+    case 'restore':
+      await restorePublishedVersion({
+        user,
+        logger,
+        publicId,
+        sha: (params.sha as string | null) ?? undefined,
+        credential,
+      });
+      return { public_id: publicId };
+    case 'unpublish':
+      await deletePublishedPage({ user, logger, publicId, credential });
+      return { public_id: publicId };
+    case 'unpublishStored':
+      await unpublishStoredArtifact({ user, artifactId: String(params.artifactId), logger, credential });
+      return { public_id: publicId };
+    case 'createComment': {
+      const created = await createAnnotation({
+        user,
+        logger,
+        publicId,
+        input: params.input as Parameters<typeof createAnnotation>[0]['input'],
+        credential,
+      });
+      return { public_id: publicId, comment_id: created.id };
+    }
+  }
+}
+
+/**
+ * Runs an approved action exactly once. Resolves to the settled row whether the replay succeeded or not;
+ * throws only for an action the approver may not answer (404) or one that is no longer pending (409).
+ */
+export async function approveMcpConfirmation(id: string, approverId: string, logger: Logger): Promise<McpConfirmation> {
+  const doc = await loadMcpConfirmation(id, { userId: approverId });
+  const claimed = await mcpConfirmationRepository.claim(id, approverId);
+  if (!claimed) notAnswerable((await mcpConfirmationRepository.findById(id)) ?? doc);
+
+  try {
+    const result = await replay(claimed, logger);
+    await mcpConfirmationRepository.settle(id, { status: 'approved', result });
+  } catch (error) {
+    const code =
+      error instanceof HTTPError && typeof error.additionalInfo?.errorCode === 'string'
+        ? error.additionalInfo.errorCode
+        : undefined;
+    if (!(error instanceof HTTPError)) logger.error(`[PUBLISH] confirmed action ${id} failed`, error);
+    await mcpConfirmationRepository.settle(id, {
+      status: 'failed',
+      error: code ?? (error instanceof HTTPError ? error.message : 'The action failed'),
+    });
+    await refundAllowance(claimed);
+  }
+  return (await mcpConfirmationRepository.findById(id)) ?? claimed;
+}

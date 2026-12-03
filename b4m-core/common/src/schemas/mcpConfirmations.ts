@@ -1,0 +1,62 @@
+import { z } from 'zod';
+import {
+  PENDING_ACTION_ALREADY_RESOLVED_ERROR_CODE,
+  PENDING_ACTION_EXPIRED_ERROR_CODE,
+  type ApiErrorCode,
+} from '../apiErrorCodes';
+import { ApiErrorSchema } from './chat';
+
+/**
+ * Wire schemas for a publish action an API key asked for above its exposure ceiling (`/api/v1/mcp-confirmations`).
+ * The key gets `202 needs_confirmation` from the publish route, polls the action here, and its owner approves or
+ * denies it from a signed-in browser session.
+ */
+
+export const NeedsConfirmationResponseSchema = z.object({
+  status: z.literal('needs_confirmation'),
+  confirmation_id: z.string().describe('Poll it at `GET /api/v1/mcp-confirmations/{id}`.'),
+  confirm_url: z.string().describe('Where the key owner approves or denies the action, signed in.'),
+  expires_at: z.string().describe('When the action lapses unanswered (ISO 8601).'),
+});
+
+export const NEEDS_CONFIRMATION_202 = {
+  description:
+    "Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its " +
+    'owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome.',
+  schema: NeedsConfirmationResponseSchema,
+} as const;
+
+export const McpConfirmationParamSchema = z.object({ id: z.string().uuid() });
+
+export const MCP_CONFIRMATION_STATUSES = [
+  'pending',
+  'executing',
+  'approved',
+  'failed',
+  'declined',
+  'expired',
+  'withdrawn',
+] as const;
+
+export const McpConfirmationResourceSchema = z.object({
+  id: z.string(),
+  status: z.enum(MCP_CONFIRMATION_STATUSES),
+  operation: z.string().describe('The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`.'),
+  public_id: z.string().nullable(),
+  summary: z
+    .object({ title: z.string().optional(), from: z.string().optional(), to: z.string() })
+    .describe('The page and the audience the action opens it to.'),
+  expires_at: z.string(),
+  result: z.record(z.string(), z.unknown()).optional().describe('With `approved`: what the action produced.'),
+  error: z.string().optional().describe('With `failed`: why the approved action did not run.'),
+});
+export type McpConfirmationResource = z.infer<typeof McpConfirmationResourceSchema>;
+
+export const MCP_CONFIRMATION_ERROR_CODES = [
+  PENDING_ACTION_EXPIRED_ERROR_CODE,
+  PENDING_ACTION_ALREADY_RESOLVED_ERROR_CODE,
+] as const satisfies readonly ApiErrorCode[];
+
+export const McpConfirmationErrorSchema = ApiErrorSchema.extend({
+  errorCode: z.enum(MCP_CONFIRMATION_ERROR_CODES).optional(),
+});

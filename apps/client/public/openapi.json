@@ -9517,6 +9517,368 @@
           "pendingActionTs": 1767225600000
         }
       },
+      "getMcpConfirmationResponse200": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "executing",
+              "approved",
+              "failed",
+              "declined",
+              "expired",
+              "withdrawn"
+            ]
+          },
+          "operation": {
+            "type": "string",
+            "description": "The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`."
+          },
+          "public_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "to"
+            ],
+            "description": "The page and the audience the action opens it to."
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "result": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "With `approved`: what the action produced."
+          },
+          "error": {
+            "type": "string",
+            "description": "With `failed`: why the approved action did not run."
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "operation",
+          "public_id",
+          "summary",
+          "expires_at"
+        ],
+        "example": {
+          "id": "6f1c2a9e-3b7d-4c1e-9a0f-2d5b8e7c4a11",
+          "status": "pending",
+          "operation": "updateSettings",
+          "public_id": "pg_abc123",
+          "summary": {
+            "title": "Launch notes",
+            "from": "private",
+            "to": "public"
+          },
+          "expires_at": "2026-10-01T13:00:00.000Z"
+        }
+      },
+      "withdrawMcpConfirmationResponse200": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "executing",
+              "approved",
+              "failed",
+              "declined",
+              "expired",
+              "withdrawn"
+            ]
+          },
+          "operation": {
+            "type": "string",
+            "description": "The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`."
+          },
+          "public_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "to"
+            ],
+            "description": "The page and the audience the action opens it to."
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "result": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "With `approved`: what the action produced."
+          },
+          "error": {
+            "type": "string",
+            "description": "With `failed`: why the approved action did not run."
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "operation",
+          "public_id",
+          "summary",
+          "expires_at"
+        ]
+      },
+      "withdrawMcpConfirmationResponse409": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "deprecated": true,
+            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
+          },
+          "errorCode": {
+            "type": "string",
+            "enum": [
+              "action_expired",
+              "action_already_resolved"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "approveMcpConfirmationResponse200": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "executing",
+              "approved",
+              "failed",
+              "declined",
+              "expired",
+              "withdrawn"
+            ]
+          },
+          "operation": {
+            "type": "string",
+            "description": "The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`."
+          },
+          "public_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "to"
+            ],
+            "description": "The page and the audience the action opens it to."
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "result": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "With `approved`: what the action produced."
+          },
+          "error": {
+            "type": "string",
+            "description": "With `failed`: why the approved action did not run."
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "operation",
+          "public_id",
+          "summary",
+          "expires_at"
+        ]
+      },
+      "approveMcpConfirmationResponse409": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "deprecated": true,
+            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
+          },
+          "errorCode": {
+            "type": "string",
+            "enum": [
+              "action_expired",
+              "action_already_resolved"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "denyMcpConfirmationResponse200": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "executing",
+              "approved",
+              "failed",
+              "declined",
+              "expired",
+              "withdrawn"
+            ]
+          },
+          "operation": {
+            "type": "string",
+            "description": "The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`."
+          },
+          "public_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "to"
+            ],
+            "description": "The page and the audience the action opens it to."
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "result": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "With `approved`: what the action produced."
+          },
+          "error": {
+            "type": "string",
+            "description": "With `failed`: why the approved action did not run."
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "operation",
+          "public_id",
+          "summary",
+          "expires_at"
+        ]
+      },
+      "denyMcpConfirmationResponse409": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "deprecated": true,
+            "description": "Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this."
+          },
+          "errorCode": {
+            "type": "string",
+            "enum": [
+              "action_expired",
+              "action_already_resolved"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
       "composeBriefResponse202": {
         "type": "object",
         "properties": {
@@ -31606,6 +31968,35 @@
           "published_at": "2026-10-03T08:00:00.000Z"
         }
       },
+      "publishArtifactResponse202": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_confirmation"
+            ]
+          },
+          "confirmation_id": {
+            "type": "string",
+            "description": "Poll it at `GET /api/v1/mcp-confirmations/{id}`."
+          },
+          "confirm_url": {
+            "type": "string",
+            "description": "Where the key owner approves or denies the action, signed in."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the action lapses unanswered (ISO 8601)."
+          }
+        },
+        "required": [
+          "status",
+          "confirmation_id",
+          "confirm_url",
+          "expires_at"
+        ]
+      },
       "publishArtifactResponse400": {
         "type": "object",
         "properties": {
@@ -31889,6 +32280,35 @@
           "published_at": "2026-10-03T08:00:00.000Z"
         }
       },
+      "republishArtifactResponse202": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_confirmation"
+            ]
+          },
+          "confirmation_id": {
+            "type": "string",
+            "description": "Poll it at `GET /api/v1/mcp-confirmations/{id}`."
+          },
+          "confirm_url": {
+            "type": "string",
+            "description": "Where the key owner approves or denies the action, signed in."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the action lapses unanswered (ISO 8601)."
+          }
+        },
+        "required": [
+          "status",
+          "confirmation_id",
+          "confirm_url",
+          "expires_at"
+        ]
+      },
       "republishArtifactResponse400": {
         "type": "object",
         "properties": {
@@ -32011,6 +32431,35 @@
         },
         "required": [
           "error"
+        ]
+      },
+      "unpublishArtifactResponse202": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_confirmation"
+            ]
+          },
+          "confirmation_id": {
+            "type": "string",
+            "description": "Poll it at `GET /api/v1/mcp-confirmations/{id}`."
+          },
+          "confirm_url": {
+            "type": "string",
+            "description": "Where the key owner approves or denies the action, signed in."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the action lapses unanswered (ISO 8601)."
+          }
+        },
+        "required": [
+          "status",
+          "confirmation_id",
+          "confirm_url",
+          "expires_at"
         ]
       },
       "createPublishedPageUploadResponse201": {
@@ -32474,6 +32923,35 @@
           "published_at": "2026-10-01T12:00:00.000Z",
           "updated_at": "2026-10-01T12:00:00.000Z"
         }
+      },
+      "finalizePublishedPageResponse202": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_confirmation"
+            ]
+          },
+          "confirmation_id": {
+            "type": "string",
+            "description": "Poll it at `GET /api/v1/mcp-confirmations/{id}`."
+          },
+          "confirm_url": {
+            "type": "string",
+            "description": "Where the key owner approves or denies the action, signed in."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the action lapses unanswered (ISO 8601)."
+          }
+        },
+        "required": [
+          "status",
+          "confirmation_id",
+          "confirm_url",
+          "expires_at"
+        ]
       },
       "finalizePublishedPageResponse400": {
         "type": "object",
@@ -33026,6 +33504,35 @@
           "updated_at": "2026-10-01T12:00:00.000Z"
         }
       },
+      "updatePublishedPageResponse202": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_confirmation"
+            ]
+          },
+          "confirmation_id": {
+            "type": "string",
+            "description": "Poll it at `GET /api/v1/mcp-confirmations/{id}`."
+          },
+          "confirm_url": {
+            "type": "string",
+            "description": "Where the key owner approves or denies the action, signed in."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the action lapses unanswered (ISO 8601)."
+          }
+        },
+        "required": [
+          "status",
+          "confirmation_id",
+          "confirm_url",
+          "expires_at"
+        ]
+      },
       "updatePublishedPageResponse400": {
         "type": "object",
         "properties": {
@@ -33227,6 +33734,35 @@
         },
         "additionalProperties": false
       },
+      "deletePublishedPageResponse202": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_confirmation"
+            ]
+          },
+          "confirmation_id": {
+            "type": "string",
+            "description": "Poll it at `GET /api/v1/mcp-confirmations/{id}`."
+          },
+          "confirm_url": {
+            "type": "string",
+            "description": "Where the key owner approves or denies the action, signed in."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the action lapses unanswered (ISO 8601)."
+          }
+        },
+        "required": [
+          "status",
+          "confirmation_id",
+          "confirm_url",
+          "expires_at"
+        ]
+      },
       "listPublishedPageShareLinksResponse200": {
         "type": "object",
         "properties": {
@@ -33327,6 +33863,35 @@
           "share_url": "https://example.com/a/<token>",
           "expires_at": null
         }
+      },
+      "createPublishedPageShareLinkResponse202": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_confirmation"
+            ]
+          },
+          "confirmation_id": {
+            "type": "string",
+            "description": "Poll it at `GET /api/v1/mcp-confirmations/{id}`."
+          },
+          "confirm_url": {
+            "type": "string",
+            "description": "Where the key owner approves or denies the action, signed in."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the action lapses unanswered (ISO 8601)."
+          }
+        },
+        "required": [
+          "status",
+          "confirmation_id",
+          "confirm_url",
+          "expires_at"
+        ]
       },
       "createPublishedPageShareLinkResponse400": {
         "type": "object",
@@ -33579,6 +34144,35 @@
           "published_at": "2026-10-01T12:00:00.000Z",
           "updated_at": "2026-10-01T12:00:00.000Z"
         }
+      },
+      "restorePublishedPageVersionResponse202": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_confirmation"
+            ]
+          },
+          "confirmation_id": {
+            "type": "string",
+            "description": "Poll it at `GET /api/v1/mcp-confirmations/{id}`."
+          },
+          "confirm_url": {
+            "type": "string",
+            "description": "Where the key owner approves or denies the action, signed in."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the action lapses unanswered (ISO 8601)."
+          }
+        },
+        "required": [
+          "status",
+          "confirmation_id",
+          "confirm_url",
+          "expires_at"
+        ]
       },
       "restorePublishedPageVersionResponse403": {
         "type": "object",
@@ -33854,6 +34448,35 @@
           "resolved_at": null,
           "created_at": "2026-10-02T09:30:00.000Z"
         }
+      },
+      "createPublishedPageCommentResponse202": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_confirmation"
+            ]
+          },
+          "confirmation_id": {
+            "type": "string",
+            "description": "Poll it at `GET /api/v1/mcp-confirmations/{id}`."
+          },
+          "confirm_url": {
+            "type": "string",
+            "description": "Where the key owner approves or denies the action, signed in."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the action lapses unanswered (ISO 8601)."
+          }
+        },
+        "required": [
+          "status",
+          "confirmation_id",
+          "confirm_url",
+          "expires_at"
+        ]
       },
       "createPublishedPageCommentResponse403": {
         "type": "object",
@@ -59065,6 +59688,850 @@
             "lang": "Python",
             "label": "requests",
             "source": "import requests\n\nres = requests.post(\n    \"https://your-deployment.example.com/api/v1/pending-actions/<questId>/deny\",\n    headers={\"Authorization\": \"Bearer <access_token>\"},\n    json={\n        \"pendingActionTs\": 1767225600000\n    },\n)"
+          }
+        ]
+      }
+    },
+    "/api/v1/mcp-confirmations/{id}": {
+      "get": {
+        "operationId": "getMcpConfirmation",
+        "summary": "Get a pending publish action",
+        "description": "Reports whether the owner approved, denied or has yet to answer the action. An action is answered once, and only within an hour of being asked for; after that it is `expired`. An approved action runs as the key that asked for it, and fails (`status: failed`) if that key was revoked or the page changed in between.",
+        "tags": [
+          "Published pages"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/getMcpConfirmationResponse200"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The API key lacks `artifacts:publish`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeForbiddenResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such action, or it is not yours.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The path does not serve this HTTP method.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Allow": {
+                "description": "The methods this path serves. GET implies HEAD.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request failed validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpgradeRequiredResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-user rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-required-scopes": [
+          "artifacts:publish"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "curl",
+            "label": "curl",
+            "source": "curl -s -X GET \"https://your-deployment.example.com/api/v1/mcp-confirmations/<id>\" \\\n  -H \"Authorization: Bearer b4m_live_<key>\""
+          },
+          {
+            "lang": "JavaScript",
+            "label": "fetch",
+            "source": "const res = await fetch(\"https://your-deployment.example.com/api/v1/mcp-confirmations/<id>\", {\n  method: \"GET\",\n  headers: {\n    \"Authorization\": \"Bearer b4m_live_<key>\",\n  },\n});"
+          },
+          {
+            "lang": "Python",
+            "label": "requests",
+            "source": "import requests\n\nres = requests.get(\n    \"https://your-deployment.example.com/api/v1/mcp-confirmations/<id>\",\n    headers={\"Authorization\": \"Bearer b4m_live_<key>\"},\n)"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "withdrawMcpConfirmation",
+        "summary": "Withdraw a pending publish action",
+        "description": "Cancels an action nobody answered yet; it never runs.",
+        "tags": [
+          "Published pages"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The withdrawn action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/withdrawMcpConfirmationResponse200"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The API key lacks `artifacts:publish`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeForbiddenResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such action, or it is not yours.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The path does not serve this HTTP method.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Allow": {
+                "description": "The methods this path serves. GET implies HEAD.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The action lapsed (`errorCode: action_expired`) or was already answered or withdrawn (`action_already_resolved`). Do not retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/withdrawMcpConfirmationResponse409"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request failed validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpgradeRequiredResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-user rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-required-scopes": [
+          "artifacts:publish"
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "curl",
+            "label": "curl",
+            "source": "curl -s -X DELETE \"https://your-deployment.example.com/api/v1/mcp-confirmations/<id>\" \\\n  -H \"Authorization: Bearer b4m_live_<key>\""
+          },
+          {
+            "lang": "JavaScript",
+            "label": "fetch",
+            "source": "const res = await fetch(\"https://your-deployment.example.com/api/v1/mcp-confirmations/<id>\", {\n  method: \"DELETE\",\n  headers: {\n    \"Authorization\": \"Bearer b4m_live_<key>\",\n  },\n});"
+          },
+          {
+            "lang": "Python",
+            "label": "requests",
+            "source": "import requests\n\nres = requests.delete(\n    \"https://your-deployment.example.com/api/v1/mcp-confirmations/<id>\",\n    headers={\"Authorization\": \"Bearer b4m_live_<key>\"},\n)"
+          }
+        ]
+      }
+    },
+    "/api/v1/mcp-confirmations/{id}/approve": {
+      "post": {
+        "operationId": "approveMcpConfirmation",
+        "summary": "Approve a pending publish action",
+        "description": "Runs the action as the key that asked for it. An action is answered once, and only within an hour of being asked for; after that it is `expired`. An approved action runs as the key that asked for it, and fails (`status: failed`) if that key was revoked or the page changed in between. Authenticate with a JWT access token of the signed-in owner: an API key cannot answer its own action.",
+        "tags": [
+          "Published pages"
+        ],
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The settled action: `approved` with its `result`, or `failed` with the reason.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/approveMcpConfirmationResponse200"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account is suspended (`errorCode: account_suspended`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeForbiddenResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such action, or it is not yours.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The path does not serve this HTTP method.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Allow": {
+                "description": "The methods this path serves. GET implies HEAD.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The action lapsed (`errorCode: action_expired`) or was already answered or withdrawn (`action_already_resolved`). Do not retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/approveMcpConfirmationResponse409"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request failed validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpgradeRequiredResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-user rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "curl",
+            "label": "curl",
+            "source": "curl -s -X POST \"https://your-deployment.example.com/api/v1/mcp-confirmations/<id>/approve\" \\\n  -H \"Authorization: Bearer <access_token>\""
+          },
+          {
+            "lang": "JavaScript",
+            "label": "fetch",
+            "source": "const res = await fetch(\"https://your-deployment.example.com/api/v1/mcp-confirmations/<id>/approve\", {\n  method: \"POST\",\n  headers: {\n    \"Authorization\": \"Bearer <access_token>\",\n  },\n});"
+          },
+          {
+            "lang": "Python",
+            "label": "requests",
+            "source": "import requests\n\nres = requests.post(\n    \"https://your-deployment.example.com/api/v1/mcp-confirmations/<id>/approve\",\n    headers={\"Authorization\": \"Bearer <access_token>\"},\n)"
+          }
+        ]
+      }
+    },
+    "/api/v1/mcp-confirmations/{id}/deny": {
+      "post": {
+        "operationId": "denyMcpConfirmation",
+        "summary": "Deny a pending publish action",
+        "description": "Declines the action; it never runs. Authenticate with a JWT access token of the signed-in owner: an API key cannot answer its own action.",
+        "tags": [
+          "Published pages"
+        ],
+        "security": [
+          {
+            "jwtAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The declined action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/denyMcpConfirmationResponse200"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid JWT.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account is suspended (`errorCode: account_suspended`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeForbiddenResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such action, or it is not yours.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "The path does not serve this HTTP method.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Allow": {
+                "description": "The methods this path serves. GET implies HEAD.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The action lapsed (`errorCode: action_expired`) or was already answered or withdrawn (`action_already_resolved`). Do not retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/denyMcpConfirmationResponse409"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request failed validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpgradeRequiredResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Per-user rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "curl",
+            "label": "curl",
+            "source": "curl -s -X POST \"https://your-deployment.example.com/api/v1/mcp-confirmations/<id>/deny\" \\\n  -H \"Authorization: Bearer <access_token>\""
+          },
+          {
+            "lang": "JavaScript",
+            "label": "fetch",
+            "source": "const res = await fetch(\"https://your-deployment.example.com/api/v1/mcp-confirmations/<id>/deny\", {\n  method: \"POST\",\n  headers: {\n    \"Authorization\": \"Bearer <access_token>\",\n  },\n});"
+          },
+          {
+            "lang": "Python",
+            "label": "requests",
+            "source": "import requests\n\nres = requests.post(\n    \"https://your-deployment.example.com/api/v1/mcp-confirmations/<id>/deny\",\n    headers={\"Authorization\": \"Bearer <access_token>\"},\n)"
           }
         ]
       }
@@ -104070,6 +105537,60 @@
               }
             }
           },
+          "202": {
+            "description": "Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/publishArtifactResponse202"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Your storage quota would be exceeded by this page (`errorCode: storage_limit_exceeded`), or the organization-billed API key's organization no longer exists (`errorCode: billing_organization_unavailable`; re-mint the key).",
             "content": {
@@ -104540,6 +106061,60 @@
           }
         ],
         "responses": {
+          "202": {
+            "description": "Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/unpublishArtifactResponse202"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "204": {
             "description": "The page was taken down.",
             "headers": {
@@ -104957,6 +106532,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/republishArtifactResponse200"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/republishArtifactResponse202"
                 }
               }
             },
@@ -106008,6 +107637,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/finalizePublishedPageResponse200"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/finalizePublishedPageResponse202"
                 }
               }
             },
@@ -107376,6 +109059,60 @@
               }
             }
           },
+          "202": {
+            "description": "Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/updatePublishedPageResponse202"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "400": {
             "description": "The organization-billed API key's organization no longer exists (`errorCode: billing_organization_unavailable`). Re-mint the key.",
             "content": {
@@ -107793,6 +109530,60 @@
           }
         ],
         "responses": {
+          "202": {
+            "description": "Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/deletePublishedPageResponse202"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "204": {
             "description": "The page was deleted.",
             "headers": {
@@ -108624,6 +110415,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/createPublishedPageShareLinkResponse201"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/createPublishedPageShareLinkResponse202"
                 }
               }
             },
@@ -109669,6 +111514,60 @@
               }
             }
           },
+          "202": {
+            "description": "Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/restorePublishedPageVersionResponse202"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Missing or invalid credentials.",
             "content": {
@@ -110524,6 +112423,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/createPublishedPageCommentResponse201"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/createPublishedPageCommentResponse202"
                 }
               }
             },

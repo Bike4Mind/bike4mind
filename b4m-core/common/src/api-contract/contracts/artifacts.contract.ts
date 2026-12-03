@@ -16,6 +16,7 @@ import {
   SearchArtifactsQuerySchema,
   UpdateArtifactRequestSchema,
 } from '../../schemas/artifactPublic';
+import { NEEDS_CONFIRMATION_202 } from '../../schemas/mcpConfirmations';
 import { ApiErrorSchema, ScopeForbiddenErrorSchema } from '../../schemas/chat';
 import { ACCOUNT_SUSPENDED_ERROR_CODE, BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE } from '../../apiErrorCodes';
 import { PUBLISH_POLICY_403_NOTE, PUBLISH_POLICY_ERROR_CODES } from './publishPolicyResponses';
@@ -486,6 +487,7 @@ export const publishArtifactContract = defineEndpoint({
   responses: {
     201: { description: 'The published page.', schema: PublishedArtifactResourceSchema, example: PUBLISHED_EXAMPLE },
     ...PUBLISH_FAILURES,
+    202: NEEDS_CONFIRMATION_202,
     409: {
       description:
         'The artifact already has a page (use republish or unpublish it first), `slug` is used by another of your pages, or a concurrent request published this artifact first.',
@@ -511,6 +513,7 @@ export const republishArtifactContract = defineEndpoint({
   responses: {
     200: { description: 'The refreshed page.', schema: PublishedArtifactResourceSchema, example: PUBLISHED_EXAMPLE },
     ...PUBLISH_FAILURES,
+    202: NEEDS_CONFIRMATION_202,
     409: {
       description: 'The page changed or a revision is in progress. Reload it before retrying.',
       schema: ApiErrorSchema,
@@ -536,6 +539,7 @@ export const unpublishArtifactContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     204: { description: 'The page was taken down.', noBody: true },
+    202: NEEDS_CONFIRMATION_202,
     403: { description: PUBLISH_FORBIDDEN, schema: ScopeForbiddenErrorSchema },
     404: {
       description: 'You have no published page for that artifact id. The artifact itself does not need to exist.',
