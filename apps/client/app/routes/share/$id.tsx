@@ -82,7 +82,7 @@ const StatusModal = ({
         {body}
       </Typography>
       <Box sx={ACTIONS_SX}>
-        <Button data-testid={actionTestId} variant="soft" color="neutral" onClick={onAction} sx={ACTION_SX}>
+        <Button data-testid={actionTestId} variant="outlined" color="neutral" onClick={onAction} sx={ACTION_SX}>
           {actionLabel}
         </Button>
       </Box>
@@ -306,7 +306,7 @@ const SharePage = () => {
           <>
             <Box sx={{ display: 'flex', alignItems: 'center' }}>
               {!hasOwnInvite && (
-                <Avatar variant="soft" color="neutral" sx={{ '--Avatar-size': '44px', fontWeight: 600 }}>
+                <Avatar variant="outlined" color="neutral" sx={{ '--Avatar-size': '44px', fontWeight: 600 }}>
                   {initialsOf(inviter)}
                 </Avatar>
               )}
@@ -378,7 +378,7 @@ const SharePage = () => {
               {hasOwnInvite ? (
                 <>
                   <Button
-                    variant="soft"
+                    variant="outlined"
                     color="neutral"
                     startDecorator={<LinkRoundedIcon />}
                     onClick={copyLink}
@@ -395,7 +395,7 @@ const SharePage = () => {
                 <>
                   {!allShareLinks && (
                     <Button
-                      variant="soft"
+                      variant="outlined"
                       color="neutral"
                       disabled={loading}
                       onClick={() => handleBulkAction('refuse')}
