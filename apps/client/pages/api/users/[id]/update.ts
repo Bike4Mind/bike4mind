@@ -220,7 +220,10 @@ function adminEditSessionEndReason(
   return undefined;
 }
 
-const handler = baseApi().put(
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+}).put(
   asyncHandler<{}, unknown, unknown, { id?: string }>(async (req, res) => {
     const { id: rawUserId } = idParamSchema.parse(req.query);
     const userId = normalizeTelemetryUserId(rawUserId);

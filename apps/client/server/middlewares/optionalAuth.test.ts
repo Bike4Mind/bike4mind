@@ -6,8 +6,15 @@ const { mockAuthenticate } = vi.hoisted(() => ({ mockAuthenticate: vi.fn() }));
 // optionalAuth pulls passport from the raw module and the apiKey shim from apiKeyAuth. The apiKey
 // shim passes straight through when no X-API-Key is present, so the Bearer-JWT branch runs.
 vi.mock('passport', () => ({ default: { authenticate: mockAuthenticate } }));
+// `reject` stands in for the shim's own refusal (an invalid key, or a key missing the scopes).
+const keyShim = vi.hoisted(() => ({ calls: [] as unknown[][], reject: undefined as Error | undefined }));
 vi.mock('@server/middlewares/apiKeyAuth', () => ({
-  apiKeyAuth: () => (_req: Request, _res: Response, next: NextFunction) => next(),
+  apiKeyAuth:
+    (...args: unknown[]) =>
+    (_req: Request, _res: Response, next: NextFunction) => {
+      keyShim.calls.push(args);
+      next(keyShim.reject);
+    },
 }));
 
 // The real admission (middlewares/oauthRouteGate.ts) runs; only its leaf reads are stubbed. `enforced`
@@ -33,7 +40,8 @@ vi.mock('@bike4mind/utils', () => ({
 }));
 vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 
-import { optionalAuth } from './optionalAuth';
+import { ApiKeyScope } from '@bike4mind/common';
+import { createOptionalAuth, optionalAuth } from './optionalAuth';
 
 const make = (headers: Record<string, string> = {}) => {
   const req = { headers } as unknown as Request;
@@ -51,6 +59,8 @@ const queueAuthResult = (err: unknown, user: unknown) => {
 
 beforeEach(() => {
   mockAuthenticate.mockReset();
+  keyShim.calls.length = 0;
+  keyShim.reject = undefined;
   enforcement.enforced = false;
   enforcement.readFails = false;
 });
@@ -126,5 +136,30 @@ describe('optionalAuth', () => {
     await optionalAuth(req, res, next);
     expect(req.user).toBeUndefined();
     expect(next).toHaveBeenCalledOnce();
+  });
+});
+
+describe('createOptionalAuth', () => {
+  const PUBLISH_SCOPES = [ApiKeyScope.ARTIFACTS_PUBLISH, ApiKeyScope.ADMIN];
+
+  it('runs the key shim with its scopes and grandfathering', async () => {
+    const { req, res, next } = make({ 'x-api-key': 'b4m_key' });
+    await createOptionalAuth(PUBLISH_SCOPES, { grandfatherLegacyKeys: true })(req, res, next);
+    expect(keyShim.calls).toEqual([[PUBLISH_SCOPES, undefined, { grandfatherLegacyKeys: true }]]);
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it('keeps optionalAuth unscoped', async () => {
+    const { req, res, next } = make({});
+    await optionalAuth(req, res, next);
+    expect(keyShim.calls).toEqual([[undefined, undefined, { grandfatherLegacyKeys: false }]]);
+  });
+
+  it('stops a key the shim refuses instead of degrading it to anonymous', async () => {
+    keyShim.reject = Object.assign(new Error('Insufficient API key permissions'), { statusCode: 403 });
+    const { req, res, next } = make({ 'x-api-key': 'b4m_key', authorization: 'Bearer good.token' });
+    await expect(createOptionalAuth(PUBLISH_SCOPES)(req, res, next)).rejects.toMatchObject({ statusCode: 403 });
+    expect(next).not.toHaveBeenCalled();
+    expect(mockAuthenticate).not.toHaveBeenCalled();
   });
 });

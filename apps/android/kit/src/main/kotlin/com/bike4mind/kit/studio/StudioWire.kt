@@ -20,6 +20,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -65,6 +66,16 @@ class StudioWire(private val environment: ServerEnvironment, private val http: H
         }
         if (jobs.isEmpty()) throw MalformedMediaException()
         return jobs.map { GenerationHandle(request.kind, it.id, request.prompt, startedAt, request.modelId, request.params) }
+    }
+
+    override suspend fun editImage(request: ImageEditRequest, startedAt: Long): GenerationHandle {
+        val response = http.post(environment.baseUrl + jobsPath(GenerationKind.IMAGE)) {
+            contentType(ContentType.Application.Json)
+            setBody(editBody(request).toString())
+        }
+        if (!response.status.isSuccess()) throw refusal(response)
+        val job = decode(response, WireImageJobs.serializer()).data.firstOrNull() ?: throw MalformedMediaException()
+        return GenerationHandle(GenerationKind.IMAGE, job.id, request.summaryPrompt, startedAt, request.modelId)
     }
 
     override suspend fun status(handle: GenerationHandle): GenerationStatus {
@@ -153,6 +164,28 @@ class StudioWire(private val environment: ServerEnvironment, private val http: H
                     val instrumental = params[ParamKey.INSTRUMENTAL]?.flag == true
                     if (instrumental) put("instrumental", true)
                     params[ParamKey.LYRICS]?.text?.takeIf { !instrumental && it.isNotEmpty() }?.let { put("lyrics", it) }
+                }
+            }
+            put("organization_id", JsonNull)
+        }
+
+        /** A region edit: the source image as `edit_source`, and one `edit_regions` entry per box. */
+        fun editBody(request: ImageEditRequest): JsonObject = buildJsonObject {
+            put("model", request.modelId)
+            put("mode", "edit")
+            put("prompt", request.summaryPrompt)
+            putJsonArray("inputs") {
+                addJsonObject {
+                    put("role", "edit_source")
+                    put("file_id", request.sourceFileId)
+                }
+            }
+            putJsonArray("edit_regions") {
+                request.regions.forEach { region ->
+                    addJsonObject {
+                        put("prompt", region.prompt.trim())
+                        putJsonArray("bbox") { region.bbox.forEach { add(it) } }
+                    }
                 }
             }
             put("organization_id", JsonNull)

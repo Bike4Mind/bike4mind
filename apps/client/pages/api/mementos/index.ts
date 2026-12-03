@@ -1,3 +1,5 @@
+import { ApiKeyScope } from '@bike4mind/common';
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { Request, Response } from 'express';
 import { Memento } from '@bike4mind/database';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -28,7 +30,11 @@ const GetMementosQuerySchema = z.object({
   skip: z.coerce.number().int().nonnegative().optional(),
 });
 
-const handler = baseApi().get(async (req: Request, res: Response) => {
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+}).get(async (req: Request, res: Response) => {
+  if (refuseExchangeKey(req, res)) return;
   const parseResult = GetMementosQuerySchema.safeParse(req.query);
 
   if (!parseResult.success) {

@@ -1,3 +1,4 @@
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { baseApi } from '@server/middlewares/baseApi';
 import { usageEventRepository, creditTransactionRepository, userApiKeyRepository } from '@bike4mind/database';
 import {
@@ -45,7 +46,11 @@ const QuerySchema = z.object({
  * Otherwise an Organization reader needs `viewUsage` (verifyOrgPermission: owner, manager or
  * billing manager); a User owner may read only their own id.
  */
-const handler = baseApi().get(async (req, res) => {
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+}).get(async (req, res) => {
+  if (refuseExchangeKey(req, res)) return;
   if (!req.user) {
     throw new ForbiddenError('Authentication required');
   }
