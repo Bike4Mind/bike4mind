@@ -363,7 +363,7 @@ export const TRUST_AND_SAFETY_GUIDE: readonly AdminGuideEntry[] = [
     views: ['admin.users'],
     settings: [],
     howTo: [
-      'Permissions: support:read, credits:adjust, users:moderate, users:impersonate, keys:revoke, users:delete, settings:manage and models:curate.',
+      'Permissions: support:read, credits:adjust, users:moderate, users:impersonate, keys:revoke, users:delete, settings:manage, models:curate and analytics:read.',
       'support:read is read-only and opens Audit log, Approvals, Stripe disputes, Shadow detections, API key scopes and the Retrieval, Webhook logs, Help analytics and Integration demand tabs.',
       'Tools, Gears and Stuck executions open with support:read (read-only) or settings:manage. Only Modals needs settings:manage.',
       'Disabled buttons name the missing permission, for example "Missing permission: users:moderate". Delegated admins cannot act on accounts that themselves have admin access.',
