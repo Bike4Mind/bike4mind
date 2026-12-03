@@ -1,12 +1,6 @@
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
-import { createModelAdmission } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
-import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
-import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
-import { createBoundedZeroCreditOperationalUsageStore } from '@bike4mind/database/zero-credit-operational-usage';
-import { priceCompletionUsage, type CompletionMeter } from '@bike4mind/services/billing/completionMeter';
-import type { Logger } from '@bike4mind/observability';
-import { randomUUID } from 'node:crypto';
-import { dataLakeService, apiKeyService, creditService, recordOperationalUsage } from '@bike4mind/services';
+import { createCompletionMeter } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
+import { dataLakeService, apiKeyService } from '@bike4mind/services';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
 import {
   adminSettingsRepository,
@@ -17,7 +11,6 @@ import {
   fabFileChunkRepository,
   fabFileRepository,
   userRepository,
-  spendFreezeRepository,
 } from '@bike4mind/database';
 import {
   isTerminalCreditRefusal,
@@ -30,11 +23,19 @@ import { z, ZodError } from 'zod';
 
 const LakeInconsistencyModelPayload = z.object({
   dataLakeId: z.string(),
-  /** Caller correlation only; model keys and usage belong to the effective lake owner. */
+  /** The caller who asked for the run. Carried for log correlation only; the run bills the OWNER. */
   userId: z.string(),
 });
 
-/** Resolve the effective owner for model keys, provider attribution and usage recording. */
+/**
+ * Who this run's LLM spend is charged to: the lake's EFFECTIVE owner, which is an explicit user
+ * owner-role grant where one exists and the immutable creator otherwise. Same resolver
+ * `resolveLakeSpendAddressees` uses, so the party billed for a run is the party notified about lake
+ * spend; a lake transferred away from its creator would otherwise keep billing them forever.
+ *
+ * A failed grants read throws rather than falling back to the creator: it cannot tell whether the
+ * lake was transferred, so the only safe payer is none, and SQS retries the message.
+ */
 async function resolveSpendOwnerId(lake: IDataLakeDocument): Promise<string> {
   const grants = (await dataLakeAccessGrantRepository.listByLake(lake.id, { activeAsOf: new Date() })).map(g => ({
     principalType: g.principalType,
@@ -42,60 +43,6 @@ async function resolveSpendOwnerId(lake: IDataLakeDocument): Promise<string> {
     role: g.role,
   }));
   return dataLakeService.resolveEffectiveOwnerIds(lake, grants)[0] ?? lake.createdByUserId;
-}
-
-/** Usage persistence stays within the detector's existing two-attempt batch budget. */
-const USAGE_LOOKUP_TIMEOUT_MS = 1000;
-const USAGE_WRITE_TIMEOUT_MS = 3000;
-
-function createUsageOnlyCompletionMeter(user: IUserDocument, dataLakeId: string, logger: Logger): CompletionMeter {
-  return async (modelInfo, _messages, _maxTokens, models) => {
-    const admission = await createModelAdmission(user, models ?? [modelInfo], true);
-    await admission.assert(modelInfo.id);
-    await creditService.assertSpendNotFrozen(
-      spendFreezeSubjectForRequest({ user }, resolveRequestBillingOrgId({ user }) ?? null),
-      { db: { spendFreezes: spendFreezeRepository } }
-    );
-    return {
-      refund: async () => {},
-      async settle(usage) {
-        try {
-          const priced = priceCompletionUsage(modelInfo, usage);
-          if (priced.inputTokens + priced.outputTokens + priced.cachedInputTokens + priced.cacheWriteTokens === 0)
-            return 0;
-          const store = createBoundedZeroCreditOperationalUsageStore({
-            lookupTimeoutMS: USAGE_LOOKUP_TIMEOUT_MS,
-            writeTimeoutMS: USAGE_WRITE_TIMEOUT_MS,
-          });
-          const organization = user.organizationId
-            ? await store.findOrganizationById(String(user.organizationId))
-            : undefined;
-          if (organization === null) {
-            logger.warn('[lakeInconsistencyModel] usage organization is missing; usage not recorded', { dataLakeId });
-            return 0;
-          }
-          await recordOperationalUsage(
-            {
-              requestId: randomUUID(),
-              user,
-              organization,
-              dataLakeId,
-              feature: 'operations',
-              source: 'system',
-              bypassCreditBilling: true,
-              provider: modelInfo.backend,
-              model: modelInfo.id,
-              ...priced,
-            },
-            { db: { adminSettings: adminSettingsRepository, usageEvents: store.usageEvents }, logger }
-          );
-        } catch (error) {
-          logger.warn('[lakeInconsistencyModel] could not record model usage', error);
-        }
-        return 0;
-      },
-    };
-  };
 }
 
 /**
@@ -160,17 +107,22 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     }
 
     try {
-      // The effective owner supplies attribution and keys even though this automatic pass never debits credits.
+      // The EFFECTIVE owner, not the creator. `resolveEffectiveOwnerIds` prefers an explicit user
+      // owner-role grant and falls back to `createdByUserId`, which is the same resolver
+      // `resolveLakeSpendAddressees` uses to answer who pays for lake work - a transferred lake must
+      // not bill the person it was transferred away from. A failed grant read throws before any
+      // reservation; the finally below releases the lease so the SQS retry can claim it.
       const ownerUserId = await resolveSpendOwnerId(lake);
       const owner = (await userRepository.findById(ownerUserId)) as IUserDocument | null;
       if (!owner) {
-        logger.warn('[lakeInconsistencyModel] lake owner not found; usage cannot be attributed, dropping run', {
+        logger.warn('[lakeInconsistencyModel] lake owner not found; nobody to bill, dropping run', {
           dataLakeId: lake.id,
         });
         return;
       }
 
-      // Keys and provider identity keep the same effective owner as the usage receipt.
+      // The LAKE OWNER's keys, not the caller's - the cost belongs to the lake's resource, matching
+      // extractLakeMemoryForBatch's attribution. `endUserId` carries the same owner to the provider.
       const apiKeyTable = await apiKeyService.getEffectiveLLMApiKeys(
         ownerUserId,
         { db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository }, getSettingsByNames },
@@ -186,7 +138,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         },
         apiKeyTable,
         endUserId: ownerUserId,
-        meter: createUsageOnlyCompletionMeter(owner, lake.id, logger),
+        meter: createCompletionMeter(owner, logger, 'data lake inconsistency detection', { systemModel: true }),
         // Persist each batch as it lands rather than once at the end, so a run killed part-way keeps
         // what it already paid for. The detector absorbs a throw here into `batchesUnpersisted`.
         onBatchFindings: findings =>
@@ -227,9 +179,9 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         truncated: result.truncated,
       });
     } catch (err) {
-      // An accounting failure must not replay provider calls already completed by this run.
+      // A redelivery would re-read and re-bill every batch already paid for; surface the open reservation once.
       if (err instanceof dataLakeService.ContradictionSettlementError) {
-        logger.error('[lakeInconsistencyModel] could not finalize model call accounting; stopping run', {
+        logger.error('[lakeInconsistencyModel] could not settle a model call reservation; stopping run', {
           dataLakeId: lake.id,
           cause: err.cause,
         });
@@ -249,7 +201,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       });
     }
   } catch (err) {
-    // A terminal access refusal is unchanged by retrying the queued run.
+    // The owner cannot pay (or may not use AI): a retry is refused the same way, so consume the message.
     if (isTerminalCreditRefusal(err) || isAiAccessRefusal(err)) {
       logger.warn(`[lakeInconsistencyModel] lake owner refused; stopping run: ${(err as Error).message}`);
       return;

@@ -1,6 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ModelBackend, CreditHolderType, type IUsageEventInput, type ModelInfo } from '@bike4mind/common';
-import { withMeteredCompletion, type CompletionMeter } from '@bike4mind/services/billing/completionMeter';
 
 const h = vi.hoisted(() => ({
   getSettingsValue: vi.fn(),
@@ -13,12 +11,6 @@ const h = vi.hoisted(() => ({
   listGrantsByLake: vi.fn(),
   findUserById: vi.fn(),
   createCompletionMeter: vi.fn(),
-  createModelAdmission: vi.fn(),
-  assertModel: vi.fn(),
-  createUsageStore: vi.fn(),
-  findOrganization: vi.fn(),
-  recordUsage: vi.fn<(event: IUsageEventInput) => Promise<null>>(),
-  findSpendFreeze: vi.fn(),
   loggerInfo: vi.fn(),
   loggerWarn: vi.fn(),
   loggerError: vi.fn(),
@@ -43,25 +35,26 @@ vi.mock('@bike4mind/server-utils/queueHandlers/utils', () => ({
 }));
 vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
   createCompletionMeter: h.createCompletionMeter,
-  createModelAdmission: h.createModelAdmission,
 }));
-vi.mock('@bike4mind/database/zero-credit-operational-usage', () => ({
-  createBoundedZeroCreditOperationalUsageStore: h.createUsageStore,
-}));
-vi.mock('@bike4mind/services', async importOriginal => {
-  const actual = await importOriginal<typeof import('@bike4mind/services')>();
-  return {
-    ...actual,
-    dataLakeService: {
-      ...actual.dataLakeService,
-      detectLakeInconsistenciesModel: h.detectLakeInconsistenciesModel,
-      recordLakeFindings: h.recordLakeFindings,
-      MODEL_INCONSISTENCY_DETECTOR: 'model',
-      ContradictionSettlementError: h.ContradictionSettlementError,
+vi.mock('@bike4mind/services', () => ({
+  dataLakeService: {
+    detectLakeInconsistenciesModel: h.detectLakeInconsistenciesModel,
+    recordLakeFindings: h.recordLakeFindings,
+    MODEL_INCONSISTENCY_DETECTOR: 'model',
+    ContradictionSettlementError: h.ContradictionSettlementError,
+    // The real resolver, not a stub: the point of the owner tests below is that this handler routes
+    // spend through the same owner rule as the rest of the lake surface, so stubbing it would assert
+    // only that the handler calls something.
+    resolveEffectiveOwnerIds: (
+      lakeDoc: { createdByUserId: string },
+      grants: { principalType: string; principalId: string; role: string }[] = []
+    ) => {
+      const owners = grants.filter(g => g.principalType === 'user' && g.role === 'owner').map(g => g.principalId);
+      return owners.length > 0 ? owners : [lakeDoc.createdByUserId];
     },
-    apiKeyService: { getEffectiveLLMApiKeys: h.getEffectiveLLMApiKeys },
-  };
-});
+  },
+  apiKeyService: { getEffectiveLLMApiKeys: h.getEffectiveLLMApiKeys },
+}));
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: { getSettingsValue: h.getSettingsValue },
   apiKeyRepository: {},
@@ -75,22 +68,11 @@ vi.mock('@bike4mind/database', () => ({
   fabFileChunkRepository: {},
   fabFileRepository: {},
   userRepository: { findById: h.findUserById },
-  spendFreezeRepository: { findActiveForSubject: h.findSpendFreeze },
 }));
 
 import { ForbiddenError } from '@bike4mind/utils';
 import { AI_ACCESS_REVOKED_MESSAGE } from '@bike4mind/services/userService/accountState';
 import { dispatch } from './lakeInconsistencyModelDetection';
-
-const usageModel: ModelInfo = {
-  id: 'test-model',
-  name: 'Test model',
-  type: 'text',
-  backend: ModelBackend.OpenAI,
-  contextWindow: 100_000,
-  max_tokens: 4096,
-  pricing: { 100000: { input: 1e-6, output: 2e-6, cache_read: 0.1e-6, cache_write: 1.25e-6 } },
-};
 
 const lake = { id: 'lakeDoc1', datalakeTag: 'datalake:acme', createdByUserId: 'owner1' };
 
@@ -125,18 +107,7 @@ beforeEach(() => {
   h.getEffectiveLLMApiKeys.mockResolvedValue({});
   h.listGrantsByLake.mockResolvedValue([]);
   h.findUserById.mockImplementation(async (id: string) => ({ id }));
-  h.createCompletionMeter.mockReturnValue(async () => {
-    throw new Error('Automatic detection must not reserve credits');
-  });
-  h.createModelAdmission.mockResolvedValue({ assert: h.assertModel });
-  h.assertModel.mockResolvedValue(undefined);
-  h.findOrganization.mockResolvedValue({ id: 'org1' });
-  h.recordUsage.mockResolvedValue(null);
-  h.findSpendFreeze.mockResolvedValue(null);
-  h.createUsageStore.mockReturnValue({
-    findOrganizationById: h.findOrganization,
-    usageEvents: { record: h.recordUsage },
-  });
+  h.createCompletionMeter.mockReturnValue('owner-meter');
 });
 
 describe('lakeInconsistencyModelDetection queue handler (#3057)', () => {
@@ -147,7 +118,7 @@ describe('lakeInconsistencyModelDetection queue handler (#3057)', () => {
     expect(h.detectLakeInconsistenciesModel.mock.calls[0][0]).toBe(lake);
   });
 
-  it('attributes model keys and usage to the effective owner after a transfer', async () => {
+  it('bills the effective owner, not the creator, when the lake has been transferred', async () => {
     // A transferred lake still carries its original createdByUserId. Charging that is charging the
     // person it was transferred away from - resolveEffectiveOwnerIds is the rule the rest of the lake
     // surface already uses to answer who pays, and `endUserId` must carry the same id to the provider.
@@ -159,115 +130,18 @@ describe('lakeInconsistencyModelDetection queue handler (#3057)', () => {
     expect(h.detectLakeInconsistenciesModel.mock.calls[0][1].endUserId).toBe('newOwner');
   });
 
-  it('records model usage without reserving or debiting the effective owner', async () => {
+  it("meters every model call against the effective owner's credits", async () => {
     h.listGrantsByLake.mockResolvedValue([{ principalType: 'user', principalId: 'newOwner', role: 'owner' }]);
-    h.findUserById.mockResolvedValue({ id: 'newOwner', credits: 0 });
+
     await invoke();
-    expect(h.createCompletionMeter).not.toHaveBeenCalled();
-    const meter: CompletionMeter = h.detectLakeInconsistenciesModel.mock.calls[0][1].meter;
-    const completion = await meter(usageModel, [], 100, [usageModel]);
-    expect(h.createModelAdmission).toHaveBeenCalledWith({ id: 'newOwner', credits: 0 }, [usageModel], true);
-    expect(h.assertModel).toHaveBeenCalledExactlyOnceWith(usageModel.id);
-    await expect(completion.settle({ inputTokens: 1000, outputTokens: 100 })).resolves.toBe(0);
-    await completion.refund();
-    expect(h.recordUsage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userId: 'newOwner',
-        ownerId: 'newOwner',
-        ownerType: CreditHolderType.User,
-        dataLakeId: lake.id,
-        creditsCharged: 0,
-        inputTokens: 1000,
-        outputTokens: 100,
-        costUsd: expect.any(Number),
-      })
+
+    expect(h.createCompletionMeter).toHaveBeenCalledExactlyOnceWith(
+      { id: 'newOwner' },
+      expect.anything(),
+      'data lake inconsistency detection',
+      { systemModel: true }
     );
-    expect(h.recordUsage.mock.calls[0][0].costUsd).toBeGreaterThan(0);
-    expect(h.createUsageStore).toHaveBeenCalledWith({ lookupTimeoutMS: 1000, writeTimeoutMS: 3000 });
-  });
-
-  it('attributes usage to the owners organization and preserves cache counters', async () => {
-    h.findUserById.mockResolvedValue({ id: 'owner1', organizationId: 'org1', credits: 0 });
-    await invoke();
-    const meter: CompletionMeter = h.detectLakeInconsistenciesModel.mock.calls[0][1].meter;
-    const completion = await meter(usageModel, [], 100, [usageModel]);
-    await completion.settle({
-      inputTokens: 100,
-      outputTokens: 20,
-      cacheReadInputTokens: 50,
-      cacheCreationInputTokens: 10,
-    });
-    expect(h.recordUsage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        ownerId: 'org1',
-        ownerType: CreditHolderType.Organization,
-        creditsCharged: 0,
-        cachedInputTokens: 50,
-        cacheWriteTokens: 10,
-      })
-    );
-  });
-
-  it('does not invent usage or a charge when no tokens were reported', async () => {
-    await invoke();
-    const meter: CompletionMeter = h.detectLakeInconsistenciesModel.mock.calls[0][1].meter;
-    const completion = await meter(usageModel, [], 100);
-    await expect(completion.settle({})).resolves.toBe(0);
-    expect(h.createUsageStore).not.toHaveBeenCalled();
-    expect(h.recordUsage).not.toHaveBeenCalled();
-  });
-
-  it.each(['missing', 'lookup-failure', 'write-failure'])(
-    'does not replay inference or book personally after usage %s',
-    async failure => {
-      h.findUserById.mockResolvedValue({ id: 'owner1', organizationId: 'org1' });
-      if (failure === 'missing') h.findOrganization.mockResolvedValue(null);
-      if (failure === 'lookup-failure') h.findOrganization.mockRejectedValue(new Error('lookup failed'));
-      if (failure === 'write-failure') h.recordUsage.mockRejectedValue(new Error('write failed'));
-      let providerCalls = 0;
-      h.detectLakeInconsistenciesModel.mockImplementation(
-        async (_lake: unknown, adapters: { meter: CompletionMeter }) => {
-          const completion = await adapters.meter(usageModel, [], 100);
-          await withMeteredCompletion(completion, { inputTokens: 100 }, async () => {
-            providerCalls++;
-          });
-          return emptyResult;
-        }
-      );
-      await expect(invoke()).resolves.toBeUndefined();
-      expect(providerCalls).toBe(1);
-      expect(h.detectLakeInconsistenciesModel).toHaveBeenCalledOnce();
-      if (failure !== 'write-failure') expect(h.recordUsage).not.toHaveBeenCalled();
-      expect(h.loggerWarn).toHaveBeenCalled();
-    }
-  );
-
-  it('preserves the read-only owner and organization spend freeze without reserving credits', async () => {
-    h.findUserById.mockResolvedValue({ id: 'owner1', organizationId: 'org1', credits: 0 });
-    h.findSpendFreeze.mockResolvedValue({
-      scopeType: CreditHolderType.Organization,
-      frozenAt: new Date('2026-01-01T00:00:00Z'),
-    });
-    await invoke();
-    const meter: CompletionMeter = h.detectLakeInconsistenciesModel.mock.calls[0][1].meter;
-    await expect(meter(usageModel, [], 100)).rejects.toMatchObject({ additionalInfo: { errorCode: 'spend_frozen' } });
-    expect(h.findSpendFreeze).toHaveBeenCalledExactlyOnceWith({
-      userId: 'owner1',
-      organizationId: 'org1',
-      apiKeyId: null,
-    });
-    expect(h.createCompletionMeter).not.toHaveBeenCalled();
-    expect(h.recordUsage).not.toHaveBeenCalled();
-  });
-
-  it('preserves AI and model admission before any usage callback is returned', async () => {
-    const refusal = new ForbiddenError(AI_ACCESS_REVOKED_MESSAGE);
-    h.assertModel.mockRejectedValue(refusal);
-    await invoke();
-    const meter: CompletionMeter = h.detectLakeInconsistenciesModel.mock.calls[0][1].meter;
-    await expect(meter(usageModel, [], 100)).rejects.toBe(refusal);
-    expect(h.recordUsage).not.toHaveBeenCalled();
-    expect(h.createCompletionMeter).not.toHaveBeenCalled();
+    expect(h.detectLakeInconsistenciesModel.mock.calls[0][1].meter).toBe('owner-meter');
   });
 
   it('drops the run, releasing the lease, when the owner account is gone', async () => {
@@ -281,7 +155,7 @@ describe('lakeInconsistencyModelDetection queue handler (#3057)', () => {
     expect(h.releaseModelInconsistencyRun).toHaveBeenCalledOnce();
   });
 
-  it('preserves terminal downstream refusal handling without retries', async () => {
+  it('consumes the message when the owner cannot pay, instead of retrying into the DLQ', async () => {
     h.detectLakeInconsistenciesModel.mockRejectedValue(
       Object.assign(new Error('no credits'), { additionalInfo: { errorCode: 'insufficient_credits' } })
     );
@@ -304,7 +178,7 @@ describe('lakeInconsistencyModelDetection queue handler (#3057)', () => {
     h.detectLakeInconsistenciesModel.mockRejectedValue(new h.ContradictionSettlementError(ledgerDown));
 
     await expect(invoke()).resolves.toBeUndefined();
-    expect(h.loggerError).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('could not finalize'), {
+    expect(h.loggerError).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('could not settle'), {
       dataLakeId: lake.id,
       cause: ledgerDown,
     });
@@ -318,7 +192,7 @@ describe('lakeInconsistencyModelDetection queue handler (#3057)', () => {
     expect(h.releaseModelInconsistencyRun).toHaveBeenCalledOnce();
   });
 
-  it('attributes usage to the creator when the lake carries no owner grant', async () => {
+  it('bills the creator when the lake carries no owner grant', async () => {
     await invoke();
 
     expect(h.getEffectiveLLMApiKeys).toHaveBeenCalledWith('owner1', expect.anything(), expect.anything());
