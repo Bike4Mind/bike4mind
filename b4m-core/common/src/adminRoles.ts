@@ -91,8 +91,8 @@ export const ADMIN_ROLE_TEMPLATES = [
   {
     id: 'billing',
     name: 'Billing',
-    description: 'Support lookups plus credit adjustments and subscription changes.',
-    permissions: ['support:read', 'credits:adjust'],
+    description: 'Support lookups, credit adjustments, subscription changes and revenue and credit analytics.',
+    permissions: ['support:read', 'credits:adjust', 'analytics:read'],
   },
   {
     id: 'trust-and-safety',
