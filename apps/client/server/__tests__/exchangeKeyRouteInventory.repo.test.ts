@@ -226,6 +226,7 @@ const ALLOWED_ENDPOINTS = [
   'GET /api/v1/functions/mine',
   'GET /api/agent-executions/:id',
   'POST /api/blog/generate-featured-image',
+  'POST /api/briefcase/catalog',
   'POST /api/mementos/create',
   'GET /api/mementos',
   'GET /api/organizations',
@@ -250,6 +251,7 @@ const UNRESOLVABLE_DOOR_ALLOWLIST: Record<string, string> = {
 const REFUSING_ROUTES = [
   'agent-executions/[id]/index.ts',
   'blog/generate-featured-image.ts',
+  'briefcase/catalog.ts',
   'gears/status.ts',
   'mementos/create.ts',
   'mementos/index.ts',

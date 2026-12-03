@@ -202,7 +202,6 @@ export const KNOWN_UNPOSTURED = new Set<string>([
   'sessions/favorites.ts',
   'sessions/recent-proactive-messages.ts',
   'sessions/shared.ts',
-  // Mixed audience: user-readable keys need authentication only; the full catalog also requires ADMIN scope.
   'slack/oauth/callback.ts',
   'slack/oauth/user-link/initiate.ts',
   'slack/oauth/workspaces.ts',

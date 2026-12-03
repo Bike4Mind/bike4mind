@@ -1,4 +1,3 @@
-import { ApiKeyScope } from '@bike4mind/common';
 import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { Request, Response } from 'express';
 import { Memento, apiKeyRepository, adminSettingsRepository } from '@bike4mind/database';
@@ -12,7 +11,7 @@ import { CreateMementoSchema } from '@server/validators/mementoValidators';
 import { describeMementoValidationError } from '@server/validators/mementoModelValidation';
 import { apiKeyService } from '@bike4mind/services';
 import { getSettingsByNames } from '@bike4mind/utils';
-import { MEMENTO_EMBEDDING_ID, isZodError } from '@bike4mind/common';
+import { ApiKeyScope, MEMENTO_EMBEDDING_ID, isZodError } from '@bike4mind/common';
 import { generateMementoSummaryEmbedding } from '@bike4mind/server-utils/utils/mementoEmbedding';
 
 const handler = baseApi({

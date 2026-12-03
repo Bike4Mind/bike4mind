@@ -1,5 +1,3 @@
-import { ApiKeyScope } from '@bike4mind/common';
-import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 /**
  * GET /api/agent-executions/[id] - return the iteration trace for an agent run.
  *
@@ -14,6 +12,8 @@ import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
  * credits) since they're not relevant to the user-facing trace.
  */
 
+import { ApiKeyScope } from '@bike4mind/common';
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import type { Request } from 'express';
 import { baseApi } from '@server/middlewares/baseApi';
 import { BadRequestError, NotFoundError, UnauthorizedError } from '@bike4mind/server-utils/utils/errors';

@@ -1,9 +1,9 @@
-import { ApiKeyScope } from '@bike4mind/common';
-import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
-import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 // GET /api/organizations
 // Index route to get all organizations
 
+import { ApiKeyScope } from '@bike4mind/common';
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
+import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { baseApi } from '@server/middlewares/baseApi';
 import { Request } from 'express';
 import qs from 'qs';

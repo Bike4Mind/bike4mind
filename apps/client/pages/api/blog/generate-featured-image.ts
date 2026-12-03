@@ -1,9 +1,9 @@
-import { ApiKeyScope } from '@bike4mind/common';
 import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { Request } from 'express';
 import { baseApi } from '@client/server/middlewares/baseApi';
 import { randomUUID } from 'crypto';
 import {
+  ApiKeyScope,
   ImageModels,
   ModelInfo,
   UnprocessableEntityError,
@@ -124,7 +124,7 @@ const handler = baseApi({
     if (imageModelId === ImageModels.GPT_IMAGE_1 && cleanPrompt.length > 1000) {
       const originalLength = cleanPrompt.length;
       cleanPrompt = cleanPrompt.substring(0, 980) + '...';
-      imageLogger.warn(`[Blog Image] Truncated prompt for GPT-Image-1: ${originalLength} → ${cleanPrompt.length}`);
+      imageLogger.warn(`[Blog Image] Truncated prompt for GPT-Image-1: ${originalLength} -> ${cleanPrompt.length}`);
     }
 
     // Determine optimal parameters based on model

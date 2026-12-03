@@ -749,7 +749,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/briefcase/catalog` | POST | jwt+key | `admin:*` | - | no | - | 1: `hooks/data/briefcase.ts` |
+| `/api/briefcase/catalog` | POST | jwt+key | `admin:*`, `ai:chat`, `ai:generate` | - | no | - | 1: `hooks/data/briefcase.ts` |
 | `/api/briefcase/prompts` | POST | jwt+key | - | - | no | - | 2: `hooks/data/briefcase.ts`, `hooks/data/organizationLibrary.ts` |
 | `/api/briefcase/prompts/[id]` | GET, PUT, DELETE | jwt+key | - | - | no | - | 1: `hooks/data/briefcase.ts` |
 

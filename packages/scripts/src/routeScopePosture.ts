@@ -22,16 +22,29 @@ export const UNCLASSIFIED_REASONS = {
 /** A route can install the API-key shim itself (e.g. under `auth: false`). */
 const DIRECT_KEY_SHIM = /\bapiKeyAuth\s*\(/;
 
-/**
- * A hand-mounted shim built with a literal scope list gates keys like a baseApi door. Mirrors the
- * client's apiKeyScopePostureCoverage.test.ts: one unscoped shim (`apiKeyAuth()`, a bare
- * `optionalAuth`) anywhere in the file leaves the route unscoped.
- */
-const SCOPED_KEY_SHIM = /\b(?:apiKeyAuth|createOptionalAuth)\s*\(\s*\[/;
-const UNSCOPED_KEY_SHIM = /\b(?:apiKeyAuth|createOptionalAuth)\s*\(\s*\)|\.use\(\s*optionalAuth\s*\)/;
+const KEY_SHIM_FACTORIES = new Set(['apiKeyAuth', 'createOptionalAuth']);
 
+/**
+ * A hand-mounted key shim built with a non-empty scope-list literal gates keys like a baseApi door.
+ * Any other shim call (no list, `undefined`, a variable) or any reference to the unscoped
+ * `optionalAuth` leaves the route unscoped. Mirrors the client's apiKeyScopePostureCoverage.test.ts.
+ */
 function hasOnlyScopedKeyShims(source: string): boolean {
-  return SCOPED_KEY_SHIM.test(source) && !UNSCOPED_KEY_SHIM.test(source);
+  const file = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let scoped = 0;
+  let unscoped = 0;
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && KEY_SHIM_FACTORIES.has(node.expression.text)) {
+      const [first] = node.arguments;
+      if (first && ts.isArrayLiteralExpression(first) && first.elements.length > 0) scoped += 1;
+      else unscoped += 1;
+    } else if (ts.isIdentifier(node) && node.text === 'optionalAuth' && !ts.isImportSpecifier(node.parent)) {
+      unscoped += 1;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return scoped > 0 && unscoped === 0;
 }
 
 function hasSeveralRouters(source: string): boolean {

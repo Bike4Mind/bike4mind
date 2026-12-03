@@ -1,6 +1,6 @@
-import { ApiKeyScope } from '@bike4mind/common';
 // packages/server/api/prompts/index.ts
 
+import { ApiKeyScope } from '@bike4mind/common';
 import { Prompt, promptRepository } from '@bike4mind/database';
 import { promptService } from '@bike4mind/services';
 import { asyncHandler } from '@server/middlewares/asyncHandler';

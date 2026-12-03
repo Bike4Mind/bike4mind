@@ -19,7 +19,7 @@ const ROUTE_SCOPES: Record<string, ApiKeyScope[]> = {
   'agent-executions/[id]/index.ts': [A.AI_CHAT, A.AI_GENERATE, A.ADMIN],
   'api-keys/index.ts': [A.API_KEYS_MANAGE, A.ADMIN],
   'blog/generate-featured-image.ts': [A.AI_GENERATE, A.ADMIN],
-  'briefcase/catalog.ts': [A.ADMIN],
+  'briefcase/catalog.ts': [A.AI_CHAT, A.AI_GENERATE, A.ADMIN],
   'cc-bridge/agents.ts': [A.ADMIN],
   'mementos/create.ts': [A.AI_GENERATE, A.ADMIN],
   'mementos/index.ts': [A.ME_READ, A.ADMIN],
@@ -74,6 +74,22 @@ describe.each(Object.entries(ROUTE_SCOPES))('%s', (route, expected) => {
     expect(decideScopeGate(declared, [A.READ_FILES], NO_STAGING, undefined, { grandfathered: true }).outcome).toBe(
       'legacyAllow'
     );
+  });
+});
+
+/** Scopes a connected-app key can hold (pages/api/oauth/ai-token.ts mints them). */
+const EXCHANGE_KEY_SCOPES: readonly ApiKeyScope[] = [A.ME_READ, A.AI_GENERATE];
+// A router method link starts its line (`  .get(`) or follows the options object (`}).get(`).
+const METHOD_LINK = /(?:^\s*|\}\))\.(?:get|post|put|patch|delete)\s*(?:<[^(]*>)?\s*\(/gm;
+const EXCHANGE_REFUSAL = /\bif \(refuseExchangeKey\(req, res\)\) return;/g;
+
+describe.each(
+  Object.entries(ROUTE_SCOPES).filter(([, scopes]) => scopes.some(scope => EXCHANGE_KEY_SCOPES.includes(scope)))
+)('%s', route => {
+  // The inventory test checks the refusal per file; a mixed route needs one in every method.
+  it('refuses a connected-app key in every method handler', () => {
+    const code = readRoute(route);
+    expect(code.match(EXCHANGE_REFUSAL)?.length).toBe(code.match(METHOD_LINK)?.length);
   });
 });
 

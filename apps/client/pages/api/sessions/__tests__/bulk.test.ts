@@ -535,7 +535,7 @@ describe('POST /api/sessions/bulk - tags', () => {
   });
 
   it.each(['addTags', 'generateTags'])('refuses %s for an API key without notebooks:write', async action => {
-    withScopes([]);
+    withScopes(['notebooks:read']);
     const { req, res } = fireWith('POST', { action, sessionIds: [id(1)], tags: ['t'] });
     await handler(req, res);
 

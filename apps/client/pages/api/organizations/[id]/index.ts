@@ -140,6 +140,14 @@ const handler = baseApi({
   .get(
     asyncHandler<{}, unknown, unknown, { id?: string }>(async (req, res) => {
       if (refuseExchangeKey(req, res)) return;
+      assertApiKeyScope(
+        req,
+        [ApiKeyScope.ME_READ, ApiKeyScope.ADMIN],
+        'This API key cannot read organizations; me:read is required',
+        {
+          grandfatherLegacyKeys: true,
+        }
+      );
       const orgId = req.query.id!;
 
       const organization = await organizationService.get(

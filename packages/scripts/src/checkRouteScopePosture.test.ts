@@ -68,8 +68,20 @@ describe('classifyScopePosture', () => {
     }
     const mixed = 'baseApi({ auth: false }).use(createOptionalAuth([S])).use(optionalAuth).get(h);';
     expect(classifyScopePosture(analysis({ auth: ['optional'] }), mixed)).toEqual({ kind: 'unscoped' });
-    const emptyFactory = 'baseApi({ auth: false }).use(createOptionalAuth()).get(h);';
-    expect(classifyScopePosture(analysis({ auth: ['optional'] }), emptyFactory)).toEqual({ kind: 'unscoped' });
+    const unscoped = [
+      'baseApi({ auth: false }).use(createOptionalAuth()).get(h);',
+      'baseApi({ auth: false }).use(createOptionalAuth(undefined)).get(h);',
+      'baseApi({ auth: false }).use(createOptionalAuth([S])).post(optionalAuth, h);',
+      'baseApi({ auth: false }).use(createOptionalAuth([S])).use([optionalAuth]).get(h);',
+      'const a = apiKeyAuth([S]); const b = apiKeyAuth(undefined, [T]); baseApi({ auth: false });',
+      'baseApi({ auth: false }).use(createOptionalAuth([])).get(h);',
+    ];
+    for (const source of unscoped) {
+      expect(classifyScopePosture(analysis({ auth: ['optional'] }), source)).toEqual({ kind: 'unscoped' });
+    }
+    const commentOnly =
+      '// optionalAuth used to be here\nbaseApi({ auth: false }).use(createOptionalAuth([S])).get(h);';
+    expect(classifyScopePosture(analysis({ auth: ['optional'] }), commentOnly)).toEqual({ kind: 'scoped' });
   });
 
   it('counts generic baseApi calls when checking for several routers', () => {
