@@ -92,7 +92,7 @@ export const SETTING_KEYWORDS: Record<SettingId, string> = {
   'orchestrator-sound-mix': 'volume chime audio sound pack events',
   'spawn-location': 'worktree branch folder new session spawn handoff',
   'worktree-default': 'worktree branch folder git',
-  'pr-automation-defaults': 'pull request pr auto fix merge archive default automation',
+  'pr-automation-defaults': 'pull request pr auto fix merge archive review reviewer default automation',
   'autofix-attempts': 'auto fix autofix ci retries pull request',
   'turn-extensions': 'long running turn budget credits extend',
   'orchestration-policy': 'worker models orchestrate orchestration upgrade helper',
