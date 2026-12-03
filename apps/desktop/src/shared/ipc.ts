@@ -86,7 +86,7 @@ import type { ModelLoadOffer, ModelSettings, UnsupportedModelSetting } from './m
 import type { DevLogErrorReport, DevLogRecord, DevLogSnapshot } from './devLog';
 import type { ShareDirectoryResult } from './directoryRequest';
 import type { PrActionResult, PrBarState, PrOption, PrSummaryEvent } from './pullRequest';
-import type { PrAutomationDefaults } from './prAutomationDefaults';
+import type { PrAutomationDefaults, PrDefaultKey } from './prAutomationDefaults';
 import type { ReviewRecordEvent } from './reviewStatus';
 import type { LocalContextFit, LocalContextSetting } from './localContextSetting';
 import type { SpawnLocation } from './spawnLocation';
@@ -1486,7 +1486,7 @@ export interface DesktopApi {
     setAutoFixAttempts(attempts: number): Promise<number>;
     getAutomationDefaults(): Promise<PrAutomationDefaults>;
     /** Answers with every default as saved. */
-    setAutomationDefault(option: PrOption, enabled: boolean): Promise<PrAutomationDefaults>;
+    setAutomationDefault(option: PrDefaultKey, enabled: boolean): Promise<PrAutomationDefaults>;
     onStateChanged(listener: (state: PrBarState) => void): () => void;
     /** Every conversation's PR icon for the sidebar, from what main already knows. */
     getSummaries(): Promise<PrSummaryEvent[]>;

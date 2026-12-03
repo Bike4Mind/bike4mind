@@ -3,8 +3,12 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PrOption } from '@shared/pullRequest';
-import { DEFAULT_PR_AUTOMATIONS, type PrAutomationDefaults } from '@shared/prAutomationDefaults';
+import {
+  DEFAULT_PR_AUTOMATIONS,
+  PR_DEFAULT_KEYS,
+  type PrAutomationDefaults,
+  type PrDefaultKey,
+} from '@shared/prAutomationDefaults';
 import { desktopTheme } from '../theme';
 import {
   PrAutomationDefaultsSettings,
@@ -25,7 +29,7 @@ window.matchMedia ??= ((query: string) => ({
 })) as typeof window.matchMedia;
 
 const getAutomationDefaults = vi.fn<() => Promise<PrAutomationDefaults>>();
-const setAutomationDefault = vi.fn<(option: PrOption, enabled: boolean) => Promise<PrAutomationDefaults>>();
+const setAutomationDefault = vi.fn<(option: PrDefaultKey, enabled: boolean) => Promise<PrAutomationDefaults>>();
 
 function Harness() {
   const [defaults, save, error] = usePrAutomationDefaults();
@@ -73,15 +77,26 @@ afterEach(async () => {
 });
 
 describe('PrAutomationDefaultsSettings', () => {
-  it('shows all three off, and saves one that is switched on', async () => {
+  it('shows every default off, and saves one that is switched on', async () => {
     expect(byTestId('summary')?.textContent).toBe('All off for new pull requests');
     for (const id of ['autofix', 'automerge', 'autoarchive']) {
       expect(byTestId(`settings-pr-default-${id}-switch`)?.checked).toBe(false);
+      expect(byTestId(`settings-pr-review-default-${id === 'autofix' ? 'autoreview' : id}-switch`)?.checked).toBe(
+        false
+      );
     }
     await act(async () => byTestId('settings-pr-default-autoarchive-switch')?.click());
     expect(setAutomationDefault).toHaveBeenCalledWith('autoArchive', true);
     expect(byTestId('settings-pr-default-autoarchive-switch')?.checked).toBe(true);
-    expect(byTestId('summary')?.textContent).toBe('1 of 3 on for new pull requests');
+    expect(byTestId('summary')?.textContent).toBe('1 of 6 on for new pull requests');
+  });
+
+  it('saves a review default from its own group', async () => {
+    expect(byTestId('settings-pr-defaults-review')?.textContent).toContain('Pull requests you review');
+    await act(async () => byTestId('settings-pr-review-default-autoreview-switch')?.click());
+    expect(setAutomationDefault).toHaveBeenCalledWith('reviewAutoReview', true);
+    expect(byTestId('settings-pr-review-default-autoreview-switch')?.checked).toBe(true);
+    expect(byTestId('settings-pr-default-autofix-switch')?.checked).toBe(false);
   });
 
   it('says when the value could not be saved', async () => {
@@ -100,8 +115,7 @@ describe('PrAutomationDefaultsSettings', () => {
   });
 
   it('says when all are on', () => {
-    expect(prAutomationDefaultsSummary({ autoFix: true, autoMerge: true, autoArchive: true })).toBe(
-      'All on for new pull requests'
-    );
+    const allOn = Object.fromEntries(PR_DEFAULT_KEYS.map(key => [key, true])) as PrAutomationDefaults;
+    expect(prAutomationDefaultsSummary(allOn)).toBe('All on for new pull requests');
   });
 });

@@ -39,7 +39,7 @@ import {
   prAutomationDefaultsSummary,
   usePrAutomationDefaults,
 } from './PrAutomationDefaultsSettings';
-import type { PrAutomationDefaults, PrDefaultOption } from '@shared/prAutomationDefaults';
+import type { PrAutomationDefaults, PrDefaultKey } from '@shared/prAutomationDefaults';
 import { TurnExtensionsSettings, turnExtensionsSummary, useTurnExtensions } from './TurnExtensionsSettings';
 import { shellSandboxSummary, useShellSandbox } from './ShellSandboxSetting';
 import type { ShellSandboxSetting } from '@shared/chat';
@@ -241,7 +241,7 @@ function worktreeEntry(enabled: boolean, toggle: () => void): ConfigEntry {
 
 function prAutomationDefaultsEntry(
   defaults: PrAutomationDefaults | null,
-  onChange: (option: PrDefaultOption, enabled: boolean) => void,
+  onChange: (option: PrDefaultKey, enabled: boolean) => void,
   error: string | null
 ): ConfigEntry {
   return {
@@ -250,7 +250,7 @@ function prAutomationDefaultsEntry(
     label: 'Pull request automations',
     summary: prAutomationDefaultsSummary(defaults),
     description:
-      'Which boxes on the pull request bar start ticked when a conversation gets a new pull request. You can still change them for each one.',
+      'Which boxes on the pull request bar start ticked when a conversation gets a new pull request: one set for your own, one for pull requests you review. You can still change them for each one.',
     control: <PrAutomationDefaultsSettings defaults={defaults} onChange={onChange} error={error} />,
   };
 }

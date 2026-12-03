@@ -35,7 +35,12 @@ import type { ReviewTracker } from './ReviewTracker';
 import type { PrGithub } from './github';
 import { shouldAutoArchive } from './autoArchive';
 import { DEFAULT_AUTO_FIX_ATTEMPTS, parseAutoFixAttempts } from '@shared/autoFixSetting';
-import { PR_AUTOMATION_OPTIONS, type PrAutomationDefaults } from '@shared/prAutomationDefaults';
+import {
+  PR_AUTOMATION_OPTIONS,
+  PR_REVIEW_AUTOMATION_KEYS,
+  PR_REVIEW_DEFAULT_OPTION,
+  type PrAutomationDefaults,
+} from '@shared/prAutomationDefaults';
 import { SHELL_TOOLS, autoFixBudget, planAutoFix } from './autoFix';
 import { AUTO_REVIEW_SETTLE_MS, autoReviewBudget, planAutoReview } from './autoReview';
 import { desktopMergeReadiness } from './autoMerge';
@@ -434,21 +439,26 @@ export class PrMonitor {
    * Switch on what Settings says a new PR starts with, through setOption as if each box were
    * ticked. Waits for the first read so a PR already merged or closed gets nothing, and skips a
    * binding replaced meanwhile. A refused auto-merge shows its reason under the unchecked box.
-   * The defaults are for the user's own PRs: a reviewer bar, settled by that first read, gets none.
+   * The first read also settles the role, which picks the set: the author defaults for the user's
+   * own PR, the review defaults for someone else's.
    */
   protected async applyAutomationDefaults(sessionId: string, bound: PrBinding): Promise<void> {
     const read = this.deps.automationDefaults;
     if (!read) return;
     const defaults = await read();
-    const wanted = PR_AUTOMATION_OPTIONS.filter(option => defaults[option]);
-    if (wanted.length === 0) return;
+    const authorWanted = PR_AUTOMATION_OPTIONS.filter(option => defaults[option]);
+    const reviewWanted = PR_REVIEW_AUTOMATION_KEYS.filter(key => defaults[key]).map(
+      key => PR_REVIEW_DEFAULT_OPTION[key]
+    );
+    if (authorWanted.length === 0 && reviewWanted.length === 0) return;
     await this.read(sessionId);
-    for (const option of wanted) {
+    const reviewer = isReviewerBinding(await this.deps.store.get(sessionId));
+    for (const option of reviewer ? reviewWanted : authorWanted) {
       const current = await this.deps.store.get(sessionId);
       if (!current || current.dismissed || current.boundAt !== bound.boundAt || !samePullRequest(current, bound)) {
         return;
       }
-      if (isReviewerBinding(current) || this.finished(sessionId, current)) return;
+      if (isReviewerBinding(current) !== reviewer || this.finished(sessionId, current)) return;
       if (current[option] === true) continue;
       const result = await this.setOption(sessionId, option, true);
       if (!result.ok && option === 'autoMerge') {
