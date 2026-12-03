@@ -446,8 +446,8 @@ Every published release carries three checks:
   `desktop-update-signing` environment) into `SHA256SUMS.txt.sig`, and `publish` refuses to release
   without it. `validate` bakes the public key into the published `install.sh`, which then refuses a
   release whose checksum list does not verify before it downloads any installer. The install command
-  fetches `install.sh` from the same release, so this check covers the installers and manifests
-  `install.sh` downloads, not `install.sh` itself. Serving `install.sh` from outside the release,
+  fetches `install.sh` from the same release, so this check covers the installer `install.sh`
+  downloads, not `install.sh` itself. Serving `install.sh` from outside the release,
   with the public key committed in source, is planned. ECDSA P-256 through
   `openssl dgst` is used because macOS ships LibreSSL, which verifies neither Ed25519 nor
   Sigstore bundles, and install.sh must not depend on `gh` being installed.
