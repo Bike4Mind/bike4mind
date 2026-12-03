@@ -277,17 +277,29 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
       const found = await inspect(session, ref);
       if (ref !== null && !found.exists)
         throw new Error(`No element with ref ${ref} in that window. Take a new app_snapshot.`);
-      if (ref === null && found.exists && found.secret && typesText(requireKey(input))) throw new Error(SECRET_REFUSAL);
-      if (found.exists && found.approval)
-        return approvalPrompt(app, ref ?? 'focus', found.label, found.approval.request);
+      if (!found.exists) return drivePrompt(app, action);
+      const key = ref === null ? requireKey(input) : null;
+      if (key !== null && found.secret && typesText(key)) throw new Error(SECRET_REFUSAL);
+      const answer = answerOf(found, ref, key);
+      if (answer) return approvalPrompt(app, answer.ref, answer.label, answer.request);
       return drivePrompt(app, action);
     });
   }
 
-  /** Refuses an activation the user did not see a card for, should the page have changed since. */
-  function assertActivationApproved(app: LaunchedApp, found: RefInspection, ref: string, context: ToolContext): void {
-    if (!found.exists || !found.approval) return;
-    if (context.approvedKey === approvalKey(app, ref, found.approval.request)) return;
+  /**
+   * Refuses an activation the user did not see a card for, should the page have changed since.
+   * `key` is the key pressed on the focused element, or null for a click on `ref`.
+   */
+  function assertActivationApproved(
+    app: LaunchedApp,
+    found: RefInspection,
+    ref: string | null,
+    key: string | null,
+    context: ToolContext
+  ): void {
+    if (!found.exists) return;
+    const answer = answerOf(found, ref, key);
+    if (!answer || context.approvedKey === approvalKey(app, answer.ref, answer.request)) return;
     throw new Error(UNAPPROVED_ANSWER);
   }
 
@@ -349,7 +361,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
           "Keeps running until stopped. The agent can see, click and type in this app's own windows until it closes; it cannot type passwords or one-time codes, and approvals inside the app still come to you.",
         ].join('\n'),
         ...(described ? { summary: described } : {}),
-        key: `${APP_LAUNCH_TOOL_NAME}\x00${cwd}\x00${command}`,
+        key: launchKey(cwd, command, plan.script),
         // As an unsandboxed bash_background: leaving the sandbox stops Full access too, and the
         // 'sandbox-escape' code keeps an allow rule from covering it (ChatService's rule check).
         reasons: [LAUNCH_ESCAPE_REASON],
@@ -371,6 +383,12 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
       const port = await deps.freePort();
       const plan = planLaunch(command, port, await deps.readScripts(cwd));
       if (!plan.ok) throw new Error(plan.reason);
+      // The script is read again here: one changed since the card (a write in the same reply, say) is not what was approved.
+      if (context.approvedKey !== launchKey(cwd, command, plan.script)) {
+        throw new Error(
+          'The package.json script changed after the user approved this launch, so it was not run. Call app_launch again so the user sees what it runs now.'
+        );
+      }
 
       const started = await registry.start({
         sessionId,
@@ -490,7 +508,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
       return withPage(app, optionalString(input, 'window'), true, async session => {
         const found = await inspect(session, ref);
         if (!found.exists) throw new Error(`No element with ref ${ref} in that window. Take a new app_snapshot.`);
-        assertActivationApproved(app, found, ref, context);
+        assertActivationApproved(app, found, ref, null, context);
         const outcome = await session.evaluate<ElementOutcome>(pageCall(CLICK_REF, ref));
         if (!outcome.ok) throw new Error(outcome.error);
         context.report?.label(`Clicked ${outcome.description}`);
@@ -524,8 +542,9 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         const found = await inspect(session, ref);
         if (!found.exists) throw new Error(`No element with ref ${ref} in that window. Take a new app_snapshot.`);
         if (found.secret) throw new Error(SECRET_REFUSAL);
-        const answers = input.submit === true ? submitAnswer(found) : null;
-        if (answers) return approvalPrompt(app, `${ref}:submit`, answers.label, answers.request);
+        // Typing alone answers nothing; `submit` presses Enter in the field, as app_press would.
+        const answer = input.submit === true ? answerOf(found, ref, 'Enter') : null;
+        if (answer) return approvalPrompt(app, answer.ref, answer.label, answer.request);
         return drivePrompt(app, 'Type');
       });
     },
@@ -537,10 +556,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         const found = await inspect(session, ref);
         if (!found.exists) throw new Error(`No element with ref ${ref} in that window. Take a new app_snapshot.`);
         if (found.secret) throw new Error(SECRET_REFUSAL);
-        const answers = input.submit === true ? submitAnswer(found) : null;
-        if (answers && context.approvedKey !== approvalKey(app, `${ref}:submit`, answers.request)) {
-          throw new Error(UNAPPROVED_ANSWER);
-        }
+        if (input.submit === true) assertActivationApproved(app, found, ref, 'Enter', context);
         const outcome = await session.evaluate<ElementOutcome>(pageCall(FILL_REF, ref, text));
         if (!outcome.ok) throw new Error(outcome.error);
         if (input.submit === true) await pressKey(session, 'Enter');
@@ -573,7 +589,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         if (!NAVIGATION_KEYS.has(key)) {
           const focused = await inspect(session, null);
           if (focused.exists && focused.secret && typesText(key)) throw new Error(SECRET_REFUSAL);
-          assertActivationApproved(app, focused, 'focus', context);
+          assertActivationApproved(app, focused, null, key, context);
         }
         await pressKey(session, key);
         context.report?.label(`Pressed ${key}`);
@@ -681,10 +697,29 @@ const SECRET_REFUSAL =
 const UNAPPROVED_ANSWER =
   "That control now answers the app's permission prompt, which the user did not approve. Nothing was done. Call the tool again so the user is asked.";
 
-/** What `submit` would answer: the field's own approval region, else its form's default submit button. */
-function submitAnswer(found: Extract<RefInspection, { exists: true }>): { request: string; label: string } | null {
-  if (found.approval) return { request: found.approval.request, label: 'Enter' };
-  return found.submitApproval;
+type Answer = { ref: string; label: string; request: string };
+
+/**
+ * The approval an action on `found` would answer, keyed by what it acts on: a click on `ref` or a
+ * key on the focused element (`ref` null) answers the element's own approval, and Enter also
+ * answers what its form's submit button or its dialog would. Null when it answers nothing.
+ */
+function answerOf(
+  found: Extract<RefInspection, { exists: true }>,
+  ref: string | null,
+  key: string | null
+): Answer | null {
+  const target = ref ?? 'focus';
+  if (found.approval) return { ref: target, label: found.label, request: found.approval.request };
+  if (key === 'Enter' && found.submitApproval) {
+    return { ref: `${target}:submit`, label: found.submitApproval.label, request: found.submitApproval.request };
+  }
+  return null;
+}
+
+/** One launch's approval: the script it runs is part of it, so a script edited after the card is caught. */
+function launchKey(cwd: string, command: string, script: string | undefined): string {
+  return `${APP_LAUNCH_TOOL_NAME}\x00${cwd}\x00${command}\x00${script ?? ''}`;
 }
 
 /** Whether a key changes the focused field's text, which a secret field never gets from the agent. */

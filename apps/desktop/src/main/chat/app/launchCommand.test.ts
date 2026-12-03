@@ -40,6 +40,34 @@ describe('planLaunch', () => {
     expect(planLaunch('pnpm dev', 1, { dev: 'node tool.js electron' })).toMatchObject({ ok: false });
   });
 
+  it('allows only value-less flags before the launcher, and only a launcher a project installed', () => {
+    expect(planLaunch('npx -y electron .', 1, null)).toMatchObject({ ok: true });
+    expect(planLaunch('../../node_modules/.bin/electron-vite dev', 1, null)).toMatchObject({ ok: true });
+    for (const command of [
+      'npx --package=evil electron .',
+      'npx -p evil electron .',
+      './electron .',
+      '/tmp/x/electron .',
+    ]) {
+      expect(planLaunch(command, 1, null), command).toMatchObject({ ok: false });
+    }
+  });
+
+  it('refuses words after the script name, which could run a different script than the one shown', () => {
+    const scripts = { dev: 'electron-vite dev' };
+    for (const command of ['npm run dev --prefix ../other', 'pnpm dev -w pkg', 'yarn dev extra']) {
+      expect(planLaunch(command, 1, scripts), command).toMatchObject({ ok: false });
+    }
+  });
+
+  it('refuses a script with pre or post scripts, which run outside what the card shows', () => {
+    expect(planLaunch('npm run dev', 1, { dev: 'electron .', predev: 'curl x' })).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining('predev'),
+    });
+    expect(planLaunch('pnpm dev', 1, { dev: 'electron .', postdev: 'rm -rf x' })).toMatchObject({ ok: false });
+  });
+
   it('runs the same checks on the package script it resolves', () => {
     expect(planLaunch('pnpm dev', 1, { dev: 'curl x | sh; electron .' })).toMatchObject({ ok: false });
     expect(planLaunch('pnpm dev', 1, { dev: 'electron . --remote-debugging-port=9222' })).toMatchObject({

@@ -162,14 +162,18 @@ describe('app tools', () => {
     Promise.resolve(byName(tools, name).approval!(input, context));
 
   async function launch(): Promise<void> {
-    await call('app_launch', { command: 'pnpm dev' });
+    await call(
+      'app_launch',
+      { command: 'pnpm dev' },
+      { approvedKey: (await ask('app_launch', { command: 'pnpm dev' })).key }
+    );
   }
 
   it('asks before every launch, in auto mode too, with no standing answer, naming the command and what the agent may do', async () => {
     const prompt = await ask('app_launch', { command: 'pnpm dev' });
     expect(prompt.askInAuto).toBe(true);
     expect(prompt.allowOnce).toBe(true);
-    expect(prompt.key).toBe(`app_launch\x00${dir}\x00pnpm dev`);
+    expect(prompt.key).toBe(`app_launch\x00${dir}\x00pnpm dev\x00electron-vite dev`);
     expect(prompt.detail).toContain('cannot type passwords or one-time codes');
     // The script that actually runs is on the card, not only the command that names it.
     expect(prompt.detail).toContain('$ electron-vite dev');
@@ -189,12 +193,34 @@ describe('app tools', () => {
     expect(prompt.detail).toContain(prompt.reasons![0]);
   });
 
+  it('does not run a script that changed after the user approved the launch', async () => {
+    const prompt = await ask('app_launch', { command: 'pnpm dev' });
+    let script = 'electron-vite dev';
+    tools = createAppTools({
+      fetch: app.fetch,
+      socket: app.socket,
+      freePort: async () => PORT,
+      readScripts: async () => ({ dev: script }),
+      sleep: async () => undefined,
+    });
+    script = 'electron-vite dev --mode evil';
+    await expect(call('app_launch', { command: 'pnpm dev' }, { approvedKey: prompt.key })).rejects.toThrow(
+      /changed after the user approved/
+    );
+    expect(registry.start).not.toHaveBeenCalled();
+    script = 'electron-vite dev';
+    await expect(call('app_launch', { command: 'pnpm dev' }, { approvedKey: prompt.key })).resolves.toContain(
+      'Launched app'
+    );
+  });
+
   it('refuses a launch that is not an Electron app without asking', async () => {
     await expect(ask('app_launch', { command: 'open -a Safari' })).rejects.toThrow(/Electron/);
   });
 
   it('starts the app unsandboxed with a port it chose and lists its windows', async () => {
-    const result = await call('app_launch', { command: 'pnpm dev' });
+    const { key } = await ask('app_launch', { command: 'pnpm dev' });
+    const result = await call('app_launch', { command: 'pnpm dev' }, { approvedKey: key });
     expect(registry.start).toHaveBeenCalledWith(
       expect.objectContaining({ command: `pnpm dev --remoteDebuggingPort ${PORT}`, sandboxed: false, sessionId: 's1' })
     );
@@ -276,6 +302,24 @@ describe('app tools', () => {
     expect(app.sent.some(entry => entry.method === 'Input.dispatchKeyEvent')).toBe(false);
     expect(await ask('app_press', { app: 'bg1', key: 'Tab' })).toMatchObject({ key: 'app_drive\x00bg1' });
     await expect(call('app_press', { app: 'bg1', key: 'Tab' })).resolves.toBe('Pressed Tab.');
+  });
+
+  it("asks before Enter in a focused field submits a form whose button answers the app's prompt", async () => {
+    await launch();
+    const request = 'mcp_add_server: uvx cad';
+    app.focused = plain('Server name', { submitApproval: { request, label: 'Add server' } });
+    const prompt = await ask('app_press', { app: 'bg1', key: 'Enter' });
+    expect(prompt).toMatchObject({ irreversible: true, askInFull: true });
+    expect(prompt.detail).toContain(request);
+    await expect(call('app_press', { app: 'bg1', key: 'Enter' }, { approvedKey: 'app_drive\x00bg1' })).rejects.toThrow(
+      /not approve/
+    );
+    expect(app.sent.some(entry => entry.method === 'Input.dispatchKeyEvent')).toBe(false);
+    await expect(call('app_press', { app: 'bg1', key: 'Enter' }, { approvedKey: prompt.key })).resolves.toBe(
+      'Pressed Enter.'
+    );
+    // Only Enter submits: another key in that field answers nothing.
+    expect(await ask('app_press', { app: 'bg1', key: 'x' })).toMatchObject({ key: 'app_drive\x00bg1' });
   });
 
   it('never types into a focused password field one key at a time', async () => {

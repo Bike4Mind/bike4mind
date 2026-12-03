@@ -38,6 +38,18 @@ export type RefInspection =
 export const INSPECT_REF = String.raw`function (ref) {
   function clean(value) { return (value || '').replace(/\s+/g, ' ').trim(); }
   function attr(node, name) { return (node.getAttribute(name) || '').toLowerCase(); }
+  // confirmPassword -> confirm-password, so a camelCase name meets SECRET_NAMES' word boundaries.
+  function nameWords(node, name) { return (node.getAttribute(name) || '').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase(); }
+  // closest() stops at a shadow root; a web component's button still sits inside the page's own card.
+  function closestAcross(node, selector) {
+    while (node) {
+      var found = node.closest(selector);
+      if (found) return found;
+      var root = node.getRootNode();
+      node = root && root.host ? root.host : null;
+    }
+    return null;
+  }
   function words(node) {
     // A button-like input is labelled by its value; any other field's value is what was typed, never a label.
     if (node.tagName === 'INPUT') {
@@ -49,32 +61,43 @@ export const INSPECT_REF = String.raw`function (ref) {
   var CONTROLS = 'button,[role=button],[role=menuitem],a,input[type=submit],input[type=button],input[type=image]';
   var ANSWER_WORDS = /^(allow|approve|always|deny|reject|don.t allow|let it|ok|okay|yes|continue|accept|trust)\b/i;
   var SECRET_NAMES = /(^|[^a-z0-9])(otp|pin|pincode|passcode|password|passwd|cvv|cvc|cc-[a-z-]+|security-code)([^a-z0-9]|$)/;
+  var DIALOG = '[role=dialog],[role=alertdialog],dialog';
+  var FRAMES = /^(IFRAME|FRAME|OBJECT|EMBED)$/;
   function approvalOf(node) {
-    var marked = node.closest('[data-agent-approval]');
-    var control = node.closest(CONTROLS);
-    var inDialog = !!control && !!control.closest('[role=dialog],[role=alertdialog],dialog');
+    var marked = closestAcross(node, '[data-agent-approval]');
+    var control = closestAcross(node, CONTROLS);
+    var inDialog = !!control && !!closestAcross(control, DIALOG);
     if (!marked && !inDialog && !(control && ANSWER_WORDS.test(words(control)))) return null;
-    var holder = marked || control.closest('[role=dialog],[role=alertdialog],dialog,section,article,li,form') || control.parentElement;
+    var holder = marked || closestAcross(control, DIALOG + ',section,article,li,form') || control.parentElement;
     var request = marked ? marked.getAttribute('data-agent-approval') : '';
     if (!request && holder) request = clean(holder.innerText || holder.textContent);
     return { request: clean(request).slice(0, 600) };
   }
   var el = ref === null ? (document.activeElement || document.body) : document.querySelector('[data-b4m-ref="' + ref + '"]');
   if (!el) return { exists: false };
+  while (ref === null && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
   var label = clean(words(el) || el.getAttribute('placeholder') || el.tagName.toLowerCase()).slice(0, 80);
   var editable = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable || attr(el, 'contenteditable') === 'true';
   var secret = editable && (
     attr(el, 'type') === 'password' ||
     /one-time-code|current-password|new-password|cc-/.test(attr(el, 'autocomplete')) ||
-    SECRET_NAMES.test(attr(el, 'name')) || SECRET_NAMES.test(attr(el, 'id'))
+    SECRET_NAMES.test(nameWords(el, 'name')) || SECRET_NAMES.test(nameWords(el, 'id'))
   );
   var approval = approvalOf(el);
+  // Focus inside an embedded frame cannot be read from here, so a key sent there is asked of the user.
+  if (!approval && ref === null && FRAMES.test(el.tagName)) {
+    approval = { request: 'A key press inside an embedded frame the agent cannot read: ' + label };
+  }
   if (approval && !approval.request) approval.request = label;
   var submitApproval = null;
   var submitter = el.form && el.form.querySelector('button:not([type]),button[type=submit],input[type=submit],input[type=image]');
   if (submitter) {
     var answers = approvalOf(submitter);
     if (answers) submitApproval = { request: answers.request || words(submitter), label: words(submitter).slice(0, 80) };
+  } else if (editable && !el.form) {
+    // A dialog's field with no form of its own: Enter there is the dialog's to handle, usually as its answer.
+    var dialog = closestAcross(el, DIALOG);
+    if (dialog) submitApproval = { request: clean(dialog.innerText || dialog.textContent).slice(0, 600), label: 'Enter' };
   }
   return { exists: true, label: label, secret: secret, approval: approval, submitApproval: submitApproval };
 }`;

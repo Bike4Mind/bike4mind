@@ -98,6 +98,46 @@ describe('INSPECT_REF', () => {
     expect(inspect('2')).toMatchObject({ approval: null, submitApproval: null });
   });
 
+  it('flags camelCase secret names', () => {
+    inPage(`
+      document.body.innerHTML =
+        '<input data-b4m-ref="1" name="confirmPassword">' +
+        '<input data-b4m-ref="2" id="otpCode">' +
+        '<input data-b4m-ref="3" name="userPin">' +
+        '<input data-b4m-ref="4" name="spinnerSpeed">';
+    `);
+    for (const ref of ['1', '2', '3']) expect(inspect(ref), ref).toMatchObject({ secret: true });
+    expect(inspect('4')).toMatchObject({ secret: false });
+  });
+
+  it('follows focus into a shadow root, and finds the approval around its host', () => {
+    inPage(`
+      document.body.innerHTML = '<div data-agent-approval="mcp_add_server: uvx cad"><x-allow></x-allow></div>';
+      var shadow = document.querySelector('x-allow').attachShadow({ mode: 'open' });
+      shadow.innerHTML = '<button>Add server</button>';
+      shadow.querySelector('button').focus();
+    `);
+    expect(inspect(null)).toMatchObject({ label: 'Add server', approval: { request: 'mcp_add_server: uvx cad' } });
+  });
+
+  it('asks about a key sent into an embedded frame, which cannot be read', () => {
+    inPage(`
+      document.body.innerHTML = '<iframe title="Sign in"></iframe>';
+      document.querySelector('iframe').focus();
+    `);
+    expect(inspect(null)).toMatchObject({ approval: { request: expect.stringContaining('embedded frame') } });
+  });
+
+  it('treats Enter in a dialog field with no form as answering the dialog', () => {
+    inPage(`
+      document.body.innerHTML = '<div role="dialog"><p>Name the token to revoke</p><input data-b4m-ref="1"></div>';
+    `);
+    expect(inspect('1')).toMatchObject({
+      approval: null,
+      submitApproval: { request: expect.stringContaining('Name the token to revoke'), label: 'Enter' },
+    });
+  });
+
   it('says when the ref is gone', () => {
     expect(inspect('99')).toEqual({ exists: false });
   });
