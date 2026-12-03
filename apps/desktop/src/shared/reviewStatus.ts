@@ -149,8 +149,6 @@ export const REVIEW_ACTIVE_STATES: ReadonlySet<AgentState> = new Set<AgentState>
   'paused',
 ]);
 
-const PR_LABEL = (pr: PrRef) => `PR #${pr.number}`;
-
 /** A few words for the seal's accessible name and the sidebar chip. */
 export function reviewStatusLabel(status: ReviewStatus): string {
   switch (status.kind) {
@@ -169,28 +167,19 @@ export function reviewStatusLabel(status: ReviewStatus): string {
   }
 }
 
-/** The hover card's sentence. */
+/** The hover card's body, under reviewStatusLabel as its title; it does not repeat that label. */
 export function reviewStatusDetail(status: ReviewStatus): string {
-  const ref = `#${status.pr.number}`;
+  const none = `GitHub has no review from you on #${status.pr.number} since this agent started.`;
   switch (status.kind) {
     case 'reviewing':
-      return `${PR_LABEL(status.pr)} - reviewing. Nothing posted on GitHub yet.`;
+      return `Still working. ${none}`;
     case 'unposted':
-      if (status.closed) return `${PR_LABEL(status.pr)} - closed or merged with no review posted by this agent.`;
-      return `${PR_LABEL(status.pr)} - verdict not posted. GitHub has no review from you on ${ref} since this agent started.`;
+      return status.closed ? `#${status.pr.number} was closed or merged with no review from this agent.` : none;
     case 'failed':
-      return `${PR_LABEL(status.pr)} - posting the review failed: ${status.reason}`;
+      return status.reason;
     default: {
-      const verdict =
-        status.kind === 'approved'
-          ? 'approved'
-          : status.kind === 'changes_requested'
-            ? 'changes requested'
-            : status.dismissed
-              ? 'review posted, later dismissed'
-              : 'commented';
-      const stale = status.stale ? ' The PR has new commits since this review.' : '';
-      return `${PR_LABEL(status.pr)} - ${verdict} on GitHub.${stale}`;
+      const posted = status.dismissed ? 'Posted on GitHub, later dismissed.' : 'Posted on GitHub.';
+      return status.stale ? `${posted} The PR has new commits since this review.` : posted;
     }
   }
 }

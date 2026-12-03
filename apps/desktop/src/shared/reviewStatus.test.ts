@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createdPullRequest,
   deriveReviewStatus,
+  reviewStatusLabel,
   hasReviewIntent,
   reviewIntentPr,
   isReviewUnfinished,
@@ -174,7 +175,7 @@ describe('deriveReviewStatus', () => {
 
   it('words the unposted card as the issue does', () => {
     expect(reviewStatusDetail(deriveReviewStatus(base, false))).toBe(
-      'PR #42 - verdict not posted. GitHub has no review from you on #42 since this agent started.'
+      'GitHub has no review from you on #42 since this agent started.'
     );
   });
 });
@@ -233,5 +234,26 @@ describe('a review on a finished PR', () => {
     const status = deriveReviewStatus({ target: TARGET, github: { prState: 'MERGED', fetchedAt: 1 } }, false);
     expect(status).toMatchObject({ kind: 'unposted', closed: true });
     expect(isReviewUnfinished(status)).toBe(false);
+  });
+});
+
+describe('the hover card', () => {
+  it('never opens its body with the title it sits under', () => {
+    const base: ReviewRecord = { target: TARGET };
+    const statuses = [
+      deriveReviewStatus(base, true),
+      deriveReviewStatus(base, false),
+      deriveReviewStatus({ ...base, failure: { reason: 'Can not approve your own pull request', at: 'x' } }, false),
+      deriveReviewStatus(
+        { ...base, github: { fetchedAt: 1, review: { state: 'approved', submittedAt: '2026-12-02T00:00:00.000Z' } } },
+        false
+      ),
+    ];
+    for (const status of statuses) {
+      const body = reviewStatusDetail(status).toLowerCase();
+      expect(body.startsWith(reviewStatusLabel(status).toLowerCase())).toBe(false);
+      expect(body).not.toMatch(/^pr #/);
+    }
+    expect(reviewStatusDetail(statuses[2])).toBe('Can not approve your own pull request');
   });
 });

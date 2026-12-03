@@ -36,10 +36,27 @@ describe('reviewStatusForAgent', () => {
   });
 
   it('gives the sidebar the same answer for the same agent state', () => {
-    const session = { workerTask: undefined, lastOutcome: undefined };
+    const session = { id: 's', workerTask: undefined, lastOutcome: undefined };
     expect(reviewStatusForSession(RECORD, session, 'processing')?.kind).toBe('reviewing');
     expect(reviewStatusForSession(RECORD, session, 'needs-action')?.kind).toBe('reviewing');
     expect(reviewStatusForSession(RECORD, session, undefined)?.kind).toBe('unposted');
+  });
+
+  it('treats a finished child whose reply is unread as stopped, on both surfaces', () => {
+    const session = { id: 's', workerTask: undefined, lastOutcome: undefined };
+    const unread = new Set(['s']);
+    expect(reviewStatusForSession(RECORD, session, 'needs-action', unread)?.kind).toBe('unposted');
+    expect(reviewStatusForAgent(RECORD, 'needs-you', true)?.kind).toBe('unposted');
+  });
+
+  it('keeps a child waiting on an approval or a decision reviewing', () => {
+    // An approval parks the turn, so no finished reply is unread.
+    expect(reviewStatusForSession(RECORD, { id: 's' }, 'needs-action', new Set())?.kind).toBe('reviewing');
+    expect(reviewStatusForAgent(RECORD, 'needs-you', false)?.kind).toBe('reviewing');
+    // A task decision keeps it going even with its reply unread.
+    expect(reviewStatusForAgent(RECORD, 'needs-you', true, true)?.kind).toBe('reviewing');
+    // A parked review post still reads as failed.
+    expect(reviewStatusForAgent({ ...RECORD, parked: true }, 'needs-you', false)?.kind).toBe('failed');
   });
 });
 
@@ -65,6 +82,16 @@ describe('buildRoster', () => {
       rootId: 'root',
     });
     expect(agents.find(agent => agent.id === 'reviewer')?.review).toMatchObject({ kind: 'unposted' });
+    const unread = buildRoster({
+      sessions: [{ ...child('root'), origin: undefined }, child('reviewer')],
+      statuses: new Map([['reviewer', 'needs-action' as const]]),
+      activity: new Map(),
+      prSummaries: new Map(),
+      reviews: new Map([['reviewer', RECORD]]),
+      unreadReplies: new Set(['reviewer']),
+      rootId: 'root',
+    });
+    expect(unread[0]).toMatchObject({ state: 'needs-you', review: { kind: 'unposted' } });
     expect(agents.find(agent => agent.id === 'builder')).not.toHaveProperty('review');
   });
 });
@@ -95,7 +122,8 @@ describe('the sidebar review chip', () => {
     const markup = renderSidebar(undefined);
     expect(markup).toContain('data-testid="session-review-chip"');
     expect(markup).toContain('data-review-state="unposted"');
-    expect(markup).toContain('#611');
+    expect(markup).toContain('>not posted<');
+    expect(markup).toContain('PR #611');
     expect(renderSidebar(undefined, 'processing')).toContain('data-review-state="reviewing"');
 
     await act(async () => push?.({ sessionId: 'session-1', record: null }));

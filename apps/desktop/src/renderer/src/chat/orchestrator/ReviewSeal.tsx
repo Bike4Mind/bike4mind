@@ -93,6 +93,16 @@ export function ReviewSeal({
   );
 }
 
+/** The chip's word for each state, beside the seal's glyph; the PR number is in its card and name. */
+export const REVIEW_CHIP_WORD: Readonly<Record<ReviewStatus['kind'], string>> = {
+  reviewing: 'reviewing',
+  unposted: 'not posted',
+  approved: 'approved',
+  changes_requested: 'changes',
+  commented: 'commented',
+  failed: 'failed',
+};
+
 /** The sidebar's form: the seal plus a word, on a sub-session row. */
 export function ReviewChip({ review }: { review: ReviewStatus }) {
   const look = REVIEW_SEAL[review.kind];
@@ -150,7 +160,7 @@ export function ReviewChip({ review }: { review: ReviewStatus }) {
         >
           {look.glyph}
         </Box>
-        {`#${review.pr.number}`}
+        {REVIEW_CHIP_WORD[review.kind]}
       </Box>
     </Tooltip>
   );

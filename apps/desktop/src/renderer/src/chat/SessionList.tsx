@@ -1185,6 +1185,7 @@ export function SessionList({
   activeId,
   statuses,
   prSummaries,
+  unreadReplies,
   collapsed,
   onToggleCollapsed,
   onSelect,
@@ -1221,6 +1222,8 @@ export function SessionList({
   statuses: ReadonlyMap<string, ChatSessionStatus>;
   /** Each session's PR, pushed from main. Absent means no PR to show. */
   prSummaries: ReadonlyMap<string, PrSummary>;
+  /** Sessions whose finished reply is unread, which ends a review child's run; see isReviewChildActive. */
+  unreadReplies?: ReadonlySet<string>;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   onSelect: (sessionId: string) => void;
@@ -1265,7 +1268,7 @@ export function SessionList({
   const [query, setQuery] = useState('');
   const reviewRecords = useReviewRecords();
   const reviewOf = (session: ChatSessionSummary) =>
-    reviewStatusForSession(reviewRecords.get(session.id), session, statuses.get(session.id));
+    reviewStatusForSession(reviewRecords.get(session.id), session, statuses.get(session.id), unreadReplies);
   const remoteMatches = useSessionSearch(query, searchSessions);
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const { results: historyResults, error: historyError } = useLocalHistory(query, sessions);

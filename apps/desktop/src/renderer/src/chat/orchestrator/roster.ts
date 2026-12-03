@@ -127,9 +127,11 @@ export function buildRoster(input: {
   activity: ReadonlyMap<string, AgentActivity>;
   prSummaries: ReadonlyMap<string, PrSummary>;
   reviews?: ReadonlyMap<string, ReviewRecord>;
+  /** Sessions whose finished reply nobody has read yet; see isReviewChildActive. */
+  unreadReplies?: ReadonlySet<string>;
   rootId: string;
 }): AgentView[] {
-  const { sessions, statuses, preparing, background, activity, prSummaries, reviews, rootId } = input;
+  const { sessions, statuses, preparing, background, activity, prSummaries, reviews, unreadReplies, rootId } = input;
   const views: AgentView[] = [];
 
   for (const { session, depth } of descendantsOf(sessions, rootId)) {
@@ -138,7 +140,12 @@ export function buildRoster(input: {
     const setup = state === 'working' ? preparing?.get(session.id) : undefined;
     const waitingOn = state === 'waiting' ? jobs : undefined;
     const decision = pendingDecisionOf(session.workerTask);
-    const review = reviewStatusForAgent(reviews?.get(session.id), state);
+    const review = reviewStatusForAgent(
+      reviews?.get(session.id),
+      state,
+      unreadReplies?.has(session.id) ?? false,
+      decision !== undefined
+    );
     views.push({
       id: session.id,
       title: session.title.trim() || 'Untitled agent',

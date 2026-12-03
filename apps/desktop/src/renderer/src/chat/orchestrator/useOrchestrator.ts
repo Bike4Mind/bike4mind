@@ -64,7 +64,8 @@ export function useOrchestratorRoster(
   statuses: ReadonlyMap<string, ChatSessionStatus>,
   prSummaries: ReadonlyMap<string, PrSummary>,
   preparing?: ReadonlyMap<string, SessionSetupStep>,
-  background?: ReadonlyMap<string, SessionBackgroundJobs>
+  background?: ReadonlyMap<string, SessionBackgroundJobs>,
+  unreadReplies?: ReadonlySet<string>
 ): OrchestratorScene {
   const trackedIds = useMemo(() => {
     const ids = descendantIds(sessions, rootId);
@@ -77,8 +78,18 @@ export function useOrchestratorRoster(
     () =>
       rootId === null
         ? []
-        : buildRoster({ sessions, statuses, preparing, background, activity, prSummaries, reviews, rootId }),
-    [rootId, sessions, statuses, preparing, background, activity, prSummaries, reviews]
+        : buildRoster({
+            sessions,
+            statuses,
+            preparing,
+            background,
+            activity,
+            prSummaries,
+            reviews,
+            unreadReplies,
+            rootId,
+          }),
+    [rootId, sessions, statuses, preparing, background, activity, prSummaries, reviews, unreadReplies]
   );
   const status = rootId === null ? undefined : statuses.get(rootId);
   const rootActivity = rootId === null ? undefined : activity.get(rootId);

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { deriveTaskAgentState, type AgentState } from '@shared/agentState';
 import type { ChatSessionStatus, ChatSessionSummary } from '@shared/chat';
+import { pendingDecisionOf } from '@shared/orchestration';
 import {
   REVIEW_ACTIVE_STATES,
   deriveReviewStatus,
@@ -24,18 +25,43 @@ export function applyReviewEvents(current: ReviewRecords, events: readonly Revie
   return next ?? current;
 }
 
-/** Agent View's rule: a review child in one of REVIEW_ACTIVE_STATES owes no verdict yet. */
-export function reviewStatusForAgent(record: ReviewRecord | undefined, state: AgentState): ReviewStatus | undefined {
-  return record && deriveReviewStatus(record, REVIEW_ACTIVE_STATES.has(state));
+/**
+ * Whether a review child is still going, so no verdict is owed yet: the one rule for Agent View and the
+ * sidebar. A child in REVIEW_ACTIVE_STATES is going, except one that reads `needs-you` only because its
+ * finished reply is unread: its turn is over. A real decision (an approval, a question, a task decision)
+ * keeps it going.
+ */
+export function isReviewChildActive(state: AgentState, unreadReply: boolean, deciding: boolean): boolean {
+  if (!REVIEW_ACTIVE_STATES.has(state)) return false;
+  return !(state === 'needs-you' && unreadReply && !deciding);
+}
+
+/** Agent View's form; `unreadReply` and `deciding` as isReviewChildActive takes them. */
+export function reviewStatusForAgent(
+  record: ReviewRecord | undefined,
+  state: AgentState,
+  unreadReply = false,
+  deciding = false
+): ReviewStatus | undefined {
+  return record && deriveReviewStatus(record, isReviewChildActive(state, unreadReply, deciding));
 }
 
 /** The sidebar's form: the row's agent state, derived as the roster derives it, under the same rule. */
 export function reviewStatusForSession(
   record: ReviewRecord | undefined,
-  session: Pick<ChatSessionSummary, 'workerTask' | 'lastOutcome'>,
-  status: ChatSessionStatus | undefined
+  session: Pick<ChatSessionSummary, 'id' | 'workerTask' | 'lastOutcome'>,
+  status: ChatSessionStatus | undefined,
+  unreadReplies?: ReadonlySet<string>
 ): ReviewStatus | undefined {
-  return record && reviewStatusForAgent(record, deriveTaskAgentState(session, status));
+  return (
+    record &&
+    reviewStatusForAgent(
+      record,
+      deriveTaskAgentState(session, status),
+      unreadReplies?.has(session.id) ?? false,
+      pendingDecisionOf(session.workerTask) !== undefined
+    )
+  );
 }
 
 // One subscription for the whole window, made on first use and kept for its lifetime: every view

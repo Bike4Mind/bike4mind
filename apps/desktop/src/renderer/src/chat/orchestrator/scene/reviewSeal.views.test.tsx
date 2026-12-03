@@ -104,4 +104,19 @@ describe('review seal', () => {
     });
     expect(query('orchestrator-tavern-quest-rev')).toBeNull();
   });
+
+  it('shows the seal on a review child in the "+N" overflow list, after the live quests', async () => {
+    const working = Array.from({ length: TAVERN_SCENE.map.board.notes }, (_, index) =>
+      agentFixture(`w${index}`, 'working')
+    );
+    await renderTavern([agentFixture('rev', 'done', { review: unposted }), ...working]);
+    // Held notes sort after live ones, so the review is the one pushed into the overflow.
+    expect(query('orchestrator-tavern-quest-rev')).toBeNull();
+    await act(async () => el('orchestrator-tavern-quest-more').click());
+    const item = el('orchestrator-tavern-quest-more-item-rev');
+    const seal = el('orchestrator-quest-more-review-seal-rev');
+    expect(item.contains(seal)).toBe(true);
+    expect(seal.dataset.reviewState).toBe('unposted');
+    expect(query('orchestrator-quest-more-review-seal-w0')).toBeNull();
+  });
 });

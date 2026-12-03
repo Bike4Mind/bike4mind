@@ -217,17 +217,26 @@ function MoreNotes({
             aria-label={noteLabel(name(note.agent), note)}
           >
             <ListItemDecorator>
-              <Box
-                aria-hidden
-                sx={{
-                  width: 8,
-                  height: 8,
-                  bgcolor: stateLampColor(note.done ? 'done' : note.agent.state),
-                  boxShadow: `0 0 4px ${stateLampColor(note.done ? 'done' : note.agent.state)}`,
-                }}
-              />
+              {/* The same seal a review child's note carries, in place of the state square. */}
+              {note.agent.review ? (
+                <ReviewSeal
+                  review={note.agent.review}
+                  testId={`orchestrator-quest-more-review-seal-${note.agent.id}`}
+                  size="12px"
+                />
+              ) : (
+                <Box
+                  aria-hidden
+                  sx={{
+                    width: 8,
+                    height: 8,
+                    bgcolor: stateLampColor(note.done ? 'done' : note.agent.state),
+                    boxShadow: `0 0 4px ${stateLampColor(note.done ? 'done' : note.agent.state)}`,
+                  }}
+                />
+              )}
             </ListItemDecorator>
-            <Box sx={{ ...ellipsis, maxWidth: 280, textDecoration: note.done ? 'line-through' : 'none' }}>
+            <Box sx={{ ...ellipsis, maxWidth: 280, textDecoration: note.done && !note.held ? 'line-through' : 'none' }}>
               {`${name(note.agent)}: ${questTitle(note.agent)}`}
             </Box>
             <AgentPrIndicator
