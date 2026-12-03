@@ -105,6 +105,7 @@ export const SPACE_AUDIT_ACTIONS = [
   'member.role_changed',
   'ownership.transferred',
   'member.invited',
+  'member.invite_cancelled',
   'invite_link.created',
   'invite_link.revoked',
   'member.joined',

@@ -112,7 +112,7 @@ const handler = baseApi()
           await spaceAuditRepository.record({
             spaceId: cancelled.documentId,
             actorUserId: req.user.id,
-            action: 'invite_link.revoked',
+            action: isLinkOnlyInvite(cancelled) ? 'invite_link.revoked' : 'member.invite_cancelled',
             targetLinkId: cancelled.id,
           });
         }

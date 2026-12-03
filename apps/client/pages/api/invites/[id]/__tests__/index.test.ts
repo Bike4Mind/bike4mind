@@ -120,6 +120,7 @@ describe('DELETE /api/invites/[id]', () => {
       id: '507f1f77bcf86cd799439021',
       type: 'Space',
       documentId: 'space-1',
+      isLinkOnly: true,
       remaining: 0,
     });
     const { req, res } = createMocks({ method: 'DELETE', query: { id: '507f1f77bcf86cd799439021' } });
@@ -130,6 +131,27 @@ describe('DELETE /api/invites/[id]', () => {
       spaceId: 'space-1',
       actorUserId: 'u1',
       action: 'invite_link.revoked',
+      targetLinkId: '507f1f77bcf86cd799439021',
+    });
+  });
+
+  it('audits the cancellation of a named Space invite as member.invite_cancelled', async () => {
+    cancelInviteById.mockResolvedValue({
+      id: '507f1f77bcf86cd799439021',
+      type: 'Space',
+      documentId: 'space-1',
+      isLinkOnly: false,
+      recipients: { pending: [], accepted: [], refused: [] },
+      remaining: 0,
+    });
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: '507f1f77bcf86cd799439021' } });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.deleteHandler!(req, res);
+
+    expect(recordSpaceAudit).toHaveBeenCalledWith({
+      spaceId: 'space-1',
+      actorUserId: 'u1',
+      action: 'member.invite_cancelled',
       targetLinkId: '507f1f77bcf86cd799439021',
     });
   });
