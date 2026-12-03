@@ -404,7 +404,13 @@ if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
   case $args in
     # Empty also when the pid exited after kill -0; only a process still alive is a refusal.
     '') if kill -0 "$pid" 2>/dev/null; then fail running "could not tell whether pid $pid in host.lock is the host daemon"; fi ;;
-    *b4m-host*)
+    *" $H/versions/"*"/b4m-host.cjs daemon"|*" $H/versions/"*"/b4m-host.cjs daemon "*)
+      # Only the installed Node entrypoint in daemon mode may be signalled.
+      node_command=\${args%%" $H/versions/"*}
+      case \${node_command##*/} in
+        node|nodejs) if [ ! -x "$node_command" ]; then fail running "could not identify the daemon executable"; fi ;;
+        *) fail running "could not identify the daemon executable" ;;
+      esac
       kill -TERM "$pid" 2>/dev/null || true
       waited=0
       while kill -0 "$pid" 2>/dev/null; do

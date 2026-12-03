@@ -93,7 +93,7 @@ function artifact(version: string, options: { reports?: string; padding?: number
       `const command = process.argv[2];`,
       `if (command === 'version') { console.log(${JSON.stringify(options.reports ?? version)}); process.exit(0); }`,
       `if (command === 'stop') { require('fs').writeFileSync(require('path').join(process.env.HOME, 'stopped'), ${JSON.stringify(version)}); process.exit(0); }`,
-      `process.exit(1);`,
+      `if (command === 'daemon') { setInterval(() => {}, 1000); } else { process.exit(1); }`,
     ].join('\n')
   );
   if (options.padding) writeFileSync(join(source, 'padding.bin'), randomBytes(options.padding));
@@ -581,7 +581,7 @@ describe('HostInstaller.uninstall', () => {
 
   it('signals a daemon the launcher did not stop, then removes everything', async () => {
     await installFresh(installer(), artifact('1.0.0'));
-    const daemon = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'b4m-host-daemon'], {
+    const daemon = spawn(process.execPath, [join(hostDirectory(), 'versions', '1.0.0', 'b4m-host.cjs'), 'daemon'], {
       stdio: 'ignore',
     });
     const exited = new Promise(resolve => daemon.once('exit', resolve));
@@ -593,6 +593,24 @@ describe('HostInstaller.uninstall', () => {
 
     expect(alive(pid)).toBe(false);
     expect(existsSync(hostDirectory())).toBe(false);
+  });
+
+  it('leaves an unrelated process with host-like arguments alive', async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    const unrelated = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'b4m-host-log-reader'], {
+      stdio: 'ignore',
+    });
+    const exited = new Promise(resolve => unrelated.once('exit', resolve));
+    const pid = unrelated.pid ?? 0;
+    expect(pid).toBeGreaterThan(0);
+    try {
+      writeFileSync(join(hostDirectory(), 'host.lock'), JSON.stringify({ pid, version: '1.0.0', startedAt: 0 }));
+      await installer().uninstall('test-host');
+      expect(alive(pid)).toBe(true);
+    } finally {
+      unrelated.kill();
+      await exited;
+    }
   });
 
   it('leaves a live process that is not the host daemon alone', async () => {
@@ -657,7 +675,7 @@ describe('HostInstaller.uninstall', () => {
     const noPs = join(root, 'no-ps');
     mkdirSync(noPs);
     writeExecutable(join(noPs, 'ps'), '#!/bin/sh\nexit 1\n');
-    const daemon = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'b4m-host-daemon'], {
+    const daemon = spawn(process.execPath, [join(hostDirectory(), 'versions', '1.0.0', 'b4m-host.cjs'), 'daemon'], {
       stdio: 'ignore',
     });
     const pid = daemon.pid ?? 0;
