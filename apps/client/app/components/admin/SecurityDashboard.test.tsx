@@ -283,7 +283,7 @@ describe('SecurityDashboard scan panel headers', () => {
       title: 'Prowler',
       pills: 'prowler-findings-summary',
       lastRun: 'prowler-last-run',
-      control: 'prowler-run-scan-link',
+      control: 'prowler-run-scan-schedule',
     },
   } as const;
 
@@ -315,18 +315,32 @@ describe('SecurityDashboard scan panel headers', () => {
     expect(screen.getByTestId('cloud-security-run-scan-btn')).toHaveTextContent('Run scan');
   });
 
-  it.each([
-    ['web', 'web-security-run-scan-link', 'website-owasp-zap.yml'],
-    ['prowler', 'prowler-run-scan-link', 'prowler-only.yml'],
-  ] as const)('starts the %s scan from its workflow page, opened in a new tab', (scan, testId, workflow) => {
+  it('starts the website scan from its workflow page, opened in a new tab', () => {
     signIn({ isAdmin: false, adminPermissions: ['support:read'] });
-    fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: scan });
+    fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: 'web' });
     renderPage();
-    const link = screen.getByTestId(testId);
+    const link = screen.getByTestId('web-security-run-scan-link');
     expect(link).toHaveTextContent('Start on GitHub');
-    expect(link).toHaveAttribute('href', `https://github.com/Bike4Mind/bike4mind/actions/workflows/${workflow}`);
+    expect(link).toHaveAttribute(
+      'href',
+      'https://github.com/Bike4Mind/bike4mind/actions/workflows/website-owasp-zap.yml'
+    );
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('shows the Prowler scan as scheduled, with its next run and nothing to start', () => {
+    signIn({ isAdmin: false, adminPermissions: ['support:read'] });
+    fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: 'prowler' });
+    renderPage();
+    const header = within(screen.getByTestId('security-scans-prowler-header'));
+    expect(header.getByTestId('prowler-run-scan-schedule')).toHaveTextContent(/^Runs weekly$/);
+    const next = header.getByTestId('prowler-run-scan-next');
+    expect(next).toHaveTextContent('Scheduled in 5 days');
+    expect(next).toHaveAttribute('datetime', '2026-11-09T03:43:00.000Z');
+    expect(header.getByText('Runs from an internal pipeline; results appear here after each run.')).toBeInTheDocument();
+    expect(screen.queryByTestId('prowler-run-scan-link')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('prowler-run-scan-btn')).not.toBeInTheDocument();
   });
 
   it('marks a last run older than the stale threshold in the panel header', () => {
@@ -349,7 +363,7 @@ describe('SecurityDashboard scan panel headers', () => {
 });
 
 describe('SecurityDashboard write controls for a delegate', () => {
-  // The website and Prowler scans start on GitHub, so their panels hold no run control to gate.
+  // The website scan starts on GitHub and Prowler runs on its own, so neither panel has a run control to gate.
   const SCAN_CONTROLS = {
     web: ['web-security-schedule-toggle'],
     cloud: ['cloud-security-run-scan-btn', 'cloud-security-schedule-toggle'],
