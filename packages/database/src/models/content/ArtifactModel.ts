@@ -6,6 +6,7 @@ import {
   RepositoryPatch,
   RepositoryUpdateOptions,
   SESSION_RETENTION_MODES,
+  type SessionRetentionMode,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { organizationContentPolicyPlugin } from '../../utils/organizationSharingPolicy';
@@ -14,6 +15,7 @@ import { excludeTemporaryReads, isOneId } from '../../utils/temporarySessionPlug
 // Mongoose document interface - omit 'id' from BaseArtifact to avoid conflict with Document._id
 export interface IArtifactDocument extends Omit<BaseArtifact, 'id'>, Document<string> {
   id: string; // Custom id field
+  retentionMode?: SessionRetentionMode;
   softDelete(): Promise<IArtifactDocument>;
   restore(): Promise<IArtifactDocument>;
 }

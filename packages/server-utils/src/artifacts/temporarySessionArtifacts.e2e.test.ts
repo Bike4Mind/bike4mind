@@ -9,6 +9,7 @@ import {
   artifactVersionRepository,
 } from '@bike4mind/database';
 import { artifactService } from '@bike4mind/services';
+import { readDocuments } from '../dataSubject/subjectMatcher';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
 
 vi.mock('sst', () => ({ Resource: new Proxy({}, { get: () => ({ value: 'test', name: 'test' }) }) }));
@@ -72,5 +73,11 @@ describe('artifactService with a temporary session', () => {
 
   it('still lists it inside its own chat', async () => {
     expect(await listTitles({ sessionId: tempSessionId })).toEqual(['temporary chart']);
+  });
+
+  it('is still read by data-subject export and erasure', async () => {
+    const titles: string[] = [];
+    for await (const row of readDocuments(Artifact.modelName, { userId: OWNER })) titles.push(String(row.title));
+    expect(titles.sort()).toEqual(['normal chart', 'temporary chart']);
   });
 });

@@ -75,9 +75,13 @@ export function excludeTemporaryReads(schema: Schema, opensOne: OpensOne): void 
   schema.pre('aggregate', function () {
     if (this.options?.[INCLUDE_TEMPORARY_SESSIONS_OPTION] === true) return;
     const pipeline = this.pipeline();
-    // These stages must stay first in a pipeline, so the exclusion goes right after them.
+    // These stages (and a `$match` holding `$text`) must stay first, so the exclusion goes right after them.
     const first = pipeline[0];
-    const at = first && FIRST_ONLY_STAGES.some(stage => stage in first) ? 1 : 0;
+    const firstOnly =
+      first &&
+      (FIRST_ONLY_STAGES.some(stage => stage in first) ||
+        ('$match' in first && isRecord(first.$match) && '$text' in first.$match));
+    const at = firstOnly ? 1 : 0;
     pipeline.splice(at, 0, { $match: TEMPORARY_SESSION_EXCLUSION } as PipelineStage.Match);
   });
 }

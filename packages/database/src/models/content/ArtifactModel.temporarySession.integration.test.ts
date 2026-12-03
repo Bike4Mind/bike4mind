@@ -78,6 +78,7 @@ describe('Artifact retention for temporary sessions', () => {
     expect(await Artifact.find({ sessionId: { $exists: true } })).toHaveLength(1);
     expect(await Artifact.countDocuments({ userId: OWNER })).toBe(2);
     expect(await Artifact.aggregate([{ $match: { userId: OWNER } }])).toHaveLength(2);
+    expect(await Artifact.aggregate([{ $match: { $text: { $search: 'plan' } } }])).toHaveLength(2);
   });
 
   it('still returns it inside its chat, its agent run, by id, or when asked for', async () => {
