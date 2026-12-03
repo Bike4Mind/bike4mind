@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -49,6 +50,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -223,6 +225,7 @@ private fun RegionCanvas(
     val brand = MaterialTheme.colorScheme.primary
     val density = LocalDensity.current
     val thin = with(density) { OUTLINE.toPx() }
+    val exclusionHeight = with(density) { GESTURE_EXCLUSION_LIMIT.toPx() }
     val thick = with(density) { SELECTED_OUTLINE.toPx() }
     val dash = with(density) { floatArrayOf(Spacing.s.toPx(), Spacing.xs.toPx()) }
     val description = stringResource(R.string.region_edit_canvas)
@@ -235,6 +238,14 @@ private fun RegionCanvas(
     Box(
         modifier = modifier
             .onSizeChanged { size = it }
+            // Otherwise a box started at the screen's edge is taken as the system back gesture. Android honours at
+            // most 200dp of exclusion per edge, so the band is centred on the image.
+            .systemGestureExclusion {
+                val imageFrame = currentFrame ?: return@systemGestureExclusion Rect.Zero
+                val half = minOf(imageFrame.height, exclusionHeight) / 2
+                val middle = (imageFrame.top + imageFrame.bottom) / 2
+                Rect(imageFrame.left, middle - half, imageFrame.right, middle + half)
+            }
             .semantics { contentDescription = description }
             .testTag("region-edit-canvas")
             .pointerInput(Unit) { detectTapGestures(onTap = { point -> hit(point)?.let { select(it.id) } }) }
@@ -435,6 +446,9 @@ private fun RegionRow(
 private val OUTLINE = Spacing.xs / 2
 private val SELECTED_OUTLINE = Spacing.xs * 3 / 4
 private val LIST_HEIGHT = Spacing.xxl * 4
+
+/** The most of each screen edge Android lets an app take from the back gesture (200dp). */
+private val GESTURE_EXCLUSION_LIMIT = Spacing.xl * 6 + Spacing.s
 private const val FILL_ALPHA = 0.08f
 private const val LABEL_ALPHA = 0.6f
 
