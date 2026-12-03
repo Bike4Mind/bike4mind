@@ -7243,11 +7243,6 @@ export interface components {
     withdrawMcpConfirmationResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'action_expired' | 'action_already_resolved';
       /**
@@ -7282,11 +7277,6 @@ export interface components {
     approveMcpConfirmationResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'action_expired' | 'action_already_resolved';
       /**
@@ -7321,11 +7311,6 @@ export interface components {
     denyMcpConfirmationResponse409: {
       error: string;
       request_id?: string;
-      /**
-       * @deprecated
-       * @description Deprecated, sunset 2026-12-01. The `name` of whatever the server threw - usually one of our own error classes (`NotFoundError`, `UnprocessableEntityError`, ...), but on an unhandled 500 it can be a library or driver class name instead. Unstable by nature: these are internal names we rename at will, and the set is open. Documented only so the wire and this spec agree for the deprecation window; it is removed on the sunset date. Branch on the HTTP status, not on this.
-       */
-      name?: string;
       /** @enum {string} */
       errorCode?: 'action_expired' | 'action_already_resolved';
       /**
