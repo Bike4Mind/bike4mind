@@ -223,6 +223,9 @@ async function handleChat(
   });
   setFreeTierDailyCreditHeaders(res, dailyAllowance);
 
+  // Before any write, so a failed load leaves no notebook, quest or feature attempt behind.
+  const inline = simplifiedRequest.wait ? await loadInlinePipeline() : undefined;
+
   // Resolve the notebook only AFTER the org check: an API-key/newConversation caller gets a
   // freshly created notebook, and a request that resolveActiveOrg rejects (403/404) must not have
   // already minted one. `createdNotebook` marks a session this request opened, so a later reject
@@ -319,25 +322,19 @@ async function handleChat(
   if (!quest) throw new NotFoundError('Failed to create quest');
   await recordRequestFeatureAttempt(req, { feature: 'chat', operationId: quest.id, outcomeSource: 'quest' });
 
-  if (simplifiedRequest.wait) {
+  if (inline) {
     // Reuse the cached settings map from above - avoids a second uncached DB call.
     const currentEmbeddingModel = getSettingsValue('defaultEmbeddingModel', settings);
 
     apiTimer.phase('process');
-    // Loaded here so the wait=false hand-off never pays for the completion pipeline and its tools.
-    const [{ ChatCompletionProcess }, { functionAndConnectorToolHost }, { buildAudioToolJobs }] = await Promise.all([
-      import('@bike4mind/services/llm'),
-      import('@bike4mind/server-utils/callableFunctions/functionToolHost'),
-      import('@bike4mind/server-utils/generationJobs/audioJobWiring'),
-    ]);
-    const processService = new ChatCompletionProcess({
+    const processService = new inline.ChatCompletionProcess({
       ...chatCompletionOptions,
       // Not on the shared defaults (surfaces without a confirm card must not offer custom tools);
       // the queued path registers it in questProcessor, so the inline wait=true path must too.
-      customMcp: functionAndConnectorToolHost('chat'),
+      customMcp: inline.functionAndConnectorToolHost('chat'),
       customMcpDeadline: requestStartedAt + WAIT_TURN_BUDGET_MS,
       // As questProcessor: the inline wait=true path runs audio_generation itself.
-      audioToolJobs: buildAudioToolJobs(),
+      audioToolJobs: inline.buildAudioToolJobs(),
     });
     const turn = await runWithDeadline(
       abortSignal =>
@@ -585,6 +582,16 @@ function buildToolMeta({
  * `createdNotebook` is true only when this call opened the notebook, so the caller can discard it if
  * a later validation rejects the turn (see the invoke try/catch).
  */
+/** The wait=true pipeline and its tools, loaded only on that path so the wait=false hand-off never pays for them. */
+async function loadInlinePipeline() {
+  const [{ ChatCompletionProcess }, { functionAndConnectorToolHost }, { buildAudioToolJobs }] = await Promise.all([
+    import('@bike4mind/services/llm'),
+    import('@bike4mind/server-utils/callableFunctions/functionToolHost'),
+    import('@bike4mind/server-utils/generationJobs/audioJobWiring'),
+  ]);
+  return { ChatCompletionProcess, functionAndConnectorToolHost, buildAudioToolJobs };
+}
+
 async function resolveChatSessionId(
   req: Request,
   request: SimplifiedChatRequest

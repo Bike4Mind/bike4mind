@@ -367,6 +367,7 @@ import {
   TooManyRequestsError,
 } from '@bike4mind/common';
 import { Types } from 'mongoose';
+import { recordFeatureOperationAttempt } from '@bike4mind/server-utils/analytics/featureOperations';
 
 const VALID_KEY = 'sk-test-valid-key';
 
@@ -1664,6 +1665,23 @@ describe('POST /api/chat (integration - wait path promptDetails exposure)', () =
     await handler(req, res);
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).not.toHaveProperty('promptDetails');
+  });
+
+  it('loads the pipeline before any write, so a failed load leaves no notebook, quest or feature attempt', async () => {
+    mockCreateSession.mockResolvedValue({ id: 'new-session' });
+    vi.doMock('@bike4mind/server-utils/generationJobs/audioJobWiring', () => {
+      throw new Error('pipeline load failed');
+    });
+    try {
+      const { req, res } = fire({ body: { message: 'hello', wait: true } });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(500);
+    } finally {
+      vi.doUnmock('@bike4mind/server-utils/generationJobs/audioJobWiring');
+    }
+    expect(mockCreateSession).not.toHaveBeenCalled();
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(recordFeatureOperationAttempt).not.toHaveBeenCalled();
   });
 
   it('surfaces the error quest fields in the wait: true response', async () => {
