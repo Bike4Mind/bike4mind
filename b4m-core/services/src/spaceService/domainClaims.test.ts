@@ -25,6 +25,7 @@ describe('joinViaDomain', () => {
   let joinable: boolean;
   const db = {
     spaces: { findLiveById: vi.fn(async () => current), addMember: vi.fn() },
+    spaceAudit: { record: vi.fn(async () => undefined) },
   };
   const isDomainJoinable = vi.fn(async () => joinable);
   const run = (u: IUserDocument) =>
@@ -44,6 +45,20 @@ describe('joinViaDomain', () => {
       expect.objectContaining({ userId: 'u1', role: 'member', joinedVia: 'domain' }),
       { cap: 5, clearRemoved: false }
     );
+    expect(db.spaceAudit.record).toHaveBeenCalledWith({
+      spaceId: 'space1',
+      actorUserId: 'u1',
+      action: 'member.joined',
+      targetUserId: 'u1',
+      newRole: 'member',
+      metadata: { via: 'domain' },
+    });
+  });
+
+  it('writes no audit row when the join is refused', async () => {
+    db.spaces.addMember.mockResolvedValue(null);
+    await expect(run(user())).rejects.toBeInstanceOf(ForbiddenError);
+    expect(db.spaceAudit.record).not.toHaveBeenCalled();
   });
 
   it('refuses an unverified email before reading the Space', async () => {

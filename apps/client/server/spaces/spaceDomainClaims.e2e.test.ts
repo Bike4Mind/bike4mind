@@ -18,6 +18,7 @@ import {
   inviteRepository,
   orgDomainClaimRepository,
   spaceRepository,
+  spaceAuditRepository,
   withTransaction,
 } from '@bike4mind/database';
 import { ISpaceDocument, IUserDocument } from '@bike4mind/common';
@@ -100,7 +101,11 @@ const join = async (userId: string, spaceId: string, cap = 1000) =>
     joinViaDomain(
       await asDoc(userId),
       { spaceId },
-      { db: { spaces: spaceRepository }, limits: { spaceMaxMembers: cap }, isDomainJoinable }
+      {
+        db: { spaces: spaceRepository, spaceAudit: spaceAuditRepository },
+        limits: { spaceMaxMembers: cap },
+        isDomainJoinable,
+      }
     )
   );
 
