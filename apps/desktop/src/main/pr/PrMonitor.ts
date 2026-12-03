@@ -31,6 +31,7 @@ import type { ReviewTracker } from './ReviewTracker';
 import type { PrGithub } from './github';
 import { shouldAutoArchive } from './autoArchive';
 import { DEFAULT_AUTO_FIX_ATTEMPTS, parseAutoFixAttempts } from '@shared/autoFixSetting';
+import { PR_AUTOMATION_OPTIONS, type PrAutomationDefaults } from '@shared/prAutomationDefaults';
 import { SHELL_TOOLS, autoFixBudget, planAutoFix } from './autoFix';
 import { desktopMergeReadiness } from './autoMerge';
 import { MAX_BATCH, mergeMethodFor } from './github';
@@ -122,6 +123,8 @@ export interface PrMonitorDeps {
   batchWindowMs?: number;
   /** The Settings attempt budget, read at start and on each tick of the box; the default without it. */
   autoFixAttempts?: () => Promise<number>;
+  /** The Settings defaults a newly bound PR's automations start from; all off without it. */
+  automationDefaults?: () => Promise<PrAutomationDefaults>;
   /** Review sub-sessions' GitHub outcome, fed the same tool and turn events; see ReviewTracker. */
   reviews?: ReviewTracker;
 }
@@ -386,7 +389,10 @@ export class PrMonitor {
     if (contested && this.pinned(sessionId, current) && !this.live.get(sessionId)?.snapshot) {
       await this.read(sessionId);
     }
-    if (current && !explicit && !current.dismissed && (this.armed(current) || this.pinned(sessionId, current))) {
+    // A finished PR has nothing left to automate, so its options no longer hold the binding.
+    const holding =
+      current && (this.armed(current) ? !this.finished(sessionId, current) : this.pinned(sessionId, current));
+    if (current && !explicit && !current.dismissed && holding) {
       this.deps.logger.debug(`PR: kept #${current.number} on ${sessionId}; it has automation armed or was chosen`);
       return;
     }
@@ -397,6 +403,36 @@ export class PrMonitor {
     this.deps.logger.debug(`PR: bound ${sessionId} to ${ref.url} (${source})`);
     await this.publish(sessionId);
     void this.read(sessionId);
+    void this.applyAutomationDefaults(sessionId, binding).catch(err =>
+      this.deps.logger.warn(`PR: could not apply automation defaults: ${err}`)
+    );
+  }
+
+  /**
+   * Switch on what Settings says a new PR starts with, through setOption as if each box were
+   * ticked. Waits for the first read so a PR already merged or closed gets nothing, and skips a
+   * binding replaced meanwhile. A refused auto-merge shows its reason under the unchecked box.
+   */
+  protected async applyAutomationDefaults(sessionId: string, bound: PrBinding): Promise<void> {
+    const read = this.deps.automationDefaults;
+    if (!read) return;
+    const defaults = await read();
+    const wanted = PR_AUTOMATION_OPTIONS.filter(option => defaults[option]);
+    if (wanted.length === 0) return;
+    await this.read(sessionId);
+    for (const option of wanted) {
+      const current = await this.deps.store.get(sessionId);
+      if (!current || current.dismissed || current.boundAt !== bound.boundAt || !samePullRequest(current, bound)) {
+        return;
+      }
+      if (this.finished(sessionId, current)) return;
+      if (current[option] === true) continue;
+      const result = await this.setOption(sessionId, option, true);
+      if (!result.ok && option === 'autoMerge') {
+        this.entry(sessionId).mergeError = `Auto-merge was not turned on: ${result.error}`;
+        await this.publish(sessionId);
+      }
+    }
   }
 
   /** A PR the user or agent chose, and not known to be finished; a follow-up PR may replace a merged one. */
