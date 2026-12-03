@@ -103,7 +103,7 @@ import {
   type SettingId,
   type SettingsSection,
 } from './settingsNavigation';
-import { ambientGlow } from '../ambientGlow';
+import { ambientGlow, useAmbientGlow, useAmbientGlowPreference } from '../ambientGlow';
 
 /** Centred over the page column rather than the window, since the nav takes the left. */
 const SETTINGS_GLOW = ambientGlow('60%');
@@ -153,6 +153,26 @@ function appearanceEntry(
           </Button>
         ))}
       </ToggleButtonGroup>
+    ),
+  };
+}
+
+function ambientGlowEntry(enabled: boolean, setEnabled: (enabled: boolean) => void): ConfigEntry {
+  return {
+    id: 'ambient-glow',
+    icon: null,
+    label: 'Ambient glow',
+    summary: enabled ? 'On' : 'Off',
+    description: 'A soft glow behind the chat, new chats and Settings. Turn it off for a plain background.',
+    control: (
+      <Switch
+        size="sm"
+        checked={enabled}
+        onChange={event => setEnabled(event.target.checked)}
+        slotProps={{
+          input: { 'aria-label': 'Ambient glow', 'data-testid': 'settings-ambient-glow-switch' },
+        }}
+      />
     ),
   };
 }
@@ -833,6 +853,8 @@ function useSettingsEntries(
   importFocus?: ClaudeImportKind
 ): { entries: ConfigEntry[]; appVersion: string } {
   const showDollarCosts = useCostDisplayPreference(state => state.showDollarCosts);
+  const glowEnabled = useAmbientGlowPreference(state => state.enabled);
+  const setAmbientGlow = useAmbientGlowPreference(state => state.setEnabled);
   const setShowDollarCosts = useCostDisplayPreference(state => state.setShowDollarCosts);
   const replyStatsPrefs = useReplyStatsPrefs();
   const update = useAppUpdate();
@@ -863,6 +885,7 @@ function useSettingsEntries(
   const entries: ConfigEntry[] = [
     launchPlaceEntry(launchPlace, setLaunchPlace),
     appearanceEntry(mode, setMode, theme.palette.mode),
+    ambientGlowEntry(glowEnabled, setAmbientGlow),
     menuBarEntry(menuBar, toggleMenuBar),
     suggestionsEntry(suggestions, toggleSuggestions, suggestionModel),
     nestedSessionsEntry(nestedSessions, toggleNestedSessions),
@@ -1151,6 +1174,7 @@ export function SettingsScreen({
 }) {
   const focus = section === 'privacy' ? importFocus : undefined;
   const { entries, appVersion } = useSettingsEntries(auth, focus);
+  const glow = useAmbientGlow();
   const [query, setQuery] = useState('');
   const [highlightRequest, setHighlightRequest] = useState(0);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -1210,7 +1234,7 @@ export function SettingsScreen({
 
   return (
     <Stack
-      sx={{ height: '100vh', bgcolor: 'background.body', backgroundImage: SETTINGS_GLOW }}
+      sx={{ height: '100vh', bgcolor: 'background.body', backgroundImage: glow ? SETTINGS_GLOW : undefined }}
       data-testid="settings-panel"
     >
       {/* ProfileScreen's header, with its column set over the page beside the nav rather than the

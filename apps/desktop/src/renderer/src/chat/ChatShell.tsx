@@ -221,7 +221,7 @@ import { useClaudeImport } from './ClaudeImportSettings';
 import { useNewChatRequests } from '../appMenu/newChatRequests';
 import type { ClaudeImportKind } from '@shared/claudeImport';
 import { ipcErrorDetail } from './ipcErrorDetail';
-import { ambientGlow, EMPTY_STATE_ATTRIBUTE } from '../ambientGlow';
+import { AMBIENT_WASH, ambientGlow, EMPTY_STATE_ATTRIBUTE, useAmbientGlow } from '../ambientGlow';
 
 /** How long the orchestrator's "Read the report" keeps the summary highlighted (ms). */
 const REPORT_HIGHLIGHT_MS = 2400;
@@ -526,6 +526,7 @@ export function ChatShell({
   const needsYou = useMemo(() => needsYouBadgeCount(statuses, sessions), [statuses, sessions]);
   const board = useMemo(() => agentsBoard(sessions, statuses, unreadReplies), [sessions, statuses, unreadReplies]);
   const [collapsed, setCollapsed] = useState(false);
+  const glow = useAmbientGlow();
   const [screen, setScreen] = useState<ChatScreen>('conversation');
   useEffect(() => {
     if (!draftActive || screen !== 'conversation' || sessionDraft.session?.mode !== mode) {
@@ -2173,7 +2174,7 @@ export function ChatShell({
 
   return (
     <Box
-      sx={chatShellRootSx}
+      sx={[chatShellRootSx, glow && { backgroundImage: AMBIENT_WASH }]}
       {...drop.handlers}
       data-testid="chat-shell"
       onFocusCapture={event => {
@@ -2595,7 +2596,7 @@ export function ChatShell({
                   '&:has([data-agent-details-open="true"]) > [data-scene-conversation]': {
                     visibility: 'hidden',
                   },
-                  [`&:has([${EMPTY_STATE_ATTRIBUTE}])`]: { backgroundImage: ambientGlow() },
+                  ...(glow && { [`&:has([${EMPTY_STATE_ATTRIBUTE}])`]: { backgroundImage: ambientGlow() } }),
                 }}
               >
                 {orchestratorShown && (

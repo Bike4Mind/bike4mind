@@ -15,10 +15,11 @@ import { AppUpdateNotice } from '../chat/UpdateNotice';
 import { useAppUpdate } from '../chat/useAppUpdate';
 import { isLocalChatActive, setLocalChatActive } from './localChatMode';
 import { centeredScreenSx } from './centeredScreenSx';
-import { ambientGlow } from '../ambientGlow';
+import { ambientGlow, useAmbientGlow } from '../ambientGlow';
 
 export function Home() {
   const state = useAuthState();
+  const glow = useAmbientGlow();
   const navigate = useNavigate();
   // One controller for the update card and the account label, so a restart the label asks for and
   // finds work running is confirmed in the card.
@@ -75,7 +76,7 @@ export function Home() {
     <Box
       sx={{
         ...centeredScreenSx,
-        backgroundImage: ambientGlow(),
+        backgroundImage: glow ? ambientGlow() : undefined,
       }}
     >
       <Card

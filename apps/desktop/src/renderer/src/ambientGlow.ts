@@ -1,3 +1,7 @@
+import { create } from 'zustand';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import { z } from 'zod';
+
 /**
  * The soft radial glow first drawn behind the sign-in card, shared by every screen that carries it.
  * Built from the theme's `primary.softBg`, so light and dark mode each get their own tint with no
@@ -20,3 +24,28 @@ export const AMBIENT_WASH = `radial-gradient(ellipse at 55% 35%, color-mix(in sr
  * (see ChatShell's chat-thread-region), so the glow follows the empty state without extra wiring.
  */
 export const EMPTY_STATE_ATTRIBUTE = 'data-empty-state';
+
+const preferenceSchema = z.object({ enabled: z.boolean() });
+
+type AmbientGlowPreference = {
+  enabled: boolean;
+  setEnabled: (enabled: boolean) => void;
+};
+
+/**
+ * Whether the glow is drawn at all (Settings > General > Ambient glow). On by default; off gives
+ * every screen, the sign-in one included, its plain page color, e.g. for a black OLED display.
+ */
+export const useAmbientGlowPreference = create<AmbientGlowPreference>()(
+  persist(set => ({ enabled: true, setEnabled: enabled => set({ enabled }) }), {
+    name: 'b4m.appearance.ambientGlow',
+    storage: createJSONStorage(() => localStorage),
+    partialize: state => ({ enabled: state.enabled }),
+    merge: (stored, current) => {
+      const parsed = preferenceSchema.safeParse(stored);
+      return parsed.success ? { ...current, ...parsed.data } : current;
+    },
+  })
+);
+
+export const useAmbientGlow = (): boolean => useAmbientGlowPreference(state => state.enabled);
