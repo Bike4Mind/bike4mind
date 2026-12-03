@@ -17,7 +17,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('./IncidentView', () => ({ IncidentView: () => <div data-testid="incident-view-stub" /> }));
 vi.mock('./WafTrafficOverview', () => ({ WafTrafficOverview: () => <div /> }));
 vi.mock('@client/app/premium-generated/premiumRoutes.generated', () => ({ premiumRoutes: [] }));
-vi.mock('./ActiveDefenseTab', () => ({ default: () => <div />, ACTIVE_DEFENSE_COOLDOWN_MS: 30 * 60 * 1000 }));
+vi.mock('./ActiveDefenseTab', () => ({ default: () => <div /> }));
 vi.mock('@client/app/hooks/data/admin', async importOriginal => {
   const actual = await importOriginal<typeof import('@client/app/hooks/data/admin')>();
   const query = { data: undefined, isLoading: false, isFetching: false, isError: false, refetch: vi.fn() };
@@ -79,6 +79,7 @@ const overview: SecurityDashboardOverview = {
 };
 const summaryButton = () => screen.getByTestId('security-scans-summary-cloud-run-btn');
 const detailButton = () => screen.getByTestId('cloud-security-run-scan-btn');
+const startError = () => screen.getByTestId('security-scans-summary-cloud-start-error');
 const accepted = () => ({ data: { canRun: true, queued: true } });
 
 function renderDashboard(initial: SecurityDashboardCloudSnapshot | null = snapshot()) {
@@ -127,8 +128,9 @@ describe('connected Cloud summary and detail with real QueryClient and mutation'
     expect(transport.post).toHaveBeenCalledWith('/api/admin/security-dashboard/cloud');
     expect(summaryButton()).toBeDisabled();
     expect(detailButton()).toBeDisabled();
-    fireEvent.click(screen.getByTestId('security-scans-panel-tabs-web'));
-    fireEvent.click(screen.getByTestId('security-scans-panel-tabs-cloud'));
+    fireEvent.click(screen.getByTestId('security-scans-summary-web-row'));
+    expect(screen.queryByTestId('cloud-security-run-scan-btn')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('security-scans-summary-cloud-row'));
     expect(detailButton()).toBeDisabled();
     await act(async () => {
       request.resolve(accepted());
@@ -145,7 +147,7 @@ describe('connected Cloud summary and detail with real QueryClient and mutation'
     expect(detailButton()).toBeDisabled();
     fireEvent.click(screen.getByTestId('security-dashboard-views-incident-btn'));
     fireEvent.click(screen.getByTestId('security-dashboard-views-scans-btn'));
-    fireEvent.click(screen.getByTestId('security-scans-panel-tabs-cloud'));
+    fireEvent.click(screen.getByTestId('security-scans-summary-cloud-row'));
     expect(summaryButton()).toBeDisabled();
     fireEvent.click(summaryButton());
     expect(transport.post).toHaveBeenCalledOnce();
@@ -194,10 +196,12 @@ describe('connected Cloud summary and detail with real QueryClient and mutation'
       request.resolve(accepted());
       await request.promise;
     });
-    await waitFor(() => expect(summaryButton()).toHaveAttribute('aria-label', 'Run cloud baseline scan'));
-    expect(summaryButton()).toBeDisabled();
-    expect(detailButton()).toBeDisabled();
-
+    await waitFor(() =>
+      expect(screen.getByTestId('security-scans-summary-cloud-run-cooldown')).toHaveTextContent('Available in 23 hours')
+    );
+    expect(screen.getByTestId('cloud-security-run-scan-cooldown')).toHaveTextContent('Available in 23 hours');
+    expect(screen.queryByTestId('security-scans-summary-cloud-run-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('cloud-security-run-scan-btn')).not.toBeInTheDocument();
     expect(transport.post).toHaveBeenCalledOnce();
   });
 
@@ -205,15 +209,19 @@ describe('connected Cloud summary and detail with real QueryClient and mutation'
     transport.post.mockRejectedValueOnce(new Error('fixture dispatch failed'));
     renderDashboard();
     fireEvent.click(summaryButton());
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to queue cloud baseline scan.'));
+    const failure = 'Cloud baseline scan could not be started: fixture dispatch failed';
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(failure));
+    expect(startError()).toHaveTextContent(failure);
     expect(summaryButton()).not.toBeDisabled();
     expect(detailButton()).not.toBeDisabled();
     transport.post.mockResolvedValueOnce({ data: { canRun: true, queued: false } });
     fireEvent.click(detailButton());
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Cloud baseline scan was not queued.'));
+    expect(startError()).toHaveTextContent('Cloud baseline scan was not queued.');
     expect(summaryButton()).not.toBeDisabled();
     fireEvent.click(summaryButton());
     await waitFor(() => expect(summaryButton()).toHaveAttribute('aria-label', 'Cloud baseline scan queued'));
+    expect(screen.queryByTestId('security-scans-summary-cloud-start-error')).not.toBeInTheDocument();
     expect(transport.post).toHaveBeenCalledTimes(3);
     expect(toast.success).toHaveBeenCalledWith('Cloud baseline scan queued. Results appear here when it finishes.');
   });
@@ -303,5 +311,41 @@ describe('connected Cloud summary and detail with real QueryClient and mutation'
       await newRequest.promise;
     });
     await waitFor(() => expect(summaryButton()).toHaveAttribute('aria-label', 'Cloud baseline scan queued'));
+  });
+});
+
+describe('scan selection from the summary table', () => {
+  const row = (scan: string) => screen.getByTestId(`security-scans-summary-${scan}-row`);
+
+  it("opens a scan's panel from its row and keeps the scan in the URL", () => {
+    renderDashboard();
+    expect(screen.queryByTestId('security-scans-panel-tabs')).not.toBeInTheDocument();
+    expect(row('cloud')).toHaveAttribute('aria-current', 'true');
+
+    fireEvent.click(row('prowler'));
+    expect(fakeAdminRouter.search).toMatchObject({ securityView: 'scans', securityScan: 'prowler' });
+    expect(screen.getByTestId('security-scans-prowler-panel')).toBeInTheDocument();
+    expect(screen.queryByTestId('security-scans-cloud-panel')).not.toBeInTheDocument();
+    expect(row('prowler')).toHaveAttribute('aria-current', 'true');
+    expect(row('cloud')).not.toHaveAttribute('aria-current');
+  });
+
+  it('opens a panel from the keyboard, dropping the parameter for the default scan', () => {
+    renderDashboard();
+    fireEvent.keyDown(row('web'), { key: 'Enter' });
+    expect(fakeAdminRouter.search).toEqual({ tab: 'security-dashboard', securityView: 'scans' });
+    expect(screen.getByTestId('security-scans-web-panel')).toBeInTheDocument();
+    expect(row('web')).toHaveAttribute('aria-current', 'true');
+
+    fireEvent.keyDown(row('active-defense'), { key: ' ' });
+    expect(fakeAdminRouter.search).toMatchObject({ securityScan: 'active-defense' });
+    expect(screen.getByTestId('security-scans-active-defense-panel')).toBeInTheDocument();
+  });
+
+  it('opens the scan a link names and marks its row', () => {
+    fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: 'prowler' });
+    renderDashboard();
+    expect(screen.getByTestId('security-scans-prowler-panel')).toBeInTheDocument();
+    expect(row('prowler')).toHaveAttribute('aria-current', 'true');
   });
 });

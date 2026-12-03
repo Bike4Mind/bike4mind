@@ -16,7 +16,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('./IncidentView', () => ({ IncidentView: () => <div data-testid="incident-view-stub" /> }));
 vi.mock('./WafTrafficOverview', () => ({ WafTrafficOverview: () => <div /> }));
 vi.mock('@client/app/premium-generated/premiumRoutes.generated', () => ({ premiumRoutes: [] }));
-vi.mock('./ActiveDefenseTab', () => ({ default: () => <div />, ACTIVE_DEFENSE_COOLDOWN_MS: 30 * 60 * 1000 }));
+vi.mock('./ActiveDefenseTab', () => ({ default: () => <div /> }));
 vi.mock('@client/app/hooks/data/admin', async importOriginal => {
   const actual = await importOriginal<typeof import('@client/app/hooks/data/admin')>();
   const query = { data: undefined, isLoading: false, isFetching: false, isError: false, refetch: vi.fn() };
@@ -106,8 +106,8 @@ describe('connected Prowler summary and detail with real QueryClient and mutatio
     expect(transport.post).toHaveBeenCalledWith('/api/admin/security-dashboard/cloud-prowler');
     expect(summaryButton()).toBeDisabled();
     expect(detailButton()).toBeDisabled();
-    fireEvent.click(screen.getByTestId('security-scans-panel-tabs-web'));
-    fireEvent.click(screen.getByTestId('security-scans-panel-tabs-prowler'));
+    fireEvent.click(screen.getByTestId('security-scans-summary-web-row'));
+    fireEvent.click(screen.getByTestId('security-scans-summary-prowler-row'));
     expect(detailButton()).toBeDisabled();
     await act(async () => {
       request.resolve(accepted());
@@ -121,12 +121,13 @@ describe('connected Prowler summary and detail with real QueryClient and mutatio
     expect(transport.post).toHaveBeenCalledOnce();
     await waitFor(() => expect(summaryButton()).toHaveAttribute('aria-label', 'Prowler scan queued'));
     expect(summaryButton()).toBeDisabled();
-    expect(screen.queryByTestId('prowler-run-scan-btn')).toBeNull();
+    expect(detailButton()).toBeDisabled();
+    expect(detailButton()).toHaveTextContent('Queued');
     fireEvent.click(screen.getByTestId('security-dashboard-views-incident-btn'));
     fireEvent.click(screen.getByTestId('security-dashboard-views-scans-btn'));
-    fireEvent.click(screen.getByTestId('security-scans-panel-tabs-prowler'));
+    fireEvent.click(screen.getByTestId('security-scans-summary-prowler-row'));
     expect(summaryButton()).toBeDisabled();
-    expect(screen.getByText(/Scan queued \(~10 min\)/)).toBeTruthy();
+    expect(screen.getByTestId('prowler-queued')).toHaveTextContent('Results arrive in about 10 minutes');
     fireEvent.click(summaryButton());
     expect(transport.post).toHaveBeenCalledOnce();
     expect(client.getQueryData(SECURITY_DASHBOARD_PROWLER_QUERY_KEY)).toEqual(snapshot());
@@ -174,10 +175,14 @@ describe('connected Prowler summary and detail with real QueryClient and mutatio
       request.resolve(accepted());
       await request.promise;
     });
-    await waitFor(() => expect(summaryButton()).toHaveAttribute('aria-label', 'Run Prowler scan'));
-    expect(summaryButton()).toBeDisabled();
-    expect(detailButton()).toBeDisabled();
-    expect(detailButton()).toHaveTextContent('Cooldown active');
+    await waitFor(() =>
+      expect(screen.getByTestId('security-scans-summary-prowler-run-cooldown')).toHaveTextContent(
+        'Available in 23 hours'
+      )
+    );
+    expect(screen.getByTestId('prowler-run-scan-cooldown')).toHaveTextContent('Available in 23 hours');
+    expect(screen.queryByTestId('security-scans-summary-prowler-run-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('prowler-run-scan-btn')).not.toBeInTheDocument();
     expect(transport.post).toHaveBeenCalledOnce();
   });
 
@@ -185,7 +190,7 @@ describe('connected Prowler summary and detail with real QueryClient and mutatio
     transport.post.mockRejectedValueOnce(new Error('fixture dispatch failed'));
     renderDashboard();
     fireEvent.click(summaryButton());
-    await screen.findByText(/Failed to queue Prowler scan/);
+    await screen.findByText('Prowler scan could not be started: fixture dispatch failed');
     expect(summaryButton()).not.toBeDisabled();
     expect(detailButton()).not.toBeDisabled();
     transport.post.mockResolvedValueOnce({ data: { queued: false, environment: 'fixture' } });

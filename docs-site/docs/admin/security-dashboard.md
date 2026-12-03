@@ -85,14 +85,17 @@ A table at the top lists each scan type: **Website**, **Cloud baseline**, **Prow
 
 | Column | Description |
 |--------|-------------|
-| **Status** | The result of the latest run, or "Not run" if the scan has never run |
-| **Last run** | How long ago the latest run happened, with the exact UTC time on hover |
-| **Findings** | Open findings by severity, for example "2 high, 5 medium" |
-| **Next run** | When the next scheduled run starts, or "Manual" if the scan only runs when you start it |
+| **Last run** | How long ago the latest run happened, with the exact UTC time on hover. A **Stale** marker appears when the latest run is more than 30 days old, and a marker shows a run that is in progress or that failed |
+| **Findings** | One pill for each severity that has open findings, for example "2 high" and "5 medium". It reads "None" when nothing was found, and "Not run", "Disabled" or "Unavailable" when there is no result to show |
+| **Next run** | A **Run** button that starts the scan. During the cooldown it is replaced by the time until you can run the scan again, for example "Available in 21 hours". A scan on a weekly schedule also shows when its next scheduled run starts |
 
-Select a row to open that scan's panel below the table. You can also switch panels with the control above them. The open panel is kept in the page address.
+Select a row to open that scan's panel below the table. The selected row is highlighted, and the open panel is kept in the page address.
+
+If a scan cannot be started, the reason stays under the table until you start that scan again.
 
 ### Scan panels
+
+Every panel opens the same way: the scan's name, a line with its finding counts and the UTC time of its last run, and its run button on the right. The findings are listed below. Select a finding to read its full description.
 
 | Panel | What it does |
 |-------|--------------|
@@ -103,7 +106,7 @@ Select a row to open that scan's panel below the table. You can also switch pane
 
 ### Scan cooldowns
 
-After a scan runs, its button is disabled for a cooldown period. A message tells you how long remains before you can run it again. Turning a weekly schedule on or off takes effect right away.
+After a scan runs, its button is replaced by a message for a cooldown period. The message tells you how long remains before you can run the scan again. Turning a weekly schedule on or off takes effect right away.
 
 ## Abuse controls view
 
