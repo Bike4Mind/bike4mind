@@ -392,7 +392,7 @@ describe('/api/v1/artifacts publish, republish and unpublish scope enforcement (
     withScopes([ApiKeyScope.ARTIFACTS_PUBLISH]);
     await publishOne();
     await republishOne();
-    const credential = { billingOrganizationId: null };
+    const credential = { billingOrganizationId: null, keyId: 'k1' };
     expect(mockPublish).toHaveBeenCalledWith(expect.objectContaining({ credential }));
     expect(mockRepublish).toHaveBeenCalledWith(expect.objectContaining({ credential }));
   });

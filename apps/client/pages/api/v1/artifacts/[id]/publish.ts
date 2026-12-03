@@ -42,7 +42,12 @@ const unpublishRoute = nextRouteForContract(unpublishArtifactContract, {
   rateLimit: perUserRateLimit('DELETE /api/v1/artifacts/[id]/publish'),
 }).delete(async (req, res) => {
   // No artifact read: the page is found by owner and source id, so one whose artifact was deleted can still be taken down.
-  await unpublishStoredArtifact({ user: req.user, artifactId: req.validatedParams.id, logger: req.logger });
+  await unpublishStoredArtifact({
+    user: req.user,
+    artifactId: req.validatedParams.id,
+    logger: req.logger,
+    credential: publicationCredential(req),
+  });
   return res.status(204).end();
 });
 

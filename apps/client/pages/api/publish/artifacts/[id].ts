@@ -138,7 +138,12 @@ const handler = baseApi({
   .delete(async (req, res) => {
     if (!req.user) return res.status(401).json({ error: 'Authentication required' });
     try {
-      await deletePublishedPage({ user: req.user, logger: req.logger, publicId: String(req.query.id) });
+      await deletePublishedPage({
+        user: req.user,
+        logger: req.logger,
+        publicId: String(req.query.id),
+        credential: publicationCredential(req),
+      });
       return res.status(200).json({ ok: true });
     } catch (error) {
       if (isManagePublishedPageError(error)) return res.status(error.statusCode).json(toLegacyErrorBody(error));

@@ -5,11 +5,7 @@
  */
 
 /** Operations whose route does not exist yet. Removed once the route lands, so the gate covers it. */
-export const PENDING_ROUTES: Readonly<Record<string, string>> = {
-  getMcpConfirmation: 'The pending-action API that serves MCP confirmations has not landed; its path is provisional.',
-  withdrawMcpConfirmation:
-    'The pending-action API that serves MCP confirmations has not landed; its path is provisional.',
-};
+export const PENDING_ROUTES: Readonly<Record<string, string>> = {};
 
 /** Operations whose contract is `auth: 'public'`: called anonymously, so no key and no scope applies. */
 export const PUBLIC_OPERATIONS: Readonly<Record<string, string>> = {

@@ -21,6 +21,8 @@ import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { checkVisibility, loadLiveOwner } from '@server/services/publish';
 import type { PublishUser } from './checkScopePermission';
 import { mayManagePublication, ownerHoldsPublication } from './publicationControl';
+import { enforceExposureCeiling, pageAudience } from './exposureCeiling';
+import type { PublicationCredential } from './organizationPolicy';
 
 /**
  * Publish - shared helpers for the annotation (collaboration) layer: map an
@@ -124,7 +126,7 @@ interface ArtifactGateLean {
 
 async function loadArtifact(publicId: string): Promise<ArtifactGateLean | null> {
   const doc = await PublishedArtifact.findOne({ publicId, deletedAt: null })
-    .select('publicId visibility ownerId tier scopeId commentPolicy sha256Index accessGate')
+    .select('publicId visibility ownerId tier scopeId commentPolicy sha256Index accessGate shareTokens')
     .lean<Omit<ArtifactGateLean, 'accessGate'> & { accessGate?: ArtifactGateLean['accessGate'] }>();
   // Same owner check as the serve route: an artifact whose page 404s must not list or take comments.
   if (!doc || !(await loadLiveOwner(doc.ownerId))) return null;
@@ -236,6 +238,7 @@ export interface CreateAnnotationInput extends AnnotationCaller {
   input: CreateAnnotationRequest;
   logger: AnnotationLogger;
   hasGateProof?: boolean;
+  credential?: PublicationCredential;
 }
 
 /** Creates a comment annotation, enforcing visibility, the comment policy and the per-author throttle. */
@@ -245,6 +248,7 @@ export async function createAnnotation({
   input,
   logger,
   hasGateProof = false,
+  credential,
 }: CreateAnnotationInput): Promise<AnnotationDto> {
   if (!user?.id) throw authRequired();
   requirePublicId(publicId);
@@ -295,6 +299,17 @@ export async function createAnnotation({
     }
   }
 
+  // A comment is shown to everyone who can see the page.
+  await enforceExposureCeiling({
+    credential,
+    userId: String(user.id),
+    operation: 'createComment',
+    publicId,
+    to: () => pageAudience(artifact as Parameters<typeof pageAudience>[0]),
+    summary: { from: artifact.visibility as PublishVisibility },
+    frozen: { params: { input }, visibility: artifact.visibility },
+  });
+
   const created = await Annotation.create({
     publicId,
     // Pin to the artifact's CURRENT version, not a client-supplied value.
@@ -315,10 +330,17 @@ export interface UpdateAnnotationInput extends AnnotationCaller {
   publicId: string;
   id: string;
   input: UpdateAnnotationRequest;
+  credential?: PublicationCredential;
 }
 
 /** Edits an annotation's body (author only) and/or toggles its resolution (author, or anyone who may manage the artifact). */
-export async function updateAnnotation({ user, publicId, id, input }: UpdateAnnotationInput): Promise<AnnotationDto> {
+export async function updateAnnotation({
+  user,
+  publicId,
+  id,
+  input,
+  credential,
+}: UpdateAnnotationInput): Promise<AnnotationDto> {
   if (!user?.id) throw authRequired();
   if (!publicId || !id) throw new BadRequestError('Missing publicId or id', { errorCode: 'missing_public_id' });
 
@@ -331,6 +353,20 @@ export async function updateAnnotation({ user, publicId, id, input }: UpdateAnno
     // Editing the text is author-only - it's their words. Admins may resolve or delete, not reword.
     if (!isAuthor) {
       throw new ForbiddenError('Only the author may edit this annotation', { errorCode: 'author_only' });
+    }
+    // New text reaches everyone who can see the page, exactly like a new comment.
+    if (credential?.exposureCeiling) {
+      const artifact = await loadArtifact(publicId);
+      if (!artifact) throw notFound();
+      await enforceExposureCeiling({
+        credential,
+        userId,
+        operation: 'updateComment',
+        publicId,
+        to: () => pageAudience(artifact as Parameters<typeof pageAudience>[0]),
+        summary: { from: artifact.visibility as PublishVisibility },
+        frozen: { params: { id, input }, visibility: artifact.visibility, currentBody: ann.body },
+      });
     }
     ann.body = input.body;
   }

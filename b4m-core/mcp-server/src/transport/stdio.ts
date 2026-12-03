@@ -1,6 +1,6 @@
 import { B4mApiError, createClient } from '@bike4mind/sdk';
 import { buildGuardedUrl } from './guardedUrl';
-import { OPERATIONS } from './operations';
+import { OPERATIONS, type OperationDef } from './operations';
 import type { ApiTransport, TransportResponse } from './types';
 
 export interface StdioTransportOptions {
@@ -50,10 +50,10 @@ export function createStdioTransport({ baseUrl, apiKey, fetch: fetchImpl }: Stdi
 
   return {
     async call(operation, request = {}) {
-      const def: (typeof OPERATIONS)[typeof operation] = OPERATIONS[operation];
+      const def: OperationDef = OPERATIONS[operation];
       const { params, query, body, signal } = request;
 
-      if ('sdkOperationId' in def) {
+      if (def.sdkOperationId) {
         try {
           // `never`: the operation id is picked at runtime, so the SDK's per-operation arg types cannot apply.
           const response = await client.raw(def.sdkOperationId, {

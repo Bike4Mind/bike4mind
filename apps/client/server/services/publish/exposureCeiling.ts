@@ -1,0 +1,131 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { z } from 'zod';
+import {
+  VISIBILITY_ORDER,
+  type ApiKeyExposureCeiling,
+  type NeedsConfirmationResponseSchema,
+  type PublishVisibility,
+} from '@bike4mind/common';
+import {
+  liveShareTokens,
+  mcpConfirmationRepository,
+  type McpConfirmation,
+  type McpConfirmationOperation,
+} from '@bike4mind/database';
+import { ConflictError, HTTPError } from '@bike4mind/server-utils/utils/errors';
+import type { PublicationCredential } from './organizationPolicy';
+import { absolutePublishUrl } from './publishedPageUrl';
+
+/**
+ * The exposure ceiling of an API key (`IUserApiKey.exposureCeiling`, set by a human at mint): the widest
+ * audience the key may open a page to on its own. An action above it, and every unpublish, is frozen as an
+ * McpConfirmation and answered `202 needs_confirmation`; the owner approves it from a browser session and
+ * executeMcpConfirmation.ts replays it through the same service with `credential.confirmation` set.
+ *
+ * Each publish service calls {@link enforceExposureCeiling} once it knows the before and after state and
+ * before it writes anything or counts the publish allowance. Sessions and keys without a ceiling pass.
+ */
+
+export type ExposureOperation = McpConfirmationOperation;
+
+const ALWAYS_CONFIRM: ReadonlySet<ExposureOperation> = new Set(['unpublish', 'unpublishStored']);
+
+export const CONFIRMATION_STALE_ERROR_CODE = 'confirmation_stale';
+
+/** Ranks the ceiling on the visibility ladder, so an `organization` ceiling admits `project`. */
+export function exceedsExposureCeiling(to: PublishVisibility, ceiling: ApiKeyExposureCeiling): boolean {
+  return VISIBILITY_ORDER.indexOf(to) > VISIBILITY_ORDER.indexOf(ceiling);
+}
+
+/** Who can see a page's content: anyone holding a live share link can, whatever the visibility. */
+export function pageAudience(page: Parameters<typeof liveShareTokens>[0] & { visibility: string }): PublishVisibility {
+  return liveShareTokens(page).length > 0 ? 'public' : (page.visibility as PublishVisibility);
+}
+
+const COMMENT_POLICY_RANK = { none: 0, restricted: 1, open: 2 } as const;
+
+/** True when the comment policy moves toward `open`; an absent policy is `none`. */
+export function opensComments(before: string | null | undefined, after: string | null | undefined): boolean {
+  const rank = (p: string | null | undefined) => COMMENT_POLICY_RANK[(p ?? 'none') as keyof typeof COMMENT_POLICY_RANK];
+  return rank(after) > rank(before);
+}
+
+export type ConfirmationRequiredBody = z.infer<typeof NeedsConfirmationResponseSchema>;
+
+export function confirmUrl(id: string): string {
+  return absolutePublishUrl(`/confirm/agent-action/${id}`);
+}
+
+/**
+ * The action was frozen for the owner to confirm. A 2xx carried as an error so it leaves the service from
+ * any depth with nothing written; errorHandler.ts answers it with the bare body, not the error envelope.
+ */
+export class ConfirmationRequiredError extends HTTPError {
+  constructor(pending: Pick<McpConfirmation, '_id' | 'expiresAt'>) {
+    const body: ConfirmationRequiredBody = {
+      status: 'needs_confirmation',
+      confirmation_id: pending._id,
+      confirm_url: confirmUrl(pending._id),
+      expires_at: pending.expiresAt.toISOString(),
+    };
+    super(202, 'The key owner must confirm this action', body);
+    this.name = 'ConfirmationRequiredError';
+  }
+}
+
+export interface ExposureCheck {
+  credential?: PublicationCredential;
+  userId: string;
+  operation: ExposureOperation;
+  publicId?: string | null;
+  /**
+   * The audience the action opens the page to; undefined when it widens nothing. A function is called only
+   * for a key with a ceiling, so sessions and uncapped keys do no extra work.
+   */
+  to?: PublishVisibility | (() => PublishVisibility);
+  /** For the owner's confirm page. */
+  summary: { title?: string; from?: PublishVisibility };
+  /**
+   * JSON data: `params` the executor replays, plus the state the action must still find when it runs
+   * (the page's visibility, file hashes, ...). Secrets go in hashed, never in plain text.
+   */
+  frozen: { params: Record<string, unknown> } & Record<string, unknown>;
+  /** The allowance entry an upload already took for this action (finalize only). */
+  allowanceActionId?: string;
+}
+
+/**
+ * Lets the action proceed, or freezes it and throws {@link ConfirmationRequiredError}. When the executor
+ * replays an approved action, the replay must reach this check with the same operation and identical frozen
+ * state, or it throws a 409 `confirmation_stale` and nothing runs.
+ */
+export async function enforceExposureCeiling(check: ExposureCheck): Promise<void> {
+  const { credential, operation } = check;
+  const ceiling = credential?.exposureCeiling;
+  if (!ceiling) return;
+  const to = typeof check.to === 'function' ? check.to() : check.to;
+  if (!ALWAYS_CONFIRM.has(operation) && (to === undefined || !exceedsExposureCeiling(to, ceiling))) return;
+
+  const frozen = JSON.parse(JSON.stringify(check.frozen)) as Record<string, unknown>;
+  const { confirmation } = credential;
+  if (confirmation) {
+    if (confirmation.operation !== operation || !isDeepStrictEqual(confirmation.frozen, frozen)) {
+      throw new ConflictError('The page or draft changed after this action was confirmed', {
+        errorCode: CONFIRMATION_STALE_ERROR_CODE,
+      });
+    }
+    return;
+  }
+  if (!credential.keyId) throw new Error('A credential with an exposure ceiling must name its key');
+
+  const pending = await mcpConfirmationRepository.create({
+    userId: check.userId,
+    credentialKeyId: credential.keyId,
+    operation,
+    publicId: check.publicId ?? null,
+    frozen,
+    summary: { ...check.summary, to: to ?? check.summary.from ?? 'private' },
+    allowanceActionId: check.allowanceActionId ?? null,
+  });
+  throw new ConfirmationRequiredError(pending);
+}

@@ -25,6 +25,12 @@ export { getMeContract } from './contracts/me.contract';
 export { getClientConfigContract, getPublicClientConfigContract } from './contracts/clientConfig.contract';
 export { approvePendingActionContract, denyPendingActionContract } from './contracts/pendingActions.contract';
 export {
+  approveMcpConfirmationContract,
+  denyMcpConfirmationContract,
+  getMcpConfirmationContract,
+  withdrawMcpConfirmationContract,
+} from './contracts/mcpConfirmations.contract';
+export {
   composeBriefContract,
   composeFollowUpBriefContract,
   listBriefsContract,

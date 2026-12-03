@@ -23,6 +23,7 @@ import {
 } from '../../schemas/publishedPagePublic';
 import { z } from 'zod';
 import { ACCOUNT_SUSPENDED_ERROR_CODE, ACCOUNT_TRUST_REQUIRED_ERROR_CODE } from '../../apiErrorCodes';
+import { NEEDS_CONFIRMATION_202 } from '../../schemas/mcpConfirmations';
 import { ApiErrorSchema, ScopeForbiddenErrorSchema } from '../../schemas/chat';
 import { PaginationQuerySchema } from '../../schemas/pagination';
 import {
@@ -215,6 +216,7 @@ export const finalizePublishedPageContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The published page.', schema: PublishedPageResourceSchema, example: PAGE_EXAMPLE },
+    202: NEEDS_CONFIRMATION_202,
     400: STALE_BILLING_ORGANIZATION_400,
     403: {
       description:
@@ -305,6 +307,7 @@ export const updatePublishedPageContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The updated page.', schema: PublishedPageResourceSchema, example: PAGE_EXAMPLE },
+    202: NEEDS_CONFIRMATION_202,
     400: STALE_BILLING_ORGANIZATION_400,
     403: FORBIDDEN_OR_POLICY,
     404: NOT_YOURS,
@@ -331,6 +334,7 @@ export const deletePublishedPageContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     204: { description: 'The page was deleted.', noBody: true },
+    202: NEEDS_CONFIRMATION_202,
     403: FORBIDDEN,
     404: NOT_YOURS,
     429: RATE_LIMITED,
@@ -396,6 +400,7 @@ export const createPublishedPageShareLinkContract = defineEndpoint({
       schema: CreatedPublishedPageShareLinkSchema,
       example: { id: '<linkId>', share_url: 'https://example.com/a/<token>', expires_at: null },
     },
+    202: NEEDS_CONFIRMATION_202,
     400: STALE_BILLING_ORGANIZATION_400,
     403: FORBIDDEN_OR_POLICY,
     404: NOT_YOURS,
@@ -449,6 +454,7 @@ export const restorePublishedPageVersionContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The restored page.', schema: PublishedPageResourceSchema, example: PAGE_EXAMPLE },
+    202: NEEDS_CONFIRMATION_202,
     403: FORBIDDEN_OR_TRUST,
     404: NOT_YOURS,
     409: {
@@ -504,6 +510,7 @@ export const createPublishedPageCommentContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     201: { description: 'The comment.', schema: PublishedPageCommentSchema, example: COMMENT_EXAMPLE },
+    202: NEEDS_CONFIRMATION_202,
     403: FORBIDDEN_OR_TRUST,
     404: NOT_YOURS,
     422: INVALID,
@@ -526,6 +533,7 @@ export const updatePublishedPageCommentContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The comment.', schema: PublishedPageCommentSchema, example: COMMENT_EXAMPLE },
+    202: NEEDS_CONFIRMATION_202,
     403: AUTHOR_OR_TRUST,
     404: { description: 'No such page of yours, or no such comment.', schema: ApiErrorSchema },
     422: INVALID,

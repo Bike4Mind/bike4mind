@@ -21,6 +21,20 @@ describe('publicationCredential', () => {
     ).toEqual({ billingOrganizationId: 'org-1' });
   });
 
+  it("carries the key id and an MCP key's exposure ceiling, and never a confirmation", () => {
+    const credential = publicationCredential({
+      apiKeyInfo: { billingOwnerType: CreditHolderType.User, keyId: 'k1', exposureCeiling: 'organization' },
+    });
+    expect(credential).toEqual({ billingOrganizationId: null, keyId: 'k1', exposureCeiling: 'organization' });
+    expect(credential).not.toHaveProperty('confirmation');
+  });
+
+  it('leaves the ceiling off an ordinary key', () => {
+    expect(
+      publicationCredential({ apiKeyInfo: { billingOwnerType: CreditHolderType.User, keyId: 'k2' } })
+    ).not.toHaveProperty('exposureCeiling');
+  });
+
   it('is present for a connector exchange key, which also sets apiKeyInfo', () => {
     const exchangeKey = { oauthExchangeClientId: 'client-1' } as Express.ApiKeyInfo;
     expect(publicationCredential({ apiKeyInfo: exchangeKey })).toEqual({ billingOrganizationId: null });
