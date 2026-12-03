@@ -403,9 +403,10 @@ export function useSendMessage({
 
     // For editor-driven sends (newPrompt === undefined) serialize the composer to
     // markdown so inline formatting (Ctrl+B / Ctrl+I) round-trips into the rendered
-    // user bubble. getSerializedValue() emits plain text unchanged when no
-    // formatting was applied, so slash-commands, the char counter, drafts, and
-    // literal-markdown senders are unaffected. Falls back to the plain chatInputValue
+    // user bubble. getSerializedValue() emits plain text when no formatting was
+    // applied (only code blocks gain their fences), so slash-commands and
+    // literal-markdown senders are unaffected; the char counter and drafts read the
+    // unfenced onChange text, so a code block adds a few chars here. Falls back to the plain chatInputValue
     // when the editor ref isn't mounted. Programmatic sends pass newPrompt explicitly
     // and bypass the editor (mirrors the getMentions() guard below).
     const typedPrompt = newPrompt ?? lexicalInputRef.current?.getSerializedValue() ?? chatInputValue;

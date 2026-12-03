@@ -234,8 +234,8 @@ export interface LexicalChatInputRef {
   /**
    * Returns the value to send: markdown when the composer contains inline
    * formatting (so Ctrl+B / Ctrl+I round-trips), otherwise the plain text
-   * content with code blocks fenced (so literal markdown, slash-commands, and
-   * the char counter are unaffected). See {@link $serializeChatValue}.
+   * content with code blocks fenced (so literal markdown and slash-commands are
+   * unaffected). See {@link $serializeChatValue}.
    */
   getSerializedValue: () => string;
   /**

@@ -366,6 +366,11 @@ describe('LexicalChatInput - markdown round-trip serialization', () => {
       expect(sent).toBe('**look**\n\n```ts\nlet n = 2;\n```');
     });
 
+    it('lengthens the fence when the code itself contains a fence', () => {
+      const sent = withEditor(() => $getRoot().clear().append(codeBlockOf('md', 'a ``` b')), serialize);
+      expect(sent).toBe('````md\na ``` b\n````');
+    });
+
     it('leaves a message without code blocks identical to its plain text', () => {
       const { sent, plain } = withEditor(
         () => $getRoot().clear().append(paragraphOf('one', 'two'), paragraphOf('three')),
