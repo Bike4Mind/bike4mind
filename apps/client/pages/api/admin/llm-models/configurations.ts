@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AdminSettings } from '@bike4mind/database/infra';
+import { AdminSettings } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import {
   ApiKeyScope,
   ConflictError,

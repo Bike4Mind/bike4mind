@@ -12,7 +12,7 @@ import {
 } from '../services/mcpCircuitBreakers';
 import { IntegrationAuditLogger } from '../integrations/integrationAuditLogger';
 import type { IntegrationAuditIntegrationName } from '@bike4mind/database';
-import { INTEGRATION_AUDIT_INTEGRATION_NAMES } from '@bike4mind/database';
+import { INTEGRATION_AUDIT_INTEGRATION_NAMES } from '@bike4mind/database/models/infra/integrations/IntegrationAuditLogModel';
 import { recordCircuitBreakerRejection } from './cloudwatch';
 import { persistRateLimitEvents, throttleIfNearRateLimit } from './mcpRateLimitSnapshots';
 import { resolveMcpTenantKey, UNATTRIBUTED_MCP_TENANT } from './mcpTenantKey';

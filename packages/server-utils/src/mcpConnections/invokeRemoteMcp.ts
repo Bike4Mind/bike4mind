@@ -16,7 +16,9 @@ import {
   type McpConnectionOwner,
   type McpConnectionTransport,
 } from '@bike4mind/common';
-import { cacheRepository, mcpConnectionRepository, type CustomMcpAuditMetadata } from '@bike4mind/database';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import { mcpConnectionRepository } from '@bike4mind/database/models/ai/McpConnectionModel';
+import type { CustomMcpAuditMetadata } from '@bike4mind/database/models/infra/integrations/IntegrationAuditLogModel';
 import {
   DEFAULT_REMOTE_MCP_LIMITS,
   RemoteMcpAuthFailedError,

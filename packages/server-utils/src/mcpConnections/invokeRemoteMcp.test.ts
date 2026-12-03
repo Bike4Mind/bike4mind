@@ -85,8 +85,8 @@ const tryIncrement = vi.hoisted(() =>
   }))
 );
 
-vi.mock('@bike4mind/database', () => ({
-  mcpConnectionRepository: repo,
+vi.mock('@bike4mind/database/models/ai/McpConnectionModel', () => ({ mcpConnectionRepository: repo }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
   cacheRepository: { tryIncrementWithinLimitFixedWindow: tryIncrement },
 }));
 vi.mock('sst', () => ({ Resource: state.resource }));

@@ -12,16 +12,20 @@ const mocks = vi.hoisted(() => ({
   entitlements: vi.fn(),
   completeEntitlements: vi.fn(),
 }));
-vi.mock('@bike4mind/services', async () => ({
-  dataLakeService: await import('../../../../b4m-core/services/src/dataLakeService/listDataLakes'),
-  fabFilesService: { search: vi.fn() },
-}));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/services/fabFileService/search', () => ({ search: vi.fn() }));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({
   dataLakeRepository: { findAccessible: mocks.findAccessible, findIdsCreatedBy: mocks.findIdsCreatedBy },
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({
   dataLakeAccessGrantRepository: { listActiveByLakes: mocks.listActiveByLakes, listByPrincipal: mocks.listByPrincipal },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { getSettingsValue: mocks.getSettingsValue },
-  fabFileRepository: {},
-  projectRepository: {},
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
   userRepository: {},
 }));
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({

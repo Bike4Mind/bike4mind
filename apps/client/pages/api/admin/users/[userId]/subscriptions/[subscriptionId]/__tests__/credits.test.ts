@@ -32,6 +32,14 @@ const mockUserFindById = vi.fn();
 const mockOrgFindById = vi.fn();
 let inTransaction = false;
 let insideTransactionAtAudit: boolean | undefined;
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
 vi.mock('@bike4mind/database', () => ({
   organizationRepository: { findById: (...a: unknown[]) => mockOrgFindById(...a) },
   userRepository: { findById: (...a: unknown[]) => mockUserFindById(...a) },

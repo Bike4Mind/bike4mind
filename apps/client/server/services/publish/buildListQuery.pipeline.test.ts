@@ -35,9 +35,13 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
   PublishedArtifact: { aggregate: (...a: unknown[]) => aggregate(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({
   Project: { find: (...a: unknown[]) => projectFind(...a) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   Organization: { find: () => ({ select: () => ({ lean: () => Promise.resolve([{ _id: 'org-1' }]) }) }) },
 }));
 

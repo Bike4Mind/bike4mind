@@ -38,6 +38,10 @@ vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
 vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
   cacheRepository: { tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockRateLimit(...a) },
 }));
+// skillWrite imports the repository from the model subpath; it has to see the same mock as the route.
+vi.mock('@bike4mind/database/models/ai/SkillModel', async () => ({
+  skillRepository: (await import('@bike4mind/database')).skillRepository,
+}));
 
 const mockWithdrawSkillListings = vi.fn();
 vi.mock('@bike4mind/server-utils/skillMarket/market', async importOriginal => ({

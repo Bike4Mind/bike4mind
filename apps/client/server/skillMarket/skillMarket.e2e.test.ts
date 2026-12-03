@@ -7,22 +7,30 @@ import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/d
 
 // Org membership is the only external input to the visibility gate; everything else (models,
 // CAS writes, search, import, rating) runs against a real mongod.
-const orgs = vi.hoisted(() => ({
-  members: new Map<string, string[]>(),
-  admins: new Map<string, string[]>(),
-  info: new Map<
-    string,
-    { name?: string; userId?: string; adminUserIds?: string[]; users?: { userId: string; permissions: string[] }[] }
-  >(),
-}));
+const orgs = vi.hoisted(() => {
+  const state = {
+    members: new Map<string, string[]>(),
+    admins: new Map<string, string[]>(),
+    info: new Map<
+      string,
+      { name?: string; userId?: string; adminUserIds?: string[]; users?: { userId: string; permissions: string[] }[] }
+    >(),
+  };
+  const repository = {
+    findMembershipOrgIds: async (u: string) => state.members.get(u) ?? [],
+    findIdsAdministeredBy: async (u: string) => state.admins.get(u) ?? [],
+    findById: async (id: string) => state.info.get(id) ?? { name: 'Acme' },
+    findMemberUserIds: async () => ({ userIds: [], aclOnly: [], stampOnly: [] }),
+  };
+  return { ...state, repository };
+});
 vi.mock('@bike4mind/database/infra', async importOriginal => ({
   ...(await importOriginal<object>()),
-  organizationRepository: {
-    findMembershipOrgIds: async (u: string) => orgs.members.get(u) ?? [],
-    findIdsAdministeredBy: async (u: string) => orgs.admins.get(u) ?? [],
-    findById: async (id: string) => orgs.info.get(id) ?? { name: 'Acme' },
-    findMemberUserIds: async () => ({ userIds: [], aclOnly: [], stampOnly: [] }),
-  },
+  organizationRepository: orgs.repository,
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  organizationRepository: orgs.repository,
 }));
 
 // The route handlers build their classifier from the operations model; inject the same stub the

@@ -92,16 +92,19 @@ vi.mock('@bike4mind/database', () => ({
   // `userId` matches the request user below, so the ownership check passes and the body
   // validation is what decides the outcome.
   agentRepository: { findById: () => found({ userId: 'u1', triggerWords: [] }), update: writeSpy },
-  mcpServerRepository: {
-    findOne: () => Promise.resolve(null),
-    create: mcpRepositoryWrite(createSpy),
-    update: mcpRepositoryWrite(writeSpy),
-  },
   fabFileRepository: { findById: () => Promise.resolve(null) },
   userRepository: { findById: () => found() },
   creditTransactionRepository: { create: () => found() },
   adminSettingsRepository: { findAll: () => Promise.resolve([]) },
   User: {},
+}));
+
+vi.mock('@bike4mind/database/models/ai/McpServerModel', () => ({
+  mcpServerRepository: {
+    findOne: () => Promise.resolve(null),
+    create: mcpRepositoryWrite(createSpy),
+    update: mcpRepositoryWrite(writeSpy),
+  },
 }));
 
 vi.mock('@bike4mind/services', () => ({ creditService: {} }));
@@ -137,10 +140,8 @@ vi.mock('@bike4mind/server-utils/security/tokenEncryption', () => ({
 
 vi.mock('@bike4mind/server-utils/utils/invokeMcpHandler', () => ({ invokeMcpHandler: () => Promise.resolve([]) }));
 // A full replacement, not a partial mock: `importOriginal` would pull the MCP SDK into a node
-// suite that never spawns a child. `findForbiddenMcpEnvKeys` reaches these routes through
-// `@server/utils/mcpEnvValidation`, and every body below declares no env variables, so the stub
-// returns what the real function would. Its real behaviour is pinned by `mcpEnvValidation.test.ts`.
-vi.mock('@bike4mind/mcp', () => ({ MCPClient: class {}, findForbiddenMcpEnvKeys: () => [] }));
+// suite that never spawns a child. The env-key check comes from `@bike4mind/mcp/childEnv`, which runs for real.
+vi.mock('@bike4mind/mcp', () => ({ MCPClient: class {} }));
 
 type Case = {
   route: string;

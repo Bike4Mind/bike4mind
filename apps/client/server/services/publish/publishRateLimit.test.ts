@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { PUBLISH_RATE_LIMITED, PUBLISH_RATE_LIMITS, TooManyRequestsError } from '@bike4mind/common';
 
 const cache = vi.hoisted(() => ({ tryAcquireLease: vi.fn(), findByKey: vi.fn(), releaseLease: vi.fn() }));
-vi.mock('@bike4mind/database', () => ({ cacheRepository: cache }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({ cacheRepository: cache }));
 
 import errorHandler from '@server/middlewares/errorHandler';
 import { consumePublishAction, publishActionLimit, publishActionsKey } from './publishRateLimit';

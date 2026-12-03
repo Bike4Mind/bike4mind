@@ -1,17 +1,15 @@
 import { timingSafeEqual } from 'crypto';
 import mongoose from 'mongoose';
-import {
-  adminSettingsRepository,
-  inboxRepository,
-  userRepository,
-  spaceRepository,
-  SkillListing,
-  SkillListingProposal,
-  SkillListingVersion,
-} from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { inboxRepository } from '@bike4mind/database/models/social/InboxModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { spaceRepository } from '@bike4mind/database/models/infra/admin/SpaceModel';
+import { SkillListing, type ISkillListingDocument } from '@bike4mind/database/models/ai/SkillListingModel';
+import { SkillListingProposal } from '@bike4mind/database/models/ai/SkillListingProposalModel';
+import { SkillListingVersion } from '@bike4mind/database/models/ai/SkillListingVersionModel';
 import type { RequestHandler } from 'express';
 import { rateLimit } from '../middlewares/rateLimit';
-import { organizationRepository } from '@bike4mind/database/infra';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import {
   BadRequestError,
   canAdministerOrganization,
@@ -23,7 +21,6 @@ import {
   type ISkillListingVersion,
   type ISkillSnapshot,
 } from '@bike4mind/common';
-import type { ISkillListingDocument } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
 import { isFeatureEnabled } from '../middlewares/featureFlag';
 

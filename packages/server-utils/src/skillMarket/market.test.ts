@@ -9,13 +9,17 @@ const h = vi.hoisted(() => ({
   orgAdmin: vi.fn(),
 }));
 vi.mock('../middlewares/featureFlag', () => ({ isFeatureEnabled: h.spacesOn }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({
   spaceRepository: { findIdsForUser: h.spaceMember, findIdsAdministeredBy: h.spaceAdmin },
-  adminSettingsRepository: { getSettingsValue: async (key: string) => settings.get(key) },
-  inboxRepository: { createInboxMessage: vi.fn() },
-  SkillListing: {},
 }));
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: { getSettingsValue: async (key: string) => settings.get(key) },
+}));
+vi.mock('@bike4mind/database/models/social/InboxModel', () => ({
+  inboxRepository: { createInboxMessage: vi.fn() },
+}));
+vi.mock('@bike4mind/database/models/ai/SkillListingModel', () => ({ SkillListing: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findMembershipOrgIds: h.orgMember, findIdsAdministeredBy: h.orgAdmin },
 }));
 vi.mock('../middlewares/rateLimit', () => ({ rateLimit: vi.fn() }));

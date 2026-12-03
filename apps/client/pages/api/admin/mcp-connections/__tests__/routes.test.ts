@@ -131,6 +131,7 @@ const repo = vi.hoisted(() => ({
   deleteForOwner: vi.fn(),
 }));
 vi.mock('@bike4mind/database', () => ({ mcpConnectionRepository: repo, cacheRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/McpConnectionModel', () => ({ mcpConnectionRepository: repo }));
 
 function installRepo(): void {
   const insert = async (data: Stored) => {

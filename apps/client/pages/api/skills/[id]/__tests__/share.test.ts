@@ -24,7 +24,7 @@ vi.mock('@bike4mind/database', () => ({
 }));
 
 // skillAccess pulls organizationRepository for the org-admin override.
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findById: vi.fn().mockResolvedValue(null) },
 }));
 
