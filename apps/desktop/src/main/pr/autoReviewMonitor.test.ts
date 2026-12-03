@@ -89,6 +89,22 @@ describe('PrMonitor reviewer role', () => {
     monitor.dispose();
   });
 
+  it('marks the sidebar summary of a reviewed PR, and not of your own', async () => {
+    const { store, monitor } = setup();
+    await store.set(SESSION, { ...REF, source: 'review', boundAt: '' });
+    await monitor.refresh(SESSION);
+    await monitor.idle();
+    expect((await monitor.summaries())[0]?.summary).toMatchObject({ number: 611, reviewing: true });
+    monitor.dispose();
+
+    const own = setup(theirs({ author: 'octo-dev' }));
+    await own.store.set(SESSION, { ...REF, source: 'manual', boundAt: '' });
+    await own.monitor.refresh(SESSION);
+    await own.monitor.idle();
+    expect((await own.monitor.summaries())[0]?.summary?.reviewing).toBeUndefined();
+    own.monitor.dispose();
+  });
+
   it('refuses auto-fix on a reviewer binding', async () => {
     const { store, monitor } = setup();
     await store.set(SESSION, { ...reviewing, autoReview: false });

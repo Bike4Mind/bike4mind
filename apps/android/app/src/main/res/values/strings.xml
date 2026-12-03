@@ -33,6 +33,9 @@
     <string name="sessions_new_chat">New chat</string>
     <string name="sessions_default_model">Default model: %1$s</string>
     <string name="sessions_load_failed">Could not load chats</string>
+    <string name="sessions_search_hint">Search chats</string>
+    <string name="sessions_search_clear">Clear</string>
+    <string name="sessions_no_matches">No chats match \"%1$s\"</string>
 
     <!-- Chat -->
     <!-- Launcher shortcuts (xml/shortcuts.xml): the Pixel launcher menu shows the short label. -->

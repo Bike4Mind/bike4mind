@@ -54,6 +54,7 @@ describe('getSettingTool', () => {
         name: 'Enforce Credits',
         category: 'Users',
         description: 'Whether to enforce credits for users',
+        link: '/admin?tab=admin-settings&section=userManagement&setting=enforceCredits',
         type: 'boolean',
         isSensitive: false,
         value: false,
@@ -108,6 +109,7 @@ describe('getSettingTool', () => {
       name: 'OpenAI API Key',
       category: 'AI',
       description: 'The global API Key for OpenAI.',
+      link: '/admin?tab=admin-settings&section=aiConfiguration&setting=openaiDemoKey',
     });
     expect(getSettingsValueWithSource).not.toHaveBeenCalled();
   });
@@ -116,6 +118,14 @@ describe('getSettingTool', () => {
     const result = await runTool({ search: 'credits enforce' });
 
     expect(result.data.settings.map((setting: { key: string }) => setting.key)).toContain('enforceCredits');
+  });
+
+  it('returns the deep link for each search hit', async () => {
+    const result = await runTool({ search: 'enforce credits' });
+    expect(result.data.settings[0]).toMatchObject({
+      key: 'enforceCredits',
+      link: '/admin?tab=admin-settings&section=userManagement&setting=enforceCredits',
+    });
   });
 
   it('caps search results at 20 and flags the cut', async () => {

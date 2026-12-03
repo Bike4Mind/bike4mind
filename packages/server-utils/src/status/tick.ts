@@ -336,6 +336,7 @@ async function runProbePhase(args: {
       lastSeenRowId: name => rowIds.get(`integration.${name}`) ?? null,
     },
     external: probeEnv.external,
+    mail: probeEnv.mail,
   };
 
   const timeoutMs = Math.min(PROBE_TIMEOUT_MS, deadline - clock().getTime());

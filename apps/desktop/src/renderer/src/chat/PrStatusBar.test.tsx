@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { PrBarState, PrBinding, PrSnapshot, PrBarSnapshot, PrSummary } from '@shared/pullRequest';
 import { describe, expect, it, vi } from 'vitest';
-import { PrStatusBar, viewerReviewChip } from './PrStatusBar';
+import { PrHeadline, PrStatusBar, viewerReviewChip } from './PrStatusBar';
 import { autoReviewDescription } from './PrAutomations';
 import { timeAgo } from './prBarModel';
 import type { PrAttention } from '@shared/prAttention';
@@ -496,13 +496,41 @@ describe('PrStatusBar as a reviewer', () => {
       />
     );
 
+  it('draws the review icon and names the PR as one being reviewed', () => {
+    const html = render(state());
+    expect(html).toContain('data-pr-reviewing="true"');
+    expect(html).toContain('Reviewing PR #611 - Open');
+    const own = render(state({ author: 'octo-dev' }, { ...REVIEWING, role: 'author', autoReview: false }));
+    expect(own).not.toContain('data-pr-reviewing');
+  });
+
+  it('leaves the branch and diff off a review bar but keeps them on an author bar', () => {
+    const html = render(state());
+    expect(html).not.toContain('data-testid="pr-bar-branch"');
+    expect(html).not.toContain('data-testid="pr-bar-diff"');
+    expect(html).not.toContain('feat/widget-ladder');
+    const headline = renderToStaticMarkup(<PrHeadline state={state()} />);
+    expect(headline).not.toContain('data-testid="pr-bar-headline-diff"');
+
+    const ownState = state({ author: 'octo-dev' }, { ...REVIEWING, role: 'author', autoReview: false });
+    const own = render(ownState);
+    expect(own).toContain('data-testid="pr-bar-branch"');
+    expect(own).toContain('data-testid="pr-bar-diff"');
+    expect(renderToStaticMarkup(<PrHeadline state={ownState} />)).toContain('data-testid="pr-bar-headline-diff"');
+  });
+
   it('shows the author, your review and the auto review chip', () => {
     const html = render(state());
     expect(html).toContain('data-role="reviewer"');
     expect(html).toContain('data-testid="pr-review-author"');
     expect(html).toContain('by @octo-author');
     expect(html).toContain('data-testid="pr-review-status"');
-    expect(html).toContain('You requested changes (new commits since)');
+    expect(html).toContain('You requested changes');
+    expect(html).not.toContain('(new commits since)');
+    expect(html).toContain('data-testid="pr-review-stale"');
+    expect(html).toContain('New commits since');
+    const fresh = render(state({ headSha: 'sha-1' }));
+    expect(fresh).not.toContain('data-testid="pr-review-stale"');
     expect(html).toContain('data-testid="pr-bar-autoreview-status"');
     expect(html).toContain('Auto review 1/5');
     expect(html).not.toContain('data-testid="pr-bar-autofix-status"');
