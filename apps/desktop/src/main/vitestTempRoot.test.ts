@@ -44,17 +44,20 @@ describe('mkdtempOutsideTemp', () => {
   });
 
   // The run root and the shm probe are injected so every branch runs on any host.
-  it('falls back to the account cache folder when the run root is under /private/tmp', async () => {
-    vi.stubEnv(RUN_ROOT_ENV, '/private/tmp/b4m-desktop-run-0-unused');
-    const dir = await mkdtempOutsideTemp('b4m-outside-', { shmAvailable: false });
-    try {
-      expect(dirname(dir)).toBe(accountCacheFixtureRoot());
-      expect(basename(dir)).toMatch(new RegExp(`^${RUN_ROOT_PREFIX}${process.pid}-b4m-outside-`));
-      expect(dir.startsWith('/tmp/') || dir.startsWith('/private/tmp/')).toBe(false);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
+  it.skipIf(process.platform === 'win32')(
+    'falls back to the account cache folder when the run root is under /private/tmp',
+    async () => {
+      vi.stubEnv(RUN_ROOT_ENV, '/private/tmp/b4m-desktop-run-0-unused');
+      const dir = await mkdtempOutsideTemp('b4m-outside-', { shmAvailable: false });
+      try {
+        expect(dirname(dir)).toBe(accountCacheFixtureRoot());
+        expect(basename(dir)).toMatch(new RegExp(`^${RUN_ROOT_PREFIX}${process.pid}-b4m-outside-`));
+        expect(dir.startsWith('/tmp/') || dir.startsWith('/private/tmp/')).toBe(false);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
     }
-  });
+  );
 
   it.runIf(existsSync('/dev/shm'))('prefers /dev/shm when the run root is under /private/tmp', async () => {
     vi.stubEnv(RUN_ROOT_ENV, '/private/tmp/b4m-desktop-run-0-unused');
@@ -66,14 +69,17 @@ describe('mkdtempOutsideTemp', () => {
     }
   });
 
-  it('throws without creating anything when the cache folder is under a shared temp folder', async () => {
-    vi.stubEnv(RUN_ROOT_ENV, '/private/tmp/b4m-desktop-run-0-unused');
-    const cacheRoot = '/tmp/b4m-no-such-cache/b4m-desktop-test';
-    await expect(mkdtempOutsideTemp('b4m-outside-', { shmAvailable: false, cacheRoot })).rejects.toThrow(
-      /set TMPDIR to one/
-    );
-    expect(existsSync('/tmp/b4m-no-such-cache')).toBe(false);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'throws without creating anything when the cache folder is under a shared temp folder',
+    async () => {
+      vi.stubEnv(RUN_ROOT_ENV, '/private/tmp/b4m-desktop-run-0-unused');
+      const cacheRoot = '/tmp/b4m-no-such-cache/b4m-desktop-test';
+      await expect(mkdtempOutsideTemp('b4m-outside-', { shmAvailable: false, cacheRoot })).rejects.toThrow(
+        /set TMPDIR to one/
+      );
+      expect(existsSync('/tmp/b4m-no-such-cache')).toBe(false);
+    }
+  );
 
   it.skipIf(process.platform === 'win32')(
     'rethrows with the cause when the cache folder cannot be created',
