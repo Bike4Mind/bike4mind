@@ -79,6 +79,19 @@ describe('undoAdminUsersBulk detection grades', () => {
     );
   });
 
+  it('reverts the grades of a contain that only blocked domains, once they are released', async () => {
+    const deps = dependencies();
+    // Every account was already suspended, so the batch changed only the domain list.
+    vi.mocked(deps.store.findByKey).mockResolvedValue({
+      result: { ...record(), action: 'contain', users: [], blockedDomains: ['example.test'] },
+    } as never);
+
+    const result = await undoAdminUsersBulk(BATCH_ID, ADMIN_ID, deps);
+
+    expect(result).toMatchObject({ restored: 0, unblockedDomains: ['example.test'], detectionGradesReverted: 2 });
+    expect(deps.revertDetectionGrades).toHaveBeenCalledExactlyOnceWith(BATCH_ID);
+  });
+
   it('leaves the grades when no user was restored', async () => {
     const deps = dependencies();
     vi.mocked(deps.db.findUser).mockResolvedValue(null);

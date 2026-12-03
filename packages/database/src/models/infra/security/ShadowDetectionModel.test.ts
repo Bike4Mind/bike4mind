@@ -668,9 +668,10 @@ describe('shadowDetectionRepository', () => {
 
   describe('bulk batch grades', () => {
     const BATCH = 'batch-1';
-    const gradeBatch = (items: { id: string; expectedRevision: number }[], batchId = BATCH) =>
+    const gradeBatch = (items: { id: string; expectedRevision: number }[], batchId = BATCH, userIds = ['u1']) =>
       shadowDetectionRepository.gradeForBulkBatch({
         items,
+        userIds,
         reason: 'Suspended the cohort',
         reviewerId: 'admin1',
         batchId,
@@ -704,6 +705,27 @@ describe('shadowDetectionRepository', () => {
       expect(result.missing).toEqual([gone]);
       const untouched = await ShadowDetectionModel.findById(confirmed).lean();
       expect(untouched?.revision).toBe(1);
+    });
+
+    it('leaves a record naming none of the batch accounts ungraded and lists it as unrelated', async () => {
+      const [named, other] = await Promise.all([
+        shadowDetectionRepository.record(detection({ userIds: ['u1', 'u2'] })),
+        shadowDetectionRepository.record(detection({ userIds: ['u3'] })),
+      ]);
+
+      const result = await gradeBatch(
+        [
+          { id: named, expectedRevision: 0 },
+          { id: other, expectedRevision: 0 },
+        ],
+        BATCH,
+        ['u2']
+      );
+
+      expect(result.graded.map(item => item.id)).toEqual([named]);
+      expect(result.unrelated).toEqual([other]);
+      const untouched = await ShadowDetectionModel.findById(other).lean();
+      expect(untouched).toMatchObject({ verdict: null, revision: 0 });
     });
 
     it('reverts only records whose latest entry is the batch grade, restoring the verdict before it', async () => {

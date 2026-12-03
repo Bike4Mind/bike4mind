@@ -298,9 +298,10 @@ async function auditDetectionGrades(
 
 export const gradeBatchDetections =
   (write: AdminAuditWriter, logger?: Logger): GradeBatchDetections =>
-  async ({ items, reason, reviewerId, batchId }) => {
+  async ({ items, userIds, reason, reviewerId, batchId }) => {
     const result = await shadowDetectionRepository.gradeForBulkBatch({
       items,
+      userIds,
       reason,
       reviewerId,
       batchId,
@@ -315,7 +316,7 @@ export const gradeBatchDetections =
     }));
     return {
       graded: result.graded.length + result.alreadyConfirmed.length,
-      notGraded: result.conflicts.length + result.missing.length + result.failed.length,
+      notGraded: result.conflicts.length + result.unrelated.length + result.missing.length + result.failed.length,
     };
   };
 

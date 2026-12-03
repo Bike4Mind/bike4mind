@@ -87,6 +87,7 @@ describe('executeAdminUsersBulk detection grading', () => {
 
     expect(deps.gradeDetections).toHaveBeenCalledExactlyOnceWith({
       items: request.detectionGrade?.items,
+      userIds: [user.id],
       reason: request.reason,
       reviewerId: ADMIN_ID,
       batchId: BATCH_ID,
@@ -138,6 +139,19 @@ describe('executeAdminUsersBulk detection grading', () => {
     const result = await executeAdminUsersBulk(request, actor, deps);
 
     expect(result).toMatchObject({ applied: 0, skipped: 1, detectionGrade: { graded: 1 } });
+  });
+
+  it('reports the detections as not graded when the batch ran past its time budget', async () => {
+    const deps = dependencies();
+    let tick = 0;
+    // Every read advances a minute, so the users finish but the grading step starts past the deadline.
+    deps.now = () => new Date(Date.UTC(2026, 0, 1) + tick++ * 60_000);
+    deps.budgetMs = 1;
+
+    const result = await executeAdminUsersBulk(request, actor, deps);
+
+    expect(result).toMatchObject({ applied: 1, remaining: 0, detectionGrade: { graded: 0, notGraded: 1 } });
+    expect(deps.gradeDetections).not.toHaveBeenCalled();
   });
 
   it('refuses detectionGrade on an action that does not suspend', () => {

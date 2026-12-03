@@ -63,8 +63,8 @@ export const CaseBriefActionButton: React.FC<{
       )}
     </AdminPermissionAction>
     <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
-      Opens a dry run of the accounts it changes. Once you confirm there, this detection is graded confirmed abuse;
-      undoing the action removes that grade.
+      Opens a dry run of the accounts it changes. Once the action runs (after approval, if it needs one), this
+      detection is graded confirmed abuse; undoing the action removes that grade.
     </Typography>
   </Stack>
 );

@@ -32,7 +32,7 @@ export type UndoDeps = {
   budgetMs?: number;
   /** Removes exactly these domains from blockedEmailDomains in one audited write; returns those removed. */
   unblockEmailDomains: (domains: string[], batchId: string) => Promise<string[]>;
-  /** Removes the detection grades the batch recorded, once any of its users is reverted. Must not fail the undo. */
+  /** Removes the detection grades the batch recorded, once any of its users or domains is reverted. Must not fail the undo. */
   revertDetectionGrades: RevertBatchDetectionGrades;
   logger?: UsersBulkLogger;
   now?: () => Date;
@@ -166,7 +166,10 @@ export async function undoAdminUsersBulk(
   const notAttempted = record.users.slice(attempted);
   const restored = attempted - failures.length;
   const stillBlockedDomains = await unblockDomains(record, deps);
-  const detectionGradesReverted = restored > 0 ? await revertDetectionGrades(record, deps) : 0;
+  const unblockedDomains = (record.blockedDomains ?? []).filter(domain => !stillBlockedDomains.includes(domain));
+  // A contain over already-suspended users grades the batch with only domains to release, so either undone half reverts it.
+  const detectionGradesReverted =
+    restored > 0 || unblockedDomains.length > 0 ? await revertDetectionGrades(record, deps) : 0;
   if (failures.length > 0 || notAttempted.length > 0 || stillBlockedDomains.length > 0)
     await storeRetryRecord(
       record,
@@ -174,7 +177,6 @@ export async function undoAdminUsersBulk(
       stillBlockedDomains,
       deps
     );
-  const stillBlocked = new Set(stillBlockedDomains);
   const failedUserIds = new Set(failures.map(failure => failure.snapshot.userId));
   return {
     restored,
@@ -182,7 +184,7 @@ export async function undoAdminUsersBulk(
     failed: failures.map(failure => ({ userId: failure.snapshot.userId, error: failure.error })),
     partial: notAttempted.length > 0,
     remaining: notAttempted.length,
-    unblockedDomains: (record.blockedDomains ?? []).filter(domain => !stillBlocked.has(domain)),
+    unblockedDomains,
     stillBlockedDomains,
     subscriptionsNotRestored: record.users
       .slice(0, attempted)

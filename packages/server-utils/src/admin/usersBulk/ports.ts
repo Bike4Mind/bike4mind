@@ -61,6 +61,8 @@ export type UsersBulkAuditEntry = {
  */
 export type GradeBatchDetections = (input: {
   items: { id: string; expectedRevision: number }[];
+  /** Accounts the batch left in the action's state; a detection naming none of them is not graded. */
+  userIds: string[];
   reason: string;
   reviewerId: string;
   batchId: string;

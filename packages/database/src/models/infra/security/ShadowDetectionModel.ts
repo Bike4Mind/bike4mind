@@ -251,6 +251,8 @@ export type BulkBatchGradeResult = {
   alreadyConfirmed: string[];
   /** Records changed since they were selected, at their current state; not graded. */
   conflicts: ShadowDetectionItem[];
+  /** Ids naming none of the batch's accounts in the action's state; not graded. */
+  unrelated: string[];
   missing: string[];
   /** Ids whose write threw; their state is unknown. */
   failed: string[];
@@ -857,12 +859,22 @@ class ShadowDetectionRepository {
    */
   async gradeForBulkBatch(input: {
     items: { id: string; expectedRevision: number }[];
+    /** A record is graded only when it names at least one of these accounts. */
+    userIds: string[];
     reason: string;
     reviewerId: string;
     batchId: string;
     onError: (id: string, error: unknown) => void;
   }): Promise<BulkBatchGradeResult> {
-    const result: BulkBatchGradeResult = { graded: [], alreadyConfirmed: [], conflicts: [], missing: [], failed: [] };
+    const result: BulkBatchGradeResult = {
+      graded: [],
+      alreadyConfirmed: [],
+      conflicts: [],
+      unrelated: [],
+      missing: [],
+      failed: [],
+    };
+    const userIds = new Set(input.userIds);
     for (const { id, expectedRevision } of input.items) {
       if (!Types.ObjectId.isValid(id)) {
         result.missing.push(id);
@@ -878,7 +890,7 @@ class ShadowDetectionRepository {
           batchId: input.batchId,
         };
         const updated = await ShadowDetectionModel.findOneAndUpdate(
-          { _id: id, revision: expectedRevision, verdict: { $ne: 'confirmed_abuse' } },
+          { _id: id, revision: expectedRevision, verdict: { $ne: 'confirmed_abuse' }, userIds: { $in: input.userIds } },
           { $push: { verdicts: entry }, $set: { verdict: 'confirmed_abuse' }, $inc: { revision: 1 } },
           { new: true, runValidators: true }
         ).lean<LeanShadowDetection>();
@@ -888,6 +900,7 @@ class ShadowDetectionRepository {
         }
         const current = await ShadowDetectionModel.findById(id).lean<LeanShadowDetection>();
         if (!current) result.missing.push(id);
+        else if (!(current.userIds ?? []).some(userId => userIds.has(userId))) result.unrelated.push(id);
         else if (current.verdict === 'confirmed_abuse') result.alreadyConfirmed.push(id);
         else result.conflicts.push(toItem(current));
       } catch (error) {
