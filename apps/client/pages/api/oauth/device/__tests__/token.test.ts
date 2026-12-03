@@ -27,6 +27,27 @@ const repo = vi.hoisted(() => ({ findByDeviceCode: vi.fn(), recordPollIfDue: vi.
 const tryIncrement = vi.hoisted(() => vi.fn());
 const userFindById = vi.hoisted(() => vi.fn());
 const isApiKeyAccessAllowedMock = vi.hoisted(() => vi.fn(async (_user: unknown) => true));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    cacheRepository: root.cacheRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/DeviceAuthorizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    deviceAuthorizationRepository: root.deviceAuthorizationRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userRepository: root.userRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   deviceAuthorizationRepository: repo,
   cacheRepository: { tryIncrementWithinLimitFixedWindow: tryIncrement },

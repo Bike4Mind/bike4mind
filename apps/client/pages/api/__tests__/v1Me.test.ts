@@ -59,6 +59,13 @@ vi.mock('@bike4mind/server-utils/entitlements/index', () => ({
     emailVerified: user.emailVerified,
   }),
 }));
+vi.mock('@bike4mind/database/models/billing/CreditLotModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    creditLotRepository: root.creditLotRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({ creditLotRepository: { findByOwner: mockFindLots } }));
 vi.mock('@server/me/resolveCallerPlan', () => ({ resolveCallerPlan: mockResolvePlan }));
 vi.mock('@bike4mind/server-utils/entitlements/activeSubscriptions', () => ({

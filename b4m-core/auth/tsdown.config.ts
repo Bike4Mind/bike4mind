@@ -6,6 +6,7 @@ export default defineConfig({
     'src/apiKeyService/index.ts',
     'src/mfaService/index.ts',
     'src/mfaService/utils.ts',
+    'src/mfaService/status.ts',
     'src/mfaService/totp.ts',
     'src/crypto.ts',
     // Token checks run on every authenticated request; the root also loads the passkey libraries.

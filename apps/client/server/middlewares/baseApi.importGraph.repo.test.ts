@@ -358,6 +358,18 @@ const HOT_ROUTES: Array<[string, string[], FirstUseAllowance[]?]> = [
   ['apps/client/pages/api/quests/[id]/client-timing.ts', []],
   ['apps/client/pages/api/v1/client-config/public.ts', []],
   ['apps/client/pages/api/v1/whats-new/media/[id]/[asset].ts', []],
+  // Account and auth routes: MFA status, the lake list, token refresh and the key and usage pages.
+  ['apps/client/pages/api/auth/mfa/status.ts', []],
+  ['apps/client/pages/api/data-lakes/index.ts', []],
+  ['apps/client/pages/api/auth/refreshToken.ts', []],
+  ['apps/client/pages/api/oauth/refresh.ts', []],
+  ['apps/client/pages/api/oauth/code.ts', []],
+  ['apps/client/pages/api/oauth/device/token.ts', []],
+  ['apps/client/pages/api/v1/me.ts', []],
+  ['apps/client/pages/api/api-keys/index.ts', []],
+  ['apps/client/pages/api/user-api-keys/index.ts', []],
+  ['apps/client/pages/api/usage/index.ts', []],
+  ['apps/client/pages/api/referrals/summary.ts', []],
   // Shared modules that many routes import for one helper: the pinned fetch and the LLM backends load at first use.
   ['packages/server-utils/src/utils/ssrfProtection.ts', []],
   ['packages/server-utils/src/services/operationsModelService.ts', []],

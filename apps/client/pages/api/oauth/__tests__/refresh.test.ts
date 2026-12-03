@@ -38,6 +38,46 @@ vi.mock('@server/auth/tokenGenerator', () => ({
   authTokenGenerator: { signAccessToken: vi.fn(() => 'a.jwt'), verifyRefreshToken: h.verifyRefreshToken },
 }));
 vi.mock('@server/auth/sessionDevice', () => ({ buildSessionDevice: () => ({}) }));
+vi.mock('@bike4mind/auth/tokens', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    isTokenVersionCurrent: root.isTokenVersionCurrent,
+  };
+});
+vi.mock('@bike4mind/services/authSessionService', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    isOpaqueRefreshToken: root.authSessionService.isOpaqueRefreshToken,
+    parseRefreshToken: root.authSessionService.parseRefreshToken,
+    rotateSession: root.authSessionService.rotateSession,
+    issueSession: root.authSessionService.issueSession,
+    revokeSession: root.authSessionService.revokeSession,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    User: root.User,
+    userRepository: root.userRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authSessionRepository: root.authSessionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/social/realtimeConnectionRepository', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    realtimeConnectionRepository: root.realtimeConnectionRepository,
+  };
+});
 vi.mock('@bike4mind/services', () => ({
   isTokenVersionCurrent: () => true,
   authSessionService: {
