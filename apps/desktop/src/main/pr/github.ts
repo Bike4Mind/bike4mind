@@ -285,24 +285,32 @@ function parseReviewDecision(value: unknown): PrReviewDecision {
 
 const VIEWER_REVIEW_STATES = new Set<string>(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED']);
 
-/** The viewer's latest submitted review among `reviews`; PENDING drafts were never posted. */
+/**
+ * The viewer's standing review among `reviews`; PENDING drafts were never posted. A COMMENTED
+ * review counts only when there is no verdict, as on GitHub, where a later comment or thread
+ * reply leaves an earlier approval or change request in force.
+ */
 export function latestViewerReview(reviews: readonly Json[], viewer: string): PrViewerReview | null {
   if (!viewer) return null;
-  let latest: PrViewerReview | null = null;
+  let verdict: PrViewerReview | null = null;
+  let comment: PrViewerReview | null = null;
   for (const node of reviews) {
     const state = str(node.state);
     const submittedAt = str(node.submittedAt);
     if (!VIEWER_REVIEW_STATES.has(state) || !submittedAt) continue;
     if (str(obj(node.author).login).toLowerCase() !== viewer.toLowerCase()) continue;
+    const latest = state === 'COMMENTED' ? comment : verdict;
     if (latest && latest.submittedAt > submittedAt) continue;
-    latest = {
+    const review: PrViewerReview = {
       state: state as PrViewerReviewState,
       commitSha: str(obj(node.commit).oid),
       submittedAt,
       url: str(node.url),
     };
+    if (state === 'COMMENTED') comment = review;
+    else verdict = review;
   }
-  return latest;
+  return verdict ?? comment;
 }
 
 function requestedFrom(requests: readonly Json[], viewer: string): boolean {

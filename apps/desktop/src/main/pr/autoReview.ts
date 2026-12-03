@@ -138,6 +138,8 @@ export function autoReviewPrompt(
 const DELEGATING_TOOLS = new Set(['session_spawn', 'session_send']);
 const PUSH = /\bgit\b.*\bpush\b/;
 const MERGE = /\bgh\s+pr\s+merge\b|\/pulls\/\d+\/merge\b|\bmergePullRequest\b|\benablePullRequestAutoMerge\b/;
+const CHANGE_PR =
+  /\bgh\s+pr\s+(update-branch|close|edit|ready)\b|\/update-branch\b|\/git\/refs\b|\bupdatePullRequestBranch\b/;
 
 /**
  * Why a tool call is refused inside an auto review turn, or null. A reviewer's unattended turn
@@ -154,6 +156,8 @@ export function autoReviewToolRefusal(name: string, input: Record<string, unknow
     if (PUSH.test(segment))
       return "An auto review turn may not push; it reviews the author's branch, it does not change it.";
     if (MERGE.test(segment)) return 'An auto review turn may not merge the pull request; the user decides that.';
+    if (CHANGE_PR.test(segment))
+      return "An auto review turn may not change the author's pull request or its branch; it only reviews.";
   }
   return null;
 }

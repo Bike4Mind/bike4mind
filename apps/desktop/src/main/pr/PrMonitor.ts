@@ -434,6 +434,7 @@ export class PrMonitor {
    * Switch on what Settings says a new PR starts with, through setOption as if each box were
    * ticked. Waits for the first read so a PR already merged or closed gets nothing, and skips a
    * binding replaced meanwhile. A refused auto-merge shows its reason under the unchecked box.
+   * The defaults are for the user's own PRs: a reviewer bar, settled by that first read, gets none.
    */
   protected async applyAutomationDefaults(sessionId: string, bound: PrBinding): Promise<void> {
     const read = this.deps.automationDefaults;
@@ -447,7 +448,7 @@ export class PrMonitor {
       if (!current || current.dismissed || current.boundAt !== bound.boundAt || !samePullRequest(current, bound)) {
         return;
       }
-      if (this.finished(sessionId, current)) return;
+      if (isReviewerBinding(current) || this.finished(sessionId, current)) return;
       if (current[option] === true) continue;
       const result = await this.setOption(sessionId, option, true);
       if (!result.ok && option === 'autoMerge') {

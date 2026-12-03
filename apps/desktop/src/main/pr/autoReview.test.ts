@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PrBinding, PrSnapshot, PrViewerReview } from '@shared/pullRequest';
-import { AUTO_REVIEW_SETTLE_MS, autoReviewTrigger, planAutoReview } from './autoReview';
+import { AUTO_REVIEW_SETTLE_MS, autoReviewToolRefusal, autoReviewTrigger, planAutoReview } from './autoReview';
 import { REF, snapshot } from './prTestSupport';
 
 function review(overrides: Partial<PrViewerReview> = {}): PrViewerReview {
@@ -69,6 +69,34 @@ describe('autoReviewTrigger', () => {
   it('fires nothing on the review the turn just posted on the current head', () => {
     const after = reviewed({ headSha: 'sha-2', viewerReview: review({ state: 'APPROVED', commitSha: 'sha-2' }) });
     expect(autoReviewTrigger(after, none)).toBeNull();
+  });
+});
+
+describe('autoReviewToolRefusal', () => {
+  it.each([
+    'git push origin feat',
+    'gh pr merge 5 --auto',
+    'gh pr update-branch 5',
+    'gh api -X PUT repos/o/r/pulls/5/update-branch',
+    'gh api -X PATCH repos/o/r/git/refs/heads/feat -f sha=abc',
+    'gh pr close 5',
+    'gh pr edit 5 --title x',
+    'gh pr ready 5',
+    'gh api graphql -f query="mutation { updatePullRequestBranch(input: {}) { clientMutationId } }"',
+    'gh pr view 5 && gh pr close 5',
+  ])('refuses %s', command => {
+    expect(autoReviewToolRefusal('bash_execute', { command })).not.toBeNull();
+  });
+
+  it.each(['gh pr diff 5 -R o/r', 'gh pr view 5 --json files', 'gh pr review 5 --request-changes -b "fix the guard"'])(
+    'allows %s',
+    command => {
+      expect(autoReviewToolRefusal('bash_execute', { command })).toBeNull();
+    }
+  );
+
+  it('refuses delegating to another conversation', () => {
+    expect(autoReviewToolRefusal('session_spawn', {})).not.toBeNull();
   });
 });
 
