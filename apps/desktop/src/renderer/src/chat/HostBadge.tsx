@@ -25,6 +25,7 @@ const PANEL_ACTIONS = [
   'reconnect',
   'disconnect',
   'update',
+  'installDesktopBuild',
   'signIn',
   'signInApp',
   'install',
@@ -74,7 +75,7 @@ function HostPanel({ entry, controller }: { entry: HostEntry; controller: Return
           <PanelRow label="Running sessions" value={runningLabel(running)} testId="host-panel-running" />
         </>
       )}
-      {view.detail && state.status !== 'failed' && (
+      {view.detail && operation.status !== 'running' && state.status !== 'failed' && (
         <Typography level="body-xs" textColor="text.secondary" data-testid="host-panel-detail">
           {view.detail}
         </Typography>
@@ -83,7 +84,7 @@ function HostPanel({ entry, controller }: { entry: HostEntry; controller: Return
         <HostErrorDetail failure={state.failure} hostKind={entry.kind} route={route} testId="host-panel-failure" />
       )}
       <HostOperationNotice operation={operation} route={route} testId="host-panel-operation" />
-      <Divider />
+      {((!controller.busy && controller.actions.length > 0) || Boolean(controller.error)) && <Divider />}
       <HostActionButtons controller={controller} testIdPrefix="host-panel-action" />
     </Stack>
   );

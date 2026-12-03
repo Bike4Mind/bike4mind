@@ -6,7 +6,11 @@ import {
   type CompletionRunBudgetState,
   type CompletionRunSpend,
 } from '@bike4mind/common';
-import { completionRunRepository, type CompletionRunOwnerType, type ICompletionRun } from '@bike4mind/database';
+import {
+  completionRunRepository,
+  type CompletionRunOwnerType,
+  type ICompletionRun,
+} from '@bike4mind/database/models/billing/CompletionRunModel';
 import { resolveCompletionBillingOrgId } from '@server/billing/resolveCompletionBillingOrgId';
 
 /** Who is calling a completion-run route: the user, and the organization an org-billed API key draws on. */

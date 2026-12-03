@@ -478,6 +478,19 @@ const DLQ_REGISTRY = [
     describe: entityAt('Analytics event', 'eventId'),
   },
   {
+    label: 'overwatch-analytics-emit',
+    displayName: 'Overwatch Analytics Emit',
+    application: 'OverwatchAnalytics',
+    sourceQueue: 'overwatchAnalyticsQueue',
+    description:
+      'Billing and hop analytics events that Overwatch ingest refused after retries. No consumer reads this queue; replay moves them into Overwatch Analytics.',
+    replay: 'safe',
+    replayNote:
+      'Each body is one raw analytics event with a stable eventId, which the Overwatch Analytics consumer dedups on, so a replay of an event already counted is a no-op. Replay skips the ingest endpoint checks, so inspect events that ingest rejected with a 400 (invalid schema or key) before replaying, and replay only when ingest is this deployment.',
+    owner: 'Analytics',
+    describe: entityAt('Analytics event', 'eventId'),
+  },
+  {
     label: 'agent-continuation',
     displayName: 'Agent Continuation',
     application: 'AgentExecutor',

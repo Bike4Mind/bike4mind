@@ -4,7 +4,7 @@ import type { AuthenticatedApiClient, AuthLogger } from '@bike4mind/client-auth'
 import type { AuthState, EnvironmentSelection, PendingApproval } from '@shared/auth';
 import type { HostResult } from '@shared/hostProtocol';
 import { AuthService, type AuthServiceDeps } from '../../main/auth/AuthService';
-import { normalizeSelection, validateSelection } from '../../main/auth/environment';
+import { normalizeSelection, resolveEnvironment, validateSelection } from '../../main/auth/environment';
 import { TokenVault, type VaultFile } from '../../main/auth/tokenVault';
 import { createVaultFile } from '../../main/auth/vaultFile';
 import { accountOf } from './hostAccount';
@@ -57,6 +57,11 @@ export type HeadlessHostAuth = Pick<AuthService, 'getApiClient' | 'getState'> & 
    * Concurrent and repeated calls share the pending flow. The outcome arrives through state.
    */
   startSignIn(): Promise<HeadlessSignInStart>;
+  /**
+   * Sign in against `apiUrl` from now on, keeping the sessions stored for other servers. A no-op
+   * when the host already uses it; otherwise the host is signed in only if it holds a session there.
+   */
+  useEnvironment(apiUrl: string): Promise<void>;
   status(): HostAuthStatus;
   /** How stored secrets are protected, including why an OS store is not in use. */
   secretProtection(): SecretProtection;
@@ -147,6 +152,17 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
         this.starting = null;
       });
     return this.starting;
+  }
+
+  async useEnvironment(apiUrl: string): Promise<void> {
+    const selection = hostSelection(apiUrl);
+    const resolved = resolveEnvironment(selection, false);
+    if (resolved.status === 'configured' && resolved.environment.url === this.service.getState().environment.url) {
+      return;
+    }
+    this.options.logger.warn(`AUTH: the client uses ${apiUrl}; switching the host's server to it`);
+    const result = await this.service.setEnvironment(selection);
+    if (!result.ok) throw new Error(`Invalid API URL for the host: ${result.error}`);
   }
 
   status(): HostAuthStatus {
@@ -267,11 +283,7 @@ class HeadlessHostAuthService implements HeadlessHostAuth {
 
   /** Store the given endpoint as the selection, so AuthService resolves it instead of the baked default. */
   private async pinEnvironment(apiUrl: string): Promise<void> {
-    const selection: EnvironmentSelection = { preset: 'custom', customUrl: apiUrl };
-    const validation = validateSelection(selection);
-    if (!validation.ok) throw new Error(`Invalid API URL for the host: ${validation.error}`);
-
-    const normalized = normalizeSelection(selection);
+    const normalized = hostSelection(apiUrl);
     const stored = await this.vault.getEnvironment();
     if (stored?.preset === normalized.preset && stored.customUrl === normalized.customUrl) return;
     await this.vault.setEnvironment(normalized);
@@ -307,6 +319,13 @@ function defaultSecretKeyStore(dataDirectory: string): WrappingKeyStore | null {
     sessionBusAddress: process.env.DBUS_SESSION_BUS_ADDRESS,
     uid: process.getuid(),
   });
+}
+
+function hostSelection(apiUrl: string): EnvironmentSelection {
+  const selection: EnvironmentSelection = { preset: 'custom', customUrl: apiUrl };
+  const validation = validateSelection(selection);
+  if (!validation.ok) throw new Error(`Invalid API URL for the host: ${validation.error}`);
+  return normalizeSelection(selection);
 }
 
 function sameProtection(a: SecretProtection, b: SecretProtection): boolean {

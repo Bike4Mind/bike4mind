@@ -73,9 +73,14 @@ const SessionTop: React.FC<SessionTopProps> = ({ enableSearch = true, onChatWidt
       <Grid
         container
         spacing={0}
+        data-testid="session-top-row"
         sx={_theme => ({
           display: 'flex',
           width: '100%',
+          // The row's height must not depend on what it holds: DataLakeToggle mounts only after the
+          // authed admin settings load (or never, when EnableDataLakes is off), and the new-chat
+          // splash below would move by its 32px either way. 32px = the pill and the search bar.
+          minHeight: 32,
           justifyContent: 'space-between',
           alignItems: 'center',
           flexDirection: 'row',

@@ -250,3 +250,37 @@ describe('shellFloorReasons', () => {
     expect(codes(facts({ words: ['NPM_TOKEN=x npm publish', 'pnpm publish'] }))).toEqual(['publish']);
   });
 });
+
+describe('shellFloorReasons: merges and container data', () => {
+  it.each([
+    'gh pr merge 123 --squash',
+    'gh pr merge --auto --rebase',
+    'gh -R owner/repo pr merge 7',
+    'glab mr merge 12',
+  ])('holds %s as a merge into a shared branch', command => {
+    expect(codes(facts({ words: [command] }))).toContain('pr-merge');
+  });
+
+  it.each(['gh pr view 123', 'gh pr checks 123', 'gh pr create --title x', 'git merge main', 'gh pr merge --help'])(
+    'leaves %s alone',
+    command => {
+      expect(codes(facts({ words: [command] }))).not.toContain('pr-merge');
+    }
+  );
+
+  it.each([
+    'docker volume rm pgdata',
+    'docker volume prune -f',
+    'podman volume prune',
+    'docker system prune -af --volumes',
+  ])('holds %s as a delete of container data', command => {
+    expect(codes(facts({ words: [command] }))).toContain('volume-delete');
+  });
+
+  it.each(['docker system prune -af', 'docker volume ls', 'docker volume inspect pgdata', 'docker compose up -d'])(
+    'does not hold %s as a delete of container data',
+    command => {
+      expect(codes(facts({ words: [command] }))).not.toContain('volume-delete');
+    }
+  );
+});

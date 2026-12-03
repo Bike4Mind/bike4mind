@@ -8,7 +8,9 @@ import zlib
 
 import yaml
 
-from distribution import assemble, embedded_blockmap_size, feed_url, prune, verify_linux
+from distribution import assemble, bake_install, embedded_blockmap_size, feed_url, mac_requirement, prune, verify_linux
+
+P256_KEY = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE' + 'A' * 86 + '=='
 
 
 def appimage(payload=b'AppImage fixture'):
@@ -154,6 +156,49 @@ class DistributionTest(unittest.TestCase):
             prune(root)
             self.assertEqual(sorted(p.name for p in root.iterdir()),
                              ['Bike4Mind-0.2.2-arm64.dmg', 'Bike4Mind-0.2.2-x64.AppImage', 'SHA256SUMS.txt'])
+
+    def test_mac_requirement_pins_the_signer(self):
+        self.assertEqual(mac_requirement('signed', team_id='ABCDE12345'),
+                         'anchor apple generic and identifier "com.bike4mind.desktop"'
+                         ' and certificate leaf[subject.OU] = "ABCDE12345"')
+        self.assertEqual(mac_requirement('selfsigned', cert_sha1='AB' * 20),
+                         f'identifier "com.bike4mind.desktop" and certificate leaf = H"{"ab" * 20}"')
+        self.assertEqual(mac_requirement('adhoc'), '')
+        for args in (('signed', ''), ('signed', 'abcde12345'), ('signed', 'ABCDE1234"'), ('selfsigned', '', 'ab' * 19),
+                     ('unknown',)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                mac_requirement(*args)
+
+    def test_bake_install_fills_each_placeholder_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / 'install.sh'
+            script.write_text("#!/bin/sh\nRELEASE_KEY=''\nMAC_REQUIREMENT=''\nmain\n")
+            requirement = mac_requirement('signed', team_id='ABCDE12345')
+            bake_install(script, P256_KEY, requirement)
+            self.assertEqual(script.read_text(),
+                             f"#!/bin/sh\nRELEASE_KEY='{P256_KEY}'\nMAC_REQUIREMENT='{requirement}'\nmain\n")
+            with self.assertRaisesRegex(ValueError, 'exactly one empty RELEASE_KEY'):
+                bake_install(script, P256_KEY, requirement)
+            for key in ('MCowBQYDK2VwAyEA' + 'A' * 40 + '=', P256_KEY + 'x', "x'"):
+                script.write_text("RELEASE_KEY=''\nMAC_REQUIREMENT=''\n")
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    bake_install(script, key, '')
+            with self.assertRaises(ValueError):
+                bake_install(script, '', "x' ; rm -rf ~ ; '")
+
+    def test_repository_install_script_has_both_placeholders(self):
+        text = (Path(__file__).resolve().parents[1] / 'install.sh').read_text()
+        self.assertEqual(text.count("\nRELEASE_KEY=''\n"), 1)
+        self.assertEqual(text.count("\nMAC_REQUIREMENT=''\n"), 1)
+
+    def test_prune_keeps_the_checksum_signature(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ('SHA256SUMS.txt.sig', 'install.sh', 'stray.sig'):
+                (root / name).write_text(name)
+            (root / 'SHA256SUMS.txt').write_text('abc  install.sh\n')
+            prune(root)
+            self.assertEqual(sorted(p.name for p in root.iterdir()), ['SHA256SUMS.txt', 'SHA256SUMS.txt.sig', 'install.sh'])
 
     def test_prune_keeps_signatures_of_published_manifests_only(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -160,6 +160,7 @@ import {
 } from '@shared/mcp';
 import { activeTodos, latestTodos, TODO_TOOL_NAME, todoProgress } from '@shared/todos';
 import { autoFixToolRefusal } from '../pr/autoFix';
+import { autoReviewToolRefusal } from '../pr/autoReview';
 import type { PrMonitor } from '../pr/PrMonitor';
 import type { ArtifactPublisher } from './artifacts/ArtifactPublisher';
 import type { CapabilityLedger } from './capabilities/CapabilityLedger';
@@ -300,10 +301,12 @@ import {
   isLinkedChatBusy,
   isLinkedReplyRunning,
   isLinkedWebSession,
+  isUnsentWebChat,
   linkedSendBlocker,
   type LocalCopyReason,
   localCopyExplanation,
   localCopyTitle,
+  type NewWebChatRequest,
 } from '@shared/webLinkedChat';
 import { webQuestMessageId } from '@shared/claudeImport';
 import {
@@ -542,13 +545,13 @@ const CLOSED_TASK_NOTE =
 
 /**
  * Whether a turn is the user's own: typed, queued from the composer, run from a suggestion card,
- * or an auto-fix prompt the user enabled for this session's PR. Only these may run after a task
+ * or an auto-fix or auto review prompt the user enabled for this session's PR. Only these may run after a task
  * is canceled; cancellation stays terminal for relays, wakes, loops and spawn seeds.
  */
 function isUserFollowUp(options: SendOptions): boolean {
   const { released } = options;
   if (options.spawnSeed || options.loop || options.seedHops !== undefined || released?.relay) return false;
-  return !released?.automatic || released.automatic.kind === 'auto-fix';
+  return !released?.automatic || released.automatic.kind === 'auto-fix' || released.automatic.kind === 'auto-review';
 }
 
 /** Something that reached a running turn between rounds; see takeArrivals. */
@@ -758,7 +761,7 @@ export interface ChatServiceDeps {
   /**
    * Which tools that need a connected app window (the screen) a turn may offer. Without it every
    * tool whose dependency is present is offered; with it, one the app does not offer is left out
-   * of the turn and the user is told once.
+   * of the turn, and the user is told once only when a window that served it is gone.
    */
   clientTools?: Pick<ClientRequestRouter, 'availability'>;
   /**
@@ -814,6 +817,12 @@ export interface ChatServiceDeps {
    * with a slash is sent to the model verbatim, exactly as before skills existed.
    */
   skills?: SkillCatalog;
+  /**
+   * Removes the empty web notebook behind a deleted synced chat that never got a message through
+   * (isUnsentWebChat), so a failed first send leaves nothing on the web. See
+   * ClaudeImportService.discardUnsentWebNotebook.
+   */
+  discardUnsentWebNotebook?: (notebookId: string) => Promise<void>;
   /**
    * Tightens a turn's budget. Only tests set it: exercising a guard whose production values are
    * hundreds of rounds and half an hour of wall clock is not something a unit test can afford
@@ -1308,6 +1317,9 @@ export class ChatService {
   /** Sessions whose running turn auto-fix started; their tool calls go through autoFixToolRefusal. */
   private readonly autoFixTurns = new Set<string>();
 
+  /** Sessions whose running turn auto review started; their tool calls go through autoReviewToolRefusal. */
+  private readonly autoReviewTurns = new Set<string>();
+
   /**
    * Spawned sessions whose running turn the user typed, so someone is there to answer a card.
    * A main session always has one; see `runReply`.
@@ -1693,6 +1705,20 @@ export class ChatService {
   async createSession(mode: Exclude<ChatSessionMode, 'code'> = 'chat'): Promise<ChatSessionSummary> {
     const catalog = await this.listModels();
     return this.deps.store.create(await this.startModel(catalog.models), mode === 'studio' ? { mode } : {});
+  }
+
+  /**
+   * Whether a new chat's first send can only run here (an attachment or a skill, which
+   * linkedSendBlocker would refuse in a synced chat), so the chat cannot start on the web. Read
+   * the way sendMessage reads a typed message; an unknown skill is left for sendMessage to name.
+   */
+  async firstSendStaysLocal(request: Pick<NewWebChatRequest, 'prompt' | 'attachments'>): Promise<boolean> {
+    if (request.attachments > 0) return true;
+    const skills = this.deps.skills;
+    if (!skills) return false;
+    if (parseSkillInvocation(request.prompt)) return true;
+    const inline = await resolveInlineSkills(request.prompt, skills, null);
+    return 'error' in inline || inline.note !== null;
   }
 
   /**
@@ -3649,7 +3675,9 @@ export class ChatService {
     const remove = async () => {
       if (this.deps.store.scopeKey() !== expectedScope) throw new Error('Account changed.');
       if (!removeWorktree) {
+        const unsentNotebook = await this.unsentWebNotebookOf(sessionId);
         await this.cleanupDeletedSession(sessionId, true, undefined, expectedScope);
+        if (unsentNotebook) this.discardUnsentWebNotebook(unsentNotebook);
         return;
       }
       await this.withWorkspaceBindings(() =>
@@ -3657,6 +3685,19 @@ export class ChatService {
       );
     };
     return this.studioWithSessionDeletion ? this.studioWithSessionDeletion(sessionId, remove) : remove();
+  }
+
+  private async unsentWebNotebookOf(sessionId: string): Promise<string | null> {
+    if (!this.deps.discardUnsentWebNotebook || !isValidSessionId(sessionId)) return null;
+    const session = await this.deps.store.get(sessionId).catch(() => null);
+    return session && isUnsentWebChat(session) ? (session.importOrigin?.sourceId ?? null) : null;
+  }
+
+  /** Best effort and after the local delete: the user's delete never waits on the server. */
+  private discardUnsentWebNotebook(notebookId: string): void {
+    void this.deps
+      .discardUnsentWebNotebook?.(notebookId)
+      .catch(error => this.deps.logger.warn(`CHAT: could not remove an unsent web notebook: ${String(error)}`));
   }
 
   /**
@@ -4577,6 +4618,8 @@ export class ChatService {
 
     if (released?.automatic?.kind === 'auto-fix') this.autoFixTurns.add(sessionId);
     else this.autoFixTurns.delete(sessionId);
+    if (released?.automatic?.kind === 'auto-review') this.autoReviewTurns.add(sessionId);
+    else this.autoReviewTurns.delete(sessionId);
     // A relay, an automatic turn and a spawn's seed prompt all start a turn nobody typed here.
     if (!released?.relay && !released?.automatic && !options.loop && seedHops === undefined) {
       this.attendedTurns.add(sessionId);
@@ -5104,6 +5147,7 @@ export class ChatService {
         if (this.active.get(sessionId) !== controller) return;
         this.active.delete(sessionId);
         this.autoFixTurns.delete(sessionId);
+        this.autoReviewTurns.delete(sessionId);
         this.attendedTurns.delete(sessionId);
         // Backstop for a turn that ended without a 'done'/'error' (its own bookkeeping threw).
         if (this.livePlans.delete(sessionId)) void this.pushStoredSummary(sessionId);
@@ -6991,7 +7035,11 @@ export class ChatService {
           return unknown;
         }
 
-        const refusal = this.autoFixTurns.has(sessionId) ? autoFixToolRefusal(request.name, call.input) : null;
+        const refusal = this.autoFixTurns.has(sessionId)
+          ? autoFixToolRefusal(request.name, call.input)
+          : this.autoReviewTurns.has(sessionId)
+            ? autoReviewToolRefusal(request.name, call.input)
+            : null;
         if (refusal) {
           const refused: ChatToolCall = { ...call, status: 'denied', error: refusal };
           this.emit({ type: 'tool-start', sessionId, messageId, call });
@@ -12230,6 +12278,8 @@ function automaticDisplay(automatic: ChatAutomaticOrigin): string {
       return `Agents finished: ${automatic.summary}`;
     case 'auto-fix':
       return `Auto-fix: ${automatic.summary}`;
+    case 'auto-review':
+      return `Auto review: ${automatic.summary}`;
   }
 }
 

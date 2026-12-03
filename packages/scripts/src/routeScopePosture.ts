@@ -19,8 +19,33 @@ export const UNCLASSIFIED_REASONS = {
   routerUnion: 'several baseApi routers in one file; scopes are read as their union',
 } as const;
 
-/** A route can install the API-key shim itself (e.g. under `auth: false`); its scope argument is not read. */
+/** A route can install the API-key shim itself (e.g. under `auth: false`). */
 const DIRECT_KEY_SHIM = /\bapiKeyAuth\s*\(/;
+
+const KEY_SHIM_FACTORIES = new Set(['apiKeyAuth', 'createOptionalAuth']);
+
+/**
+ * A hand-mounted key shim built with a non-empty scope-list literal gates keys like a baseApi door.
+ * Any other shim call (no list, `undefined`, a variable) or any reference to the unscoped
+ * `optionalAuth` leaves the route unscoped. Mirrors the client's apiKeyScopePostureCoverage.test.ts.
+ */
+function hasOnlyScopedKeyShims(source: string): boolean {
+  const file = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let scoped = 0;
+  let unscoped = 0;
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && KEY_SHIM_FACTORIES.has(node.expression.text)) {
+      const [first] = node.arguments;
+      if (first && ts.isArrayLiteralExpression(first) && first.elements.length > 0) scoped += 1;
+      else unscoped += 1;
+    } else if (ts.isIdentifier(node) && node.text === 'optionalAuth' && !ts.isImportSpecifier(node.parent)) {
+      unscoped += 1;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return scoped > 0 && unscoped === 0;
+}
 
 function hasSeveralRouters(source: string): boolean {
   const file = ts.createSourceFile('route.ts', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
@@ -44,7 +69,7 @@ export function classifyScopePosture(analysis: RouteAnalysis, source: string): S
   const acceptsKey =
     analysis.auth.some(mode => mode === 'jwt+key' || mode === 'optional') || DIRECT_KEY_SHIM.test(source);
   if (!acceptsKey) return { kind: 'no-key' };
-  if (!analysis.auth.includes('jwt+key')) return { kind: 'unscoped' };
+  if (!analysis.auth.includes('jwt+key')) return { kind: hasOnlyScopedKeyShims(source) ? 'scoped' : 'unscoped' };
   if (analysis.scopes.length === 0) return { kind: 'unscoped' };
   const verbs = analysis.methodScopes?.filter(group => group.scopes.length === 0).flatMap(group => group.methods);
   if (verbs?.length) return { kind: 'unscoped', verbs };

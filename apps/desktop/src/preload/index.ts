@@ -49,6 +49,8 @@ import {
   type DesktopApi,
 } from '@shared/ipc';
 import type { PrBarState, PrOption, PrSummaryEvent } from '@shared/pullRequest';
+import type { PrDefaultKey } from '@shared/prAutomationDefaults';
+import type { ReviewRecordEvent } from '@shared/reviewStatus';
 import type { TerminalCreateRequest, TerminalDataEvent, TerminalsChangedEvent } from '@shared/terminal';
 import type { SkinSummary, SoundPackSummary } from '@shared/mods';
 import type { UpdateState } from '@shared/update';
@@ -634,6 +636,9 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.prSetOption, sessionId, option, enabled),
     getAutoFixAttempts: () => ipcRenderer.invoke(IPC_CHANNELS.prGetAutoFixAttempts),
     setAutoFixAttempts: (attempts: number) => ipcRenderer.invoke(IPC_CHANNELS.prSetAutoFixAttempts, attempts),
+    getAutomationDefaults: () => ipcRenderer.invoke(IPC_CHANNELS.prGetAutomationDefaults),
+    setAutomationDefault: (option: PrDefaultKey, enabled: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.prSetAutomationDefault, option, enabled),
     onStateChanged: listener => {
       const handler = (_event: unknown, state: PrBarState) => listener(state);
       ipcRenderer.on(IPC_CHANNELS.prStateChanged, handler);
@@ -644,6 +649,12 @@ const api: DesktopApi = {
       const handler = (_event: unknown, summary: PrSummaryEvent) => listener(summary);
       ipcRenderer.on(IPC_CHANNELS.prSummaryChanged, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.prSummaryChanged, handler);
+    },
+    getReviews: () => ipcRenderer.invoke(IPC_CHANNELS.prGetReviews),
+    onReviewChanged: listener => {
+      const handler = (_event: unknown, event: ReviewRecordEvent) => listener(event);
+      ipcRenderer.on(IPC_CHANNELS.prReviewChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.prReviewChanged, handler);
     },
   },
   terminal: {

@@ -6,7 +6,7 @@ import {
   createModalVideoSchema,
 } from '@bike4mind/common';
 import { deploymentMediaOrigins } from '@server/utils/deploymentMediaOrigins';
-import { invalidateScopedSettingsCache, invalidateSettingsCache } from '@bike4mind/utils';
+import { invalidateScopedSettingsCache, invalidateSettingsCache } from '@bike4mind/utils/settings';
 
 const h = vi.hoisted(() => ({
   fabFileCreate: vi.fn(),
@@ -45,18 +45,33 @@ vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getFilesStorage: () => ({ upload: vi.fn(), getSignedUrl: h.signUrl }),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findById: async (id: string) => ({ id, currentStorageSize: 0 }) },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { getSettingsValue: h.getSettingsValue },
-  // Scoped-override store the admission contract's lever (#1680) resolves through.
+}));
+// Scoped-override store the admission contract's lever resolves through.
+vi.mock('@bike4mind/database/models/infra/ops/ScopedSettingModel', () => ({
   scopedSettingsRepository: { findOverrides: h.findOverrides },
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({
   dataLakeRepository: { findByDatalakeTag: h.findByDatalakeTag, find: h.lakeFind },
   dataLakeBatchRepository: { findById: h.batchFindById },
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({
   dataLakeAccessGrantRepository: { listByLake: h.listByLake },
-  fabFileRepository: { update: vi.fn() },
-  userRepository: { findById: h.userFindById },
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
   FabFile: { create: h.fabFileCreate },
+  fabFileRepository: { update: vi.fn() },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: { findById: h.userFindById },
+  userRepository: { findById: h.userFindById },
+}));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
 
@@ -75,11 +90,6 @@ vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({
 
 // Only the settings read is stubbed; checkStorageLimitForOwner, resolveSupportedMimeType, etc.
 // are real gates on this path.
-vi.mock('@bike4mind/utils', async importOriginal => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, getSettingsMap: vi.fn(async () => ({})) };
-});
-
 vi.mock('@bike4mind/utils/settings', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap: vi.fn(async () => ({})),

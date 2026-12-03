@@ -46,6 +46,9 @@ import { refLabel } from '@shared/githubRefs';
 import { findSessionsByRef } from './sessionRefSearch';
 import { prAttentionRank } from '@shared/prAttention';
 import type { PrSummary } from '@shared/pullRequest';
+import type { ReviewStatus } from '@shared/reviewStatus';
+import { ReviewChip } from './orchestrator/ReviewSeal';
+import { reviewStatusForSession, useReviewRecords } from './reviewRecords';
 import { pendingDecisionOf } from '@shared/orchestration';
 import { sectionOf, type SidebarSection, type SidebarSectionsState } from '@shared/sidebarSections';
 import { capRows, raisedRows, setGroupLimit, useGroupLimit } from './groupCap';
@@ -387,6 +390,8 @@ interface RowProps extends NestProps {
   selected: boolean;
   status: ChatSessionStatus;
   pr: PrSummary | undefined;
+  /** A review sub-session's outcome on GitHub; see shared/reviewStatus. */
+  review?: ReviewStatus;
   /** Every user section, for the Move to menu. The state's own array, so it is stable between changes. */
   userSections: readonly SidebarSection[];
   sectionId: string | undefined;
@@ -397,6 +402,8 @@ interface RowProps extends NestProps {
   orchestrator?: boolean;
   /** What the automatic rule alone says, so the menu clears an override rather than setting a redundant one. */
   orchestratorAutomatic?: boolean;
+  /** Badge a remote session's host on the row; off inside a project group, whose header carries it. */
+  showHost?: boolean;
 }
 
 /** The right-aligned letter that runs a row menu item while the menu is open; see onRowMenuKeyDown. */
@@ -579,6 +586,7 @@ const SessionRow = memo(function SessionRow({
   selected,
   status,
   pr,
+  review,
   userSections,
   sectionId,
   actions,
@@ -595,6 +603,7 @@ const SessionRow = memo(function SessionRow({
   refChip,
   orchestrator = false,
   orchestratorAutomatic = false,
+  showHost = false,
 }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuView, setMenuView] = useState<'main' | 'move'>('main');
@@ -610,8 +619,10 @@ const SessionRow = memo(function SessionRow({
   const { ref: titleRef, clipped } = useTitleClipped(session.title, editing);
   // The open conversation's draft is in the composer in front of the user; only others are marked.
   const showDraft = useHasComposerDraft(session.id) && !selected && !editing;
-  // Pin and Download are Desktop's own calls, so a session on another host offers neither.
-  const { desktopChat, sessionActions } = useHostSessionCapabilities(summaryHostId(session));
+  // Download is Desktop's own call, so only a local session offers it; Pin needs a host that serves
+  // session actions.
+  const hostId = summaryHostId(session);
+  const { desktopChat, sessionActions } = useHostSessionCapabilities(hostId);
 
   const onRenameDone = (next: string | null) => {
     setEditing(false);
@@ -876,6 +887,7 @@ const SessionRow = memo(function SessionRow({
               Draft
             </Typography>
           )}
+          {!editing && review && <ReviewChip review={review} />}
           {!editing && hintTitle && (
             <Typography
               level="body-xs"
@@ -901,6 +913,19 @@ const SessionRow = memo(function SessionRow({
             </Typography>
           )}
           {!editing && session.importOrigin && <ImportedBadge origin={session.importOrigin} />}
+          {showHost && !editing && hostId !== LOCAL_HOST_ID && (
+            // The badge opens the host panel: its clicks must not select the row, nor its arrows fold
+            // it. Other keys pass, so the window's sidebar shortcuts still work from the badge.
+            <Box
+              sx={{ display: 'flex', flexShrink: 0 }}
+              onClick={isolate}
+              onKeyDown={event => {
+                if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') event.stopPropagation();
+              }}
+            >
+              <HostBadge hostId={hostId} />
+            </Box>
+          )}
           {refChip && !editing && (
             <Box sx={{ flex: 1, display: 'flex', justifyContent: 'flex-end' }}>
               <Chip size="sm" variant="soft" color="primary" sx={{ flexShrink: 0 }} data-testid="chat-session-ref-chip">
@@ -1178,6 +1203,7 @@ export function SessionList({
   activeId,
   statuses,
   prSummaries,
+  unreadReplies,
   collapsed,
   onToggleCollapsed,
   onSelect,
@@ -1214,6 +1240,8 @@ export function SessionList({
   statuses: ReadonlyMap<string, ChatSessionStatus>;
   /** Each session's PR, pushed from main. Absent means no PR to show. */
   prSummaries: ReadonlyMap<string, PrSummary>;
+  /** Sessions whose finished reply is unread, which ends a review child's run; see isReviewChildActive. */
+  unreadReplies?: ReadonlySet<string>;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   onSelect: (sessionId: string) => void;
@@ -1256,6 +1284,9 @@ export function SessionList({
   searchSessions?: SessionSearchFn;
 }) {
   const [query, setQuery] = useState('');
+  const reviewRecords = useReviewRecords();
+  const reviewOf = (session: ChatSessionSummary) =>
+    reviewStatusForSession(reviewRecords.get(session.id), session, statuses.get(session.id), unreadReplies);
   const remoteMatches = useSessionSearch(query, searchSessions);
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const { results: historyResults, error: historyError } = useLocalHistory(query, sessions);
@@ -1524,7 +1555,8 @@ export function SessionList({
     depth: number,
     first: boolean,
     last: boolean,
-    guides: string
+    guides: string,
+    showHost: boolean
   ): ReactNode[] => {
     const children = sections.children.get(session.id) ?? [];
     const under = descendants(session);
@@ -1537,6 +1569,7 @@ export function SessionList({
         selected={session.id === activeId}
         status={statuses.get(session.id) ?? 'done'}
         pr={prSummaries.get(session.id)}
+        review={reviewOf(session)}
         userSections={userSections.sections}
         sectionId={sectionOf(userSections, session.id)}
         actions={actions}
@@ -1552,15 +1585,17 @@ export function SessionList({
         hintTitle={hints.get(session.id)}
         orchestrator={orchestrators.shown.has(session.id)}
         orchestratorAutomatic={orchestrators.automatic.has(session.id)}
+        showHost={showHost}
       />,
       ...(folded
         ? []
         : children.flatMap((child, index) =>
-            tree(child, depth + 1, index === 0, index === children.length - 1, childGuides)
+            tree(child, depth + 1, index === 0, index === children.length - 1, childGuides, showHost)
           )),
     ];
   };
-  const row = (session: ChatSessionSummary) => tree(session, 0, false, false, '');
+  const row = (session: ChatSessionSummary) => tree(session, 0, false, false, '', true);
+  const groupedRow = (session: ChatSessionSummary) => tree(session, 0, false, false, '', false);
   const refRow = ({ session, match }: (typeof refHits)[number]) => (
     <SessionRow
       key={session.id}
@@ -1568,6 +1603,7 @@ export function SessionList({
       selected={session.id === activeId}
       status={statuses.get(session.id) ?? 'done'}
       pr={prSummaries.get(session.id)}
+      review={reviewOf(session)}
       userSections={userSections.sections}
       sectionId={sectionOf(userSections, session.id)}
       actions={actions}
@@ -1576,6 +1612,7 @@ export function SessionList({
       refChip={refLabel(match.ref)}
       orchestrator={orchestrators.shown.has(session.id)}
       orchestratorAutomatic={orchestrators.automatic.has(session.id)}
+      showHost
     />
   );
 
@@ -1925,7 +1962,7 @@ export function SessionList({
                     activeId={activeId}
                     statuses={statuses}
                     revealId={revealId}
-                    row={row}
+                    row={groupedRow}
                     descendants={descendants}
                   />
                 </>

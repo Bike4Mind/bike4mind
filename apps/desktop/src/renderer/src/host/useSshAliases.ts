@@ -6,7 +6,8 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
 
 /**
  * The aliases of `~/.ssh/config`, read when the set of registered hosts changes (an add or a
- * remove), not on a timer.
+ * remove) and on window focus, when the user may have edited the file elsewhere; not on a timer.
+ * A failed re-read keeps the last aliases and sets `error`.
  */
 export function useSshAliases(entries: readonly HostEntry[]): {
   aliases: SshAliasEntry[] | null;
@@ -14,6 +15,12 @@ export function useSshAliases(entries: readonly HostEntry[]): {
 } {
   const [aliases, setAliases] = useState<SshAliasEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reread, setReread] = useState(0);
+  useEffect(() => {
+    const refresh = () => setReread(count => count + 1);
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, []);
   const key = entries
     .filter(entry => entry.kind === 'remote')
     .map(entry => entry.hostId)
@@ -31,7 +38,7 @@ export function useSshAliases(entries: readonly HostEntry[]): {
     return () => {
       live = false;
     };
-  }, [key]);
+  }, [key, reread]);
   return { aliases, error };
 }
 

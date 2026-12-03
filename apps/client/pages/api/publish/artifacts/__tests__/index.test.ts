@@ -554,7 +554,7 @@ describe('GET /api/publish/artifacts - reply titles', () => {
         {
           $and: [
             { $eq: ['$source.kind', 'reply'] },
-            { $regexMatch: { input: { $ifNull: ['$title', ''] }, regex: '[*_~`\\[]' } },
+            { $regexMatch: { input: { $ifNull: ['$title', ''] }, regex: '[*_~`|\\[]' } },
           ],
         },
         '$renderedBody',

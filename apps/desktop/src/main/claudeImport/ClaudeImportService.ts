@@ -1,7 +1,8 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import type { ChatAttachmentInput, ChatMessage, ChatSessionSummary } from '@shared/chat';
+import { summarizeSession } from '@shared/agentOutcome';
+import type { ChatAttachmentInput, ChatMessage, ChatSession, ChatSessionSummary } from '@shared/chat';
 import type {
   ClaudeCodeImportSettings,
   ClaudeImportKind,
@@ -11,11 +12,11 @@ import type {
   WebSyncSettings,
 } from '@shared/claudeImport';
 import { isImportKind, isSyncHintId, webQuestMessageId } from '@shared/claudeImport';
-import { isLinkedWebSession } from '@shared/webLinkedChat';
+import { isLinkedWebSession, type NewWebChatRequest } from '@shared/webLinkedChat';
 import { IPC_CHANNELS } from '@shared/ipc';
 import type { AttachmentStore } from '../chat/AttachmentStore';
 import { MAX_ATTACHMENTS_PER_TURN } from '../chat/attachments';
-import { ImportScopeChangedError, isForkedImport, type SessionStore } from '../chat/SessionStore';
+import { deriveTitle, ImportScopeChangedError, isForkedImport, type SessionStore } from '../chat/SessionStore';
 import { importChatExport, looksLikeClaudeExport } from './ClaudeChatImport';
 import {
   countsFor,
@@ -39,7 +40,9 @@ import {
 } from './ImportStateStore';
 import {
   countWebNotebooks,
+  createWebNotebook,
   describeWebError,
+  discardEmptyWebNotebook,
   fetchWebNotebook,
   importNotebook,
   listWebNotebookChanges,
@@ -49,6 +52,7 @@ import {
   webSessionId,
   webNotebookWasDeleted,
   type WebApi,
+  type WebNotebookApi,
   type WebNotebookChanges,
   type WebNotebookList,
 } from './WebSessionSync';
@@ -102,6 +106,8 @@ export interface ClaudeImportServiceDeps {
   logger: ClaudeImportLogger;
   /** The signed-in account's API client, or null while signed out. */
   webApi?: () => WebApi | null;
+  /** The same client, for starting a web notebook from Desktop and discarding one never used. */
+  notebookApi?: () => WebNotebookApi | null;
   /** True while Desktop runs a turn in that session (ChatService). */
   isReplying?: (sessionId: string) => boolean;
   /** Live updates for synced web chats; absent, they follow the web on the sync poll alone. */
@@ -213,6 +219,62 @@ export class ClaudeImportService {
       if (this.notebookImports.get(notebookId) === tail) this.notebookImports.delete(notebookId);
     });
     return run;
+  }
+
+  /**
+   * A new chat synced with a new web notebook, so it is one conversation on every device from its
+   * first message (ChatService.sendLinkedTurn sends it). Null, for a local chat instead, while web
+   * sync is off or signed out, for a model the server does not run in a synced chat, or when the
+   * notebook cannot be started. The caller has already ruled out a send that must run locally.
+   */
+  async createWebChat(request: Pick<NewWebChatRequest, 'model' | 'prompt'>): Promise<ChatSessionSummary | null> {
+    const scopeKey = this.deps.scopeKey();
+    const api = this.deps.notebookApi?.() ?? null;
+    if (!scopeKey || !api || this.disposed || this.removing) return null;
+    if (!(await this.states.readSettings()).web.enabled) return null;
+    const offered = await this.deps.webChatModels?.();
+    if (!offered?.includes(request.model)) return null;
+
+    const title = deriveTitle(request.prompt);
+    let notebookId: string | null = null;
+    try {
+      notebookId = await createWebNotebook(api, { name: title, model: request.model });
+      const now = new Date().toISOString();
+      const session: ChatSession = {
+        id: webSessionId(notebookId, importScopeTag(scopeKey)),
+        title,
+        model: request.model,
+        createdAt: now,
+        updatedAt: now,
+        mode: 'chat',
+        approvalMode: 'ask',
+        reasoningEffort: 'default',
+        importOrigin: { kind: 'b4m-web', sourceId: notebookId, importedAt: now, sourceUpdatedAt: now },
+        messages: [],
+      };
+      if ((await this.deps.store.putImported(session, scopeKey)) !== 'written') throw new Error('not written');
+      // The cursor the sync keeps for every notebook it mirrors: without it a local delete would be
+      // undone by the next sync, and a delete on the web would never reach this copy.
+      const scope = await this.states.scope(scopeKey);
+      scope.webNotebooks[notebookId] = { sessionId: session.id, version: '', status: 'imported' };
+      await this.states.saveScope(scopeKey);
+      return summarizeSession(session);
+    } catch (error) {
+      if (!(error instanceof ImportScopeChangedError))
+        this.deps.logger.warn(`WEB IMPORT: could not start a web chat: ${describeWebError(error)}`);
+      // The client it was created with: after an account switch, the current one is the wrong account.
+      if (notebookId)
+        void discardEmptyWebNotebook(api, notebookId).catch(cause =>
+          this.deps.logger.warn(`WEB IMPORT: could not remove an unused web notebook: ${describeWebError(cause)}`)
+        );
+      return null;
+    }
+  }
+
+  /** See ChatServiceDeps.discardUnsentWebNotebook. */
+  async discardUnsentWebNotebook(notebookId: string): Promise<void> {
+    const api = this.deps.notebookApi?.() ?? null;
+    if (api) await discardEmptyWebNotebook(api, notebookId);
   }
 
   /** The renderer says which chat is on screen (null for none); a synced web chat is then followed live. */

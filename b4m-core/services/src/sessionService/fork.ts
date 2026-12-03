@@ -12,6 +12,7 @@ import {
   type WorkspaceSessionSettingsTable,
   NotFoundError,
   secureParameters,
+  assertSessionNotTemporary,
 } from '@bike4mind/common';
 import { z } from 'zod';
 import { copyOrganizationId } from './copyOrganizationId';
@@ -53,6 +54,7 @@ export const forkSession = async (userId: string, parameters: ForkSessionParamet
 
   const session = await db.sessions.findByIdAndUserId(sessionId, userId);
   if (!session) throw new NotFoundError('Session not found');
+  assertSessionNotTemporary(session, 'copy');
 
   const message = await db.chatHistories.findBySessionIdAndId(sessionId, messageId);
   if (!message) throw new NotFoundError('Message not found');
