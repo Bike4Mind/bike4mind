@@ -168,16 +168,15 @@ export function createPinnedFetch(options: PinnedFetchOptions = {}): PinnedFetch
   let closed = false;
   const loadUndici = () => {
     if (closed) return Promise.reject(new Error('pinned fetch is closed'));
-    return (undici ??= import('undici').then(
-      ({ Agent, fetch }) => ({
+    return (undici ??= import('undici')
+      .then(({ Agent, fetch }) => ({
         agent: new Agent({ connect: { lookup: createSsrfSafeLookup({ isAllowedPrivate }), timeout: timeoutMs } }),
         undiciFetch: fetch,
-      }),
-      error => {
+      }))
+      .catch(error => {
         undici = undefined;
         throw error;
-      }
-    ));
+      }));
   };
 
   const violation = (code: PinnedFetchErrorCode, message: string): PinnedFetchError => {

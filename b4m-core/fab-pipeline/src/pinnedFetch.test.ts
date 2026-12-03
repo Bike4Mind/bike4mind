@@ -211,6 +211,39 @@ describe('pinnedFetch - close', () => {
   });
 });
 
+describe('pinnedFetch - undici load failure', () => {
+  afterEach(() => {
+    vi.doUnmock('undici');
+  });
+
+  it('loads undici again on the next request after the import rejects', async () => {
+    vi.doMock('undici', () => {
+      throw new Error('undici failed to load');
+    });
+    const fetchFn = pinned();
+    await expect(fetchFn(at('/ok'))).rejects.toThrow();
+    expect(seen).toHaveLength(0);
+    vi.doUnmock('undici');
+    expect(await (await fetchFn(at('/ok'))).text()).toBe('ok GET');
+  });
+
+  it('loads undici again on the next request after building the agent throws', async () => {
+    vi.doMock('undici', async (importOriginal: () => Promise<Record<string, unknown>>) => ({
+      ...(await importOriginal()),
+      Agent: class {
+        constructor() {
+          throw new Error('agent failed to build');
+        }
+      },
+    }));
+    const fetchFn = pinned();
+    await expect(fetchFn(at('/ok'))).rejects.toThrow(/agent failed to build/);
+    expect(seen).toHaveLength(0);
+    vi.doUnmock('undici');
+    expect(await (await fetchFn(at('/ok'))).text()).toBe('ok GET');
+  });
+});
+
 describe('pinnedFetch - redirects', () => {
   it('blocks a redirect to the metadata IP literal before connecting', async () => {
     await expectViolation(pinned()(at('/redirect-metadata')), 'ssrf_blocked');
