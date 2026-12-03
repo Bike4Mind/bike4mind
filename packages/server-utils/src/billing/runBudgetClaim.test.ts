@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { claimBudget, findById } = vi.hoisted(() => ({ claimBudget: vi.fn(), findById: vi.fn() }));
-vi.mock('@bike4mind/database', () => ({ completionRunRepository: { claimBudget, findById } }));
+vi.mock('@bike4mind/database/models/billing/CompletionRunModel', () => ({
+  completionRunRepository: { claimBudget, findById },
+}));
 
 import { assertRunBudgetHeadroom, claimPaidCallRunBudget, claimRunBudget } from './runBudgetClaim';
 

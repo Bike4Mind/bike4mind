@@ -10,12 +10,12 @@ const mocks = vi.hoisted(() => ({
   isDevelopment: vi.fn(() => false),
 }));
 
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
   FabFile: { aggregate: (pipeline: unknown) => ({ exec: () => mocks.aggregate(pipeline) }) },
 }));
-vi.mock('@bike4mind/utils', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap: mocks.getSettingsMap,
 }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ isDevelopment: mocks.isDevelopment }));

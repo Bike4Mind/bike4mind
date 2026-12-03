@@ -1,5 +1,10 @@
 import {
   assertAuthOriginMatchesApiKey,
+  BadRequestError,
+  ForbiddenError,
+  InternalServerError,
+  isZodError,
+  NotFoundError,
   type AuthOrigin,
   type PublicLakeScope,
   type ApiKeyBillingOwnerType,
@@ -21,20 +26,15 @@ import {
   PromptMetaZodSchema,
   readOrgModelPolicy,
 } from '@bike4mind/common';
-import {
-  BadRequestError,
-  ForbiddenError,
-  InternalServerError,
-  NotFoundError,
-  isZodError,
-  getSettingsByNames,
-} from '@bike4mind/utils';
-import { getAvailableModels, resolveSuccessorChain } from '@bike4mind/llm-adapters';
+import { getSettingsByNames } from '@bike4mind/utils/settings';
+import { getAvailableModels } from '@bike4mind/llm-adapters';
+import { resolveSuccessorChain } from '@bike4mind/llm-adapters/resolveDeprecatedModel';
 import { Logger } from '@bike4mind/observability';
 import { z } from 'zod';
 import { admitsPrivateFileInputs } from './questStartBody';
 import { getEffectiveLLMApiKeys } from '../apiKeyService';
-import { IChatCompletionServiceOptions, QuestStartBodySchema } from './ChatCompletionFeatures';
+import type { IChatCompletionServiceOptions } from './ChatCompletionFeatures';
+import { QuestStartBodySchema } from './questStartBody';
 import {
   createModelAdmission,
   isModelRequiresSubscriptionError,

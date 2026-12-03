@@ -14,6 +14,8 @@ vi.mock('../apiKeyService', () => ({
 }));
 vi.mock('@bike4mind/llm-adapters', () => ({
   getAvailableModels: vi.fn().mockResolvedValue([{ id: 'test-model', disabled: false }]),
+}));
+vi.mock('@bike4mind/llm-adapters/resolveDeprecatedModel', () => ({
   resolveSuccessorChain: (id: string) => id,
 }));
 
