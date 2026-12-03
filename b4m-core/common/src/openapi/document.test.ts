@@ -369,6 +369,7 @@ describe('buildOpenApiDocument', () => {
       '/api/v1/published-pages/uploads/{draft_id}/finalize',
       '/api/v1/published-pages/{public_id}',
       '/api/v1/published-pages/{public_id}/comments',
+      '/api/v1/published-pages/{public_id}/comments/{comment_id}',
       '/api/v1/published-pages/{public_id}/restore',
       '/api/v1/published-pages/{public_id}/share-links',
     ]);
