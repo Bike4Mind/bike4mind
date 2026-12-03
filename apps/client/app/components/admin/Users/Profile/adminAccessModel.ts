@@ -1,7 +1,7 @@
 import {
   ADMIN_PERMISSIONS,
   hasAdminPermission,
-  isExplicitOnlyAdminPermission,
+  isHolderGrantedAdminPermission,
   sortAdminRoleIds,
   type AdminPermissionId,
 } from '@bike4mind/common';
@@ -41,18 +41,18 @@ export const describeProvenance = ({ direct, roleNames }: Pick<PermissionProvena
  * grants its permissions, so a delegate may only assign roles whose permissions they hold.
  */
 export const roleGrantBlockedReason = (actor: AdminIdentity, role: Pick<RoleRef, 'permissions'>): string | null => {
-  // A full admin holds every permission but the explicit-only ones, which only their holders can hand out.
+  // A full admin holds every permission; a delegated admin can assign only roles whose permissions they hold.
   const unheld = role.permissions.filter(permission => !hasAdminPermission(actor, permission));
   return unheld.length > 0
     ? `You do not hold ${unheld.map(permission => ADMIN_PERMISSION_LABELS[permission].label).join(', ')}`
     : null;
 };
 
-export const UNHELD_EXPLICIT_ONLY_HINT = 'Only an admin who holds this permission can grant or revoke it.';
+export const UNHELD_HOLDER_GRANTED_HINT = 'Only an admin who holds this permission can grant or revoke it.';
 
 /**
- * Why the actor cannot remove this held role, or null; mirrors assertCanChangeExplicitOnlyPermissions: only a
- * holder can revoke an explicit-only permission that no `remaining` source keeps.
+ * Why the actor cannot remove this held role, or null; mirrors assertCanChangeHolderGrantedPermissions: only a
+ * holder can revoke a holder-granted permission that no `remaining` source keeps.
  */
 export const roleRemovalBlockedReason = (
   actor: AdminIdentity,
@@ -61,9 +61,9 @@ export const roleRemovalBlockedReason = (
 ): string | null =>
   role.permissions.some(
     permission =>
-      isExplicitOnlyAdminPermission(permission) &&
+      isHolderGrantedAdminPermission(permission) &&
       !hasAdminPermission(actor, permission) &&
       !remaining.includes(permission)
   )
-    ? UNHELD_EXPLICIT_ONLY_HINT
+    ? UNHELD_HOLDER_GRANTED_HINT
     : null;

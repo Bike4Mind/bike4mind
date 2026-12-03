@@ -8,8 +8,15 @@ export const QUEST_DONE_LINGER_MS = 8000;
 /** States in which an agent's quest is still open and pinned to the board. */
 const OPEN: ReadonlySet<AgentState> = new Set<AgentState>(['working', 'needs-you']);
 
-/** `finishedAt` (ms) is set on a done note, so its fade keeps the take-down's clock however late it mounts. */
-export type QuestNote = { agent: AgentView; done: boolean; finishedAt?: number };
+/**
+ * `finishedAt` (ms) is set on a done note, so its fade keeps the take-down's clock however late it mounts.
+ * `held` marks a review whose verdict never reached GitHub: the note stays up until it does or the agent
+ * is archived (and so leaves the roster), rather than being taken down after the linger.
+ */
+export type QuestNote = { agent: AgentView; done: boolean; finishedAt?: number; held?: true };
+
+/** A stopped review child with nothing on GitHub: its quest is not over, whatever its run says. */
+export const isHeldQuest = (agent: AgentView): boolean => agent.review?.kind === 'unposted' && !agent.review.closed;
 
 /**
  * The quest an agent is on, short enough for a note: the first line of its task contract's outcome
@@ -100,14 +107,21 @@ export function takeDown(finished: ReadonlyMap<string, number>, now: number): Ma
   return new Map([...finished].filter(([, at]) => now - at < QUEST_DONE_LINGER_MS));
 }
 
-/** Notes in roster order: every open quest, including one on its way to done, and each finished one while it lingers. */
+/**
+ * Notes in roster order: every open quest, including one on its way to done, and each finished one while
+ * it lingers; then every held review (isHeldQuest), however long ago it stopped.
+ */
 export function questNotes(agents: readonly AgentView[], ledger: QuestLedger): QuestNote[] {
-  return agents.flatMap((agent): QuestNote[] => {
-    if (ledger.open.has(agent.id)) return [{ agent, done: false }];
+  const live: QuestNote[] = [];
+  const held: QuestNote[] = [];
+  for (const agent of agents) {
     const finishedAt = ledger.finished.get(agent.id);
-    if (agent.state === 'done' && finishedAt !== undefined) return [{ agent, done: true, finishedAt }];
-    return [];
-  });
+    if (ledger.open.has(agent.id)) live.push({ agent, done: false });
+    else if (isHeldQuest(agent)) held.push({ agent, done: agent.state === 'done', held: true });
+    else if (agent.state === 'done' && finishedAt !== undefined) live.push({ agent, done: true, finishedAt });
+  }
+  // Held reviews go last, so they never push a working or waiting quest into the "+N" overflow.
+  return [...live, ...held];
 }
 
 /** The board's notes, checking quests off as their agents finish and taking them down after a while. */

@@ -633,7 +633,8 @@ describe('shell approval in a project with a large node_modules', () => {
     ['git add .claude/commands/x.md', '', unaskedNamingClaude],
     ['cp a .claude/commands/y.md', '', unaskedNamingClaude],
     ['git stash', 'crepo', unasked],
-    ['git reset --hard', 'crepo', unasked],
+    // Discarding uncommitted changes stops auto for the judge (permissions/shellEffects.ts).
+    ['git reset --hard', 'crepo', { auto: false, full: true, allowed: true }],
   ])('decides %s (in proj/%s) as the mode allows', async (command, folder, expected) => {
     expect(await judge(command, folder)).toEqual(expected);
   });

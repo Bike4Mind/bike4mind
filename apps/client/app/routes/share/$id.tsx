@@ -32,6 +32,7 @@ import {
 } from '@mui/joy';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import React from 'react';
+import SpaceJoinLanding from '@client/app/components/spaces/SpaceJoinLanding';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useQuery } from '@tanstack/react-query';
 
@@ -63,10 +64,18 @@ const StatusModal = ({
   onClose: () => void;
 }) => (
   <Modal open sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }} onClose={onClose}>
-    <Sheet data-testid={testId} sx={{ minHeight: '200px', width: '420px', padding: '20px' }}>
-      <ModalClose variant="plain" sx={{ m: 1 }} />
+    <Sheet
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={`${testId}-title`}
+      data-testid={testId}
+      sx={{ minHeight: '200px', width: '420px', padding: '20px' }}
+    >
+      <ModalClose variant="plain" sx={{ m: 1 }} aria-label="Close" />
       <Box display={'flex'} flexDirection={'column'} gap={2}>
-        <Typography level={'h3'}>{title}</Typography>
+        <Typography id={`${testId}-title`} level={'h3'}>
+          {title}
+        </Typography>
         <Typography level={'body-md'}>{body}</Typography>
         <Button data-testid={actionTestId} onClick={onAction}>
           {actionLabel}
@@ -257,6 +266,9 @@ const SharePage = () => {
         onClose={goHome}
       />
     );
+  }
+  if (isSpaceInvite && invites.length === 1 && !query.isFetching) {
+    return <SpaceJoinLanding inviteId={invites[0].id} invite={invites[0].invite} onClose={goHome} />;
   }
   return (
     <Modal open sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }} onClose={goHome}>

@@ -13,11 +13,15 @@ import { runGh } from './gh';
 import { PrGithub } from './github';
 import { PrBindingStore } from './PrBindingStore';
 import { PrMonitor, type PrMonitorLogger } from './PrMonitor';
+import { ReviewStore } from './ReviewStore';
+import { ReviewTracker } from './ReviewTracker';
 
 const OPTIONS: readonly PrOption[] = ['autoFix', 'autoMerge', 'autoArchive'];
 
 export interface RegisterPullRequestsOptions {
   path: string;
+  /** Where review sub-sessions' targets and GitHub's last answer are kept; see ReviewStore. */
+  reviewsPath: string;
   /** Where the Settings auto-fix attempt budget is kept. */
   autoFixAttemptsPath: string;
   /** Where the Settings defaults for a new PR's automations are kept. */
@@ -37,11 +41,37 @@ export function registerPullRequests(options: RegisterPullRequestsOptions): PrMo
   const watchedSenders = new Set<number>();
   const autoFixAttempts = new AutoFixAttemptsPreference(options.autoFixAttemptsPath);
   const automationDefaults = new PrAutomationDefaultsPreference(options.automationDefaultsPath);
+  const bindings = new PrBindingStore(options.path);
+  const github = new PrGithub(runGh);
+  const reviews = new ReviewTracker({
+    store: new ReviewStore(options.reviewsPath),
+    github,
+    session: async sessionId => {
+      const session = await store.get(sessionId);
+      if (!session) return null;
+      return {
+        ...(session.origin && { parentSessionId: session.origin.parentSessionId }),
+        sideChat: session.origin?.kind === 'side-chat',
+        createdAt: session.createdAt,
+        title: session.title,
+        ...(session.workerTask && { brief: session.workerTask.contract.outcome }),
+        updatedAt: session.updatedAt,
+        archived: session.archived === true,
+        ...(session.mode === 'code' && session.project && { workingDirectory: session.project.workingDirectory }),
+      };
+    },
+    authoredBinding: sessionId => bindings.get(sessionId),
+    emit: event => send(IPC_CHANNELS.prReviewChanged, event),
+    // Lazy: the monitor is built just below, and owns the pause both obey.
+    pausedUntil: () => monitor.readsPausedUntil(),
+    logger,
+  });
   const monitor = new PrMonitor({
     autoFixAttempts: () => autoFixAttempts.read(),
     automationDefaults: () => automationDefaults.read(),
-    store: new PrBindingStore(options.path),
-    github: new PrGithub(runGh),
+    store: bindings,
+    github,
+    reviews,
     logger,
     emit: (state: PrBarState) => send(IPC_CHANNELS.prStateChanged, state),
     emitSummary: event => send(IPC_CHANNELS.prSummaryChanged, event),
@@ -70,6 +100,7 @@ export function registerPullRequests(options: RegisterPullRequestsOptions): PrMo
   });
 
   void monitor.start().catch(err => logger.warn(`PR: could not load bindings: ${err}`));
+  void reviews.start().catch(err => logger.warn(`REVIEW: could not load review targets: ${err}`));
 
   ipcMain.handle(IPC_CHANNELS.prWatch, (event, sessionId: unknown) => {
     const sender = event.sender;
@@ -86,6 +117,7 @@ export function registerPullRequests(options: RegisterPullRequestsOptions): PrMo
     return monitor.watch(senderId, typeof sessionId === 'string' ? sessionId : null);
   });
   ipcMain.handle(IPC_CHANNELS.prGetSummaries, () => monitor.summaries());
+  ipcMain.handle(IPC_CHANNELS.prGetReviews, () => reviews.records());
   ipcMain.handle(IPC_CHANNELS.prGetState, (_event, sessionId: unknown) =>
     typeof sessionId === 'string' ? monitor.getState(sessionId) : null
   );

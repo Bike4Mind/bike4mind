@@ -247,8 +247,9 @@ describe('research tool annotations', () => {
     expect(annotations.get(tool)).toMatchObject({ destructiveHint: true })
   );
 
-  it.each(['run_research', 'create_research_config', 'update_research_config'])('%s is not read-only', tool =>
-    expect(annotations.get(tool)).toMatchObject({ readOnlyHint: false })
+  it.each(['run_research', 'create_research_config', 'update_research_config', 'move_research_site'])(
+    '%s is not read-only',
+    tool => expect(annotations.get(tool)).toMatchObject({ readOnlyHint: false })
   );
 });
 
@@ -289,6 +290,31 @@ describe('research tool operations', () => {
       schedule_paused: true,
     });
     expect(updateResearchConfig).toHaveBeenCalledWith('l1', 'c1', { schedule_paused: true });
+  });
+
+  it('move_research_site sends the domain and list but not the routing ids', async () => {
+    const moveResearchSite = vi.fn().mockResolvedValue({ id: 'c1', trusted_domains: ['example.com'] });
+    const result = await collect(mockClient({ moveResearchSite })).call('move_research_site', {
+      lake_id: 'l1',
+      config_id: 'c1',
+      domain: 'example.com',
+      list: 'trusted',
+    });
+    expect(moveResearchSite).toHaveBeenCalledWith('l1', 'c1', { domain: 'example.com', list: 'trusted' });
+    expect(out(result)).toEqual({ id: 'c1', trusted_domains: ['example.com'] });
+  });
+
+  it('move_research_site refuses an unusable domain without calling the API', async () => {
+    const moveResearchSite = vi.fn();
+    const result = await collect(mockClient({ moveResearchSite })).call('move_research_site', {
+      lake_id: 'l1',
+      config_id: 'c1',
+      domain: '   ',
+      list: 'blocked',
+    });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain('not a usable domain');
+    expect(moveResearchSite).not.toHaveBeenCalled();
   });
 
   it('delete_research_config deletes with no confirm', async () => {
@@ -567,6 +593,12 @@ describe('research tool 403 mapping', () => {
       'datalake:write',
     ],
     ['run_research', 'startResearchRun', { lake_id: 'l1', config_id: 'c1' }, 'datalake:write'],
+    [
+      'move_research_site',
+      'moveResearchSite',
+      { lake_id: 'l1', config_id: 'c1', domain: 'example.com', list: 'none' },
+      'datalake:write',
+    ],
     [
       'decide_research_proposal',
       'decideProposal',

@@ -1,6 +1,6 @@
-import { fabFileRepository } from '@bike4mind/database';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
 import { IAgent, isImageServeable } from '@bike4mind/common';
-import { fileUrlSigningDate, FILE_URL_TTL_SECONDS } from '@bike4mind/utils';
+import { fileUrlSigningDate, FILE_URL_TTL_SECONDS } from '@bike4mind/utils/signedUrlWindow';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { storageReadOverrides } from '@bike4mind/utils/contentDisposition';
 import { Logger } from '@bike4mind/observability';

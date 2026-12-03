@@ -20,8 +20,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 /**
  * Hand-written client for Studio's public v1 routes: the image, video and music model lists and jobs. Twin of apps/ios
@@ -133,6 +135,17 @@ class StudioWire(private val environment: ServerEnvironment, private val http: H
                     params[ParamKey.ASPECT_RATIO]?.text?.let { put("aspect_ratio", it) }
                     params[ParamKey.RESOLUTION]?.text?.let { put("resolution", it) }
                     params[ParamKey.AUDIO]?.flag?.let { put("audio", it) }
+                    // Omitted when empty, so the server infers text_to_video.
+                    if (request.inputs.isNotEmpty()) {
+                        putJsonArray("inputs") {
+                            request.inputs.forEach { input ->
+                                addJsonObject {
+                                    put("file_id", input.fileId)
+                                    put("role", input.role.wire)
+                                }
+                            }
+                        }
+                    }
                 }
                 GenerationKind.MUSIC -> {
                     // Music takes whole seconds only.
@@ -234,7 +247,7 @@ private data class WireImageModels(val models: List<Model>) {
     }
 
     @Serializable
-    data class InputRole(val role: String, val required: Boolean? = null)
+    data class InputRole(val role: String, val required: Boolean? = null, val max: Int? = null)
 
     @Serializable
     data class Sizing(val kind: String, val presets: List<String>? = null, @SerialName("default_size") val defaultSize: String? = null)
@@ -278,6 +291,7 @@ private data class WireJobModels(val models: List<Model>) {
         @SerialName("display_name") val displayName: String? = null,
         val modes: List<String>? = null,
         @SerialName("deprecation_date") val deprecationDate: String? = null,
+        @SerialName("input_roles") val inputRoles: List<WireImageModels.InputRole>? = null,
         val duration: Duration? = null,
         @SerialName("aspect_ratios") val aspectRatios: List<String>? = null,
         val resolutions: List<String>? = null,
@@ -291,6 +305,7 @@ private data class WireJobModels(val models: List<Model>) {
         val videoCapabilities: ModelCapabilities.Video
             get() = ModelCapabilities.Video(
                 modes = modes ?: listOf("text_to_video"),
+                inputRoles = inputRoles.orEmpty().mapNotNull { role -> role.max?.let { role.role to it } }.distinctBy { it.first }.toMap(),
                 duration = videoDuration,
                 aspectRatios = aspectRatios.orEmpty(),
                 resolutions = resolutions.orEmpty(),

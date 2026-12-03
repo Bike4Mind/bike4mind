@@ -4,6 +4,7 @@ import type { PendingTaskDecision } from '@shared/orchestration';
 import type { AuthService } from '../main/auth/AuthService';
 import type { ChatServiceDeps } from '../main/chat/ChatService';
 import type { PrMonitor } from '../main/pr/PrMonitor';
+import type { ReviewTracker } from '../main/pr/ReviewTracker';
 import type { ProtectedLocations } from '../main/chat/protectedLocations';
 
 /** The facts about the machine a runtime runs on that it cannot learn without the app shell. */
@@ -55,6 +56,7 @@ export type HostAuth = Pick<AuthService, 'getApiClient' | 'getState'>;
 export type HostMachineTools = {
   browser?: ChatServiceDeps['browser'];
   screen?: ChatServiceDeps['screen'];
+  clientTools?: ChatServiceDeps['clientTools'];
   simulator?: ChatServiceDeps['simulator'];
   model?: ChatServiceDeps['model'];
   prepareImage?: ChatServiceDeps['prepareImage'];
@@ -72,7 +74,10 @@ export type HostProtection = {
   permission: ProtectedLocations;
 };
 
-export type HostPullRequests = Pick<PrMonitor, 'bindForAgent' | 'dismiss' | 'forget'>;
+export type HostPullRequests = Pick<PrMonitor, 'bindForAgent' | 'dismiss' | 'forget'> & {
+  /** Review sub-sessions' records, which the archive guard reads; see archiveFromSidebar. */
+  readonly reviews?: Pick<ReviewTracker, 'recordOf'>;
+};
 
 /**
  * Collaborators the app still builds and the runtime only passes through to the chat service.
@@ -101,8 +106,8 @@ export type HostCollaborators = Pick<
 > & {
   /** Read per call: the monitor is built from the runtime's own store and service, so it exists only after them. */
   pullRequests?(): HostPullRequests;
+  /** Saved model servers' names by id, for the local usage breakdown; see LocalUsageService. */
+  modelServerNames?(): Promise<ReadonlyMap<string, string>>;
 };
 
-export type HostHooks = Pick<ChatServiceDeps, 'sessionClosed' | 'releaseSessionTerminals'> & {
-  observeStream?(event: ChatStreamEvent): void;
-};
+export type HostHooks = Pick<ChatServiceDeps, 'sessionClosed' | 'releaseSessionTerminals'>;

@@ -20,3 +20,20 @@ export const pendingOrgInviteRecipients = (invites: IInviteDocument[], now: Date
         .map(address => address.trim().toLowerCase())
     )
   );
+
+/** Distinct, lowercased addresses still pending on live invites to one Space. */
+export const pendingSpaceInviteRecipients = (invites: IInviteDocument[], now: Date = new Date()): string[] =>
+  Array.from(
+    new Set(
+      invites
+        .filter(
+          invite =>
+            invite.type === InviteType.Space &&
+            invite.remaining > 0 &&
+            !invite.revokedAt &&
+            (!invite.expiresAt || new Date(invite.expiresAt) > now)
+        )
+        .flatMap(invite => invite.recipients?.pending ?? [])
+        .map(address => address.trim().toLowerCase())
+    )
+  );

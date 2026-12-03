@@ -861,11 +861,12 @@ interface WordScope {
   /** Variables a plain top-level `NAME=literal` set earlier in the script, which bash expands to that text. */
   assigned?: ReadonlyMap<string, string>;
   /**
-   * Whether `$NAME` holds a value that cannot start with `-`: the script sets it only to such literals, or not at all
-   * so it comes from the environment Desktop starts bash with. Absent when the script may rebind names the walk
-   * cannot see (eval, sourcing, IFS).
+   * Whether `$NAME` holds a value that cannot start with `-`: the script sets it only to such literals or to a query
+   * INERT_GIT_PRINT matches, or not at all so it comes from the environment Desktop starts bash with. `unquoted` also
+   * asks that the value be one word with no glob. Absent when the script may rebind names the walk cannot see (eval,
+   * sourcing, IFS).
    */
-  inertVariable?: (name: string) => boolean;
+  inertVariable?: (name: string, unquoted: boolean) => boolean;
   homeUsed(): void;
 }
 
@@ -1014,6 +1015,8 @@ export interface VariableSet {
   appends?: boolean;
   /** The start of the one command a prefix assignment (`NAME=x cmd`, `env NAME=x cmd`) applies to. */
   prefixOf?: number;
+  /** A plain assignment's value as written, before its quotes were removed. */
+  raw?: string;
 }
 
 /**
@@ -1062,6 +1065,7 @@ export function scriptVariables(root: Node): ScriptVariables {
   let startIndex = 0;
   let uncertainOrder = false;
   let prefixOf: number | undefined;
+  let raw: string | undefined;
   const add = (name: string, value: string | null | undefined, nameref = false, appends = false): void => {
     set.push({
       name: name.trim(),
@@ -1071,6 +1075,7 @@ export function scriptVariables(root: Node): ScriptVariables {
       uncertainOrder,
       ...(appends ? { appends } : {}),
       ...(prefixOf !== undefined ? { prefixOf } : {}),
+      ...(raw !== undefined ? { raw } : {}),
     });
   };
   const named = (word: string, value: null | undefined, nameref = false): void => {
@@ -1084,12 +1089,14 @@ export function scriptVariables(root: Node): ScriptVariables {
     startIndex = node.startIndex;
     uncertainOrder = underBranch;
     prefixOf = undefined;
+    raw = undefined;
     if (node.type === 'variable_assignment') {
       if (node.parent?.type === 'command') prefixOf = node.parent.startIndex;
       const name = node.childForFieldName('name');
       const base = name?.type === 'subscript' ? name.childForFieldName('name') : name;
       const appends = node.children.some(child => child?.type === '+=');
-      add(base?.text ?? '', wordValue(node.childForFieldName('value')?.text ?? ''), false, appends);
+      raw = node.childForFieldName('value')?.text ?? '';
+      add(base?.text ?? '', wordValue(raw), false, appends);
       continue;
     }
     if (node.type === 'expansion') {
@@ -1447,6 +1454,17 @@ const OPEN_GIT_WORD: GitWord = { text: '', whole: false, splits: true };
  */
 const INERT_GIT_PRINT =
   /^\$\(\s*git\s+(?:branch\s+--show-current|symbolic-ref\s+--short\s+HEAD|rev-parse\s+(?:--abbrev-ref\s+|--short\s+)?(?:HEAD|@)|merge-base\s+(?!-)[\w./@^~-]+\s+(?!-)[\w./@^~-]+)\s*\)$/;
+/**
+ * Whether a variable set holds the output of a query INERT_GIT_PRINT matches. A prefix assignment (`B=$(...) cmd`) is
+ * left out: bash expands the command's words before it applies.
+ */
+function printsRefName(set: VariableSet): boolean {
+  if (typeof set.value !== 'string' || set.prefixOf !== undefined) return false;
+  // Quotes and escapes are already gone from `value`, so a single-quoted or escaped `$(` would match as a query.
+  const value = /^"(.*)"$/s.exec(set.raw ?? '')?.[1] ?? set.raw ?? '';
+  return !/['\\]/.test(value) && INERT_GIT_PRINT.test(value);
+}
+
 /** Names bash or one of its builtins sets on its own (`$_` is the last word of the previous command). */
 const SHELL_SET_NAMES = /^(_|REPLY|MAPFILE|OPTARG|OPTIND|COPROC\w*|READLINE_\w+|PIPESTATUS|PS\d)$/;
 
@@ -1458,11 +1476,21 @@ function inertStart(pieces: readonly WordPiece[], scope: WordScope): boolean {
   const [next] = after;
   if (after.some(piece => !('char' in piece)) || (next !== undefined && 'char' in next && next.char === '-'))
     return false;
-  if (INERT_GIT_PRINT.test(first.expansion)) return true;
-  if (first.unquoted) return false;
-  const named = ASSIGNED_VARIABLE.exec(first.expansion);
+  return inertExpansion(first.expansion, first.unquoted === true, scope);
+}
+
+/** Whether `expansion` holds a value that cannot start with `-` and, `unquoted`, stays one word with no glob. */
+function inertExpansion(expansion: string, unquoted: boolean, scope: WordScope): boolean {
+  if (scope.inertVariable === undefined) return false;
+  if (INERT_GIT_PRINT.test(expansion)) return true;
+  const named = ASSIGNED_VARIABLE.exec(expansion);
   const name = named?.[1] ?? named?.[2];
-  return name !== undefined && !UNBOUND_NAMES.test(name) && !SHELL_SET_NAMES.test(name) && scope.inertVariable(name);
+  return (
+    name !== undefined &&
+    !UNBOUND_NAMES.test(name) &&
+    !SHELL_SET_NAMES.test(name) &&
+    scope.inertVariable(name, unquoted)
+  );
 }
 // `"$@"`, `"${a[@]}"` and the like expand to several words even inside double quotes.
 const QUOTED_SPLIT = /^\$\{?[@*]|\[[@*]\]/;
@@ -1495,7 +1523,7 @@ function gitWords(raw: string, scope: WordScope, fill?: GitFill): GitWord[] {
       (piece, index) =>
         'expansion' in piece &&
         !(inert && index === 0) &&
-        (piece.unquoted === true || QUOTED_SPLIT.test(piece.expansion))
+        (piece.unquoted === true ? !inertExpansion(piece.expansion, true, plain) : QUOTED_SPLIT.test(piece.expansion))
     );
     return {
       text: text.slice(0, end),
@@ -2070,6 +2098,9 @@ function treeOperands(
 /** Names a `find -name` pattern must not match for a delete to leave the session's settings alone. */
 const SETTINGS_NAMES = ['.claude', 'settings.json', 'settings.local.json'];
 
+/** find tests taking one value that a `-not`/`!` may negate without widening a `-name` narrowing. */
+const FIND_NEGATED_TESTS: ReadonlySet<string> = new Set(['-name', '-iname', '-path', '-ipath', '-wholename', '-type']);
+
 /** Whether a `find -name` pattern may match a settings name; one with an escape is not read. */
 const mayNameSettings = (pattern: string): boolean =>
   pattern.includes('\\') ||
@@ -2083,7 +2114,8 @@ const mayNameSettings = (pattern: string): boolean =>
 
 /**
  * What a find expression does to the tree it walks: `write` for `-delete`, `rm {}` or an `-fprint` file, unless
- * the delete follows only ANDed `-name`/`-type` tests none of which can match a settings name. A program it runs
+ * the delete follows only ANDed `-name`/`-type` tests none of which can match a settings name, and negated
+ * name, path or type tests, which only drop entries. A program it runs
  * (`-exec`, `-ok`, and the `dir` forms) is `untrackable` unless its other operands are static, which are returned
  * in `reads`, and it only reads or is an `-exec`; none is a shell, even behind a wrapper. Such a `writer` writes
  * what find prints. `runs` holds each program's words, which are judged as a command of their own would be.
@@ -2151,8 +2183,14 @@ export function findActions(args: readonly string[]): {
       at++;
     } else if (/^-i?name$/.test(word)) {
       const pattern = words[++at];
-      if (pattern === undefined || mayNameSettings(pattern)) narrowed = false;
+      // `-iname` matches in any case, so its pattern is weighed in any case too.
+      const weighed = word === '-iname' ? pattern?.toLowerCase() : pattern;
+      if (weighed === undefined || mayNameSettings(weighed)) narrowed = false;
       named = true;
+    } else if ((word === '-not' || word === '!') && FIND_NEGATED_TESTS.has(words[at + 1] ?? '')) {
+      // A negated test only drops entries from what an ANDed `-name` already narrowed; it names none itself.
+      if (words[at + 2] === undefined) narrowed = false;
+      at += 2;
     } else if (/^-(type|maxdepth|mindepth)$/.test(word)) {
       at++;
     } else if (/^-(depth|xdev|mount|prune|print0?)$/.test(word)) {
@@ -7289,13 +7327,24 @@ export async function scanShell(
     };
 
     // A name the script never sets holds what bash inherits from this process.
-    const inertVariable = (name: string): boolean =>
-      (variables.set.some(set => set.name === name) || !(process.env[name] ?? '').startsWith('-')) &&
-      variables.set.every(
-        set =>
-          set.name !== name ||
-          (typeof set.value === 'string' && !set.appends && !set.nameref && LITERAL_VALUE.test(set.value))
+    const inertVariable = (name: string, unquoted: boolean): boolean => {
+      const sets = variables.set.filter(set => set.name === name);
+      if (sets.some(set => set.appends || set.nameref || typeof set.value !== 'string')) return false;
+      if (!unquoted) {
+        return (
+          (sets.length > 0 || !(process.env[name] ?? '').startsWith('-')) &&
+          sets.every(set => typeof set.value === 'string' && (LITERAL_VALUE.test(set.value) || printsRefName(set)))
+        );
+      }
+      // Unquoted, bash splits and globs the value, so only a query printing one ref name qualifies; a literal the walk
+      // fills in itself (WordScope.assigned). What bash inherits may also be expanded before the query sets it.
+      const inherited = process.env[name];
+      return (
+        sets.length > 0 &&
+        (inherited === undefined || LITERAL_VALUE.test(inherited)) &&
+        sets.every(set => printsRefName(set))
       );
+    };
 
     const scope = (): WordScope => {
       const shellPath = (path: string): string => wslLocation(path)?.linuxPath ?? path;
@@ -8026,6 +8075,36 @@ export async function scanShell(
       let dirs = gitDirectoryLists.get(cwd);
       if (dirs === undefined) gitDirectoryLists.set(cwd, (dirs = gitDirectories(cwd)));
       return dirs;
+    };
+
+    /**
+     * Whether a git report (`readOnlyGit`) only reads the folder it runs in: its repository's own config files (config
+     * and config.worktree, includes not followed, so an include itself counts) set nothing that has git run a program,
+     * and its hooks folder holds only `.sample` files (`git status` runs `post-index-change` with no config line).
+     * False when the scan cannot tell, or finds no repository there (a folder it may not have placed as git will).
+     */
+    const gitReportOnlyReads = async (tokens: readonly string[]): Promise<boolean> => {
+      const words = state.lost || !readOnlyGit(tokens) ? null : bashOptions(tokens);
+      if (words === null) return false;
+      let folder = state.cwd;
+      for (let at = 1; at < words.length && words[at].startsWith('-'); at++) {
+        if (words[at] === '-C') folder = resolveOperand(folder, words[++at] ?? '');
+      }
+      const dirs = await gitDirsOf(folder);
+      if (dirs === null || dirs.length === 0) return false;
+      for (const dir of dirs) {
+        for (const file of ['config', 'config.worktree']) {
+          const entries = await gitConfigFile(join(dir, file));
+          if (entries === null || entries.some(({ key, value }) => configRunsProgram(key, value ?? undefined))) {
+            return false;
+          }
+        }
+        const hooks = await readdir(join(dir, 'hooks')).catch((error: NodeJS.ErrnoException) =>
+          error.code === 'ENOENT' ? [] : null
+        );
+        if (hooks === null || hooks.some(name => !name.endsWith('.sample'))) return false;
+      }
+      return true;
     };
 
     const physicalForms = new Map<string, Promise<string | null>>();
@@ -9192,7 +9271,7 @@ export async function scanShell(
         !onlyReads(tokens)
       ) {
         readOnly = false;
-      } else if (part && onlyReads(tokens, false)) {
+      } else if (part && (onlyReads(tokens, false) || (await gitReportOnlyReads(tokens)))) {
         part.reads = true;
       }
       // Only a file the call reads counts: not the file a copy writes, and in inline code only a string naming one,

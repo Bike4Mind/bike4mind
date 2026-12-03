@@ -111,10 +111,11 @@ const BODY = {
   reason: 'Sales-approved pilot',
 };
 
-function call(options: { isAdmin?: boolean; body?: object }) {
+function call(options: { isAdmin?: boolean; impersonated?: boolean; body?: object }) {
   const { req, res } = createMocks({ method: 'POST', body: options.body ?? BODY });
-  (req as unknown as { user: { isAdmin: boolean; id: string; username: string } }).user = {
+  (req as unknown as { user: { isAdmin: boolean; id: string; username: string; impersonatedBy?: string } }).user = {
     isAdmin: options.isAdmin ?? true,
+    ...(options.impersonated && { impersonatedBy: 'admin-2' }),
     id: 'admin-1',
     username: 'admin',
   };
@@ -271,7 +272,7 @@ describe('POST /api/admin/organizations/grant - approval gate', () => {
   it('holds a grant to the admin own account for credits:approve_self_grant', async () => {
     approvalMocks.policy.mockResolvedValueOnce(POLICY);
     mockUserFindByEmail.mockResolvedValue({ id: 'admin-1', email: 'owner@example.com' });
-    const { res, run } = call({});
+    const { res, run } = call({ impersonated: true });
     await run();
     expect(res._getStatusCode()).toBe(202);
     expect(approvalMocks.request).toHaveBeenCalledWith(
@@ -285,8 +286,18 @@ describe('POST /api/admin/organizations/grant - approval gate', () => {
     );
   });
 
+  it('runs a Super Admin grant to their own account at once, since they hold credits:self_grant', async () => {
+    mockUserFindByEmail.mockResolvedValue({ id: 'admin-1', email: 'owner@example.com' });
+    const { res, run } = call({});
+    await run();
+    expect(approvalMocks.gateOptions).toHaveBeenCalledWith({ heldSelfGrant: false });
+    expect(approvalMocks.request).not.toHaveBeenCalled();
+    expect(res._getStatusCode()).not.toBe(202);
+    expect(mockOrgCreate).toHaveBeenCalled();
+  });
+
   it.each([
-    ['direct', undefined],
+    ['impersonated, without the account permission', { impersonatedBy: 'admin-2' }],
     ['impersonated', { impersonatedBy: 'admin-2', adminPermissions: ['credits:self_grant'] }],
   ])('holds a %s self-grant with approvals disabled and answers 202', async (_label, extra) => {
     mockUserFindByEmail.mockResolvedValue({ id: 'admin-1', email: 'owner@example.com' });

@@ -26,7 +26,7 @@ import {
   type PipelineTaskResult,
   type PipelineTaskStatus,
 } from '@bike4mind/agents';
-import type { AuthOrigin } from '@bike4mind/common';
+import type { AuthOrigin, PublicLakeScope } from '@bike4mind/common';
 import { resolveDeprecatedModelId } from '@bike4mind/llm-adapters';
 import type { DagDispatcher, DagNodeHandle } from '@bike4mind/services/llm';
 import { agentExecutionRepository, type AgentExecutionStatus, type IDagSpec } from '@bike4mind/database';
@@ -64,6 +64,8 @@ export function makeDagDispatcher(args: {
     adminRoleWithheld?: boolean;
     /** The parent's connected app, inherited so a node's run is counted under the same app. */
     oauthClientId?: string;
+    /** The parent's public lake scope, inherited so a node reads the same public lakes. */
+    publicLakeScope?: PublicLakeScope;
     /**
      * The parent's permission lists, copied onto each node at creation: a node cannot pause for
      * approval, so `processSubagentDispatch` refuses any tool call these lists do not allow.
@@ -113,6 +115,7 @@ export function makeDagDispatcher(args: {
         ...(nodeDefaults.scopeDeniedTools?.length && { scopeDeniedTools: nodeDefaults.scopeDeniedTools }),
         ...(nodeDefaults.adminRoleWithheld && { adminRoleWithheld: true }),
         ...(nodeDefaults.oauthClientId && { oauthClientId: nodeDefaults.oauthClientId }),
+        ...(nodeDefaults.publicLakeScope && { publicLakeScope: nodeDefaults.publicLakeScope }),
         model: resolveDeprecatedModelId(model, 'agentExecutorDag'),
         query: node.description,
         status: 'pending' as AgentExecutionStatus,

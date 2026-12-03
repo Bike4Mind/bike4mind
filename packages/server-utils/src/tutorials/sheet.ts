@@ -6,19 +6,15 @@ import {
   GENERATED_ASSET_TAG,
   KnowledgeType,
 } from '@bike4mind/common';
-import {
-  adminSettingsRepository,
-  dataLakeRepository,
-  FabFile,
-  fabFileChunkRepository,
-  fabFileRepository,
-  organizationRepository,
-  sessionRepository,
-  User,
-  userRepository,
-  withTransaction,
-} from '@bike4mind/database';
-import { fabFilesService } from '@bike4mind/services';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { FabFile, fabFileChunkRepository, fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { User, userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { withTransaction } from '@bike4mind/db-core';
+import { createFabFile } from '@bike4mind/services/fabFileService/create';
+import { deleteFabFile } from '@bike4mind/services/fabFileService/delete';
 import { getFilesStorage } from '../utils/storage/index';
 import { TUTORIAL_MEDIA_EXTENSIONS, type TutorialMedia, type TutorialModule } from './types';
 import { mediaContentPrefix, sheetContentPrefix } from './sheetTags';
@@ -221,7 +217,7 @@ function lostTheKey(err: unknown): boolean {
 async function createSeed(req: TutorialRequest, seed: SeedFile, tag: string, id: string): Promise<void> {
   const userId = req.user!.id;
   await withTransaction(() =>
-    fabFilesService.createFabFile(
+    createFabFile(
       userId,
       {
         fileName: seed.name,
@@ -272,7 +268,7 @@ async function createSeed(req: TutorialRequest, seed: SeedFile, tag: string, id:
 // system-file references are left for core's own scrub.
 async function deleteSeed(req: TutorialRequest, fileId: string): Promise<void> {
   await withTransaction(session =>
-    fabFilesService.deleteFabFile(
+    deleteFabFile(
       req.user!.id,
       { id: fileId },
       {

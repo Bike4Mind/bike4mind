@@ -30,6 +30,7 @@ import { summarizeSession } from '@shared/agentOutcome';
 import { HELD_CONTEXT_NOTICE_KINDS, normalizeSessionTitle } from '@shared/chat';
 import { hostChat } from '../host/hostChat';
 import { isLinkedWebSession, type LocalCopyReason } from '@shared/webLinkedChat';
+import { applyWebUploadEvent, NO_WEB_UPLOADS, type WebUploads } from './webUploadState';
 import { isUntouchedImport } from './grouping';
 import type { GenerationSettings } from '@shared/generation';
 import type { CreatedSession } from '@shared/ipc';
@@ -631,7 +632,7 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
   // reordering the row here would disagree with what the next reload shows.
   const togglePin = useCallback(
     async (session: ChatSessionSummary) => {
-      const updated = await window.b4m.chat.setSessionPinned(session.id, !session.pinned);
+      const updated = await hostChat.setSessionPinned(session.id, !session.pinned);
       if (!updated) return;
       editHostSessions(summaryHostId(session), current =>
         current.map(entry => (entry.id === updated.id ? updated : entry))
@@ -1044,6 +1045,8 @@ export interface ProjectBindingController {
 export interface LocalCopyRequest {
   sessionId: string;
   reason: LocalCopyReason;
+  /** The main process's own words for the refusal, when it names a specific cause (a failed upload). */
+  explanation?: string;
   /**
    * The refused send's text and files. Cancel puts them back in the composer; Continue gives the
    * copy its own copy of the files; leaving the chat stashes the text for when it is reopened.
@@ -1123,7 +1126,10 @@ export interface ConversationController {
    * Text the queue handed back, for the composer to take in. A new object each time, so a
    * consumer can key an effect on its identity; `clearReturned` acknowledges it.
    */
-  returned: { id: number; messages: ChatQueuedMessage[] } | null;
+  /** `attachments` are a refused turn's files, for the composer to take back with its text. */
+  returned: { id: number; messages: ChatQueuedMessage[]; attachments?: readonly ChatAttachment[] } | null;
+  /** Upload progress of the synced send in flight, per attachment id; see WebUploadsContext. */
+  webUploads?: WebUploads;
   clearReturned: () => void;
   /**
    * Replies this window has watched end, in ANY conversation. Monotonic, and a trigger rather
@@ -1192,8 +1198,9 @@ export function useConversation(
   const [projectBusy, setProjectBusy] = useState(false);
   const [projectError, setProjectError] = useState<ProjectBindingError | null>(null);
   const [queued, setQueued] = useState<ChatQueuedMessage[]>([]);
-  const [returned, setReturned] = useState<{ id: number; messages: ChatQueuedMessage[] } | null>(null);
+  const [returned, setReturned] = useState<ConversationController['returned']>(null);
   const [localCopy, setLocalCopy] = useState<LocalCopyRequest | null>(null);
+  const [webUploads, setWebUploads] = useState<WebUploads>(NO_WEB_UPLOADS);
   const localCopyRef = useRef(localCopy);
   localCopyRef.current = localCopy;
   const settledTurns = useSettledTurns();
@@ -1274,19 +1281,33 @@ export function useConversation(
     setProjectError(null);
     const stashed = sessionId ? backgroundReturned.get(sessionId) : undefined;
     if (sessionId) backgroundReturned.delete(sessionId);
-    setReturned(stashed ? { id: ++returnBatch.current, messages: stashed } : null);
-    // A question left open by switching away keeps its text for when that chat is reopened.
+    const stashedFiles = stashed?.flatMap(message => message.attachments ?? []) ?? [];
+    setReturned(
+      stashed
+        ? {
+            id: ++returnBatch.current,
+            messages: stashed,
+            ...(stashedFiles.length > 0 ? { attachments: stashedFiles } : {}),
+          }
+        : null
+    );
+    // A question left open by switching away keeps its text and files for when that chat is reopened.
     const unanswered = localCopyRef.current;
-    if (unanswered?.prompt && unanswered.sessionId !== sessionId) {
+    const unansweredFiles = unanswered?.attachments ?? [];
+    if (unanswered && (unanswered.prompt || unansweredFiles.length > 0) && unanswered.sessionId !== sessionId) {
       backgroundReturned.set(unanswered.sessionId, [
         ...(backgroundReturned.get(unanswered.sessionId) ?? []),
-        refusedPrompt(unanswered.sessionId, unanswered.prompt),
+        {
+          ...refusedPrompt(unanswered.sessionId, unanswered.prompt ?? ''),
+          ...(unansweredFiles.length > 0 ? { attachments: [...unansweredFiles] } : {}),
+        },
       ]);
     }
     setLocalCopy(null);
     setQueued([]);
     setCommandProgress(null);
     setPreparing(null);
+    setWebUploads(NO_WEB_UPLOADS);
     setPhase(null);
     resetFor.current = sessionId;
     if (!sessionId) {
@@ -1592,6 +1613,11 @@ export function useConversation(
         if (event.type !== 'auto-compact' && event.type !== 'context-trimmed') return;
       }
 
+      if (event.type === 'web-upload') {
+        setWebUploads(current => applyWebUploadEvent(current, event));
+        return;
+      }
+
       if (event.type === 'start') {
         workspaceVersion.current++;
         setPhase(null);
@@ -1676,6 +1702,7 @@ export function useConversation(
 
       setStreaming(false);
       setTurn(null);
+      setWebUploads(NO_WEB_UPLOADS);
       setPhase(null);
       setMessages(current => {
         // Absent when this window opened in the gap between main dropping its live copy and
@@ -1728,6 +1755,7 @@ export function useConversation(
       transcriptVersion.current++;
       setSendError(null);
       setNotice(null);
+      setWebUploads(NO_WEB_UPLOADS);
 
       // A turn already being prepared counts as one in flight: main queues behind it.
       const goingOut = !streaming && !preparing;
@@ -1772,14 +1800,21 @@ export function useConversation(
           if (activeSessionId.current === sessionId) setPreparing(null);
         });
       if (activeSessionId.current !== sessionId) {
-        if (!result.ok && prompt) {
+        if (!result.ok && (prompt || attachments.length > 0)) {
           backgroundReturned.set(sessionId, [
             ...(backgroundReturned.get(sessionId) ?? []),
-            { id: 'refused', sessionId, text: prompt, queuedAt: new Date().toISOString() },
+            {
+              id: 'refused',
+              sessionId,
+              text: prompt,
+              ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+              queuedAt: new Date().toISOString(),
+            },
           ]);
         }
         return result.ok;
       }
+      if (!result.ok) setWebUploads(NO_WEB_UPLOADS);
       if (!result.ok && result.localCopy) {
         discardOptimistic();
         const turn = {
@@ -1790,6 +1825,7 @@ export function useConversation(
         setLocalCopy({
           sessionId,
           reason: result.localCopy,
+          explanation: result.error,
           ...(prompt ? { prompt } : {}),
           ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
           replay: async copyId => {
@@ -1807,11 +1843,12 @@ export function useConversation(
       if (!result.ok) {
         discardOptimistic();
         setSendError(result.error);
-        // The box was cleared on send; a refused turn must not cost the user what they typed.
-        if (prompt)
+        // The box was cleared on send; a refused turn must not cost the user what they typed or attached.
+        if (prompt || attachments.length > 0)
           setReturned({
             id: ++returnBatch.current,
-            messages: [{ id: 'refused', sessionId, text: prompt, queuedAt: new Date().toISOString() }],
+            messages: prompt ? [{ id: 'refused', sessionId, text: prompt, queuedAt: new Date().toISOString() }] : [],
+            ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
           });
         return false;
       }
@@ -2051,9 +2088,7 @@ export function useConversation(
       setCommandProgress(name === 'compact' ? 'Summarising this conversation...' : null);
       try {
         const result =
-          name === 'compact'
-            ? await window.b4m.chat.compactContext(sessionId, args)
-            : await window.b4m.chat.clearContext(sessionId);
+          name === 'compact' ? await hostChat.compactContext(sessionId, args) : await hostChat.clearContext(sessionId);
         if (activeSessionId.current !== sessionId) return;
         if (!result.ok && result.localCopy) {
           setLocalCopy({
@@ -2061,9 +2096,7 @@ export function useConversation(
             reason: result.localCopy,
             replay: async copyId => {
               const redone =
-                name === 'compact'
-                  ? await window.b4m.chat.compactContext(copyId, args)
-                  : await window.b4m.chat.clearContext(copyId);
+                name === 'compact' ? await hostChat.compactContext(copyId, args) : await hostChat.clearContext(copyId);
               return redone.ok ? null : redone.error;
             },
           });
@@ -2519,5 +2552,6 @@ export function useConversation(
     offerLocalCopy,
     keepSynced,
     continueAsLocalCopy,
+    webUploads,
   };
 }

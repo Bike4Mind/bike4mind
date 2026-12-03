@@ -10,7 +10,12 @@
 // the edit that silently breaks the pair is an edit to THIS file by someone who has never seen the
 // other one.
 
-import { isAxiosError } from 'axios';
+import type { AxiosError } from 'axios';
+
+// The check axios's own isAxiosError makes; importing that would load all of axios with this package's index.
+function isAxiosError(error: unknown): error is AxiosError {
+  return typeof error === 'object' && error !== null && (error as { isAxiosError?: unknown }).isAxiosError === true;
+}
 
 /**
  * Options for the retry function

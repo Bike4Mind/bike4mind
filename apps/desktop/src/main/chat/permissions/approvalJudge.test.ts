@@ -148,6 +148,7 @@ describe('runJudge', () => {
       complete: async request => {
         expect(request.model).toBe('haiku');
         expect(request.maxTokens).toBe(120);
+        expect(request.reasoningEffort).toBe('none');
         return reply;
       },
     });

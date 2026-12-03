@@ -5,27 +5,40 @@ import { z } from 'zod';
 import type {
   HostConnectionState,
   HostEntry,
+  HostKeyOffer,
   HostInstallProgressEvent,
   HostInstallResult,
+  ManualHostAddState,
   SshAliasDescription,
   SshAliasEntry,
+  SshHostRouteEntry,
 } from '@shared/hostConnection';
+import { sshRouteDestination } from '@shared/sshTarget';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { appWindows } from '../../windows';
 import { LOCAL_HOST_ID, type ConnectionManager } from '../ConnectionManager';
 import { DEFAULT_HOST_LINK_TUNING } from '../HostLink';
 import { hostArtifactProvider, type HostArtifactSource } from './install/hostArtifact';
+import { installBlocker } from './install/hostProbe';
 import { HostInstaller } from './install/HostInstaller';
 import { HostProvisioner, queryRunningWork } from './install/HostProvisioner';
 import { createAliasDescriber } from './aliasDescriber';
+import { DesktopKnownHosts, type DesktopKnownHost } from './hostKeys/desktopKnownHosts';
+import { capturedLine, type CapturedHostKey } from './hostKeys/hostKeyCapture';
+import { HostKeyInspector } from './hostKeys/hostKeyInspector';
+import { HostKeyReviewer } from './hostKeys/hostKeyReviewer';
+import { ManualHostAdder } from './ManualHostAdder';
 import { createProcessTransport } from './processTransport';
 import { listSshHosts } from './sshConfig';
-import { describeSshHost, requireSshAlias, sshScriptSpec, sshSpec } from './sshCommand';
+import { describeSshHost, requireSshAlias, resolveSshEnvironment, sshScriptSpec, sshSpec } from './sshCommand';
 import { SshHostDirectory } from './SshHostDirectory';
 import { SSH_HOSTS_FILE_NAME, sshHostsFile } from './sshHostsFile';
 
+/** Desktop's own known_hosts, in userData beside `hosts.json`: the host keys the user trusted in Desktop. */
+export const KNOWN_HOSTS_FILE_NAME = 'known_hosts';
+
 export type SshHostsOptions = {
-  /** userData; `hosts.json` lives here. */
+  /** userData; `hosts.json` and `known_hosts` live here. */
   dataDirectory: string;
   /** This Desktop's version: the host program version it installs and connects to. */
   version: string;
@@ -37,6 +50,7 @@ export type SshHostsOptions = {
 };
 
 const hostIdInput = z.string().min(1);
+const fingerprintInput = z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/);
 const updateOptionsInput = z.object({ force: z.boolean() }).strict();
 
 /**
@@ -52,6 +66,13 @@ export function broadcastInstallProgress(event: HostInstallProgressEvent): void 
   } else unfinishedProgress.set(event.hostId, event);
   for (const window of appWindows()) {
     if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.hostInstallProgress, event);
+  }
+}
+
+/** Sends the typed-host add's state to every window; a window opened later reads the snapshot. */
+function broadcastManualAdd(state: ManualHostAddState): void {
+  for (const window of appWindows()) {
+    if (!window.webContents.isDestroyed()) window.webContents.send(IPC_CHANNELS.hostSshManualChanged, state);
   }
 }
 
@@ -91,11 +112,37 @@ export function installProgressReplay(): HostInstallProgressEvent[] {
 export function registerSshHosts(manager: ConnectionManager, options: SshHostsOptions): SshHostDirectory {
   const { log, version } = options;
   manager.onStateChanged(forgetFailuresOnConnect);
+  const knownHosts = new DesktopKnownHosts(join(options.dataDirectory, KNOWN_HOSTS_FILE_NAME));
+  const knownHostsFiles = [knownHosts.path];
   const openTransport = async (alias: string) =>
-    createProcessTransport(await sshSpec(alias), { onProtocolError: detail => log(`HOST: ${detail}`) });
+    createProcessTransport(await sshSpec(alias, { knownHostsFiles }), {
+      onProtocolError: detail => log(`HOST: ${detail}`),
+    });
   const client = { clientId: randomUUID(), clientName: 'Bike4Mind Desktop installer', clientVersion: version };
+  const installer = new HostInstaller({ scriptSpec: destination => sshScriptSpec(destination, { knownHostsFiles }) });
+  const inspector = new HostKeyInspector({
+    environment: resolveSshEnvironment,
+    knownHostsFiles: () => knownHostsFiles,
+  });
+  /** The installer's probe with `key` alone accepted besides the known keys; the staged file is removed after. */
+  const probeWithKey = async (destination: string, key: CapturedHostKey, signal: AbortSignal) => {
+    const staged = await knownHosts.stage(capturedLine(key));
+    try {
+      const checking = new HostInstaller({
+        scriptSpec: target => sshScriptSpec(target, { knownHostsFiles: [...knownHostsFiles, staged.path] }),
+      });
+      return await checking.probe(destination, { signal });
+    } finally {
+      await staged.discard();
+    }
+  };
+  const recordHostKey = (hostId: string, key: CapturedHostKey) => {
+    const entry: DesktopKnownHost = { hostId, ...capturedLine(key) };
+    log(`HOST ${hostId}: trusted the ${key.keyType} host key ${key.fingerprint} for ${entry.name}`);
+    return knownHosts.add(entry);
+  };
   const provisioner: HostProvisioner = new HostProvisioner({
-    installer: new HostInstaller({ scriptSpec: sshScriptSpec }),
+    installer,
     artifact: hostArtifactProvider(options.artifactSource, version),
     version,
     hosts: {
@@ -114,6 +161,7 @@ export function registerSshHosts(manager: ConnectionManager, options: SshHostsOp
     openTransport,
     listConfigHosts: () => listSshHosts(),
     prepareConnection: (id, alias) => provisioner.beforeConnect(id, alias),
+    onForget: (id, mergedInto) => (mergedInto ? knownHosts.moveHost(id, mergedInto) : knownHosts.removeHost(id)),
     log,
   });
   const loaded = directory.load().catch((error: unknown) => {
@@ -124,19 +172,74 @@ export function registerSshHosts(manager: ConnectionManager, options: SshHostsOp
     await loaded;
     return directory.aliasEntries();
   });
-  const describeAliases = createAliasDescriber({
+  const configAliases = async (): Promise<string[]> => {
+    await loaded;
+    return (await directory.aliasEntries()).map(entry => entry.alias);
+  };
+  // One cache for the aliases and the saved routes, so matching a typed host against them costs
+  // no ssh -G that showing the Connections page has not already run.
+  const describer = createAliasDescriber({
     aliases: async () => {
-      await loaded;
-      return (await directory.aliasEntries()).map(entry => entry.alias);
+      const aliases = await configAliases();
+      const saved = directory.list().flatMap(record => record.routes.map(sshRouteDestination));
+      return [...new Set([...aliases, ...saved])];
     },
     describe: describeSshHost,
     log,
   });
-  ipcMain.handle(IPC_CHANNELS.hostSshDescribeAll, (): Promise<SshAliasDescription[]> => describeAliases());
+  ipcMain.handle(IPC_CHANNELS.hostSshDescribeAll, async (): Promise<SshAliasDescription[]> => {
+    const aliases = new Set(await configAliases());
+    return (await describer.describeAll()).filter(description => aliases.has(description.alias));
+  });
   ipcMain.handle(IPC_CHANNELS.hostSshAdd, async (_event, alias: unknown): Promise<string> => {
     const valid = requireSshAlias(alias);
     await loaded;
     return (await directory.add(valid)).id;
+  });
+  ipcMain.handle(IPC_CHANNELS.hostSshRoutes, async (): Promise<SshHostRouteEntry[]> => {
+    await loaded;
+    return directory.routeEntries();
+  });
+  const manualAdder = new ManualHostAdder({
+    directory,
+    configAliases,
+    describe: destination => describer.describeOne(destination),
+    probe: (destination, probeOptions) => installer.probe(destination, probeOptions),
+    blocker: installBlocker,
+    hostKeyCapture: inspector,
+    probeWithKey,
+    recordHostKey,
+    onChange: broadcastManualAdd,
+    log,
+  });
+  const reviewer = new HostKeyReviewer({
+    destinationOf: hostId => {
+      const route = directory.list().find(record => record.id === hostId)?.routes[0];
+      return route ? sshRouteDestination(route) : null;
+    },
+    capture: inspector,
+    probeWithKey,
+    recordHostKey,
+    reconnect: hostId => manager.connect(hostId),
+  });
+  ipcMain.handle(IPC_CHANNELS.hostSshManualState, (): ManualHostAddState => manualAdder.snapshot());
+  ipcMain.handle(IPC_CHANNELS.hostSshManualAdd, async (_event, input: unknown): Promise<void> => {
+    await loaded;
+    await manualAdder.add(input);
+  });
+  ipcMain.handle(IPC_CHANNELS.hostSshManualCancel, (): void => manualAdder.cancel());
+  ipcMain.handle(IPC_CHANNELS.hostSshManualConfirmKey, (_event, fingerprint: unknown): void =>
+    manualAdder.confirmHostKey(fingerprintInput.parse(fingerprint))
+  );
+  ipcMain.handle(IPC_CHANNELS.hostSshReviewKey, async (_event, hostId: unknown): Promise<HostKeyOffer> => {
+    const valid = hostIdInput.parse(hostId);
+    await loaded;
+    return reviewer.review(valid);
+  });
+  ipcMain.handle(IPC_CHANNELS.hostSshTrustKey, async (_event, hostId: unknown, fingerprint: unknown): Promise<void> => {
+    const valid = hostIdInput.parse(hostId);
+    await loaded;
+    await reviewer.trust(valid, fingerprintInput.parse(fingerprint));
   });
   ipcMain.handle(IPC_CHANNELS.hostInstallProgressReplay, (): HostInstallProgressEvent[] => installProgressReplay());
   ipcMain.handle(IPC_CHANNELS.hostInstall, async (_event, hostId: unknown): Promise<HostInstallResult> => {

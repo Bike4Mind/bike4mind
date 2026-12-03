@@ -4,17 +4,17 @@ import { fakeHostInfo } from '../__fixtures__/chatBackedHostBridge';
 import {
   accountLine,
   failureMessage,
+  failureNextStep,
   failureTitle,
   formatLastSeen,
   hostActions,
   type HostAction,
   hostBadgeText,
-  hostNewerNote,
-  hostVersionRelation,
+  hostBuildNote,
+  hostBuildRelation,
   hostStatusView,
   sendBlockAction,
   sendBlockedReason,
-  sshCommand,
   updateAvailable,
 } from './hostPresentation';
 
@@ -30,6 +30,8 @@ const connected = (hostVersion = '2.0.0'): HostConnectionState => ({
   info: { ...fakeHostInfo('devbox'), hostVersion },
   latencyMs: 40,
 });
+const CANARY = '2.0.0-canary.20261202093015.1a2b3c4d5e6f';
+const DEV = '2.0.0-dev.g1a2b3c4.dirty';
 const failure = {
   kind: 'sshFailed',
   detail: 'Connection failed',
@@ -46,12 +48,21 @@ describe('hostActions', () => {
     ['unreachable', { status: 'offline', reason: 'unreachable', lastSeenAt: null }, ['reconnect', 'remove']],
     ['signed out of Bike4Mind', { status: 'offline', reason: 'signedOut', lastSeenAt: null }, ['signInApp', 'remove']],
     ['connected with a newer host program', connected('3.0.0'), ['reconnect', 'disconnect']],
+    [
+      'connected with a different build of this release',
+      connected(DEV),
+      ['installDesktopBuild', 'reconnect', 'disconnect'],
+    ],
     ['not installed', { status: 'needsInstall' }, ['install', 'remove']],
     ['update required', { status: 'needsUpdate', required: true }, ['update', 'remove']],
     ['needs sign-in', { status: 'needsSignIn' }, ['signIn', 'disconnect', 'remove']],
     ['failed', { status: 'failed', failure }, ['reconnect', 'remove']],
   ])('%s', (_name, state, expected) => {
     expect(hostActions(remote(state), '2.0.0')).toEqual(expected);
+  });
+
+  it('offers no install over a host whose core is higher, whatever its channel', () => {
+    expect(hostActions(remote(connected('3.0.0-dev.g1a2b3c4.dirty')), CANARY)).toEqual(['reconnect', 'disconnect']);
   });
 
   it('offers nothing for the local host', () => {
@@ -61,6 +72,7 @@ describe('hostActions', () => {
   it.each<[string, HostConnectionState, HostAction[]]>([
     ['connected to an older daemon', connected('1.0.0'), ['update']],
     ['connected to a newer daemon', connected('3.0.0'), []],
+    ['connected to a different build of this release', connected(DEV), ['installDesktopBuild']],
     ['not installed', { status: 'needsInstall' }, ['install']],
     ['update required', { status: 'needsUpdate', required: true }, ['update']],
     ['reconnecting', { status: 'reconnecting', attempt: 2, nextRetryAt: NOW }, []],
@@ -85,19 +97,37 @@ describe('updateAvailable', () => {
   });
 });
 
-describe('hostVersionRelation', () => {
-  it('says older, same, newer, or unknown', () => {
-    expect(hostVersionRelation(connected('1.0.0'), '2.0.0')).toBe('older');
-    expect(hostVersionRelation(connected('2.0.0'), '2.0.0')).toBe('same');
-    expect(hostVersionRelation(connected('3.0.0'), '2.0.0')).toBe('newer');
-    expect(hostVersionRelation(connected('3.0.0'), '')).toBe('unknown');
-    expect(hostVersionRelation({ status: 'needsInstall' }, '2.0.0')).toBe('unknown');
+describe('hostBuildRelation', () => {
+  it('relates the connected build as relateHostBuild does, and nothing that is not connected', () => {
+    expect(hostBuildRelation(connected('1.0.0'), '2.0.0')).toEqual({ kind: 'hostOlder' });
+    expect(hostBuildRelation(connected('2.0.0'), '2.0.0')).toEqual({ kind: 'same' });
+    expect(hostBuildRelation(connected('3.0.0'), '2.0.0')).toEqual({ kind: 'hostNewer' });
+    expect(hostBuildRelation(connected(DEV), CANARY)).toEqual({ kind: 'differentBuild', core: '2.0.0' });
+    expect(hostBuildRelation(connected('3.0.0'), '')).toEqual({ kind: 'unknown' });
+    expect(hostBuildRelation({ status: 'needsInstall' }, '2.0.0')).toEqual({ kind: 'unknown' });
+  });
+});
+
+describe('hostBuildNote', () => {
+  it('tells a newer host to wait for a Desktop update', () => {
+    expect(hostBuildNote(connected('3.0.0'), '2.0.0')).toBe(
+      'The host program (3.0.0) is newer than this Desktop (2.0.0). Update Desktop to match; the host is left as it is.'
+    );
   });
 
-  it('notes a newer host and nothing else', () => {
-    expect(hostNewerNote(connected('3.0.0'), '2.0.0')).toContain('Update Desktop');
-    expect(hostNewerNote(connected('1.0.0'), '2.0.0')).toBeNull();
-    expect(hostNewerNote(connected('2.0.0'), '2.0.0')).toBeNull();
+  it('says a source run is a different build of a canary, not a newer one', () => {
+    expect(hostBuildNote(connected(DEV), CANARY)).toBe(
+      `This machine has a different build of 2.0.0 (${DEV}). This Desktop is ${CANARY}.`
+    );
+    expect(hostBuildNote(connected(CANARY), DEV)).toBe(
+      `This machine has a different build of 2.0.0 (${CANARY}). This Desktop is ${DEV}.`
+    );
+  });
+
+  it('says nothing for the same, an older, or an unreadable build', () => {
+    expect(hostBuildNote(connected('1.0.0'), '2.0.0')).toBeNull();
+    expect(hostBuildNote(connected('2.0.0'), '2.0.0')).toBeNull();
+    expect(hostBuildNote(connected('not-a-version'), '2.0.0')).toBeNull();
   });
 });
 
@@ -121,11 +151,19 @@ describe('hostStatusView', () => {
     expect(view.tone).toBe('neutral');
   });
 
+  it('shows a different build of this release as connected, with the note', () => {
+    expect(hostStatusView(connected(DEV), CANARY, NOW)).toEqual({
+      label: 'Connected',
+      tone: 'success',
+      detail: `This machine has a different build of 2.0.0 (${DEV}). This Desktop is ${CANARY}.`,
+    });
+  });
+
   it('names the failure kind for a failed host', () => {
     expect(hostStatusView({ status: 'failed', failure }, '2.0.0', NOW)).toMatchObject({
       label: 'Failed',
       tone: 'danger',
-      detail: 'SSH could not connect',
+      detail: 'SSH sign-in was refused',
     });
   });
 });
@@ -134,6 +172,8 @@ describe('hostBadgeText', () => {
   it('is empty for a connected current host and short for every other state', () => {
     expect(hostBadgeText(connected(), '2.0.0', NOW)).toBeNull();
     expect(hostBadgeText(connected('1.0.0'), '2.0.0', NOW)).toBe('update');
+    // A different build works as it is: the sidebar stays quiet, Connections and the panel explain it.
+    expect(hostBadgeText(connected(DEV), CANARY, NOW)).toBeNull();
     expect(hostBadgeText({ status: 'needsSignIn' }, '2.0.0', NOW)).toBe('sign in');
     expect(hostBadgeText({ status: 'offline', reason: 'unreachable', lastSeenAt: NOW - 120_000 }, '2.0.0', NOW)).toBe(
       'offline 2 min ago'
@@ -167,6 +207,12 @@ describe('failure text', () => {
     expect(failureTitle({ kind: 'diskFull', detail: '', stderrTail: '' })).toMatch(/disk is full/);
   });
 
+  it('names an old ssh on this computer, with an update or a terminal as the next step', () => {
+    const tooOld = { kind: 'sshTooOldForHostKeys' as const, detail: 'too old', stderrTail: '' };
+    expect(failureTitle(tooOld)).toBe("This computer's ssh is too old for Desktop to check host keys");
+    expect(failureNextStep(tooOld)).toMatch(/^Update OpenSSH on this computer to 7\.6 or newer.*ssh in a terminal/);
+  });
+
   it('says the shipped runtime is missing for the local host, and keeps the Node.js text for SSH hosts', () => {
     const nodeMissing = { kind: 'nodeMissing', detail: 'spawn failed', stderrTail: '' } as const;
     expect(failureTitle(nodeMissing)).toBe('Node.js is not installed on this machine');
@@ -190,8 +236,20 @@ describe('failure text', () => {
     expect(failureMessage(failure, 'local')).toBe(failureMessage(failure));
   });
 
-  it('builds the command to reproduce it', () => {
-    expect(sshCommand('devbox')).toBe('ssh devbox');
+  it('names a recognised ssh failure and its one next step, and keeps the generic title otherwise', () => {
+    const ssh = (stderrTail: string) => ({ kind: 'sshFailed' as const, detail: 'x', stderrTail });
+    const unknownKey = ssh('No ED25519 host key is known for devbox and you have requested strict checking.');
+    expect(failureTitle(unknownKey)).toBe("This machine's host key is not trusted yet");
+    expect(failureNextStep(unknownKey)).toMatch(/Review its host key/);
+    const changed = ssh('WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.');
+    expect(failureTitle(changed)).toBe("This machine's host key has changed");
+    expect(failureNextStep(changed)).toMatch(/will not connect/);
+    expect(failureTitle(ssh('kex_exchange_identification: read: Connection reset'))).toBe('SSH could not connect');
+    expect(failureNextStep(ssh('kex_exchange_identification: read: Connection reset'))).toMatch(/own message/);
+    expect(failureMessage(ssh('debug1: x\nkex_exchange_identification: read: Connection reset\u001b[0m'))).toBe(
+      'kex_exchange_identification: read: Connection reset'
+    );
+    expect(failureNextStep({ kind: 'nodeTooOld', detail: '', stderrTail: '' })).toBeNull();
   });
 });
 

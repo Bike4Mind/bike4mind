@@ -46,6 +46,7 @@ vi.mock('@bike4mind/common', () => ({
     FUNCTIONS_AUTHOR: 'functions:author',
   },
   EXCHANGE_KEY_COMBINABLE_CONFINED_SCOPES: ['functions:invoke', 'functions:author'],
+  API_KEY_USER_CAP_ERROR_CODE: 'api_key_user_cap',
   ApiKeyStatus: { ACTIVE: 'active', RATE_LIMITED: 'rate_limited', DISABLED: 'disabled', EXPIRED: 'expired' },
   BadRequestError: class BadRequestError extends Error {
     constructor(
@@ -91,13 +92,10 @@ const mockCreateUserApiKey = vi.fn();
 const mockRevokeUserApiKey = vi.fn();
 // The service barrel is mocked to avoid its full dependency graph, so the TTL is
 // mirrored here rather than imported; the services suite pins MAX_EXCHANGE_KEY_TTL_MS.
-vi.mock('@bike4mind/services', () => ({
-  API_KEY_USER_CAP_ERROR_CODE: 'api_key_user_cap',
-  userApiKeyService: {
-    MAX_EXCHANGE_KEY_TTL_MS: 15 * 60 * 1000,
-    createExchangeUserApiKey: (...a: any[]) => mockCreateUserApiKey(...a),
-    revokeUserApiKey: (...a: any[]) => mockRevokeUserApiKey(...a),
-  },
+vi.mock('@bike4mind/services/userApiKeyService', () => ({
+  MAX_EXCHANGE_KEY_TTL_MS: 15 * 60 * 1000,
+  createExchangeUserApiKey: (...a: any[]) => mockCreateUserApiKey(...a),
+  revokeUserApiKey: (...a: any[]) => mockRevokeUserApiKey(...a),
 }));
 
 // The real resolver pulls in @bike4mind/fab-pipeline, which needs far more of @bike4mind/common.
@@ -123,8 +121,7 @@ vi.mock('@server/auth/verifyFederatedIdToken', () => ({
 import handler from '../../../pages/api/oauth/ai-token';
 import { realtimeConnectionRepository } from '@bike4mind/database';
 import { FederatedIdTokenError } from '@server/auth/verifyFederatedIdToken';
-import { BadRequestError } from '@bike4mind/common';
-import { API_KEY_USER_CAP_ERROR_CODE } from '@bike4mind/services';
+import { API_KEY_USER_CAP_ERROR_CODE, BadRequestError } from '@bike4mind/common';
 
 const FEDERATED_CLIENT = {
   name: 'VibesWire',

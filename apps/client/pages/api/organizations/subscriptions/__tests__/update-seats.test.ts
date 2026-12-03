@@ -14,12 +14,10 @@ vi.mock('@server/middlewares/requireStripeWebhook', () => ({ requireStripeWebhoo
 vi.mock('@server/middlewares/refuseBlockedAccount', () => ({ refuseBlockedAccount: () => vi.fn() }));
 
 const mockOrgFindById = vi.fn();
-// The gate (verifyOrgPermission) runs for real; it reads the org through the /infra entry, and its
-// resolveActiveOrg import pulls the non-/infra barrel.
-vi.mock('@bike4mind/database/infra', () => ({
+// The gate (verifyOrgPermission) runs for real against this stub of the organization model.
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findById: (...args: unknown[]) => mockOrgFindById(...args) },
 }));
-vi.mock('@bike4mind/database', () => ({ organizationRepository: {} }));
 
 const mockFindActiveSubscriptions = vi.fn();
 vi.mock('@bike4mind/server-utils/models/Subscription', () => ({

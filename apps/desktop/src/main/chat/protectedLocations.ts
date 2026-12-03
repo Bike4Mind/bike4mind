@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { claudeConfigDirectory } from './skills/claudeConfigDirectory';
 import { spellingsOf } from './tools/paths';
 
 const warned = new Set<string>();
@@ -59,7 +60,9 @@ export function permissionProtectedLocations(
   managedSettingsDir: string,
   logger: { warn(message: string): void }
 ): ProtectedLocations {
-  return new ProtectedLocations([userData, join(home, '.claude'), managedSettingsDir], logger);
+  // The configured Claude folder too: global skills load from it into every session's prompt.
+  const claudeFolders = new Set([join(home, '.claude'), claudeConfigDirectory(process.env, home)]);
+  return new ProtectedLocations([userData, ...claudeFolders, managedSettingsDir], logger);
 }
 
 /** Paths no tool may write, share or upload, and a sandboxed shell may not read; userData holds the auth vault. */

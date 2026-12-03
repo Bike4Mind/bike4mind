@@ -2,6 +2,9 @@ export type { DlqDescriptor, InspectableDlqDescriptor, DlqResolvers, CreateDlqRe
 export { createDlqRegistry, createInspectableDlqRegistry } from './dlqRegistry.js';
 export {
   isMonitoredStage,
+  isPreviewStageName,
+  PREVIEW_STAGE_PATTERN,
+  STRICT_PREVIEW_STAGE_PATTERN,
   PRODUCTION_STAGES,
   SCHEDULED_JOB_STAGES,
   STATUS_SITE_STAGES,

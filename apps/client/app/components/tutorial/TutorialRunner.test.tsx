@@ -546,7 +546,7 @@ describe('skipping a step', () => {
     renderRunner(t, [], { skippable: true });
     begin('ask');
     fireEvent.click(screen.getByTestId('tutorial-coach-skip'));
-    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(SKIP_FAILED_NOTICE));
+    await waitFor(() => expect(mockToast.info).toHaveBeenCalledWith(SKIP_FAILED_NOTICE, { position: 'bottom-left' }));
     expect(useTutorialStore.getState().active?.stepId).toBe('ask');
   });
 
@@ -555,6 +555,77 @@ describe('skipping a step', () => {
     begin('end');
     expect(screen.getByTestId('tutorial-coach-card')).toHaveTextContent('All done.');
     expect(screen.queryByTestId('tutorial-coach-skip')).toBeNull();
+  });
+
+  const skipTo = async (stepId: string) => {
+    fireEvent.click(screen.getByTestId('tutorial-coach-skip'));
+    await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe(stepId));
+  };
+  const heading = () => screen.getByTestId('tutorial-coach-progress');
+
+  it('counts a skipped step as skipped, not complete, on the closing card', async () => {
+    renderRunner(transport(), [], { using: withBridge, skippable: true });
+    begin('intro');
+    fireEvent.click(screen.getByTestId('tutorial-step-next'));
+    await skipTo('wrap');
+    fireEvent.click(screen.getByTestId('tutorial-step-next'));
+    expect(useTutorialStore.getState().active?.stepId).toBe('end');
+    expect(heading()).toHaveTextContent('All done: 2 steps complete, 1 skipped');
+  });
+
+  it('keeps the plain count when nothing was skipped', () => {
+    renderRunner(transport(), [], { using: withBridge, skippable: true });
+    begin('wrap');
+    fireEvent.click(screen.getByTestId('tutorial-step-next'));
+    expect(heading()).toHaveTextContent(/^All done: 3 steps complete$/);
+  });
+
+  it('counts every step skipped when the whole module was', async () => {
+    renderRunner(transport(), [], { using: withBridge, skippable: true });
+    begin('intro');
+    await skipTo('ask');
+    await skipTo('wrap');
+    await skipTo('end');
+    expect(heading()).toHaveTextContent('All done: 0 steps complete, 3 skipped');
+  });
+
+  it('counts a skipped step complete once the user jumps back and does it', async () => {
+    renderRunner(transport(), [], { using: withBridge, skippable: true });
+    begin('wrap');
+    await skipTo('end');
+    act(() => useTutorialStore.getState().requestJump({ moduleId: 'demo', stepId: 'wrap' }));
+    await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe('wrap'));
+    fireEvent.click(screen.getByTestId('tutorial-step-next'));
+    expect(heading()).toHaveTextContent(/^All done: 3 steps complete$/);
+  });
+
+  it('keeps a skip when the skipped step reports done after the walk moved on', async () => {
+    let late: (() => void) | undefined;
+    const Lingering = ({ complete }: TutorialStepProps) => {
+      React.useEffect(() => {
+        late = complete;
+      });
+      return null;
+    };
+    renderRunner(transport(), [], {
+      using: withBridge,
+      skippable: true,
+      registry: { ...GENERIC_TUTORIAL_STEPS, point: Lingering },
+    });
+    begin('wrap');
+    await skipTo('end');
+    act(() => late?.());
+    expect(useTutorialStore.getState().active?.stepId).toBe('end');
+    expect(heading()).toHaveTextContent('All done: 2 steps complete, 1 skipped');
+  });
+
+  it('forgets the skips of a walk that ended', async () => {
+    renderRunner(transport(), [], { using: withBridge, skippable: true });
+    begin('wrap');
+    await skipTo('end');
+    act(() => useTutorialStore.getState().end());
+    begin('end');
+    expect(heading()).toHaveTextContent(/^All done: 3 steps complete$/);
   });
 });
 
@@ -582,6 +653,7 @@ describe('jumping from the journey panel', () => {
     expect(t.advance.mock.calls.map(([input]) => input.turn)).toEqual([0, 1, 2]);
     expect(t.position).toHaveBeenLastCalledWith({ moduleId: 'demo', stepId: 'wrap', status: 'in_progress' });
     expect(useTutorialStore.getState().pendingJump).toBeNull();
+    expect(mockToast.info).not.toHaveBeenCalled();
     expect(mockToast).not.toHaveBeenCalled();
   });
 
@@ -679,7 +751,7 @@ describe('jumping from the journey panel', () => {
     jumpTo('wrap');
     await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe('answer'));
     expect(landOn).toHaveBeenCalledWith('wrap', 's1');
-    expect(mockToast).toHaveBeenCalledWith(LANDED_EARLIER_NOTICE);
+    expect(mockToast.info).toHaveBeenCalledWith(LANDED_EARLIER_NOTICE, { position: 'bottom-left' });
   });
 
   it('goes back to an earlier step', async () => {
@@ -697,7 +769,7 @@ describe('jumping from the journey panel', () => {
     renderRunner(t, undefined, { using: twoTurns });
     begin('intro');
     jumpTo('wrap');
-    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(JUMP_FAILED_NOTICE));
+    await waitFor(() => expect(mockToast.info).toHaveBeenCalledWith(JUMP_FAILED_NOTICE, { position: 'bottom-left' }));
     expect(useTutorialStore.getState().active?.stepId).toBe('intro');
   });
 
@@ -758,7 +830,7 @@ describe('jumping from the journey panel', () => {
     jumpTo('ask');
     await act(async () => fail(new Error('409')));
     await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe('ask'));
-    expect(mockToast).not.toHaveBeenCalledWith(JUMP_FAILED_NOTICE);
+    expect(mockToast.info).not.toHaveBeenCalledWith(JUMP_FAILED_NOTICE, expect.anything());
   });
 
   it('leaves a jump into another module for that module', () => {
@@ -1517,9 +1589,9 @@ describe('a module that moved under a running walk', () => {
     fireEvent.click(screen.getByTestId('tutorial-step-next'));
     await waitFor(() => expect(useTutorialStore.getState().active).toBeNull());
     expect(onChanged).toHaveBeenCalledTimes(1);
-    const [message, options] = mockToast.mock.calls.at(-1)!;
+    const [message, options] = mockToast.info.mock.calls.at(-1)!;
     expect(message).toBe(notice);
-    expect(options).toMatchObject({ testId: 'tutorial-updated-notice' });
+    expect(options).toMatchObject({ position: 'bottom-left', testId: 'tutorial-updated-notice' });
     expect(Boolean(options.action)).toBe(offersStart);
   });
 
@@ -1546,6 +1618,7 @@ describe('a module that moved under a running walk', () => {
     fireEvent.click(screen.getByTestId('tutorial-step-next'));
     await waitFor(() => expect(t.position).toHaveBeenCalled());
     expect(useTutorialStore.getState().active?.stepId).toBe('ask');
+    expect(mockToast.info).not.toHaveBeenCalled();
     expect(mockToast).not.toHaveBeenCalled();
   });
 
@@ -1570,8 +1643,8 @@ describe('a module that moved under a running walk', () => {
     renderRunner(t, undefined, { onChanged });
     beginAt('intro');
     act(() => useTutorialStore.getState().requestJump({ moduleId: 'demo', stepId: 'wrap' }));
-    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(notice, expect.anything()));
-    expect(mockToast).not.toHaveBeenCalledWith(JUMP_FAILED_NOTICE);
+    await waitFor(() => expect(mockToast.info).toHaveBeenCalledWith(notice, expect.anything()));
+    expect(mockToast.info).not.toHaveBeenCalledWith(JUMP_FAILED_NOTICE, expect.anything());
     expect(useTutorialStore.getState().active).toBeNull();
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
@@ -1588,6 +1661,17 @@ describe('bridgeHeading', () => {
 
   it('drops the count when the module has no steps but the bridge', () => {
     expect(bridgeHeading(withSteps(['bridge']))).toBe('All done');
+  });
+
+  it('names the skipped steps apart from the complete ones, singular for one', () => {
+    const three = withSteps(['point', 'point', 'point', 'bridge']);
+    expect(bridgeHeading(three, new Set(['s1']))).toBe('All done: 2 steps complete, 1 skipped');
+    expect(bridgeHeading(three, new Set(['s0', 's1']))).toBe('All done: 1 step complete, 2 skipped');
+    expect(bridgeHeading(three, new Set())).toBe('All done: 3 steps complete');
+  });
+
+  it('ignores a skipped id the module does not count', () => {
+    expect(bridgeHeading(withSteps(['point', 'bridge']), new Set(['s1', 'gone']))).toBe('All done: 1 step complete');
   });
 });
 

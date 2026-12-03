@@ -240,7 +240,7 @@ export async function deliverPush(
   }
   if (androidTokens.length > 0) {
     if (deps.fcm) {
-      const message = buildFcmMessage(event, recipient.redactContent, deps.appUrl, collapseId);
+      const message = buildFcmMessage(event, recipient.redactContent, deps.appUrl, collapseId, nowMs);
       outcomes.push(await sendToFcmTokens(androidTokens, message, { ...deps, fcm: deps.fcm }, logger, event.category));
     } else {
       logger.warn('[Push] FCM is not configured; skipping Android device tokens', { skipped: androidTokens.length });
@@ -610,8 +610,12 @@ async function dropTokensOfEndedSessions<T extends { sid: string }>(
  */
 function apnsExpirationHeader(event: PushNotificationEvent, nowMs: number): Record<string, string> {
   if (event.category !== 'approval_needed') return {};
+  return { 'apns-expiration': String(Math.floor(approvalDeadlineMs(event, nowMs) / 1000)) };
+}
+
+function approvalDeadlineMs(event: PushNotificationEvent, nowMs: number): number {
   const startMs = event.approvalResolved ? nowMs : (event.pendingActionTs ?? nowMs);
-  return { 'apns-expiration': String(Math.floor((startMs + TOKEN_EXPIRATION_MS) / 1000)) };
+  return startMs + TOKEN_EXPIRATION_MS;
 }
 
 function copyFor(event: PushNotificationEvent, redact: boolean): { title: string; body: string } {
@@ -655,34 +659,76 @@ function buildPayload(event: PushNotificationEvent, redact: boolean, appUrl: str
   };
 }
 
-/** The FCM counterpart of buildPayload: same copy, redaction and deep link, with the metadata as string `data`. */
+/**
+ * The FCM counterpart of buildPayload: same copy, redaction and deep link, with the metadata as string `data`.
+ *
+ * A push the Android app answers from its buttons goes data-only: a notification message reaches a backgrounded
+ * app's tray without passing through the app, so it could carry no buttons. The app draws it from `title`, `body`
+ * and `tag`, with the buttons `actions` names. Must stay in sync with apps/android kit push/PushActions.kt.
+ */
 function buildFcmMessage(
   event: PushNotificationEvent,
   redact: boolean,
   appUrl: string | undefined,
-  collapseId: string
+  collapseId: string,
+  nowMs: number
 ): FcmMessage {
   const copy = copyFor(event, redact);
+  const title = truncateForPush(copy.title, MAX_TITLE_LENGTH);
+  const body = truncateForPush(copy.body, MAX_BODY_LENGTH);
+  const data = {
+    category: event.category,
+    deepLink: resolveDeepLink(event.deepLink, appUrl),
+    ...(event.questId && { questId: event.questId }),
+    ...(event.sessionId && { sessionId: event.sessionId }),
+    ...(event.briefId && { briefId: event.briefId }),
+    ...(event.approvalResolved && { approvalResolved: event.approvalResolved }),
+  };
+  // A past-deadline approval goes out as a plain notification: its buttons could only fail.
+  const approval = approvalActionsFor(event);
+  const deadlineMs = approvalDeadlineMs(event, nowMs);
+  const live = approval && deadlineMs > nowMs ? approval : undefined;
+  const actions = live ? FCM_APPROVAL_ACTIONS : fcmBriefActionsFor(event);
+  // A resolved approval is data-only too, so the app can keep the answer it already shows from its own button
+  // instead of the tray replacing it and alerting again.
+  const resolved = event.category === 'approval_needed' && event.approvalResolved !== undefined;
+  if (!actions && !resolved) {
+    return {
+      notification: { title, body },
+      data,
+      android: {
+        priority: 'HIGH',
+        collapse_key: collapseId,
+        // The tag makes a redelivery or a second terminal site replace the tray entry instead of stacking.
+        notification: { tag: collapseId },
+      },
+    };
+  }
   return {
-    notification: {
-      title: truncateForPush(copy.title, MAX_TITLE_LENGTH),
-      body: truncateForPush(copy.body, MAX_BODY_LENGTH),
-    },
     data: {
-      category: event.category,
-      deepLink: resolveDeepLink(event.deepLink, appUrl),
-      ...(event.questId && { questId: event.questId }),
-      ...(event.sessionId && { sessionId: event.sessionId }),
-      ...(event.briefId && { briefId: event.briefId }),
-      ...(event.approvalResolved && { approvalResolved: event.approvalResolved }),
+      ...data,
+      title,
+      body,
+      tag: collapseId,
+      ...(actions && { actions }),
+      ...(live && { pendingActionTs: String(live.pendingActionTs) }),
     },
     android: {
       priority: 'HIGH',
       collapse_key: collapseId,
-      // The tag makes a redelivery or a second terminal site replace the tray entry instead of stacking.
-      notification: { tag: collapseId },
+      // Like apns-expiration: an approval delivered after its deadline would offer buttons that can only fail.
+      ...(live && { ttl: `${Math.floor((deadlineMs - nowMs) / 1000)}s` }),
     },
   };
+}
+
+const FCM_APPROVAL_ACTIONS = 'approval';
+const FCM_BRIEF_APPROVAL_ACTIONS = 'brief_approval';
+
+// Android answers a brief's single approval from the notification; reply and listen open the app instead.
+function fcmBriefActionsFor(event: PushNotificationEvent): string | undefined {
+  if (event.category !== 'brief_ready' || !event.briefId || event.briefAction !== 'approval') return undefined;
+  return FCM_BRIEF_APPROVAL_ACTIONS;
 }
 
 function approvalActionsFor(event: PushNotificationEvent) {

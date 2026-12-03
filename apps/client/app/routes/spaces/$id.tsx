@@ -1,7 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { Box, Button, CircularProgress, Input, Stack, Tabs, TabList, TabPanel, Textarea, Typography } from '@mui/joy';
+import React from 'react';
+import { Box, Button, CircularProgress, Stack, Tabs, TabList, TabPanel, Typography } from '@mui/joy';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
-import { SPACE_DESCRIPTION_MAX, SPACE_NAME_MAX } from '@bike4mind/common';
 import NotFound from '@client/app/components/NotFound';
 import Breadcrumbs from '@client/app/components/common/Breadcrumbs';
 import PageFrame from '@client/app/components/common/PageFrame';
@@ -10,14 +9,9 @@ import OrgDomainsTab from '@client/app/components/organizations/OrgDomainsTab';
 import SpaceInvitesTab from '@client/app/components/spaces/SpaceInvitesTab';
 import SpaceLinksTab from '@client/app/components/spaces/SpaceLinksTab';
 import SpaceMembersTab from '@client/app/components/spaces/SpaceMembersTab';
+import SpaceSettingsTab from '@client/app/components/spaces/SpaceSettingsTab';
 import { useUser } from '@client/app/contexts/UserContext';
-import {
-  useDeleteSpace,
-  useLeaveSpace,
-  useSpace,
-  useUpdateSpace,
-  type SpaceDetail,
-} from '@client/app/hooks/data/spaces';
+import { useLeaveSpace, useSpace } from '@client/app/hooks/data/spaces';
 import { useConfirmation } from '@client/app/hooks/useConfirmation';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import { useSpacesEnabled } from '@client/app/hooks/useSpacesEnabled';
@@ -31,74 +25,14 @@ const TAB_LABELS: Record<SpaceTabs, string> = {
   [SpaceTabs.Settings]: 'Settings',
 };
 
+// Matches the Gears panels (routes/gears/index.tsx): flush with the tab strip's edges, spaced below it.
+const panelSx = { px: 0, pt: { xs: '8px', sm: '24px' }, pb: 0 } as const;
+
 const Loader = () => (
   <Box display="flex" justifyContent="center" alignItems="center" height="100%" width="100%">
     <CircularProgress />
   </Box>
 );
-
-const SpaceSettingsTab: React.FC<{ space: SpaceDetail }> = ({ space }) => {
-  const navigate = useNavigate();
-  const confirm = useConfirmation();
-  const update = useUpdateSpace(space.id);
-  const remove = useDeleteSpace(space.id);
-  const [name, setName] = useState(space.name);
-  const [description, setDescription] = useState(space.description ?? '');
-  const isOwner = space.viewerRole === 'owner';
-  const dirty = name.trim() !== space.name || description.trim() !== (space.description ?? '');
-
-  useEffect(() => {
-    setName(space.name);
-    setDescription(space.description ?? '');
-  }, [space.name, space.description]);
-
-  const handleDelete = () =>
-    confirm({
-      title: 'Delete space',
-      description: 'This removes the space for every member. It cannot be undone.',
-      type: 'danger',
-      okLabel: 'Delete',
-      onOk: async () => {
-        await remove.mutateAsync();
-        void navigate({ to: '/spaces' });
-      },
-    });
-
-  return (
-    <Stack spacing={2} data-testid="space-settings-tab" sx={{ maxWidth: 520 }}>
-      <Input
-        value={name}
-        onChange={e => setName(e.target.value)}
-        slotProps={{ input: { maxLength: SPACE_NAME_MAX, 'data-testid': 'space-settings-name-input' } }}
-      />
-      <Textarea
-        minRows={2}
-        value={description}
-        onChange={e => setDescription(e.target.value)}
-        slotProps={{
-          textarea: { maxLength: SPACE_DESCRIPTION_MAX, 'data-testid': 'space-settings-description-input' },
-        }}
-      />
-      <Box>
-        <Button
-          disabled={!dirty || !name.trim()}
-          loading={update.isPending}
-          onClick={() => update.mutate({ name: name.trim(), description: description.trim() || null })}
-          data-testid="space-settings-save-btn"
-        >
-          Save
-        </Button>
-      </Box>
-      {isOwner && (
-        <Box>
-          <Button color="danger" variant="outlined" onClick={handleDelete} data-testid="space-delete-btn">
-            Delete space
-          </Button>
-        </Box>
-      )}
-    </Stack>
-  );
-};
 
 const SpaceDetailPage: React.FC = () => {
   const { id } = useParams({ strict: false }) as { id: string };
@@ -170,26 +104,26 @@ const SpaceDetailPage: React.FC = () => {
               </PageTab>
             ))}
           </TabList>
-          <TabPanel value={SpaceTabs.Members}>
+          <TabPanel value={SpaceTabs.Members} sx={panelSx}>
             <SpaceMembersTab space={space} currentUserId={currentUser?.id} />
           </TabPanel>
           {tabs.includes(SpaceTabs.Invites) && (
-            <TabPanel value={SpaceTabs.Invites}>
+            <TabPanel value={SpaceTabs.Invites} sx={panelSx}>
               <SpaceInvitesTab spaceId={space.id} />
             </TabPanel>
           )}
           {tabs.includes(SpaceTabs.Links) && (
-            <TabPanel value={SpaceTabs.Links}>
+            <TabPanel value={SpaceTabs.Links} sx={panelSx}>
               <SpaceLinksTab spaceId={space.id} />
             </TabPanel>
           )}
           {tabs.includes(SpaceTabs.Domains) && (
-            <TabPanel value={SpaceTabs.Domains}>
+            <TabPanel value={SpaceTabs.Domains} sx={panelSx}>
               <OrgDomainsTab owner={{ kind: 'space', id: space.id }} />
             </TabPanel>
           )}
           {tabs.includes(SpaceTabs.Settings) && (
-            <TabPanel value={SpaceTabs.Settings}>
+            <TabPanel value={SpaceTabs.Settings} sx={panelSx}>
               <SpaceSettingsTab space={space} />
             </TabPanel>
           )}
