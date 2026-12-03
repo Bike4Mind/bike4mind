@@ -62,6 +62,7 @@ import com.bike4mind.kit.media.MediaExportController
 import com.bike4mind.kit.media.MediaGalleryState
 import com.bike4mind.kit.media.MediaItem
 import com.bike4mind.kit.media.MediaKind
+import com.bike4mind.kit.studio.RegionEditController
 import com.bike4mind.kit.studio.TrackedGeneration
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
@@ -155,7 +156,30 @@ class MediaGalleryViewModel(private val graph: AppGraph) : ViewModel() {
         openDetail.value.forEach { it.job.cancel() }
         openDetail.value = emptyList()
     }
+
+    /** The region edit open over the files, if any; [imageUrl] is the one the detail already loaded. */
+    val regionEdit = MutableStateFlow<RegionEditSession?>(null)
+
+    fun editRegions(item: MediaItem, imageUrl: String) {
+        closeRegionEdit()
+        val job = SupervisorJob(viewModelScope.coroutineContext[Job])
+        val scope = CoroutineScope(viewModelScope.coroutineContext + job)
+        regionEdit.value = RegionEditSession(graph.regionEdit(item, scope), imageUrl, job)
+    }
+
+    fun closeRegionEdit() {
+        regionEdit.value?.job?.cancel()
+        regionEdit.value = null
+    }
+
+    /** The edit started: back to the grid, where its tile shows the progress. */
+    fun regionEditStarted() {
+        closeRegionEdit()
+        closeAll()
+    }
 }
+
+class RegionEditSession(val controller: RegionEditController, val imageUrl: String, val job: Job)
 
 /** One open file's controllers, sharing [job]. */
 class MediaDetailSession(
@@ -178,6 +202,7 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
     val controller = model.controller
     val state by controller.state.collectAsStateWithLifecycle()
     val openDetail by model.openDetail.collectAsStateWithLifecycle()
+    val regionEdit by model.regionEdit.collectAsStateWithLifecycle()
     val create by model.create.state.collectAsStateWithLifecycle()
     val generations by model.generations.generations.collectAsStateWithLifecycle()
     val succeeded by model.generations.succeededCount.collectAsStateWithLifecycle()
@@ -195,11 +220,31 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
     // Hoisted above the detail branch so closing a file returns to the same scroll position.
     val gridState = rememberLazyGridState()
 
+    regionEdit?.let { edit ->
+        BackHandler(onBack = model::closeRegionEdit)
+        key(edit) {
+            RegionEditScreen(
+                graph = graph,
+                controller = edit.controller,
+                imageUrl = edit.imageUrl,
+                onClose = model::closeRegionEdit,
+                onStarted = model::regionEditStarted,
+            )
+        }
+        return
+    }
+
     openDetail.lastOrNull()?.let { session ->
         BackHandler(onBack = model::close)
         // Keyed so a file opened over another starts with fresh screen state.
         key(session) {
-            MediaDetailScreen(graph = graph, session = session, onBack = model::close, onOpen = model::push)
+            MediaDetailScreen(
+                graph = graph,
+                session = session,
+                onBack = model::close,
+                onOpen = model::push,
+                onEditRegions = { url -> model.editRegions(session.detail.state.value.item, url) },
+            )
         }
         return
     }

@@ -550,7 +550,7 @@ internal fun failureMessage(failure: GenerationFailure): String = stringResource
 )
 
 @Composable
-private fun submitErrorMessage(error: StudioSubmitError): String = when (error) {
+internal fun submitErrorMessage(error: StudioSubmitError): String = when (error) {
     is StudioSubmitError.Refused -> failureMessage(error.failure)
     is StudioSubmitError.Rejected -> error.message
     is StudioSubmitError.Load -> errorMessage(error.error)

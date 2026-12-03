@@ -80,6 +80,7 @@ import com.bike4mind.kit.realtime.RealtimeConnection
 import com.bike4mind.kit.sessions.SessionsRepository
 import com.bike4mind.kit.studio.FileGenerationStore
 import com.bike4mind.kit.studio.GenerationTracker
+import com.bike4mind.kit.studio.RegionEditController
 import com.bike4mind.kit.studio.StudioCreateController
 import com.bike4mind.kit.studio.StudioModelCatalog
 import com.bike4mind.kit.studio.StudioWire
@@ -235,6 +236,8 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     val generations = GenerationTracker(studio, FileGenerationStore(File(appContext.filesDir, "studio"), environment), studioScope)
 
     fun studioCreate(scope: CoroutineScope) = StudioCreateController(studio, studioModels, generations, scope)
+
+    fun regionEdit(item: MediaItem, scope: CoroutineScope) = RegionEditController(item, studio, generations, scope)
 
     /**
      * The session ended: queued shares belong to the account that made them, and the next account must never see

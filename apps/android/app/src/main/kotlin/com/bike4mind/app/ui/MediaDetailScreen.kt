@@ -85,7 +85,13 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MediaDetailScreen(graph: AppGraph, session: MediaDetailSession, onBack: () -> Unit, onOpen: (MediaItem) -> Unit) {
+fun MediaDetailScreen(
+    graph: AppGraph,
+    session: MediaDetailSession,
+    onBack: () -> Unit,
+    onOpen: (MediaItem) -> Unit,
+    onEditRegions: ((imageUrl: String) -> Unit)? = null,
+) {
     val controller = session.detail
     val state by controller.state.collectAsStateWithLifecycle()
     val export by session.export.state.collectAsStateWithLifecycle()
@@ -101,6 +107,16 @@ fun MediaDetailScreen(graph: AppGraph, session: MediaDetailSession, onBack: () -
                 title = { Text(shown.displayTitle ?: kindName(shown.kind), maxLines = 1) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("media-detail-back-btn")) },
                 actions = {
+                    val editable = state.playableUrl?.takeIf { shown.kind == MediaKind.IMAGE && !state.refreshing && state.error == null }
+                    if (onEditRegions != null && editable != null) {
+                        TopBarIconButton(
+                            icon = R.drawable.ic_edit,
+                            label = stringResource(R.string.region_edit_title),
+                            onClick = { onEditRegions(editable) },
+                            enabled = export !is MediaExportState.Preparing,
+                            modifier = Modifier.testTag("media-detail-edit-btn"),
+                        )
+                    }
                     ExportActions(
                         enabled = export !is MediaExportState.Preparing,
                         galleryAvailable = graph.mediaGallerySaver.isAvailable,
