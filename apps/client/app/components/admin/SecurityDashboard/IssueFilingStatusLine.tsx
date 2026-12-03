@@ -3,7 +3,14 @@ import { Alert, Button, Link, Stack, Typography } from '@mui/joy';
 import { useNavigate } from '@tanstack/react-router';
 import type { IssueFilingStatus } from '@client/app/hooks/data/admin';
 import { RelativeTime, StatusChip } from '../shared';
-import { filingBlocked, filingScope, openIssuesUrl, unfiledSentence } from './issueFiling';
+import {
+  describeLastFiling,
+  filingBlocked,
+  filingScope,
+  filingSourceLabel,
+  openIssuesUrl,
+  unfiledSentence,
+} from './issueFiling';
 import { ISSUE_FILING_PAGE_PATH } from './issueFilingPresence';
 
 const TEST_ID = 'security-issue-filing-status';
@@ -67,7 +74,8 @@ export function IssueFilingStatusLine({
     );
   }
 
-  const lastRun = status.recentRuns[0];
+  const lastRun = status.recentRuns[0] ?? status.latestRunPerSource?.[0];
+  const lastFiling = lastRun && describeLastFiling(lastRun);
   const repo = status.github.repo;
   return (
     <Alert
@@ -101,7 +109,17 @@ export function IssueFilingStatusLine({
         <Typography level="body-sm" component="span" sx={{ color: 'admin.inkMuted' }}>
           {filingScope(status)}
         </Typography>
-        {lastRun && <RelativeTime prefix="Last run" at={lastRun.startedAt} data-testid={`${TEST_ID}-last-run`} />}
+        {lastRun && lastFiling && (
+          <Typography
+            level="body-sm"
+            component="span"
+            sx={{ color: 'admin.inkMuted' }}
+            data-testid={`${TEST_ID}-last-run`}
+          >
+            {lastFiling.lead}: {filingSourceLabel(lastRun.scanSource)}, <RelativeTime at={lastRun.startedAt} />,{' '}
+            {lastFiling.outcome}
+          </Typography>
+        )}
       </Stack>
     </Alert>
   );
