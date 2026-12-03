@@ -23,6 +23,8 @@ const m = vi.hoisted(() => ({
   advisory: { data: undefined } as { data?: { advisories: Record<string, unknown>[] } },
   assessments: [] as Record<string, unknown>[],
   bulkPending: false,
+  bulkDetectionGrade: undefined as { graded: number; notGraded: number; failed?: boolean } | undefined,
+  bulkDialogProps: vi.fn(),
 }));
 vi.mock('@client/app/hooks/data/aiAdvisory', () => ({ useAiAdvisory: () => m.advisory }));
 vi.mock('@client/app/hooks/data/shadowDetections', () => ({
@@ -147,23 +149,31 @@ const queryResult = (data: ShadowDetectionListResponse) => ({
 
 // Covered by InterventionHolds.test.tsx; its own queries would shift this file's api mocks.
 vi.mock('./InterventionHolds', () => ({ InterventionDecisionsPanel: () => null, InterventionHoldsCard: () => null }));
-// The bulk dialog has its own tests; this stand-in confirms with the seeded reason.
+// The bulk dialog has its own tests; this stand-in confirms with the seeded reason and the server's
+// detection-grade report, and records the detections it was handed.
 vi.mock('./Users/List/UsersBulkActionDialog', () => ({
   UsersBulkActionDialog: ({
     type,
     onDone,
     onClose,
     initialReason,
+    detectionGrade,
   }: {
     type: string;
-    onDone: (outcome: { reason: string; pending: boolean }) => void;
+    onDone: (outcome: { reason: string; pending: boolean; detectionGrade?: unknown }) => void;
     onClose: () => void;
     initialReason?: { note: string };
+    detectionGrade?: unknown;
   }) => (
     <button
       data-testid={`bulk-dialog-stub-${type}`}
       onClick={() => {
-        onDone({ reason: initialReason?.note ?? '', pending: m.bulkPending });
+        m.bulkDialogProps({ type, detectionGrade });
+        onDone(
+          m.bulkPending
+            ? { reason: initialReason?.note ?? '', pending: true }
+            : { reason: initialReason?.note ?? '', pending: false, detectionGrade: m.bulkDetectionGrade }
+        );
         onClose();
       }}
     />
@@ -174,6 +184,7 @@ describe('ShadowDetectionsTab', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     m.bulkPending = false;
+    m.bulkDetectionGrade = undefined;
     window.localStorage.clear();
     m.search = {};
     m.verdictError = null;
@@ -1698,6 +1709,8 @@ describe('ShadowDetectionsTab case brief', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    m.bulkPending = false;
+    m.bulkDetectionGrade = undefined;
     m.search = {};
     m.currentUser = { isAdmin: true };
     m.advisory = { data: undefined };
@@ -1815,34 +1828,30 @@ describe('ShadowDetectionsTab case brief', () => {
       return screen.findByTestId('shadow-detection-verdict-dialog');
     };
 
-    it('suspends the brief accounts, then grades the detection confirmed abuse with the same reason', async () => {
-      m.mutateAsync.mockResolvedValue({ status: 'recorded', item: detection({ verdict: 'confirmed_abuse' }) });
+    const gradedBy = () => m.bulkDialogProps.mock.calls.at(-1)?.[0]?.detectionGrade;
+
+    it('hands the detection to the bulk suspend to grade, and records no verdict itself', async () => {
+      m.bulkDetectionGrade = { graded: 1, notGraded: 0 };
       const dialog = await openDialog(withBrief(abuseBrief));
       const action = within(dialog).getByTestId('detection-case-brief-action-btn');
       expect(action.textContent).toBe('Confirm abuse and suspend 2 accounts');
       fireEvent.click(action);
       fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
-      await waitFor(() =>
-        expect(m.mutateAsync).toHaveBeenCalledWith({
-          id: DETECTION_ID,
-          expectedRevision: 4,
-          verdict: 'confirmed_abuse',
-          reason: BRIEF_REASON,
-        })
-      );
+      expect(gradedBy()).toEqual({ items: [{ id: DETECTION_ID, expectedRevision: 4 }] });
       await waitFor(() => expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull());
+      expect(m.mutateAsync).not.toHaveBeenCalled();
+      expect(m.bulkMutateAsync).not.toHaveBeenCalled();
     });
 
-    it('grades confirmed abuse even when the admin picked another verdict in the dialog', async () => {
-      m.mutateAsync.mockResolvedValue({ status: 'recorded', item: detection({ verdict: 'confirmed_abuse' }) });
+    it('hands the detection over even when the admin picked another verdict in the dialog', async () => {
+      m.bulkDetectionGrade = { graded: 1, notGraded: 0 };
       const dialog = await openDialog(withBrief(abuseBrief));
       fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-insufficient_evidence'));
       // Re-query: clearing the brief's seed remounts the form.
       fireEvent.click(screen.getByTestId('detection-case-brief-action-btn'));
       fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
-      await waitFor(() =>
-        expect(m.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ verdict: 'confirmed_abuse' }))
-      );
+      expect(gradedBy()).toEqual({ items: [{ id: DETECTION_ID, expectedRevision: 4 }] });
+      await waitFor(() => expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull());
     });
 
     it('keeps the bulk dialog open when the review form re-seeds its reason', async () => {
@@ -1852,14 +1861,9 @@ describe('ShadowDetectionsTab case brief', () => {
       expect(screen.getByTestId('bulk-dialog-stub-suspend')).toBeTruthy();
     });
 
-    it('grades the related unreviewed detections too when that box is ticked', async () => {
+    it('hands the related unreviewed detections over too when that box is ticked', async () => {
       const RELATED_ID = 'eeeeeeeeeeeeeeeeeeeeeeee';
-      m.bulkMutateAsync.mockResolvedValue({
-        graded: [detection({ verdict: 'confirmed_abuse' }), detection({ id: RELATED_ID, verdict: 'confirmed_abuse' })],
-        conflicts: [],
-        missing: [],
-        failed: [],
-      });
+      m.bulkDetectionGrade = { graded: 2, notGraded: 0 };
       const dialog = await openDialog({
         ...withBrief(abuseBrief),
         data: [
@@ -1870,78 +1874,62 @@ describe('ShadowDetectionsTab case brief', () => {
       expect(within(dialog).getByTestId('shadow-detection-apply-related-checkbox')).toBeChecked();
       fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
       fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
-      await waitFor(() =>
-        expect(m.bulkMutateAsync).toHaveBeenCalledWith({
-          items: [
-            { id: DETECTION_ID, expectedRevision: 4 },
-            { id: RELATED_ID, expectedRevision: 2 },
-          ],
-          verdict: 'confirmed_abuse',
-          reason: BRIEF_REASON,
-        })
-      );
+      expect(gradedBy()).toEqual({
+        items: [
+          { id: DETECTION_ID, expectedRevision: 4 },
+          { id: RELATED_ID, expectedRevision: 2 },
+        ],
+      });
+      await waitFor(() => expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull());
       expect(m.mutateAsync).not.toHaveBeenCalled();
+      expect(m.bulkMutateAsync).not.toHaveBeenCalled();
     });
 
-    it('skips grading a detection already confirmed as abuse', async () => {
+    it('hands over only the related detections when this one is already confirmed as abuse', async () => {
+      const RELATED_ID = 'eeeeeeeeeeeeeeeeeeeeeeee';
+      const dialog = await openDialog({
+        ...withBrief(abuseBrief),
+        data: [
+          detection({ userIds: [FIRST], verdict: 'confirmed_abuse' }),
+          detection({ id: RELATED_ID, revision: 2, userIds: [FIRST], summary: 'Same account, later window' }),
+        ],
+      });
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      expect(gradedBy()).toEqual({ items: [{ id: RELATED_ID, expectedRevision: 2 }] });
+    });
+
+    it('grades nothing for a detection already confirmed as abuse', async () => {
       const dialog = await openDialog({
         ...withBrief(abuseBrief),
         data: [detection({ verdict: 'confirmed_abuse' })],
       });
       fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
       fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      expect(gradedBy()).toBeUndefined();
       await waitFor(() => expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull());
       expect(m.mutateAsync).not.toHaveBeenCalled();
       expect(m.bulkMutateAsync).not.toHaveBeenCalled();
     });
 
-    it('keeps the dialog open with the error when grading fails after the accounts were handled', async () => {
-      m.mutateAsync.mockRejectedValue(new Error('network down'));
+    it('keeps the dialog open to grade by hand when the accounts changed but a detection was not graded', async () => {
+      m.bulkDetectionGrade = { graded: 0, notGraded: 1 };
       const dialog = await openDialog(withBrief(abuseBrief));
       fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
       fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      const open = screen.getByTestId('shadow-detection-verdict-dialog');
       expect(
-        await within(screen.getByTestId('shadow-detection-verdict-dialog')).findByText(
-          /The accounts were changed, but confirmed abuse was not recorded: network down/
+        await within(open).findByText(
+          'The accounts were updated, but 1 detection was not graded confirmed abuse. Record the verdict here.'
         )
       ).toBeTruthy();
+      expect(within(open).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).toBeChecked();
+      expect(m.mutateAsync).not.toHaveBeenCalled();
     });
 
-    it('grades confirmed abuse when the bulk write goes to approval', async () => {
-      m.bulkPending = true;
-      m.mutateAsync.mockResolvedValue({ status: 'recorded', item: detection({ verdict: 'confirmed_abuse' }) });
-      const dialog = await openDialog(withBrief(abuseBrief));
-      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
-      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
-      await waitFor(() =>
-        expect(m.mutateAsync).toHaveBeenCalledWith(
-          expect.objectContaining({ verdict: 'confirmed_abuse', reason: BRIEF_REASON })
-        )
-      );
-      await waitFor(() => expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull());
-    });
-
-    it('names the approval request when grading fails after the write went to approval', async () => {
-      m.bulkPending = true;
-      m.mutateAsync.mockRejectedValue(new Error('network down'));
-      const dialog = await openDialog(withBrief(abuseBrief));
-      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
-      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
-      expect(
-        await within(screen.getByTestId('shadow-detection-verdict-dialog')).findByText(
-          /Submitted for approval, but confirmed abuse was not recorded: network down/
-        )
-      ).toBeTruthy();
-    });
-
-    it('grades the related detections confirmed abuse after the admin picked another verdict', async () => {
+    it('counts every detection as not graded when the grading step failed on the server', async () => {
       const RELATED_ID = 'eeeeeeeeeeeeeeeeeeeeeeee';
-      m.bulkMutateAsync.mockResolvedValue({
-        graded: [detection({ verdict: 'confirmed_abuse' }), detection({ id: RELATED_ID, verdict: 'confirmed_abuse' })],
-        conflicts: [],
-        missing: [],
-        failed: [],
-      });
+      m.bulkDetectionGrade = { graded: 0, notGraded: 2, failed: true };
       const dialog = await openDialog({
         ...withBrief(abuseBrief),
         data: [
@@ -1949,21 +1937,35 @@ describe('ShadowDetectionsTab case brief', () => {
           detection({ id: RELATED_ID, revision: 2, userIds: [FIRST], summary: 'Same account, later window' }),
         ],
       });
-      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-insufficient_evidence'));
-      expect(screen.getByTestId('shadow-detection-apply-related-checkbox')).toBeChecked();
-      fireEvent.click(screen.getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
       fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
-      await waitFor(() =>
-        expect(m.bulkMutateAsync).toHaveBeenCalledWith(
-          expect.objectContaining({
-            items: [
-              { id: DETECTION_ID, expectedRevision: 4 },
-              { id: RELATED_ID, expectedRevision: 2 },
-            ],
-            verdict: 'confirmed_abuse',
-          })
+      expect(
+        await within(screen.getByTestId('shadow-detection-verdict-dialog')).findByText(
+          /The accounts were updated, but 2 detections were not graded confirmed abuse/
         )
-      );
+      ).toBeTruthy();
+    });
+
+    it('says no detection was graded when no account was changed', async () => {
+      const dialog = await openDialog(withBrief(abuseBrief));
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      expect(
+        await within(screen.getByTestId('shadow-detection-verdict-dialog')).findByText(
+          'No account was changed, so no detection was graded.'
+        )
+      ).toBeTruthy();
+    });
+
+    it('records no verdict and closes when the bulk write goes to approval', async () => {
+      m.bulkPending = true;
+      const dialog = await openDialog(withBrief(abuseBrief));
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      expect(gradedBy()).toEqual({ items: [{ id: DETECTION_ID, expectedRevision: 4 }] });
+      await waitFor(() => expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull());
+      expect(m.mutateAsync).not.toHaveBeenCalled();
+      expect(m.bulkMutateAsync).not.toHaveBeenCalled();
     });
 
     it('offers Contain with the domain for a block-domain recommendation', async () => {

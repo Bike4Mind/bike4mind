@@ -121,6 +121,7 @@ describe('CaseBriefActionDialog', () => {
       <CaseBriefActionDialog
         action={{ kind: 'suspend', userIds: [A, B] }}
         reason={REASON}
+        detectionGrade={{ items: [{ id: 'e'.repeat(24), expectedRevision: 1 }] }}
         onClose={vi.fn()}
         onConfirmed={onConfirmed}
       />,
@@ -131,6 +132,7 @@ describe('CaseBriefActionDialog', () => {
       target: { kind: 'ids', userIds: [A, B] },
       initialBlockDomains: false,
       initialReason: REASON,
+      detectionGrade: { items: [{ id: 'e'.repeat(24), expectedRevision: 1 }] },
     });
     fireEvent.click(screen.getByTestId('bulk-dialog-stub-confirm'));
     expect(onConfirmed).toHaveBeenCalledWith({ reason: 'typed reason', pending: false });

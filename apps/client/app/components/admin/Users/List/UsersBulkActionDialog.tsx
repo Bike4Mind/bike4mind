@@ -8,7 +8,9 @@ import {
   ADMIN_USERS_BULK_MAX_CREDIT_TOTAL,
   type AdminUsersBulkAction,
   type AdminUsersBulkActionType,
+  type AdminUsersBulkDetectionGrade,
   type AdminUsersBulkEmailDomains,
+  type AdminUsersBulkResult,
   type AdminUsersBulkPreview,
   type AdminUsersBulkTarget,
 } from '@bike4mind/server-utils/app/utils/adminUsersBulk';
@@ -184,8 +186,15 @@ function DryRunSummary({ preview, type }: { preview: AdminUsersBulkPreview; type
   );
 }
 
-/** What a confirmed bulk write did: `pending` when it went to a second admin for approval instead. */
-export type UsersBulkActionOutcome = { reason: string; pending: boolean };
+/**
+ * What a confirmed bulk write did: `pending` when it went to a second admin for approval instead.
+ * `detectionGrade` is the server's report on the detections the request graded, when it ran.
+ */
+export type UsersBulkActionOutcome = {
+  reason: string;
+  pending: boolean;
+  detectionGrade?: AdminUsersBulkResult['detectionGrade'];
+};
 
 /**
  * One audited bulk write over the selected users. The dry run re-runs as the inputs change; the
@@ -198,6 +207,7 @@ export function UsersBulkActionDialog({
   onDone,
   initialBlockDomains = false,
   initialReason,
+  detectionGrade,
 }: {
   type: AdminUsersBulkActionType;
   target: AdminUsersBulkTarget;
@@ -205,6 +215,8 @@ export function UsersBulkActionDialog({
   onDone: (outcome: UsersBulkActionOutcome) => void;
   initialBlockDomains?: boolean;
   initialReason?: AdminReasonDraft;
+  /** Detections the batch grades confirmed_abuse once it runs (suspend and contain only); its undo removes the grades. */
+  detectionGrade?: AdminUsersBulkDetectionGrade;
 }) {
   const copy = USERS_BULK_ACTION_COPY[type];
   const [creditMode, setCreditMode] = useState<CreditMode>('set');
@@ -257,12 +269,15 @@ export function UsersBulkActionDialog({
         idempotencyKey,
         expectedCount: eligible,
         cohortHash: current.cohortHash,
+        ...(detectionGrade ? { detectionGrade } : {}),
       });
       const pending = isApprovalPending(result);
-      onDone({ reason, pending });
+      onDone(pending ? { reason, pending } : { reason, pending, detectionGrade: result.detectionGrade });
       onClose();
       if (pending) {
-        toast.info(`${APPROVAL_SUBMITTED_MESSAGE} No users were changed yet.`);
+        toast.info(
+          `${APPROVAL_SUBMITTED_MESSAGE} No users were changed yet.${detectionGrade ? ' The detections are graded confirmed abuse when it is approved.' : ''}`
+        );
         return;
       }
       showBulkResult(result, copy.done);

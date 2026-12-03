@@ -76,7 +76,7 @@ type DialogProps = Parameters<typeof UsersBulkActionDialog>[0];
 
 const renderDialog = (
   type: DialogProps['type'],
-  extra: Pick<DialogProps, 'initialBlockDomains' | 'initialReason'> = {}
+  extra: Pick<DialogProps, 'initialBlockDomains' | 'initialReason' | 'detectionGrade'> = {}
 ) => {
   const onClose = vi.fn();
   const onDone = vi.fn();
@@ -139,6 +139,53 @@ describe('UsersBulkActionDialog', () => {
     fireEvent.click(screen.getByTestId('undo-toast-undo-btn'));
     await waitFor(() => expect(callsTo('/api/admin/users/bulk/undo')[0][1]).toEqual({ batchId: 'batch-1' }));
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith('Restored 2 users'));
+  });
+
+  describe('with detections to grade', () => {
+    const detectionGrade = { items: [{ id: 'e'.repeat(24), expectedRevision: 3 }] };
+
+    it('sends them with the batch, passes on the grade report, and names the removed grades on undo', async () => {
+      apiPost.mockImplementation(async (url: string) => {
+        if (url.endsWith('/preview')) return { data: preview() };
+        if (url.endsWith('/execute')) return { data: executeResult({ detectionGrade: { graded: 1, notGraded: 0 } }) };
+        return { data: undoResult({ detectionGradesReverted: 1 }) };
+      });
+      const { onDone } = renderDialog('suspend', { detectionGrade });
+      await screen.findByTestId('admin-users-bulk-dry-run');
+      fireEvent.click(screen.getByTestId('admin-users-bulk-suspend-reason-input-preset-0'));
+      fireEvent.click(screen.getByTestId('admin-users-bulk-suspend-confirm-btn'));
+
+      await waitFor(() =>
+        expect(onDone).toHaveBeenCalledWith({
+          reason: 'Spam or bot account',
+          pending: false,
+          detectionGrade: { graded: 1, notGraded: 0 },
+        })
+      );
+      expect(callsTo('/api/admin/users/bulk/execute')[0][1]).toMatchObject({ detectionGrade });
+      fireEvent.click(await screen.findByTestId('undo-toast-undo-btn'));
+      await waitFor(() =>
+        expect(toastMock.success).toHaveBeenCalledWith('Restored 2 users and removed 1 detection grade(s)')
+      );
+    });
+
+    it('says the detections are graded on approval when the batch goes to approval', async () => {
+      apiPost.mockImplementation(async (url: string) => {
+        if (url.endsWith('/preview')) return { data: preview() };
+        return { data: { approvalId: 'd'.repeat(24), status: 'pending', expiresAt: new Date().toISOString() } };
+      });
+      const { onDone } = renderDialog('suspend', { detectionGrade });
+      await screen.findByTestId('admin-users-bulk-dry-run');
+      fireEvent.click(screen.getByTestId('admin-users-bulk-suspend-reason-input-preset-0'));
+      fireEvent.click(screen.getByTestId('admin-users-bulk-suspend-confirm-btn'));
+
+      await waitFor(() =>
+        expect(toastMock.info).toHaveBeenCalledWith(
+          expect.stringContaining('The detections are graded confirmed abuse when it is approved.')
+        )
+      );
+      expect(onDone).toHaveBeenCalledWith({ reason: 'Spam or bot account', pending: true });
+    });
   });
 
   it('reports a 202 as submitted for approval and offers no undo', async () => {

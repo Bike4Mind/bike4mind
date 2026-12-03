@@ -4,6 +4,7 @@ import type { DetectionCaseAction, DetectionCaseBrief } from '@bike4mind/common'
 import {
   ADMIN_USERS_BULK_ACTION_PERMISSIONS,
   type AdminUsersBulkActionType,
+  type AdminUsersBulkDetectionGrade,
 } from '@bike4mind/server-utils/app/utils/adminUsersBulk';
 import { AdminPermissionAction } from './shared/MissingPermission';
 import type { AdminReasonDraft } from './shared/adminReason';
@@ -12,7 +13,8 @@ import { UsersBulkActionDialog, type UsersBulkActionOutcome } from './Users/List
 /**
  * Acting on a case brief's recommendation from the review dialog. It reuses the users bulk flow
  * (apps/client/app/components/admin/Users/List/UsersBulkActionDialog.tsx) for the dry run, the audit
- * reason, the approval gate and the undo window; the caller grades the detection once that confirms.
+ * reason, the approval gate and the undo window. The detections ride in the same request and are graded
+ * by the server as part of the batch, so an approval that is rejected grades nothing and Undo removes the grades.
  */
 
 export type CaseBriefAccountAction = Extract<DetectionCaseAction, { kind: 'suspend' | 'block_domain' }>;
@@ -61,7 +63,8 @@ export const CaseBriefActionButton: React.FC<{
       )}
     </AdminPermissionAction>
     <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
-      Opens a dry run of the accounts it changes. Once you confirm there, this detection is graded confirmed abuse.
+      Opens a dry run of the accounts it changes. Once you confirm there, this detection is graded confirmed abuse;
+      undoing the action removes that grade.
     </Typography>
   </Stack>
 );
@@ -69,10 +72,12 @@ export const CaseBriefActionButton: React.FC<{
 export const CaseBriefActionDialog: React.FC<{
   action: CaseBriefAccountAction;
   reason: AdminReasonDraft;
+  detectionGrade?: AdminUsersBulkDetectionGrade;
   onClose: () => void;
   onConfirmed: (outcome: UsersBulkActionOutcome) => void;
-}> = ({ action, reason, onClose, onConfirmed }) => (
+}> = ({ action, reason, detectionGrade, onClose, onConfirmed }) => (
   <UsersBulkActionDialog
+    detectionGrade={detectionGrade}
     type={BULK_ACTION_TYPE[action.kind]}
     target={{ kind: 'ids', userIds: [...action.userIds] }}
     initialBlockDomains={action.kind === 'block_domain'}

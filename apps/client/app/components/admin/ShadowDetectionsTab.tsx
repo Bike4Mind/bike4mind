@@ -1092,21 +1092,17 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   };
 
   /** Records the verdict; the ids it graded, or null when this row conflicted and must be re-read. */
-  const record = async (
-    reason: string,
-    verdictToRecord: ShadowDetectionVerdict | null = verdict
-  ): Promise<string[] | null> => {
-    if (!verdictToRecord) return null;
+  const record = async (reason: string): Promise<string[] | null> => {
+    if (!verdict) return null;
     setConflictChoice(null);
     setFailureChoice(null);
     if (!applyRelated) {
-      // The assessment is credited only for the verdict it proposed, not one a brief action records.
-      const aiOrigin = verdictToRecord === verdict ? forRow(aiOriginChoice) : null;
+      const aiOrigin = forRow(aiOriginChoice);
       const assessmentId = forRow(latestAssessmentChoice) ?? advisoryAssessmentId;
       const result = await single.mutateAsync({
         id: row.id,
         expectedRevision: row.revision,
-        verdict: verdictToRecord,
+        verdict,
         reason,
         ...(aiOrigin && assessmentId
           ? {
@@ -1127,7 +1123,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
     const targets = [row, ...related];
     const result = await bulk.mutateAsync({
       items: targets.map(target => ({ id: target.id, expectedRevision: target.revision })),
-      verdict: verdictToRecord,
+      verdict,
       reason,
     });
     onBulkResult(result);
@@ -1149,25 +1145,27 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   const briefAction = brief ? caseBriefAccountAction(brief) : null;
   // Held here, outside the form, which remounts whenever the reason is re-seeded.
   const [briefActionRowId, setBriefActionRowId] = useState<string | null>(null);
-  // The accounts are already changed (or awaiting approval) by now; a failed grade stays on screen to retry.
-  const gradeAfterBriefAction = async ({ reason, pending: awaitingApproval }: UsersBulkActionOutcome) => {
-    if (row.verdict === 'confirmed_abuse' && !applyRelated) {
+  // Graded by the server as part of the bulk batch, so a rejected approval or an Undo leaves no grade.
+  const briefGradeItems = (applyRelated ? [row, ...related] : [row])
+    .filter(target => target.verdict !== 'confirmed_abuse')
+    .map(target => ({ id: target.id, expectedRevision: target.revision }));
+  const afterBriefAction = ({ pending: awaitingApproval, detectionGrade }: UsersBulkActionOutcome) => {
+    if (awaitingApproval || briefGradeItems.length === 0) {
       onClose();
       return;
     }
-    try {
-      if (await record(reason, 'confirmed_abuse')) {
-        onClose();
-        return;
-      }
-    } catch (gradeError) {
-      const done = awaitingApproval ? 'Submitted for approval' : 'The accounts were changed';
-      setFailureChoice({
-        rowId: row.id,
-        value: `${done}, but confirmed abuse was not recorded: ${getErrorMessage(gradeError)}`,
-      });
+    const notGraded = !detectionGrade || detectionGrade.failed ? briefGradeItems.length : detectionGrade.notGraded;
+    if (notGraded === 0) {
+      onClose();
+      return;
     }
-    // Re-picked so the Record button retries the grade the brief action meant to record.
+    setFailureChoice({
+      rowId: row.id,
+      value: !detectionGrade
+        ? 'No account was changed, so no detection was graded.'
+        : `The accounts were updated, but ${notGraded === 1 ? '1 detection was' : `${notGraded} detections were`} not graded confirmed abuse. Record the verdict here.`,
+    });
+    // Picked so Record grades what the brief action meant to, against the refreshed revisions.
     pickVerdict('confirmed_abuse');
   };
 
@@ -1177,8 +1175,9 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
         <CaseBriefActionDialog
           action={briefAction}
           reason={caseBriefReason(brief)}
+          detectionGrade={briefGradeItems.length > 0 ? { items: briefGradeItems } : undefined}
           onClose={() => setBriefActionRowId(null)}
-          onConfirmed={outcome => void gradeAfterBriefAction(outcome)}
+          onConfirmed={afterBriefAction}
         />
       )}
       <ActionDialog
@@ -1187,7 +1186,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
           if (!pending) onClose();
         }}
         title={title}
-        description="Grading measures the detector; it changes nothing on the account. There is no undo: to correct a verdict, record another one. Every verdict stays in the history."
+        description="Grading measures the detector; it changes nothing on the account. A verdict recorded here has no undo: to correct it, record another one. Every verdict stays in the history."
         reasonPresets={ADMIN_REASON_PRESETS.shadowDetectionVerdict}
         initialReason={reasonSeed}
         formKey={formKey}

@@ -8,6 +8,7 @@ import {
   type AdminUsersBulkExecuteRequest,
   type AdminUsersBulkResult,
   blocksEmailDomains,
+  gradesDetections,
 } from '../../app/utils/adminUsersBulk';
 import type { AccountSubscriptionCancellation } from '../../billing/cancelAccountSubscriptions';
 import { emailDomainsOf } from './emailDomains';
@@ -31,6 +32,7 @@ import {
   idempotencyKey,
   undoKey,
   userOwnerKey,
+  type GradeBatchDetections,
   type RunInTransaction,
   type UndoRecord,
   type UserUndoSnapshot,
@@ -65,6 +67,8 @@ export type ExecuteDeps = ResolveDeps & {
     batchId: string,
     deadline: number
   ) => Promise<AccountSubscriptionCancellation>;
+  /** Runs the request's detectionGrade after the users commit. Its failure never fails the batch. */
+  gradeDetections: GradeBatchDetections;
   logger?: UsersBulkLogger;
   now?: () => Date;
   newBatchId?: () => string;
@@ -390,6 +394,11 @@ export async function executeAdminUsersBulk(
   }
 
   const remaining = users.length - attempted;
+  const detectionGrade = await gradeDetectionsOf(
+    request,
+    { batchId, actorId: actor.id, inTargetState: attempted - failed.length },
+    deps
+  );
   const canceledSubscriptions = [
     ...snapshots.flatMap(s =>
       s.canceledSubscriptions ? [{ userId: s.userId, subscriptionIds: s.canceledSubscriptions }] : []
@@ -408,6 +417,7 @@ export async function executeAdminUsersBulk(
     blockedDomains,
     canceledSubscriptions: canceledSubscriptions.reduce((sum, entry) => sum + entry.subscriptionIds.length, 0),
     subscriptionCancelFailures,
+    ...(detectionGrade ? { detectionGrade } : {}),
   };
 
   const stored = await deps.store
@@ -439,6 +449,7 @@ export async function executeAdminUsersBulk(
         blockedDomains,
         canceledSubscriptions,
         subscriptionCancelFailures,
+        ...(detectionGrade ? { detectionGrade } : {}),
         // A failed user's own entry rolled back with it, so this is the only record of the failure.
         failed,
       },
@@ -448,6 +459,26 @@ export async function executeAdminUsersBulk(
     );
 
   return result;
+}
+
+/**
+ * Grades the request's detections once the batch has run. Skipped when no account ended in the
+ * requested state (every attempted user failed), since then nothing confirmed the abuse. Never throws:
+ * the users are committed, so a grading failure is reported, not raised.
+ */
+async function gradeDetectionsOf(
+  request: AdminUsersBulkExecuteRequest,
+  { batchId, actorId, inTargetState }: { batchId: string; actorId: string; inTargetState: number },
+  deps: Pick<ExecuteDeps, 'gradeDetections' | 'logger'>
+): Promise<AdminUsersBulkResult['detectionGrade']> {
+  const items = request.detectionGrade?.items;
+  if (!items || !gradesDetections(request.action) || inTargetState === 0) return undefined;
+  try {
+    return await deps.gradeDetections({ items, reason: request.reason, reviewerId: actorId, batchId });
+  } catch (error) {
+    deps.logger?.error('Users bulk detection grading failed after the batch committed', { batchId, error });
+    return { graded: 0, notGraded: items.length, failed: true };
+  }
 }
 
 async function blockDomainsOf(users: readonly BulkUser[], batchId: string, deps: ExecuteDeps): Promise<string[]> {

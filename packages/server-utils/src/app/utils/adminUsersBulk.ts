@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { AdminActionReasonSchema, type AdminPermissionId } from '@bike4mind/common';
+import {
+  AdminActionReasonSchema,
+  shadowDetectionBulkVerdictRequestSchema,
+  type AdminPermissionId,
+} from '@bike4mind/common';
 import { AdminUsersFilterSchema } from './adminUsersFilter';
 
 /**
@@ -75,6 +79,10 @@ export const AdminUsersBulkPreviewRequestSchema = z.object({
 });
 export type AdminUsersBulkPreviewRequest = z.infer<typeof AdminUsersBulkPreviewRequestSchema>;
 
+/** Actions that confirm abuse on the accounts, so a batch of them may grade detections confirmed_abuse. */
+export const gradesDetections = (action: AdminUsersBulkAction): boolean =>
+  action.type === 'suspend' || action.type === 'contain';
+
 /** True when the action includes Contain's email-domain step. */
 export const blocksEmailDomains = (action: AdminUsersBulkAction): boolean =>
   action.type === 'contain' && action.blockEmailDomains === true;
@@ -113,6 +121,16 @@ export type AdminUsersBulkPreview = {
   sample: { id: string; name: string | null; email: string | null }[];
 };
 
+/**
+ * Detections to grade confirmed_abuse as part of a suspend or contain batch (a detection case brief's
+ * action), with the batch's own reason. Riding in the request, it reaches an approval's params, so an
+ * approved batch grades when it runs and a rejected one grades nothing; the batch's undo removes the grades.
+ */
+export const AdminUsersBulkDetectionGradeSchema = z.object({
+  items: shadowDetectionBulkVerdictRequestSchema.shape.items,
+});
+export type AdminUsersBulkDetectionGrade = z.infer<typeof AdminUsersBulkDetectionGradeSchema>;
+
 export const AdminUsersBulkExecuteRequestSchema = AdminUsersBulkPreviewRequestSchema.extend({
   /** Same rule as every reason-required admin write (composed client-side with composeAdminReason). */
   reason: AdminActionReasonSchema,
@@ -122,6 +140,10 @@ export const AdminUsersBulkExecuteRequestSchema = AdminUsersBulkPreviewRequestSc
   expectedCount: z.number().int().min(1).max(ADMIN_USERS_BULK_MAX),
   /** The preview's `cohortHash`; a different set of eligible users at execute time is a 409. */
   cohortHash: z.string().regex(/^[a-f0-9]{64}$/, 'Not a valid cohort hash'),
+  detectionGrade: AdminUsersBulkDetectionGradeSchema.optional(),
+}).refine(request => !request.detectionGrade || gradesDetections(request.action), {
+  message: 'Only a suspend or contain action can grade detections',
+  path: ['detectionGrade'],
 });
 export type AdminUsersBulkExecuteRequest = z.infer<typeof AdminUsersBulkExecuteRequestSchema>;
 
@@ -138,6 +160,12 @@ export const AdminUsersBulkResultSchema = z.object({
   blockedDomains: z.array(z.string()),
   canceledSubscriptions: z.number(),
   subscriptionCancelFailures: z.array(z.object({ userId: z.string(), error: z.string() })),
+  /**
+   * The request's detectionGrade, run after the users committed: `graded` counts records graded or
+   * already confirmed, `notGraded` those changed since selected, gone or errored. `failed` when the
+   * grading step itself threw; the accounts are changed either way.
+   */
+  detectionGrade: z.object({ graded: z.number(), notGraded: z.number(), failed: z.boolean().optional() }).optional(),
 });
 export type AdminUsersBulkResult = z.infer<typeof AdminUsersBulkResultSchema>;
 
@@ -154,4 +182,6 @@ export type AdminUsersBulkUndoResult = {
   remaining: number;
   /** Stripe subscription ids the batch canceled. Undo lifts the ban but cannot reinstate these. */
   subscriptionsNotRestored: string[];
+  /** Detections whose confirmed_abuse grade from this batch was removed. */
+  detectionGradesReverted?: number;
 };
