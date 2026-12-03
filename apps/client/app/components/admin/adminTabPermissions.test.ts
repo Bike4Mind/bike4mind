@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  ANALYTICS_PAGE_READ,
+  CREDITS_ANALYTICS_READ,
   CREDITS_PAGE_READ,
   meetsAdminPermissionRequirement,
   MODERATION_PAGE_READ,
@@ -82,9 +84,18 @@ describe('canOpenAdminTab', () => {
   });
 
   it('opens the reporting tabs to a support reader and not to other delegates', () => {
-    for (const tab of [AdminTab.Analytics, AdminTab.ModelMetrics, AdminTab.SlackMetrics, AdminTab.Revenue]) {
+    for (const tab of [AdminTab.Analytics, AdminTab.ModelMetrics, AdminTab.SlackMetrics]) {
       expect(canOpenAdminTab(delegate('support:read'), tab)).toBe(true);
       expect(canOpenAdminTab(delegate('settings:manage', 'users:moderate', 'credits:adjust'), tab)).toBe(false);
+    }
+  });
+
+  it('opens Dashboard, Revenue and Credits to an analytics reader and not to a support reader or other delegates', () => {
+    for (const tab of [AdminTab.Dashboard, AdminTab.Revenue, AdminTab.CreditAnalytics]) {
+      expect(canOpenAdminTab(delegate('analytics:read'), tab)).toBe(true);
+      expect(
+        canOpenAdminTab(delegate('support:read', 'settings:manage', 'users:moderate', 'credits:adjust'), tab)
+      ).toBe(false);
     }
   });
 
@@ -126,6 +137,8 @@ const NAMED_REQUIREMENTS: Record<string, AdminPermissionRequirement> = {
   SETTINGS_PAGE_READ,
   MODERATION_PAGE_READ,
   CREDITS_PAGE_READ,
+  ANALYTICS_PAGE_READ,
+  CREDITS_ANALYTICS_READ,
 };
 
 const routeSource = (route: string) => readFileSync(path.join(PAGES_API, route), 'utf8');
@@ -262,6 +275,31 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
   ],
   [AdminTab.ModelMetrics, ['GET admin/analytics.ts', 'GET admin/model-metrics.ts', 'GET admin/spend.ts']],
   [AdminTab.SlackMetrics, ['GET admin/event-metrics.ts']],
+  [
+    AdminTab.Dashboard,
+    [
+      'GET admin/analytics/overview.ts',
+      'GET admin/action-counts.ts',
+      'GET admin/spend.ts',
+      'GET admin/spend-explorer/features.ts',
+      'GET admin/revenue.ts',
+    ],
+  ],
+  [
+    AdminTab.CreditAnalytics,
+    [
+      'GET admin/credit-economy.ts',
+      'GET admin/elevenlabs-usage.ts',
+      'GET admin/model-prices.ts',
+      'GET admin/platform-usage.ts',
+      'GET admin/platform-usage/endpoints.ts',
+      'GET admin/provider-invoices.ts',
+      'GET admin/side-apps/index.ts',
+      'GET admin/side-apps/[clientId]/users.ts',
+      'GET admin/spend-reconciliation.ts',
+      'GET admin/usage-margin.ts',
+    ],
+  ],
   [
     AdminTab.Revenue,
     [
