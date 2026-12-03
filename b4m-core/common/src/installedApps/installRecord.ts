@@ -45,6 +45,8 @@ export type AppCapabilityDecline = z.infer<typeof AppCapabilityDeclineSchema>;
 export const APP_DISABLE_REASONS = [
   /** The install's organization turned the installed-apps feature off. */
   'organization_setting',
+  /** The platform turned installed apps (or artifacts) off. */
+  'platform_setting',
   /** The owner can no longer read the artifact (for example, they left the organization). */
   'access_lost',
   /** An organization admin paused the install. */
