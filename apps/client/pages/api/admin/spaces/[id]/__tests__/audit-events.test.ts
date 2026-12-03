@@ -66,17 +66,29 @@ describe('GET /api/admin/spaces/[id]/audit-events', () => {
     expect(mocks.listBySpace).toHaveBeenCalledWith('space-1', { limit: 50, before: undefined });
   });
 
-  it('passes limit and before through', async () => {
-    await call({ id: 'space-1', limit: '10', before: '2026-01-02T03:04:05.000Z' });
-    expect(mocks.listBySpace).toHaveBeenCalledWith('space-1', {
-      limit: 10,
-      before: new Date('2026-01-02T03:04:05.000Z'),
-    });
+  it('returns a nextCursor on a full page that round-trips back into the query', async () => {
+    const createdAt = new Date('2026-01-02T03:04:05.678Z');
+    const id = '65a1b2c3d4e5f60718293a4b';
+    mocks.listBySpace.mockResolvedValueOnce([{ id, createdAt, action: 'member.joined' }]);
+    const first = (await call({ id: 'space-1', limit: '1' }))._getJSONData();
+    expect(first.nextCursor).toEqual(expect.any(String));
+
+    mocks.listBySpace.mockResolvedValueOnce([]);
+    await call({ id: 'space-1', limit: '1', cursor: first.nextCursor });
+    expect(mocks.listBySpace).toHaveBeenLastCalledWith('space-1', { limit: 1, before: { createdAt, id } });
   });
 
-  it('rejects an over-cap limit and a bad cursor', async () => {
+  it('omits nextCursor on a short page', async () => {
+    const res = await call({ id: 'space-1', limit: '10' });
+    expect(res._getJSONData().nextCursor).toBeUndefined();
+  });
+
+  it('rejects an over-cap limit and a malformed cursor with 400', async () => {
+    const bad = (t: unknown, i: unknown) => Buffer.from(JSON.stringify({ t, i })).toString('base64url');
     await expect(call({ id: 'space-1', limit: '201' })).rejects.toThrow();
-    await expect(call({ id: 'space-1', before: 'nope' })).rejects.toThrow();
+    for (const cursor of ['nope', bad('x', 'abc'), bad(1, 'not-an-object-id'), bad(null, null)]) {
+      await expect(call({ id: 'space-1', cursor })).rejects.toMatchObject({ statusCode: 400 });
+    }
     expect(mocks.listBySpace).not.toHaveBeenCalled();
   });
 

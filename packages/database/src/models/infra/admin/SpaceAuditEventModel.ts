@@ -35,7 +35,12 @@ const schema = new Schema<SpaceAuditEventDoc>(
   { versionKey: false, strict: 'throw' }
 );
 
-schema.index({ spaceId: 1, createdAt: -1 });
+schema.index({ spaceId: 1, createdAt: -1, _id: -1 });
+schema.index({ actorUserId: 1, _id: 1 }, { name: 'space_audit_actor_locators' });
+schema.index(
+  { targetUserId: 1, _id: 1 },
+  { name: 'space_audit_target_locators', partialFilterExpression: { targetUserId: { $exists: true } } }
+);
 schema.pre(
   [
     'updateOne',
@@ -67,10 +72,20 @@ export class SpaceAuditRepository implements ISpaceAuditRepository {
     await this.model.create({ ...parsed, createdAt: new Date() });
   }
 
-  async listBySpace(spaceId: string, { limit, before }: { limit: number; before?: Date }) {
+  async listBySpace(spaceId: string, { limit, before }: { limit: number; before?: { createdAt: Date; id: string } }) {
     const capped = Math.min(Math.max(Math.floor(limit), 1), SPACE_AUDIT_LIST_MAX);
     const docs = await this.model
-      .find({ spaceId, ...(before ? { createdAt: { $lt: before } } : {}) })
+      .find({
+        spaceId,
+        ...(before
+          ? {
+              $or: [
+                { createdAt: { $lt: before.createdAt } },
+                { createdAt: before.createdAt, _id: { $lt: new mongoose.Types.ObjectId(before.id) } },
+              ],
+            }
+          : {}),
+      })
       .sort({ createdAt: -1, _id: -1 })
       .limit(capped)
       .lean();

@@ -132,6 +132,9 @@ export interface ISpaceAuditEvent extends SpaceAuditEventInput {
 /** Append-only: there is deliberately no update or delete. */
 export interface ISpaceAuditRepository {
   record: (event: SpaceAuditEventInput) => Promise<void>;
-  /** Newest first. `limit` is capped at 200; `before` returns only events older than that instant. */
-  listBySpace: (spaceId: string, options: { limit: number; before?: Date }) => Promise<ISpaceAuditEvent[]>;
+  /** Newest first. `limit` is capped at 200; `before` returns only events strictly after it in that order. */
+  listBySpace: (
+    spaceId: string,
+    options: { limit: number; before?: { createdAt: Date; id: string } }
+  ) => Promise<ISpaceAuditEvent[]>;
 }
