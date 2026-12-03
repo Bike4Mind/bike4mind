@@ -1,8 +1,7 @@
 import { withholdAdminRole } from '../auth/apiKeyAdminScope';
-import type { IUserDocument, ModelBackend } from '@bike4mind/common';
-import { userRepository } from '@bike4mind/database';
-import { NotFoundError } from '@bike4mind/utils';
-import { createModelAdmission } from './meterPlatformCompletion';
+import { NotFoundError, type IUserDocument, type ModelBackend } from '@bike4mind/common';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { createModelAdmission } from './modelAdmission';
 
 /** Shared by media services so API, tool and queue callers enforce the same admission rule. */
 export async function assertMediaModelAdmission(

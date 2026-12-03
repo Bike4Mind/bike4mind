@@ -30,7 +30,6 @@ const mockDlqUrls = vi.hoisted(() => ({
   'deep-agent-wake': 'https://sqs.us-east-2.amazonaws.com/123456789/deepAgentWakeQueueDLQ',
   'sre-fix': 'https://sqs.us-east-2.amazonaws.com/123456789/sreFixQueueDLQ',
   'sre-job': 'https://sqs.us-east-2.amazonaws.com/123456789/sreJobQueueDLQ',
-  'secops-triage': 'https://sqs.us-east-2.amazonaws.com/123456789/secopsTriageQueueDLQ',
   'overwatch-analytics': 'https://sqs.us-east-2.amazonaws.com/123456789/overwatchAnalyticsQueueDLQ',
   'agent-continuation': 'https://sqs.us-east-2.amazonaws.com/123456789/agentContinuationQueueDLQ',
   'optihashi-run-completion': 'https://sqs.us-east-2.amazonaws.com/123456789/optihashiRunCompletionQueueDLQ',
@@ -51,6 +50,7 @@ const mockDlqUrls = vi.hoisted(() => ({
     [
       'young-account-spend-alert',
       'api-probe-detector',
+      'detection-clear-case-digest',
       'cloud-security-scan',
       'image-moderation-review-sweep',
       'spend-monitor',
@@ -71,6 +71,8 @@ const mockDlqUrls = vi.hoisted(() => ({
       'completion-events',
       'business-metric-alerts',
       'side-app-health-alerts',
+      'status-tick',
+      'integration-health-check',
       'alarm-handler',
     ].map(label => [label, `https://sqs.us-east-2.amazonaws.com/123456789/${label}`])
   ),
@@ -104,7 +106,6 @@ const mockSourceQueueUrls = vi.hoisted(() => ({
   deepAgentWakeQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/deepAgentWakeQueue',
   sreFixQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/sreFixQueue',
   sreJobQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/sreJobQueue',
-  secopsTriageQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/secopsTriageQueue',
   overwatchAnalyticsQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/overwatchAnalyticsQueue',
   agentContinuationQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/agentContinuationQueue',
   optihashiRunCompletionQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/optihashiRunCompletionQueue',
@@ -190,7 +191,6 @@ describe('dlqRegistry', () => {
 
     it('classifies replay safety from what the consumer does', () => {
       expect(getDlqByLabel('fab-file-chunk')?.replay).toBe('safe');
-      expect(getDlqByLabel('secops-triage')?.replay).toBe('unsafe');
       expect(getDlqByLabel('fab-file-vectorize')?.replay).toBe('side-effects');
       expect(getDlqByLabel('webhook-delivery')?.replay).toBe('unsafe');
       expect(getDlqByLabel('account-data-export')?.replay).toBe('unsafe');
@@ -222,6 +222,7 @@ describe('dlqRegistry', () => {
       expect(byLabel('spend-monitor')).toBeUndefined();
       expect(byLabel('young-account-spend-alert')).toBeUndefined();
       expect(byLabel('api-probe-detector')).toBeUndefined();
+      expect(byLabel('detection-clear-case-digest')).toBeUndefined();
     });
 
     it('includes tavern-heartbeat entry', () => {

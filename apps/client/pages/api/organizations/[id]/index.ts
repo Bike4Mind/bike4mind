@@ -1,7 +1,12 @@
 import { z } from 'zod';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
-import { organizationRepository } from '@bike4mind/database/infra';
+import {
+  organizationRepository,
+  orgSlackWorkspaceRepository,
+  slackChannelConfigRepository,
+  SlackFeedbackChannel,
+} from '@bike4mind/database/infra';
 import {
   creditLotRepository,
   creditTransactionRepository,
@@ -36,6 +41,7 @@ import { parseAdminActionReason, recordAdminActionFromRequest } from '@bike4mind
 import { Request } from 'express';
 import { subscriptionRepository } from '@bike4mind/server-utils/models/Subscription';
 import { recordOrganizationAuditEvent } from '@bike4mind/server-utils/utils/organizationAudit';
+import { fenceOrgSlackWorkspace } from '@bike4mind/server-utils/integrations/slack/fenceOrgSlackWorkspace';
 import { SubscriptionOwnerType } from '@bike4mind/server-utils/lib/subscriptions/types';
 
 const updateOrgBodySchema = z.object({
@@ -235,7 +241,7 @@ const handler = baseApi()
     // must commit together, or a partial failure leaves dangling group or lake access or an org that
     // never actually deletes.
     // Repositories join the session automatically via transactionAsyncLocalStorage.
-    const { revokedApiKeyIds } = await withTransaction(async () => {
+    const { revokedApiKeyIds } = await withTransaction(async session => {
       const organization = await organizationRepository.findById(id);
       const result = await organizationService.deleteOrganization(
         req.user!,
@@ -267,6 +273,20 @@ const handler = baseApi()
         }
       );
       await orgDomainClaimRepository.deleteByOrganization(id);
+
+      // The linked Slack workspace and the opt-ins granted through it end with the org, as on disconnect.
+      const slackWorkspace = await orgSlackWorkspaceRepository.findByOrganizationId(id);
+      if (slackWorkspace) {
+        await fenceOrgSlackWorkspace(slackWorkspace, session);
+        await SlackFeedbackChannel.updateMany(
+          { workspaceId: slackWorkspace.id },
+          { $set: { enabled: false } },
+          { runValidators: true }
+        );
+        await slackChannelConfigRepository.clearApiPostingBySlackTeamId(slackWorkspace.slackTeamId);
+        await slackChannelConfigRepository.clearAppReadBySlackTeamId(slackWorkspace.slackTeamId);
+        await orgSlackWorkspaceRepository.delete(slackWorkspace.id);
+      }
       await recordAdminActionFromRequest(req, {
         action: 'org.deleted',
         actorScope: 'organization',

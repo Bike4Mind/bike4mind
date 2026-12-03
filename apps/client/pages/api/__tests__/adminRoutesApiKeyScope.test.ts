@@ -63,7 +63,6 @@ vi.mock('@bike4mind/services', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/services')>();
   return {
     ...actual,
-    userApiKeyService: { validateUserApiKey: validateUserApiKeyMock },
     userService: { ...actual.userService, adminRevokeUserSessions: revokeSessionsMock },
     tagService: { update: tagUpdateMock },
     fabFilesService: { toggleTags: toggleTagsMock },
@@ -71,7 +70,14 @@ vi.mock('@bike4mind/services', async importOriginal => {
     dataLakeService: { ...actual.dataLakeService, assertCanWriteDataLakeTags: vi.fn().mockResolvedValue(undefined) },
   };
 });
+vi.mock('@bike4mind/services/userApiKeyService/validate', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  validateUserApiKey: validateUserApiKeyMock,
+}));
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', () => ({
+  userApiKeyRepository: {},
+}));
 vi.mock('@bike4mind/database', () => ({
   User: { findById: findUserMock },
   blockedIPRepository: { list: listBlockedMock },
@@ -99,6 +105,22 @@ vi.mock('@bike4mind/database', () => ({
     markAsRead: markAsReadMock,
   },
   withTransaction: async (fn: () => unknown) => fn(),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { findById: findUserMock },
+  userRepository: { findById: (...args: unknown[]) => findUserMock(...args) },
+}));
+vi.mock('@bike4mind/database/models/auth/BlockedIPModel', () => ({
+  blockedIPRepository: { list: listBlockedMock },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', () => ({
+  authSessionRepository: {},
 }));
 vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: () => ({ can: () => true }) }));
 vi.mock('@bike4mind/server-utils/dataLakes/lakeConfigAuditDb', () => ({ lakeConfigAuditDb: {} }));

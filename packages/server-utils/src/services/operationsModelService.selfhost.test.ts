@@ -20,13 +20,14 @@ const {
   mockGetDefaultImageModel: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   AdminSettings: mockAdminSettings,
-  apiKeyRepository: {},
   adminSettingsRepository: {},
 }));
-vi.mock('@bike4mind/services', () => ({
-  apiKeyService: { getEffectiveLLMApiKeys: mockGetEffectiveLLMApiKeys, getEffectiveApiKey: vi.fn() },
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: {} }));
+vi.mock('@bike4mind/auth/apiKeyService', () => ({
+  getEffectiveLLMApiKeys: mockGetEffectiveLLMApiKeys,
+  getEffectiveApiKey: vi.fn(),
 }));
 // buildApiKeyTable comes from the REAL module, not a stub: it is what decides
 // which providers this service can see, and a hand-rolled copy here would be free
@@ -41,7 +42,7 @@ vi.mock('@bike4mind/observability', () => ({
     return mockLogger;
   }),
 }));
-vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: vi.fn() }));
+vi.mock('@bike4mind/utils/settings', () => ({ getSettingsByNames: vi.fn() }));
 vi.mock('../utils/modelResolvers', () => ({
   DEFAULT_OPERATIONS_IMAGE_MODEL: 'flux-3-image-klein',
   getDefaultImageModel: mockGetDefaultImageModel,

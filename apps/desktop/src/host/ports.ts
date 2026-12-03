@@ -55,6 +55,7 @@ export type HostAuth = Pick<AuthService, 'getApiClient' | 'getState'>;
 export type HostMachineTools = {
   browser?: ChatServiceDeps['browser'];
   screen?: ChatServiceDeps['screen'];
+  clientTools?: ChatServiceDeps['clientTools'];
   simulator?: ChatServiceDeps['simulator'];
   model?: ChatServiceDeps['model'];
   prepareImage?: ChatServiceDeps['prepareImage'];
@@ -101,8 +102,8 @@ export type HostCollaborators = Pick<
 > & {
   /** Read per call: the monitor is built from the runtime's own store and service, so it exists only after them. */
   pullRequests?(): HostPullRequests;
+  /** Saved model servers' names by id, for the local usage breakdown; see LocalUsageService. */
+  modelServerNames?(): Promise<ReadonlyMap<string, string>>;
 };
 
-export type HostHooks = Pick<ChatServiceDeps, 'sessionClosed' | 'releaseSessionTerminals'> & {
-  observeStream?(event: ChatStreamEvent): void;
-};
+export type HostHooks = Pick<ChatServiceDeps, 'sessionClosed' | 'releaseSessionTerminals'>;

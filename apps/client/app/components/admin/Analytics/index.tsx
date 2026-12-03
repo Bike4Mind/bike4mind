@@ -15,6 +15,7 @@ import type {
   AnalyticsRange,
   TopAccountRow,
 } from '@client/app/utils/analyticsOverview';
+import type { AnalyticsCountryMeasure } from '@client/app/utils/analyticsByCountry';
 import {
   AdminPageHeader,
   SegmentedControl,
@@ -33,6 +34,8 @@ import { ActiveUsersSection } from './ActiveUsersSection';
 import { AcquisitionSection } from './AcquisitionSection';
 import { ActivationFunnelSection } from './ActivationFunnelSection';
 import { CohortsSection } from './CohortsSection';
+import { ByCountrySection } from './ByCountry/ByCountrySection';
+import { useAnalyticsByCountry } from './useAnalyticsByCountry';
 import { SignupsSection, type SignupWindowSelection } from './SignupsSection';
 import { CreditsSection, FeatureUsageSection, ModelUsageSection } from './UsageSections';
 import { TopAccountsSection } from './TopAccountsSection';
@@ -41,8 +44,10 @@ import { useAnalyticsTopAccounts } from './useAnalyticsTopAccounts';
 import {
   ANALYTICS_SEARCH_KEYS,
   readAcquisitionControls,
+  readCountryMeasure,
   readAnalyticsFilters,
   writeAcquisitionControls,
+  writeCountryMeasure,
   writeAnalyticsFilters,
   type AcquisitionControls,
 } from './analyticsTabSearch';
@@ -190,6 +195,7 @@ const AnalyticsTab = () => {
   const [urlState, updateUrl] = useAdminListUrlState(ANALYTICS_SEARCH_KEYS);
   const query = readAnalyticsFilters(urlState.filters);
   const acquisitionControls = readAcquisitionControls(urlState.filters);
+  const countryMeasure = readCountryMeasure(urlState.filters);
   const [showMissing, setShowMissing] = useState(false);
 
   const customIncomplete = query.range === 'custom' && (!query.from || !query.to);
@@ -208,16 +214,40 @@ const AnalyticsTab = () => {
   const acquisitionQuery = useAcquisitionConversion(query, acquisitionControls, queryReady);
   const acquisitionStatus = isAxiosError(acquisitionQuery.error) ? acquisitionQuery.error.response?.status : undefined;
   const acquisitionRefused = acquisitionStatus === 422 ? getErrorMessage(acquisitionQuery.error) : undefined;
+  const byCountryQuery = useAnalyticsByCountry(
+    {
+      range: query.range,
+      from: query.from,
+      to: query.to,
+      compare: query.compare,
+      signups: query.signups,
+      measure: countryMeasure,
+    },
+    queryReady
+  );
 
   const setQuery = (patch: Partial<AnalyticsOverviewQuery>) =>
     updateUrl({
-      filters: { ...writeAnalyticsFilters({ ...query, ...patch }), ...writeAcquisitionControls(acquisitionControls) },
+      filters: {
+        ...writeAnalyticsFilters({ ...query, ...patch }),
+        ...writeAcquisitionControls(acquisitionControls),
+        ...writeCountryMeasure(countryMeasure),
+      },
     });
   const setAcquisitionControls = (patch: Partial<AcquisitionControls>) =>
     updateUrl({
       filters: {
         ...writeAnalyticsFilters(query),
         ...writeAcquisitionControls({ ...acquisitionControls, ...patch }),
+        ...writeCountryMeasure(countryMeasure),
+      },
+    });
+  const setCountryMeasure = (measure: AnalyticsCountryMeasure) =>
+    updateUrl({
+      filters: {
+        ...writeAnalyticsFilters(query),
+        ...writeAcquisitionControls(acquisitionControls),
+        ...writeCountryMeasure(measure),
       },
     });
   const setRange = (range: AnalyticsRange) => {
@@ -532,6 +562,17 @@ const AnalyticsTab = () => {
         onRetry={() => void acquisitionQuery.refetch()}
         onShowDefaultRange={showDefaultRange}
         onSelectRow={openAcquisitionRow}
+      />
+
+      <ByCountrySection
+        data={byCountryQuery.data}
+        loading={byCountryQuery.isPending && !byCountryQuery.isError}
+        error={byCountryQuery.isError}
+        updating={byCountryQuery.isPlaceholderData}
+        measure={countryMeasure}
+        onMeasureChange={setCountryMeasure}
+        onRetry={() => void byCountryQuery.refetch()}
+        onShowDefaultRange={showDefaultRange}
       />
 
       <CohortsSection signups={query.signups} />

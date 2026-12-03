@@ -38,8 +38,6 @@ vi.mock('@bike4mind/services', () => ({
     issueSession: (...args: any[]) => mockIssueSession(...args),
     revokeSession: vi.fn(),
   },
-  // Stand-in for accountState.accountBlockReasons, which assertAccountStateUsable reads.
-  userService: { accountBlockReasons: () => [] },
 }));
 
 const mockFindById = vi.fn();

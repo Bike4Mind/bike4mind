@@ -120,16 +120,18 @@ fun BriefScreen(graph: AppGraph, briefId: String?, onBack: () -> Unit, onOpenSes
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.brief_title)) },
-                navigationIcon = { TextButton(onClick = onBack, modifier = Modifier.testTag("brief-back-btn")) { Text(stringResource(R.string.action_back)) } },
+                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("brief-back-btn")) },
                 actions = {
-                    TextButton(
+                    TopBarIconButton(
+                        icon = R.drawable.ic_mic,
+                        label = stringResource(R.string.brief_followup_dictate),
                         onClick = {
                             val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                             if (allowed) model.dictation.start() else microphone.launch(Manifest.permission.RECORD_AUDIO)
                         },
                         enabled = !state.composing,
                         modifier = Modifier.testTag("brief-followup-dictate-btn"),
-                    ) { Text(stringResource(R.string.brief_followup_dictate)) }
+                    )
                 },
             )
         },

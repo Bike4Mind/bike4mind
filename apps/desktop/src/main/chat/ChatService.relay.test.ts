@@ -679,6 +679,50 @@ describe('ChatService session_send', () => {
     ]);
   });
 
+  it('does not start a relayed turn that was still being accepted when the service was disposed', async () => {
+    const sender = await codeSession('Sender');
+    const target = await codeSession('Target');
+
+    // The relayed send's first await is its read of the target, so holding that read open
+    // parks the turn mid-acceptance: past the queue, not yet registered as a running reply.
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let armed = false;
+    const realGet = store.get.bind(store);
+    vi.spyOn(store, 'get').mockImplementation(async id => {
+      if (armed && id === target.id) {
+        armed = false;
+        reached.resolve();
+        await release.promise;
+      }
+      return realGet(id);
+    });
+    const relayedSends: Promise<{ ok: boolean }>[] = [];
+    const realSend = service.send.bind(service);
+    vi.spyOn(service, 'send').mockImplementation((...args) => {
+      if (args[0] !== target.id) return realSend(...args);
+      armed = true;
+      const sent = realSend(...args);
+      relayedSends.push(sent);
+      return sent;
+    });
+
+    await service.send(sender.id, 'go');
+    await awaitStream(0);
+    requestSend(streams[0], target.id, 'arrives during shutdown', 'send-shutdown');
+    await reached.promise;
+
+    service.dispose();
+    const postsAtDispose = post.mock.calls.length;
+    release.resolve();
+
+    expect(relayedSends).toHaveLength(1);
+    const result = await relayedSends[0];
+    expect(result.ok).toBe(false);
+    expect(service.isSessionBusy(target.id)).toBe(false);
+    expect(post.mock.calls.length).toBe(postsAtDispose);
+  });
+
   describe('across projects', () => {
     let other: string;
 

@@ -4,6 +4,9 @@ const mocks = vi.hoisted(() => ({ alertFraudBlock: vi.fn(async () => undefined),
 vi.mock('@bike4mind/database', () => ({
   newAccountSpendCapAdapters: { adminSettings: { name: 'settings' }, personalSpendSince: mocks.personalSpendSince },
 }));
+vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
+  userLimitEventRepository: { record: vi.fn() },
+}));
 vi.mock('./fraudBlockAlert', () => ({ alertFraudBlock: mocks.alertFraudBlock }));
 
 import { newAccountSpendCapAdaptersWithAlert } from './newAccountSpendCapWithAlert';

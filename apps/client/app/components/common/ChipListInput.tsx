@@ -17,6 +17,8 @@ interface ChipListInputProps {
   color?: ColorPaletteProp;
   /** Returns the entry to store, or null/empty to drop it. */
   normalize?: (raw: string) => string | null;
+  /** Shown under the input when `normalize` rejects a non-empty entry; cleared on the next keystroke. */
+  rejectedMessage?: string;
 }
 
 const PASTE_SEPARATOR = /[,\s]+/;
@@ -33,16 +35,21 @@ export const ChipListInput: React.FC<ChipListInputProps> = ({
   readOnly = false,
   color = 'neutral',
   normalize,
+  rejectedMessage,
 }) => {
   const [draft, setDraft] = useState('');
+  const [rejected, setRejected] = useState<string[]>([]);
 
   const addEntries = useCallback(
     (raws: string[]) => {
       const next = [...values];
+      const dropped: string[] = [];
       for (const raw of raws) {
         const entry = (normalize ? normalize(raw) : raw.trim())?.trim();
         if (entry && !next.includes(entry)) next.push(entry);
+        else if (!entry && raw.trim()) dropped.push(raw.trim());
       }
+      setRejected(dropped);
       if (next.length !== values.length) onChange(next);
     },
     [normalize, onChange, values]
@@ -61,7 +68,10 @@ export const ChipListInput: React.FC<ChipListInputProps> = ({
           size="sm"
           placeholder={placeholder}
           value={draft}
-          onChange={e => setDraft(e.target.value)}
+          onChange={e => {
+            setDraft(e.target.value);
+            setRejected([]);
+          }}
           onKeyDown={e => {
             if (e.key === 'Enter' || e.key === ',') {
               e.preventDefault();
@@ -112,6 +122,11 @@ export const ChipListInput: React.FC<ChipListInputProps> = ({
             </Chip>
           ))}
         </Box>
+      )}
+      {rejectedMessage && rejected.length > 0 && (
+        <Typography level="body-xs" color="danger" sx={{ mt: 0.5 }} data-testid={`${testId}-rejected`}>
+          {rejectedMessage} Not added: {rejected.join(', ')}
+        </Typography>
       )}
       {helper && (
         <Typography level="body-xs" sx={{ mt: 0.5, color: 'text.tertiary' }}>

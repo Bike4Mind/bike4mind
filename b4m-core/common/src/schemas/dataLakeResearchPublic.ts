@@ -407,7 +407,9 @@ const ConfigHistoryEntryBaseShape = {
   undone_by_event_id: z
     .string()
     .nullable()
-    .describe('The row that undid this one. Null when this row was not undone, or the undoing row is outside the window.'),
+    .describe(
+      'The row that undid this one. Null when this row was not undone, or the undoing row is outside the window.'
+    ),
 };
 
 const ConfigHistoryConfigEntrySchema = z.object({
@@ -478,5 +480,19 @@ export type UndoConfigChangeResponse = z.infer<typeof UndoConfigChangeResponseSc
 // -- Path params -------------------------------------------------------------------------------
 
 export const ResearchConfigParamSchema = z.object({ id: z.string().min(1), config_id: z.string().min(1) });
+
+export const RESEARCH_SITE_LISTS = ['trusted', 'review', 'blocked', 'none'] as const;
+
+export const MoveResearchSiteRequestSchema = z
+  .object({
+    domain: z.string().min(1).max(2048).describe('A site host or address, such as `example.com`.'),
+    list: z
+      .enum(RESEARCH_SITE_LISTS)
+      .describe(
+        '`trusted` (Always use), `review` (Ask me first), `blocked` (Never use), or `none` to take it off all three.'
+      ),
+  })
+  .strict();
+export type MoveResearchSiteRequest = z.infer<typeof MoveResearchSiteRequestSchema>;
 export const ResearchRunParamSchema = z.object({ id: z.string().min(1), run_id: z.string().min(1) });
 export const ProposalParamSchema = z.object({ id: z.string().min(1), proposal_id: z.string().min(1) });

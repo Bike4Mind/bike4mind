@@ -4,7 +4,7 @@ import {
   liveShareTokens,
   type PublishedArtifactShareToken,
 } from '@bike4mind/database';
-import { requireEnv } from '@bike4mind/common';
+import { requireEnv, type PublishScopeTier } from '@bike4mind/common';
 import { Types } from 'mongoose';
 import * as z from 'zod';
 import { generateShareToken } from '@server/services/publish';
@@ -14,6 +14,7 @@ import {
   type PublicationPolicyContext,
 } from './organizationPolicy';
 import { PublishServiceError } from './publishServiceError';
+import { mayManagePublication } from './publicationControl';
 import { consumePublishAction, type PublishActor } from './publishRateLimit';
 
 /**
@@ -87,6 +88,8 @@ export interface RevokeShareLinkResult {
 
 interface ShareTokenArtifactLean extends PublicationPolicyContext {
   publicId: string;
+  tier: PublishScopeTier;
+  scopeId: string;
   ownerId: string;
   shareTokens?: PublishedArtifactShareToken[];
   visibility?: string;
@@ -111,8 +114,8 @@ async function loadOwnedArtifact(user: ShareLinkUser, publicId: string): Promise
   if (!publicId) throw new PublishServiceError(400, 'Missing publicId');
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null }).lean<ShareTokenArtifactLean>();
   if (!artifact) throw new PublishServiceError(404, 'Not found');
-  if (artifact.ownerId !== String(user.id) && !user.isAdmin) {
-    throw new PublishServiceError(403, 'Only the owner may manage this share link');
+  if (!(await mayManagePublication(artifact, user))) {
+    throw new PublishServiceError(403, "You don't have permission to manage this page");
   }
   return artifact;
 }

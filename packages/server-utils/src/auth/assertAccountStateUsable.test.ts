@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@bike4mind/services', () => ({
-  userService: {
-    accountBlockReasons: (user: { reason?: string }) => (user.reason ? [user.reason] : []),
-  },
+vi.mock('@bike4mind/services/userService/accountState', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  accountBlockReasons: (user: { reason?: string }) => (user.reason ? [user.reason] : []),
 }));
 
 vi.mock('../utils/errors', () => ({

@@ -88,7 +88,7 @@ Three cards show what people use. Rankings and totals cover the complete days in
 
 - **Usage by feature**: AI requests per day, stacked by feature. The six busiest features in the range get their own color, and everything else is grouped as **Other**.
 - **Requests by model**: the ten models with the most requests, with each model's share of all requests. **Open in Models** goes to **AI > Models** for latency, tokens and errors.
-- **Credits consumed**: credits charged per day. **Open in Credits** goes to the Credits page for spend by account and model. Analytics never shows a currency amount.
+- **Credits consumed**: credits charged per day. **Open in Credits** goes to the Credits page for spend by account and model. The Credits page is for full administrators only, so a delegated admin sees the button disabled, with the reason on hover. Analytics never shows a currency amount.
 
 ## Top organizations and users
 

@@ -25,9 +25,11 @@ import {
   OrgApiKeyGrantsSchema,
   PAYER_STANDINGS,
   type PayerStanding,
+  secureParameters,
+  BadRequestError,
+  ForbiddenError,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
-import { secureParameters, BadRequestError, ForbiddenError } from '@bike4mind/utils';
 import { encryptAtRest } from '@bike4mind/utils/security';
 import { randomBytes } from 'crypto';
 import { z } from 'zod';
@@ -462,8 +464,13 @@ const mintUserApiKey = async (
 
   // Count committed mints from every surface, without inheriting request identity or secrets.
   // Rotation keeps the same record and is deliberately not a creation event.
+  // The message must stay exact: the apiKeyCreationsFilter metric filter in infra/signupAlarms.ts matches it.
+  // Metadata is the owner id and mint source only, never email, IP or key material.
   try {
-    new Logger({ logInJson: true, prettyPrint: false, minLevel: 'info' }).info('user-api-key-created');
+    new Logger({ logInJson: true, prettyPrint: false, minLevel: 'info' }).info(
+      { userId, createdFrom: params.metadata.createdFrom },
+      'user-api-key-created'
+    );
   } catch {
     // A metric output failure must not turn a successfully minted key into a failed request.
   }

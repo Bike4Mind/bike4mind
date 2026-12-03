@@ -1149,7 +1149,13 @@ describe('API-key creation metric', () => {
         }
       );
       expect(info).toHaveBeenCalledTimes(1);
-      expect(JSON.parse(String(info.mock.calls[0][0]))).toEqual({ severity: 'info', message: 'user-api-key-created' });
+      // The exact message is matched by a CloudWatch metric filter; the only metadata is owner id and source.
+      expect(JSON.parse(String(info.mock.calls[0][0]))).toEqual({
+        severity: 'info',
+        message: 'user-api-key-created',
+        userId: 'sys-1',
+        createdFrom,
+      });
     }
   );
 
@@ -1161,7 +1167,7 @@ describe('API-key creation metric', () => {
       {
         ...baseParams,
         expiresAt: new Date(Date.now() + 60_000),
-        metadata: { oauthClientId: 'client' },
+        metadata: { oauthClientId: 'client', clientIP: '203.0.113.7', userAgent: 'agent' },
       },
       {
         db: { userApiKeys: repo as unknown as IUserApiKeyRepository, agents: { findById: vi.fn() } },
@@ -1169,6 +1175,12 @@ describe('API-key creation metric', () => {
       }
     );
     expect(info).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(info.mock.calls[0][0]))).toEqual({
+      severity: 'info',
+      message: 'user-api-key-created',
+      userId: 'sys-1',
+      createdFrom: 'oauth-exchange',
+    });
   });
 
   it.each(['at_cap', 'write_failed'] as const)('does not count a rejected mint (%s)', async failure => {

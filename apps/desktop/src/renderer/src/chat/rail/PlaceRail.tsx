@@ -5,7 +5,14 @@ import Stack from '@mui/joy/Stack';
 import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
 import { stateJoyColor } from '../orchestrator/statePalette';
-import { RailAgentsIcon, RailChatIcon, RailCodeIcon, RailLibraryIcon, RailStudioIcon } from '../icons';
+import {
+  RailAgentsIcon,
+  RailArtifactsIcon,
+  RailChatIcon,
+  RailCodeIcon,
+  RailLibraryIcon,
+  RailStudioIcon,
+} from '../icons';
 import { hiddenScrollbarSx } from '../layout';
 import { PLACES, placeHasSidebar, type Place } from './places';
 import { placeShortcutLabel, sidebarShortcutLabel } from './shortcuts';
@@ -31,6 +38,7 @@ const ICONS: Record<Place, () => ReactNode> = {
   chat: RailChatIcon,
   code: RailCodeIcon,
   studio: RailStudioIcon,
+  artifacts: RailArtifactsIcon,
   agents: RailAgentsIcon,
   library: RailLibraryIcon,
 };

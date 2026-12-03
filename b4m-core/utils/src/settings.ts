@@ -17,6 +17,8 @@ import { AdminSettingsCache } from './cache/AdminSettingsCache';
 import { ScopedSettingsCache } from './cache/ScopedSettingsCache';
 import { Logger } from '@bike4mind/observability';
 
+export { scopedOverrideKey } from './cache/ScopedSettingsCache';
+
 // Global cache instance - will be shared across all calls
 let globalSettingsCache: AdminSettingsCache | null = null;
 let globalScopedSettingsCache: ScopedSettingsCache | null = null;

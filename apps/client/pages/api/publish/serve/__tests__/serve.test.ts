@@ -101,9 +101,13 @@ vi.mock('@bike4mind/database', () => ({
     findOne: (...a: unknown[]) => ({ select: () => ({ lean: () => Promise.resolve(mockProjectFindOne(...a)) }) }),
   },
   User: {
+    findById: (...a: unknown[]) => ({ select: () => ({ lean: () => Promise.resolve(mockUserFindById(...a)) }) }),
+  },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: {
     exists: (...a: unknown[]) => mockUserExists(...a),
     find: (...a: unknown[]) => ({ lean: () => mockUserFind(...a) }),
-    findById: (...a: unknown[]) => ({ select: () => ({ lean: () => Promise.resolve(mockUserFindById(...a)) }) }),
   },
 }));
 
@@ -2393,6 +2397,7 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
       await vi.waitFor(() =>
         expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1 } })
       );
+      expect(mockUserFind).toHaveBeenCalledTimes(1);
       expect(mockUpdateOne).toHaveBeenCalledTimes(1);
     });
   });

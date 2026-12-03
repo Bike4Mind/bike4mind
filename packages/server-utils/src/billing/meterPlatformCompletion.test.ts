@@ -40,6 +40,17 @@ vi.mock('@bike4mind/database', async () => ({
     personalSpendSince: async () => [],
   },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/ops/AdminSettingsModel')>()),
+  adminSettingsRepository: { findOne: m.findBySettingName },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
+  organizationRepository: { findById: m.orgFindById, incrementCredits: m.orgIncrement },
+}));
+vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
+  userLimitEventRepository: { record: vi.fn() },
+}));
 vi.mock('@bike4mind/services/llm/shadowTier', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/services/llm/shadowTier')>()),
   loadShadowTierSettings: vi.fn(async () => ({ allowlist: [], dailyTokenCap: 20000 })),
@@ -58,6 +69,11 @@ vi.mock('@bike4mind/services', async () => {
 });
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+  getSettingsMap: (...args: unknown[]) => m.getSettingsMap(...args),
+  getSettingsValue: () => m.enforceCredits,
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap: (...args: unknown[]) => m.getSettingsMap(...args),
   getSettingsValue: () => m.enforceCredits,
 }));

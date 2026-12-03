@@ -56,6 +56,7 @@ vi.mock('@bike4mind/utils', () => ({
   getSettingsMap: vi.fn(() => Promise.resolve({})),
   getSettingsValue: (key: string) => settingsValues[key],
 }));
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 
 const mockJwtVerify = vi.fn();
 const mockJwtSign = vi.fn((..._args: any[]) => 'mfa-pending-token');
@@ -104,6 +105,7 @@ vi.mock('@bike4mind/services', () => ({
     issueSession: vi.fn().mockResolvedValue({ accessToken: 'full-access', refreshToken: 'full-refresh', sid: 'sid' }),
   },
 }));
+vi.mock('@bike4mind/auth/mfaService/utils', async () => (await import('@bike4mind/services')).mfaService);
 
 import handler from '@pages/api/otc/verify';
 

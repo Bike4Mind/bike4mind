@@ -70,49 +70,49 @@ declare module '@bike4mind/common' {
   export class BadRequestError extends Error {}
   export class ForbiddenError extends Error {}
 }
-declare module '@bike4mind/database' {
+declare module '@bike4mind/database/models/infra/admin/AdminAuditLogModel' {
   export const adminAuditLogRepository: {
     sumCreditsGranted(actorUserId: string, since: Date): Promise<number>;
   };
+}
+declare module '@bike4mind/database/models/infra/ops/AdminSettingsModel' {
   export const adminSettingsRepository: unknown;
 }
-declare module '@bike4mind/database/auth' {
+declare module '@bike4mind/database/models/auth/UserModel' {
   export const userRepository: {
     findById(id: string): Promise<import('express').User | null>;
   };
 }
-declare module '@bike4mind/services' {
-  export namespace adminAuditService {
-    export type RecordAdminActionInput = {
-      action: import('@bike4mind/common').AdminAuditAction;
-      actor: import('@bike4mind/common').AuditActor;
-      context: import('@bike4mind/common').StoredAuditContext;
-      target: import('@bike4mind/common').AuditTarget;
-      summary: string;
-      details?: Record<string, unknown>;
-    };
-    export type CreditGrantPolicy = {
-      singleGrantCredits: number;
-      dailyTotalCredits: number;
-      sumCreditsGranted(actorUserId: string, since: Date): Promise<number>;
-    };
-    export type RecordAdminActionAdapters = {
-      db: { adminAuditLog: unknown };
-      creditGrantPolicy?: CreditGrantPolicy;
-      logger?: unknown;
-    };
-    export function recordAdminAction(
-      input: RecordAdminActionInput,
-      adapters: unknown
-    ): Promise<import('@bike4mind/common').AuditEntry | null>;
-  }
+declare module '@bike4mind/services/adminAuditService' {
+  export type RecordAdminActionInput = {
+    action: import('@bike4mind/common').AdminAuditAction;
+    actor: import('@bike4mind/common').AuditActor;
+    context: import('@bike4mind/common').StoredAuditContext;
+    target: import('@bike4mind/common').AuditTarget;
+    summary: string;
+    details?: Record<string, unknown>;
+  };
+  export type CreditGrantPolicy = {
+    singleGrantCredits: number;
+    dailyTotalCredits: number;
+    sumCreditsGranted(actorUserId: string, since: Date): Promise<number>;
+  };
+  export type RecordAdminActionAdapters = {
+    db: { adminAuditLog: unknown };
+    creditGrantPolicy?: CreditGrantPolicy;
+    logger?: unknown;
+  };
+  export function recordAdminAction(
+    input: RecordAdminActionInput,
+    adapters: unknown
+  ): Promise<import('@bike4mind/common').AuditEntry | null>;
 }
 declare module '@bike4mind/observability' {
   export class Logger {
     static error(...args: unknown[]): void;
   }
 }
-declare module '@bike4mind/utils' {
+declare module '@bike4mind/utils/settings' {
   export function getSettingsMap(db: unknown, options?: unknown): Promise<Record<string, string>>;
   export function getSettingsValue(key: string, settings: Record<string, string>, defaultValue: number): number;
 }

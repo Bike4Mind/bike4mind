@@ -12,7 +12,9 @@ const { findPlanHolderOrgIds, findMembershipOrgIds } = vi.hoisted(() => ({
   findPlanHolderOrgIds: vi.fn(),
   findMembershipOrgIds: vi.fn(),
 }));
-vi.mock('@bike4mind/database', () => ({ organizationRepository: { findPlanHolderOrgIds, findMembershipOrgIds } }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findPlanHolderOrgIds, findMembershipOrgIds },
+}));
 
 const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock('@bike4mind/observability', () => ({ Logger: { globalInstance: { warn } } }));

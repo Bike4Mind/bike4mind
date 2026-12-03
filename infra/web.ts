@@ -51,6 +51,7 @@ import {
 } from './eventBus';
 import { youngAccountSpendAlertDeadLetter } from './youngAccountSpendAlertDeadLetter';
 import { apiProbeDetectorDeadLetter } from './apiProbeDetectorDeadLetter';
+import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSweepDeadLetter';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
@@ -61,6 +62,8 @@ import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
 import { businessMetricAlertsDLQ } from './businessMetricAlerts';
 import { sideAppHealthAlertsDLQ } from './sideAppHealthAlerts';
+import { statusTickDLQ } from './statusPage';
+import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { dlqAlarmHandlerDlq } from './dlqAlarmHandlerDeadLetter';
 import { mcpHandler } from './mcp';
 import { remoteMcpHandler } from './remoteMcp';
@@ -138,8 +141,6 @@ import {
   sreJobQueue,
   sreFixQueueDLQ,
   sreJobQueueDLQ,
-  secopsTriageQueue,
-  secopsTriageQueueDLQ,
   overwatchAnalyticsQueue,
   overwatchAnalyticsQueueDLQ,
   agentContinuationQueue,
@@ -182,7 +183,6 @@ import {
   deepAgentWakeQueueSubscription,
   sreFixQueueSubscription,
   sreJobQueueSubscription,
-  secopsTriageQueueSubscription,
   overwatchAnalyticsQueueSubscription,
   optihashiRunCompletionQueueSubscription,
   bobRunQueueSubscription,
@@ -265,7 +265,6 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       'deep-agent-wake': deepAgentWakeQueueDLQ.url,
       'sre-fix': sreFixQueueDLQ.url,
       'sre-job': sreJobQueueDLQ.url,
-      'secops-triage': secopsTriageQueueDLQ.url,
       'overwatch-analytics': overwatchAnalyticsQueueDLQ.url,
       'agent-continuation': agentContinuationQueueDLQ.url,
       'optihashi-run-completion': optihashiRunCompletionQueueDLQ.url,
@@ -296,6 +295,9 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
         'young-account-spend-alert': youngAccountSpendAlertDeadLetter.queue.url,
       }),
       ...(apiProbeDetectorDeadLetter && { 'api-probe-detector': apiProbeDetectorDeadLetter.queue.url }),
+      ...(detectionClearCaseDigestDeadLetter && {
+        'detection-clear-case-digest': detectionClearCaseDigestDeadLetter.queue.url,
+      }),
       ...(imageModerationReviewSweepDeadLetter && {
         'image-moderation-review-sweep': imageModerationReviewSweepDeadLetter.queue.url,
       }),
@@ -312,6 +314,10 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       ...(organizationRetentionDeadLetter && { 'organization-retention': organizationRetentionDeadLetter.queue.url }),
       ...(businessMetricAlertsDLQ && { 'business-metric-alerts': businessMetricAlertsDLQ.url }),
       ...(sideAppHealthAlertsDLQ && { 'side-app-health-alerts': sideAppHealthAlertsDLQ.url }),
+      ...(statusTickDLQ && { 'status-tick': statusTickDLQ.url }),
+      ...(integrationHealthCheckDeadLetter && {
+        'integration-health-check': integrationHealthCheckDeadLetter.queue.url,
+      }),
     }),
     // This raw AWS queue retains its existing provider-assigned physical name.
     ...(dlqAlarmHandlerDlq && { 'alarm-handler': dlqAlarmHandlerDlq.url }),
@@ -369,7 +375,6 @@ const sourceQueueUrls = new sst.Linkable('sourceQueueUrls', {
     deepAgentWakeQueue: deepAgentWakeQueue.url,
     sreFixQueue: sreFixQueue.url,
     sreJobQueue: sreJobQueue.url,
-    secopsTriageQueue: secopsTriageQueue.url,
     overwatchAnalyticsQueue: overwatchAnalyticsQueue.url,
     agentContinuationQueue: agentContinuationQueue.url,
     optihashiRunCompletionQueue: optihashiRunCompletionQueue.url,
@@ -833,7 +838,6 @@ export const dlqConsumerFunctionArns = [
   deepAgentWakeQueueSubscription,
   sreFixQueueSubscription,
   sreJobQueueSubscription,
-  secopsTriageQueueSubscription,
   overwatchAnalyticsQueueSubscription,
   optihashiRunCompletionQueueSubscription,
   bobRunQueueSubscription,

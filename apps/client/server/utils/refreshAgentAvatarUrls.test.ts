@@ -8,7 +8,9 @@ const h = vi.hoisted(() => ({
   getSignedUrl: vi.fn().mockResolvedValue('https://signed.example/new.png'),
 }));
 
-vi.mock('@bike4mind/database', () => ({ fabFileRepository: { findOne: h.findOne, update: h.update } }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
+  fabFileRepository: { findOne: h.findOne, update: h.update },
+}));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getFilesStorage: () => ({ getSignedUrl: h.getSignedUrl }),
 }));

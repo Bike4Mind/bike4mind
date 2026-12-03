@@ -336,7 +336,7 @@ describe('places on the rail', () => {
     expect(el('place-rail-agents-badge').textContent).toBe('1');
     expect(el('place-rail-agents-btn').getAttribute('aria-label')).toBe('Agents, 1 needs you');
 
-    await press({ key: '4', code: 'Digit4', ctrlKey: true });
+    await press({ key: '5', code: 'Digit5', ctrlKey: true });
     expect(el('place-rail-agents-btn').getAttribute('aria-current')).toBe('page');
     // The board is the place: no session list beside it.
     expect(find('chat-session-item')).toBeNull();

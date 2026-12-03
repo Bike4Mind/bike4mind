@@ -10,7 +10,7 @@ import {
   type CampaignWatchChange,
   type CampaignWatchCreate,
 } from '@bike4mind/common';
-import { CampaignWatchModel, User, withTransaction } from '@bike4mind/database';
+import { assertUniqueIndexes, CampaignWatchModel, User, withTransaction } from '@bike4mind/database';
 import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 
@@ -95,8 +95,8 @@ export async function createCampaignWatch(
   const ownerId = actorId(req);
   const userIds = [...input.userIds].sort();
   const cohortKey = createHash('sha256').update(userIds.join(',')).digest('hex');
-  // autoIndex builds lazily; the open-cohort unique index must exist before two creates can race.
-  await CampaignWatchModel.init();
+  // The open-cohort unique index is what makes the second of two racing creates lose.
+  await assertUniqueIndexes(CampaignWatchModel, [{ cohortKey: 1 }]);
   try {
     const result = await withTransaction(async () => {
       const users = await User.find({ _id: { $in: userIds }, deletedAt: null })

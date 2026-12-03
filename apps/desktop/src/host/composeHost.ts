@@ -1,9 +1,11 @@
 import { join } from 'node:path';
 import type { HostCapability } from '@shared/hostProtocol';
+import { currentBillingPayer } from '../main/account/billingPayer';
 import { AttachmentStore } from '../main/chat/AttachmentStore';
 import type { ShrinkImage } from '../main/chat/attachments';
 import type { ChatServiceLogger } from '../main/chat/ChatService';
 import { ModelCatalog, type ModelCatalogDeps } from '../main/chat/ModelCatalog';
+import { clientScreenCapturer } from './clientScreenCapturer';
 import { HostRuntime } from './HostRuntime';
 import { detectNativePieces, type NativePieces } from './nativePieces';
 import { createHostPermissionStack, type HostPermissionStack } from './permissionStack';
@@ -17,6 +19,7 @@ import type {
   HostProtection,
 } from './ports';
 import { hostProtectedLocations } from './protection';
+import { ClientRequestRouter } from './server/ClientRequestRouter';
 import { createHostControl, HostEventRelay, HostServer, type HostControlOptions } from './server';
 
 /**
@@ -38,10 +41,14 @@ export type AppCollaborators = Pick<
   | 'artifacts'
   | 'spareWorktrees'
   | 'pullRequests'
+  | 'modelServerNames'
 >;
 
-/** The machine tools that need a desktop session; the simulator goes through `optional`. */
-export type AppMachineTools = Omit<HostMachineTools, 'simulator'>;
+/**
+ * The machine tools that need a desktop session. The simulator goes through `optional`, and the
+ * screen is not passed at all: composeHost reaches it through a connected app window.
+ */
+export type AppMachineTools = Omit<HostMachineTools, 'simulator' | 'screen' | 'clientTools'>;
 
 /** Pieces a host may run without; see nativePieces.ts. */
 export type OptionalHostPieces = {
@@ -135,6 +142,9 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
       logger,
       getApiClient: () => auth.getApiClient(),
       getEnvironmentUrl: () => auth.getState().environment.url,
+      getUserId: () => auth.getState().user?.id ?? null,
+      // The payer sendLinkedTurn names, so the synced chat picker lists what the turn is admitted under.
+      getBillingOrgId: async () => (await currentBillingPayer()).organization_id ?? null,
       ...(options.models.changed ? { changed: options.models.changed } : {}),
     },
     options.models.local
@@ -142,6 +152,8 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
   const history = openHistory(options);
   const simulator = native.simulator ? options.optional?.simulator : undefined;
 
+  // Tools that need an app window ask through this; it is the server's, so they reach its clients.
+  const clientRequests = new ClientRequestRouter();
   const relay = new HostEventRelay(error => logger.warn(`HOST: a protocol listener failed: ${String(error)}`));
   const events = relay.tee(options.events);
   const runtime = new HostRuntime({
@@ -150,7 +162,12 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
     auth,
     logger,
     protection,
-    ...(options.machine || simulator ? { machine: { ...options.machine, ...(simulator ? { simulator } : {}) } } : {}),
+    machine: {
+      ...options.machine,
+      ...(simulator ? { simulator } : {}),
+      screen: clientScreenCapturer(clientRequests, environment.appName),
+      clientTools: clientRequests,
+    },
     collaborators: {
       ...options.collaborators,
       attachments,
@@ -170,7 +187,7 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
     ...options.control,
     capabilities: availableCapabilities(options.control.capabilities, native, logger),
   });
-  const server = new HostServer(runtime, relay, logger, control);
+  const server = new HostServer(runtime, relay, logger, control, clientRequests);
 
   return {
     runtime,

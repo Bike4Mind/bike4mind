@@ -2,6 +2,7 @@ import type {
   AnnotationDto,
   CommentPolicy,
   CreateAnnotationRequest,
+  PublishScopeTier,
   PublishVisibility,
   UpdateAnnotationRequest,
 } from '@bike4mind/common';
@@ -19,6 +20,7 @@ import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 // mock the visibility gate and owner check these services run.
 import { checkVisibility, loadLiveOwner } from '@server/services/publish';
 import type { PublishUser } from './checkScopePermission';
+import { mayManagePublication, ownerHoldsPublication } from './publicationControl';
 
 /**
  * Publish - shared helpers for the annotation (collaboration) layer: map an
@@ -51,19 +53,19 @@ export function authorDisplayName(user: Express.User): string {
  *
  *  - none        -> nobody (read-only)
  *  - open        -> any authenticated viewer who can see the artifact
- *  - restricted  -> owner / admin only (per-user allowlist deferred)
+ *  - restricted  -> admin, or the owner while they still hold the page (per-user allowlist deferred)
  */
-export function canAnnotate(
-  artifact: { commentPolicy: CommentPolicy; ownerId: string },
+export async function canAnnotate(
+  artifact: { commentPolicy: CommentPolicy; ownerId: string; tier: PublishScopeTier; scopeId: string },
   user: PublishUser | undefined,
   passedVisibilityGate: boolean
-): boolean {
+): Promise<boolean> {
   if (!user?.id) return false;
   switch (artifact.commentPolicy) {
     case 'open':
       return passedVisibilityGate;
     case 'restricted':
-      return artifact.ownerId === String(user.id) || Boolean(user.isAdmin);
+      return Boolean(user.isAdmin) || (await ownerHoldsPublication(artifact, String(user.id)));
     case 'none':
     default:
       return false;
@@ -111,6 +113,7 @@ interface ArtifactGateLean {
   publicId: string;
   visibility: PublishVisibility;
   ownerId: string;
+  tier: PublishScopeTier;
   scopeId: string;
   commentPolicy: CommentPolicy;
   sha256Index?: string;
@@ -121,7 +124,7 @@ interface ArtifactGateLean {
 
 async function loadArtifact(publicId: string): Promise<ArtifactGateLean | null> {
   const doc = await PublishedArtifact.findOne({ publicId, deletedAt: null })
-    .select('publicId visibility ownerId scopeId commentPolicy sha256Index accessGate')
+    .select('publicId visibility ownerId tier scopeId commentPolicy sha256Index accessGate')
     .lean<Omit<ArtifactGateLean, 'accessGate'> & { accessGate?: ArtifactGateLean['accessGate'] }>();
   // Same owner check as the serve route: an artifact whose page 404s must not list or take comments.
   if (!doc || !(await loadLiveOwner(doc.ownerId))) return null;
@@ -136,11 +139,17 @@ const gateContext = (artifact: ArtifactGateLean, hasGateProof: boolean) => ({
 /** Open-public = public AND ungated: the only state whose list may be served from a shared cache. */
 const isOpenPublic = (a: ArtifactGateLean) => a.visibility === 'public' && !a.accessGate;
 
-async function isArtifactOwner(publicId: string, userId: string): Promise<boolean> {
+async function mayModerate(publicId: string, user: { id: string; isAdmin?: boolean | null }): Promise<boolean> {
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null })
-    .select('ownerId')
-    .lean<{ ownerId: string } | null>();
-  return Boolean(artifact && artifact.ownerId === userId);
+    .select('ownerId tier scopeId')
+    .lean<{ ownerId: string; tier: PublishScopeTier; scopeId: string } | null>();
+  return (
+    !!artifact &&
+    (await mayManagePublication(
+      { ownerId: String(artifact.ownerId), tier: artifact.tier, scopeId: String(artifact.scopeId) },
+      user
+    ))
+  );
 }
 
 type AnnotationLogger = { info: (msg: string) => void };
@@ -248,7 +257,7 @@ export async function createAnnotation({
 
   const { artifact, publishUser } = await loadVisibleArtifact(publicId, user, hasGateProof);
 
-  if (!canAnnotate(artifact, publishUser, true)) {
+  if (!(await canAnnotate(artifact, publishUser, true))) {
     throw new ForbiddenError(
       artifact.commentPolicy === 'none' ? 'Commenting is disabled for this artifact' : 'Not authorized to comment',
       { errorCode: artifact.commentPolicy === 'none' ? 'comments_disabled' : 'forbidden' }
@@ -308,7 +317,7 @@ export interface UpdateAnnotationInput extends AnnotationCaller {
   input: UpdateAnnotationRequest;
 }
 
-/** Edits an annotation's body (author only) and/or toggles its resolution (author, artifact owner or admin). */
+/** Edits an annotation's body (author only) and/or toggles its resolution (author, or anyone who may manage the artifact). */
 export async function updateAnnotation({ user, publicId, id, input }: UpdateAnnotationInput): Promise<AnnotationDto> {
   if (!user?.id) throw authRequired();
   if (!publicId || !id) throw new BadRequestError('Missing publicId or id', { errorCode: 'missing_public_id' });
@@ -326,7 +335,7 @@ export async function updateAnnotation({ user, publicId, id, input }: UpdateAnno
     ann.body = input.body;
   }
   if (input.resolved !== undefined) {
-    const allowed = isAuthor || isAdmin || (await isArtifactOwner(publicId, userId));
+    const allowed = isAuthor || isAdmin || (await mayModerate(publicId, { id: userId, isAdmin }));
     if (!allowed) {
       throw new ForbiddenError('Not authorized to resolve this annotation', { errorCode: 'forbidden' });
     }
@@ -349,14 +358,15 @@ export interface DeleteAnnotationInput extends AnnotationCaller {
   logger: AnnotationLogger;
 }
 
-/** Soft-deletes an annotation (author, artifact owner or admin); the row stays as an audit trail. */
+/** Soft-deletes an annotation (author, or anyone who may manage the artifact); the row stays as an audit trail. */
 export async function deleteAnnotation({ user, publicId, id, logger }: DeleteAnnotationInput): Promise<void> {
   if (!user?.id) throw authRequired();
   if (!publicId || !id) throw new BadRequestError('Missing publicId or id', { errorCode: 'missing_public_id' });
 
   const ann = await loadAnnotation(publicId, id);
   const userId = String(user.id);
-  const allowed = ann.authorId === userId || Boolean(user.isAdmin) || (await isArtifactOwner(publicId, userId));
+  const isAdmin = Boolean(user.isAdmin);
+  const allowed = ann.authorId === userId || isAdmin || (await mayModerate(publicId, { id: userId, isAdmin }));
   if (!allowed) {
     throw new ForbiddenError('Not authorized to delete this annotation', { errorCode: 'forbidden' });
   }

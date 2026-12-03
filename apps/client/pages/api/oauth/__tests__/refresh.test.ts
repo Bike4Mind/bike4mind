@@ -38,22 +38,16 @@ vi.mock('@server/auth/tokenGenerator', () => ({
   authTokenGenerator: { signAccessToken: vi.fn(() => 'a.jwt'), verifyRefreshToken: h.verifyRefreshToken },
 }));
 vi.mock('@server/auth/sessionDevice', () => ({ buildSessionDevice: () => ({}) }));
-vi.mock('@bike4mind/services', async importOriginal => {
-  const actual = await importOriginal<typeof import('@bike4mind/services')>();
-  return {
-    isTokenVersionCurrent: () => true,
-    authSessionService: {
-      isOpaqueRefreshToken: h.isOpaqueRefreshToken,
-      parseRefreshToken: () => ({ sid: 'sid-1', secret: 'secret' }),
-      rotateSession: h.rotateSession,
-      issueSession: h.issueSession,
-      revokeSession: h.revokeSession,
-    },
-    // The real account-state rule, so a state a stand-in copy could not express (a suspension)
-    // is actually exercised instead of silently passing.
-    userService: { accountBlockReasons: actual.userService.accountBlockReasons },
-  };
-});
+vi.mock('@bike4mind/services', () => ({
+  isTokenVersionCurrent: () => true,
+  authSessionService: {
+    isOpaqueRefreshToken: h.isOpaqueRefreshToken,
+    parseRefreshToken: () => ({ sid: 'sid-1', secret: 'secret' }),
+    rotateSession: h.rotateSession,
+    issueSession: h.issueSession,
+    revokeSession: h.revokeSession,
+  },
+}));
 vi.mock('@bike4mind/database', () => ({
   realtimeConnectionRepository: { endConnections: vi.fn().mockResolvedValue({ connectionIds: [] }) },
   User: {

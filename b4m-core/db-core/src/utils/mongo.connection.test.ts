@@ -26,7 +26,13 @@ describe('connectDB connection lifecycle', () => {
     vi.clearAllMocks();
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01'));
-    for (const key of ['AWS_LAMBDA_FUNCTION_NAME', 'VERCEL', 'MONGODB_MAX_IDLE_TIME_MS', 'MONGODB_MAX_POOL_SIZE']) {
+    for (const key of [
+      'AWS_LAMBDA_FUNCTION_NAME',
+      'VERCEL',
+      'MONGODB_MAX_IDLE_TIME_MS',
+      'MONGODB_MAX_POOL_SIZE',
+      'MONGODB_MIGRATOR_BUILDS_INDEXES',
+    ]) {
       vi.stubEnv(key, undefined);
     }
     vi.stubEnv('MONGODB_MAX_RETRIES', '0');
@@ -80,6 +86,34 @@ describe('connectDB connection lifecycle', () => {
     const { connectDB } = await import('./mongo');
     await connectDB(atlasUrl);
     expect(connect.mock.calls[0][1]).toMatchObject({ maxIdleTimeMS: Number(idleTime), minPoolSize: 1 });
+  });
+
+  it('skips on-connect collection and index builds where the migrator builds them', async () => {
+    vi.stubEnv('AWS_LAMBDA_FUNCTION_NAME', 'test-function');
+    vi.stubEnv('MONGODB_MIGRATOR_BUILDS_INDEXES', 'true');
+    const { connectDB } = await import('./mongo');
+    await connectDB(atlasUrl);
+    expect(connect.mock.calls[0][1]).toMatchObject({ autoIndex: false, autoCreate: false });
+  });
+
+  it.each([
+    ['a Lambda on a stage without the migrator', 'test-function', undefined],
+    ['a long-running process', undefined, undefined],
+    ['an unrecognised flag value', 'test-function', '1'],
+  ])('keeps on-connect index builds for %s', async (_label, functionName, flag) => {
+    vi.stubEnv('AWS_LAMBDA_FUNCTION_NAME', functionName);
+    vi.stubEnv('MONGODB_MIGRATOR_BUILDS_INDEXES', flag);
+    const { connectDB } = await import('./mongo');
+    await connectDB(atlasUrl);
+    expect(connect.mock.calls[0][1]).toMatchObject({ autoIndex: true });
+    expect(connect.mock.calls[0][1]).not.toHaveProperty('autoCreate');
+  });
+
+  it('lets a caller turn the on-connect builds back on', async () => {
+    vi.stubEnv('MONGODB_MIGRATOR_BUILDS_INDEXES', 'true');
+    const { connectDB } = await import('./mongo');
+    await connectDB(atlasUrl, undefined, { autoIndex: true, autoCreate: true });
+    expect(connect.mock.calls[0][1]).toMatchObject({ autoIndex: true, autoCreate: true });
   });
 
   it('merges caller pool overrides last', async () => {

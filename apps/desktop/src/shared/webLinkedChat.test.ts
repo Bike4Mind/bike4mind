@@ -6,6 +6,8 @@ import {
   isLinkedWebSend,
   isLinkedWebSession,
   LINKED_RUNNING_LEASE_MS,
+  linkedSendBlocker,
+  localCopyExplanation,
 } from './webLinkedChat';
 
 const webChat = (overrides: Partial<ChatSession> = {}): ChatSession => ({
@@ -59,13 +61,42 @@ describe('isLinkedWebSend', () => {
   });
 
   it.each([
-    ['local file attachments', { attachments: 1 }],
     ['editing a sent prompt', { attachments: 0, replaces: true }],
     ['a skill', { attachments: 0, skill: true }],
     ['notes riding with the message', { attachments: 0, notes: 1 }],
     ['a queue release, relay or loop', { attachments: 0, automated: true }],
   ])('keeps the local path for %s', (_name, request) => {
     expect(isLinkedWebSend(webChat(), request)).toBe(false);
+  });
+});
+
+describe('linkedSendBlocker', () => {
+  it.each([
+    [{ attachments: 0, replaces: true }, 'edit'],
+    [{ attachments: 0, skill: true }, 'skill'],
+    [{ attachments: 0, notes: 2 }, 'notes'],
+    [{ attachments: 1, automated: true }, 'automated'],
+  ] as const)('names why %o needs a local copy', (request, reason) => {
+    expect(linkedSendBlocker(webChat(), request)).toBe(reason);
+  });
+
+  it('lets a message with attachments through: they upload to the web files', () => {
+    expect(linkedSendBlocker(webChat(), { attachments: 2 })).toBeNull();
+  });
+
+  it('puts the upload cause between the reason and what a copy does', () => {
+    expect(localCopyExplanation('attachment', 'Your Bike4Mind storage is full.')).toMatch(
+      /^These files couldn't be uploaded to the web chat\. Your Bike4Mind storage is full\. A local copy/
+    );
+  });
+
+  it('names a model on this machine, and lets a plain message through', () => {
+    expect(linkedSendBlocker(webChat({ model: 'local:ollama:llama3' }), plain)).toBe('local-model');
+    expect(linkedSendBlocker(webChat(), plain)).toBeNull();
+  });
+
+  it('says the synced chat is left as it is', () => {
+    expect(localCopyExplanation('folder')).toMatch(/^Shared folders only work on this computer.*keeps syncing\.$/);
   });
 });
 

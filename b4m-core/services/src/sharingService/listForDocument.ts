@@ -1,5 +1,4 @@
-import { IInviteDocument, IInviteRepository, InviteType, IUserDocument } from '@bike4mind/common';
-import { secureParameters } from '@bike4mind/utils';
+import { IInviteDocument, IInviteRepository, InviteType, IUserDocument, secureParameters } from '@bike4mind/common';
 import { z } from 'zod';
 import { authorizeByInviteType, InviteTypeAuthAdapters } from './authorizeByInviteType';
 

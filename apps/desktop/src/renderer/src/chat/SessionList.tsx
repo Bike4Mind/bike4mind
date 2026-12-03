@@ -68,7 +68,6 @@ import { MessageSessionDialog } from './MessageSessionDialog';
 import {
   AgentsIcon,
   ArrowLeftIcon,
-  ArtifactIcon,
   CheckIcon,
   ChevronIcon,
   MissionControlIcon,
@@ -612,7 +611,7 @@ const SessionRow = memo(function SessionRow({
   // The open conversation's draft is in the composer in front of the user; only others are marked.
   const showDraft = useHasComposerDraft(session.id) && !selected && !editing;
   // Pin and Download are Desktop's own calls, so a session on another host offers neither.
-  const { desktopChat } = useHostSessionCapabilities(summaryHostId(session));
+  const { desktopChat, sessionActions } = useHostSessionCapabilities(summaryHostId(session));
 
   const onRenameDone = (next: string | null) => {
     setEditing(false);
@@ -685,7 +684,7 @@ const SessionRow = memo(function SessionRow({
                   />
                 ) : (
                   <>
-                    {desktopChat && (
+                    {sessionActions && (
                       <MenuItem
                         onClick={() => actions.togglePin(session)}
                         data-testid="chat-pin-session-btn"
@@ -1183,7 +1182,6 @@ export function SessionList({
   onToggleCollapsed,
   onSelect,
   onCreate,
-  onOpenArtifacts,
   onOpenMissionControl,
   onCreateInProject,
   onCreateInSection,
@@ -1220,7 +1218,6 @@ export function SessionList({
   onToggleCollapsed: () => void;
   onSelect: (sessionId: string) => void;
   onCreate: () => void;
-  onOpenArtifacts: () => void;
   /** Every orchestration at a glance (missionControl/MissionControl.tsx). */
   onOpenMissionControl?: () => void;
   /** New session in the project at `directory` on `hostId`; see ProjectGroup. */
@@ -1754,9 +1751,6 @@ export function SessionList({
         {onNewSessionOnHost && onAddProject && (
           <HostNewMenu onNewSessionOnHost={onNewSessionOnHost} onAddProject={onAddProject} />
         )}
-        {/* Not scoped to the open session: the list is the server's, so it spans machines and
-            outlives the local session files. */}
-        <NavItem icon={<ArtifactIcon />} label="Artifacts" onClick={onOpenArtifacts} testId="chat-artifacts-btn" />
         {onOpenMissionControl && (
           <NavItem
             icon={<MissionControlIcon />}

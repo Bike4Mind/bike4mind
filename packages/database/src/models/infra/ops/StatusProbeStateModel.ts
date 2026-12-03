@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { DISPLAY_STATES, type DisplayState } from '@bike4mind/common/status';
 
@@ -14,6 +15,10 @@ export interface IStatusProbeStateDoc {
   lastRunScheduledAt: Date;
   lastChangeAt: Date;
   lastErrorClass?: string;
+  /** Latest integration health row this probe has consumed, so the same row never counts twice. */
+  lastRowId?: string;
+  /** Set by the server status probe while the deployment shows its offline page. */
+  pageNotice?: 'offline';
 }
 
 interface IStatusProbeStateModel extends Model<IStatusProbeStateDoc> {}
@@ -30,6 +35,8 @@ const StatusProbeStateSchema = new Schema<IStatusProbeStateDoc>(
     lastRunScheduledAt: { type: Date, required: true },
     lastChangeAt: { type: Date, required: true },
     lastErrorClass: { type: String },
+    lastRowId: { type: String },
+    pageNotice: { type: String, enum: ['offline'] },
   },
   { collection: 'statusProbeStates' }
 );

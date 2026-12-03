@@ -431,6 +431,23 @@ describe('pricing utils', () => {
       expect(pricing.publishesCacheReadRate(undefined)).toBe(false);
     });
 
+    it('quotes list rates without an instant and the rate in effect at one', () => {
+      const scheduled = {
+        ...nano(),
+        offPeak: { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] },
+      };
+      const list = { input: 200, output: 800, cachedInput: 20 };
+
+      expect(pricing.getTextModelCreditsPer1M(scheduled)).toEqual(list);
+      expect(pricing.getTextModelCreditsPer1M(scheduled, new Date('2026-11-30T02:00:00Z'))).toEqual(list);
+      expect(pricing.getTextModelCreditsPer1M(scheduled, new Date('2026-11-30T12:00:00Z'))).toEqual({
+        input: 100,
+        output: 400,
+        cachedInput: 10,
+      });
+      expect(pricing.getTextModelCreditsPer1M(nano(), new Date('2026-11-30T12:00:00Z'))).toEqual(list);
+    });
+
     it('is null for an unpriced or non-text model', () => {
       expect(pricing.getTextModelCreditsPer1M({ ...nano(), pricing: {} })).toBeNull();
       expect(pricing.getTextModelCreditsPer1M({ ...nano(), pricing: { 0: { input: 0, output: 0 } } })).toBeNull();

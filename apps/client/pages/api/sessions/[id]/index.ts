@@ -5,16 +5,14 @@ import {
   sessionGetContract,
   sessionUpdateContract,
 } from '@bike4mind/common';
-import { sessionService } from '@bike4mind/services';
-import {
-  projectRepository,
-  sessionRepository,
-  userRepository,
-  organizationRepository,
-  fabFileRepository,
-  sessionAgentConfigRepository,
-  withTransaction,
-} from '@bike4mind/database';
+import * as sessionService from '@bike4mind/services/sessionService';
+import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { sessionAgentConfigRepository } from '@bike4mind/database/models/ai/SessionAgentConfigModel';
+import { withTransaction } from '@bike4mind/db-core';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';

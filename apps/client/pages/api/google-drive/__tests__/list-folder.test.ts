@@ -18,6 +18,7 @@ vi.mock('@bike4mind/database', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   connectDB: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@bike4mind/server-utils/integrations/google/drive/common', () => ({
   getValidUserDriveAccessToken: (...a: unknown[]) => mockGetToken(...a),
 }));

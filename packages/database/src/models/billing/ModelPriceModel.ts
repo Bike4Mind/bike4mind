@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, PipelineStage, Schema, model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import {

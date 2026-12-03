@@ -35,8 +35,8 @@ vi.mock('@bike4mind/database', () => ({
 }));
 vi.mock('@bike4mind/services', () => ({
   sessionService: { createSession: h.createSession },
-  userApiKeyService: { loadApiKeyTrustSettings: h.trustSettings },
 }));
+vi.mock('@bike4mind/services/userApiKeyService', () => ({ loadApiKeyTrustSettings: h.trustSettings }));
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({ resolveApiKeyTrust: vi.fn() }));
 vi.mock('@bike4mind/utils', () => ({
   getSettingsMap: vi.fn().mockResolvedValue({}),
@@ -109,6 +109,14 @@ describe('POST /api/v1/voice/sessions - admin role in the session token', () => 
   it('admits file inputs for a signed-in voice session', async () => {
     await run();
     expect(h.signToken.mock.calls[0][0]).toEqual(expect.objectContaining({ fileInputsAllowed: true }));
+  });
+
+  it('signs the all public-lake scope for a key and none for a browser session', async () => {
+    await run({ keyId: 'key-1', scopes: [ApiKeyScope.AI_GENERATE] });
+    expect(h.signToken.mock.calls[0][0]).toMatchObject({ publicLakeScope: 'all' });
+    h.signToken.mockClear();
+    await run();
+    expect(h.signToken.mock.calls[0][0]).not.toHaveProperty('publicLakeScope');
   });
 
   it('marks the role withheld for a key without the admin scope', async () => {

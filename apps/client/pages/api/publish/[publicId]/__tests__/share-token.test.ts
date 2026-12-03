@@ -3,7 +3,8 @@ import { createMocks } from 'node-mocks-http';
 import { Types } from 'mongoose';
 import { TooManyRequestsError } from '@bike4mind/common';
 
-const { mockLoad, mockFindOneAndUpdate, mockCurrent, mockUpdateOne, mockSelect } = vi.hoisted(() => ({
+const { mockLoad, mockFindOneAndUpdate, mockCurrent, mockUpdateOne, mockSelect, mockOrg } = vi.hoisted(() => ({
+  mockOrg: vi.fn(), // Organization.findById(...).select(...).lean() for org-tier pages
   mockSelect: vi.fn(), // the field list passed to the lost-race findOne(...).select(...)
   mockLoad: vi.fn(), // loadOwnedArtifact's findOne(...).lean()
   mockFindOneAndUpdate: vi.fn(), // the compare-and-set mint/rotate/add
@@ -37,6 +38,9 @@ vi.mock('@bike4mind/database', () => ({
   // Opaque stand-in for the model's live-entry clauses, which PublishedArtifactModel.shareToken.test.ts
   // pins against real Mongo; here it only proves the handler routes its filters through the helper.
   liveShareTokenMatch: () => ({ revokedAt: null, __notExpired: true }),
+  Organization: {
+    findById: () => ({ select: () => ({ lean: () => Promise.resolve(mockOrg()) }) }),
+  },
   PublishedArtifact: {
     // `.lean()` -> load (loadOwnedArtifact); `.select().lean()` -> lost-race current read.
     findOne: (...a: unknown[]) => ({
@@ -147,6 +151,21 @@ describe('POST /api/publish/[publicId]/share-token', () => {
 
   it('403s a non-owner, non-admin', async () => {
     const { res, promise } = run({ user: { id: 'someone-else' } });
+    await promise;
+    expect(res._getStatusCode()).toBe(403);
+    expect(mockFindOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('403s an owner who has left the org the page was published into', async () => {
+    mockLoad.mockResolvedValue({
+      publicId: 'pub1',
+      ownerId: 'owner1',
+      tier: 'organization',
+      scopeId: 'b'.repeat(24),
+      shareTokens: [],
+    });
+    mockOrg.mockResolvedValue({ userId: 'boss', users: [{ userId: 'mgr' }], adminUserIds: ['mgr'] });
+    const { res, promise } = run();
     await promise;
     expect(res._getStatusCode()).toBe(403);
     expect(mockFindOneAndUpdate).not.toHaveBeenCalled();

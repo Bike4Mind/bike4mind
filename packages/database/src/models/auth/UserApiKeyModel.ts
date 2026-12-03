@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import { softDeletePlugin } from '../../utils/mongo';
 import {
@@ -106,17 +107,6 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
       ]),
     ]);
     return { keys, total, ownerCount: owners[0]?.count ?? 0 };
-  }
-
-  /** When each user created their first key, deleted keys included; users with no key are absent. */
-  async findFirstCreatedAtByUserIds(userIds: string[]): Promise<Record<string, Date>> {
-    if (userIds.length === 0) return {};
-    // aggregate skips the soft-delete filter, so a deleted first key still counts.
-    const rows = await this.model.aggregate<{ _id: string; firstCreatedAt: Date }>([
-      { $match: { userId: { $in: userIds } } },
-      { $group: { _id: '$userId', firstCreatedAt: { $min: '$createdAt' } } },
-    ]);
-    return Object.fromEntries(rows.map(row => [String(row._id), row.firstCreatedAt]));
   }
 
   findByUserIdAndId(userId: string, id: string) {

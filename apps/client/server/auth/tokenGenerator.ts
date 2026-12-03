@@ -1,4 +1,4 @@
-import { AuthTokenGeneratorService } from '@bike4mind/auth';
+import { AuthTokenGeneratorService } from '@bike4mind/auth/tokens';
 import { Config } from '@bike4mind/server-utils/utils/config';
 
 /**

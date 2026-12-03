@@ -53,6 +53,8 @@ vi.mock('@bike4mind/database', () => ({
   userApiKeyRepository: { findById: vi.fn() },
   cacheRepository: {},
   authSessionRepository: { findBySid: (...args: unknown[]) => mockFindBySid(...args) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
   adminRoleRepository: { findByIds: (...args: unknown[]) => mockFindAdminRoles(...args) },
 }));
 

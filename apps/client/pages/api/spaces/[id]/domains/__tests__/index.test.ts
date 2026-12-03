@@ -77,6 +77,11 @@ describe('/api/spaces/[id]/domains', () => {
     expect(mocks.addSpaceDomainClaim).not.toHaveBeenCalled();
   });
 
+  it('answers a malformed domain with a plain message, not the schema dump', async () => {
+    await expect(call('post', { domain: 'a@b' })).rejects.toThrow('Enter a bare domain like example.com');
+    expect(mocks.addSpaceDomainClaim).not.toHaveBeenCalled();
+  });
+
   it('gives a non-manager the Space not-found and touches nothing', async () => {
     mocks.loadManagedSpace.mockRejectedValue(new NotFoundError('Space not found'));
     await expect(call('get')).rejects.toBeInstanceOf(NotFoundError);

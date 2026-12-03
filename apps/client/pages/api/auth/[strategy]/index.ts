@@ -1,7 +1,7 @@
 // GET /api/auth/<service>
 //   - Authenticate using any service
 
-import passport from '@server/auth/auth';
+import passport from '@server/auth/passportProviders';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { checkBlockedIP } from '@server/middlewares/checkBlockedIP';

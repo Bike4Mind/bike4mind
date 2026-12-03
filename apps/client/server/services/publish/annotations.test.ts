@@ -12,6 +12,7 @@ import {
 import { AnnotationDtoSchema } from '@bike4mind/common';
 import type { PublishUser } from './checkScopePermission';
 
+const { mockOrg } = vi.hoisted(() => ({ mockOrg: vi.fn() }));
 const db = vi.hoisted(() => ({
   artifact: vi.fn(),
   annotationRows: vi.fn(),
@@ -25,6 +26,9 @@ const db = vi.hoisted(() => ({
   checkVisibility: vi.fn(),
 }));
 vi.mock('@bike4mind/database', () => ({
+  Organization: {
+    findById: () => ({ select: () => ({ lean: () => Promise.resolve(mockOrg()) }) }),
+  },
   PublishedArtifact: { findOne: () => ({ select: () => ({ lean: db.artifact }) }) },
   Annotation: {
     find: (filter: unknown) => {
@@ -51,27 +55,82 @@ const viewer: PublishUser = { id: 'u-viewer', username: 'viewer', isAdmin: false
 const admin: PublishUser = { id: 'u-admin', username: 'admin', isAdmin: true, organizationId: null };
 
 describe('canAnnotate', () => {
-  it('always denies anonymous callers regardless of policy', () => {
-    expect(canAnnotate({ commentPolicy: 'open', ownerId: 'u-owner' }, undefined, true)).toBe(false);
-    expect(canAnnotate({ commentPolicy: 'restricted', ownerId: 'u-owner' }, undefined, true)).toBe(false);
-    expect(canAnnotate({ commentPolicy: 'none', ownerId: 'u-owner' }, undefined, true)).toBe(false);
+  it('always denies anonymous callers regardless of policy', async () => {
+    expect(
+      await canAnnotate(
+        { commentPolicy: 'open', ownerId: 'u-owner', tier: 'user', scopeId: 'u-owner' },
+        undefined,
+        true
+      )
+    ).toBe(false);
+    expect(
+      await canAnnotate(
+        { commentPolicy: 'restricted', ownerId: 'u-owner', tier: 'user', scopeId: 'u-owner' },
+        undefined,
+        true
+      )
+    ).toBe(false);
+    expect(
+      await canAnnotate(
+        { commentPolicy: 'none', ownerId: 'u-owner', tier: 'user', scopeId: 'u-owner' },
+        undefined,
+        true
+      )
+    ).toBe(false);
   });
 
-  it('denies everyone when policy is none (read-only)', () => {
-    expect(canAnnotate({ commentPolicy: 'none', ownerId: 'u-owner' }, owner, true)).toBe(false);
-    expect(canAnnotate({ commentPolicy: 'none', ownerId: 'u-owner' }, admin, true)).toBe(false);
+  it('denies everyone when policy is none (read-only)', async () => {
+    expect(
+      await canAnnotate({ commentPolicy: 'none', ownerId: 'u-owner', tier: 'user', scopeId: 'u-owner' }, owner, true)
+    ).toBe(false);
+    expect(
+      await canAnnotate({ commentPolicy: 'none', ownerId: 'u-owner', tier: 'user', scopeId: 'u-owner' }, admin, true)
+    ).toBe(false);
   });
 
-  it('open policy lets any authenticated viewer who passed the visibility gate', () => {
-    expect(canAnnotate({ commentPolicy: 'open', ownerId: 'u-owner' }, viewer, true)).toBe(true);
+  it('open policy lets any authenticated viewer who passed the visibility gate', async () => {
+    expect(
+      await canAnnotate({ commentPolicy: 'open', ownerId: 'u-owner', tier: 'user', scopeId: 'u-owner' }, viewer, true)
+    ).toBe(true);
     // but not if they failed the visibility gate
-    expect(canAnnotate({ commentPolicy: 'open', ownerId: 'u-owner' }, viewer, false)).toBe(false);
+    expect(
+      await canAnnotate({ commentPolicy: 'open', ownerId: 'u-owner', tier: 'user', scopeId: 'u-owner' }, viewer, false)
+    ).toBe(false);
   });
 
-  it('restricted policy is owner/admin only (allowlist deferred)', () => {
-    expect(canAnnotate({ commentPolicy: 'restricted', ownerId: 'u-owner' }, owner, true)).toBe(true);
-    expect(canAnnotate({ commentPolicy: 'restricted', ownerId: 'u-owner' }, admin, true)).toBe(true);
-    expect(canAnnotate({ commentPolicy: 'restricted', ownerId: 'u-owner' }, viewer, true)).toBe(false);
+  it('restricted policy is owner/admin only (allowlist deferred)', async () => {
+    expect(
+      await canAnnotate(
+        { commentPolicy: 'restricted', ownerId: 'u-owner', tier: 'user', scopeId: 'u-owner' },
+        owner,
+        true
+      )
+    ).toBe(true);
+    expect(
+      await canAnnotate(
+        { commentPolicy: 'restricted', ownerId: 'u-owner', tier: 'user', scopeId: 'u-owner' },
+        admin,
+        true
+      )
+    ).toBe(true);
+    expect(
+      await canAnnotate(
+        { commentPolicy: 'restricted', ownerId: 'u-owner', tier: 'user', scopeId: 'u-owner' },
+        viewer,
+        true
+      )
+    ).toBe(false);
+  });
+
+  it('restricted policy refuses an owner who has left the org the page was published into', async () => {
+    mockOrg.mockResolvedValue({ userId: 'boss', users: [{ userId: 'mgr' }], adminUserIds: ['mgr'] });
+    expect(
+      await canAnnotate(
+        { commentPolicy: 'restricted', ownerId: 'u-owner', tier: 'organization', scopeId: 'b'.repeat(24) },
+        owner,
+        true
+      )
+    ).toBe(false);
   });
 });
 

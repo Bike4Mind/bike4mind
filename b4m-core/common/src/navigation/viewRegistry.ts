@@ -510,7 +510,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
     section: 'admin',
     label: 'Security Dashboard',
     description:
-      'Security views: Incident (queues, alarms, payments), Firewall (traffic and blocked requests) and Scans (scheduled security scan results)',
+      'Security views: Incident (queues, alarms, payments), Firewall (traffic and blocked requests), Scans (scheduled security scan results) and Abuse controls (every abuse-limiting setting by group)',
     navigationType: 'tab',
     target: '26', // AdminTab.SecurityDashboard
     keywords: ['security', 'threats', 'firewall', 'waf', 'security scans'],
@@ -874,17 +874,6 @@ export const VIEW_REGISTRY: NavigableView[] = [
     navigationType: 'tab',
     target: '36', // AdminTab.EmailMarketing
     keywords: ['email marketing', 'campaigns', 'newsletter', 'email templates', 'marketing email'],
-    requiresAdmin: true,
-  },
-  {
-    id: 'admin.secops_triage',
-    section: 'admin',
-    label: 'Security scan issue filing',
-    description:
-      'Security page, Scans view: GitHub issue filing status, recent filing runs and its settings (dry run, repository, Slack)',
-    navigationType: 'tab',
-    target: '51', // AdminTab.SecOpsTriage, retired: opens the Security page's Scans view
-    keywords: ['secops', 'security triage', 'security alerts', 'vulnerabilities', 'security issues'],
     requiresAdmin: true,
   },
   {

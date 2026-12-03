@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import type { IQaTestResultDocument, QaTestStatus } from '@bike4mind/common';
 

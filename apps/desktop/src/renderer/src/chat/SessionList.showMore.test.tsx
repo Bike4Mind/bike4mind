@@ -88,7 +88,6 @@ function render({
           onToggleCollapsed={() => {}}
           onSelect={onSelect}
           onCreate={() => {}}
-          onOpenArtifacts={() => {}}
           onCreateInProject={() => {}}
           onCreateInSection={() => {}}
           onDelete={() => {}}

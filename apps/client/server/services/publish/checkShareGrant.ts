@@ -1,4 +1,6 @@
+import type { PublishScopeTier } from '@bike4mind/common';
 import type { PublishUser } from './checkScopePermission';
+import { ownerHoldsPublication } from './publicationControl';
 import {
   checkAccessGate,
   type AccessGateShape,
@@ -20,10 +22,12 @@ import {
  *    the raw passphrase never rides ordinary requests.
  *  - domain: requires `ctx.user` with a VERIFIED email whose host equals an
  *    allowlist entry or is a subdomain of it (entries are matched as stored).
- * Owner/admin always pass their own gate.
+ * Owner/admin always pass their own gate, the owner only while they still hold the page.
  */
 export interface ShareGrantArtifact {
   ownerId: string;
+  tier: PublishScopeTier;
+  scopeId: string;
   accessGate?: AccessGateShape | null;
 }
 
@@ -32,5 +36,6 @@ export type ShareGrantContext = VisibilityContext & {
 };
 
 export async function checkShareGrant(artifact: ShareGrantArtifact, ctx: ShareGrantContext): Promise<VisibilityResult> {
-  return checkAccessGate(artifact.accessGate, artifact.ownerId, ctx.user, ctx);
+  const holdsIt = !!ctx.user?.id && (await ownerHoldsPublication(artifact, String(ctx.user.id)));
+  return checkAccessGate(artifact.accessGate, holdsIt ? artifact.ownerId : '', ctx.user, ctx);
 }

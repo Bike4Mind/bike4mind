@@ -286,8 +286,11 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
       versions?: Array<{ sha256Index: string; indexBytes?: number }>;
       manifest?: ArtifactFile[];
     } | null>();
-  if (existing && !mayRepublishSlug(existing.ownerId, user)) {
-    throw slugOwnedByOther('Only the owner can republish this slug', ForbiddenError);
+  if (
+    existing &&
+    !(await mayRepublishSlug({ ownerId: existing.ownerId, tier: body.tier, scopeId: body.scopeId }, user))
+  ) {
+    throw slugOwnedByOther("You don't have permission to manage this page", ForbiddenError);
   }
   if (viz.visibility === 'public')
     await assertPublicationPublicLink({ ...body, ownerId: existing?.ownerId ?? user.id, credential });
@@ -514,8 +517,11 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       manifest?: ArtifactFile[];
     } | null>();
 
-  if (previous && !mayRepublishSlug(previous.ownerId, user)) {
-    throw slugOwnedByOther('Only the owner can republish this slug', ForbiddenError);
+  if (
+    previous &&
+    !(await mayRepublishSlug({ ownerId: previous.ownerId, tier: manifest.tier, scopeId: manifest.scopeId }, user))
+  ) {
+    throw slugOwnedByOther("You don't have permission to manage this page", ForbiddenError);
   }
   // Checked against the page's owner, who keeps it when an admin republishes (ownerId below). A page
   // with live share links is publicly reachable whatever its visibility, so it is checked too.

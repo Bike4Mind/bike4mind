@@ -21,8 +21,11 @@ vi.mock('./creditService', async importOriginal => ({
   ...(await importOriginal<typeof import('./creditService')>()),
   subtractCredits: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('@bike4mind/llm-adapters', () => ({
+vi.mock('@bike4mind/llm-adapters/resolveDeprecatedModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/llm-adapters/resolveDeprecatedModel')>()),
   resolveSuccessorChain: (id: string) => id,
+}));
+vi.mock('@bike4mind/llm-adapters', () => ({
   buildApiKeyTable: (keys: object) => keys,
   reasonsWithinOutputBudget: vi.fn(() => false),
   isAdaptiveThinkingByDefault: vi.fn(() => false),

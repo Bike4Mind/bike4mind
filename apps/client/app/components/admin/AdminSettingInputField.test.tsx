@@ -581,3 +581,58 @@ describe('AdminSettingInputField locked setting', () => {
     expect(bandHelperText()).toHaveTextContent('Only full administrators can change this setting.');
   });
 });
+
+describe('AdminSettingInputField abuse control badge', () => {
+  beforeEach(() => {
+    updateError = undefined;
+    updatePending = false;
+  });
+
+  const renderField = (setting: Parameters<typeof AdminSettingInputField>[0]['setting'], hideAbuseBadge?: boolean) =>
+    render(
+      <TestWrapper>
+        <SettingsDraftProvider>
+          <AdminSettingInputField setting={setting} index={0} defaultValue={5} hideAbuseBadge={hideAbuseBadge} />
+        </SettingsDraftProvider>
+      </TestWrapper>
+    );
+
+  it('badges a setting tagged abuseControl', () => {
+    renderField(settingsMap.maxSignupsPerIpPerDay);
+    expect(screen.getByTestId('admin-setting-maxSignupsPerIpPerDay-abuse-badge')).toHaveTextContent('Abuse control');
+  });
+
+  it('can leave the badge off for a page grouped by abuse control', () => {
+    renderField(settingsMap.maxSignupsPerIpPerDay, true);
+    expect(screen.queryByTestId('admin-setting-maxSignupsPerIpPerDay-abuse-badge')).toBeNull();
+  });
+
+  it('leaves an untagged setting unbadged', () => {
+    renderField(settingsMap.modelDiscoveryPriceBandPct);
+    expect(screen.queryByTestId('admin-setting-modelDiscoveryPriceBandPct-abuse-badge')).toBeNull();
+  });
+
+  it('badges a tagged inline sub-setting, and hides it with the parent', () => {
+    const renderWithSub = (hideAbuseBadge?: boolean) =>
+      render(
+        <TestWrapper>
+          <SettingsDraftProvider>
+            <AdminSettingInputField
+              setting={settingsMap.apiKeyTrustGateEnabled}
+              index={0}
+              defaultValue={true}
+              hideAbuseBadge={hideAbuseBadge}
+              subSettings={[{ setting: settingsMap.apiKeyAccountAgeTrustsKeys, defaultValue: true }]}
+            />
+          </SettingsDraftProvider>
+        </TestWrapper>
+      );
+    const { unmount } = renderWithSub();
+    expect(screen.getByTestId('admin-setting-apiKeyAccountAgeTrustsKeys-abuse-badge')).toHaveTextContent(
+      'Abuse control'
+    );
+    unmount();
+    renderWithSub(true);
+    expect(screen.queryByTestId('admin-setting-apiKeyAccountAgeTrustsKeys-abuse-badge')).toBeNull();
+  });
+});

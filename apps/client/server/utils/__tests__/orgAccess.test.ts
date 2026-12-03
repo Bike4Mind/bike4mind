@@ -12,7 +12,7 @@ import type { IUserDocument, OrganizationMemberRole } from '@bike4mind/common';
 
 const mockFindById = vi.fn();
 const mockFindAccessibleById = vi.fn();
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: {
     findById: (...a: unknown[]) => mockFindById(...a),
     shareable: { findAccessibleById: (...a: unknown[]) => mockFindAccessibleById(...a) },

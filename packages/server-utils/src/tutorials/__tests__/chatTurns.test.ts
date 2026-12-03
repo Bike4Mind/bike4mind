@@ -46,12 +46,15 @@ vi.mock('../coreDrafts', () => ({
   coreDraftStore: { servableById: async (id: string) => (state.draft?.id === id ? state.draft.served : null) },
 }));
 vi.mock('../coreDeps', () => ({ coreTutorialDepsFor: () => ({}) }));
-vi.mock('@bike4mind/database', async importOriginal => ({
-  ...(await importOriginal<Record<string, unknown>>()),
+vi.mock('@bike4mind/database/models/auth/SessionModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/SessionModel')>()),
   sessionRepository: {
     findByIdAndUserId: async (id: string) => ({ id }),
     update: async (u: Record<string, unknown>) => state.updates.push(u),
   },
+}));
+vi.mock('@bike4mind/database/models/content/QuestModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/content/QuestModel')>()),
   questRepository: {
     create: async (q: Record<string, unknown>) => state.quests.push({ ...q, id: `q${state.quests.length}` } as never),
     findAllBySessionId: async (s: string) => state.quests.filter(q => q.sessionId === s),
@@ -143,6 +146,13 @@ describe('core scripted turns on a marked session', () => {
     state.surfaceOn = false;
     expect(await respond(USER, MARKED, 'Hello fixture')).toBeNull();
     expect(await coreTutorialAnswersTurns({ user: USER, session: MARKED }, coreTutorialTurns)).toBe(false);
+  });
+
+  it('leaves the turn to the model for an admin too while a required surface is switched off', async () => {
+    state.surfaceOn = false;
+    const admin = { ...USER, isAdmin: true, tags: ['admin'] };
+    expect(await respond(admin, MARKED, 'Hello fixture')).toBeNull();
+    expect(await coreTutorialAnswersTurns({ user: admin, session: MARKED }, coreTutorialTurns)).toBe(false);
   });
 
   it('leaves the turn to the model when the switch goes off mid-walk', async () => {

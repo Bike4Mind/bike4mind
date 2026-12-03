@@ -1667,3 +1667,63 @@ describe('getDynamicDataLakeAccess - the persisted access-grant rung', () => {
     });
   });
 });
+
+describe('getDynamicDataLakeAccess - publicOnlyReach label', () => {
+  const labelled = (res: { lakes: ResolvedLakeAccess[] }) =>
+    Object.fromEntries(res.lakes.map(l => [l.id, l.publicOnlyReach === true]));
+
+  it('labels a public lake reached only through the public arm, and leaves reach unchanged', async () => {
+    const lakes = [dbLake({ id: 'pub', isPublic: true }), dbLake({ id: 'mine', createdByUserId: 'u1' })];
+    const res = await getDynamicDataLakeAccess(ctx(lakes, { user: { id: 'u1', tags: [] } }));
+    expect(labelled(res)).toMatchObject({ pub: true, mine: false });
+    expect(res.dataLakeTags).toEqual(expect.arrayContaining(['datalake:pub', 'datalake:mine']));
+    expect(res.scopedTagPrefixes).toEqual(expect.arrayContaining(['pub:', 'mine:']));
+  });
+
+  it('does not label a public lake the caller owns', async () => {
+    const lakes = [dbLake({ id: 'pub', isPublic: true, createdByUserId: 'u1' })];
+    const res = await getDynamicDataLakeAccess(ctx(lakes, { user: { id: 'u1', tags: [] } }));
+    expect(labelled(res)).toEqual({ pub: false });
+  });
+
+  it("does not label a public lake in the caller's org", async () => {
+    const lakes = [dbLake({ id: 'pub', isPublic: true, organizationId: 'org1' } as never)];
+    const res = await getDynamicDataLakeAccess(ctx(lakes, { user: { id: 'u1', tags: [] } }, ['org1']));
+    expect(labelled(res)).toEqual({ pub: false });
+  });
+
+  it('labels a public lake of an org the caller is not in', async () => {
+    const lakes = [dbLake({ id: 'pub', isPublic: true, organizationId: 'org2' } as never)];
+    const res = await getDynamicDataLakeAccess(ctx(lakes, { user: { id: 'u1', tags: [] } }, ['org1']));
+    expect(labelled(res)).toEqual({ pub: true });
+  });
+
+  it('does not label a public lake whose required tag or entitlement the caller holds', async () => {
+    const lakes = [
+      dbLake({ id: 'tagged', isPublic: true, requiredUserTag: 'medlib' }),
+      dbLake({ id: 'keyed', isPublic: true, requiredEntitlement: 'medlib:pro' }),
+    ];
+    const res = await getDynamicDataLakeAccess(
+      ctx(lakes, { user: { id: 'u1', tags: ['MedLib'] }, entitlementKeys: ['medlib:pro'] })
+    );
+    expect(labelled(res)).toEqual({ tagged: false, keyed: false });
+  });
+
+  it('does not label a public lake the caller holds a grant on', async () => {
+    const lakes = [dbLake({ id: 'pub', isPublic: true })];
+    const grant = { dataLakeId: 'pub', principalType: 'user', principalId: 'u1', role: 'curator' };
+    const context = ctx(lakes, { user: { id: 'u1', tags: [] } });
+    context.db.dataLakeAccessGrants = {
+      listByPrincipal: vi.fn().mockResolvedValue([grant]),
+      listByPrincipals: vi.fn().mockResolvedValue([grant]),
+      listActiveByLakes: vi.fn().mockResolvedValue([grant]),
+    } as never;
+    const res = await getDynamicDataLakeAccess(context);
+    expect(labelled(res)).toEqual({ pub: false });
+  });
+
+  it('never labels a registry lake', async () => {
+    const res = await getDynamicDataLakeAccess(ctx([], { user: { id: 'u1', tags: [] } }));
+    expect(res.lakes.every(l => l.publicOnlyReach === undefined)).toBe(true);
+  });
+});

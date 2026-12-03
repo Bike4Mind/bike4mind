@@ -9,7 +9,7 @@ tags: [admin, permissions, security]
 
 A delegated admin holds one or more named permissions instead of full admin access. API routes check the permission declared for each HTTP method. Console access is separate: a delegated admin can enter only when a tab supports one of their permissions, and sees only those tabs. See [Console tabs](#console-tabs) for the current list.
 
-Full administrators (the legacy `isAdmin` flag) have every permission implicitly except `credits:self_grant` and `credits:approve_self_grant`. Account-action safeguards still apply, including the role-change rules below.
+Full administrators (the legacy `isAdmin` flag) have every permission implicitly, including `credits:self_grant` and `credits:approve_self_grant`. Account-action safeguards still apply, including the role-change rules below.
 
 ## Permissions
 
@@ -26,8 +26,8 @@ The table gives examples of current route coverage. A permission does not automa
 | `users:export` | Request and download a data subject export of a user's account (step-up verification required) |
 | `settings:manage` | Edit admin settings, manage tags and modals, configure Slack workspaces and start a Slack app install, manage partner signup rules, and recalculate a user's storage usage |
 | `models:curate` | Publish curated model catalog versions |
-| `credits:self_grant` | Add credits to your own account, or an organization you belong to, without a second admin approving (see [Credit grants to your own account](#credit-grants-to-your-own-account)). Super Admin does not include it |
-| `credits:approve_self_grant` | Approve credits another admin adds to their own account, or an organization they belong to. Super Admin does not include it |
+| `credits:self_grant` | Add credits to your own account, or an organization you belong to, without a second admin approving (see [Credit grants to your own account](#credit-grants-to-your-own-account)). Super Admins hold it |
+| `credits:approve_self_grant` | Approve credits another admin adds to their own account, or an organization they belong to. Super Admins hold it |
 
 Permissions are enforced per route. `users:delete`, `users:export`, `models:curate`, `support:read`, `credits:adjust`, `users:moderate`, and `settings:manage` are enforced by `adminApi` middleware on their routes. `users:impersonate` and `keys:revoke` are enforced the same way. Listing a user's API keys needs `support:read`.
 
@@ -49,7 +49,7 @@ It covers the read side of:
 
 Firewall reads run metered cloud queries, and some GitHub reads call the GitHub API. They stay on `support:read` and are rate-limited per user.
 
-A page whose edits need `settings:manage` also opens to `settings:manage` alone for reading, so a settings manager does not need `support:read` to see what they edit. This applies to tool definitions, gears, and stuck agent executions. `settings:manage` does not imply `support:read` anywhere else.
+A page whose edits need `settings:manage` also opens to `settings:manage` alone for reading, so a settings manager does not need `support:read` to see what they edit. This applies to tool definitions, gears, and stuck agent executions. `settings:manage` does not imply `support:read` anywhere else. Security and Rapid reply need `support:read` to open; their writes also need `settings:manage`.
 
 ## Credit and subscription access
 
@@ -59,24 +59,23 @@ As a credit delegate, you cannot change your own account, an account with admin 
 
 ### Credit grants to your own account
 
-When a full administrator adds credits to their own account, or to an organization they own, administer, bill for, or have joined, the grant waits for another admin to approve it under **Approvals**. This applies to credit adjustments, subscription grants, organization grants, and top-ups, whether or not approvals are turned on and whatever the approval threshold. You see "Submitted for approval" instead of a new balance.
+When an admin without `credits:self_grant`, or a Super Admin who is impersonating another user, adds credits to their own account, or to an organization they own, administer, bill for, or have joined, the grant waits for another admin to approve it under **Approvals**. This applies to credit adjustments, subscription grants, organization grants, and top-ups, whether or not approvals are turned on and whatever the approval threshold. You see "Submitted for approval" instead of a new balance.
 
-- Only an admin who holds `credits:approve_self_grant` can approve it. They do not need to be a Super Admin, and a Super Admin without the permission cannot approve. To see the **Approvals** tab they also need `support:read`. You cannot approve your own request.
-- Super Admins do not hold `credits:approve_self_grant` by default, so they see held self-grant requests redacted and cannot approve or reject them. If no admin holds it, a request waits until it expires.
+- Only an admin who holds `credits:approve_self_grant` can approve it. Super Admins hold it, and a delegated admin can be given it. To see the **Approvals** tab a delegated admin also needs `support:read`. You cannot approve your own request.
 - An adjustment held for approval must be sent on its own. Make any other profile change separately.
 - On an organization profile, editing the balance up for an organization you belong to is refused. Use **Top up** instead, so the grant can be approved.
 - On a subscription of an organization you belong to, raising or clearing the per-cycle credit override is refused. Only lowering an existing override is allowed.
 - Removing credits from your own account does not need approval.
-- An admin who holds `credits:self_grant` skips the approval. Super Admin does not include this permission: it must be granted to each admin who needs it.
-- Only an admin who holds `credits:self_grant` or `credits:approve_self_grant` can grant or revoke that permission, directly or through a role. A Super Admin who does not hold it cannot hand it out.
+- An admin who holds `credits:self_grant` skips the approval. Super Admins hold it, so their own grants run at once unless they are impersonating another user. A delegated admin with `credits:adjust` cannot credit their own account at all.
+- Only an admin who holds `credits:self_grant` or `credits:approve_self_grant` can grant or revoke that permission, directly or through a role. A delegated admin who does not hold it cannot hand it out.
 
-To give a deployment its first holder of either permission, an operator with database access runs:
+To give a delegated admin either permission without using the admin console, an operator with database access runs:
 
 ```bash
 pnpm db:grant-explicit-admin-permission <email> credits:approve_self_grant
 ```
 
-The script writes no audit entry, so use it only for the first holders and grant the rest from the admin console.
+The script writes no audit entry, so prefer granting from the admin console.
 
 A holder can grant `credits:approve_self_grant` to another account they control, which could then approve their requests, so grant it only to people you trust as a second check.
 
@@ -86,16 +85,16 @@ Organization and user-profile tabs still require full admin access. Their delega
 
 ## Console tabs
 
-| Tab                                                                                                                                   | Opens with                          |
-| ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| Modals                                                                                                                                | `settings:manage`                   |
-| Retrieval, Webhook logs, Help analytics, API key scopes, Integration demand, Audit log, Approvals, Stripe disputes, Shadow detections | `support:read`                      |
-| Subscriptions                                                                                                                         | `support:read` or `credits:adjust`  |
-| Held signup grants                                                                                                                    | `credits:adjust`                    |
-| Tools, Gears, Stuck executions                                                                                                        | `support:read` or `settings:manage` |
-| Email verification, Signup domain holds, Signup risk review, Rate limits, Published pages                                             | `support:read` or `users:moderate`  |
+| Tab                                                                                                                                                                                                                       | Opens with                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| Modals, System health, Identity providers, Slack workspaces, Team                                                                                                                                                         | `settings:manage`                   |
+| Retrieval, Webhook logs, Help analytics, API key scopes, Integration demand, Audit log, Approvals, Stripe disputes, Shadow detections, Analytics, Model metrics, Slack metrics, Revenue & payments, Security, Rapid reply | `support:read`                      |
+| Subscriptions                                                                                                                                                                                                             | `support:read` or `credits:adjust`  |
+| Held signup grants                                                                                                                                                                                                        | `credits:adjust`                    |
+| Tools, Gears, Stuck executions                                                                                                                                                                                            | `support:read` or `settings:manage` |
+| Email verification, Signup domain holds, Signup risk review, Rate limits, Published pages                                                                                                                                 | `support:read` or `users:moderate`  |
 
-Other tabs require full admin access. Inside an open tab, an action the delegate cannot perform is disabled and names the permission it needs, such as "Missing permission: users:moderate". A detail page under a tab the delegate cannot open, such as a user profile, shows "Full admin access required" in place of the page.
+Other tabs require full admin access. Moderation review and Spaces stay full-admin even for `users:moderate`, because the incident view shows the flagged images and Spaces lists members' email addresses across organizations. Inside an open tab, an action the delegate cannot perform is disabled and names the permission it needs, such as "Missing permission: users:moderate". A link into a tab the delegate cannot open, such as **Open in Credits** on Analytics, is disabled the same way, with the reason on hover. A detail page under a tab the delegate cannot open, such as a user profile, shows "Full admin access required" in place of the page.
 
 ## Full-admin-only actions
 
@@ -119,7 +118,7 @@ To grant or revoke delegated permissions or [admin roles](./admin-roles.md), ope
 
 - Only a full administrator can change delegated permissions. Holding `settings:manage` does not let a delegate grant permissions.
 - You cannot change your own permissions.
-- A Super Admin already holds every permission except `credits:self_grant` and `credits:approve_self_grant`, so those are the only permissions you can grant or revoke for one. Change their role to limit their access.
+- A Super Admin already holds every permission, so you cannot grant one anything. Change their role to limit their access.
 - You can grant or revoke `credits:self_grant` or `credits:approve_self_grant`, directly or through a role, only if you hold it yourself.
 - Every grant and revocation is recorded in the audit log with the reason, and the permissions before and after.
 - If someone else changed the user's permissions while your editor was open, saving fails and asks you to reload the profile. Reload, review the current permissions, and try again.
@@ -130,7 +129,7 @@ To change full admin access, open the user's profile and choose **More > Change 
 
 A full administrator is a user whose `isAdmin` flag is set. This is the legacy admin model. A full admin:
 
-- Has every permission except `credits:self_grant` and `credits:approve_self_grant` implicitly, without it being listed in `adminPermissions`.
+- Has every permission implicitly, including `credits:self_grant` and `credits:approve_self_grant`, without it being listed in `adminPermissions`.
 - Can act on other admins, subject to each action's safeguards.
 - Can grant or revoke another user's full-admin flag, subject to role-change safeguards.
 

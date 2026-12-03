@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import { softDeletePlugin } from '../../utils/mongo';
 import { ApiKeyType, IApiKeyDocument, IApiKeyRepository } from '@bike4mind/common';
@@ -54,7 +55,7 @@ class ApiKeyRepository extends BaseRepository<IApiKeyDocument> implements IApiKe
   }
   async findByUserIdAndType(userId: string, type: ApiKeyType) {
     // lean({ virtuals: true }) so the id virtual survives (mongoose-lean-virtuals only fires
-    // with the flag - see packages/database/src/index.ts); callers spread the result.
+    // with the flag - see packages/database/src/registerMongoosePlugins.ts); callers spread the result.
     const doc = await this.model.findOne({ userId, type, isActive: true }).lean({ virtuals: true }).exec();
     return decryptApiKeyInPlace(doc as (IApiKeyDocument & { apiKey?: string }) | null);
   }

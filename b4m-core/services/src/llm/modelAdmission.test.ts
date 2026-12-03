@@ -22,8 +22,8 @@ import {
 } from './modelAdmission';
 
 const { getSettingsMap } = vi.hoisted(() => ({ getSettingsMap: vi.fn() }));
-vi.mock('@bike4mind/utils', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap,
 }));
 

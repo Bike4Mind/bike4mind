@@ -29,6 +29,7 @@ import {
   shadowDetectionSignalTrip,
   type AccountCampaignIgnoredReason,
   type AccountCampaignRelationship,
+  type DetectionCaseBrief,
   type ShadowDetectionAccount,
   type ShadowDetectionAccountStatus,
   type ShadowDetectionAction,
@@ -46,6 +47,7 @@ import { useUser } from '@client/app/contexts/UserContext';
 import { useAiAdvisory, type AiAbuseAdvisoryRow } from '@client/app/hooks/data/aiAdvisory';
 import {
   ACCEPTED_AI_REASON,
+  EMPTY_ADMIN_REASON,
   AdminPermissionAction,
   AiSuggestion,
   ADMIN_REASON_PRESETS,
@@ -85,9 +87,13 @@ import {
   useShadowDetections,
   type ShadowDetectionBulkVerdictResult,
   type CampaignGroupRow,
+  type DetectionCaseAccountRow,
   type ShadowDetectionRow,
 } from '@client/app/hooks/data/shadowDetections';
 import { ShadowDetectionAssessmentPanel } from './ShadowDetectionAssessmentPanel';
+import { CaseBriefSummary, DetectionCaseBriefSection, caseBriefReason } from './DetectionCaseBrief';
+import { CaseBriefActionButton, CaseBriefActionDialog, caseBriefAccountAction } from './DetectionCaseBriefAction';
+import type { UsersBulkActionOutcome } from './Users/List/UsersBulkActionDialog';
 import { InterventionDecisionsPanel } from './InterventionHolds';
 import { WatchAccountsButton } from './CampaignWatches/WatchAccountsButton';
 import { CampaignWatchesPanel } from './CampaignWatches/CampaignWatchesPanel';
@@ -187,13 +193,16 @@ const VISIBLE_USER_IDS = 2;
 /**
  * What the list response says beside the detections: each named account as it is now, the burst peers
  * of signupNetworkBurst rows, and for each row the other unreviewed listed detections naming one of its
- * accounts (so one verdict can settle them together), and the display name of each verdict's reviewer.
+ * accounts (so one verdict can settle them together), the display name of each verdict's reviewer, and
+ * each row's case brief with the facts of the accounts it covers.
  */
 export type DetectionContext = {
   accounts: ReadonlyMap<string, ShadowDetectionAccount>;
   burstPeers: ReadonlyMap<string, ShadowDetectionBurstPeers>;
   related: ReadonlyMap<string, readonly ShadowDetectionRow[]>;
   reviewers: ReviewerNames;
+  briefs: ReadonlyMap<string, DetectionCaseBrief>;
+  caseAccounts: ReadonlyMap<string, DetectionCaseAccountRow>;
 };
 
 const EMPTY_RELATED: readonly ShadowDetectionRow[] = [];
@@ -979,8 +988,12 @@ const advisorySuggestion = (
 const CAPPED_GROUP_HINT = 'This group was cut to its stored cap, so it cannot be saved as a watch.';
 
 // Choices are keyed by the row they were made for, so "Save and next" starts the next row blank while
-// the reason draft (inside ActionDialog) carries over.
+// a reason the admin typed (inside ActionDialog) carries over; see ReasonOrigin for a brief's own text.
 type RowChoice<T> = { rowId: string; value: T } | null;
+
+// Where the reason draft came from, so only a brief's own text is ever replaced or cleared.
+type ReasonOrigin =
+  { origin: 'empty' } | { origin: 'admin' } | { origin: 'brief'; rowId: string; verdict: ShadowDetectionVerdict };
 
 const VerdictDialog: React.FC<VerdictDialogProps> = ({
   row,
@@ -997,10 +1010,21 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
 }) => {
   const single = useShadowDetectionVerdict();
   const bulk = useShadowDetectionBulkVerdict();
-  const [verdictChoice, setVerdictChoice] = useState<RowChoice<ShadowDetectionVerdict>>(
+  const brief = context.briefs.get(row.id);
+  // An unreviewed row opens with the brief's recommended verdict and reason; the admin still confirms.
+  const briefPrefill = !row.verdict && !initialVerdict && !initialOverriding ? brief : undefined;
+  const [verdictChoice, setVerdictChoice] = useState<RowChoice<ShadowDetectionVerdict | null>>(
     initialVerdict ? { rowId: row.id, value: initialVerdict } : null
   );
+  const pickVerdict = useCallback(
+    (value: ShadowDetectionVerdict) => setVerdictChoice({ rowId: row.id, value }),
+    [row.id, setVerdictChoice]
+  );
   const [reasonSeed, setReasonSeed] = useState(initialReason);
+  const [briefVerdictChoice, setBriefVerdictChoice] = useState<RowChoice<ShadowDetectionVerdict>>(null);
+  const [reasonOrigin, setReasonOrigin] = useState<ReasonOrigin>(
+    initialReason ? { origin: 'admin' } : { origin: 'empty' }
+  );
   // Set when the grade comes from the assessment (accept, override or a row shortcut for either), so the
   // request names the assessment and the server records the decision.
   const [aiOriginChoice, setAiOriginChoice] = useState<RowChoice<{ overrideReason?: AiOverrideReason }>>(
@@ -1018,7 +1042,31 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   const [conflictChoice, setConflictChoice] = useState<RowChoice<string>>(null);
   const [failureChoice, setFailureChoice] = useState<RowChoice<string>>(null);
   const forRow = <T,>(choice: RowChoice<T>): T | null => (choice?.rowId === row.id ? choice.value : null);
-  const verdict = forRow(verdictChoice);
+  const verdictTouched = verdictChoice?.rowId === row.id;
+  const seedReason = (next: ReasonOrigin, draft: AdminReasonDraft) => {
+    setReasonOrigin(next);
+    setReasonSeed(draft);
+    setFormKey(key => key + 1);
+  };
+  // A brief seeds this row only while its recommendation agrees with any verdict the admin picked.
+  const seedableVerdict =
+    briefPrefill?.recommendedVerdict && (!verdictTouched || verdictChoice.value === briefPrefill.recommendedVerdict)
+      ? briefPrefill.recommendedVerdict
+      : null;
+  const seededForThisRow = reasonOrigin.origin === 'brief' && reasonOrigin.rowId === row.id;
+  const seedStale =
+    reasonOrigin.origin === 'brief' &&
+    (!seededForThisRow || (verdictTouched && verdictChoice.value !== reasonOrigin.verdict));
+  // Typed text is never touched. A brief's own text follows the row and the verdict: re-seeded for the
+  // next row's brief, cleared when there is none or the admin grades against it. Late briefs seed too.
+  if (briefPrefill && seedableVerdict && (reasonOrigin.origin === 'empty' || seedStale)) {
+    seedReason({ origin: 'brief', rowId: row.id, verdict: seedableVerdict }, caseBriefReason(briefPrefill));
+    if (!verdictTouched) setBriefVerdictChoice({ rowId: row.id, value: seedableVerdict });
+  } else if (seedStale) {
+    seedReason({ origin: 'empty' }, EMPTY_ADMIN_REASON);
+  }
+  // The brief's verdict stays picked once seeded, even after the admin rewrites the reason.
+  const verdict = verdictTouched ? verdictChoice.value : forRow(briefVerdictChoice);
   const conflict = forRow(conflictChoice);
   const [relatedSnapshot, setRelatedSnapshot] = useState(() => ({
     rowId: row.id,
@@ -1029,10 +1077,6 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   }
   const related = relatedSnapshot.rowId === row.id ? relatedSnapshot.rows : EMPTY_RELATED;
   const applyRelated = related.length > 0 && forRow(skipRelatedChoice) !== true;
-  const pickVerdict = useCallback(
-    (value: ShadowDetectionVerdict) => setVerdictChoice({ rowId: row.id, value }),
-    [row.id]
-  );
   const title = row.verdict ? 'View review' : 'Review evidence';
   const pending = single.isPending || bulk.isPending;
   const error = forRow(failureChoice) ?? single.error ?? bulk.error;
@@ -1098,157 +1142,212 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
     return result.graded.map(item => item.id);
   };
 
+  const briefAction = brief ? caseBriefAccountAction(brief) : null;
+  // Held here, outside the form, which remounts whenever the reason is re-seeded.
+  const [briefActionRowId, setBriefActionRowId] = useState<string | null>(null);
+  // Graded by the server as part of the bulk batch, so a rejected approval or an Undo leaves no grade.
+  const briefGradeItems = (applyRelated ? [row, ...related] : [row])
+    .filter(target => target.verdict !== 'confirmed_abuse')
+    .map(target => ({ id: target.id, expectedRevision: target.revision }));
+  const afterBriefAction = ({ pending: awaitingApproval, detectionGrade }: UsersBulkActionOutcome) => {
+    if (awaitingApproval || briefGradeItems.length === 0) {
+      onClose();
+      return;
+    }
+    const notGraded = !detectionGrade || detectionGrade.failed ? briefGradeItems.length : detectionGrade.notGraded;
+    if (notGraded === 0) {
+      onClose();
+      return;
+    }
+    setFailureChoice({
+      rowId: row.id,
+      value: !detectionGrade
+        ? 'No account was changed, so no detection was graded.'
+        : `The accounts were updated, but ${notGraded === 1 ? '1 detection was' : `${notGraded} detections were`} not graded confirmed abuse. Record the verdict here.`,
+    });
+    // Picked so Record grades what the brief action meant to, against the refreshed revisions.
+    pickVerdict('confirmed_abuse');
+  };
+
   return (
-    <ActionDialog
-      open
-      onClose={() => {
-        if (!pending) onClose();
-      }}
-      title={title}
-      description="Grading measures the detector; it changes nothing on the account. There is no undo: to correct a verdict, record another one. Every verdict stays in the history."
-      reasonPresets={ADMIN_REASON_PRESETS.shadowDetectionVerdict}
-      initialReason={reasonSeed}
-      formKey={formKey}
-      confirmLabel={verdict ? `Record ${VERDICT_DISPLAY[verdict].label.toLowerCase()}` : 'Record verdict'}
-      blockedReason={verdict ? null : 'Pick a verdict (keys 1-4).'}
-      pending={pending}
-      onConfirm={async reason => {
-        if (await record(reason)) onClose();
-      }}
-      secondaryAction={
-        onNext && {
-          label: 'Save and next',
-          onConfirm: async reason => {
-            const graded = await record(reason);
-            if (graded) onNext(graded);
-          },
+    <>
+      {brief && briefAction && briefActionRowId === row.id && (
+        <CaseBriefActionDialog
+          action={briefAction}
+          reason={caseBriefReason(brief)}
+          detectionGrade={briefGradeItems.length > 0 ? { items: briefGradeItems } : undefined}
+          onClose={() => setBriefActionRowId(null)}
+          onConfirmed={afterBriefAction}
+        />
+      )}
+      <ActionDialog
+        open
+        onClose={() => {
+          if (!pending) onClose();
+        }}
+        title={title}
+        description="Grading measures the detector; it changes nothing on the account. A verdict recorded here has no undo: to correct it, record another one. Every verdict stays in the history."
+        reasonPresets={ADMIN_REASON_PRESETS.shadowDetectionVerdict}
+        initialReason={reasonSeed}
+        formKey={formKey}
+        onReasonEdit={() => setReasonOrigin({ origin: 'admin' })}
+        reasonMaxRows={brief ? 6 : undefined}
+        confirmLabel={verdict ? `Record ${VERDICT_DISPLAY[verdict].label.toLowerCase()}` : 'Record verdict'}
+        blockedReason={verdict ? null : 'Pick a verdict (keys 1-4).'}
+        pending={pending}
+        onConfirm={async reason => {
+          if (await record(reason)) onClose();
+        }}
+        secondaryAction={
+          onNext && {
+            label: 'Save and next',
+            onConfirm: async reason => {
+              const graded = await record(reason);
+              if (graded) onNext(graded);
+            },
+          }
         }
-      }
-      data-testid="shadow-detection-verdict-dialog"
-    >
-      <Stack gap={0.5}>
-        <Typography level="body-sm" sx={{ color: 'admin.ink' }}>
-          {row.summary}
-        </Typography>
-        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-          <Typography level="body-xs" sx={muted}>
-            Current verdict
+        data-testid="shadow-detection-verdict-dialog"
+      >
+        {brief && (
+          <DetectionCaseBriefSection
+            brief={brief}
+            accounts={context.caseAccounts}
+            now={now}
+            action={
+              briefAction && (
+                <CaseBriefActionButton
+                  action={briefAction}
+                  disabled={pending}
+                  onOpen={() => setBriefActionRowId(row.id)}
+                />
+              )
+            }
+          />
+        )}
+        <Stack gap={0.5}>
+          <Typography level="body-sm" sx={{ color: 'admin.ink' }}>
+            {row.summary}
           </Typography>
-          <VerdictChip verdict={row.verdict} testId="shadow-detection-dialog-current-verdict" />
-        </Stack>
-        <CurrentVerdictAttribution row={row} reviewers={context.reviewers} />
-      </Stack>
-      <DialogActors row={row} now={now} context={context} />
-      {row.completionSynchrony && (
-        <Alert color="neutral" data-testid="completion-synchrony-observation">
-          <Stack gap={0.5}>
-            <Typography level="title-sm">Repeated synchronized API calls - review only</Typography>
-            <Typography level="body-xs">
-              Evidence scan: {formatUtc(new Date(row.completionSynchrony.scannedAt))}
+          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+            <Typography level="body-xs" sx={muted}>
+              Current verdict
             </Typography>
-            <Typography level="body-sm">
-              {row.userIds.length} accounts appeared in {row.completionSynchrony.bursts} repeated request-start bursts,
-              within {row.completionSynchrony.maxStartSkewMilliseconds} ms, with{' '}
-              {row.completionSynchrony.synchronizedModelSwitches} shared requested-model switches.
-            </Typography>
-            <Typography level="body-sm">
-              Matched bursts: {row.completionSynchrony.completedRequests} completed requests;{' '}
-              {row.completionSynchrony.dailyCapRejectedRequests} stopped by daily free-tier caps;{' '}
-              {row.completionSynchrony.otherRejectedRequests} other rejected or failed requests;{' '}
-              {row.completionSynchrony.interruptedOrUnknownRequests} interrupted or unknown outcomes.
-            </Typography>
-            {row.completionSynchrony.creditExposure && (
-              <Typography level="body-sm">
-                Cohort API spend in the 24-hour scan window: {row.completionSynchrony.creditExposure.creditsCharged}{' '}
-                credits charged; {row.completionSynchrony.creditExposure.grantFundedCredits} grant-funded;{' '}
-                {row.completionSynchrony.creditExposure.unknownFundingCredits} with unknown funding. Grants include
-                rewards and do not establish signup-credit abuse.
-                {row.completionSynchrony.creditExposure.scanTruncated && ' Spend coverage was capped.'}
-              </Typography>
-            )}
-            {!row.completionSynchrony.creditExposure && (
-              <Typography level="body-sm">Cohort spending evidence is unavailable in this observation.</Typography>
-            )}
-            <Typography level="body-sm">
-              This supports coordination, not proof of one operator or credit misuse. Team schedulers can look the same.
-              No automatic containment is applied.
-            </Typography>
-            {(row.completionSynchrony.scanTruncated || row.completionSynchrony.legacyRows > 0) && (
-              <Typography level="body-sm">
-                Coverage is incomplete: the scan was capped or older rows lack request-start metadata.
-              </Typography>
-            )}
+            <VerdictChip verdict={row.verdict} testId="shadow-detection-dialog-current-verdict" />
           </Stack>
-        </Alert>
-      )}
-      {(row.detector === 'accountCampaign' ||
-        row.detector === 'completionSynchrony' ||
-        row.detector === 'completionSequence') && (
-        <ReviewGroupGrantsButton userIds={row.userIds} incomplete={row.group?.truncated} />
-      )}
-      {row.completionSequence && (
-        <Alert color="neutral" data-testid="completion-sequence-observation">
-          {row.userIds.length} accounts repeated the same recorded completion settlement order across{' '}
-          {row.completionSequence.rounds} rounds. This supports coordination, not an abuse verdict. Team automation and
-          schedulers can look the same. Settlement order is not request start order. This detector is review-only and
-          cannot trigger automatic containment.
-          {row.completionSequence.scanTruncated && ' The source scan was capped; coverage is incomplete.'}
-        </Alert>
-      )}
-      {(row.detector === 'accountCampaign' ||
-        row.detector === 'completionSequence' ||
-        row.detector === 'completionSynchrony') && (
-        <WatchAccountsButton
-          userIds={row.userIds}
-          sourceDetectionId={row.id}
-          label="Watch campaign"
-          incomplete={row.group?.truncated}
-          incompleteHint={CAPPED_GROUP_HINT}
-          onCreated={onClose}
-        />
-      )}
-      {conflict && (
-        <Alert color="warning" data-testid="shadow-detection-verdict-conflict">
-          {conflict} Its current verdict and history are shown below.
-        </Alert>
-      )}
-      {error && (
-        <Alert color="danger" data-testid="shadow-detection-verdict-error">
-          {typeof error === 'string' ? error : getErrorMessage(error)}
-        </Alert>
-      )}
-      <VerdictPicker value={verdict} onChange={pickVerdict} />
-      {related.length > 0 && (
-        <Checkbox
-          checked={applyRelated}
-          onChange={event => setSkipRelatedChoice({ rowId: row.id, value: !event.target.checked })}
-          label={`Also record it on the ${countOf(related.length, 'other unreviewed detection')} naming this account`}
-          slotProps={{ input: { 'data-testid': 'shadow-detection-apply-related-checkbox' } }}
-        />
-      )}
-      <AbuseNextStep userIds={row.userIds} />
-      <SignalList row={row} />
-      {!SELF_ASSESSED_SHADOW_DETECTORS.includes(row.detector) && (
-        <ShadowDetectionAssessmentPanel
-          detectionId={row.id}
-          enabled
-          onAccept={proposed => {
-            pickVerdict(proposed);
-            setAiOriginChoice({ rowId: row.id, value: {} });
-            setReasonSeed(ACCEPTED_AI_REASON);
-            setFormKey(key => key + 1);
-          }}
-          onOverride={overrideReason => {
-            setVerdictChoice(null);
-            setAiOriginChoice({ rowId: row.id, value: overrideReason ? { overrideReason } : {} });
-          }}
-          onLatestAssessment={onLatestAssessment}
-          initialOverriding={initialOverriding}
-        />
-      )}
-      <InterventionDecisionsPanel detectionId={row.id} />
-      <VerdictHistory row={row} now={now} reviewers={context.reviewers} />
-    </ActionDialog>
+          <CurrentVerdictAttribution row={row} reviewers={context.reviewers} />
+        </Stack>
+        <DialogActors row={row} now={now} context={context} />
+        {row.completionSynchrony && (
+          <Alert color="neutral" data-testid="completion-synchrony-observation">
+            <Stack gap={0.5}>
+              <Typography level="title-sm">Repeated synchronized API calls - review only</Typography>
+              <Typography level="body-xs">
+                Evidence scan: {formatUtc(new Date(row.completionSynchrony.scannedAt))}
+              </Typography>
+              <Typography level="body-sm">
+                {row.userIds.length} accounts appeared in {row.completionSynchrony.bursts} repeated request-start
+                bursts, within {row.completionSynchrony.maxStartSkewMilliseconds} ms, with{' '}
+                {row.completionSynchrony.synchronizedModelSwitches} shared requested-model switches.
+              </Typography>
+              <Typography level="body-sm">
+                Matched bursts: {row.completionSynchrony.completedRequests} completed requests;{' '}
+                {row.completionSynchrony.dailyCapRejectedRequests} stopped by daily free-tier caps;{' '}
+                {row.completionSynchrony.otherRejectedRequests} other rejected or failed requests;{' '}
+                {row.completionSynchrony.interruptedOrUnknownRequests} interrupted or unknown outcomes.
+              </Typography>
+              {row.completionSynchrony.creditExposure && (
+                <Typography level="body-sm">
+                  Cohort API spend in the 24-hour scan window: {row.completionSynchrony.creditExposure.creditsCharged}{' '}
+                  credits charged; {row.completionSynchrony.creditExposure.grantFundedCredits} grant-funded;{' '}
+                  {row.completionSynchrony.creditExposure.unknownFundingCredits} with unknown funding. Grants include
+                  rewards and do not establish signup-credit abuse.
+                  {row.completionSynchrony.creditExposure.scanTruncated && ' Spend coverage was capped.'}
+                </Typography>
+              )}
+              {!row.completionSynchrony.creditExposure && (
+                <Typography level="body-sm">Cohort spending evidence is unavailable in this observation.</Typography>
+              )}
+              <Typography level="body-sm">
+                This supports coordination, not proof of one operator or credit misuse. Team schedulers can look the
+                same. No automatic containment is applied.
+              </Typography>
+              {(row.completionSynchrony.scanTruncated || row.completionSynchrony.legacyRows > 0) && (
+                <Typography level="body-sm">
+                  Coverage is incomplete: the scan was capped or older rows lack request-start metadata.
+                </Typography>
+              )}
+            </Stack>
+          </Alert>
+        )}
+        {(row.detector === 'accountCampaign' ||
+          row.detector === 'completionSynchrony' ||
+          row.detector === 'completionSequence') && (
+          <ReviewGroupGrantsButton userIds={row.userIds} incomplete={row.group?.truncated} />
+        )}
+        {row.completionSequence && (
+          <Alert color="neutral" data-testid="completion-sequence-observation">
+            {row.userIds.length} accounts repeated the same recorded completion settlement order across{' '}
+            {row.completionSequence.rounds} rounds. This supports coordination, not an abuse verdict. Team automation
+            and schedulers can look the same. Settlement order is not request start order. This detector is review-only
+            and cannot trigger automatic containment.
+            {row.completionSequence.scanTruncated && ' The source scan was capped; coverage is incomplete.'}
+          </Alert>
+        )}
+        {(row.detector === 'accountCampaign' ||
+          row.detector === 'completionSequence' ||
+          row.detector === 'completionSynchrony') && (
+          <WatchAccountsButton
+            userIds={row.userIds}
+            sourceDetectionId={row.id}
+            label="Watch campaign"
+            incomplete={row.group?.truncated}
+            incompleteHint={CAPPED_GROUP_HINT}
+            onCreated={onClose}
+          />
+        )}
+        {conflict && (
+          <Alert color="warning" data-testid="shadow-detection-verdict-conflict">
+            {conflict} Its current verdict and history are shown below.
+          </Alert>
+        )}
+        {error && (
+          <Alert color="danger" data-testid="shadow-detection-verdict-error">
+            {typeof error === 'string' ? error : getErrorMessage(error)}
+          </Alert>
+        )}
+        <VerdictPicker value={verdict} onChange={pickVerdict} />
+        {related.length > 0 && (
+          <Checkbox
+            checked={applyRelated}
+            onChange={event => setSkipRelatedChoice({ rowId: row.id, value: !event.target.checked })}
+            label={`Also record it on the ${countOf(related.length, 'other unreviewed detection')} naming this account`}
+            slotProps={{ input: { 'data-testid': 'shadow-detection-apply-related-checkbox' } }}
+          />
+        )}
+        {!brief && <AbuseNextStep userIds={row.userIds} />}
+        <SignalList row={row} />
+        {!SELF_ASSESSED_SHADOW_DETECTORS.includes(row.detector) && (
+          <ShadowDetectionAssessmentPanel
+            detectionId={row.id}
+            enabled
+            onAccept={proposed => {
+              pickVerdict(proposed);
+              setAiOriginChoice({ rowId: row.id, value: {} });
+              seedReason({ origin: 'admin' }, ACCEPTED_AI_REASON);
+            }}
+            onOverride={overrideReason => {
+              setVerdictChoice({ rowId: row.id, value: null });
+              setAiOriginChoice({ rowId: row.id, value: overrideReason ? { overrideReason } : {} });
+            }}
+            onLatestAssessment={onLatestAssessment}
+            initialOverriding={initialOverriding}
+          />
+        )}
+        <InterventionDecisionsPanel detectionId={row.id} />
+        <VerdictHistory row={row} now={now} reviewers={context.reviewers} />
+      </ActionDialog>
+    </>
   );
 };
 
@@ -1351,14 +1450,18 @@ export const ShadowDetectionsTab: React.FC = () => {
   const accounts = detections.data?.accounts;
   const burstPeers = detections.data?.burstPeers;
   const reviewers = detections.data?.reviewers;
+  const briefs = detections.data?.briefs;
+  const caseAccounts = detections.data?.caseAccounts;
   const context = useMemo<DetectionContext>(
     () => ({
       accounts: new Map((accounts ?? []).map(account => [account.userId, account])),
       burstPeers: new Map((burstPeers ?? []).map(peers => [peers.detectionId, peers])),
       related: relatedUnreviewed(listed ?? []),
       reviewers: new Map((reviewers ?? []).map(reviewer => [reviewer.userId, reviewer.name])),
+      briefs: new Map((briefs ?? []).map(entry => [entry.detectionId, entry.brief])),
+      caseAccounts: new Map((caseAccounts ?? []).map(account => [account.userId, account])),
     }),
-    [listed, accounts, burstPeers, reviewers]
+    [listed, accounts, burstPeers, reviewers, briefs, caseAccounts]
   );
   const accountGroups = useMemo(() => (groupAccounts ? groupByAccount(listed ?? []) : []), [groupAccounts, listed]);
   // Keep this order shared with Save and next; groups can span table pages.
@@ -1456,11 +1559,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       id: 'summary',
       label: 'Summary',
       wrap: true,
-      render: row => (
-        <Typography level="body-sm" sx={{ color: 'admin.ink', overflowWrap: 'anywhere' }}>
-          {row.summary}
-        </Typography>
-      ),
+      render: row => <CaseBriefSummary rowId={row.id} brief={context.briefs.get(row.id)} summary={row.summary} />,
     },
     {
       id: 'wouldAction',

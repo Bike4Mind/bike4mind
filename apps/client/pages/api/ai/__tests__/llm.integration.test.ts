@@ -78,16 +78,10 @@ vi.mock('@bike4mind/server-utils/utils/userRateTier', () => ({
 }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
 
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/services/llm/ChatCompletionInvoke', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -127,6 +121,46 @@ vi.mock('@bike4mind/database', async orig => {
     spendFreezeRepository: { findActiveForSubject: (...a: unknown[]) => mockFindActiveFreeze(...a) },
     // resolveBillingOrgId -> resolveActiveOrg run for real here; only the org-membership repo call
     // is stubbed, so the billing wiring (route -> resolver -> gate) is exercised end to end.
+    organizationRepository: {
+      ...(actual.organizationRepository as object),
+      // The org-billed key path reads the key's org via organizationRepository.findById.
+      findById: (...a: unknown[]) => mockOrgFindById(...a),
+      shareable: {
+        ...((actual.organizationRepository as { shareable?: object })?.shareable ?? {}),
+        findAccessibleById: (...a: unknown[]) => mockOrgFindAccessibleById(...a),
+      },
+    },
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockUserFindById(...a) }),
+    userRepository: {
+      ...(actual.userRepository as object),
+      update: (...a: unknown[]) => mockUserUpdate(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    cacheRepository: {
+      ...(actual.cacheRepository as object),
+      tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockTryIncrement(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
     organizationRepository: {
       ...(actual.organizationRepository as object),
       // The org-billed key path reads the key's org via organizationRepository.findById.
@@ -555,6 +589,15 @@ describe('POST /api/ai/llm (integration - ai:chat scope enforcement)', () => {
       await handler(req, res);
       expect(invoked().authOrigin).toBe('session');
       expect(invoked().apiKeyId).toBeUndefined();
+    });
+
+    it.each([
+      ['defaults an API key to all', VALID_KEY, 'all'],
+      ['leaves a browser caller unset', null, undefined],
+    ] as const)('%s public lake scope', async (_, apiKey, expected) => {
+      const { req, res } = fire({ apiKey });
+      await handler(req, res);
+      expect((mockInvoke.mock.calls[0][0] as { publicLakeScope?: string }).publicLakeScope).toBe(expected);
     });
 
     it.each([

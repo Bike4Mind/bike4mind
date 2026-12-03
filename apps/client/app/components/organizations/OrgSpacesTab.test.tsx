@@ -147,6 +147,16 @@ describe('OrgSpacesTab', () => {
     expect(screen.queryByText('This Space could not be loaded.')).toBeNull();
   });
 
+  it('toasts and closes for a malformed id without fetching it', () => {
+    mocks.search = { tab: 'spaces', space: 'abc' };
+    mocks.useOrgSpace.mockReturnValue({ data: undefined, isError: false, error: null, refetch: vi.fn() });
+    renderTab();
+    expect(mocks.useOrgSpace).toHaveBeenCalledWith(expect.anything(), null);
+    expect(mocks.toastError).toHaveBeenCalledWith('That Space could not be found.', { id: 'org-space-not-found' });
+    const call = mocks.navigate.mock.calls.at(-1)?.[0] as { search: (prev: Record<string, unknown>) => unknown };
+    expect(call.search({ tab: 'spaces', space: 'abc' })).toEqual({ tab: 'spaces', space: undefined });
+  });
+
   it('renders the detail when the returned id differs in case from the URL id', () => {
     mocks.search = { tab: 'spaces', space: SPACE_ID.toUpperCase() };
     mocks.useOrgSpace.mockImplementation((_orgId: string, id: string | null) => ({
