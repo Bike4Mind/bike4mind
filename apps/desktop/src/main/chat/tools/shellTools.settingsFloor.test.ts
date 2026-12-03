@@ -25,7 +25,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-const floorCodes = async (command: string): Promise<string[]> => {
+const floorCodes = async (command: string): Promise<readonly string[]> => {
   const prompt = await shellApproval('bash_execute', { command }, context);
   return prompt.reasonCodes ?? [];
 };
