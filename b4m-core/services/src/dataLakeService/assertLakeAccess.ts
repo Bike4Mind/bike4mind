@@ -6,8 +6,14 @@ import type {
   IDataLakeRepository,
   IFallbackLakeSettingsRepository,
 } from '@bike4mind/common';
-import { DATA_LAKES, lakeMatchesAccess, normalizeEntitlementKey } from '@bike4mind/common';
-import { BadRequestError, NotFoundError, normalizeId } from '@bike4mind/utils';
+import {
+  DATA_LAKES,
+  lakeMatchesAccess,
+  normalizeEntitlementKey,
+  BadRequestError,
+  NotFoundError,
+} from '@bike4mind/common';
+import { normalizeId } from '@bike4mind/utils/normalizeId';
 import { isObjectIdOrHexString } from 'mongoose';
 import type { LakeGrant } from './manageRule';
 import { classifyLakeAccess } from './classifyLakeAccess';

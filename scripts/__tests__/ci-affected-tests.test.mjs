@@ -42,6 +42,7 @@ function legsFor(changedFiles) {
 const clientLegs = ['client 1/3', 'client 2/3', 'client 3/3'];
 const clientIntegrationLegs = ['client-integration 1/2', 'client-integration 2/2'];
 const dataLegs = ['data 1/2', 'data 2/2'];
+const desktopLegs = ['desktop 1/2', 'desktop 2/2'];
 
 describe('test-shards selection for a PR diff (real turbo graph and ci.yml)', () => {
   it.each([
@@ -72,7 +73,7 @@ describe('test-shards selection for a PR diff (real turbo graph and ci.yml)', ()
     for (const name of clientIntegrationLegs) {
       expect(legs[name], name).toMatchObject({ unitFilter: '', integrationFilter: '', setup: false });
     }
-    expect(legs.desktop.unitFilter).toBe('--filter @bike4mind/desktop');
+    for (const name of desktopLegs) expect(legs[name].unitFilter, name).toBe('--filter @bike4mind/desktop');
   });
 
   it('runs the client legs and workers (which reads apps/client) for a client server change', () => {

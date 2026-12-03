@@ -63,16 +63,23 @@ export function useOpenArtifactFollowsReplies({
     if (!sessionId) return;
 
     let active = true;
-    let selectionRevision = 0;
+    let externalSelectionRevision = 0;
+    let isApplyingReply = false;
+    let nextReplySequence = 0;
+    let lastAppliedReplySequence = 0;
     // Selection can return to the same value after a manual choice and another send. Observe
     // each store transition, including batched ones, rather than comparing only the final pointer.
     const unsubscribeLayout = useSessionLayout.subscribe((next, previous) => {
+      if (isApplyingReply) return;
+      const viewerIsClosing =
+        next.layout !== previous.layout &&
+        (next.layout === 'hide' || next.layout === 'dockRight' || next.layout === 'dockBottom');
       if (
         next.artifactData !== previous.artifactData ||
         next.selectedArtifactId !== previous.selectedArtifactId ||
-        next.layout !== previous.layout
+        viewerIsClosing
       ) {
-        selectionRevision += 1;
+        externalSelectionRevision += 1;
       }
     });
     const unsubscribeAction = subscribeToAction('streamed_chat_completion', async (msg: IMessageDataToClient) => {
@@ -85,6 +92,7 @@ export function useOpenArtifactFollowsReplies({
 
       const { artifacts } = parseArtifactsWithFallback(quest.replies.join('\n'));
       if (artifacts.length === 0) return;
+      const replySequence = ++nextReplySequence;
       // Claimed before the lookup below so a repeated frame does not race it; given back only when
       // no id could be resolved, so a later frame for this reply can decide.
       handledQuestIdsRef.current.add(questId);
@@ -114,13 +122,13 @@ export function useOpenArtifactFollowsReplies({
       );
 
       if (!newest && shownIdentifier === null) {
-        const lookupRevision = selectionRevision;
+        const lookupRevision = externalSelectionRevision;
         const unresolved = blocks.filter(a => !getCachedArtifactId(a.type, a.identifier ?? '', sessionId));
         if (unresolved.length === 0) return;
         const ids = await Promise.all(
           unresolved.map(a => findArtifactIdForIdentifier(a.type, a.identifier ?? '', sessionId))
         );
-        if (!active || shownRef.current !== shown || selectionRevision !== lookupRevision) return;
+        if (!active || shownRef.current !== shown || externalSelectionRevision !== lookupRevision) return;
         if (ids.every(id => id === null)) {
           handledQuestIdsRef.current.delete(questId);
           return;
@@ -128,11 +136,7 @@ export function useOpenArtifactFollowsReplies({
         newest = newestOf(unresolved.filter((_, i) => ids[i] === shownId));
         // A viewer closed, switched or opened by hand during the lookup keeps what the user chose.
         const now = useSessionLayout.getState();
-        if (
-          now.layout === 'hide' ||
-          shownRef.current.shownItemId !== shownId ||
-          now.artifactData !== before.artifactData
-        ) {
+        if (now.layout === 'hide' || shownRef.current.shownItemId !== shownId) {
           return;
         }
       }
@@ -141,13 +145,22 @@ export function useOpenArtifactFollowsReplies({
       const { layout, recentArtifacts } = useSessionLayout.getState();
       const shownTab = recentArtifacts.find(a => a.id === shownId);
       if (!shownTab || typeof shownTab.content !== 'object') return;
-      setSessionLayout({
-        layout,
-        artifactData: {
-          ...shownTab,
-          content: { ...shownTab.content, title: newest.title, content: newest.content } as ArtifactData['content'],
-        },
-      });
+      if (replySequence < lastAppliedReplySequence) return;
+      // Finished replies can share one pending lookup. Our own write is not a manual selection,
+      // and a slower earlier reply must not replace a newer matching reply that already applied.
+      isApplyingReply = true;
+      try {
+        setSessionLayout({
+          layout,
+          artifactData: {
+            ...shownTab,
+            content: { ...shownTab.content, title: newest.title, content: newest.content } as ArtifactData['content'],
+          },
+        });
+        lastAppliedReplySequence = replySequence;
+      } finally {
+        isApplyingReply = false;
+      }
     });
     return () => {
       active = false;

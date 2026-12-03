@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TutorialStep } from '@bike4mind/common';
 import type { TutorialStepProps } from '../types';
-import { GuidedPointStep, SIDE_MENU_BUTTON_ANCHOR } from './GuidedPointStep';
+import { freeName, GuidedPointStep, SIDE_MENU_BUTTON_ANCHOR } from './GuidedPointStep';
 
 let pathname = '/projects';
 let phone = false;
@@ -10,6 +10,10 @@ vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsMobile: () => phone }));
 vi.mock('@tanstack/react-router', () => ({
   useLocation: ({ select }: { select: (location: { pathname: string }) => unknown }) => select({ pathname }),
 }));
+
+let joinedProjects: { data?: { name: string }[]; isFetchedAfterMount: boolean } = { isFetchedAfterMount: false };
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: { id: 'user-1' } }) }));
+vi.mock('@client/app/hooks/data/projects', () => ({ useGetJoinedProjects: () => joinedProjects }));
 
 function props(params: TutorialStep['params'], overrides: Partial<TutorialStepProps> = {}): TutorialStepProps {
   return {
@@ -155,6 +159,54 @@ describe('GuidedPointStep', () => {
         document.body.appendChild(wrapper);
       });
       expect(input.value).toBe('Mine');
+    });
+
+    describe('uniqueAmong projects', () => {
+      const fill = { testid: 'name-input', value: 'Website refresh', uniqueAmong: 'projects' };
+
+      it('waits for the project list before filling', async () => {
+        joinedProjects = { data: [{ name: 'Website refresh' }], isFetchedAfterMount: false };
+        render(<GuidedPointStep {...props({ fill })} />);
+        const { wrapper, input } = addWrappedInput();
+        await act(async () => {
+          document.body.appendChild(wrapper);
+        });
+        expect(input.value).toBe('');
+      });
+
+      it('fills the sample name when no project has it', async () => {
+        joinedProjects = { data: [{ name: 'Other' }], isFetchedAfterMount: true };
+        render(<GuidedPointStep {...props({ fill })} />);
+        const { wrapper, input } = addWrappedInput();
+        await act(async () => {
+          document.body.appendChild(wrapper);
+        });
+        expect(input.value).toBe('Website refresh');
+      });
+
+      it('fills a free suffixed name when an earlier run left the sample project', async () => {
+        joinedProjects = {
+          data: [{ name: 'Website refresh' }, { name: 'Website refresh 2' }],
+          isFetchedAfterMount: true,
+        };
+        render(<GuidedPointStep {...props({ fill })} />);
+        const { wrapper, input } = addWrappedInput();
+        await act(async () => {
+          document.body.appendChild(wrapper);
+        });
+        expect(input.value).toBe('Website refresh 3');
+      });
+    });
+  });
+
+  describe('freeName', () => {
+    it('keeps the base when it is free', () => {
+      expect(freeName('Website refresh', ['website refresh'])).toBe('Website refresh');
+    });
+
+    it('takes the first free suffix', () => {
+      expect(freeName('A', ['A', 'A 3'])).toBe('A 2');
+      expect(freeName('A', ['A', 'A 2', 'A 3'])).toBe('A 4');
     });
   });
 

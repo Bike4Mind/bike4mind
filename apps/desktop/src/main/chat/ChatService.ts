@@ -103,6 +103,7 @@ import type {
   ChatChildWaiting,
   EventCursor,
   ContinueAsLocalCopyResult,
+  WebUploadProgress,
 } from '@shared/chat';
 import { pendingCallsIn } from '@shared/needsYou';
 import { approvalSummary } from '@shared/watch';
@@ -300,6 +301,7 @@ import {
   isLinkedReplyRunning,
   isLinkedWebSession,
   linkedSendBlocker,
+  type LocalCopyReason,
   localCopyExplanation,
   localCopyTitle,
 } from '@shared/webLinkedChat';
@@ -311,6 +313,7 @@ import {
   stopSessionTurn,
   streamSessionTurn,
 } from './webLinkedTurn';
+import { deleteWebFile, uploadWebFile, type WebUploadRefusal, type WebUploadResult } from './webFileUpload';
 import { webChatModelRefusal } from './webChatModels';
 import {
   deriveTitle,
@@ -689,6 +692,9 @@ export interface ChatServiceDeps {
   access: AccessStore;
   /** Owns attachment bytes. Absent in tests that never attach anything. */
   attachments?: AttachmentStore;
+  /** Uploads a synced web chat's attachments to the web files store. Replaced in tests. */
+  uploadWebFile?: typeof uploadWebFile;
+  deleteWebFile?: typeof deleteWebFile;
   /** Unsent composer text; a deleted conversation's draft goes with it. Absent in tests. */
   composerDrafts?: Pick<ComposerDraftStore, 'forget'>;
   logger: ChatServiceLogger;
@@ -951,7 +957,18 @@ export type AutomaticTurnResult = { ok: true } | { ok: false; busy: boolean; err
 
 /** What a linked web turn tells the send waiting on it (ChatService.sendLinkedTurn). */
 type LinkedTurnReport =
-  { kind: 'started'; replyId: string } | { kind: 'refused'; error: string } | { kind: 'text'; text: string };
+  | { kind: 'started'; replyId: string }
+  | { kind: 'refused'; error: string; localCopy?: LocalCopyReason }
+  | { kind: 'text'; text: string };
+
+/** Upper bound on remembered attachment uploads; the oldest is forgotten first. */
+const WEB_FILE_ID_CACHE_LIMIT = 200;
+const RESUMABLE_UPLOAD_REFUSALS: ReadonlySet<WebUploadRefusal> = new Set([
+  'cancelled',
+  'timeout',
+  'offline',
+  'rate-limited',
+]);
 
 export class ChatService {
   studioDisposed?: () => void;
@@ -1151,6 +1168,12 @@ export class ChatService {
 
   /** One in-flight reply per session; the value aborts it. */
   private readonly active = new Map<string, AbortController>();
+  /**
+   * `${sessionId}:${attachmentId}` -> web file id, so a send retried after a failure (or after a
+   * refused upload of a sibling file) does not upload the same bytes again. `scanned` is false for
+   * bytes that landed before a Stop or timeout; `offered` once the id went out in a turn request.
+   */
+  private readonly webFileIds = new Map<string, { id: string; scanned: boolean; offered: boolean }>();
 
   /**
    * Set by dispose(). dispose() aborts only the replies already in `active`, so a turn that was
@@ -1712,7 +1735,44 @@ export class ChatService {
       this.deps.logger.warn(`CHAT: local copy of ${sessionId} could not take its attachments: ${String(cause)}`);
       return { ok: false, error: 'The attachments could not be copied. Remove them and try again.' };
     }
+    this.releaseWebUploads(session, attachmentIds, false);
     return { ok: true, session: copy };
+  }
+
+  /**
+   * A refused synced send can leave some of its files already uploaded; once its files move to a
+   * local copy no retry will reuse them, so they come off the user's web storage. Best effort.
+   */
+  private releaseWebUploads(session: ChatSession, attachmentIds: readonly string[], keepOffered: boolean): void {
+    // A file a stored prompt carries went out with that turn and stays on the web.
+    const sent = new Set(session.messages.flatMap(message => message.attachments?.map(file => file.id) ?? []));
+    for (const attachmentId of attachmentIds) {
+      const key = `${session.id}:${attachmentId}`;
+      const cached = this.webFileIds.get(key);
+      if (!cached || sent.has(attachmentId) || (keepOffered && cached.offered)) continue;
+      this.webFileIds.delete(key);
+      this.removeWebFile(cached.id);
+    }
+  }
+
+  private removeWebFile(fileId: string): void {
+    const api = this.deps.getApiClient();
+    if (!api) return;
+    const remove = this.deps.deleteWebFile ?? deleteWebFile;
+    remove(api.getAxiosInstance(), fileId).catch((err: unknown) =>
+      this.deps.logger.debug(
+        `CHAT: unsent web file cleanup failed: ${err instanceof Error ? err.message : String(err)}`
+      )
+    );
+  }
+
+  private cacheWebFile(key: string, entry: { id: string; scanned: boolean; offered: boolean }): void {
+    this.webFileIds.delete(key);
+    if (this.webFileIds.size >= WEB_FILE_ID_CACHE_LIMIT) {
+      const oldest = this.webFileIds.keys().next().value;
+      if (oldest !== undefined) this.webFileIds.delete(oldest);
+    }
+    this.webFileIds.set(key, entry);
   }
 
   /** The model a new conversation would start on, for a session the Claude importer writes. */
@@ -3740,6 +3800,9 @@ export class ChatService {
     this.deps.sessionClosed?.(sessionId);
     await this.deps.browser?.closeSession(sessionId);
     await this.deps.attachments?.deleteSession(sessionId);
+    for (const key of [...this.webFileIds.keys()]) {
+      if (key.startsWith(`${sessionId}:`)) this.webFileIds.delete(key);
+    }
     // The generated media goes with it: nothing else references those files once the
     // conversation that displayed them is gone, and they are the largest thing this app writes.
     // Video polling stops first, so a download landing afterwards cannot recreate the folder.
@@ -3948,7 +4011,11 @@ export class ChatService {
         automated: !!released || !!options.loop || !!options.spawnSeed || options.seedHops !== undefined,
       });
       if (localCopy) return { ok: false, error: localCopyExplanation(localCopy), localCopy };
-      return this.sendLinkedTurn(existing, prompt);
+      // The turn contract needs message text; files alone have nothing to ride on.
+      if (attachments.length > 0 && !prompt.trim()) {
+        return { ok: false, error: 'Add a message to send files to the web chat.' };
+      }
+      return this.sendLinkedTurn(existing, prompt, attachments);
     }
 
     /**
@@ -4022,7 +4089,11 @@ export class ChatService {
    * A failure before the quest exists stores nothing, since the web session has no such turn: the
    * send resolves `ok: false`, so the renderer drops the optimistic prompt and keeps the text.
    */
-  private async sendLinkedTurn(session: ChatSession, prompt: string): Promise<SendMessageResult> {
+  private async sendLinkedTurn(
+    session: ChatSession,
+    prompt: string,
+    attachments: readonly ChatAttachment[]
+  ): Promise<SendMessageResult> {
     const sessionId = session.id;
     if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     if (this.isBusy(sessionId)) return { ok: false, busy: true, error: 'This conversation is still replying.' };
@@ -4034,17 +4105,19 @@ export class ChatService {
 
     const controller = new AbortController();
     this.active.set(sessionId, controller);
-    this.deps.activity?.replyStarted(sessionId);
+    // With files the row shows 'uploading' (and its Stop) until uploadLinkedAttachments hands over to the reply.
+    if (attachments.length > 0) this.deps.activity?.preparingStarted(sessionId, 'uploading');
+    else this.deps.activity?.replyStarted(sessionId);
     let answer: (result: SendMessageResult) => void = () => undefined;
     const answered = new Promise<SendMessageResult>(resolve => (answer = resolve));
     let replyText = '';
     let refused = false;
-    void this.runLinkedTurn(session, prompt, api, controller, report => {
+    void this.runLinkedTurn(session, prompt, attachments, api, controller, report => {
       if (report.kind === 'started') answer({ ok: true, messageId: report.replyId });
       else if (report.kind === 'text') replyText = report.text;
       else {
         refused = true;
-        answer({ ok: false, error: report.error });
+        answer({ ok: false, error: report.error, ...(report.localCopy ? { localCopy: report.localCopy } : {}) });
       }
     })
       .catch(error => {
@@ -4056,6 +4129,8 @@ export class ChatService {
         answer({ ok: true, messageId: randomUUID() });
         if (this.active.get(sessionId) !== controller) return;
         this.active.delete(sessionId);
+        // Covers a turn that failed before its upload step could end the preparing state.
+        this.deps.activity?.preparingEnded(sessionId);
         // A refused send has no reply to read: the composer shows its error instead.
         this.deps.activity?.replyEnded(sessionId, !refused && endsUnread(outcome, replyText));
         // The same end-of-turn hand-off as a local turn. relayMessage refuses a synced chat, so
@@ -4069,6 +4144,7 @@ export class ChatService {
   private async runLinkedTurn(
     session: ChatSession,
     prompt: string,
+    attachments: readonly ChatAttachment[],
     api: AuthenticatedApiClient,
     controller: AbortController,
     report: (report: LinkedTurnReport) => void
@@ -4120,6 +4196,15 @@ export class ChatService {
       if (!sourceId) throw new Error('This chat is not linked to a web session.');
       const { endpoint } = await this.resolveServerConfig(api);
       const { organization_id: organizationId } = await currentBillingPayer();
+      const uploaded = await this.uploadLinkedAttachments(session, attachments, api, stream.signal);
+      if (!uploaded.ok) {
+        report({
+          kind: 'refused',
+          error: uploaded.error,
+          ...(uploaded.localCopy ? { localCopy: uploaded.localCopy } : {}),
+        });
+        return 'failed';
+      }
       posted = true;
       await streamSessionTurn(
         api.getAxiosInstance(),
@@ -4129,6 +4214,7 @@ export class ChatService {
           message: prompt,
           model: session.model,
           ...(organizationId ? { organization_id: organizationId } : {}),
+          ...(uploaded.fileIds.length > 0 ? { message_file_ids: uploaded.fileIds } : {}),
           client_submitted_at: Date.parse(promptAt),
         },
         event => {
@@ -4140,6 +4226,8 @@ export class ChatService {
                 role: 'user',
                 content: prompt,
                 createdAt: promptAt,
+                // Keeps the bytes referenced, so the attachment prune does not reclaim them.
+                ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
               });
               begin(webQuestMessageId(questId, 'r'));
               if (controller.signal.aborted) stream.abort();
@@ -4207,6 +4295,88 @@ export class ChatService {
       await storeReply({ error: reason }, !settled);
       this.emit({ type: 'error', sessionId, messageId: replyId, message: reason });
       return 'failed';
+    }
+  }
+
+  /**
+   * Upload a synced send's attachments one at a time (the server caps pending uploads), reusing ids
+   * from an earlier attempt. A refusal names its cause and offers a local copy; a Stop does not.
+   */
+  private async uploadLinkedAttachments(
+    session: ChatSession,
+    attachments: readonly ChatAttachment[],
+    api: AuthenticatedApiClient,
+    signal: AbortSignal
+  ): Promise<{ ok: true; fileIds: string[] } | { ok: false; error: string; localCopy?: LocalCopyReason }> {
+    const sessionId = session.id;
+    // Files an earlier refused attempt uploaded and the user then removed (Keep synced, then
+    // remove) are not in this send, and no retry will reuse them.
+    const sending = new Set(attachments.map(attachment => attachment.id));
+    const prefix = `${sessionId}:`;
+    const dropped = [...this.webFileIds.keys()]
+      .filter(key => key.startsWith(prefix) && !sending.has(key.slice(prefix.length)))
+      .map(key => key.slice(prefix.length));
+    this.releaseWebUploads(session, dropped, true);
+    if (attachments.length === 0) return { ok: true, fileIds: [] };
+    const upload = this.deps.uploadWebFile ?? uploadWebFile;
+    const fileIds: string[] = [];
+    try {
+      for (const attachment of attachments) {
+        const key = `${sessionId}:${attachment.id}`;
+        const progress = (state: WebUploadProgress) =>
+          this.emit({ type: 'web-upload', sessionId, attachmentId: attachment.id, state });
+        const cached = this.webFileIds.get(key);
+        if (cached?.scanned) {
+          progress('sent');
+          fileIds.push(cached.id);
+          continue;
+        }
+        progress(cached ? 'scanning' : 'uploading');
+        // A resumed file only waits for its scan, so it needs no local bytes.
+        const bytes = cached ? Buffer.alloc(0) : await this.deps.attachments?.read(sessionId, attachment.id);
+        const result = bytes
+          ? await upload(
+              api.getAxiosInstance(),
+              { name: attachment.name, mediaType: attachment.mediaType, bytes },
+              {
+                signal,
+                existingId: cached?.id,
+                onState: state => {
+                  if (state === 'scanning') progress('scanning');
+                  else if (state === 'done') progress('sent');
+                },
+              }
+            )
+          : ({
+              ok: false,
+              refusal: 'failed',
+              detail: 'The file is no longer on this computer.',
+            } satisfies WebUploadResult);
+        if (!result.ok) {
+          // Bytes that landed before the refusal: a retry resumes a Stop, timeout or dropped connection
+          // by waiting for the scan (a local copy releases it); a blocked or gone file is never usable.
+          if (result.id && RESUMABLE_UPLOAD_REFUSALS.has(result.refusal)) {
+            this.cacheWebFile(key, { id: result.id, scanned: false, offered: false });
+          } else if (result.id) {
+            this.webFileIds.delete(key);
+            this.removeWebFile(result.id);
+          }
+          if (result.refusal === 'cancelled') return { ok: false, error: 'Upload cancelled.' };
+          this.deps.logger.warn(`CHAT: linked attachment upload refused: ${result.refusal}`);
+          return { ok: false, error: localCopyExplanation('attachment', result.detail), localCopy: 'attachment' };
+        }
+        this.cacheWebFile(key, { id: result.id, scanned: true, offered: false });
+        fileIds.push(result.id);
+      }
+      for (const attachment of attachments) {
+        const cached = this.webFileIds.get(`${sessionId}:${attachment.id}`);
+        if (cached) cached.offered = true;
+      }
+      return { ok: true, fileIds };
+    } finally {
+      // Reply before ending the preparing step, so the row never flashes 'done' in between.
+      this.deps.activity?.replyStarted(sessionId);
+      this.deps.activity?.preparingEnded(sessionId);
     }
   }
 
@@ -6785,7 +6955,9 @@ export class ChatService {
         };
         // A question changes nothing, so asking it again is not a risky repeat.
         const interactive = findTool(request.name)?.interactive === true;
-        const looping = interactive ? false : this.doomLoop.record(sessionId, call.name, call.input);
+        // Kept as recorded: the approval may change `call.input` before the call runs.
+        const recordedInput = call.input;
+        const looping = interactive ? false : this.doomLoop.record(sessionId, call.name, recordedInput);
 
         // Built-ins are resolved FIRST and MCP tools only after, so no server can shadow one
         // even if the `mcp__` namespacing in mcp/names.ts were ever to let a name through.
@@ -7017,6 +7189,9 @@ export class ChatService {
           this.deps.logger.debug(`CHAT: stopped waiting on ${request.name}; anything it returns now is dropped`);
           settled = decorate({ ...call, status: 'error', error: INTERRUPTED_MESSAGE });
         } else if (outcome.kind === 'returned') {
+          if (!interactive && ranCleanly(request.name, outcome.value)) {
+            this.doomLoop.settle(sessionId, call.name, recordedInput, true);
+          }
           settled = decorate({
             ...call,
             // 'moved' is not a quieter 'done': the command is still running in the task panel,
@@ -11456,6 +11631,20 @@ interface ApprovalOutcome {
 /** approvalWhy on a card the judge would have rated, had the breaker not stopped it for this turn. */
 const JUDGE_BREAKER_REASON = 'Asking for the rest of this turn.';
 const JUDGE_UNCHECKED_REASON = "Couldn't check this automatically.";
+/** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */
+const SHELL_STATUS_LINE = /^\[(exit [^\]\n]*|timed out [^\n]*|killed by [^\n]*)\]$/gm;
+
+/**
+ * Whether a call that returned did what it was asked, for the loop guard: a shell command whose
+ * last status line is `[exit 0]`, and any other tool that did not throw. A background start
+ * reports no result yet, so it never counts.
+ */
+function ranCleanly(tool: string, value: unknown): boolean {
+  if (tool === 'bash_background') return false;
+  if (tool !== 'bash_execute') return true;
+  if (typeof value !== 'string') return false;
+  return [...value.matchAll(SHELL_STATUS_LINE)].at(-1)?.[0] === '[exit 0]';
+}
 
 const LOOP_ASK_REASON = `Asked because the same call was repeated ${LOOP_THRESHOLD} times in a row.`;
 

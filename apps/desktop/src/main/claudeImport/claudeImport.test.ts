@@ -43,7 +43,7 @@ import {
   importedTurnAsText,
   isImportedToolTurn,
 } from './continuation';
-import { isImportedMessageId, normalizeImportOrigin } from '@shared/claudeImport';
+import { isImportedMessageId, normalizeImportOrigin, webQuestMessageId } from '@shared/claudeImport';
 import { mapQuests, readNotebook } from './webSessionMapper';
 import { DEFAULT_SETTINGS, ImportStateStore, type FileCursor } from './ImportStateStore';
 import { Readable } from 'node:stream';
@@ -817,6 +817,33 @@ describe('web session sync', () => {
       const session = await store.get(id);
       expect(session?.messages).toHaveLength(4);
       expect(session?.model).toBe('claude-sonnet-4-5');
+    });
+
+    it('keeps the files of a prompt sent from here when a re-sync brings it back without them', async () => {
+      const notebooks = oneNotebook();
+      const web = fakeWeb(notebooks);
+      const { service, store } = await setup(new Map([['account-a', web.api]]));
+      await service.setWebSettings({ enabled: true });
+      await service.syncWeb();
+      const id = idFor(ACCOUNT_A, 'nb1');
+      const attachments: ChatMessage['attachments'] = [
+        { id: 'a1', kind: 'pdf', name: 'plan.pdf', mediaType: 'application/pdf', byteSize: 10, sourceBytes: 10 },
+      ];
+      await store.putLinkedMessage(id, {
+        id: webQuestMessageId('q2', 'p'),
+        role: 'user',
+        content: 'And then?',
+        createdAt: '2026-01-01T12:00:00.000Z',
+        attachments,
+      });
+
+      notebooks.nb1.updatedAt = '2026-01-02T00:00:00.000Z';
+      notebooks.nb1.quests.push({ id: 'q2', prompt: 'And then?', reply: 'Porto' });
+      await service.syncWeb();
+      const messages = (await store.get(id))?.messages ?? [];
+      expect(messages.map(message => message.content)).toEqual(['Where to?', 'Lisbon', 'And then?', 'Porto']);
+      expect(messages.find(message => message.id === webQuestMessageId('q2', 'p'))?.attachments).toEqual(attachments);
+      expect(messages.find(message => message.id === webQuestMessageId('q1', 'p'))?.attachments).toBeUndefined();
     });
 
     it.each([

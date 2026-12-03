@@ -17,6 +17,7 @@ import type { PlacedCodeSessionRequest, PlacedCodeSessionResult } from '@shared/
 import type { TaskDecisionAnswer, UserTaskAction } from '@shared/orchestration';
 import type { NewSessionDefaults } from '@shared/sessionDefaults';
 import type { SessionTreeDeletion } from '@shared/worktreeRemoval';
+import type { SkillsScope, SkillsState } from '@shared/skills';
 import { HOST_ERROR_CODES, HostRequestError, type HostParams, type HostResult } from '@shared/hostProtocol';
 import { hostClient, type HostClient } from './HostClient';
 import { hostForSession } from './sessionHost';
@@ -330,6 +331,26 @@ export function createHostChat(client: HostClient, local: () => LocalDesktop) {
     async inspectProject(hostId: string, directory: string): Promise<ProjectInspection> {
       const { inspection } = await client.request(hostId, 'project/inspect', { directory });
       return inspection;
+    },
+
+    /** The skills a session or draft on `hostId` can run, read from that host (`skills/list`). */
+    async listSkills(hostId: string, scope: SkillsScope): Promise<SkillsState> {
+      const { state } = await client.request(hostId, 'skills/list', { scope });
+      return state;
+    },
+
+    async setProjectSkillsTrusted(
+      hostId: string,
+      scope: SkillsScope,
+      trusted: boolean,
+      expectedProjectDirectory: string
+    ): Promise<SkillsState> {
+      const { state } = await client.request(hostId, 'skills/setProjectTrusted', {
+        scope,
+        trusted,
+        expectedProjectDirectory,
+      });
+      return state;
     },
 
     /** The folders inside `path` on the host (its home directory when absent); see fs/browse. */

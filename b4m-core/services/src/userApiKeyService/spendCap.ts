@@ -1,5 +1,10 @@
-import { ApiKeyScope, IUserApiKeyRepository } from '@bike4mind/common';
-import { BadRequestError, NotFoundError, secureParameters } from '@bike4mind/utils';
+import {
+  ApiKeyScope,
+  IUserApiKeyRepository,
+  BadRequestError,
+  NotFoundError,
+  secureParameters,
+} from '@bike4mind/common';
 import { z } from 'zod';
 import { EMBED_SPEND_CAP_MAX_CREDITS } from './create';
 

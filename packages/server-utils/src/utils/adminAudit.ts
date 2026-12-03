@@ -12,11 +12,12 @@ import {
   type AuditTarget,
   type StoredAuditContext,
 } from '@bike4mind/common';
-import { adminAuditLogRepository, adminSettingsRepository } from '@bike4mind/database';
-import { userRepository } from '@bike4mind/database/auth';
-import { adminAuditService } from '@bike4mind/services';
+import { adminAuditLogRepository } from '@bike4mind/database/models/infra/admin/AdminAuditLogModel';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import * as adminAuditService from '@bike4mind/services/adminAuditService';
 import { getClientIp } from './ip';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { Logger } from '@bike4mind/observability';
 import { recordOrganizationAuditEvent, organizationLifecycleAuditActions } from './organizationAudit';
 

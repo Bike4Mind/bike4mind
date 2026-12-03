@@ -119,7 +119,7 @@ export function formatReport(rows) {
 
 function runContext(taskName, filterArgs) {
   if (!taskName || filterArgs.length === 0) throw new Error('usage: context <task> <turbo filter args...>');
-  const stdout = execFileSync('pnpm', ['exec', 'turbo', 'run', taskName, ...filterArgs, '--dry=json'], {
+  const stdout = execFileSync('pnpm', ['--silent', 'exec', 'turbo', 'run', taskName, ...filterArgs, '--dry=json'], {
     cwd: repoRoot,
     encoding: 'utf8',
     maxBuffer: 512 * 1024 * 1024,

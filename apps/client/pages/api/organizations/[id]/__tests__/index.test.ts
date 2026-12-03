@@ -301,18 +301,18 @@ describe('PUT /api/organizations/[id] - admin credit edit', () => {
     }
   );
 
-  it('refuses to raise the balance of an organization the admin belongs to, pointing at Top up', async () => {
+  it('refuses to raise the balance of an organization an impersonated admin belongs to, pointing at Top up', async () => {
     credits.findById.mockResolvedValueOnce({ id: 'org1', name: 'Acme', userId: 'admin1', currentCredits: 100 });
     const { req, res } = putAsAdmin({ currentCredits: 150, creditReason: 'goodwill grant' });
+    Object.assign((req as unknown as { user: object }).user, { impersonatedBy: 'admin2' });
     await expect(mockRefs.putHandler!(req, res)).rejects.toMatchObject({ statusCode: 403 });
     expect(credits.addCreditsWithLedgerRow).not.toHaveBeenCalled();
     expect(credits.recordAdminAction).not.toHaveBeenCalled();
   });
 
-  it('lets an admin holding credits:self_grant raise their own organization, flagged as a self-grant', async () => {
+  it('lets a Super Admin, who holds credits:self_grant, raise their own organization, flagged as a self-grant', async () => {
     credits.findById.mockResolvedValueOnce({ id: 'org1', name: 'Acme', userId: 'admin1', currentCredits: 100 });
     const { req, res } = putAsAdmin({ currentCredits: 150, creditReason: 'goodwill grant' });
-    Object.assign((req as unknown as { user: object }).user, { adminPermissions: ['credits:self_grant'] });
     await mockRefs.putHandler!(req, res);
     expect(credits.recordAdminAction).toHaveBeenCalledWith(
       expect.anything(),

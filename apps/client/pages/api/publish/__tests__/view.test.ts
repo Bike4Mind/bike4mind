@@ -42,11 +42,13 @@ vi.mock('@server/middlewares/optionalJwtAuth', () => ({
   optionalJwtAuth: () => (_r: unknown, _s: unknown, n: () => void) => n(),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: {
     exists: (...a: unknown[]) => mocks.userExists(...a),
     find: (...a: unknown[]) => ({ lean: () => mocks.userFind(...a) }),
   },
+}));
+vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: {
     findOne: (...a: unknown[]) => {
       mocks.findOne(...a);
@@ -172,6 +174,7 @@ describe('POST /api/publish/view - whose view counts', () => {
       const { res, promise } = run({ path: '/p/u/scope/slug' }, { id: VIEWER });
       await promise;
       expect(res._getStatusCode()).toBe(204);
+      expect(mocks.userFind).toHaveBeenCalledTimes(1);
       expect(mocks.updateOne).not.toHaveBeenCalled();
     });
   });

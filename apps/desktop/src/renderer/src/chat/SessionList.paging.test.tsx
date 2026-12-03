@@ -79,7 +79,6 @@ function Harness() {
       onToggleCollapsed={() => {}}
       onSelect={() => {}}
       onCreate={() => {}}
-      onOpenArtifacts={() => {}}
       onCreateInProject={() => {}}
       onCreateInSection={() => {}}
       onDelete={() => {}}

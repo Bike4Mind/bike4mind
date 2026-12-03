@@ -7,8 +7,10 @@ import {
   isAgentOwnedByEmbedKey,
   IUserApiKeyDocument,
   IUserApiKeyRepository,
+  secureParameters,
+  BadRequestError,
+  NotFoundError,
 } from '@bike4mind/common';
-import { secureParameters, BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { z } from 'zod';
 import { resolveOwnedApiKey } from './resolveOwnedApiKey';
 

@@ -7,8 +7,8 @@ const mocks = vi.hoisted(() => ({
   findAccessibleById: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({
-  userRepository: { findById: mocks.findUser },
+vi.mock('@bike4mind/database', () => ({ userRepository: { findById: mocks.findUser } }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: {
     findById: mocks.findOrg,
     shareable: { findAccessibleById: mocks.findAccessibleById },

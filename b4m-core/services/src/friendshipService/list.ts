@@ -1,5 +1,4 @@
-import { FriendshipStatus, IFriendshipModelAdapter, IUserDocument } from '@bike4mind/common';
-import { secureParameters } from '@bike4mind/utils';
+import { FriendshipStatus, IFriendshipModelAdapter, IUserDocument, secureParameters } from '@bike4mind/common';
 import { z } from 'zod';
 
 const listFriendsSchema = z.object({

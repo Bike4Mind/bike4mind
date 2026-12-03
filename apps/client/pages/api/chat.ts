@@ -49,6 +49,7 @@ import {
   GatewayTimeoutError,
   OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE,
   REQUEST_TIMEOUT_ERROR_CODE,
+  requestPublicLakeScope,
   questReplyText,
   toToolPayloads,
   type ChatToolMode,
@@ -298,6 +299,7 @@ async function handleChat(
   apiTimer.phase('invoke');
   const invokeService = new ChatCompletionInvoke(chatCompletionOptions);
   const turnAuth = requestTurnAuth(req);
+  const publicLakeScope = requestPublicLakeScope(isApiKeyAuth(req), simplifiedRequest.public_lakes);
   let quest: Awaited<ReturnType<ChatCompletionInvoke['invoke']>>;
   try {
     quest = await invokeService.invoke({
@@ -309,6 +311,7 @@ async function handleChat(
       oauthClientId: req.apiKeyInfo?.oauthExchangeClientId,
       adminRoleWithheld: adminRoleWithheldFor(req.apiKeyInfo),
       fileInputsAllowed: fileInputsAllowedFor(req),
+      publicLakeScope,
       contributedToolNames: premiumLlmToolNames,
       // The visit the question was asked in, so the queued turn's first_value names it. A key turn names none.
       visitId: turnAuth.authOrigin === 'session' ? readVisitId(req.headers.cookie) : undefined,
@@ -353,6 +356,7 @@ async function handleChat(
               ...turnAuth,
               apiKeyBillingOwnerType: req.apiKeyInfo?.billingOwnerType,
               fileInputsAllowed: fileInputsAllowedFor(req),
+              ...(publicLakeScope ? { publicLakeScope } : {}),
               embeddingModel: currentEmbeddingModel,
               queryComplexity: 'simple',
               // Optional schema fields - declared for QuestStartBodySchema type conformance

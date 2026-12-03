@@ -29,6 +29,10 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
 }));
 
+vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
+  userLimitEventRepository: { record: vi.fn().mockResolvedValue(undefined) },
+}));
+
 vi.mock('../utils/userRateTier', () => ({
   resolveUserRateTier: resolveUserRateTierMock,
 }));

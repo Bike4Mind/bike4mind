@@ -6,11 +6,13 @@ const h = vi.hoisted(() => ({
   organizationAudit: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/AdminAuditLogModel', () => ({
   adminAuditLogRepository: { append: h.append },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { findAll: async () => [], findBySettingNames: async () => [] },
 }));
-vi.mock('@bike4mind/database/auth', () => ({ userRepository: { findById: h.findById } }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: h.findById } }));
 vi.mock('./organizationAudit', async importOriginal => ({
   ...(await importOriginal<typeof import('./organizationAudit')>()),
   recordOrganizationAuditEvent: h.organizationAudit,

@@ -10,8 +10,9 @@ export default $config({
     // passphrase - unrecoverable (sst/sst#6593).
     //
     // This is an ALLOWLIST of stages that are genuinely disposable, not a
-    // denylist of the ones we remembered to protect. Only `pr####` previews
-    // qualify: CI creates and destroys those per pull request. Written as a
+    // denylist of the ones we remembered to protect. Only preview stages
+    // (`pr####` or `pr-<tag>-####`) qualify: CI creates and destroys those per pull request. The
+    // pattern below is pinned to the shared preview rule by a test. Written as a
     // denylist, every stage was purgeable unless somebody thought to exclude it,
     // so the blast radius grew silently as stages were added - a future `qa` or
     // `demo`, a second staging box, or a typo like `--stage de` would each have
@@ -24,7 +25,7 @@ export default $config({
     // means removing one now leaves its secrets and passphrase in SSM rather
     // than destroying them. Narrowing that back to a maintained roster of
     // developer stage names is a separate decision.
-    const purgeable = /^pr\d+$/.test(input?.stage ?? '');
+    const purgeable = /^pr(?:\d+|-[a-z]+-\d+)$/.test(input?.stage ?? '');
     return {
       name: process.env.SEED_APP_NAME || 'bike4mind',
       removal: permanent ? 'retain' : 'remove',
@@ -74,8 +75,8 @@ export default $config({
     // SST rejects top-level imports in sst.config.ts, so load the helper at run() time.
     const { resolveDefaultLogging } = await import('@bike4mind/infra');
     // Runs ahead of every Function's handler module so raw console output is redacted like Logger output.
-    const { consoleRedactionBanner } = await import('./infra/consoleRedactionBanner');
-    const CONSOLE_REDACTION_BANNER = consoleRedactionBanner($cli.paths.root);
+    const { consoleRedactionBanner, withBundleMark } = await import('./infra/consoleRedactionBanner');
+    const CONSOLE_REDACTION_BANNER = withBundleMark(consoleRedactionBanner($cli.paths.root));
     const { resolveDeployCommit } = await import('./infra/deployCommit');
     const { DEPLOY_COMMIT_ENV } = await import('./packages/server-utils/src/utils/deployCommit');
     const DEPLOY_COMMIT = resolveDeployCommit($cli.paths.root);
