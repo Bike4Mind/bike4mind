@@ -129,6 +129,30 @@ describe('LakePage', () => {
     expect(screen.getByTestId('lake-page-viewer')).toHaveAttribute('data-can-manage', 'true');
   });
 
+  it('keeps the decisions tab after the last pending proposal is decided and the lake refetches', async () => {
+    let pending = 1;
+    lakeResponse = () => ({ ...LAKE, viewer: { ...managerViewer, pendingProposalCount: pending } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CssVarsProvider theme={appTheme}>
+          <LakePage lakeId="lake1" onTabChange={vi.fn()} />
+        </CssVarsProvider>
+      </QueryClientProvider>
+    );
+    expect(await screen.findByTestId('lake-page-tab-decisions')).toHaveAttribute('aria-selected', 'true');
+
+    pending = 0;
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+
+    await waitFor(() =>
+      expect(h.get.mock.calls.filter(c => c[0] === '/api/data-lakes/lake1').length).toBeGreaterThan(1)
+    );
+    expect(screen.getByTestId('lake-page-tab-decisions')).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('selects the tab named in ?tab=', async () => {
     renderPage('knows');
     expect(await screen.findByTestId('lake-page-tab-knows')).toHaveAttribute('aria-selected', 'true');

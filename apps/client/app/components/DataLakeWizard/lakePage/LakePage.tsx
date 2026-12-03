@@ -51,7 +51,15 @@ export default function LakePage({
   const canManage = !!lake?.viewer.canManage;
   useDocumentTitle(lake?.name ?? 'Data lake');
 
-  const defaultTab: LakePageTab = canManage && (lake?.viewer.pendingProposalCount ?? 0) > 0 ? 'decisions' : 'knows';
+  // Settled once per lake: deciding the last proposal refetches the lake and must not move the tab.
+  const [settledDefault, setSettledDefault] = useState<{ lakeId: string; tab: LakePageTab } | null>(null);
+  if (lake && settledDefault?.lakeId !== lake.id) {
+    setSettledDefault({
+      lakeId: lake.id,
+      tab: lake.viewer.canManage && (lake.viewer.pendingProposalCount ?? 0) > 0 ? 'decisions' : 'knows',
+    });
+  }
+  const defaultTab: LakePageTab = settledDefault && settledDefault.lakeId === lake?.id ? settledDefault.tab : 'knows';
   const requestedTab = tab ?? defaultTab;
 
   const research = useLakeResearchData({
@@ -179,7 +187,11 @@ export default function LakePage({
         </TabPanel>
       </Tabs>
 
-      <DataLakeSettingsModal lake={settingsOpen ? editableLake : null} onClose={() => setSettingsOpen(false)} />
+      <DataLakeSettingsModal
+        lake={settingsOpen ? editableLake : null}
+        onClose={() => setSettingsOpen(false)}
+        showOpenPageLink={false}
+      />
     </Box>
   );
 }

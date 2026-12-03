@@ -198,11 +198,14 @@ export function DataLakeSettingsModal({
   lake,
   onClose,
   initialTab,
+  showOpenPageLink = true,
 }: {
   lake: EditableLake | null;
   onClose: () => void;
   /** Tab to open on when the lake changes. A tab the user cannot see falls back to Settings. */
   initialTab?: DataLakeSettingsTab;
+  /** False where the modal already sits on the lake's own page. */
+  showOpenPageLink?: boolean;
 }) {
   // Save toasts per call so it can say when a visibility change made in this modal was refused.
   const updateLake = useUpdateDataLake({ notifySuccess: false });
@@ -894,7 +897,7 @@ export function DataLakeSettingsModal({
           <ModalClose aria-label="Close data lake settings" data-testid="datalake-settings-close-btn" />
           <Stack direction="row" alignItems="center" gap={1} sx={{ pr: 4 }}>
             <DialogTitle>Data lake settings</DialogTitle>
-            {lake && <OpenLakePageLink lakeId={lake.id} testId="datalake-settings-open-page-btn" />}
+            {lake && showOpenPageLink && <OpenLakePageLink lakeId={lake.id} testId="datalake-settings-open-page-btn" />}
           </Stack>
           <DialogContent>
             {showTabs ? (
