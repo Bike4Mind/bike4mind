@@ -1,5 +1,4 @@
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { BLESSED_SCRIPT_PATHS, UnprocessableEntityError } from '@bike4mind/common';
 import type { installedAppService } from '@bike4mind/services';
 import { ReactArtifactTranspileError, UnsupportedReactDependencyError } from '../services/publish/reactArtifactErrors';
@@ -89,9 +88,14 @@ async function fetchBlessedScript(blessedPath: string): Promise<Uint8Array> {
   return bytes;
 }
 
-/** Local and self-host runtimes serve `public/` from the Next app's own directory. */
+/**
+ * Local and self-host runtimes serve `public/` from the Next app's own directory. The path is a
+ * template literal, never a path.* call, so the file tracer does not sweep `public/` into the
+ * standalone build (apps/client/scripts/check-standalone-tree.mjs; see server/help/contentPath.ts).
+ * `blessedPath` is already one of the blessed `/static/lib/...` paths.
+ */
 async function readBlessedScriptFromDisk(blessedPath: string): Promise<Uint8Array> {
-  return new Uint8Array(await readFile(path.join(process.cwd(), 'public', blessedPath)));
+  return new Uint8Array(await readFile(`${process.cwd()}/public${blessedPath}`));
 }
 
 const blessedScriptCache = new Map<string, Promise<Uint8Array>>();
