@@ -1,4 +1,5 @@
 import { HOST_EXIT_CODES } from '../../../../host/headless/exitCodes';
+import { CURRENT_FILE } from '../../local/localHostPaths';
 import { isHostVersion } from './hostArtifact';
 
 /*
@@ -41,6 +42,10 @@ export const INSTALL_LOCK_WAIT_SECONDS = 120;
 export const PROBE_PREFIX = 'b4m-probe';
 /** Prefix of the install script's phase and error lines on stdout. */
 export const INSTALL_PREFIX = 'b4m-install';
+/** Prefix of the uninstall script's phase and error lines on stdout. */
+export const UNINSTALL_PREFIX = 'b4m-uninstall';
+/** Seconds the uninstall waits for a daemon it signalled to exit. */
+export const UNINSTALL_KILL_WAIT_SECONDS = 15;
 
 /**
  * Prints the version of the daemon recorded in the lock file named by its argument, if that
@@ -166,6 +171,8 @@ export type InstallScriptInput = LockedScriptInput & {
 export type ActivateScriptInput = LockedScriptInput;
 
 export type PruneScriptInput = LockedScriptInput;
+
+export type UninstallScriptInput = LockInput;
 
 const PAYLOAD_END = 'B4M_PAYLOAD_END';
 const LAUNCHER_END = 'B4M_LAUNCHER_END';
@@ -347,5 +354,62 @@ for d in "$H/versions"/*; do
   if [ "$name" = "$V" ] || [ "$name" = "$running" ]; then continue; fi
   rm -rf "$d"
 done
+`;
+}
+
+/**
+ * Removes the host program and its data: stops the daemon (through the launcher, then by signal if
+ * host.lock still names a live b4m-host process), signs it out, deletes everything under ~/.b4m/host
+ * and the directory itself. Prints `b4m-uninstall phase <stopping|removing|removed>`, and `error
+ * <busy|shared|running>` before failing. Refuses a directory holding the local Desktop layout
+ * (localHostPaths.ts), which an alias to this same machine and user would otherwise wipe.
+ */
+export function uninstallScript(input: UninstallScriptInput): string {
+  return `${lockHead(input, {
+    prefix: UNINSTALL_PREFIX,
+    action: 'uninstall',
+    vars: 'L="$H/bin/b4m-host"\n',
+    setup: `if [ ! -d "$H" ]; then phase removed; exit 0; fi
+if [ -e "$H/${CURRENT_FILE}" ]; then
+  fail shared "$H holds the host program a Bike4Mind Desktop on this machine runs; uninstall it from there"
+fi
+`,
+    cleanup: '',
+  })}phase stopping
+if [ -x "$L" ]; then
+  "$L" stop </dev/null >/dev/null 2>&1 || true
+  # Older builds have no sign-out and exit with a usage error; the files go either way.
+  "$L" sign-out </dev/null >/dev/null 2>&1 || true
+fi
+pid=''
+if [ -f "$H/host.lock" ]; then
+  pid=$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p' "$H/host.lock" | head -n 1)
+fi
+if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+  case $(ps -p "$pid" -o args= 2>/dev/null || true) in
+    *b4m-host*)
+      kill -TERM "$pid" 2>/dev/null || true
+      waited=0
+      while kill -0 "$pid" 2>/dev/null; do
+        if [ "$waited" -ge ${UNINSTALL_KILL_WAIT_SECONDS} ]; then
+          fail running "the host daemon (pid $pid) did not exit"
+        fi
+        sleep 1
+        waited=$((waited + 1))
+      done
+      ;;
+  esac
+fi
+phase removing
+for entry in "$H"/* "$H"/.[!.]* "$H"/..?*; do
+  if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then continue; fi
+  if [ "$entry" = "$LOCK" ]; then continue; fi
+  rm -rf "$entry"
+done
+rm -f "$LOCK"
+taken=''
+rmdir "$H" 2>/dev/null || true
+rmdir "$HOME/.b4m" 2>/dev/null || true
+phase removed
 `;
 }

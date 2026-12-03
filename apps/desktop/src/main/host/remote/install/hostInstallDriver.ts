@@ -18,6 +18,8 @@ export type InstallStepProgress = Extract<HostInstallProgress, { phase: 'uploadi
  * - stopDaemon: stops the machine's daemon, if one runs, and waits for it to exit.
  * - pruneVersions: removes every installed version but `keep` and the running daemon's. Omitted where
  *   activation alone keeps versions from accumulating.
+ * - uninstall: stops the daemon and removes the host program with its data and sign-in. Omitted
+ *   where the machine's host program is not Desktop's to remove.
  * - installBlocker: why `probe` shows the machine cannot take an install, or null.
  */
 export type HostInstallDriver = {
@@ -37,6 +39,7 @@ export type HostInstallDriver = {
   ): Promise<void>;
   stopDaemon(target: string): Promise<void>;
   pruneVersions?(target: string, keep: string, probe: HostProbe): Promise<void>;
+  uninstall?(target: string): Promise<void>;
   /** Omitted: the remote rule (hostProbe.ts installBlocker), which judges the login shell's Node.js. */
   installBlocker?(probe: HostProbe, target: string): HostInstallFailure | null;
 };

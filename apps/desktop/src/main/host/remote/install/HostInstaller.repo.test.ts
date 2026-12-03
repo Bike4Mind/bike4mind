@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   chmodSync,
@@ -44,6 +44,9 @@ const TOOLS = [
   'cat',
   'head',
   'tail',
+  'rmdir',
+  'sed',
+  'ps',
 ];
 const NODE_DIRECTORY = dirname(process.execPath);
 
@@ -454,6 +457,85 @@ describe('HostInstaller.stopDaemon', () => {
 
   it('does nothing where nothing is installed', async () => {
     await expect(installer().stopDaemon('test-host')).resolves.toBeUndefined();
+  });
+});
+
+describe('HostInstaller.uninstall', () => {
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it('stops the daemon through the launcher and removes the host directory', async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    writeFileSync(join(hostDirectory(), 'host.log'), 'log');
+
+    await installer().uninstall('test-host');
+
+    expect(readFileSync(join(home, 'stopped'), 'utf8')).toBe('1.0.0');
+    expect(existsSync(hostDirectory())).toBe(false);
+    expect(existsSync(join(home, '.b4m'))).toBe(false);
+  });
+
+  it('signals a daemon the launcher did not stop, then removes everything', async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    const daemon = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'b4m-host-daemon'], {
+      stdio: 'ignore',
+    });
+    const exited = new Promise(resolve => daemon.once('exit', resolve));
+    const pid = daemon.pid ?? 0;
+    writeFileSync(join(hostDirectory(), 'host.lock'), JSON.stringify({ pid, version: '1.0.0', startedAt: 0 }));
+
+    await installer().uninstall('test-host');
+    await exited;
+
+    expect(alive(pid)).toBe(false);
+    expect(existsSync(hostDirectory())).toBe(false);
+  });
+
+  it('leaves a live process that is not the host daemon alone', async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    writeFileSync(
+      join(hostDirectory(), 'host.lock'),
+      JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 })
+    );
+
+    await installer().uninstall('test-host');
+
+    expect(alive(process.pid)).toBe(true);
+    expect(existsSync(hostDirectory())).toBe(false);
+  });
+
+  it('succeeds where nothing is installed', async () => {
+    await expect(installer().uninstall('test-host')).resolves.toBeUndefined();
+    expect(existsSync(hostDirectory())).toBe(false);
+  });
+
+  it("refuses a directory holding this machine's local Desktop layout", async () => {
+    mkdirSync(hostDirectory(), { recursive: true });
+    writeFileSync(join(hostDirectory(), 'current.json'), '{}');
+
+    const error = await failureOf(installer().uninstall('test-host'));
+
+    expect(error.failure.kind).toBe('installFailed');
+    expect(error.failure.detail).toContain('uninstall it there');
+    expect(existsSync(join(hostDirectory(), 'current.json'))).toBe(true);
+  });
+
+  it('gives up with installBusy while an install holds a fresh lock, removing nothing', async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    const now = Math.floor(Date.now() / 1000);
+    symlinkSync(`${'ab'.repeat(16)}-${now}`, join(hostDirectory(), 'install.lock'));
+
+    const error = await failureOf(installer(scriptSpec(), 1).uninstall('test-host'));
+
+    expect(error.failure.kind).toBe('installBusy');
+    expect(installedVersions()).toEqual(['1.0.0']);
+    expect(lockHeld()).toBe(true);
   });
 });
 

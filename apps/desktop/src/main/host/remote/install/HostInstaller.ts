@@ -7,11 +7,15 @@ import type { HostInstallDriver, InstallStepProgress } from './hostInstallDriver
 import { installBlocker, parseHostProbe, type HostProbe } from './hostProbe';
 import {
   activateScript,
+  INSTALL_LOCK_WAIT_SECONDS,
   INSTALL_PREFIX,
   installScript,
   PROBE_SCRIPT,
   pruneScript,
   STOP_DAEMON_SCRIPT,
+  UNINSTALL_KILL_WAIT_SECONDS,
+  UNINSTALL_PREFIX,
+  uninstallScript,
 } from './remoteScripts';
 import { runRemoteScript, type RemoteScriptResult } from './remoteShell';
 
@@ -46,6 +50,8 @@ export type HostInstallerOptions = {
 export type { InstallStepProgress } from './hostInstallDriver';
 
 const BASE64_LINE = 76;
+/** Covers `b4m-host sign-out`, which bounds itself at SIGN_OUT_TIMEOUT_MS (host/headless/signOut.ts), in ms. */
+const SIGN_OUT_BUDGET_MS = 15_000;
 /** The codes an install script reports before failing for a reason of its own. */
 const INSTALL_ERROR_KINDS: ReadonlyMap<string, HostInstallFailure['kind']> = new Map([
   ['busy', 'installBusy'],
@@ -225,6 +231,39 @@ export class HostInstaller implements HostInstallDriver {
     throw new HostInstallError(
       ssh ??
         failure('installFailed', `Could not stop the host on ${alias} (it ${describeEnd(result)})`, result.stderrTail)
+    );
+  }
+
+  /**
+   * Stops the daemon and removes ~/.b4m/host, sign-in included; succeeds where nothing is
+   * installed. Waits for another install's lock like an install does.
+   */
+  async uninstall(alias: string): Promise<void> {
+    const lockWaitSeconds = this.options.lockWaitSeconds ?? INSTALL_LOCK_WAIT_SECONDS;
+    const script = uninstallScript({ token: this.newToken(), lockWaitSeconds });
+    const reported: { errorCode: string | null; removed: boolean } = { errorCode: null, removed: false };
+    const result = await this.run(alias, script, {
+      timeoutMs: this.timeouts.stopMs + (lockWaitSeconds + UNINSTALL_KILL_WAIT_SECONDS) * 1000 + SIGN_OUT_BUDGET_MS,
+      onLine: line => {
+        if (line.startsWith(`${UNINSTALL_PREFIX} error `)) {
+          reported.errorCode = line.slice(`${UNINSTALL_PREFIX} error `.length);
+        }
+        if (line === `${UNINSTALL_PREFIX} phase removed`) reported.removed = true;
+      },
+    });
+    if (result.code === 0 && reported.removed) return;
+    const ssh = sshFailure(result, alias);
+    if (ssh) throw new HostInstallError(ssh);
+    const detail =
+      reported.errorCode === 'busy'
+        ? `An install to ${alias} is still running. Try again in a few minutes.`
+        : reported.errorCode === 'shared'
+          ? `${alias} reaches the host program a Bike4Mind Desktop on that machine runs; uninstall it there instead.`
+          : reported.errorCode === 'running'
+            ? `Could not stop the host on ${alias}, so nothing was removed.`
+            : `Uninstalling the host program from ${alias} failed (the uninstall ${describeEnd(result)})`;
+    throw new HostInstallError(
+      failure(reported.errorCode === 'busy' ? 'installBusy' : 'installFailed', detail, result.stderrTail)
     );
   }
 
