@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { SETTING_TABS } from '@bike4mind/common';
-import { ADMIN_SETTINGS_SEARCH_PARAM, ADMIN_SETTINGS_SECTION_PARAM, type AdminSearch } from './adminTabParams';
+import {
+  ADMIN_SETTINGS_SEARCH_PARAM,
+  ADMIN_SETTINGS_SECTION_PARAM,
+  ADMIN_SETTING_KEY_PARAM,
+  type AdminSearch,
+} from './adminTabParams';
 import { SEARCH_TERM_URL_DEBOUNCE_MS } from './shared/useAdminListUrlState';
 
 export type SettingSectionKey = keyof typeof SETTING_TABS;
@@ -69,5 +74,8 @@ export const useAdminSettingsSearchParams = () => {
     [writeSearch]
   );
 
-  return { section, setSection, searchTerm, setSearchTerm };
+  // The deep-link target (adminSettingPath): scrolled to and highlighted once the list renders.
+  const targetSettingKey = search[ADMIN_SETTING_KEY_PARAM] || undefined;
+
+  return { section, setSection, searchTerm, setSearchTerm, targetSettingKey };
 };

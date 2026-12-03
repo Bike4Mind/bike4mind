@@ -565,8 +565,7 @@ describe('images', () => {
       expect(request.messages[0].content).toContain('PNG, JPEG, GIF or WebP file as an image');
     });
 
-    it('leaves screen_capture out with a notice when no app window offers it, and says so once', async () => {
-      appWindow = new ClientRequestRouter();
+    const twoTurns = async () => {
       const id = await codeSession();
       await service.send(id, 'hi');
       await vi.waitUntil(() => streams.length === 1, { timeout: 3000, interval: 5 });
@@ -574,17 +573,28 @@ describe('images', () => {
       const names = request.options.tools.map((entry: { toolSchema: { name: string } }) => entry.toolSchema.name);
       expect(names).not.toContain('screen_capture');
       expect(request.messages[0].content).not.toContain('screen_capture looks at other apps');
-      const notices = () => events.filter(event => event.type === 'context-notice');
-      expect(notices()).toEqual([
-        expect.objectContaining({ message: expect.stringMatching(/screen capture are off for this turn/) }),
-      ]);
 
       streams[0].write(frame({ type: 'content', text: 'ok' }));
       streams[0].write(frame('[DONE]'));
       await vi.waitUntil(() => events.some(event => event.type === 'done'), { timeout: 3000, interval: 5 });
       await service.send(id, 'again');
       await vi.waitUntil(() => streams.length === 2, { timeout: 3000, interval: 5 });
-      expect(notices()).toHaveLength(1);
+      return events.filter(event => event.type === 'context-notice');
+    };
+
+    it('leaves screen_capture out without a notice when no app window ever offered it, as on a remote host', async () => {
+      appWindow = new ClientRequestRouter();
+      expect(await twoTurns()).toEqual([]);
+    });
+
+    it('leaves screen_capture out with a notice once the app window that offered it is gone, and says so once', async () => {
+      appWindow = new ClientRequestRouter();
+      const gone = appWindow.attach(() => undefined);
+      gone.declare(['screenCapture']);
+      gone.detach();
+      expect(await twoTurns()).toEqual([
+        expect.objectContaining({ message: expect.stringMatching(/screen capture are off for this turn/) }),
+      ]);
     });
 
     it('captures unasked in full access, and shows the capture to both the model and the user', async () => {

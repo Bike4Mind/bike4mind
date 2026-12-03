@@ -10,6 +10,7 @@ import { usePresenterNumbers, type OrchestratorViewProps } from './OrchestratorS
 import type { OrchestratorViewId } from './orchestratorViews';
 import { redactForPresenter, restorePresentedAction } from './presenter';
 import { useOrchestratorRoster } from './useOrchestrator';
+import { openAgentPrPage } from './AgentPrIndicator';
 
 /** What a pane pinned to another session builds that session's roster from; the shell's own session data. */
 export interface PaneSessionSource {
@@ -65,11 +66,15 @@ export function PinnedPane({
   const personaKey = shown.agents.map(agent => `${agent.id}@${agent.createdAt}@${agent.title}`).join('\n');
   const personas = useMemo(() => assignPersonas(shown.agents), [personaKey]);
 
-  // onOpenPr is omitted on purpose: the PR drawer belongs to the active stage.
+  // The PR drawer belongs to the active stage; a pinned agent's chip opens its GitHub page instead.
   const viewProps: OrchestratorViewProps = {
     agents: shown.agents,
     rootId,
     onSelect: onOpenSession,
+    onOpenPr: id => {
+      const pr = shown.agents.find(agent => agent.id === id)?.pr;
+      if (pr) void openAgentPrPage(id, pr).catch(error => console.warn('Could not open the agent pull request', error));
+    },
     selectedId: null,
     introPlaying: false,
     personas,

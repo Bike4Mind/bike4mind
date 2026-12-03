@@ -3,8 +3,10 @@ import type { IssueFilingRun, IssueFilingStatus } from '@client/app/hooks/data/a
 import {
   countAtOrAbove,
   describeIssueOutcome,
+  describeLastFiling,
   filingBlocked,
   filingScope,
+  filingSourceLabel,
   latestFilingRun,
   openIssuesUrl,
   unfiledSentence,
@@ -52,6 +54,48 @@ describe('describeIssueOutcome', () => {
     [undefined, 'Skipped: no reason was recorded'],
   ])('gives the skip reason %s in words', (reason, text) => {
     expect(describeIssueOutcome(run({ status: 'skipped', reason }))).toBe(text);
+  });
+});
+
+describe('describeLastFiling', () => {
+  it('says a completed run filed, with its changes or none', () => {
+    expect(describeLastFiling(run({ counts: { ...counts, created: 2, closed: 1 } }))).toEqual({
+      lead: 'Last filed',
+      outcome: '2 created, 1 closed',
+    });
+    expect(describeLastFiling(run({ counts }))).toEqual({ lead: 'Last filed', outcome: 'no changes' });
+  });
+
+  it('keeps a dry run apart from a run that filed', () => {
+    expect(describeLastFiling(run({ dryRun: true, counts: { ...counts, created: 1 } }))).toEqual({
+      lead: 'Last dry run',
+      outcome: '1 created',
+    });
+  });
+
+  it('calls a failed or skipped run an attempt', () => {
+    expect(describeLastFiling(run({ status: 'failed', error: 'a long provider error' }))).toEqual({
+      lead: 'Last attempt',
+      outcome: 'failed',
+    });
+    expect(describeLastFiling(run({ status: 'skipped', reason: 'disabled' }))).toEqual({
+      lead: 'Last attempt',
+      outcome: 'not filed, filing is off',
+    });
+    expect(describeLastFiling(run({ status: 'skipped', reason: 'archived' }))).toEqual({
+      lead: 'Last attempt',
+      outcome: 'skipped, the repository is archived',
+    });
+  });
+});
+
+describe('filingSourceLabel', () => {
+  it('names the scan a source belongs to, and leaves an unknown source as is', () => {
+    expect(filingSourceLabel('web-owasp')).toBe('Website');
+    expect(filingSourceLabel('cloud')).toBe('Cloud scans');
+    expect(filingSourceLabel('active-defense')).toBe('Active defense');
+    expect(filingSourceLabel('something-new')).toBe('something-new');
+    expect(filingSourceLabel('constructor')).toBe('constructor');
   });
 });
 
