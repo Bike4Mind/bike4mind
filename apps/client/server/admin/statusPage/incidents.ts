@@ -37,6 +37,7 @@ import {
   actorId,
   auditText,
   authorizePublicWrite,
+  afterCommit,
   canSeeSecurityDetail,
   checkLinkAllowed,
   checkPublicText,
@@ -63,7 +64,9 @@ export function incidentView(req: StatusRequest, doc: StatusIncidentDoc) {
   const visible = withoutStorageFields(doc);
   if (!isSecurity(doc) || canSeeSecurityDetail(req)) return visible;
   const { detection: _detection, ...rest } = visible;
-  return { ...rest, internalNotes: [] };
+  // Corrected-away update text stays admin-only, like the notes.
+  const updates = rest.updates.map(({ editHistory: _editHistory, ...update }) => update);
+  return { ...rest, updates, internalNotes: [] };
 }
 
 async function loadVisible(req: StatusRequest, publicId: string): Promise<StatusIncidentDoc> {
@@ -169,7 +172,7 @@ async function auditIncident(
 }
 
 async function afterPublicWrite(req: StatusRequest, change: IncidentChange) {
-  await markIncidentDaysDirty(change, new Date());
+  await afterCommit('dirty-day mark', () => markIncidentDaysDirty(change, new Date()));
   const incident = incidentView(req, change.after);
   if (!change.before.published && !change.after.published) return { incident };
   return { incident, ...(await publishAfterWrite()) };

@@ -64,7 +64,7 @@ export async function publishNow(deps: PublishNowDeps = {}): Promise<PublishNowR
     Logger.warn('[status] publishNow failed', { errorClass: error instanceof Error ? error.name : 'UnknownError' });
     return { published: false, error: 'failed' };
   } finally {
-    await releaseLease('publishLease', owner);
+    await releaseLease('publishLease', owner).catch(() => false);
   }
 }
 
@@ -181,7 +181,7 @@ export interface NewIncidentInput {
   now: Date;
 }
 
-async function uniquePublicId(): Promise<string> {
+export async function uniquePublicId(): Promise<string> {
   for (let attempt = 0; attempt < 5; attempt++) {
     const id = mintPublicIncidentId();
     if (!(await StatusIncident.exists({ publicId: id }))) return id;
@@ -281,7 +281,9 @@ export async function updateDraft(publicId: string, version: number, patch: Draf
     set.startedAt = patch.scheduledStartAt;
   }
   if (patch.scheduledEndAt) set.scheduledEndAt = patch.scheduledEndAt;
-  if (patch.plannedMessages) set.plannedMessages = patch.plannedMessages;
+  for (const key of ['start', 'end'] as const) {
+    if (patch.plannedMessages?.[key] !== undefined) set[`plannedMessages.${key}`] = patch.plannedMessages[key];
+  }
   return writeGuarded(doc, { $set: set });
 }
 

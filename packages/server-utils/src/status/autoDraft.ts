@@ -12,7 +12,7 @@ import {
 } from '@bike4mind/common/status';
 import { StatusIncident } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
-import { mintPublicIncidentId, mintUpdateId, SYSTEM_AUTHOR_ID } from './incidents';
+import { mintUpdateId, SYSTEM_AUTHOR_ID, uniquePublicId } from './incidents';
 import type { SnapshotProbe } from './snapshot';
 
 export const AUTO_DRAFT_REPING_MINUTES = [10, 20] as const;
@@ -118,14 +118,6 @@ async function setStateMarker(incident: DraftIncident, body: string, at: Date): 
       arrayFilters: [{ 'state.authorId': SYSTEM_AUTHOR_ID, 'state.body': { $in: STATE_BODIES } }],
     }
   );
-}
-
-async function uniquePublicId(): Promise<string> {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const id = mintPublicIncidentId();
-    if (!(await StatusIncident.exists({ publicId: id }))) return id;
-  }
-  throw new Error('Could not mint an unused incident id');
 }
 
 function titleFor(names: readonly string[]): string {

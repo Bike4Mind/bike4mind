@@ -22,6 +22,7 @@ import type {
 } from './schemas';
 import {
   actorId,
+  afterCommit,
   checkPublicText,
   publishAfterWrite,
   requireFound,
@@ -294,7 +295,9 @@ export async function correctHistory(
     });
     return { correction: created.toObject(), updated: bumped };
   });
-  await markDaysDirty(daysTouchedByCorrection({ from: input.from, to: input.to }, now));
+  await afterCommit('dirty-day mark', () =>
+    markDaysDirty(daysTouchedByCorrection({ from: input.from, to: input.to }, now))
+  );
   return {
     correction: withoutStorageFields(correction),
     component: view(updated),
