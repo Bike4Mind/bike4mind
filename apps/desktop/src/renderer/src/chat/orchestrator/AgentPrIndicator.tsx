@@ -38,16 +38,15 @@ function iconStatus(pr: NonNullable<ViewAgent['pr']>): PrIconStatus | undefined 
 }
 
 /** The PR page: from the summary's repo when it has one, else from the monitor's last read. */
-async function openPrPage(sessionId: string, pr: NonNullable<ViewAgent['pr']>, known?: string): Promise<void> {
-  const url =
-    known ?? prPageUrl(pr.repo, pr.number) ?? (await window.b4m.pullRequests.getState(sessionId))?.snapshot?.url;
+async function openPrPage(sessionId: string, pr: NonNullable<ViewAgent['pr']>): Promise<void> {
+  const url = prPageUrl(pr.repo, pr.number) ?? (await window.b4m.pullRequests.getState(sessionId))?.snapshot?.url;
   if (url) openInSystemBrowser(url);
 }
 
 /**
- * An agent's PR badge. A click opens the PR on GitHub in the system browser and a Shift-click the in-app
- * details (`onOpen`); hover or keyboard focus shows AgentPrCard, which spells the state out. Every event
- * stops here so the sprite or row under it does not also select or peek the agent.
+ * An agent's PR badge. A click opens the in-app details (`onOpen`), or the PR on GitHub where there are
+ * none; hover or keyboard focus shows AgentPrCard, which spells the state out. Every event stops here so
+ * the sprite or row under it does not also select or peek the agent.
  */
 export function AgentPrIndicator({
   agentId,
@@ -70,10 +69,10 @@ export function AgentPrIndicator({
   if (!pr) return null;
   const status = iconStatus(pr);
   const label = status ? prIconLabel(pr.number, status) : `PR #${pr.number} - ${pr.state || 'Unknown'}`;
-  const openPage = (known?: string) => {
+  const openPage = () => {
     overCard.current = false;
     setCardOpen(false);
-    void openPrPage(agentId, pr, known).catch(() => undefined);
+    void openPrPage(agentId, pr).catch(() => undefined);
   };
   return (
     <Tooltip
@@ -107,7 +106,6 @@ export function AgentPrIndicator({
             sessionId={agentId}
             number={pr.number}
             status={status ?? { state: 'draft' }}
-            onOpenPage={openPage}
             onOpenDetails={
               onOpen
                 ? () => {
@@ -127,8 +125,8 @@ export function AgentPrIndicator({
         onPointerDown={event => event.stopPropagation()}
         onClick={event => {
           event.stopPropagation();
-          // Shift is the keyboard's way to the in-app details, since the card's buttons are not in the tab order.
-          if (event.shiftKey && onOpen) {
+          if (onOpen) {
+            overCard.current = false;
             setCardOpen(false);
             onOpen();
             return;
@@ -138,15 +136,10 @@ export function AgentPrIndicator({
         onKeyDown={event => {
           event.stopPropagation();
           if (event.key === 'Escape') setCardOpen(false);
-          if (event.key === 'Enter' && event.shiftKey && onOpen) {
-            event.preventDefault();
-            setCardOpen(false);
-            onOpen();
-          }
         }}
         data-testid={testId}
         data-pr-number={pr.number}
-        aria-label={`${label}. Opens on GitHub${onOpen ? '; Shift opens details here' : ''}.`}
+        aria-label={`${label}. ${onOpen ? 'Opens details' : 'Opens on GitHub'}.`}
         sx={{
           position: 'relative',
           display: 'inline-flex',

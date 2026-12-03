@@ -69,7 +69,6 @@ const show = (sessionId = 'agent') =>
 const click = async (id: string) => {
   await act(async () => el(id).click());
 };
-/** A plain click on the badge opens GitHub; Shift opens these in-app details. */
 const shiftClick = async (id: string) => {
   await act(async () => {
     el(id).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));

@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
+import Divider from '@mui/joy/Divider';
 import Typography from '@mui/joy/Typography';
 import type { PrIconStatus } from '@shared/prAttention';
-import type { PrBarState } from '@shared/pullRequest';
+import type { PrActionResult, PrBarState, PrOption } from '@shared/pullRequest';
 import { CI_DOT_COLOR } from '../prBarModel';
 import { ciSummary } from '@shared/pullRequest';
-import { ciLine, freshnessLine, mergeLine, PR_LEGEND, prHeadline, reviewLine } from '../prPlainWords';
+import { PrAutomations } from '../PrAutomations';
+import { ciLine, freshnessLine, mergeLine, prHeadline, reviewLine } from '../prPlainWords';
 import { PrStateIcon } from '../prStateStyle';
 
 /**
@@ -61,50 +63,38 @@ function Row({ label, value, testId, dot }: { label: string; value: string; test
   );
 }
 
-export function PrLegend() {
-  return (
-    <Box
-      component="ul"
-      data-testid="orchestrator-pr-legend"
-      sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 0.5 }}
-    >
-      {PR_LEGEND.map(({ status, label }) => (
-        <Box component="li" key={label} sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-          <PrStateIcon status={status} size={14} />
-          <Typography level="body-xs">{label}</Typography>
-        </Box>
-      ))}
-    </Box>
-  );
-}
-
 /**
- * The PR badge's hover card: the state in plain words, then CI, review and merge lines from the
- * monitor's last read. `status` is the summary the badge already draws, so the headline shows at once
- * and never disagrees with the icon.
+ * The PR badge's hover card: the state in plain words, CI, review and merge lines from the monitor's
+ * last read, and the automation checkboxes while the PR is still open. `status` is the summary the
+ * badge already draws, so the headline shows at once and never disagrees with the icon.
  */
 export function AgentPrCard({
   sessionId,
   number,
   status,
-  onOpenPage,
   onOpenDetails,
 }: {
   sessionId: string;
   number: number;
   status: PrIconStatus;
-  onOpenPage?(url: string | undefined): void;
   onOpenDetails?(): void;
 }) {
   const { state, settled } = usePrBarState(sessionId);
-  const [showLegend, setShowLegend] = useState(false);
   const snapshot = state?.binding && !state.binding.dismissed ? state.snapshot : null;
   const headline = prHeadline(status);
   const freshness = snapshot ? freshnessLine(snapshot, Date.now()) : null;
+  const finished = status.state === 'merged' || status.state === 'closed';
+  const setOption = async (option: PrOption, enabled: boolean): Promise<PrActionResult> => {
+    try {
+      return await window.b4m.pullRequests.setOption(sessionId, option, enabled);
+    } catch (caught) {
+      return { ok: false, error: caught instanceof Error ? caught.message : String(caught) };
+    }
+  };
   return (
     <Box
       data-testid="orchestrator-pr-card"
-      sx={{ width: 280, display: 'flex', flexDirection: 'column', gap: 0.75, p: 0.5 }}
+      sx={{ width: 300, display: 'flex', flexDirection: 'column', gap: 0.75, p: 0.5 }}
     >
       <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
         <Box sx={{ pt: 0.25, display: 'flex' }}>
@@ -150,39 +140,18 @@ export function AgentPrCard({
           {[freshness, status.stale ? 'last known state' : null].filter(Boolean).join(' - ')}
         </Typography>
       )}
-      <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
-        {onOpenPage && (
-          <Button
-            size="sm"
-            variant="solid"
-            data-testid="orchestrator-pr-card-open"
-            onClick={() => onOpenPage(snapshot?.url)}
-          >
-            Open on GitHub
-          </Button>
-        )}
-        {onOpenDetails && (
+      {state && snapshot && !finished && (
+        <>
+          <Divider />
+          <PrAutomations state={state} onSetOption={setOption} />
+        </>
+      )}
+      {onOpenDetails && (
+        <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
           <Button size="sm" variant="plain" data-testid="orchestrator-pr-card-details" onClick={onOpenDetails}>
             Details
           </Button>
-        )}
-        <Button
-          size="sm"
-          variant="plain"
-          color="neutral"
-          aria-expanded={showLegend}
-          data-testid="orchestrator-pr-card-legend-toggle"
-          onClick={() => setShowLegend(shown => !shown)}
-          sx={{ ml: 'auto' }}
-        >
-          {showLegend ? 'Hide key' : 'Icon key'}
-        </Button>
-      </Box>
-      {showLegend && <PrLegend />}
-      {onOpenDetails && (
-        <Typography level="body-xs" textColor="text.tertiary">
-          Shift-click the badge for details.
-        </Typography>
+        </Box>
       )}
     </Box>
   );

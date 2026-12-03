@@ -8,6 +8,7 @@ import { createThemedMount, el } from './testUtils';
 const themed = createThemedMount();
 let pushState: ((state: PrBarState) => void) | null = null;
 const getState = vi.fn();
+const setOption = vi.fn();
 
 const snapshot = (overrides: Partial<PrBarSnapshot> = {}): PrBarSnapshot =>
   ({
@@ -28,6 +29,7 @@ const snapshot = (overrides: Partial<PrBarSnapshot> = {}): PrBarSnapshot =>
       { name: 'e2e', bucket: 'pending', required: false },
     ],
     fetchedAt: Date.now() - 2 * 60_000,
+    repoSettings: { allowedMethods: ['squash'] },
     ...overrides,
   }) as PrBarSnapshot;
 
@@ -38,6 +40,8 @@ const barState = (snap: PrBarSnapshot): PrBarState =>
     snapshot: snap,
     gh: 'ok',
     refreshing: false,
+    autoFix: { status: 'off', attempts: 0, max: 3 },
+    autoMerge: { mode: 'desktop' },
   }) as unknown as PrBarState;
 
 beforeEach(() => {
@@ -45,6 +49,7 @@ beforeEach(() => {
   (window as unknown as { b4m: unknown }).b4m = {
     pullRequests: {
       getState,
+      setOption,
       onStateChanged: vi.fn((listener: (state: PrBarState) => void) => {
         pushState = listener;
         return () => {
@@ -57,18 +62,13 @@ beforeEach(() => {
 afterEach(() => {
   themed.unmount();
   getState.mockReset();
+  setOption.mockReset();
 });
 
 describe('AgentPrCard', () => {
   it('spells out the state and the CI, review and merge lines from one read', async () => {
-    const onOpenPage = vi.fn();
     await themed.render(
-      <AgentPrCard
-        sessionId="agent-1"
-        number={42}
-        status={{ state: 'open', attention: 'conflict' }}
-        onOpenPage={onOpenPage}
-      />
+      <AgentPrCard sessionId="agent-1" number={42} status={{ state: 'open', attention: 'conflict' }} />
     );
     await act(async () => undefined);
     expect(getState).toHaveBeenCalledTimes(1);
@@ -78,8 +78,8 @@ describe('AgentPrCard', () => {
     expect(el('orchestrator-pr-card-review').textContent).toBe('Changes requested');
     expect(el('orchestrator-pr-card-merge').textContent).toBe('Conflicts with main');
     expect(el('orchestrator-pr-card-fresh').textContent).toBe('Checked 2m ago');
-    act(() => (el('orchestrator-pr-card-open') as HTMLButtonElement).click());
-    expect(onOpenPage).toHaveBeenCalledWith('https://github.com/acme/app/pull/42');
+    expect(document.querySelector('[data-testid="orchestrator-pr-card-open"]')).toBeNull();
+    expect(document.querySelector('[data-testid="orchestrator-pr-card-legend-toggle"]')).toBeNull();
   });
 
   it('follows the monitor push for its own session only, without polling', async () => {
@@ -108,11 +108,19 @@ describe('AgentPrCard', () => {
     expect(document.body.textContent).toContain('Details are not available right now.');
   });
 
-  it('opens and closes the icon legend', async () => {
+  it('toggles the automations straight from the card while the PR is open', async () => {
+    setOption.mockResolvedValue({ ok: true });
     await themed.render(<AgentPrCard sessionId="agent-1" number={42} status={{ state: 'open' }} />);
-    expect(document.querySelector('[data-testid="orchestrator-pr-legend"]')).toBeNull();
-    act(() => (el('orchestrator-pr-card-legend-toggle') as HTMLButtonElement).click());
-    expect(el('orchestrator-pr-legend').textContent).toContain('Merge conflict');
-    expect(el('orchestrator-pr-card-legend-toggle').getAttribute('aria-expanded')).toBe('true');
+    await act(async () => undefined);
+    expect(el('pr-ci-automerge-checkbox')).toBeTruthy();
+    expect(el('pr-ci-autoarchive-checkbox')).toBeTruthy();
+    await act(async () => (el('pr-ci-autofix-checkbox') as HTMLInputElement).click());
+    expect(setOption).toHaveBeenCalledWith('agent-1', 'autoFix', true);
+  });
+
+  it('leaves the automations out once the PR is merged', async () => {
+    await themed.render(<AgentPrCard sessionId="agent-1" number={42} status={{ state: 'merged' }} />);
+    await act(async () => undefined);
+    expect(document.querySelector('[data-testid="pr-ci-automations"]')).toBeNull();
   });
 });
