@@ -613,7 +613,8 @@ const SessionRow = memo(function SessionRow({
   const { ref: titleRef, clipped } = useTitleClipped(session.title, editing);
   // The open conversation's draft is in the composer in front of the user; only others are marked.
   const showDraft = useHasComposerDraft(session.id) && !selected && !editing;
-  // Pin and Download are Desktop's own calls, so a session on another host offers neither.
+  // Download is Desktop's own call, so only a local session offers it; Pin needs a host that serves
+  // session actions.
   const hostId = summaryHostId(session);
   const { desktopChat, sessionActions } = useHostSessionCapabilities(hostId);
 
@@ -906,11 +907,14 @@ const SessionRow = memo(function SessionRow({
           )}
           {!editing && session.importOrigin && <ImportedBadge origin={session.importOrigin} />}
           {showHost && !editing && hostId !== LOCAL_HOST_ID && (
-            // The badge opens the host panel; its clicks and keys must not select or fold the row.
+            // The badge opens the host panel: its clicks must not select the row, nor its arrows fold
+            // it. Other keys pass, so the window's sidebar shortcuts still work from the badge.
             <Box
               sx={{ display: 'flex', flexShrink: 0 }}
               onClick={event => event.stopPropagation()}
-              onKeyDown={event => event.stopPropagation()}
+              onKeyDown={event => {
+                if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') event.stopPropagation();
+              }}
             >
               <HostBadge hostId={hostId} />
             </Box>

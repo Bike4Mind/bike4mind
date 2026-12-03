@@ -17,6 +17,7 @@ import {
 } from '../__fixtures__/mountHostUi';
 import type { HostListingState } from './useChat';
 import { SessionList } from './SessionList';
+import { foldedParents, toggleFolded } from './nestedSessions';
 
 vi.mock('./SessionBadge', () => ({ SessionBadge: () => null }));
 window.ResizeObserver ??= class {
@@ -221,6 +222,7 @@ describe('sidebar with remote hosts', () => {
       expect(allByTestId('chat-session-item')).toHaveLength(2);
       expect(allByTestId('host-badge')).toHaveLength(1);
       expect(byTestId('project-group-header')?.querySelector('[data-testid="host-badge"]')).not.toBeNull();
+      expect(rowOf('Task c').closest('li')?.getAttribute('data-nest-depth')).toBe('1');
       expect(rowBadge('Task p')).toBeNull();
       expect(rowBadge('Task c')).toBeNull();
     });
@@ -236,6 +238,28 @@ describe('sidebar with remote hosts', () => {
       await settle();
       expect(byTestId('host-panel')).not.toBeNull();
       expect(onSelect).not.toHaveBeenCalled();
+    });
+
+    it('keeps the row from folding on an arrow key at its badge, but lets the sidebar shortcuts through', async () => {
+      const parent = { ...codeSession('p', HOST_ID), mode: 'chat', project: undefined } as ChatSessionSummary;
+      const child = { ...parent, id: 'c', title: 'Task c', origin: { parentSessionId: 'p' } } as ChatSessionSummary;
+      mounted = await mountHostUi(list([parent, child], undefined, undefined, { mode: 'chat' }), remoteBridge());
+      await settle();
+      const badge = rowBadge('Task p') as HTMLElement;
+      const press = (init: KeyboardEventInit) =>
+        act(async () => {
+          badge.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }));
+        });
+      try {
+        expect(rowOf('Task c').closest('li')?.getAttribute('data-nest-depth')).toBe('1');
+        await press({ key: 'ArrowLeft' });
+        expect(foldedParents().has('p')).toBe(false);
+        await press({ key: 'k', ctrlKey: true, metaKey: true });
+        await settle();
+        expect(document.activeElement).toBe(byTestId('chat-search-input'));
+      } finally {
+        for (const id of [...foldedParents()]) toggleFolded(id);
+      }
     });
   });
 });
