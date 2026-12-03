@@ -153,6 +153,7 @@ describe('AdminLayoutRoute', () => {
       expect(within(sidebar).getByTestId('admin-modals-tab-btn')).toBeInTheDocument();
       expect(within(sidebar).queryByTestId('admin-users-tab-btn')).toBeNull();
       expect(within(sidebar).queryByTestId('admin-dashboard-tab-btn')).toBeNull();
+      expect(within(sidebar).queryByText('Credits')).toBeNull();
       expect(within(sidebar).getByText('Delegated admin')).toBeInTheDocument();
     });
 
@@ -164,8 +165,23 @@ describe('AdminLayoutRoute', () => {
       await screen.findByTestId('admin-layout');
       const sidebar = desktopSidebar();
       expect(within(sidebar).getByTestId('admin-approvals-btn')).toBeInTheDocument();
+      expect(within(sidebar).getByTestId('admin-dashboard-tab-btn')).toBeInTheDocument();
+      expect(within(sidebar).getByTestId('admin-revenue-btn')).toBeInTheDocument();
+      expect(within(sidebar).getByText('Credits')).toBeInTheDocument();
       expect(within(sidebar).queryByTestId('admin-modals-tab-btn')).toBeNull();
       expect(within(sidebar).queryByTestId('admin-users-tab-btn')).toBeNull();
+    });
+
+    it('with users:moderate alone does not see Dashboard, Revenue or Credits', async () => {
+      mockUseUser.mockReturnValue(delegate(['users:moderate']));
+
+      await renderAt('/admin');
+
+      await screen.findByTestId('admin-layout');
+      const sidebar = desktopSidebar();
+      expect(within(sidebar).queryByTestId('admin-dashboard-tab-btn')).toBeNull();
+      expect(within(sidebar).queryByTestId('admin-revenue-btn')).toBeNull();
+      expect(within(sidebar).queryByText('Credits')).toBeNull();
     });
 
     it('with settings:manage can follow a Modals deep link', async () => {

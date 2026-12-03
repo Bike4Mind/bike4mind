@@ -63,6 +63,10 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   [AdminTab.ModelMetrics]: 'support:read',
   [AdminTab.SlackMetrics]: 'support:read',
   [AdminTab.Revenue]: 'support:read',
+  // Their GETs accept support:read too. Writes inside them gate themselves, and the morning brief
+  // and the Credits Users sub-tab stay full-admin only.
+  [AdminTab.Dashboard]: 'support:read',
+  [AdminTab.CreditAnalytics]: 'support:read',
 
   // Every read declares support:read; the scan, schedule and mapping writes need settings:manage
   // and gate themselves inside the tab (AdminPermissionAction).

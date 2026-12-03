@@ -30,8 +30,16 @@ describe('CreditsSection', () => {
     expect(onOpenCredits).toHaveBeenCalledOnce();
   });
 
-  it('disables Open in Credits for a support:read delegate and says why', async () => {
+  it('opens the Credits tab for a support:read delegate', () => {
     user.current = { isAdmin: false, adminPermissions: ['support:read'] };
+    const onOpenCredits = renderSection();
+    fireEvent.click(screen.getByTestId('analytics-credits-open-btn'));
+    expect(onOpenCredits).toHaveBeenCalled();
+    expect(screen.queryByTestId('analytics-credits-open-blocked-action')).toBeNull();
+  });
+
+  it('disables Open in Credits for a delegate who cannot open it and says why', async () => {
+    user.current = { isAdmin: false, adminPermissions: ['users:moderate'] };
     const onOpenCredits = renderSection();
     expect(screen.getByTestId('analytics-credits-open-btn')).toBeDisabled();
     const blocked = screen.getByTestId('analytics-credits-open-blocked-action');

@@ -82,7 +82,14 @@ describe('canOpenAdminTab', () => {
   });
 
   it('opens the reporting tabs to a support reader and not to other delegates', () => {
-    for (const tab of [AdminTab.Analytics, AdminTab.ModelMetrics, AdminTab.SlackMetrics, AdminTab.Revenue]) {
+    for (const tab of [
+      AdminTab.Analytics,
+      AdminTab.ModelMetrics,
+      AdminTab.SlackMetrics,
+      AdminTab.Revenue,
+      AdminTab.Dashboard,
+      AdminTab.CreditAnalytics,
+    ]) {
       expect(canOpenAdminTab(delegate('support:read'), tab)).toBe(true);
       expect(canOpenAdminTab(delegate('settings:manage', 'users:moderate', 'credits:adjust'), tab)).toBe(false);
     }
@@ -270,6 +277,33 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
       'GET admin/payment-fulfillment.ts',
       'GET admin/subscriptions/index.ts',
       'GET admin/subscriptions/usage.ts',
+    ],
+  ],
+  [
+    AdminTab.Dashboard,
+    [
+      'GET admin/action-counts.ts',
+      'GET admin/analytics/overview.ts',
+      'GET admin/analytics/by-country.ts',
+      'GET admin/revenue.ts',
+      'GET admin/spend.ts',
+      'GET admin/spend-explorer/features.ts',
+      'GET admin/security-dashboard/incident-signals.ts',
+      'GET admin/campaign-watches/index.ts',
+    ],
+  ],
+  [
+    AdminTab.CreditAnalytics,
+    [
+      'GET admin/credit-economy.ts',
+      'GET admin/platform-usage.ts',
+      'GET admin/platform-usage/endpoints.ts',
+      'GET admin/usage-margin.ts',
+      'GET admin/provider-invoices.ts',
+      'GET admin/model-prices.ts',
+      'GET admin/side-apps/index.ts',
+      'GET admin/elevenlabs-usage.ts',
+      'GET admin/spend-reconciliation.ts',
     ],
   ],
 ];
