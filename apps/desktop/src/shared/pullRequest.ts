@@ -251,7 +251,8 @@ export function samePrSummary(a: PrSummary | null | undefined, b: PrSummary | nu
     a?.attention === b?.attention &&
     a?.behind === b?.behind &&
     a?.autoMerge === b?.autoMerge &&
-    a?.stale === b?.stale
+    a?.stale === b?.stale &&
+    a?.reviewing === b?.reviewing
   );
 }
 

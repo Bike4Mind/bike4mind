@@ -15,7 +15,7 @@ import {
   type PrViewerReview,
 } from '@shared/pullRequest';
 import { DiffCount } from './DiffCount';
-import { CloseIcon, ExternalLinkIcon, PullRequestIcon, ReloadIcon } from './icons';
+import { CloseIcon, ExternalLinkIcon, PullRequestIcon, ReloadIcon, ReviewPullRequestIcon } from './icons';
 import { ghFixLine, lifecycleLabel, middleTruncate, timeAgo } from './prBarModel';
 import { PrAutomations, autoFixDescription, autoMergeDescription, autoReviewDescription } from './PrAutomations';
 import { PrCiMenu } from './PrCiMenu';
@@ -46,17 +46,21 @@ export function viewerReviewChip(
 
 function StateIcon({ state }: { state: PrBarState }) {
   const snapshot = state.snapshot;
+  const reviewing = isReviewerBinding(state.binding);
   if (!snapshot) {
     return (
       <Box sx={{ display: 'flex', color: 'text.tertiary', flexShrink: 0 }} data-testid="pr-bar-reading-icon">
-        <PullRequestIcon />
+        {reviewing ? <ReviewPullRequestIcon /> : <PullRequestIcon />}
       </Box>
     );
   }
-  const status = prIconStatus(snapshot, {
-    queued: !!state.autoMerge.queued,
-    appAutoMerge: state.autoMerge.mode !== null,
-  });
+  const status = {
+    ...prIconStatus(snapshot, {
+      queued: !!state.autoMerge.queued,
+      appAutoMerge: state.autoMerge.mode !== null,
+    }),
+    ...(reviewing ? { reviewing: true } : {}),
+  };
   return (
     <PrStateIcon status={status} label={prIconLabel(snapshot.number, status)} testId={`pr-bar-${status.state}-icon`} />
   );

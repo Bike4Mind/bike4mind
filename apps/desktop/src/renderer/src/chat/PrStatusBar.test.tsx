@@ -496,6 +496,14 @@ describe('PrStatusBar as a reviewer', () => {
       />
     );
 
+  it('draws the review icon and names the PR as one being reviewed', () => {
+    const html = render(state());
+    expect(html).toContain('data-pr-reviewing="true"');
+    expect(html).toContain('Reviewing PR #611 - Open');
+    const own = render(state({ author: 'octo-dev' }, { ...REVIEWING, role: 'author', autoReview: false }));
+    expect(own).not.toContain('data-pr-reviewing');
+  });
+
   it('shows the author, your review and the auto review chip', () => {
     const html = render(state());
     expect(html).toContain('data-role="reviewer"');
