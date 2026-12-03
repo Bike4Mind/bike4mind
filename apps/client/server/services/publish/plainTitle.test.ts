@@ -125,7 +125,10 @@ describe('deriveReplyTitle', () => {
   });
 
   it('bounds the work for a very long table header cell', () => {
-    const title = deriveReplyTitle(`| ${'['.repeat(80000)} | b |\n|---|---|\n| 1 | 2 |`);
+    const input = `| ${'['.repeat(80000)} | b |\n|---|---|\n| 1 | 2 |`;
+    const started = performance.now();
+    const title = deriveReplyTitle(input);
+    expect(performance.now() - started).toBeLessThan(500);
     expect(title.length).toBeLessThanOrEqual(REPLY_TITLE_MAX + 3);
   });
 
