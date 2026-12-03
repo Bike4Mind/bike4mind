@@ -210,12 +210,13 @@ export class ShareableDocumentRepository<T> implements IShareableStaticMethods<T
   async findAllAccessibleByIds(
     user: Pick<IUserDocument, 'id' | 'groups'>,
     ids: string[],
-    options?: { includeDeleted?: boolean }
+    options?: { includeDeleted?: boolean; includeTemporary?: boolean }
   ): Promise<T[]> {
     const query = this.model.where({
       _id: { $in: usableObjectIds(ids, `${this.model.modelName}.findAllAccessibleByIds`) },
       $or: readAccessArms(user),
     });
+    if (options?.includeTemporary) query.setOptions({ includeTemporary: true });
     return options?.includeDeleted ? query.setOptions({ includeDeleted: true }) : query;
   }
 
@@ -245,7 +246,8 @@ export class ShareableDocumentRepository<T> implements IShareableStaticMethods<T
   ): Promise<T | null> {
     if (!mongoose.isObjectIdOrHexString(id)) return null;
     return this.model.findOne({
-      _id: { $in: id },
+      // A plain id, not `{ $in: id }`: temporarySessionPlugin reads an `$in` as a listing and filters it.
+      _id: id,
       $or: updateAccessArms(user, opts),
     });
   }

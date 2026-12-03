@@ -19,6 +19,7 @@ const dbMocks = vi.hoisted(() => ({
   consumePublishAction: vi.fn(),
   unpublish: vi.fn(),
   questFindOne: vi.fn(),
+  anyTemporarySession: vi.fn(async () => false),
 }));
 dbMocks.consumePublishAction.mockImplementation(() => Promise.resolve({ refund: dbMocks.refund }));
 
@@ -62,6 +63,9 @@ vi.mock('@server/services/publish/restrictDuplicatePublications', () => ({
   restrictDuplicatePublications: dbMocks.restrictDuplicatePublications,
 }));
 vi.mock('@server/services/publish/publishRateLimit', () => ({ consumePublishAction: dbMocks.consumePublishAction }));
+vi.mock('@bike4mind/server-utils/sessions/temporarySessionGuard', () => ({
+  anyTemporarySession: dbMocks.anyTemporarySession,
+}));
 vi.mock('@bike4mind/server-utils/services/publish/purgeUserPublishedArtifacts', () => ({
   unpublishUserArtifactsBySource: dbMocks.unpublish,
 }));
@@ -131,6 +135,15 @@ describe('POST /api/publish/reply - ownership', () => {
     const res = await run(makeReq({ id: OWNER, isAdmin: false }));
     expect(res.statusCode).toBe(403);
     expect(res.body).toEqual({ error: 'You can only publish your own replies' });
+  });
+
+  it('refuses to publish a reply from a temporary session with 403 before writing anything', async () => {
+    dbMocks.anyTemporarySession.mockResolvedValueOnce(true);
+    const res = await run(makeReq({ id: OWNER, isAdmin: false }));
+    expect(dbMocks.anyTemporarySession).toHaveBeenCalledWith(['sess1']);
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toEqual({ error: 'This is a temporary chat, so it cannot be published.' });
+    expect(dbMocks.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('lets an admin publish a reply they do not own', async () => {
