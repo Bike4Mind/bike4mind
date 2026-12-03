@@ -45,7 +45,10 @@ export class ClientRequestError extends Error {
 export type ClientToolAvailability = {
   offered: ClientCapability[];
   missing: ClientCapability[];
-  /** What the turn tells the model and the user about the missing ones; null when none is. */
+  /**
+   * What the turn tells the model and the user about the missing ones that a client served on
+   * this host before; null when there are none, so a host no client ever served stays quiet.
+   */
   notice: string | null;
 };
 
@@ -92,6 +95,8 @@ const describe = (method: ClientRequestMethod) => `the app's ${method} request`;
  */
 export class ClientRequestRouter {
   private readonly peers = new Set<Peer>();
+  /** Every capability some client has declared on this host, connected or not. */
+  private readonly served = new Set<ClientCapability>();
   private readonly timeoutMs: number;
   private readonly maxPayloadBytes: number;
   private clock = 0;
@@ -115,6 +120,7 @@ export class ClientRequestRouter {
     return {
       declare: capabilities => {
         peer.capabilities = new Set(capabilities.filter(isClientCapability));
+        for (const capability of peer.capabilities) this.served.add(capability);
       },
       focus: () => {
         peer.focusedAt = ++this.clock;
@@ -128,14 +134,18 @@ export class ClientRequestRouter {
     return this.pick(capability) !== undefined;
   }
 
-  /** Which of `wanted` a turn may offer the model right now, and the notice for the rest. */
+  /**
+   * Which of `wanted` a turn may offer the model right now, and the notice for the missing ones
+   * that were lost: a capability no client has served on this host is left out without one.
+   */
   availability(wanted: readonly ClientCapability[]): ClientToolAvailability {
     const offered = wanted.filter(capability => this.offers(capability));
     const missing = wanted.filter(capability => !offered.includes(capability));
+    const lost = missing.filter(capability => this.served.has(capability));
     const notice =
-      missing.length === 0
+      lost.length === 0
         ? null
-        : `Tools that use ${missing.map(capability => CAPABILITY_LABELS[capability]).join(', ')} are off for this ` +
+        : `Tools that use ${lost.map(capability => CAPABILITY_LABELS[capability]).join(', ')} are off for this ` +
           'turn: no connected Bike4Mind app window offers them.';
     return { offered, missing, notice };
   }

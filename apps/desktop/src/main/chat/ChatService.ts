@@ -752,7 +752,7 @@ export interface ChatServiceDeps {
   /**
    * Which tools that need a connected app window (the screen) a turn may offer. Without it every
    * tool whose dependency is present is offered; with it, one the app does not offer is left out
-   * of the turn and the user is told once.
+   * of the turn, and the user is told once only when a window that served it is gone.
    */
   clientTools?: Pick<ClientRequestRouter, 'availability'>;
   /**
