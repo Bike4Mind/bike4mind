@@ -54,16 +54,23 @@ describe('settings-write floor on a command the scan cannot follow', () => {
     ['T=src/"".claude/x; $RUN > "$T"'],
     ['T=src/\'.claude\'/x; $RUN > "$T"'],
     ['T=src/\\.claude/x; $RUN > "$T"'],
-    ['T=./.CLAUDE/settings.json; $RUN > "$T"'],
     ['$RUN > .claude/settings.json'],
     ['$RUN --config=.claude/settings.json > out.log'],
     ['$RUN > permission-rules.json'],
+    ['$RUN -o.claude/settings.json'],
+    ['$RUN -C.claude > out.log'],
     ['T=src/ChatService.claude.test.ts; $RUN vitest run "$T" > .claude/settings.json'],
   ])('holds a resolved settings location: %s', async command => {
-    // Upper case names the folder only where volumes ignore case.
-    if (/CLAUDE/.test(command) && process.platform === 'linux') return;
     expect(await floorCodes(command)).toContain('settings-write-unfollowable');
   });
+
+  // Upper case names the folder only where volumes ignore case.
+  it.skipIf(process.platform === 'linux').each([['T=./.CLAUDE/settings.json; $RUN > "$T"']])(
+    'holds a resolved settings location in another case: %s',
+    async command => {
+      expect(await floorCodes(command)).toContain('settings-write-unfollowable');
+    }
+  );
 
   it.each([
     // The variable's value comes from the environment or a substitution, so it may end in `/`.
