@@ -123,7 +123,8 @@ function resolveCoreSubpath(pkgDir: string, subpath: string): string {
   return resolved;
 }
 
-type Resolution = { file: string } | { pkg: string } | null;
+// A forbidden root is both: recorded as reached, and walked into so its own imports still count.
+type Resolution = { file?: string; pkg?: string } | null;
 
 function resolveSpecifier(spec: string, fromFile: string): Resolution {
   if (spec.startsWith('.')) {
@@ -152,7 +153,7 @@ function resolveSpecifier(spec: string, fromFile: string): Resolution {
     );
   if (core && pkgDir) {
     const root = `@bike4mind/${core[1]}`;
-    if (!core[2] && FORBIDDEN_ROOTS.includes(root)) return { pkg: root };
+    if (!core[2] && FORBIDDEN_ROOTS.includes(root)) return { pkg: root, file: path.join(pkgDir, 'src/index.ts') };
     return { file: core[2] ? resolveCoreSubpath(pkgDir, core[2]) : path.join(pkgDir, 'src/index.ts') };
   }
   const parts = spec.split('/');
@@ -207,11 +208,8 @@ function walk(entry: string): Closure {
     for (const spec of specifiersOf(file)) {
       const resolved = resolveSpecifier(spec, file);
       if (!resolved) continue;
-      if ('pkg' in resolved) {
-        if (!packages.has(resolved.pkg)) packages.set(resolved.pkg, chain);
-        continue;
-      }
-      if (files.has(resolved.file)) continue;
+      if (resolved.pkg && !packages.has(resolved.pkg)) packages.set(resolved.pkg, chain);
+      if (!resolved.file || files.has(resolved.file)) continue;
       files.set(resolved.file, [...chain, path.relative(REPO_ROOT, resolved.file)]);
       queue.push(resolved.file);
     }
@@ -276,7 +274,10 @@ describe.each(ENTRIES)('%s cold-start import graph', entry => {
   });
 });
 
-// Hot routes beyond the floor above, each with the roots it may still load.
+// The llm-adapters root imports every backend: Anthropic loads the CloudWatch SDK, Ollama undici, local images axios.
+const LLM_ADAPTERS_ROOT_FIRST_USE = ['@aws-sdk/client-cloudwatch', 'undici', 'axios'];
+
+// Hot routes beyond the floor above, each with the roots and first-use packages it may still load.
 const HOT_ROUTES: Array<[string, string[], string[]?]> = [
   ['apps/client/pages/api/projects/index.ts', []],
   // modelAvailability pulls the BFL image provider, whose service imports axios.
@@ -286,7 +287,7 @@ const HOT_ROUTES: Array<[string, string[], string[]?]> = [
   ['apps/client/pages/api/spaces/domain-suggestions.ts', []],
   // getAvailableModels lives in the llm-adapters root next to every backend it lists.
   // usableModel reaches modelAvailability and the BFL image service, which imports axios.
-  ['apps/client/pages/api/tutorials/run.ts', ['@bike4mind/llm-adapters'], ['axios']],
+  ['apps/client/pages/api/tutorials/run.ts', ['@bike4mind/llm-adapters'], LLM_ADAPTERS_ROOT_FIRST_USE],
   ['apps/client/pages/api/settings/fetch.ts', []],
   ['apps/client/pages/api/callable-functions/status.ts', []],
   ['apps/client/pages/api/[...unmatchedApiPath].ts', []],
@@ -305,8 +306,8 @@ const HOT_ROUTES: Array<[string, string[], string[]?]> = [
   ['apps/client/pages/api/files/index.ts', []],
   ['apps/client/pages/api/files/createFabFile.ts', []],
   // ChatCompletionInvoke checks the requested model against getAvailableModels, which lives in the llm-adapters root.
-  ['apps/client/pages/api/chat.ts', ['@bike4mind/llm-adapters']],
-  ['apps/client/pages/api/ai/llm.ts', ['@bike4mind/llm-adapters']],
+  ['apps/client/pages/api/chat.ts', ['@bike4mind/llm-adapters'], LLM_ADAPTERS_ROOT_FIRST_USE],
+  ['apps/client/pages/api/ai/llm.ts', ['@bike4mind/llm-adapters'], LLM_ADAPTERS_ROOT_FIRST_USE],
   ['apps/client/pages/api/ai/generate-image.ts', []],
   ['apps/client/pages/api/agents/index.ts', []],
   ['apps/client/pages/api/help/recently-viewed.ts', []],
@@ -317,7 +318,7 @@ const HOT_ROUTES: Array<[string, string[], string[]?]> = [
   ['apps/client/pages/api/gears/status.ts', []],
   ['apps/client/pages/api/stripe/subscription-plans.ts', []],
   // callerModelList lists models through getAvailableModels, which lives in the llm-adapters root.
-  ['apps/client/pages/api/models.ts', ['@bike4mind/llm-adapters']],
+  ['apps/client/pages/api/models.ts', ['@bike4mind/llm-adapters'], LLM_ADAPTERS_ROOT_FIRST_USE],
   ['apps/client/pages/api/models/stats.ts', []],
   ['apps/client/pages/api/modals/index.ts', []],
   ['apps/client/pages/api/entitlements/index.ts', []],
@@ -367,6 +368,12 @@ describe('cold-start import graph walker', () => {
     expect(providers.packages.has('passport-google-oauth20')).toBe(true);
     expect(providers.packages.has('@node-saml/passport-saml')).toBe(true);
     expect(providers.files.has(path.join(CLIENT, 'server/utils/auth/verifyCallback.ts'))).toBe(true);
+  });
+
+  it('walks into an allowed root barrel, so a first-use package it loads is still seen', () => {
+    const models = walk('apps/client/pages/api/models.ts');
+    expect(models.packages.has('@bike4mind/llm-adapters')).toBe(true);
+    expect(models.packages.get('axios')).toContain('b4m-core/llm-adapters/src/index.ts');
   });
 
   it('follows @bike4mind/database subpaths, including the per-model wildcard', () => {
