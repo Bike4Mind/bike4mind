@@ -13,11 +13,12 @@ import { useAuthState } from '../auth/useAuthState';
 import { ChatShell } from '../chat/ChatShell';
 import { AppUpdateNotice } from '../chat/UpdateNotice';
 import { useAppUpdate } from '../chat/useAppUpdate';
-import { isLocalChatActive, setLocalChatActive } from './localChatMode';
+import { isLocalChatActive, setLocalChatActive, showsShell } from './localChatMode';
+import type { LaunchRequest } from '../chat/rail/launchPlace';
 import { centeredScreenSx } from './centeredScreenSx';
 import { ambientGlow, useAmbientGlow } from '../ambientGlow';
 
-export function Home() {
+export function Home({ launch = {} }: { launch?: LaunchRequest } = {}) {
   const state = useAuthState();
   const glow = useAmbientGlow();
   const navigate = useNavigate();
@@ -38,6 +39,13 @@ export function Home() {
       setLocalChatState(false);
     }
   }, [signedIn]);
+  // Held from this mount, since the shell mounts only once auth resolves; dropped from the URL so
+  // a reload does not replay it.
+  const [launchRequest] = useState(launch);
+  const launchRequested = launch.place !== undefined || launch.screen !== undefined;
+  useEffect(() => {
+    if (launchRequested) void navigate({ to: '/', search: {}, replace: true });
+  }, [launchRequested, navigate]);
   const chatScope = useRef('device-local');
   if (state && state.status !== 'initializing' && !state.reauthRequired) {
     chatScope.current = `${state.environment.url}:${state.user?.id ?? 'device-local'}`;
@@ -46,12 +54,13 @@ export function Home() {
   // Signed in, the window belongs to the conversation; identity moves to the rail's avatar. A
   // session that expired under the user keeps it too, mounted in the same place so nothing in it
   // (the composer's draft above all) is torn down while they sign in again.
-  if (state?.status === 'signed-in' || state?.reauthRequired || localChat) {
+  if (showsShell(state, localChat)) {
     return (
       <>
         <ChatShell
           key={chatScope.current}
           auth={state}
+          launch={launchRequest}
           updateNotice={<AppUpdateNotice controller={update} contained />}
           onOpenModelServers={() =>
             void navigate({ to: '/settings', search: { section: 'models', setting: 'model-servers' } })

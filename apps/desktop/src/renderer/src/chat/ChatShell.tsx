@@ -167,7 +167,7 @@ import { canHoldWorktree, worktreeByDefault } from './worktreeDefault';
 import { presentReply } from './codeStream';
 import { seedOnArrival } from './firstRunSeed';
 import { readLastSession, restoreGate, useLastSession } from './lastSession';
-import { launchPlace, resolveLaunch, useFirstLaunchPlace } from './rail/launchPlace';
+import { launchPlace, resolveLaunch, useFirstLaunchPlace, type LaunchRequest } from './rail/launchPlace';
 import { newSessionInProject } from './newSessionInProject';
 import { isSessionDraft, useSessionDraft } from './useSessionDraft';
 import { roundsOf } from './replyRounds';
@@ -329,6 +329,7 @@ export function ChatShell({
   onOpenImportSettings,
   updateNotice,
   studio: suppliedStudio,
+  launch: launchRequest,
 }: {
   auth?: AuthState | null;
   account?: AccountStrip;
@@ -337,11 +338,17 @@ export function ChatShell({
   /** Settings > Import, scrolled to one source; the sidebar's sync hints are shown only with it. */
   onOpenImportSettings?: (focus: ClaudeImportKind) => void;
   studio?: StudioController;
+  /** A place or screen another route asked for (Settings' rail); read once, at mount. */
+  launch?: LaunchRequest;
 }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [placeMemory] = useState(readPlaceMemory);
   const [launch] = useState(() =>
-    resolveLaunch({ preference: launchPlace(), memory: placeMemory, lastSession: readLastSession() })
+    resolveLaunch({
+      preference: launchRequest?.place ?? launchPlace(),
+      memory: placeMemory,
+      lastSession: readLastSession(),
+    })
   );
   const remembered = launch.session;
   // The session to restore and the open one are fetched even when no loaded page holds them.
@@ -529,7 +536,7 @@ export function ChatShell({
   const board = useMemo(() => agentsBoard(sessions, statuses, unreadReplies), [sessions, statuses, unreadReplies]);
   const [collapsed, setCollapsed] = useState(false);
   const glow = useAmbientGlow();
-  const [screen, setScreen] = useState<ChatScreen>('conversation');
+  const [screen, setScreen] = useState<ChatScreen>(launchRequest?.screen ?? 'conversation');
   useEffect(() => {
     if (!draftActive || screen !== 'conversation' || sessionDraft.session?.mode !== mode) {
       sessionDraft.discard();

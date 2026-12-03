@@ -3,19 +3,22 @@ import { act, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { AuthState } from '@shared/auth';
+import type { LaunchRequest } from '../chat/rail/launchPlace';
 import type { RailAccountContext } from '../chat/rail/PlaceRail';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Home } from './Home';
 import { setLocalChatActive } from './localChatMode';
 
 const navigate = vi.hoisted(() => vi.fn());
+const shellLaunches = vi.hoisted((): unknown[] => []);
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
 
 // The real shell pulls in the whole chat stack; what matters here is whether Home keeps it
 // mounted, which a draft held in its own state shows directly.
 vi.mock('../chat/ChatShell', () => ({
-  ChatShell: ({ account }: { account?: (context: RailAccountContext) => ReactNode }) => {
+  ChatShell: ({ account, launch }: { account?: (context: RailAccountContext) => ReactNode; launch?: unknown }) => {
+    shellLaunches.push(launch);
     const [draft, setDraft] = useState('');
     return (
       <>
@@ -69,6 +72,7 @@ const signIn = vi.fn(async () => {});
 
 beforeEach(() => {
   navigate.mockClear();
+  shellLaunches.length = 0;
   (window as unknown as { b4m: unknown }).b4m = {
     auth: {
       getState: async () => base,
@@ -92,14 +96,14 @@ afterEach(() => {
   setLocalChatActive(false);
 });
 
-async function mount(): Promise<void> {
+async function mount(launch?: LaunchRequest): Promise<void> {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
     root?.render(
       <CssVarsProvider>
-        <Home />
+        <Home launch={launch} />
       </CssVarsProvider>
     );
   });
@@ -225,4 +229,42 @@ it('replaces the local conversation view when an authenticated account becomes a
   act(() => push(base));
   expect(byTestId('composer-input')).not.toBe(composer);
   expect((byTestId('composer-input') as HTMLTextAreaElement).value).toBe('');
+});
+
+describe("Home opened with a launch request (Settings' rail)", () => {
+  it('hands the shell the place it was asked for, then drops it from the URL', async () => {
+    await mount({ place: 'code' });
+
+    expect(byTestId('composer-input')).not.toBeNull();
+    expect(shellLaunches.at(-1)).toEqual({ place: 'code' });
+    expect(navigate).toHaveBeenCalledWith({ to: '/', search: {}, replace: true });
+  });
+
+  it('keeps the request for a shell that mounts only once auth resolves', async () => {
+    let resolveState: (state: AuthState) => void = () => {};
+    (window as unknown as { b4m: { auth: { getState: () => Promise<AuthState> } } }).b4m.auth.getState = () =>
+      new Promise(resolve => {
+        resolveState = resolve;
+      });
+    await mount({ screen: 'models' });
+    expect(shellLaunches).toEqual([]);
+    // The route has already dropped the search by the time auth lands.
+    await act(async () => {
+      root?.render(
+        <CssVarsProvider>
+          <Home launch={{}} />
+        </CssVarsProvider>
+      );
+    });
+
+    await act(async () => resolveState(base));
+
+    expect(shellLaunches.at(-1)).toEqual({ screen: 'models' });
+  });
+
+  it('leaves the URL alone without one', async () => {
+    await mount();
+
+    expect(navigate).not.toHaveBeenCalled();
+  });
 });
