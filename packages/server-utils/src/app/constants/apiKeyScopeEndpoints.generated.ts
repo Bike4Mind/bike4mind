@@ -13,6 +13,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'GET /api/artifacts/:id/versions/:version',
     'GET /api/artifacts/search',
     'GET /api/artifacts/types',
+    'POST /api/mcp',
     'GET /api/quests/:id/files',
     'GET /api/sessions',
     'GET /api/sessions/:id',
@@ -70,6 +71,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'GET /api/files/search',
     'GET /api/files/tags',
     'GET /api/files/tags/counts',
+    'POST /api/mcp',
     'GET /api/v1/files',
     'GET /api/v1/files/:id',
     'GET /api/v1/files/:id/lineage',
@@ -259,6 +261,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'GET /api/credits/transactions',
     'GET /api/gears/status',
     'GET /api/identify',
+    'POST /api/mcp',
     'GET /api/models',
     'GET /api/oauth/userinfo',
     'GET /api/users/:id',
@@ -495,6 +498,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'GET /api/user-api-keys/billing-organizations',
   ],
   [ApiKeyScope.ARTIFACTS_PUBLISH]: [
+    'POST /api/mcp',
     'POST /api/publish/artifact/finalize',
     'POST /api/publish/artifact/upload-url',
     'GET /api/publish/artifacts',
@@ -513,6 +517,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'POST /api/v1/published-pages/uploads/:draft_id/finalize',
   ],
   [ApiKeyScope.FUNCTIONS_INVOKE]: [
+    'POST /api/mcp',
     'POST /api/mcp/functions',
     'GET /api/v1/functions',
     'GET /api/v1/functions/:id',
@@ -522,6 +527,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'POST /api/v1/functions/calls/:call_id/cancel',
   ],
   [ApiKeyScope.FUNCTIONS_AUTHOR]: [
+    'POST /api/mcp',
     'POST /api/v1/functions',
     'PATCH|DELETE /api/v1/functions/:id',
     'GET /api/v1/functions/:id/calls',

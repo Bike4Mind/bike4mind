@@ -118,7 +118,8 @@ import { API_KEY_RATE_LIMIT_HEADER_NAMES, ApiKeyScope, CreditHolderType, MCP_API
 import { CREDENTIAL_MESSAGES } from '@server/mcp/hosted/credential';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import route from '../index';
+import { routeBodyLimit } from '@server/mcp/hosted/operationHandlers';
+import route, { config, MCP_ROUTE_SCOPES } from '../index';
 
 const USER_ID = '65a000000000000000000001';
 const KEY = 'Bearer b4m_live_test';
@@ -322,6 +323,14 @@ describe('protocol', () => {
     expect(res.status).toBe(200);
   }, 60_000);
 
+  it("sets Next's body parser to at least the 6 MB baseApi limit", () => {
+    expect(routeBodyLimit({ config })).toBeGreaterThanOrEqual(6 * 1024 * 1024);
+  });
+
+  it('names exactly the MCP key scopes on its door', () => {
+    expect([...MCP_ROUTE_SCOPES].sort()).toEqual([...MCP_API_KEY_SCOPES].sort());
+  });
+
   it('refuses GET', async () => {
     const { req, res } = createMocks({ method: 'GET', url: '/api/mcp', headers: { authorization: KEY } } as never, {
       eventEmitter: EventEmitter,
@@ -395,8 +404,11 @@ describe('handshake volume', () => {
   it("counts handshakes in their own per-key window of twice the key's per-minute ceiling", async () => {
     await post(initialize('2025-11-25'));
     expect(mockHandshakeWindow).toHaveBeenCalledWith('mcp-handshake:k1', 480, 60_000);
+    await post(rpc('notifications/initialized', undefined, null));
+    expect(mockHandshakeWindow).toHaveBeenCalledTimes(2);
+    expect(mockHandshakeWindow).toHaveBeenLastCalledWith('mcp-handshake:k1', 480, 60_000);
     await post(toolCall('about_bike4mind'));
-    expect(mockHandshakeWindow).toHaveBeenCalledTimes(1);
+    expect(mockHandshakeWindow).toHaveBeenCalledTimes(2);
   }, 60_000);
 
   it('refuses a handshake past that window with 429 and Retry-After', async () => {

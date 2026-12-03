@@ -5,7 +5,7 @@
  * runs its route in-process with that key (server/mcp/hosted/inProcessTransport.ts).
  */
 import type { Request, Response } from 'express';
-import { MCP_API_KEY_SCOPES, TooManyRequestsError, type ApiKeyScopeValue } from '@bike4mind/common';
+import { ApiKeyScope, TooManyRequestsError } from '@bike4mind/common';
 import {
   ALL_TOOLS,
   parseToolsets,
@@ -24,6 +24,19 @@ import { createInProcessTransport, dispatchUserAgent } from '@server/mcp/hosted/
 import { acquireToolCallSlot, chargeHandshake, MCP_MAX_IN_FLIGHT } from '@server/mcp/hosted/inFlight';
 
 const MAX_BODY_BYTES = 6 * 1024 * 1024;
+
+/**
+ * MCP_API_KEY_SCOPES, spelled out because the scope ledger (scripts/apiKeyScopeRoutes.ts) reads members literally.
+ * The route test pins it equal to MCP_API_KEY_SCOPES.
+ */
+export const MCP_ROUTE_SCOPES = [
+  ApiKeyScope.ME_READ,
+  ApiKeyScope.READ_NOTEBOOKS,
+  ApiKeyScope.READ_FILES,
+  ApiKeyScope.ARTIFACTS_PUBLISH,
+  ApiKeyScope.FUNCTIONS_INVOKE,
+  ApiKeyScope.FUNCTIONS_AUTHOR,
+];
 
 const SERVER_INFO = { name: 'bike4mind', version: '1.0.0' };
 
@@ -80,7 +93,7 @@ const routeJson = new WeakMap<Response, Response['json']>();
 
 const handler = baseApi({
   // Any one MCP scope: a confined key is refused on a route that names none of its scopes.
-  requiredScopes: [...MCP_API_KEY_SCOPES] as ApiKeyScopeValue[],
+  requiredScopes: MCP_ROUTE_SCOPES,
   allowedMethods: ['POST'],
   maxBodySize: MAX_BODY_BYTES,
   skipApiKeyRateLimit: isHandshake,
