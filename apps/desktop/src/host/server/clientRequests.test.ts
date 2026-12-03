@@ -130,6 +130,23 @@ describe('HostServer client requests: routing', () => {
     expect(router.availability(['screenCapture']).notice).toBeNull();
   });
 
+  it('gives a notice once the only client that offered a capability re-declares without it', async () => {
+    const { router, client } = setUp();
+    const transport = await client({ capabilities: ['screenCapture'], handler: async () => PNG });
+    expect(router.availability(['screenCapture']).notice).toBeNull();
+
+    await transport.request('host/initialize', {
+      clientId: 'client-1',
+      clientName: 'Test',
+      clientVersion: '0.0.1',
+      protocol: { major: 1, minor: 6 },
+      clientCapabilities: [],
+    });
+    const availability = router.availability(['screenCapture']);
+    expect(availability.offered).toEqual([]);
+    expect(availability.notice).toMatch(/screen capture are off for this turn/);
+  });
+
   it('drops capability names the host does not know', async () => {
     const { router, client } = setUp();
     await client({ capabilities: ['teleport', 'modelCapture'], handler: async () => PNG });
