@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { toast } from 'sonner';
 import ProjectAddFilesModal from './AddFilesModal';
 
 const filesState = vi.hoisted(() => ({ files: [] as { id: string; fileName: string }[] }));
@@ -43,6 +44,7 @@ describe('ProjectAddFilesModal empty state', () => {
   beforeEach(() => {
     filesState.files = [];
     createFabFileOnServerWithUpload.mockReset();
+    vi.mocked(toast.error).mockClear();
   });
 
   it('offers an upload action when the user has no files', () => {
@@ -70,6 +72,57 @@ describe('ProjectAddFilesModal empty state', () => {
       )
     );
     expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('toasts the error and selects nothing when the upload fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    createFabFileOnServerWithUpload.mockRejectedValue(new Error('upload exploded'));
+    renderModal();
+
+    const file = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+    fireEvent.change(screen.getByTestId('add-files-modal-file-input'), { target: { files: [file] } });
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect((screen.getByTestId('add-files-modal-upload-btn') as HTMLButtonElement).disabled).toBe(false)
+    );
+    expect(screen.queryByTestId('generic-add-items-submit-btn')).toBeNull();
+  });
+
+  it('uploads every picked file and selects only the ones that succeed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    createFabFileOnServerWithUpload
+      .mockResolvedValueOnce({ id: 'file-a', fileName: 'a.txt' })
+      .mockRejectedValueOnce(new Error('nope'))
+      .mockResolvedValueOnce({ id: 'file-c', fileName: 'c.txt' });
+    const { rerender } = renderModal();
+
+    const files = ['a.txt', 'b.txt', 'c.txt'].map(name => new File(['x'], name, { type: 'text/plain' }));
+    fireEvent.change(screen.getByTestId('add-files-modal-file-input'), { target: { files } });
+
+    await waitFor(() => expect(createFabFileOnServerWithUpload).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+
+    filesState.files = [
+      { id: 'file-a', fileName: 'a.txt' },
+      { id: 'file-c', fileName: 'c.txt' },
+    ];
+    rerender(<ProjectAddFilesModal projectId="" onAdd={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getAllByRole('checkbox')).toHaveLength(2));
+    screen.getAllByRole('checkbox').forEach(box => expect((box as HTMLInputElement).checked).toBe(true));
+  });
+
+  it('shows the uploading label while uploads are in flight', async () => {
+    createFabFileOnServerWithUpload.mockReturnValue(new Promise(() => {}));
+    renderModal();
+
+    const file = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+    fireEvent.change(screen.getByTestId('add-files-modal-file-input'), { target: { files: [file] } });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('add-files-modal-upload-btn').textContent).toContain('projects.modals.files.uploading')
+    );
   });
 
   it('keeps the plain message once a search term is entered', async () => {
