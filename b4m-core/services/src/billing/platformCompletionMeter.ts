@@ -54,6 +54,10 @@ export class PlatformCompletionMeter {
     return createPlatformProviderCallId(attribution, callKey);
   }
 
+  protected supportsProvider(model: ModelInfo): boolean {
+    return model.backend === ModelBackend.Anthropic || model.backend === ModelBackend.OpenAI;
+  }
+
   async complete(
     backend: ICompletionBackend,
     model: ModelInfo,
@@ -75,8 +79,7 @@ export class PlatformCompletionMeter {
     } catch (error) {
       throw this.createError('invalid_attribution', undefined, { cause: error });
     }
-    if (model.backend !== ModelBackend.Anthropic && model.backend !== ModelBackend.OpenAI)
-      throw this.createError('unsupported_provider');
+    if (!this.supportsProvider(model)) throw this.createError('unsupported_provider');
     const providerCallId = this.createProviderCallId(attribution, callKey);
     const frozenModel = structuredClone(model);
     let attempt;

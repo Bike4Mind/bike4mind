@@ -2,7 +2,10 @@
 
 import { Logger } from '@bike4mind/observability';
 import { randomUUID } from 'crypto';
-import { counterService } from '@bike4mind/services';
+import { counterService, isPlatformCompletionAccountingError } from '@bike4mind/services';
+import { ActivityInsightsRun } from '@bike4mind/server-utils/services/activityInsightsRun';
+import { resolveManualActivityInsightsModel } from '@bike4mind/server-utils/services/activityInsightsManual';
+import { pathToFileURL } from 'node:url';
 import { connectDB, counterLogRepository, adminSettingsRepository } from '@bike4mind/database';
 import dayjs from 'dayjs';
 import { Resource } from 'sst';
@@ -43,14 +46,16 @@ async function getSlackWebhookUrl(): Promise<string | undefined> {
   }
 }
 
-class DailyInsightsGenerator {
+export class DailyInsightsGenerator {
+  readonly executionId = process.env.REPORT_EXECUTION_ID ?? randomUUID();
   private options: {
     date?: string;
     stage: string;
-    apiKey: string;
+    apiKey?: string;
   };
 
-  constructor(options: { date?: string; stage: string; apiKey: string }) {
+  constructor(options: { date?: string; stage: string; apiKey?: string }) {
+    if (options.stage !== Resource.App.stage) throw new Error('Activity report stage must match the configured runtime');
     this.options = options;
   }
 
@@ -59,41 +64,72 @@ class DailyInsightsGenerator {
     const today = this.options.date || dayjs().format('YYYY-MM-DD');
     logger.log(`Generating insights for ${today} in ${this.options.stage} environment`);
 
+    let run: ActivityInsightsRun | undefined;
     try {
       await connectDB(Resource.MONGODB_URI.value.replace('%STAGE%', Resource.App.stage), logger);
 
-      let report;
-      try {
-        report = await generateDailyReport(
-          { date: today },
-          { db: { counterLogs: counterLogRepository }, logger: logger as any }
-        );
-        logger.log('Generated report from database:', report);
-      } catch (dbError) {
-        logger.error('Failed to generate report from database:', dbError);
-        throw dbError;
+      logger.log('Activity report recovery identity:', this.executionId);
+      run = await ActivityInsightsRun.acquire(
+        {
+          executionId: this.executionId,
+          reportType: 'daily',
+          startDate: today,
+          endDate: today,
+        },
+        { stage: Resource.App.stage, deadlineAt: Date.now() + 10 * 60_000 }
+      );
+      if (run.completed) return 0;
+      let message = run.result?.message;
+      if (!run.result) {
+        const credentials = await resolveManualActivityInsightsModel(this.options.apiKey);
+
+        let report;
+        try {
+          report = await generateDailyReport(
+            { date: today },
+            { db: { counterLogs: counterLogRepository }, logger: logger as any }
+          );
+          logger.log('Generated report from database:', report);
+        } catch (dbError) {
+          logger.error('Failed to generate report from database:', dbError);
+          throw dbError;
+        }
+
+        if (!report) {
+          throw new Error('Failed to generate report - no data returned');
+        }
+
+        const formatMessage = (aiInsights: string | null): string => {
+          return formatCustomSlackMessage(process.env.APP_NAME || '', {
+            ...report,
+            aiInsights,
+            date: today,
+          });
+        };
+        run.refreshProviderDeadline();
+        try {
+          await generateAIInsights(report, credentials.apiKey, false, {
+            model: credentials.model,
+            accounting: run.context,
+            callKey: run.callKey,
+            onGenerated: async content => {
+              await run!.saveGenerated({
+                message: formatMessage(content),
+                displayDate: today,
+                hasInsights: !!content,
+                hadProviderCall: true,
+              });
+            },
+          });
+        } catch (error) {
+          if (isPlatformCompletionAccountingError(error)) throw error;
+          logger.error('Failed to generate AI insights:', error);
+        }
+        if (!run.result)
+          await run.saveFallback({ message: formatMessage(null), displayDate: today, hasInsights: false });
+        message = run.result!.message;
       }
-
-      if (!report) {
-        throw new Error('Failed to generate report - no data returned');
-      }
-
-      let aiInsights = null;
-
-      try {
-        aiInsights = await generateAIInsights(report, this.options.apiKey);
-        logger.log('Generated AI insights:', aiInsights);
-      } catch (error) {
-        logger.error('Failed to generate AI insights:', error);
-        // Don't throw here - AI insights are optional
-      }
-
-      const message = formatCustomSlackMessage(process.env.APP_NAME || '', {
-        ...report,
-        aiInsights,
-        date: today,
-      });
-
+      await run.assertDeliverable();
       logger.log('Slack message:', message);
 
       try {
@@ -105,12 +141,14 @@ class DailyInsightsGenerator {
           throw new Error('SlackGeneralWebhookUrl not configured in admin settings or config');
         }
 
+        await run.assertDeliverable();
         const response = await fetch(slackWebhookUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: message }),
         });
         if (!response.ok) throw new Error(`Slack webhook responded with status ${response.status}`);
+        await run.complete();
         logger.log('Slack report sent successfully');
       } catch (settingsError) {
         logger.error('Error getting Slack webhook URL from settings:', settingsError);
@@ -119,31 +157,28 @@ class DailyInsightsGenerator {
 
       return 0;
     } catch (error) {
+      if (run) await run.retryable();
       logger.error('Error in user activity report:', error);
       throw error;
     }
   }
 }
 
-const apiKey = process.env.API_KEY;
-if (!apiKey) {
-  console.error('Error: API_KEY environment variable is required');
-  process.exit(1);
-}
-
-const generator = new DailyInsightsGenerator({
-  date: process.env.DATE,
-  stage: Resource.App.stage,
-  apiKey,
-});
-
-generator
-  .run()
-  .then(() => {
-    console.log('Daily insights generation completed successfully');
-    process.exit(0);
-  })
-  .catch(error => {
-    console.error('Failed to generate insights:', error);
-    process.exit(1);
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const generator = new DailyInsightsGenerator({
+    date: process.env.DATE,
+    stage: Resource.App.stage,
+    apiKey: process.env.API_KEY,
   });
+
+  generator
+    .run()
+    .then(() => {
+      console.log('Daily insights generation completed successfully');
+      process.exit(0);
+    })
+    .catch(error => {
+      console.error('Failed to generate insights:', error);
+      process.exit(1);
+    });
+}
