@@ -267,6 +267,11 @@ export const AccountCard = ({ name, typeLabel, credits, selected, onSelect, bare
  * Help Center, Theme toggle, a "More" flyout, and Log Out). Replaces the old
  * footer icon row + the top AccountSelector dropdown.
  */
+const MORE_CHEVRON_ROTATION = {
+  phone: { open: 'rotate(90deg)', closed: 'rotate(-90deg)' },
+  side: { open: 'rotate(0deg)', closed: 'rotate(180deg)' },
+} as const;
+
 const ProfileMenu = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -717,13 +722,7 @@ const ProfileMenu = () => {
                     color: 'text.tertiary',
                     transition: 'transform 0.2s ease',
                     // Desktop: points right, turning left on expand. Phone: the list expands inline, so down/up.
-                    transform: isPhone
-                      ? moreOpen
-                        ? 'rotate(90deg)'
-                        : 'rotate(-90deg)'
-                      : moreOpen
-                        ? 'rotate(0deg)'
-                        : 'rotate(180deg)',
+                    transform: MORE_CHEVRON_ROTATION[isPhone ? 'phone' : 'side'][moreOpen ? 'open' : 'closed'],
                   }}
                 />
               }
