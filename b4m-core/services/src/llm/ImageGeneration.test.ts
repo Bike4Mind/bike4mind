@@ -1,3 +1,13 @@
+const imageUsageWire = vi.hoisted(() => ({ enabled: false, generate: vi.fn(), edit: vi.fn() }));
+vi.mock('openai', () => {
+  class APIError extends Error {}
+  return {
+    default: class {
+      static APIError = APIError;
+      images = { generate: imageUsageWire.generate, edit: imageUsageWire.edit };
+    },
+  };
+});
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ImageGenerationBodySchema, ImageGenerationService } from './ImageGeneration';
 import type { SaveGeneratedAssetFn } from './saveGeneratedImage';
@@ -62,11 +72,15 @@ vi.mock('@bike4mind/utils', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/utils')>();
   return {
     ...actual,
-    aiImageService: vi.fn(() => ({
-      edit: mockGeminiEdit,
-      generate: mockGeminiGenerate,
-      transform: mockKontextTransform,
-    })),
+    aiImageService: vi.fn((...args: Parameters<typeof actual.aiImageService>) =>
+      imageUsageWire.enabled
+        ? actual.aiImageService(...args)
+        : {
+            edit: mockGeminiEdit,
+            generate: mockGeminiGenerate,
+            transform: mockKontextTransform,
+          }
+    ),
     getSettingsMap: vi.fn().mockResolvedValue({}),
     getSettingsValue: vi.fn(actual.getSettingsValue),
     ClientMessageSender: vi.fn().mockImplementation(function () {
@@ -1016,6 +1030,37 @@ describe('ImageGenerationService.process (usage event on a charged generation)',
   afterEach(async () => {
     const actual = await vi.importActual<typeof import('@bike4mind/utils')>('@bike4mind/utils');
     vi.mocked(getSettingsValue).mockImplementation(actual.getSettingsValue);
+  });
+
+  it('records native Images aggregate usage once for a real OpenAI batch without changing financials', async () => {
+    imageUsageWire.enabled = true;
+    imageUsageWire.generate.mockResolvedValue({
+      data: [{ b64_json: 'AAAA' }, { b64_json: 'AAAA' }],
+      usage: { input_tokens: 7, output_tokens: 12, total_tokens: 19 },
+    });
+    vi.mocked(getAvailableModels).mockResolvedValue([gptImageModelInfo]);
+    vi.mocked(getEffectiveLLMApiKeys).mockResolvedValueOnce({ openai: 'test-key' } as never);
+    const record = vi.fn().mockResolvedValue(null);
+    try {
+      await runCharged(record, { model: ImageModels.GPT_IMAGE_2, n: 2 });
+      expect(record).toHaveBeenCalledTimes(1);
+      expect(record.mock.calls[0][0]).toMatchObject({
+        imageProviderUsage: {
+          api: 'images',
+          method: 'generate',
+          input: { status: 'reported', value: 7 },
+          output: { status: 'reported', value: 12 },
+        },
+        units: 2,
+        costUsd: 0.02,
+        outputTokens: 0,
+        cacheWriteTokens: 0,
+      });
+      expect(imageUsageWire.generate).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(record.mock.calls[0][0].imageProviderUsage)).not.toContain('AAAA');
+    } finally {
+      imageUsageWire.enabled = false;
+    }
   });
 
   it('has landed the usage event by the time process() returns', async () => {

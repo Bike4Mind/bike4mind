@@ -45,6 +45,7 @@ import {
   PlatformUsageEvent,
   AttributedUsageEvent,
   mergeOpenAiNativeUsageObservations,
+  sanitizeImageProviderUsage,
   UsageEvent as UsageEventValidator,
   platformUsagePayload,
   PlatformAccountingConflictError,
@@ -152,6 +153,33 @@ const nativeUsageObservationsSchema = new Schema(
     truncated: { type: Boolean, required: true },
     invalidCapture: { type: Boolean, required: true },
     attempts: { type: [nativeUsageAttemptSchema], required: true, default: undefined },
+  },
+  { _id: false }
+);
+
+const imageUsageCounterSchema = new Schema(
+  {
+    status: { type: String, enum: ['reported', 'not_reported', 'invalid'], required: true },
+    value: { type: Number },
+  },
+  { _id: false }
+);
+const imageProviderUsageSchema = new Schema(
+  {
+    version: { type: Number, enum: [1], required: true },
+    provider: { type: String, enum: ['openai'], required: true },
+    api: { type: String, enum: ['images'], required: true },
+    method: { type: String, enum: ['generate', 'edit', 'variation', 'unknown'], required: true },
+    attemptId: { type: String, required: true },
+    requestedModel: { type: String },
+    modelSource: { type: String, enum: ['request'], required: true },
+    ...Object.fromEntries(
+      ['input', 'output', 'total', 'inputText', 'inputImage', 'outputText', 'outputImage'].map(key => [
+        key,
+        { type: imageUsageCounterSchema, required: true },
+      ])
+    ),
+    issues: { type: [String], required: true, default: undefined },
   },
   { _id: false }
 );
@@ -266,6 +294,7 @@ const UsageEventSchema = new Schema<IUsageEventDocument>(
     turnUsageTruncated: { type: Boolean, required: false },
     cacheWrite1hTokens: { type: Number, required: false },
     openAiUsageObservations: { type: nativeUsageObservationsSchema, required: false },
+    imageProviderUsage: { type: imageProviderUsageSchema, required: false },
     fundingBreakdown: {
       type: new Schema(
         {
@@ -407,6 +436,9 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
         ...event,
         openAiUsageObservations: mergeOpenAiNativeUsageObservations(undefined, event.openAiUsageObservations),
       };
+    }
+    if (event.imageProviderUsage !== undefined) {
+      event = { ...event, imageProviderUsage: sanitizeImageProviderUsage(event.imageProviderUsage) };
     }
     AttributedUsageEvent.parse({ ...event, createdAt: new Date(), updatedAt: new Date() });
     const fundingBreakdown = event.fundingBreakdown ?? (await this.resolveFundingBreakdown(event));

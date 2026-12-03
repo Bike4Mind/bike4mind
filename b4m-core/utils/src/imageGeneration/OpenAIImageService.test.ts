@@ -9,11 +9,13 @@ import { ImageModels, LEGACY_DALL_E_3_MODEL_ID } from '@bike4mind/common';
 // method is invoked, which is well after this module has finished initialising.
 const imagesEdit = vi.fn();
 const imagesGenerate = vi.fn();
+const imagesVariation = vi.fn();
 vi.mock('openai', () => {
   class MockAPIError extends Error {}
   class MockOpenAI {
     images = {
       edit: (...args: unknown[]) => imagesEdit(...args),
+      createVariation: (...args: unknown[]) => imagesVariation(...args),
       generate: (...args: unknown[]) => imagesGenerate(...args),
     };
     static APIError = MockAPIError;
@@ -1069,5 +1071,57 @@ describe('OpenAIImageService source images over the ImageProcessor payload cap',
     await makeService().edit(dataUrl, 'make it blue', { model: ImageModels.DALL_E_2 });
 
     expect(invokeImageProcessor).toHaveBeenCalledWith(expect.any(Buffer), 'image-processor-lambda', 4);
+  });
+});
+
+describe('native image usage capture', () => {
+  const logger = new Logger({ metadata: { suite: 'usage' } });
+  const usage = {
+    input_tokens: 10,
+    output_tokens: 20,
+    total_tokens: 30,
+    input_tokens_details: { text_tokens: 4, image_tokens: 6 },
+  };
+  beforeEach(() => {
+    vi.mocked(downloadImageAsBuffer).mockResolvedValue(Buffer.from('image'));
+    imagesGenerate.mockResolvedValue({ data: [{ b64_json: 'AAAA' }, { b64_json: 'BBBB' }], usage });
+    imagesEdit.mockResolvedValue({ data: [{ b64_json: 'AAAA' }], usage });
+    imagesVariation.mockResolvedValue({ data: [{ b64_json: 'AAAA' }], usage });
+  });
+  it('captures aggregate batch usage once without changing the SDK request or image return', async () => {
+    const observer = vi.fn();
+    const result = await new OpenAIImageService('key', logger, undefined, observer).generate('private prompt', {
+      model: ImageModels.GPT_IMAGE_2,
+      n: 2,
+    });
+    expect(result).toHaveLength(2);
+    expect(observer).toHaveBeenCalledTimes(1);
+    expect(observer.mock.calls[0][0]).toMatchObject({
+      method: 'generate',
+      input: { status: 'reported', value: 10 },
+      output: { status: 'reported', value: 20 },
+      requestedModel: ImageModels.GPT_IMAGE_2,
+    });
+    expect(imagesGenerate.mock.lastCall?.[0]).not.toHaveProperty('usageObserver');
+    expect(JSON.stringify(observer.mock.calls)).not.toMatch(/private prompt|AAAA|BBBB/);
+  });
+  it('observes edits and variations as their native endpoint', async () => {
+    const observer = vi.fn();
+    const service = new OpenAIImageService('key', logger, undefined, observer);
+    await service.edit('data:image/png;base64,AAAA', 'prompt', { model: ImageModels.GPT_IMAGE_2 });
+    expect(observer.mock.lastCall?.[0]).toMatchObject({ method: 'edit', requestedModel: ImageModels.GPT_IMAGE_2 });
+    await service.generate('prompt', { model: 'dall-e-2', imagePrompt: 'data:image/png;base64,AAAA' });
+    expect(observer.mock.lastCall?.[0]).toMatchObject({ method: 'variation' });
+    expect(observer.mock.lastCall?.[0]).not.toHaveProperty('requestedModel');
+  });
+  it('keeps image success when usage is malformed or an observer throws', async () => {
+    imagesGenerate.mockResolvedValue({ data: [{ b64_json: 'AAAA' }], usage: { input_tokens: 'private' } });
+    const observer = vi.fn(() => {
+      throw new Error('sink');
+    });
+    await expect(
+      new OpenAIImageService('key', logger, undefined, observer).generate('prompt', { model: ImageModels.GPT_IMAGE_2 })
+    ).resolves.toEqual(['data:image/png;base64,AAAA']);
+    expect(observer.mock.lastCall?.[0]).toMatchObject({ input: { status: 'invalid' } });
   });
 });

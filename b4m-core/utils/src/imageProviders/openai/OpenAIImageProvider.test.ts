@@ -76,7 +76,7 @@ describe('OpenAIImageProvider', () => {
 
   it('constructs the service without a lambda name when none is configured', async () => {
     await new OpenAIImageProvider().generate(request(), {}, context());
-    expect(constructed).toHaveBeenCalledWith('k', expect.anything(), undefined);
+    expect(constructed).toHaveBeenCalledWith('k', expect.anything(), undefined, expect.any(Function));
   });
 
   describe('generate mode', () => {

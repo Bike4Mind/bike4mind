@@ -1,3 +1,13 @@
+const nativeImageEdit = vi.hoisted(() => vi.fn());
+vi.mock('openai', () => {
+  class APIError extends Error {}
+  return {
+    default: class {
+      static APIError = APIError;
+      images = { edit: nativeImageEdit };
+    },
+  };
+});
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { z } from 'zod';
 import {
@@ -833,6 +843,39 @@ describe('ImageEditService.process model dispatch', () => {
 
     afterEach(() => {
       vi.mocked(getSettingsValue).mockImplementation(() => undefined);
+    });
+
+    it('records raw Images usage from the real edit service without changing image charges', async () => {
+      const actual = await vi.importActual<typeof import('@bike4mind/utils')>('@bike4mind/utils');
+      vi.mocked(aiImageService).mockImplementationOnce(actual.aiImageService);
+      nativeImageEdit.mockResolvedValue({
+        data: [{ b64_json: 'AAAA' }],
+        usage: {
+          input_tokens: 8,
+          output_tokens: 20,
+          total_tokens: 28,
+          input_tokens_details: { text_tokens: 3, image_tokens: 5 },
+        },
+      });
+      const record = vi.fn().mockResolvedValue(null);
+      await runCharged(record, undefined, {
+        image:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZAAAAABJRU5ErkJggg==',
+        fabFileIds: [],
+      });
+      expect(record).toHaveBeenCalledTimes(1);
+      expect(record.mock.calls[0][0]).toMatchObject({
+        feature: 'image_edit',
+        outputTokens: 0,
+        units: 1,
+        imageProviderUsage: {
+          api: 'images',
+          method: 'edit',
+          input: { status: 'reported', value: 8 },
+          inputImage: { status: 'reported', value: 5 },
+        },
+      });
+      expect(nativeImageEdit).toHaveBeenCalledTimes(1);
     });
 
     it('has landed the usage event by the time process() returns', async () => {
