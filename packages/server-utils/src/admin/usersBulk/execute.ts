@@ -167,6 +167,7 @@ async function applySteps(
     ({ creditTransactionId } = await db.adjustCredits({
       userId,
       delta,
+      purpose: 'adjustment',
       actorId,
       previousBalance: user.currentCredits,
       note: reason,

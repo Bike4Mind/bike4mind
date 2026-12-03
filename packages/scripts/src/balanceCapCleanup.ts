@@ -10,7 +10,9 @@ import {
 /**
  * Lowers every balance above the credit balance cap (b4m-core/common/src/creditBalanceCap.ts) to the
  * cap, paid credits included: users to USER_CREDIT_BALANCE_CAP, organizations to ORG_CREDIT_BALANCE_CAP.
- * Each lowering writes one generic_deduct ledger row for the credits removed.
+ * Each lowering writes one generic_deduct ledger row for the credits removed. PRELAUNCH ONLY:
+ * the ledger guard skips previously lowered accounts, but does not protect later purchases by an
+ * account that was below the cap during the first run. The CLI requires explicit confirmation.
  */
 
 export const BALANCE_CAP_CLEANUP_REASON = 'balance_cap_cleanup';

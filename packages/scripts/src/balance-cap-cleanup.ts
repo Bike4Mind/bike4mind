@@ -7,21 +7,22 @@
  * Dry run by default: prints the affected accounts as CSV (type, id, email or org name, balance,
  * credits to remove), largest balance first, then the totals. Review the dry run before --apply.
  * --apply lowers each account in its own transaction, conditioned on the balance still being over the
- * cap, with one balance_cap_cleanup ledger deduction per account. Each account is lowered at most once:
- * a rerun skips any account with an earlier balance_cap_cleanup row, so credits bought after the cap
- * ships are never taken.
+ * cap, with one balance_cap_cleanup ledger deduction per account. This is a one-time PRELAUNCH
+ * operation: --apply requires --confirm-prelaunch. It includes paid credits and must not run after
+ * launch. The per-account ledger guard only protects accounts already lowered; accounts previously
+ * below the cap can buy credits later and would still be lowered on a subsequent run.
  *
  * Flags:
- *   --apply    write the deductions
+ *   --apply                write the deductions
+ *   --confirm-prelaunch    acknowledge this runs before launch and includes paid credits
  *
  * Usage (inside an SST shell so the Mongo URI resolves; MONGODB_URI in the environment overrides it):
- *   npx sst shell --stage <stage> -- sh -c 'cd packages/scripts && npx tsx src/balance-cap-cleanup.ts [--apply]'
+ *   npx sst shell --stage <stage> -- sh -c 'cd packages/scripts && npx tsx src/balance-cap-cleanup.ts [--apply --confirm-prelaunch]'
  */
 
-import { parseArgs } from 'node:util';
 import { connectDB, mongoose } from '@bike4mind/database';
 import { Resource } from 'sst';
-import { Config } from '../utils/config';
+import { parseBalanceCapCleanupFlags } from './balanceCapCleanupFlags';
 import {
   CSV_HEADER,
   findOverCapAccounts,
@@ -32,12 +33,6 @@ import {
   type OverCapAccount,
 } from './balanceCapCleanup';
 
-// Strict: an unknown or malformed flag (say, --apply=true) fails instead of running as something else.
-function parseFlags() {
-  const { values } = parseArgs({ options: { apply: { type: 'boolean', default: false } }, strict: true });
-  return { apply: values.apply };
-}
-
 const formatTotals = (label: string, totals: CleanupTotals) =>
   [
     `${label}:`,
@@ -47,7 +42,8 @@ const formatTotals = (label: string, totals: CleanupTotals) =>
   ].join('\n');
 
 async function main() {
-  const { apply } = parseFlags();
+  const { apply } = parseBalanceCapCleanupFlags(process.argv.slice(2));
+  const { Config } = await import('../utils/config');
   const stage = Resource.App.stage;
 
   await connectDB((process.env.MONGODB_URI ?? Config.MONGODB_URI).replace('%STAGE%', stage));
@@ -66,7 +62,8 @@ async function main() {
   );
 
   if (!apply) {
-    if (accounts.length > 0) console.log('Dry run only. Re-run with --apply to lower these balances.');
+    if (accounts.length > 0)
+      console.log('Dry run only. Before launch only, re-run with --apply --confirm-prelaunch to lower these balances.');
     return 0;
   }
 

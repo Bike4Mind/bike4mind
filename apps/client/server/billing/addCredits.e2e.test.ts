@@ -413,6 +413,82 @@ describe("the credit balance cap counts credits held by the user's agents", () =
     expect(await agentBalance(agentId)).toBe(100_000);
   });
 
+  it('does not free cap room while deletion is returning the agent balance', async () => {
+    const userId = await seedUserAt(USER_CREDIT_BALANCE_CAP);
+    const agentId = await seedAgent(userId);
+    await transferCreditsToAgent(agentId, userId, PARKED);
+
+    let releaseClaim!: () => void;
+    let notifyClaimed!: () => void;
+    const claimReleased = new Promise<void>(resolve => {
+      releaseClaim = resolve;
+    });
+    const claimed = new Promise<void>(resolve => {
+      notifyClaimed = resolve;
+    });
+    const originalClaim = agentRepository.claimCredits.bind(agentRepository);
+    vi.spyOn(agentRepository, 'claimCredits').mockImplementationOnce(async agentId => {
+      const credits = await originalClaim(agentId);
+      notifyClaimed();
+      await claimReleased;
+      return credits;
+    });
+
+    const deletion = deleteAgent({ id: agentId }, userId);
+    try {
+      await claimed;
+      const refill = await creditService.addCreditsWithLedgerRow(reward(userId, 'park:during-delete', 100), enforced);
+      releaseClaim();
+      await deletion;
+
+      expect(await userBalance(userId)).toBe(USER_CREDIT_BALANCE_CAP);
+      expect(refill.creditsAdded).toBe(0);
+    } finally {
+      releaseClaim();
+      await deletion;
+    }
+  });
+
+  it('keeps claimed credits in the agent if returning them fails', async () => {
+    const userId = await seedUserAt(USER_CREDIT_BALANCE_CAP);
+    const agentId = await seedAgent(userId);
+    await transferCreditsToAgent(agentId, userId, PARKED);
+    vi.spyOn(userRepository, 'incrementCredits').mockRejectedValueOnce(new Error('credit return failed'));
+
+    await expect(deleteAgent({ id: agentId }, userId)).rejects.toThrow('credit return failed');
+
+    expect(await userBalance(userId)).toBe(USER_CREDIT_BALANCE_CAP - PARKED);
+    expect(await agentBalance(agentId)).toBe(PARKED);
+    expect(await CreditTransaction.countDocuments({ type: 'received_credit', senderId: agentId })).toBe(0);
+  });
+
+  it('returns credits only once for overlapping deletions', async () => {
+    const userId = await seedUserAt(USER_CREDIT_BALANCE_CAP);
+    const agentId = await seedAgent(userId);
+    await transferCreditsToAgent(agentId, userId, PARKED);
+
+    await Promise.all([deleteAgent({ id: agentId }, userId), deleteAgent({ id: agentId }, userId)]);
+
+    expect(await userBalance(userId)).toBe(USER_CREDIT_BALANCE_CAP);
+    expect(await Agent.findById(agentId).lean()).toBeNull();
+    expect(await CreditTransaction.countDocuments({ type: 'received_credit', senderId: agentId })).toBe(1);
+    expect(await CreditTransaction.countDocuments({ type: 'transfer_credit', ownerId: agentId })).toBe(1);
+  });
+
+  it('rolls back the credit return and debit when deleting the agent fails', async () => {
+    const userId = await seedUserAt(USER_CREDIT_BALANCE_CAP);
+    const agentId = await seedAgent(userId);
+    await transferCreditsToAgent(agentId, userId, PARKED);
+    vi.spyOn(agentRepository, 'delete').mockRejectedValueOnce(new Error('agent deletion failed'));
+
+    await expect(deleteAgent({ id: agentId }, userId)).rejects.toThrow('agent deletion failed');
+
+    expect(await userBalance(userId)).toBe(USER_CREDIT_BALANCE_CAP - PARKED);
+    expect(await agentBalance(agentId)).toBe(PARKED);
+    expect(await CreditTransaction.countDocuments({ type: 'received_credit', senderId: agentId })).toBe(0);
+    expect(await CreditTransaction.countDocuments({ type: 'transfer_credit', ownerId: agentId })).toBe(0);
+  });
+
   it('ignores the agents of other users and behaves as before for a user with none', async () => {
     const userId = await seedUserAt(USER_CREDIT_BALANCE_CAP - 30);
     const otherId = await seedUserAt(0);

@@ -27,6 +27,8 @@ export type UsersBulkDb = {
   adjustCredits: (input: {
     userId: string;
     delta: number;
+    /** Only trusted undo of a recorded deduction may return the owner's credits past the cap. */
+    purpose: 'adjustment' | 'deduction_reversal';
     actorId: string;
     previousBalance: number;
     note: string;

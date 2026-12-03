@@ -86,9 +86,9 @@ const EXPECTED: Record<string, Classification> = {
     why: 'admin edit-user credit adjustment',
   },
   'packages/server-utils/src/admin/usersBulk/adapters.ts': {
-    balanceCap: ["'enforce'"],
+    balanceCap: ["purpose === 'deduction_reversal' ? ('exempt' as const) : ('enforce' as const)"],
     onBalanceCapExceeded: ["'refuse'"],
-    why: 'admin bulk credit adjustment',
+    why: 'ordinary admin grants enforce/refuse; only trusted undo returns a recorded deduction exempt',
   },
   'apps/client/server/entitlements/signupDomainGrant.ts': {
     balanceCap: ["'enforce'"],
@@ -175,6 +175,7 @@ describe('credit balance cap classification', () => {
         'apps/client/server/agents/createAgent.ts',
         'apps/client/server/agents/transferCreditsToAgent.ts',
         'apps/client/server/agents/deleteAgent.ts',
+        'packages/server-utils/src/admin/usersBulk/adapters.ts',
       ].sort()
     );
   });
