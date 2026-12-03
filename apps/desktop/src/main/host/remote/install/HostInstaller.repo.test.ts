@@ -15,11 +15,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HOST_EXIT_CODES } from '../../../../host/headless/exitCodes';
 import type { ProcessSpec } from '../processTransport';
+import { relateHostBuild } from '@shared/hostBuild';
+import type { HostRunningWork } from '@shared/hostConnection';
 import type { HostArtifact } from './hostArtifact';
 import { HostInstallError, HostInstaller, type InstallStepProgress } from './HostInstaller';
+import { HostProvisioner } from './HostProvisioner';
 import { launcherScript } from './remoteScripts';
 
 /*
@@ -415,6 +418,83 @@ describe('HostInstaller.install', () => {
 
     const names = readdirSync(hostDirectory()).filter(name => name.startsWith('install.lock'));
     expect(names).toEqual([`install.lock.${'ef'.repeat(8)}`]);
+  });
+});
+
+describe('HostProvisioner over the real scripts, on a different build of this release', () => {
+  const SOURCE_RUN = '0.309.0-dev.g1a2b3c4.dirty';
+  const CANARY = '0.309.0-canary.20261202093015.1a2b3c4d5e6f';
+
+  /** A source run's host installed and its daemon running (this test process stands in for it). */
+  async function sourceRunInstalled(): Promise<void> {
+    await installFresh(installer(), artifact(SOURCE_RUN));
+    writeFileSync(
+      join(hostDirectory(), 'host.lock'),
+      JSON.stringify({ pid: process.pid, version: SOURCE_RUN, startedAt: 0 })
+    );
+  }
+
+  /** A packaged canary Desktop reaching the machine through `sh -s`, with the user's consent to installs. */
+  function canaryDesktop(work: HostRunningWork = { kind: 'sessions', sessions: [] }) {
+    const build = artifact(CANARY);
+    const reconnect = vi.fn();
+    const provisioner = new HostProvisioner({
+      installer: installer(),
+      artifact: async () => build,
+      version: CANARY,
+      hosts: {
+        installTarget: () => ({ alias: 'test-host', installConsent: true }),
+        setInstallConsent: async () => undefined,
+      },
+      reconnect,
+      runningWork: async () => work,
+      onProgress: () => undefined,
+      log: () => undefined,
+    });
+    return { provisioner, reconnect };
+  }
+
+  const active = () => runLauncher('version').stdout.trim();
+
+  it('connects to it as it is and never replaces it on its own', async () => {
+    await sourceRunInstalled();
+    const { provisioner } = canaryDesktop();
+    await provisioner.beforeConnect('h1', 'test-host');
+    await expect(provisioner.update('h1', { force: false, startedBy: 'app' })).resolves.toEqual({
+      status: 'upToDate',
+      version: SOURCE_RUN,
+    });
+    expect(active()).toBe(SOURCE_RUN);
+    expect(installedVersions()).toEqual([SOURCE_RUN]);
+  });
+
+  it("waits while a session runs, then installs this Desktop's build when the user asks, ending the same build", async () => {
+    await sourceRunInstalled();
+    const busy = canaryDesktop({
+      kind: 'sessions',
+      sessions: [{ sessionId: 's1', status: 'processing', backgroundJobs: 0 }],
+    });
+    await expect(busy.provisioner.update('h1', { force: false })).resolves.toMatchObject({
+      status: 'confirmationRequired',
+    });
+    expect(active()).toBe(SOURCE_RUN);
+    expect(existsSync(join(home, 'stopped'))).toBe(false);
+
+    const { provisioner, reconnect } = canaryDesktop();
+    await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
+      status: 'installed',
+      version: CANARY,
+      restarted: true,
+    });
+    // Both builds sit side by side under their full version strings; the running one is kept.
+    expect(installedVersions()).toEqual([CANARY, SOURCE_RUN].sort());
+    expect(active()).toBe(CANARY);
+    expect(readFileSync(join(home, 'stopped'), 'utf8')).toBe(CANARY);
+    expect(reconnect).toHaveBeenCalledWith('h1');
+    const probe = await installer().probe('test-host');
+    expect(probe.launcher.state === 'works' && relateHostBuild(probe.launcher.version, CANARY)).toEqual({
+      kind: 'same',
+    });
   });
 });
 
