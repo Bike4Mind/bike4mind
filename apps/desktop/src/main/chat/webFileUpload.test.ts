@@ -67,6 +67,21 @@ describe('uploadWebFile', () => {
     expect(String(fetchImpl.mock.calls[0][0])).toBe('https://app.example.com/api/files/put/f1?token=t');
   });
 
+  it('refuses a plain-http upload URL off the API origin without sending the bytes', async () => {
+    const { axios, post, fetchImpl, opts } = setup();
+    post.mockResolvedValue({ data: { id: 'f1', upload_url: 'http://127.0.0.1:9000/put?sig=1' } });
+    expect(await uploadWebFile(axios, FILE, opts())).toMatchObject({ ok: false, refusal: 'failed' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('allows a plain-http upload URL on the API origin (self-host)', async () => {
+    const { axios, post, fetchImpl, opts } = setup();
+    axios.defaults.baseURL = 'http://localhost:3000';
+    post.mockResolvedValue({ data: { id: 'f1', upload_url: '/api/files/put/f1?token=t' } });
+    expect(await uploadWebFile(axios, FILE, opts())).toEqual({ ok: true, id: 'f1' });
+    expect(String(fetchImpl.mock.calls[0][0])).toBe('http://localhost:3000/api/files/put/f1?token=t');
+  });
+
   it('treats a 412 PUT as already uploaded', async () => {
     const { axios, fetchImpl, opts } = setup();
     fetchImpl.mockResolvedValue(new Response(null, { status: 412 }));
@@ -92,6 +107,17 @@ describe('uploadWebFile', () => {
   ])('maps a 400 %j to %s', async (data, refusal) => {
     const { axios, post, fetchImpl, opts } = setup();
     post.mockRejectedValue(httpError(400, data));
+    const result = await uploadWebFile(axios, FILE, opts());
+    expect(result).toMatchObject({ ok: false, refusal });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ error: 'Validation failed' }, 'unsupported'],
+    [{ error: 'file_size: exceeds maximum file size' }, 'too-large'],
+  ])('maps a 422 schema rejection %j to %s', async (data, refusal) => {
+    const { axios, post, fetchImpl, opts } = setup();
+    post.mockRejectedValue(httpError(422, data));
     const result = await uploadWebFile(axios, FILE, opts());
     expect(result).toMatchObject({ ok: false, refusal });
     expect(fetchImpl).not.toHaveBeenCalled();

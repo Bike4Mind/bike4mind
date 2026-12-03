@@ -96,7 +96,8 @@ function classifyRequestError(err: unknown, signal: AbortSignal): WebUploadRefus
     if (err.code === 'ERR_CANCELED') return 'cancelled';
     const status = err.response?.status;
     if (status === undefined) return 'offline';
-    if (status === 400) return classifyBadRequest(err.response?.data);
+    // 422 is a request body that failed schema validation (api-contract CONVENTIONS.md status table).
+    if (status === 400 || status === 422) return classifyBadRequest(err.response?.data);
     if (status === 413) return 'too-large';
     if (status === 429) return 'rate-limited';
   }
@@ -139,6 +140,9 @@ export async function uploadWebFile(
     // No Authorization: the presigned URL is the credential. A self-hosted server returns a
     // same-origin path, resolved against the API base the same way SharePublisher does.
     const target = new URL(upload_url, axios.defaults.baseURL ?? undefined);
+    // The bytes go only over https, or to the API's own origin (a self-hosted server on http).
+    const apiOrigin = axios.defaults.baseURL ? new URL(axios.defaults.baseURL).origin : null;
+    if (target.protocol !== 'https:' && target.origin !== apiOrigin) return refuse('failed');
     let put: Response;
     try {
       put = await fetchImpl(target, {
@@ -170,4 +174,9 @@ export async function uploadWebFile(
   } catch (err) {
     return refuse(classifyRequestError(err, signal));
   }
+}
+
+/** Remove a web file this app uploaded but never sent with a turn. */
+export async function deleteWebFile(axios: AxiosInstance, id: string): Promise<void> {
+  await axios.delete(`${WEB_FILES_PATH}/${encodeURIComponent(id)}`);
 }

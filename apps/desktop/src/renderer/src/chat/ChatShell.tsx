@@ -35,7 +35,7 @@ import {
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import { hostChat } from '../host/hostChat';
 import { WebUploadsContext } from './Attachments';
-import { NO_WEB_UPLOADS } from './webUploadState';
+import { markWebUploadNoticeSeen, NO_WEB_UPLOADS } from './webUploadState';
 import { offeredCommandNames } from './commands';
 import { useHostSessionCapabilities, useSessionCapabilities } from '../host/sessionCapabilities';
 import { summaryHostId } from '../host/sessionDirectory';
@@ -1602,11 +1602,12 @@ export function ChatShell({
       // accepted; a rejected turn hands its text and files back through `returned`.
       if (!draftActive) draft.clear();
       const accepted = await conversation.send(text, attached);
+      if (accepted && linkedWebChat && attached.length > 0) markWebUploadNoticeSeen();
       if (!accepted && draftActive && activeIdRef.current === activeId) fillComposer(typed);
       // Main knows something this window did not: reread so the banner and Send gate catch up.
       if (!accepted && localMode) void catalog.reload();
     },
-    [activeId, quotes, setQuote, conversation, draft, localMode, catalog, draftActive, fillComposer]
+    [activeId, quotes, setQuote, conversation, draft, localMode, catalog, draftActive, fillComposer, linkedWebChat]
   );
 
   /**

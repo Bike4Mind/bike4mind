@@ -48,11 +48,10 @@ describe('webUploadState', () => {
   });
 
   it('labels every state', () => {
-    expect(['uploading', 'scanning', 'sent', 'failed'].map(s => uploadChipLabel(s as never))).toEqual([
+    expect((['uploading', 'scanning', 'sent'] as const).map(uploadChipLabel)).toEqual([
       'Uploading...',
       'Checking...',
       'Sent',
-      'Not uploaded',
     ]);
   });
 });

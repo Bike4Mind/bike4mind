@@ -313,7 +313,7 @@ import {
   stopSessionTurn,
   streamSessionTurn,
 } from './webLinkedTurn';
-import { uploadWebFile } from './webFileUpload';
+import { deleteWebFile, uploadWebFile } from './webFileUpload';
 import { webChatModelRefusal } from './webChatModels';
 import {
   deriveTitle,
@@ -690,6 +690,7 @@ export interface ChatServiceDeps {
   attachments?: AttachmentStore;
   /** Uploads a synced web chat's attachments to the web files store. Replaced in tests. */
   uploadWebFile?: typeof uploadWebFile;
+  deleteWebFile?: typeof deleteWebFile;
   /** Unsent composer text; a deleted conversation's draft goes with it. Absent in tests. */
   composerDrafts?: Pick<ComposerDraftStore, 'forget'>;
   logger: ChatServiceLogger;
@@ -1721,7 +1722,31 @@ export class ChatService {
       this.deps.logger.warn(`CHAT: local copy of ${sessionId} could not take its attachments: ${String(cause)}`);
       return { ok: false, error: 'The attachments could not be copied. Remove them and try again.' };
     }
+    this.releaseWebUploads(session, attachmentIds);
     return { ok: true, session: copy };
+  }
+
+  /**
+   * A refused synced send can leave some of its files already uploaded; once its files move to a
+   * local copy no retry will reuse them, so they come off the user's web storage. Best effort.
+   */
+  private releaseWebUploads(session: ChatSession, attachmentIds: readonly string[]): void {
+    const api = this.deps.getApiClient();
+    const remove = this.deps.deleteWebFile ?? deleteWebFile;
+    // A file a stored prompt carries went out with that turn and stays on the web.
+    const sent = new Set(session.messages.flatMap(message => message.attachments?.map(file => file.id) ?? []));
+    for (const attachmentId of attachmentIds) {
+      const key = `${session.id}:${attachmentId}`;
+      const fileId = this.webFileIds.get(key);
+      if (!fileId || sent.has(attachmentId)) continue;
+      this.webFileIds.delete(key);
+      if (!api) continue;
+      remove(api.getAxiosInstance(), fileId).catch((err: unknown) =>
+        this.deps.logger.debug(
+          `CHAT: unsent web file cleanup failed: ${err instanceof Error ? err.message : String(err)}`
+        )
+      );
+    }
   }
 
   /** The model a new conversation would start on, for a session the Claude importer writes. */
@@ -4053,7 +4078,9 @@ export class ChatService {
 
     const controller = new AbortController();
     this.active.set(sessionId, controller);
-    this.deps.activity?.replyStarted(sessionId);
+    // With files the row shows 'uploading' (and its Stop) until uploadLinkedAttachments hands over to the reply.
+    if (attachments.length > 0) this.deps.activity?.preparingStarted(sessionId, 'uploading');
+    else this.deps.activity?.replyStarted(sessionId);
     let answer: (result: SendMessageResult) => void = () => undefined;
     const answered = new Promise<SendMessageResult>(resolve => (answer = resolve));
     let replyText = '';
@@ -4075,6 +4102,8 @@ export class ChatService {
         answer({ ok: true, messageId: randomUUID() });
         if (this.active.get(sessionId) !== controller) return;
         this.active.delete(sessionId);
+        // Covers a turn that failed before its upload step could end the preparing state.
+        this.deps.activity?.preparingEnded(sessionId);
         // A refused send has no reply to read: the composer shows its error instead.
         this.deps.activity?.replyEnded(sessionId, !refused && endsUnread(outcome, replyText));
         // The same end-of-turn hand-off as a local turn. relayMessage refuses a synced chat, so
@@ -4255,7 +4284,6 @@ export class ChatService {
     if (attachments.length === 0) return { ok: true, fileIds: [] };
     const upload = this.deps.uploadWebFile ?? uploadWebFile;
     const fileIds: string[] = [];
-    this.deps.activity?.preparingStarted(sessionId, 'uploading');
     try {
       for (const attachment of attachments) {
         const key = `${sessionId}:${attachment.id}`;
@@ -4283,7 +4311,6 @@ export class ChatService {
             )
           : ({ ok: false, refusal: 'failed', detail: 'The file is no longer on this computer.' } as const);
         if (!result.ok) {
-          progress('failed');
           if (result.refusal === 'cancelled') return { ok: false, error: 'Upload cancelled.' };
           this.deps.logger.warn(`CHAT: linked attachment upload refused: ${result.refusal}`);
           return { ok: false, error: localCopyExplanation('attachment', result.detail), localCopy: 'attachment' };
@@ -4297,6 +4324,8 @@ export class ChatService {
       }
       return { ok: true, fileIds };
     } finally {
+      // Reply before ending the preparing step, so the row never flashes 'done' in between.
+      this.deps.activity?.replyStarted(sessionId);
       this.deps.activity?.preparingEnded(sessionId);
     }
   }

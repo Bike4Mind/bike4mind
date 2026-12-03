@@ -75,12 +75,7 @@ import {
   type ComposerUsage,
 } from './statusLine';
 import { toAttachmentInputs, type AttachmentDraft } from './useAttachments';
-import {
-  markWebUploadNoticeSeen,
-  readWebUploadNoticeSeen,
-  showWebUploadNotice,
-  WEB_UPLOAD_NOTICE,
-} from './webUploadState';
+import { readWebUploadNoticeSeen, showWebUploadNotice, WEB_UPLOAD_NOTICE } from './webUploadState';
 import type { SkillsController } from './useSkills';
 
 const ATTACH_SHORTCUT = attachShortcut(isMac);
@@ -357,8 +352,11 @@ export function Composer({
   }, [text]);
 
   const hasContent = text.trim().length > 0 || attachments.attachments.length > 0;
-  const [webUploadNoticeSeen, setWebUploadNoticeSeen] = useState(readWebUploadNoticeSeen);
-  const webUploadNotice = showWebUploadNotice(webLinked, attachments.attachments.length, webUploadNoticeSeen);
+  // Read each time it could show: ChatShell marks it seen only once main accepts the send.
+  const webUploadNotice =
+    webLinked &&
+    attachments.attachments.length > 0 &&
+    showWebUploadNotice(webLinked, attachments.attachments.length, readWebUploadNoticeSeen());
   const blocked = !!blockedReason || !!notReady;
 
   const shownUsage = !disabled && !notReady ? (usage ?? null) : null;
@@ -408,10 +406,6 @@ export function Composer({
       return;
     }
     if (!canSubmit) return;
-    if (webUploadNotice) {
-      markWebUploadNoticeSeen();
-      setWebUploadNoticeSeen(true);
-    }
     const outgoing = expandMentions(draft, mentions);
     replaceDraft('');
     setMentions([]);

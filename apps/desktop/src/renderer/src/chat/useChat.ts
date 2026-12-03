@@ -1281,7 +1281,16 @@ export function useConversation(
     setProjectError(null);
     const stashed = sessionId ? backgroundReturned.get(sessionId) : undefined;
     if (sessionId) backgroundReturned.delete(sessionId);
-    setReturned(stashed ? { id: ++returnBatch.current, messages: stashed } : null);
+    const stashedFiles = stashed?.flatMap(message => message.attachments ?? []) ?? [];
+    setReturned(
+      stashed
+        ? {
+            id: ++returnBatch.current,
+            messages: stashed,
+            ...(stashedFiles.length > 0 ? { attachments: stashedFiles } : {}),
+          }
+        : null
+    );
     // A question left open by switching away keeps its text for when that chat is reopened.
     const unanswered = localCopyRef.current;
     if (unanswered?.prompt && unanswered.sessionId !== sessionId) {
@@ -1787,10 +1796,16 @@ export function useConversation(
           if (activeSessionId.current === sessionId) setPreparing(null);
         });
       if (activeSessionId.current !== sessionId) {
-        if (!result.ok && prompt) {
+        if (!result.ok && (prompt || attachments.length > 0)) {
           backgroundReturned.set(sessionId, [
             ...(backgroundReturned.get(sessionId) ?? []),
-            { id: 'refused', sessionId, text: prompt, queuedAt: new Date().toISOString() },
+            {
+              id: 'refused',
+              sessionId,
+              text: prompt,
+              ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+              queuedAt: new Date().toISOString(),
+            },
           ]);
         }
         return result.ok;

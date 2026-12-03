@@ -159,7 +159,7 @@ export function AttachmentTile({
         {upload && (
           <Stack spacing={0.25} data-testid="attachment-web-upload-state" data-state={upload}>
             {(upload === 'uploading' || upload === 'scanning') && <LinearProgress size="sm" />}
-            <Typography level="body-xs" textColor={upload === 'failed' ? 'danger.plainColor' : 'text.tertiary'}>
+            <Typography level="body-xs" textColor="text.tertiary">
               {uploadChipLabel(upload)}
             </Typography>
           </Stack>

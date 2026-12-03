@@ -1898,8 +1898,11 @@ type ChatStreamEventBody =
   /** A synced send's attachment moved through its upload to the web chat, ahead of the turn's 'start'. */
   | { type: 'web-upload'; sessionId: string; attachmentId: string; state: WebUploadProgress };
 
-/** Where one attachment of a synced send stands on its way to the web chat's files. */
-export type WebUploadProgress = 'uploading' | 'scanning' | 'sent' | 'failed';
+/**
+ * Where one attachment of a synced send stands on its way to the web chat's files. No failed state:
+ * a refused upload refuses the send, whose tile is discarded and whose files go back to the composer.
+ */
+export type WebUploadProgress = 'uploading' | 'scanning' | 'sent';
 
 /**
  * What a session is doing, as the sidebar draws it.
@@ -1957,8 +1960,9 @@ export function backgroundJobLabel(command: string): string {
 }
 
 /**
- * What a session is doing before its first reply: cutting its worktree, uploading a synced web
- * chat's attachments, or starting the turn itself. A worktree's dependency install is not a step: it runs alongside the first turn.
+ * What a session is doing before a reply streams: cutting its worktree or starting the turn itself
+ * (before the first reply), or uploading a synced web chat's attachments (before any turn that has
+ * files). A worktree's dependency install is not a step: it runs alongside the first turn.
  */
 export type SessionSetupStep = 'worktree' | 'starting' | 'uploading';
 

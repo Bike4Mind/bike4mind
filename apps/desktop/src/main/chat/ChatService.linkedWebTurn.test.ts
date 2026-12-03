@@ -491,13 +491,7 @@ describe('ChatService linked web turns', () => {
         events.flatMap(event => (event.type === 'web-upload' ? [`${event.attachmentId}:${event.state}`] : []));
 
       expect(await service.send(SESSION_ID, 'read these', [a, b])).toMatchObject({ ok: false });
-      expect(progress()).toEqual([
-        `${a.id}:uploading`,
-        `${a.id}:scanning`,
-        `${a.id}:sent`,
-        `${b.id}:uploading`,
-        `${b.id}:failed`,
-      ]);
+      expect(progress()).toEqual([`${a.id}:uploading`, `${a.id}:scanning`, `${a.id}:sent`, `${b.id}:uploading`]);
 
       events.length = 0;
       const retried = service.send(SESSION_ID, 'read these', [a, b]);
@@ -598,6 +592,31 @@ describe('ChatService linked web turns', () => {
       const result = await service.continueAsLocalCopy(SESSION_ID, [attachment.id]);
       if (!result.ok) throw new Error(result.error);
       expect((await attachmentStore.read(result.session.id, attachment.id))?.toString()).toBe('passport');
+    });
+
+    it('removes the files a refused send already uploaded once they move to a local copy', async () => {
+      const attachmentStore = deps.attachments as AttachmentStore;
+      const [a, b] = (
+        await attachmentStore.add(SESSION_ID, [
+          { source: 'bytes', name: 'a.txt', data: new TextEncoder().encode('a') },
+          { source: 'bytes', name: 'b.txt', data: new TextEncoder().encode('b') },
+        ])
+      ).attachments;
+      deps.uploadWebFile = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true, id: 'file-a' })
+        .mockResolvedValueOnce({ ok: false, refusal: 'too-large', detail: 'Too large.' });
+      const remove = vi.fn().mockResolvedValue(undefined);
+      deps.deleteWebFile = remove;
+      expect(await service.send(SESSION_ID, 'check these', [a, b])).toMatchObject({
+        ok: false,
+        localCopy: 'attachment',
+      });
+
+      const result = await service.continueAsLocalCopy(SESSION_ID, [a.id, b.id]);
+      if (!result.ok) throw new Error(result.error);
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(remove.mock.calls[0][1]).toBe('file-a');
     });
 
     it('lets the copy do what the synced chat refused, on the local path', async () => {

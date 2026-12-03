@@ -2212,7 +2212,6 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
   }
 }
 
-/** Stamp or drop a synced web chat's running mark, a lease that isLinkedReplyRunning reads. */
 /**
  * A synced web chat's re-sync brings messages without files (webSessionMapper maps none), so a
  * prompt sent from here with attachments keeps them; dropping them would let prune delete their
@@ -2228,6 +2227,7 @@ function keepSentAttachments(incoming: ChatMessage[], existing: readonly ChatMes
   });
 }
 
+/** Stamp or drop a synced web chat's running mark, a lease that isLinkedReplyRunning reads. */
 function markLinkedRunning(session: ChatSession, running: boolean, at: string): void {
   if (!session.importOrigin) return;
   if (running) {

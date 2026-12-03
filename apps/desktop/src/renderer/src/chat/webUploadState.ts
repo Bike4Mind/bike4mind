@@ -27,8 +27,6 @@ export function uploadChipLabel(state: WebUploadProgress): string {
       return 'Checking...';
     case 'sent':
       return 'Sent';
-    case 'failed':
-      return 'Not uploaded';
   }
 }
 
