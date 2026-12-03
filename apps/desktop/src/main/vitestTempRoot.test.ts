@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -43,19 +43,60 @@ describe('mkdtempOutsideTemp', () => {
     vi.unstubAllEnvs();
   });
 
-  it.runIf(process.platform === 'darwin' && !existsSync('/dev/shm'))(
-    'falls back to the account cache folder when the run root is under /private/tmp',
+  // The run root and the shm probe are injected so every branch runs on any host.
+  it('falls back to the account cache folder when the run root is under /private/tmp', async () => {
+    vi.stubEnv(RUN_ROOT_ENV, '/private/tmp/b4m-desktop-run-0-unused');
+    const dir = await mkdtempOutsideTemp('b4m-outside-', { shmAvailable: false });
+    try {
+      expect(dirname(dir)).toBe(accountCacheFixtureRoot());
+      expect(basename(dir)).toMatch(new RegExp(`^${RUN_ROOT_PREFIX}${process.pid}-b4m-outside-`));
+      expect(dir.startsWith('/tmp/') || dir.startsWith('/private/tmp/')).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.runIf(existsSync('/dev/shm'))('prefers /dev/shm when the run root is under /private/tmp', async () => {
+    vi.stubEnv(RUN_ROOT_ENV, '/private/tmp/b4m-desktop-run-0-unused');
+    const dir = await mkdtempOutsideTemp('b4m-outside-');
+    try {
+      expect(dirname(dir)).toBe('/dev/shm');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('throws without creating anything when the cache folder is under a shared temp folder', async () => {
+    vi.stubEnv(RUN_ROOT_ENV, '/private/tmp/b4m-desktop-run-0-unused');
+    const cacheRoot = '/tmp/b4m-no-such-cache/b4m-desktop-test';
+    await expect(mkdtempOutsideTemp('b4m-outside-', { shmAvailable: false, cacheRoot })).rejects.toThrow(
+      /set TMPDIR to one/
+    );
+    expect(existsSync('/tmp/b4m-no-such-cache')).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'rethrows with the cause when the cache folder cannot be created',
     async () => {
       vi.stubEnv(RUN_ROOT_ENV, '/private/tmp/b4m-desktop-run-0-unused');
-      const dir = await mkdtempOutsideTemp('b4m-outside-');
-      try {
-        expect(dirname(dir)).toBe(accountCacheFixtureRoot());
-        expect(dir.startsWith('/tmp/') || dir.startsWith('/private/tmp/')).toBe(false);
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
+      await expect(
+        mkdtempOutsideTemp('b4m-outside-', { shmAvailable: false, cacheRoot: '/dev/null/cache' })
+      ).rejects.toMatchObject({ message: expect.stringContaining('set TMPDIR to one'), cause: expect.anything() });
     }
   );
+});
+
+describe('accountCacheFixtureRoot', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.runIf(process.platform === 'linux')('honours an absolute XDG_CACHE_HOME and ignores a relative one', () => {
+    vi.stubEnv('XDG_CACHE_HOME', '/somewhere/cache');
+    expect(accountCacheFixtureRoot()).toBe(join('/somewhere/cache', 'b4m-desktop-test'));
+    vi.stubEnv('XDG_CACHE_HOME', 'relative/cache');
+    expect(accountCacheFixtureRoot()).toBe(join(userInfo().homedir, '.cache', 'b4m-desktop-test'));
+  });
 });
 
 describe('removeDeadRunRoots', () => {
