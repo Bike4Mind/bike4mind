@@ -33,6 +33,7 @@ const m = vi.hoisted(() => ({
   createAnnotation: vi.fn(),
   updateAnnotation: vi.fn(),
   headObject: vi.fn(),
+  deleteObject: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -49,7 +50,7 @@ vi.mock('@bike4mind/server-utils/auth/assertAccountStateUsable', () => ({ assert
 vi.mock('@bike4mind/server-utils/auth/adminRoles', () => ({ resolveRoleAdminPermissions: vi.fn() }));
 vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({ isApiKeyAccessAllowed: m.accessAllowed }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
-  getPublishedArtifactsStorage: () => ({ getMetadata: m.headObject }),
+  getPublishedArtifactsStorage: () => ({ getMetadata: m.headObject, delete: m.deleteObject }),
 }));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({ assertOutboundActionAllowed: m.assertOutbound }));
 vi.mock('@server/billing/apiKeyBillingOrg', () => ({ apiKeyBillingOrgId: () => 'org-of-key' }));
@@ -125,6 +126,7 @@ beforeEach(() => {
   m.updatePublishedPage.mockResolvedValue(undefined);
   m.repo.allowanceInUse.mockResolvedValue(false);
   m.headObject.mockResolvedValue({ size: 1 });
+  m.deleteObject.mockResolvedValue(undefined);
   m.repo.failIfStuck.mockResolvedValue(null);
   m.buildResolver.mockReturnValue(m.resolveFileSource);
   m.loadArtifactForPublish.mockResolvedValue({ artifact: { id: 'art-1' }, content: 'html' });
@@ -579,12 +581,24 @@ describe('finalize hold refunds', () => {
     ],
   ];
 
-  it.each(PATHS)('refunds on %s while the draft is still unpublished', async (_path, run) => {
+  it.each(PATHS)('retires the draft, then refunds, on %s while the draft is still unpublished', async (_path, run) => {
     await run();
 
     expect(m.headObject).toHaveBeenCalledWith(`drafts/${DRAFT}/_manifest.json`);
+    expect(m.deleteObject).toHaveBeenCalledTimes(1);
+    expect(m.deleteObject).toHaveBeenCalledWith(`drafts/${DRAFT}/_manifest.json`);
     expect(m.refund).toHaveBeenCalledTimes(1);
     expect(m.refund).toHaveBeenCalledWith(OWNER, 'action-1');
+    expect(m.deleteObject.mock.invocationCallOrder[0]).toBeLessThan(m.refund.mock.invocationCallOrder[0]);
+  });
+
+  it.each(PATHS)('keeps the entry counted on %s when the draft cannot be retired', async (_path, run) => {
+    m.deleteObject.mockRejectedValue(new Error('AccessDenied'));
+
+    await run();
+
+    expect(m.deleteObject).toHaveBeenCalledWith(`drafts/${DRAFT}/_manifest.json`);
+    expect(m.refund).not.toHaveBeenCalled();
   });
 
   it.each(PATHS)('keeps the entry counted on %s once the draft was published elsewhere', async (_path, run) => {
@@ -593,6 +607,7 @@ describe('finalize hold refunds', () => {
     await run();
 
     expect(m.headObject).toHaveBeenCalledWith(`drafts/${DRAFT}/_manifest.json`);
+    expect(m.deleteObject).not.toHaveBeenCalled();
     expect(m.refund).not.toHaveBeenCalled();
   });
 
@@ -613,6 +628,8 @@ describe('finalize hold refunds', () => {
     await denyMcpConfirmation(ID, OWNER);
 
     expect(m.headObject).not.toHaveBeenCalled();
+    expect(m.deleteObject).not.toHaveBeenCalled();
     expect(m.refund).toHaveBeenCalledTimes(1);
+    expect(m.refund).toHaveBeenCalledWith(OWNER, 'action-1');
   });
 });

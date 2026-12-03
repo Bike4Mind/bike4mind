@@ -66,21 +66,29 @@ export function toMcpConfirmationResource(doc: McpConfirmation): McpConfirmation
  * freezes its own action around the draft's single allowance entry, so the entry stays counted while a
  * sibling action holding it may still run, runs, ran or may have run (McpConfirmationModel `allowanceInUse`).
  * A finalize hold also keeps it counted once its draft manifest is gone: finalizeBundle deletes it on any
- * successful publish, including one through a credential that never froze an action.
+ * successful publish, including one through a credential that never froze an action. Otherwise the refund
+ * retires the draft first, so the handed-back entry can never cover a later finalize of it.
  */
 async function refundAllowance(doc: McpConfirmation): Promise<void> {
   if (!doc.allowanceActionId) return;
   if (await mcpConfirmationRepository.allowanceInUse(doc.userId, doc.allowanceActionId, doc._id)) return;
-  if (doc.operation === 'finalize' && !(await draftUnpromoted(doc))) return;
+  if (doc.operation === 'finalize' && !(await retireUnpublishedDraft(doc))) return;
   await refundPublishAction(doc.userId, doc.allowanceActionId);
 }
 
-/** False when the draft was published or lapsed, and when the check itself fails: an unsure answer keeps the entry counted. */
-async function draftUnpromoted(doc: McpConfirmation): Promise<boolean> {
+/**
+ * Deletes a still-unpublished draft's manifest, so a later finalize gets `draft_not_found`. False when the
+ * draft was published or lapsed, and when either step fails: an unsure answer keeps the entry counted.
+ */
+async function retireUnpublishedDraft(doc: McpConfirmation): Promise<boolean> {
   const draftId = (doc.frozen.params as Params | undefined)?.draftId;
   if (typeof draftId !== 'string') return false;
+  const key = `drafts/${draftId}/_manifest.json`;
+  const storage = getPublishedArtifactsStorage();
   try {
-    await getPublishedArtifactsStorage().getMetadata(`drafts/${draftId}/_manifest.json`);
+    // HEAD first: a delete of a missing key succeeds, so it alone cannot tell a published draft from a live one.
+    await storage.getMetadata(key);
+    await storage.delete(key);
     return true;
   } catch {
     return false;

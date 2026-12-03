@@ -21,13 +21,14 @@ const m = vi.hoisted(() => ({
   policy: vi.fn(),
   liveTokens: vi.fn(),
   createConfirmation: vi.fn(),
+  deleteFile: vi.fn(),
 }));
 
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getPublishedArtifactsStorage: () => ({
     download: m.download,
     upload: m.upload,
-    delete: vi.fn(() => Promise.resolve()),
+    delete: m.deleteFile,
   }),
 }));
 vi.mock('@bike4mind/database', () => ({
@@ -95,6 +96,7 @@ beforeEach(() => {
   m.quota.mockReset().mockResolvedValue({ ok: true });
   m.policy.mockReset().mockResolvedValue(undefined);
   m.liveTokens.mockReset().mockReturnValue([]);
+  m.deleteFile.mockReset().mockResolvedValue(undefined);
 });
 
 const credential = { billingOrganizationId: 'key-org' };
@@ -320,6 +322,26 @@ describe('finalizeBundle', () => {
     m.findOne.mockReturnValue({ publicId: 'p', ownerId: 'page-owner', publishedAt: new Date(), size: {} });
     await run({ user: { ...user, isAdmin: true }, credential });
     expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'page-owner', credential }));
+  });
+
+  // An MCP finalize hold refunds only while this manifest exists (executeMcpConfirmation refundAllowance).
+  it('deletes the draft manifest first, and awaits it before resolving', async () => {
+    setDraft(manifest());
+    let release!: () => void;
+    m.deleteFile.mockImplementation((key: string) =>
+      key.endsWith('_manifest.json') ? new Promise<void>(r => (release = r)) : Promise.resolve()
+    );
+    let settled = false;
+    const done = run().then(() => (settled = true));
+
+    await vi.waitFor(() => expect(m.deleteFile).toHaveBeenCalledWith(`drafts/${DRAFT_ID}/_manifest.json`));
+    await new Promise(r => setTimeout(r, 10));
+    expect(settled).toBe(false);
+    expect(m.deleteFile.mock.calls[0][0]).toBe(`drafts/${DRAFT_ID}/_manifest.json`);
+
+    release();
+    await done;
+    expect(settled).toBe(true);
   });
 
   describe('a page with live share links', () => {
