@@ -58,9 +58,6 @@ const SITES: Record<string, Classification> = {
   'apps/client/pages/api/notebooks/export.ts': LISTING,
   'apps/client/pages/api/sessions/download.ts': LISTING,
   'apps/workers/src/queueHandlers/accountDataExport.ts': LISTING,
-  'apps/workers/src/queueHandlers/questExport.ts': {
-    reason: 'drops quests whose session filterReadableQuests cannot list, which excludes temporary sessions',
-  },
   'apps/workers/src/selfhost/questExportQueue.ts': NOT_SESSION_CONTENT,
   'apps/client/pages/api/mcp/download-attachment.ts': {
     reason: 'returns one attachment to its own session; download stays allowed, like Copy',
