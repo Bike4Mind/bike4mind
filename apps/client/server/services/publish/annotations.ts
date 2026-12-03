@@ -330,10 +330,17 @@ export interface UpdateAnnotationInput extends AnnotationCaller {
   publicId: string;
   id: string;
   input: UpdateAnnotationRequest;
+  credential?: PublicationCredential;
 }
 
 /** Edits an annotation's body (author only) and/or toggles its resolution (author, or anyone who may manage the artifact). */
-export async function updateAnnotation({ user, publicId, id, input }: UpdateAnnotationInput): Promise<AnnotationDto> {
+export async function updateAnnotation({
+  user,
+  publicId,
+  id,
+  input,
+  credential,
+}: UpdateAnnotationInput): Promise<AnnotationDto> {
   if (!user?.id) throw authRequired();
   if (!publicId || !id) throw new BadRequestError('Missing publicId or id', { errorCode: 'missing_public_id' });
 
@@ -346,6 +353,20 @@ export async function updateAnnotation({ user, publicId, id, input }: UpdateAnno
     // Editing the text is author-only - it's their words. Admins may resolve or delete, not reword.
     if (!isAuthor) {
       throw new ForbiddenError('Only the author may edit this annotation', { errorCode: 'author_only' });
+    }
+    // New text reaches everyone who can see the page, exactly like a new comment.
+    if (credential?.exposureCeiling) {
+      const artifact = await loadArtifact(publicId);
+      if (!artifact) throw notFound();
+      await enforceExposureCeiling({
+        credential,
+        userId,
+        operation: 'updateComment',
+        publicId,
+        to: () => pageAudience(artifact as Parameters<typeof pageAudience>[0]),
+        summary: { from: artifact.visibility as PublishVisibility },
+        frozen: { params: { id, input }, visibility: artifact.visibility, currentBody: ann.body },
+      });
     }
     ann.body = input.body;
   }

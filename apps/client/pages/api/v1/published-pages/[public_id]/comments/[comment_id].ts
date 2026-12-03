@@ -12,6 +12,7 @@ import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { deleteAnnotation, updateAnnotation } from '@server/services/publish/annotations';
 import { loadManagedPage, toCommentResource } from '@server/publish/publishedPageSubresources';
 import { withStatusMap } from '@server/publish/v1PublishedPageRoute';
+import { publicationCredential } from '@server/publish/publicationCredential';
 
 // A malformed id names no comment.
 const toDeclaredStatus = (error: { statusCode: number }) => (error.statusCode === 400 ? 404 : undefined);
@@ -34,7 +35,13 @@ const updateRoute = nextRouteForContract(updatePublishedPageCommentContract, {
   const { public_id, comment_id } = req.validatedParams;
   await loadManagedPage(req.user, public_id);
   const updated = await updateWithPublicErrors(() =>
-    updateAnnotation({ user: req.user, publicId: public_id, id: comment_id, input: req.validated })
+    updateAnnotation({
+      user: req.user,
+      publicId: public_id,
+      id: comment_id,
+      input: req.validated,
+      credential: publicationCredential(req),
+    })
   );
   return res.status(200).json(toCommentResource(updated));
 });

@@ -17,7 +17,7 @@ import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAl
 import { apiKeyBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { loadArtifactForPublish } from '@server/artifacts/publishStoredArtifactHelpers';
 import { toBundlePublisher } from '@server/publish/v1PublishedPageRoute';
-import { createAnnotation } from './annotations';
+import { createAnnotation, updateAnnotation } from './annotations';
 import { deletePublishedPage, updatePublishedPage, type PublishedPagePatch } from './managePublishedPages';
 import type { PublicationCredential } from './organizationPolicy';
 import { finalizeBundle } from './publishBundle';
@@ -227,6 +227,16 @@ async function replay(doc: McpConfirmation, logger: Logger): Promise<Record<stri
         credential,
       });
       return { public_id: publicId, comment_id: created.id };
+    }
+    case 'updateComment': {
+      const updated = await updateAnnotation({
+        user,
+        publicId,
+        id: String(params.id),
+        input: params.input as Parameters<typeof updateAnnotation>[0]['input'],
+        credential,
+      });
+      return { public_id: publicId, comment_id: updated.id };
     }
   }
 }

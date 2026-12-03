@@ -20,6 +20,7 @@ export const MCP_CONFIRMATION_OPERATIONS = [
   'unpublish',
   'unpublishStored',
   'createComment',
+  'updateComment',
 ] as const;
 export type McpConfirmationOperation = (typeof MCP_CONFIRMATION_OPERATIONS)[number];
 

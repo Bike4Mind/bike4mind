@@ -4,6 +4,7 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { UpdateAnnotationRequestSchema } from '@bike4mind/common';
 import { HTTPError } from '@bike4mind/server-utils/utils/errors';
 import type { Response } from 'express';
+import { publicationCredential } from '@server/publish/publicationCredential';
 import { deleteAnnotation, updateAnnotation } from '@server/services/publish/annotations';
 
 /**
@@ -23,7 +24,10 @@ const mutateRateLimit = rateLimit({ limit: 30, windowMs: 60_000, bucket: 'publis
 
 /** Maps a service's typed HTTP error to the legacy `{ error }` body; anything else is a real failure. */
 function sendServiceError(res: Response, error: unknown) {
-  if (error instanceof HTTPError) return res.status(error.statusCode).json({ error: error.message });
+  // A 2xx (a frozen action awaiting the owner's confirmation) goes to errorHandler, which sends its body.
+  if (error instanceof HTTPError && error.statusCode >= 400) {
+    return res.status(error.statusCode).json({ error: error.message });
+  }
   throw error;
 }
 
@@ -41,7 +45,15 @@ const handler = baseApi({ auth: false })
     }
 
     try {
-      return res.status(200).json(await updateAnnotation({ user: req.user, publicId, id, input: parsed.data }));
+      return res.status(200).json(
+        await updateAnnotation({
+          user: req.user,
+          publicId,
+          id,
+          input: parsed.data,
+          credential: publicationCredential(req),
+        })
+      );
     } catch (error) {
       return sendServiceError(res, error);
     }

@@ -533,6 +533,7 @@ export const updatePublishedPageCommentContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The comment.', schema: PublishedPageCommentSchema, example: COMMENT_EXAMPLE },
+    202: NEEDS_CONFIRMATION_202,
     403: AUTHOR_OR_TRUST,
     404: { description: 'No such page of yours, or no such comment.', schema: ApiErrorSchema },
     422: INVALID,
