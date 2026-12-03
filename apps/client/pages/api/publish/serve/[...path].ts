@@ -53,7 +53,7 @@ import { gateProofSecondsLeft, requestHasGateProof } from '@bike4mind/server-uti
 import { renderPassphraseShell } from '@server/services/publish/renderPassphraseShell';
 import { injectSignupGateBridge } from '@server/services/publish/signupGateBridge';
 import { PUBLISH_HOST } from '@bike4mind/server-utils/services/publish/validateBundle';
-import { displayReplyTitleFromLine, replyFirstLine } from '@server/services/publish/plainTitle';
+import { displayReplyTitleFromBasis, replyTitleBasis, type ReplyTitleBasis } from '@server/services/publish/plainTitle';
 import {
   buildBundleScriptSrc,
   escapeHtml,
@@ -242,18 +242,22 @@ function runShim(
 const APP_HOST_SRC = PUBLISH_HOST ? `https://${PUBLISH_HOST}` : '';
 // Brand-driven fallback for shared-artifact titles; neutral when APP_NAME is unset.
 const SHARED_FALLBACK_TITLE = process.env.APP_NAME ? `Shared from ${process.env.APP_NAME}` : 'Shared';
-// Reply rows saved before deriveTitle stripped markers still carry them, so strip those on read (see
-// displayReplyTitle). Explicit reply titles and fabfile/bundle names are left verbatim.
-// The first line is memoized per artifact object (one per request) so share meta, viewer and export
-// parse the reply body at most once between them.
-const firstLineCache = new WeakMap<object, string | undefined>();
-const cachedReplyFirstLine = (artifact: { renderedBody?: string }): string | undefined => {
-  if (!firstLineCache.has(artifact)) firstLineCache.set(artifact, replyFirstLine(artifact.renderedBody ?? ''));
-  return firstLineCache.get(artifact);
+// Reply rows saved by an older title derivation still carry its markers or table/fence syntax, so
+// re-derive those on read (see displayReplyTitle). Explicit reply titles and fabfile/bundle names are
+// left verbatim. The basis is memoized per artifact object (one per request) so share meta, viewer and
+// export parse the reply body at most once between them.
+const titleBasisCache = new WeakMap<object, ReplyTitleBasis>();
+const cachedReplyTitleBasis = (artifact: { renderedBody?: string }): ReplyTitleBasis => {
+  let basis = titleBasisCache.get(artifact);
+  if (!basis) {
+    basis = replyTitleBasis(artifact.renderedBody ?? '');
+    titleBasisCache.set(artifact, basis);
+  }
+  return basis;
 };
 const plainTitle = (title: string, artifact: { source: { kind: string }; renderedBody?: string }): string =>
   artifact.source.kind === 'reply'
-    ? displayReplyTitleFromLine(title, cachedReplyFirstLine(artifact)) || SHARED_FALLBACK_TITLE
+    ? displayReplyTitleFromBasis(title, cachedReplyTitleBasis(artifact)) || SHARED_FALLBACK_TITLE
     : title;
 const withAppHost = (base: string) => (APP_HOST_SRC ? `${base} ${APP_HOST_SRC}` : base);
 const ASSET_CSP = [
