@@ -29,7 +29,12 @@ export async function deleteAgent(agent: { id: string }, userId: string): Promis
           senderType: CreditHolderType.Agent,
           description: 'Credits returned from deleted agent',
         },
-        { db: { creditTransactions: creditTransactionRepository }, creditHolderMethods: userRepository }
+        // The owner's own credits coming back from the agent.
+        {
+          db: { creditTransactions: creditTransactionRepository },
+          creditHolderMethods: userRepository,
+          balanceCap: 'exempt',
+        }
       );
       await creditService.subtractCredits(
         {

@@ -210,6 +210,7 @@ async function grantFlatFreeCredits(
         db: { creditTransactions: db.creditTransactions, creditLots: db.creditLots },
         creditHolderMethods: db.users,
         duplicateTransactionId: 'throw',
+        balanceCap: 'enforce',
       }
     );
     credited = true;

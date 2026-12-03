@@ -130,6 +130,8 @@ export async function grantOrg(req: Request, params: GrantOrgParams, approval?: 
               db: { creditTransactions: creditTransactionRepository, creditLots: creditLotRepository },
               creditHolderMethods: organizationRepository,
               lotFundingSource: 'granted',
+              balanceCap: 'enforce',
+              onBalanceCapExceeded: 'refuse',
             }
           )
         : undefined;

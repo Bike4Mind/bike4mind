@@ -57,7 +57,11 @@ declare module '@bike4mind/common' {
     source: 'admin_ui' | 'api_key' | 'script' | 'worker';
   };
   export type AuditEntry = { id: string; actor: AuditActor };
-  export type AdminAuditAction = 'user.role.admin_granted' | 'user.role.denied' | 'org.owner.transferred';
+  export type AdminAuditAction =
+    | 'user.role.admin_granted'
+    | 'user.role.denied'
+    | 'user.credits.denied'
+    | 'org.owner.transferred';
   export type AuditTarget = { kind: string; id: string; displayName: string };
   export const AdminActionReasonSchema: {
     safeParse(
@@ -69,6 +73,17 @@ declare module '@bike4mind/common' {
   export const ADMIN_AUDIT_DEFAULT_DAILY_GRANT_CREDITS: number;
   export class BadRequestError extends Error {}
   export class ForbiddenError extends Error {}
+  export enum CreditHolderType {
+    User = 'User',
+    Organization = 'Organization',
+  }
+  export function isCreditBalanceCapExceededError(error: unknown): error is {
+    ownerType: CreditHolderType;
+    ownerId: string | null;
+    balance: number;
+    cap: number;
+    requestedCredits: number;
+  };
 }
 declare module '@bike4mind/database/models/infra/admin/AdminAuditLogModel' {
   export const adminAuditLogRepository: {
@@ -77,6 +92,11 @@ declare module '@bike4mind/database/models/infra/admin/AdminAuditLogModel' {
 }
 declare module '@bike4mind/database/models/infra/ops/AdminSettingsModel' {
   export const adminSettingsRepository: unknown;
+}
+declare module '@bike4mind/database/models/infra/admin/OrganizationModel' {
+  export const organizationRepository: {
+    findById(id: string): Promise<{ name: string } | null>;
+  };
 }
 declare module '@bike4mind/database/models/auth/UserModel' {
   export const userRepository: {

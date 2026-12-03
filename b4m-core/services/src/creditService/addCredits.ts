@@ -1,6 +1,11 @@
 import {
+  CreditBalanceCapExceededError,
+  type CreditBalanceCapMode,
+  creditBalanceCapFor,
+  CreditHolderType,
   GenericCreditAddTransaction,
   ICreditHolder,
+  type ICreditHolderCappedIncrement,
   ICreditHolderMethods,
   ICreditLotRepository,
   ICreditTransactionRepository,
@@ -12,6 +17,7 @@ import {
   secureParameters,
 } from '@bike4mind/common';
 import { markTransactionForRollback, runAfterCommit, withTransaction } from '@bike4mind/db-core';
+import { Logger } from '@bike4mind/observability';
 import { z } from 'zod';
 import { callerTransactionSession } from '../userService/callerTransaction';
 import { stampCreditLot } from './stampCreditLot';
@@ -35,7 +41,20 @@ export interface AddCreditsAdapters {
      */
     creditLots?: ICreditLotRepository;
   };
-  creditHolderMethods: ICreditHolderMethods;
+  /** incrementCreditsCapped is required for an enforced addition; the User and Organization repositories have it. */
+  creditHolderMethods: ICreditHolderMethods & Partial<ICreditHolderCappedIncrement>;
+  /**
+   * Required so every caller declares whether the account paid for these credits; see
+   * CreditBalanceCapMode. An enforced addition never takes the balance past USER_CREDIT_BALANCE_CAP
+   * or ORG_CREDIT_BALANCE_CAP. Agents have no cap, so an Agent owner must be 'exempt'.
+   */
+  balanceCap: CreditBalanceCapMode;
+  /**
+   * An enforced addition that does not fit: 'clamp' (default) adds what fits, records the requested
+   * amount on the ledger row and logs; 'refuse' adds nothing and throws CreditBalanceCapExceededError,
+   * rolling back the ledger row. Admin grants refuse, so the admin re-enters an amount that fits.
+   */
+  onBalanceCapExceeded?: 'clamp' | 'refuse';
   /**
    * Reference stamped on the grant's lot when the grant has no stripePaymentIntentId, so a later
    * clawback can find the lot (clawbackCreditLotsByStripeRef). Ignored when a payment intent is set.
@@ -76,7 +95,25 @@ export const AddCreditsSchema = z.discriminatedUnion('type', [
 
 export type AddCreditsParameters = z.infer<typeof AddCreditsSchema>;
 
-async function writeCreditGrant(params: AddCreditsParameters, { db, creditHolderMethods }: AddCreditsAdapters) {
+/** `creditsAdded` is what reached the balance: less than requested when the balance cap clamped it, 0 on a replay. */
+export type CreditGrantWrite = CreditLedgerWrite & { creditsAdded: number };
+
+/** The cap and the atomic writer for an enforced addition, or null when the addition is uncapped. */
+function enforcedCap(
+  ownerType: CreditHolderType,
+  { balanceCap, creditHolderMethods }: Pick<AddCreditsAdapters, 'balanceCap' | 'creditHolderMethods'>
+) {
+  if (balanceCap === 'exempt') return null;
+  const cap = creditBalanceCapFor(ownerType);
+  if (cap === null) throw new Error(`${ownerType} balances have no cap; declare the addition exempt`);
+  if (!creditHolderMethods.incrementCreditsCapped) throw new Error('An enforced addition needs incrementCreditsCapped');
+  return { cap, incrementCreditsCapped: creditHolderMethods.incrementCreditsCapped.bind(creditHolderMethods) };
+}
+
+async function writeCreditGrant(
+  params: AddCreditsParameters,
+  { db, creditHolderMethods, balanceCap, onBalanceCapExceeded = 'clamp' }: AddCreditsAdapters
+): Promise<CreditGrantWrite> {
   const { ownerId, ownerType, credits, type, description, metadata } = params;
 
   // The ledger's unique keys gate the balance increment.
@@ -130,36 +167,75 @@ async function writeCreditGrant(params: AddCreditsParameters, { db, creditHolder
 
   if (tx === null) throw new DuplicateCreditTransactionError();
 
-  const updatedEntity = await creditHolderMethods.incrementCredits(ownerId, credits, {
-    updateLastCreditsPurchasedAt: type === 'purchase',
-  });
-  if (!updatedEntity) {
-    throw new BadRequestError('Failed to update credits');
+  const updateLastCreditsPurchasedAt = type === 'purchase';
+  const capped = credits > 0 ? enforcedCap(ownerType, { balanceCap, creditHolderMethods }) : null;
+  if (!capped) {
+    const updatedEntity = await creditHolderMethods.incrementCredits(ownerId, credits, {
+      updateLastCreditsPurchasedAt,
+    });
+    if (!updatedEntity) {
+      throw new BadRequestError('Failed to update credits');
+    }
+    return { creditHolder: updatedEntity, creditTransactionId: tx.id, creditsAdded: credits };
   }
 
-  return { creditHolder: updatedEntity, creditTransactionId: tx.id };
+  const { cap } = capped;
+  const result = await capped.incrementCreditsCapped(ownerId, credits, cap, {
+    mode: onBalanceCapExceeded,
+    updateLastCreditsPurchasedAt,
+  });
+  if (!result) throw new BadRequestError('Failed to update credits');
+  const { holder, creditsAdded, balanceBefore } = result;
+  if (creditsAdded < credits) {
+    // Thrown inside the grant's transaction, so the ledger row above rolls back with it.
+    if (onBalanceCapExceeded === 'refuse') {
+      throw new CreditBalanceCapExceededError({
+        ownerType,
+        ownerId,
+        balance: balanceBefore,
+        cap,
+        requestedCredits: credits,
+      });
+    }
+    await db.creditTransactions.update({
+      id: tx.id,
+      credits: creditsAdded,
+      'metadata.requestedCredits': credits,
+      'metadata.capped': true,
+    });
+    Logger.info('[CREDIT_BALANCE_CAP] Clamped an unpaid credit addition at the balance cap', {
+      ownerId,
+      ownerType,
+      type,
+      requestedCredits: credits,
+      creditsAdded,
+      balanceBefore,
+      cap,
+    });
+  }
+  return { creditHolder: holder, creditTransactionId: tx.id, creditsAdded };
 }
 
 async function loadIdempotentGrant(
   ownerId: string,
   creditHolderMethods: ICreditHolderMethods
-): Promise<CreditLedgerWrite> {
+): Promise<CreditGrantWrite> {
   const creditHolder = await creditHolderMethods.incrementCredits(ownerId, 0);
   if (!creditHolder) throw new BadRequestError('Failed to load credit holder for idempotent add');
-  return { creditHolder, creditTransactionId: undefined };
+  return { creditHolder, creditTransactionId: undefined, creditsAdded: 0 };
 }
 
 /**
  * Add credits to a User, Organization or Agent and write the matching CreditTransaction row in one
- * transaction: the caller's when one is open, else its own. Returns the holder and the id of the row
- * it wrote (undefined on an idempotent replay).
+ * transaction: the caller's when one is open, else its own. Returns the holder, the id of the row
+ * it wrote (undefined on an idempotent replay) and the credits that reached the balance.
  */
 export async function addCreditsWithLedgerRow(
   parameters: AddCreditsParameters,
   adapters: AddCreditsAdapters
-): Promise<CreditLedgerWrite> {
+): Promise<CreditGrantWrite> {
   const params = secureParameters(parameters, AddCreditsSchema);
-  const { ownerId, ownerType, credits, type } = params;
+  const { ownerId, ownerType, type } = params;
   const { db, creditHolderMethods, duplicateTransactionId = 'return', lotRef, lotFundingSource } = adapters;
   const session = callerTransactionSession();
 
@@ -174,7 +250,7 @@ export async function addCreditsWithLedgerRow(
     return loadIdempotentGrant(ownerId, creditHolderMethods);
   }
 
-  let grant: CreditLedgerWrite;
+  let grant: CreditGrantWrite;
   try {
     const write = () => writeCreditGrant(params, adapters);
     grant = session ? await write() : await withTransaction(write);
@@ -188,13 +264,13 @@ export async function addCreditsWithLedgerRow(
   }
 
   const { creditLots } = db;
-  if (creditLots) {
+  if (creditLots && grant.creditsAdded !== 0) {
     const stamp = () =>
       stampCreditLot(
         {
           ownerId,
           ownerType,
-          amount: Math.abs(credits),
+          amount: Math.abs(grant.creditsAdded),
           grantType: type,
           stripeRef: ('stripePaymentIntentId' in params ? params.stripePaymentIntentId : undefined) ?? lotRef,
           fundingSource: lotFundingSource,

@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { ApiKeyScope, type AdminApproval } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  type AdminApproval,
+  CreditBalanceCapExceededError,
+  CreditHolderType,
+  ORG_CREDIT_BALANCE_CAP,
+} from '@bike4mind/common';
 
 // Captures the config so a test can assert requiredScopes: the scope gate lives in
 // apiKeyAuth (real middleware, not exercised here), so asserting the handler is
@@ -66,10 +72,13 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
     insideTransactionAtAudit = inTransaction;
     return null;
   }),
+  auditBalanceCapRefusal: vi.fn(async () => {
+    insideTransactionAtAudit = inTransaction;
+  }),
 }));
 vi.mock('sst', () => ({ Resource: { websocket: { managementEndpoint: 'ws-endpoint' } } }));
 
-import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { auditBalanceCapRefusal, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { sendToClient } from '@bike4mind/server-utils/websocket/utils';
 import { creditService } from '@bike4mind/services';
 import { creditLotRepository, creditTransactionRepository, organizationRepository } from '@bike4mind/database';
@@ -266,7 +275,36 @@ describe('POST /api/admin/organizations/[id]/top-up credit kind', () => {
     expect(adapters.db).toEqual({ creditTransactions: creditTransactionRepository, creditLots: creditLotRepository });
     // A refund must not re-read the aborted session after the swallowed duplicate.
     expect(adapters.duplicateTransactionId).toBe('throw');
+    // A refund returns credits the org already spent, so it lands past the balance cap.
+    expect(adapters.balanceCap).toBe('exempt');
     expect(res._getJSONData()).toEqual({ organizationId: 'org-1', creditsAdded: 100 });
+  });
+
+  it('caps a top-up and refuses rather than clamps one that would cross the cap', async () => {
+    const { run } = call({ body });
+    await run();
+    expect(mockAddCredits.mock.calls[0][1]).toMatchObject({ balanceCap: 'enforce', onBalanceCapExceeded: 'refuse' });
+  });
+
+  it('answers a top-up past the cap with the room left and audits the refusal outside the transaction', async () => {
+    const refusal = new CreditBalanceCapExceededError({
+      ownerType: CreditHolderType.Organization,
+      ownerId: 'org-1',
+      balance: 16_600_000,
+      cap: ORG_CREDIT_BALANCE_CAP,
+      requestedCredits: 100_000,
+    });
+    mockAddCredits.mockRejectedValueOnce(refusal);
+    insideTransactionAtAudit = undefined;
+
+    const { run } = call({ body: { ...body, credits: 100_000 } });
+
+    await expect(run()).rejects.toThrow(
+      "This organization's balance is 16,600,000. The maximum is 16,670,000, so you can grant up to 70,000."
+    );
+    expect(auditBalanceCapRefusal).toHaveBeenCalledWith(expect.anything(), refusal, 'org.credits.topped_up');
+    expect(insideTransactionAtAudit).toBe(false);
+    expect(recordAdminActionFromRequest).not.toHaveBeenCalled();
   });
 
   it('audits a refund as its own action inside the same transaction as the credit write', async () => {

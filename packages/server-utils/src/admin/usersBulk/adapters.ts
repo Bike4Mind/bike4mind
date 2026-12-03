@@ -148,7 +148,12 @@ export const usersBulkDb: UsersBulkDb = {
       description: 'Bulk admin credit adjustment',
       metadata: { actorId, previousBalance, resultingBalance: previousBalance + delta, note, batchId },
     } as const;
-    const adapters = { db: { creditTransactions: creditTransactionRepository }, creditHolderMethods: userRepository };
+    const adapters = {
+      db: { creditTransactions: creditTransactionRepository },
+      creditHolderMethods: userRepository,
+      balanceCap: 'enforce' as const,
+      onBalanceCapExceeded: 'refuse' as const,
+    };
     const { creditTransactionId } =
       delta > 0
         ? await creditService.addCreditsWithLedgerRow({ ...base, credits: delta, type: 'generic_add' }, adapters)

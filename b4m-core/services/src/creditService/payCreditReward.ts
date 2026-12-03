@@ -87,7 +87,8 @@ export const isRewardRecipientBlocked = (party: RewardPartyFields) =>
 /** Metadata key naming the invited friend on a referral reward; that friend is re-checked before paying. */
 export const REFERRED_USER_ID_METADATA_KEY = 'referredUserId';
 
-export type PayCreditRewardAdapters = AddCreditsAdapters & {
+/** Rewards are never paid for, so payNow always enforces the balance cap; callers do not choose. */
+export type PayCreditRewardAdapters = Omit<AddCreditsAdapters, 'balanceCap' | 'onBalanceCapExceeded'> & {
   heldRewards: HeldCreditRewardRepository;
   users: { findById(id: string): Promise<RewardPartyFields | null> };
   adminSettings: Pick<IAdminSettingsRepository, 'findBySettingName'>;
@@ -162,6 +163,7 @@ async function payNow(
   // A duplicate insert aborts an owned transaction, so it must throw out of it rather than read on.
   const creditAdapters: AddCreditsAdapters = {
     ...adapters,
+    balanceCap: 'enforce',
     ...(withTransaction ? { duplicateTransactionId: 'throw' as const } : {}),
     lotRef: reward.lotRef ?? adapters.lotRef,
   };

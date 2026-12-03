@@ -375,6 +375,8 @@ async function releaseStage(
       }
       let balance = user.currentCredits;
       let creditTransactionId: string | undefined;
+      // Less than amount when the balance cap clamped the tranche; the tranche still counts as released.
+      let creditsAdded = 0;
       if (amount > 0) {
         if (!BUDGET_EXEMPT_REASONS.has(reason) && !adapters.bypassBudget) {
           // An account already in the queue is drained by the held-release cron in order; a new one waits behind it.
@@ -428,10 +430,14 @@ async function releaseStage(
             db: { creditTransactions: db.creditTransactions, creditLots: db.creditLots },
             creditHolderMethods: db.users,
             duplicateTransactionId: 'throw',
+            // Signup credits are never paid for. An admin release clamps too: the tranche amount is
+            // fixed, so there is no smaller amount for the admin to re-enter.
+            balanceCap: 'enforce',
           }
         );
         balance = result.creditHolder.currentCredits;
         creditTransactionId = result.creditTransactionId;
+        creditsAdded = result.creditsAdded;
       }
       const released = grant.creditsReleased + amount;
       const unlocked = released >= grant.signupCredits + unlockCredits && dripRemainingAfter <= 0;
@@ -483,8 +489,8 @@ async function releaseStage(
         signupGrant: nextGrant,
       });
       if (!updated) throw new Error('Staged grant account update failed');
-      await audit?.({ userId, credits: amount, creditTransactionId });
-      return { creditsGranted: amount, currentCredits: balance, assessedBand };
+      await audit?.({ userId, credits: creditsAdded, creditTransactionId });
+      return { creditsGranted: creditsAdded, currentCredits: balance, assessedBand };
     });
     const { assessedBand, ...grantResult } = result;
     if (result.creditsGranted === 0) await releaseReservations();

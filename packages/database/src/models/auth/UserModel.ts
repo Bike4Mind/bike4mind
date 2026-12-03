@@ -61,6 +61,7 @@ import { NotFoundError } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { decryptAtRest, encryptAtRest, isEncrypted } from '@bike4mind/utils/security';
 import { convertIds } from '../../utils/mongo';
+import { incrementCreditsCapped } from '../../utils/cappedCreditIncrement';
 import { CountersSchema } from '../infra/ops/CounterModel';
 import BaseRepository, { withTransaction } from '@bike4mind/db-core';
 import { AutoContainmentDecisionModel } from '../infra/security/AutoContainmentDecisionModel';
@@ -1188,6 +1189,16 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       { new: true }
     );
     return result;
+  }
+
+  /** See ICreditHolderCappedIncrement. */
+  async incrementCreditsCapped(
+    userId: string,
+    credits: number,
+    cap: number,
+    options: Parameters<IUserRepository['incrementCreditsCapped']>[3]
+  ) {
+    return incrementCreditsCapped(this.model, userId, credits, cap, options);
   }
 
   /**

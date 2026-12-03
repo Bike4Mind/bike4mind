@@ -7,7 +7,12 @@ import { ICounters } from './CounterTypes';
 import type { InterruptionFeedback, PushNotificationPreferences } from '../../schemas/pushNotification';
 import type { BriefSchedule } from '../../schemas/brief';
 import { IMementoDocument } from './MementoTypes';
-import { ICreditHolder, ICreditHolderFlooredDebit, ICreditHolderMethods } from './CreditHolderTypes';
+import {
+  ICreditHolder,
+  ICreditHolderCappedIncrement,
+  ICreditHolderFlooredDebit,
+  ICreditHolderMethods,
+} from './CreditHolderTypes';
 import { PaginatedResponse, UserReasoningEffort } from '../common';
 import type { AuthStrategy } from '../../schemas/user';
 import type { InterventionHold } from '../../schemas/autoContainment';
@@ -1162,7 +1167,11 @@ export interface SignupInvite {
 }
 
 export interface IUserRepository
-  extends IBaseRepository<IUserDocument>, ICreditHolderMethods, ICreditHolderFlooredDebit {
+  extends
+    IBaseRepository<IUserDocument>,
+    ICreditHolderMethods,
+    ICreditHolderFlooredDebit,
+    ICreditHolderCappedIncrement {
   findByUsernameOrEmail: (username: string, email?: string | null) => Promise<IUserDocument | null>;
   findByEmail: (email: string) => Promise<IUserDocument | null>;
   /**

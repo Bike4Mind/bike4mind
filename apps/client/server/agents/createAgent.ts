@@ -241,7 +241,12 @@ export async function createAgent(
         senderId: userId,
         senderType: CreditHolderType.User,
       },
-      { db: { creditTransactions: creditTransactionRepository }, creditHolderMethods: agentRepository }
+      // Moved from the owner's own balance, and agents have no cap.
+      {
+        db: { creditTransactions: creditTransactionRepository },
+        creditHolderMethods: agentRepository,
+        balanceCap: 'exempt',
+      }
     );
     if (!fundedAgent) {
       throw new Error('Failed to fund agent credits');

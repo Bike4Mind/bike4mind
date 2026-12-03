@@ -46,7 +46,8 @@ export type UsersBulkStore = Pick<
 >;
 
 export type UsersBulkAuditEntry = {
-  action: Extract<AdminAuditAction, `user.bulk.${string}`>;
+  /** `user.credits.denied` records a credit change the balance cap refused, which rolls back that user's steps. */
+  action: Extract<AdminAuditAction, `user.bulk.${string}`> | 'user.credits.denied';
   user: Pick<BulkUser, 'id' | 'email' | 'username'>;
   summary: string;
   changes?: AuditChange[];

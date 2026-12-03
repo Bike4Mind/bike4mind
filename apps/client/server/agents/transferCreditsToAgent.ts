@@ -66,7 +66,12 @@ export async function transferCreditsToAgent(
         senderId: userId,
         senderType: CreditHolderType.User,
       },
-      { db: { creditTransactions: creditTransactionRepository }, creditHolderMethods: agentRepository }
+      // Moved from the owner's own balance, and agents have no cap.
+      {
+        db: { creditTransactions: creditTransactionRepository },
+        creditHolderMethods: agentRepository,
+        balanceCap: 'exempt',
+      }
     );
     if (!updatedAgent) {
       throw new Error('Failed to update agent credits');

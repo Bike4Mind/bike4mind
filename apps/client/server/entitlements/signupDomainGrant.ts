@@ -227,6 +227,7 @@ export async function applySignupDomainGrant(params: {
             {
               db: { creditTransactions: creditTransactionRepository, creditLots: creditLotRepository },
               creditHolderMethods: userRepository,
+              balanceCap: 'enforce',
             }
           );
           result.creditsGranted = signupCredits;
@@ -361,6 +362,7 @@ async function applyPartnerSubscription(
       skipIfAnyActiveIndividual: true,
       // One grant per rule per user, ever: a re-verify after the plan lapses must not re-grant it.
       subscriptionId: `partner_grant_${ruleId}_${userId}`,
+      onBalanceCapExceeded: 'clamp',
     });
     if (grant.status === 'granted') {
       logger.info(

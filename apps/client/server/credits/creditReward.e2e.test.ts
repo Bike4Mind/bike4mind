@@ -177,8 +177,12 @@ describe('payCreditReward', () => {
   it('rolls back the ledger row and refunds the draw when the balance write fails, then pays once on retry', async () => {
     const user = await makeUser();
     const paying = reward(user.id, 'projects');
+    // Rewards are capped, so the balance write is the capped increment.
     const creditHolderMethods = {
       incrementCredits: async () => {
+        throw new Error('balance write failed');
+      },
+      incrementCreditsCapped: async () => {
         throw new Error('balance write failed');
       },
     };
@@ -203,6 +207,9 @@ describe('payCreditReward', () => {
     const creditHolderMethods = {
       ...userRepository,
       incrementCredits: async () => {
+        throw new Error('balance write failed');
+      },
+      incrementCreditsCapped: async () => {
         throw new Error('balance write failed');
       },
     } as unknown as typeof userRepository;
@@ -440,6 +447,9 @@ describe('payCreditReward in its own transaction', () => {
   const failingBalance = {
     ...userRepository,
     incrementCredits: async () => {
+      throw new Error('balance write failed');
+    },
+    incrementCreditsCapped: async () => {
       throw new Error('balance write failed');
     },
   } as unknown as typeof userRepository;

@@ -1,7 +1,13 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
-import { CreditHolderType, type ICreditHolderMethods } from '@bike4mind/common';
+import {
+  CreditBalanceCapExceededError,
+  CreditHolderType,
+  CreditPurchaseStatus,
+  type ICreditHolderMethods,
+  USER_CREDIT_BALANCE_CAP,
+} from '@bike4mind/common';
 import {
   Agent,
   CreditLot,
@@ -16,6 +22,7 @@ import {
   withTransaction,
 } from '@bike4mind/database';
 import { creditService } from '@bike4mind/services';
+import { grantCreditPurchase } from './grantCreditPurchase';
 import {
   createMongoReplSet,
   MONGO_TEST_TIMEOUT_MS,
@@ -118,6 +125,7 @@ const grantFor = (ownerId: string, ownerType = CreditHolderType.User) =>
 const adaptersFor = (creditHolderMethods: ICreditHolderMethods = userRepository) => ({
   db: { creditTransactions: creditTransactionRepository },
   creditHolderMethods,
+  balanceCap: 'exempt' as const,
 });
 
 const ledgerRows = () => CreditTransaction.countDocuments({ transactionId });
@@ -235,5 +243,108 @@ describe('addCredits on a real replica set', () => {
     expect(await CreditLot.countDocuments({ ownerId: user.id })).toBe(0);
     expect(await ledgerRows()).toBe(1);
     expect(await userBalance(user.id)).toBe(startingCredits + grantCredits);
+  });
+});
+
+describe('the credit balance cap on a real replica set', () => {
+  const seedUserAt = async (currentCredits: number) => {
+    const user = await seedUser();
+    await User.updateOne({ _id: user.id }, { $set: { currentCredits } });
+    return user.id;
+  };
+  const enforced = {
+    db: { creditTransactions: creditTransactionRepository },
+    creditHolderMethods: userRepository,
+    balanceCap: 'enforce' as const,
+  };
+  const reward = (ownerId: string, id: string, credits: number) =>
+    ({
+      type: 'generic_add',
+      ownerId,
+      ownerType: CreditHolderType.User,
+      credits,
+      reason: 'referral_reward',
+      description: 'Test reward',
+      transactionId: id,
+    }) as const;
+
+  it('records the amount actually added, the requested amount and capped on a clamped row', async () => {
+    const ownerId = await seedUserAt(USER_CREDIT_BALANCE_CAP - 30);
+
+    const write = await creditService.addCreditsWithLedgerRow(reward(ownerId, 'cap:clamp', 100), enforced);
+
+    expect(write.creditsAdded).toBe(30);
+    expect(write.creditHolder.currentCredits).toBe(USER_CREDIT_BALANCE_CAP);
+    expect(await userBalance(ownerId)).toBe(USER_CREDIT_BALANCE_CAP);
+    const row = await CreditTransaction.findOne({ transactionId: 'cap:clamp' }).lean();
+    expect(row).toMatchObject({ credits: 30, metadata: { requestedCredits: 100, capped: true } });
+  });
+
+  it('writes a zero row for a balance already at the cap, so a replay stays idempotent', async () => {
+    const ownerId = await seedUserAt(USER_CREDIT_BALANCE_CAP);
+
+    const write = await creditService.addCreditsWithLedgerRow(reward(ownerId, 'cap:full', 100), enforced);
+    const replay = await creditService.addCreditsWithLedgerRow(reward(ownerId, 'cap:full', 100), enforced);
+
+    expect(write.creditsAdded).toBe(0);
+    expect(replay.creditTransactionId).toBeUndefined();
+    expect(await CreditTransaction.find({ transactionId: 'cap:full' }).lean()).toEqual([
+      expect.objectContaining({ credits: 0, metadata: { requestedCredits: 100, capped: true } }),
+    ]);
+    expect(await userBalance(ownerId)).toBe(USER_CREDIT_BALANCE_CAP);
+  });
+
+  it('never takes the balance past the cap under concurrent enforced additions', async () => {
+    const start = USER_CREDIT_BALANCE_CAP - 250;
+    const ownerId = await seedUserAt(start);
+
+    const writes = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        creditService.addCreditsWithLedgerRow(reward(ownerId, `cap:race:${index}`, 100), enforced)
+      )
+    );
+
+    expect(writes.reduce((sum, write) => sum + write.creditsAdded, 0)).toBe(250);
+    expect(await userBalance(ownerId)).toBe(USER_CREDIT_BALANCE_CAP);
+    const rows = await CreditTransaction.find({ transactionId: /^cap:race:/ }).lean();
+    expect(rows).toHaveLength(8);
+    expect(rows.reduce((sum, row) => sum + row.credits, 0)).toBe(250);
+  });
+
+  it('refuses an admin grant that crosses the cap and leaves nothing behind', async () => {
+    const ownerId = await seedUserAt(1_600_000);
+
+    await expect(
+      creditService.addCreditsWithLedgerRow(reward(ownerId, 'cap:refuse', 100_000), {
+        ...enforced,
+        onBalanceCapExceeded: 'refuse',
+      })
+    ).rejects.toThrow(
+      new CreditBalanceCapExceededError({
+        ownerType: CreditHolderType.User,
+        ownerId,
+        balance: 1_600_000,
+        cap: USER_CREDIT_BALANCE_CAP,
+        requestedCredits: 100_000,
+      }).message
+    );
+
+    expect(await CreditTransaction.countDocuments({ transactionId: 'cap:refuse' })).toBe(0);
+    expect(await userBalance(ownerId)).toBe(1_600_000);
+  });
+
+  it('lands a purchase past the cap', async () => {
+    const ownerId = await seedUserAt(USER_CREDIT_BALANCE_CAP);
+
+    await expect(
+      grantCreditPurchase({ userId: ownerId, paymentIntentId: 'pi_cap_test', credits: 10_000, amount: 600 })
+    ).resolves.toBe('granted');
+
+    expect(await userBalance(ownerId)).toBe(USER_CREDIT_BALANCE_CAP + 10_000);
+    expect(await CreditTransaction.findOne({ stripePaymentIntentId: 'pi_cap_test' }).lean()).toMatchObject({
+      type: 'purchase',
+      credits: 10_000,
+      status: CreditPurchaseStatus.Completed,
+    });
   });
 });

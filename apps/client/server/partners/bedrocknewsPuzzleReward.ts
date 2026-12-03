@@ -98,6 +98,7 @@ export async function rungCredits(rungs: { tier: PuzzleTier; hard: boolean }[]):
 const LEDGER_ADAPTERS = {
   db: { creditTransactions: creditTransactionRepository, creditLots: creditLotRepository },
   creditHolderMethods: userRepository,
+  balanceCap: 'enforce' as const,
 };
 
 async function sumCredits(match: Record<string, unknown>): Promise<number> {

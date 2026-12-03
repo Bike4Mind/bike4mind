@@ -115,6 +115,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
     .isSelfOrImpersonator,
   parseAdminActionReason: (value: unknown) => String(value),
   recordAdminActionFromRequest: credits.recordAdminAction,
+  auditBalanceCapRefusal: vi.fn(),
 }));
 vi.mock('@bike4mind/server-utils/models/Subscription', () => ({ subscriptionRepository: {} }));
 vi.mock('@bike4mind/server-utils/lib/subscriptions/types', () => ({

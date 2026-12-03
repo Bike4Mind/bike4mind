@@ -498,6 +498,7 @@ describe('applySignupDomainGrant', () => {
         grantedReason: 'partner signup rule partner.example',
         skipIfAnyActiveIndividual: true,
         subscriptionId: 'partner_grant_rule-1_user-1',
+        onBalanceCapExceeded: 'clamp',
       });
       expect(mockPushInvalidation).toHaveBeenCalledWith('user-1', expect.anything());
       expect(mockPushSubscriptionsInvalidation).toHaveBeenCalledWith('user-1', expect.anything());

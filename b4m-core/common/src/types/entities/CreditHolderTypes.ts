@@ -38,6 +38,20 @@ export interface ICreditHolderFlooredDebit {
   decrementCreditsFloored(ownerId: string, credits: number): Promise<number>;
 }
 
+/**
+ * Add credits without taking the balance past `cap`, in one atomic update, so concurrent grants cannot
+ * both cross it. 'clamp' adds what fits (nothing to a balance already at or over the cap); 'refuse' adds
+ * all of `credits` or nothing. Resolves null for a missing owner.
+ */
+export interface ICreditHolderCappedIncrement {
+  incrementCreditsCapped(
+    ownerId: string,
+    credits: number,
+    cap: number,
+    options: { mode: 'clamp' | 'refuse'; updateLastCreditsPurchasedAt?: boolean }
+  ): Promise<{ holder: ICreditHolder; creditsAdded: number; balanceBefore: number } | null>;
+}
+
 export enum CreditHolderType {
   User = 'User',
   Organization = 'Organization',
