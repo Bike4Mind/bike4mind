@@ -243,6 +243,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
     },
   });
   const [expirationDays, setExpirationDays] = useState<string>('never');
+  const [editedRateLimits, setEditedRateLimits] = useState({ requestsPerMinute: false, requestsPerDay: false });
 
   // Opti access can resolve after mount (entitlement fetch) or be revoked mid-session, so
   // re-seed the selection whenever the offered scopes change: a preset selection follows
@@ -285,6 +286,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
       },
     });
     setExpirationDays('never');
+    setEditedRateLimits({ requestsPerMinute: false, requestsPerDay: false });
   };
 
   const handleSubmit = () => {
@@ -306,24 +308,21 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
   // Switching key kind moves each ceiling to the new kind's default, unless the user already changed it.
   const swapRateDefaults = (
     rateLimit: CreateUserApiKeyRequest['rateLimit'],
-    from: typeof API_KEY_RATE_LIMIT_DEFAULTS,
     to: typeof API_KEY_RATE_LIMIT_DEFAULTS
   ) => ({
-    requestsPerMinute:
-      rateLimit?.requestsPerMinute === undefined || rateLimit.requestsPerMinute === from.requestsPerMinute
-        ? to.requestsPerMinute
-        : rateLimit.requestsPerMinute,
-    requestsPerDay:
-      rateLimit?.requestsPerDay === undefined || rateLimit.requestsPerDay === from.requestsPerDay
-        ? to.requestsPerDay
-        : rateLimit.requestsPerDay,
+    requestsPerMinute: editedRateLimits.requestsPerMinute
+      ? (rateLimit?.requestsPerMinute ?? to.requestsPerMinute)
+      : to.requestsPerMinute,
+    requestsPerDay: editedRateLimits.requestsPerDay
+      ? (rateLimit?.requestsPerDay ?? to.requestsPerDay)
+      : to.requestsPerDay,
   });
   const leaveMcp = (fd: CreateUserApiKeyRequest): CreateUserApiKeyRequest => {
     if (!fd.explicitScopeOnly) return fd;
     const { explicitScopeOnly: _flag, exposureCeiling: _ceiling, ...rest } = fd;
     return {
       ...rest,
-      rateLimit: swapRateDefaults(fd.rateLimit, MCP_API_KEY_RATE_LIMIT_DEFAULTS, API_KEY_RATE_LIMIT_DEFAULTS),
+      rateLimit: swapRateDefaults(fd.rateLimit, API_KEY_RATE_LIMIT_DEFAULTS),
     };
   };
   const applyPreset = (id: PresetId) =>
@@ -339,7 +338,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
       explicitScopeOnly: true,
       exposureCeiling: 'private',
       // An MCP key is charged once per tool call, so it starts with higher ceilings than an ordinary key.
-      rateLimit: swapRateDefaults(fd.rateLimit, API_KEY_RATE_LIMIT_DEFAULTS, MCP_API_KEY_RATE_LIMIT_DEFAULTS),
+      rateLimit: swapRateDefaults(fd.rateLimit, MCP_API_KEY_RATE_LIMIT_DEFAULTS),
     }));
     setExpirationDays(String(MCP_API_KEY_DEFAULT_TTL_DAYS));
   };
@@ -641,6 +640,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                           onChange={e => {
                             const val = parseInt(e.target.value);
                             if (!isNaN(val) && val >= 0) {
+                              setEditedRateLimits(edited => ({ ...edited, requestsPerMinute: true }));
                               setFormData({
                                 ...formData,
                                 rateLimit: { ...formData.rateLimit!, requestsPerMinute: val },
@@ -659,6 +659,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                           onChange={e => {
                             const val = parseInt(e.target.value);
                             if (!isNaN(val) && val >= 0) {
+                              setEditedRateLimits(edited => ({ ...edited, requestsPerDay: true }));
                               setFormData({
                                 ...formData,
                                 rateLimit: { ...formData.rateLimit!, requestsPerDay: val },
