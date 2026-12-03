@@ -141,6 +141,10 @@ export const clientSurfacesSummary = (user: Pick<AdminUserProfile, 'clientUsage'
 
 export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string; description: string }> = {
   'support:read': { label: 'Support read', description: 'View users, organizations, logs and settings.' },
+  'logs:read_restricted': {
+    label: 'Read restricted logs',
+    description: 'View model log content, moderation incident images and restricted dead-letter bodies.',
+  },
   'credits:adjust': { label: 'Adjust credits', description: 'Grant or deduct credits.' },
   'users:moderate': { label: 'Moderate users', description: 'Suspend, restrict and reinstate accounts.' },
   'users:impersonate': { label: 'Impersonate', description: 'Sign in as another user.' },

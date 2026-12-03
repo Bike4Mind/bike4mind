@@ -30,7 +30,7 @@ Open **Admin > Roles** and choose **Create from a template** to start from one o
 | Trust & Safety      | `support:read`, `users:moderate`, `keys:revoke` |
 | Platform settings   | `settings:manage`, `models:curate`              |
 
-`users:delete`, `users:impersonate` and `users:export` are in no template. Grant them directly, or add them to a custom role, only when an admin needs them.
+`users:delete`, `users:impersonate`, `users:export` and `logs:read_restricted` are in no template and are marked Sensitive, so adding one to a role asks for a second confirmation. Grant them directly, or add them to a custom role, only when an admin needs them.
 
 ## Managing roles
 

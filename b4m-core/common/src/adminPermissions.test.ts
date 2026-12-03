@@ -9,6 +9,8 @@ import {
   canAccessAdmin,
   hasAdminPermission,
   isFullAdmin,
+  MODEL_LOGS_READ,
+  MODERATION_INCIDENTS_READ,
   meetsAdminPermissionRequirement,
   missingAdminPermissionMessage,
 } from './adminPermissions';
@@ -44,6 +46,15 @@ describe('admin permissions', () => {
 
   it.each(ADMIN_ACCESS_PERMISSIONS)('opens the admin area with %s', permission => {
     expect(canAccessAdmin({ adminPermissions: [permission] })).toBe(true);
+  });
+
+  it('lets logs:read_restricted alone open the admin area and the restricted log reads', () => {
+    const reader = { adminPermissions: ['logs:read_restricted'] };
+    expect(canAccessAdmin(reader)).toBe(true);
+    expect(meetsAdminPermissionRequirement(reader, MODEL_LOGS_READ)).toBe(true);
+    expect(meetsAdminPermissionRequirement(reader, MODERATION_INCIDENTS_READ)).toBe(true);
+    expect(MODEL_LOGS_READ).toEqual(['support:read', 'logs:read_restricted']);
+    expect(MODERATION_INCIDENTS_READ).toEqual(['support:read', 'users:moderate', 'logs:read_restricted']);
   });
 
   it.each([null, undefined, {}, { isAdmin: false }, { adminPermissions: [] }])(
