@@ -15,8 +15,7 @@
  */
 
 import { isPrivateIP, isPrivateOrInternalHostname } from '@bike4mind/fab-pipeline/ssrfProtection';
-import { PinnedFetchError } from '@bike4mind/fab-pipeline/pinnedFetchError';
-import type { PinnedFetch } from '@bike4mind/fab-pipeline/ssrf';
+import type { PinnedFetch, PinnedFetchError } from '@bike4mind/fab-pipeline/ssrf';
 import dns from 'dns';
 import { promisify } from 'util';
 
@@ -193,9 +192,14 @@ async function getPinnedClient({
   return client;
 }
 
+// Matched by name: a CJS build of this file can load a second copy of the class through the dynamic import.
+function isPinnedFetchError(error: unknown): error is PinnedFetchError {
+  return error instanceof Error && error.name === 'PinnedFetchError';
+}
+
 /** True when a response body exceeded the `maxBodyBytes` cap of {@link fetchPinned}. */
 export function isResponseTooLargeError(error: unknown): boolean {
-  return error instanceof PinnedFetchError && error.code === 'size_cap';
+  return isPinnedFetchError(error) && error.code === 'size_cap';
 }
 
 /**
@@ -214,7 +218,7 @@ export async function fetchPinned(
     const client = await getPinnedClient(options);
     return await client(url, init);
   } catch (error) {
-    if (error instanceof PinnedFetchError && (error.code === 'ssrf_blocked' || error.code === 'scheme_blocked')) {
+    if (isPinnedFetchError(error) && (error.code === 'ssrf_blocked' || error.code === 'scheme_blocked')) {
       throw new SsrfError(error.message);
     }
     throw error;
