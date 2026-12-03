@@ -24,8 +24,8 @@ vi.mock('@server/middlewares/baseApi', () => {
 
 const findById = vi.hoisted(() => vi.fn().mockResolvedValue({ id: 'target' }));
 const findAllAccessible = vi.hoisted(() => vi.fn().mockResolvedValue([{ id: 'p1' }]));
-vi.mock('@bike4mind/database', () => ({
-  userRepository: { findById },
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById } }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({
   projectRepository: { shareable: { findAllAccessible } },
 }));
 

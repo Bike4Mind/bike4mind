@@ -176,7 +176,7 @@ describe('spaceService', () => {
     const run = (actor: IUserDocument) => remove(actor, { spaceId: 'space1' }, { db } as never);
 
     it('soft-deletes and revokes the live invites, owner only', async () => {
-      await run(owner);
+      await expect(run(owner)).resolves.toMatchObject({ id: 'space1' });
       expect(db.spaces.softDelete).toHaveBeenCalledWith('space1', 'owner');
       expect(db.invites.revokeAllForDocument).toHaveBeenCalledWith('space1', InviteType.Space);
       expect(db.orgDomainClaims.deleteBySpace).toHaveBeenCalledWith('space1');

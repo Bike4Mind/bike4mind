@@ -3,8 +3,7 @@ import {
   CircuitBreakerError,
   type CircuitBreakerConfig,
   type CircuitBreakerSnapshot,
-} from '@bike4mind/utils';
-import { isAxiosError } from 'axios';
+} from '@bike4mind/utils/circuitBreaker';
 import { recordCircuitBreakerTransition } from '../utils/cloudwatch';
 import { Logger } from '@bike4mind/observability';
 
@@ -76,6 +75,10 @@ const breakers = new Map<string, BreakerEntry>();
 const serverOpKey = (mcpServerName: string, operationType: OperationType) => `${mcpServerName}:${operationType}`;
 const registryKey = (tenantKey: string, serverOp: string) => `${tenantKey}|${serverOp}`;
 
+// Same check as axios's isAxiosError, without loading axios on the MCP routes.
+const isAxiosError = (error: Error): error is Error & { response?: { status?: number } } =>
+  (error as { isAxiosError?: unknown }).isAxiosError === true;
+
 /**
  * Classify whether an error represents an integration outage (counts as breaker failure)
  * vs a user-specific error (does not count).
@@ -84,6 +87,7 @@ const registryKey = (tenantKey: string, serverOp: string) => `${tenantKey}|${ser
  * 429 = rate limiting = service overloaded, counts as failure.
  * 5xx, timeouts, and network errors indicate the external service is down.
  */
+
 export function isCircuitBreakerFailure(error: Error): boolean {
   if (isAxiosError(error)) {
     const status = error.response?.status;

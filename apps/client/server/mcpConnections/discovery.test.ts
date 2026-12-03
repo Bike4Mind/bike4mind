@@ -63,7 +63,7 @@ const repo = vi.hoisted(() => ({
   }),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/ai/McpConnectionModel', () => ({
   mcpConnectionRepository: repo,
   measureStoredMcpToolsBytes: (tools: unknown[]) =>
     state.toolBytes === undefined

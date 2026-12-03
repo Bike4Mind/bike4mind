@@ -44,6 +44,9 @@ vi.mock('@bike4mind/database', async orig =>
 vi.mock('@bike4mind/database/connect', async () =>
   (await import('@server/generations/__test__/routeHarness')).connectMock()
 );
+vi.mock('@bike4mind/database/models/ai/GenerationJobModel', async orig =>
+  (await import('@server/generations/__test__/routeHarness')).generationJobModelMock(orig)
+);
 vi.mock('@bike4mind/database/models/auth/UserModel', async orig =>
   (await import('@server/generations/__test__/routeHarness')).userModelMock(orig)
 );

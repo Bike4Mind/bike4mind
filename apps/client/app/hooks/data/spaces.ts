@@ -250,7 +250,9 @@ export function useSpaceDomainSuggestions(enabled: boolean) {
     queryFn: async () =>
       (await api.get<{ suggestions: SpaceDomainSuggestion[] }>('/api/spaces/domain-suggestions')).data.suggestions,
     enabled,
-    staleTime: 5 * 60 * 1000,
+    // An owner can turn the join policy off at any time, so re-check on focus rather than show a stale offer.
+    staleTime: 60 * 1000,
+    refetchOnWindowFocus: true,
   });
 }
 

@@ -58,6 +58,16 @@
         "types": "./dist/notion/constants.d.cts",
         "default": "./dist/notion/constants.cjs"
       }
+    },
+    "./childEnv": {
+      "import": {
+        "types": "./dist/childEnv.d.mts",
+        "default": "./dist/childEnv.mjs"
+      },
+      "require": {
+        "types": "./dist/childEnv.d.cts",
+        "default": "./dist/childEnv.cjs"
+      }
     }
   },
   "files": [

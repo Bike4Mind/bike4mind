@@ -88,6 +88,9 @@ vi.mock('@bike4mind/database', () => ({
   apiKeyRepository: {},
   adminSettingsRepository: {},
 }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
+  sessionRepository: { findById: h.sessionFindById, findAllByIds: h.sessionFindAllByIds },
+}));
 vi.mock('@bike4mind/database/zero-credit-operational-usage', () => ({
   createBoundedZeroCreditOperationalUsageStore: vi.fn(),
 }));
