@@ -1226,7 +1226,13 @@ renderer drop both workarounds above and cut roughly a megabyte.
 "Approve for me" and "Full access" ask before a shell command Desktop cannot parse or fully follow.
 Known-safe Git forms retain their proved ref-change exception. Readable outbound calls and commands
 that follow web, MCP, browser or skill content run: Approve for me only stops for the specific reasons listed above
-(writes outside the shared folders, protected settings, `.env` reads, repeated calls). Explicit user
+(writes outside the shared folders, protected settings, `.env` reads, repeated calls), plus calls whose
+question is whether the user meant them: an MCP tool its server does not mark read-only and whose name
+does not only read (`get_`, `list_`, `search`...), an HTTP request with a body or a write method to a
+host other than this computer, a comment, review, close or reopen on an issue or pull request, a broad
+container prune, a package fetched and run (`pnpm dlx`, `npx pkg@version`), and discarding uncommitted
+changes (`git restore`, `git reset --hard`). Merging a pull request, deleting container volumes and an
+MCP tool whose name deletes ask in every mode, Full access included. Explicit user
 permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user
 without an OS sandbox, so these checks are not filesystem confinement.
 
