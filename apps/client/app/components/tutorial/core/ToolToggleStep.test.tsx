@@ -27,6 +27,7 @@ const { llm, config } = vi.hoisted(() => {
     config: {
       availability: undefined as Record<string, boolean> | undefined,
       modelInfo: undefined as { id: string; supportsTools: boolean }[] | undefined,
+      modelInfoFailed: false,
     },
   };
 });
@@ -37,7 +38,7 @@ vi.mock('@client/app/hooks/data/settings', () => ({
   useConfig: () => ({ data: { toolAvailability: config.availability } }),
 }));
 vi.mock('@client/app/hooks/data/useModelInfo', () => ({
-  useModelInfo: () => ({ data: config.modelInfo }),
+  useModelInfo: () => ({ data: config.modelInfo, isError: config.modelInfoFailed }),
 }));
 vi.mock('@client/app/contexts/LLMContext', async () => {
   const { useSyncExternalStore } = await import('react');
@@ -71,13 +72,14 @@ function renderStep(step: TutorialStep = STEP) {
     sheetFileId: vi.fn(),
   } satisfies TutorialStepProps;
   const view = render(<ToolToggleStep {...props} />);
-  return { ...props, ...view };
+  return { ...props, ...view, props };
 }
 
 const setup = () => {
   llm.reset();
   config.availability = undefined;
   config.modelInfo = defaultModels();
+  config.modelInfoFailed = false;
 };
 beforeEach(setup);
 
@@ -110,6 +112,30 @@ describe('ToolToggleStep', () => {
 
   it('keeps Next held back while model info has not loaded', () => {
     config.modelInfo = undefined;
+    renderStep();
+    expect(screen.getByTestId('tutorial-step-next')).toBeDisabled();
+  });
+
+  it('does not hold Next back when the model list failed to load, and completes on Next', () => {
+    config.modelInfo = undefined;
+    config.modelInfoFailed = true;
+    const { complete } = renderStep();
+    expect(screen.getByTestId('tutorial-step-next')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('tutorial-step-next'));
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('never enables Next while the model list is loading, then opens it once the load fails', () => {
+    config.modelInfo = undefined;
+    const { rerender, props } = renderStep();
+    expect(screen.getByTestId('tutorial-step-next')).toBeDisabled();
+    config.modelInfoFailed = true;
+    rerender(<ToolToggleStep {...props} />);
+    expect(screen.getByTestId('tutorial-step-next')).toBeEnabled();
+  });
+
+  it('keeps Next held back when a refetch failed but the loaded model info is still there', () => {
+    config.modelInfoFailed = true;
     renderStep();
     expect(screen.getByTestId('tutorial-step-next')).toBeDisabled();
   });
