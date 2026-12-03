@@ -76,9 +76,6 @@ it('shows the details popup for its own session on hover, with a usable CI menu'
   expect(card.textContent).toContain('feat: ladder');
   expect(el('pr-bar-branch').textContent).toBe('branch-of-agent-7');
 
-  await act(async () => el('pr-bar-open-btn').click());
-  expect(openLink).toHaveBeenCalledWith('agent-7', REF.url);
-
   await act(async () => el('pr-bar-ci-btn').click());
   const menu = el('pr-ci-menu');
   await act(async () => {
@@ -96,6 +93,22 @@ it('shows the details popup for its own session on hover, with a usable CI menu'
     );
   });
   expect(query('orchestrator-pr-card')).toBeNull();
+});
+
+it('keeps the popup content bounded: wrapping title, no dialog-only close, no tooltip width cap', async () => {
+  await themed.render(<AgentPrIndicator agentId="agent-7" pr={{ number: 42, state: 'open' }} onOpen={onOpen} />);
+  await hover();
+  const card = el('orchestrator-pr-card');
+  expect(query('orchestrator-pr-close')).toBeNull();
+  expect(query('pr-bar-refresh-btn')).toBeNull();
+  expect(query('pr-bar-open-btn')).toBeNull();
+  expect(query('pr-bar-dismiss-btn')).toBeNull();
+  const title = el('orchestrator-pr-title');
+  const style = getComputedStyle(title);
+  expect(style.whiteSpace).not.toBe('nowrap');
+  expect(style.overflow).toBe('hidden');
+  expect(card.contains(title)).toBe(true);
+  expect(getComputedStyle(card.closest('[role="tooltip"]')!).maxWidth).toBe('none');
 });
 
 it('opens the details dialog on click and closes the hover popup', async () => {

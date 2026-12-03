@@ -18,6 +18,7 @@ export function AgentPrDetails({
   titleId,
   onDismissed,
   onOpenLink,
+  compact = false,
 }: {
   sessionId: string;
   /** The line under the heading; the PR's own title when not given. */
@@ -25,6 +26,8 @@ export function AgentPrDetails({
   titleId?: string;
   onDismissed(): void;
   onOpenLink?: BuiltInBrowserOpener;
+  /** The hover card: no refresh, open or hide buttons; the dialog keeps them. */
+  compact?: boolean;
 }) {
   const [state, setState] = useState<PrBarState | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -84,7 +87,19 @@ export function AgentPrDetails({
       <DialogTitle id={titleId} sx={{ pr: 3 }}>
         Pull request
       </DialogTitle>
-      <Typography level="body-sm" textColor="text.secondary" noWrap>
+      <Typography
+        level="body-sm"
+        textColor="text.secondary"
+        data-testid="orchestrator-pr-title"
+        sx={{
+          minWidth: 0,
+          overflow: 'hidden',
+          overflowWrap: 'anywhere',
+          display: '-webkit-box',
+          WebkitBoxOrient: 'vertical',
+          WebkitLineClamp: 3,
+        }}
+      >
         {title ?? (visible ? state.snapshot?.title : undefined) ?? ''}
       </Typography>
       {refreshError && (
@@ -127,6 +142,7 @@ export function AgentPrDetails({
           }}
           onSetOption={(option, enabled) => action(() => window.b4m.pullRequests.setOption(sessionId, option, enabled))}
           onOpenLink={onOpenLink}
+          hideControls={compact}
         />
       )}
     </>

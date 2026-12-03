@@ -72,6 +72,7 @@ export function PrStatusBar({
   onRefresh,
   onSetOption,
   onOpenLink,
+  hideControls = false,
 }: {
   state: PrBarState | null;
   onDismiss: () => Promise<PrActionResult>;
@@ -79,6 +80,8 @@ export function PrStatusBar({
   onSetOption: (option: PrOption, enabled: boolean) => Promise<PrActionResult>;
   /** Opens a link in this conversation's built-in browser; without it, links go to the system browser. */
   onOpenLink?: BuiltInBrowserOpener;
+  /** Leaves the refresh, open and hide buttons out, for a hover card that has no room for them. */
+  hideControls?: boolean;
 }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const theme = useTheme();
@@ -125,7 +128,7 @@ export function PrStatusBar({
 
         {/* A merged PR cannot change again; a closed one can be reopened, and only this notices. The
           fix line's "then refresh" needs the button whatever the PR's state. */}
-        {(!merged || fix) && (
+        {!hideControls && (!merged || fix) && (
           <Tooltip title="Refresh" size="sm" variant="soft">
             <IconButton
               size="sm"
@@ -141,31 +144,35 @@ export function PrStatusBar({
           </Tooltip>
         )}
 
-        <Tooltip title={`Open in built-in browser. ${SYSTEM_BROWSER_HINT}.`} size="sm" variant="soft">
-          <IconButton
-            size="sm"
-            variant="plain"
-            color="neutral"
-            onClick={event => routePrLink(binding.url, event, onOpenLink)}
-            aria-label="Open pull request in built-in browser"
-            data-testid="pr-bar-open-btn"
-          >
-            <ExternalLinkIcon />
-          </IconButton>
-        </Tooltip>
+        {!hideControls && (
+          <Tooltip title={`Open in built-in browser. ${SYSTEM_BROWSER_HINT}.`} size="sm" variant="soft">
+            <IconButton
+              size="sm"
+              variant="plain"
+              color="neutral"
+              onClick={event => routePrLink(binding.url, event, onOpenLink)}
+              aria-label="Open pull request in built-in browser"
+              data-testid="pr-bar-open-btn"
+            >
+              <ExternalLinkIcon />
+            </IconButton>
+          </Tooltip>
+        )}
 
-        <Tooltip title="Hide for this conversation" size="sm" variant="soft">
-          <IconButton
-            size="sm"
-            variant="plain"
-            color="neutral"
-            onClick={() => void onDismiss().then(result => setActionError(result.ok ? null : result.error))}
-            aria-label="Hide pull request"
-            data-testid="pr-bar-dismiss-btn"
-          >
-            <CloseIcon />
-          </IconButton>
-        </Tooltip>
+        {!hideControls && (
+          <Tooltip title="Hide for this conversation" size="sm" variant="soft">
+            <IconButton
+              size="sm"
+              variant="plain"
+              color="neutral"
+              onClick={() => void onDismiss().then(result => setActionError(result.ok ? null : result.error))}
+              aria-label="Hide pull request"
+              data-testid="pr-bar-dismiss-btn"
+            >
+              <CloseIcon />
+            </IconButton>
+          </Tooltip>
+        )}
       </Stack>
 
       {fix ? (

@@ -90,7 +90,8 @@ export function AgentPrIndicator({
       modifiers={[{ name: 'offset', options: { offset: [0, 4] } }]}
       variant="outlined"
       // The card holds buttons; the popper root otherwise ignores the pointer.
-      sx={{ zIndex: 'popup', p: 1, pointerEvents: 'auto' }}
+      // Joy caps a tooltip at 315px, narrower than the 440px card, which then overflowed the border.
+      sx={{ zIndex: 'popup', p: 1, pointerEvents: 'auto', maxWidth: 'none', overflow: 'hidden' }}
       title={
         <Box
           onPointerDown={event => event.stopPropagation()}
@@ -101,10 +102,19 @@ export function AgentPrIndicator({
           onMouseLeave={closeCard}
           data-testid="orchestrator-pr-card"
           data-session-id={agentId}
-          sx={{ width: 440, maxWidth: 'calc(100vw - 32px)', display: 'flex', flexDirection: 'column', gap: 1 }}
+          sx={{
+            width: 440,
+            maxWidth: 'calc(100vw - 32px)',
+            minWidth: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 1,
+            '& > *': { minWidth: 0 },
+          }}
         >
           <AgentPrDetails
             sessionId={agentId}
+            compact
             onDismissed={closeCard}
             onOpenLink={openLink && (url => openLink(agentId, url))}
           />
