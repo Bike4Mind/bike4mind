@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Box, Button, Chip, FormControl, FormLabel, Input, Option, Select, Stack, Typography } from '@mui/joy';
 import { toast } from 'sonner';
-import { INVITE_HOSTNAME_PATTERN, MAX_INVITE_ALLOWED_DOMAINS } from '@bike4mind/common';
+import { INVITE_HOSTNAME_PATTERN, MAX_INVITE_ALLOWED_DOMAINS, MAX_ORG_LINK_AVAILABLE } from '@bike4mind/common';
 import {
   useCreateSpaceInviteLink,
   useRevokeSpaceInviteLink,
@@ -22,6 +22,10 @@ const linkStatus = (link: SpaceInviteLink): string => {
   if (link.remaining <= 0) return 'Used up';
   return 'Active';
 };
+
+/** A link minted without a cap is stored at the maximum, so a full count at that size reads as no limit. */
+export const joinsLeftLabel = (link: Pick<SpaceInviteLink, 'accepted' | 'remaining'>): string =>
+  link.remaining + link.accepted >= MAX_ORG_LINK_AVAILABLE ? 'no limit' : `${Math.max(link.remaining, 0)} left`;
 
 /** Expiry for a link of `days`, held a minute under the 90-day cap so client/server clock skew cannot tip it over. */
 export const linkExpiry = (days: number, now = Date.now()): string => {
@@ -141,7 +145,8 @@ const SpaceLinksTab: React.FC<{ spaceId: string }> = ({ spaceId }) => {
                 {status}
               </Chip>
               <Typography level="body-sm" sx={{ flex: 1, minWidth: 0 }} noWrap>
-                {link.accepted} joined, {Math.max(link.remaining, 0)} left
+                {link.createdAt && `Created ${new Date(link.createdAt).toLocaleDateString()} - `}
+                {link.accepted} joined, {joinsLeftLabel(link)}
                 {link.expiresAt && ` - expires ${new Date(link.expiresAt).toLocaleDateString()}`}
                 {link.allowedDomains.length > 0 && ` - ${link.allowedDomains.join(', ')} only`}
               </Typography>

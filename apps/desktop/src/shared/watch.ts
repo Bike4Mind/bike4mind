@@ -63,6 +63,11 @@ export interface WatchSnapshot {
   orchestrations: WatchOrchestration[];
   /** Oldest first. */
   pending: WatchPending[];
+  /**
+   * This computer's host is not connected (starting, reconnecting, failed), so nothing is known
+   * about its sessions: the rest of the snapshot is empty rather than the last one seen.
+   */
+  hostUnavailable?: true;
 }
 
 /** 1 while the orchestrating session itself waits on the user: countAgentStates' `parentsNeedingYou`. */
@@ -76,6 +81,8 @@ export const EMPTY_WATCH_SNAPSHOT: WatchSnapshot = {
   orchestrations: [],
   pending: [],
 };
+
+export const UNAVAILABLE_WATCH_SNAPSHOT: WatchSnapshot = { ...EMPTY_WATCH_SNAPSHOT, hostUnavailable: true };
 
 export interface WatchSnapshotInput {
   sessions: readonly ChatSessionSummary[];

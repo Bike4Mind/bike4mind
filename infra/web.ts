@@ -51,6 +51,7 @@ import {
 } from './eventBus';
 import { youngAccountSpendAlertDeadLetter } from './youngAccountSpendAlertDeadLetter';
 import { apiProbeDetectorDeadLetter } from './apiProbeDetectorDeadLetter';
+import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSweepDeadLetter';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
@@ -61,6 +62,8 @@ import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
 import { businessMetricAlertsDLQ } from './businessMetricAlerts';
 import { sideAppHealthAlertsDLQ } from './sideAppHealthAlerts';
+import { statusTickDLQ } from './statusPage';
+import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { dlqAlarmHandlerDlq } from './dlqAlarmHandlerDeadLetter';
 import { mcpHandler } from './mcp';
 import { remoteMcpHandler } from './remoteMcp';
@@ -292,6 +295,9 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
         'young-account-spend-alert': youngAccountSpendAlertDeadLetter.queue.url,
       }),
       ...(apiProbeDetectorDeadLetter && { 'api-probe-detector': apiProbeDetectorDeadLetter.queue.url }),
+      ...(detectionClearCaseDigestDeadLetter && {
+        'detection-clear-case-digest': detectionClearCaseDigestDeadLetter.queue.url,
+      }),
       ...(imageModerationReviewSweepDeadLetter && {
         'image-moderation-review-sweep': imageModerationReviewSweepDeadLetter.queue.url,
       }),
@@ -308,6 +314,10 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       ...(organizationRetentionDeadLetter && { 'organization-retention': organizationRetentionDeadLetter.queue.url }),
       ...(businessMetricAlertsDLQ && { 'business-metric-alerts': businessMetricAlertsDLQ.url }),
       ...(sideAppHealthAlertsDLQ && { 'side-app-health-alerts': sideAppHealthAlertsDLQ.url }),
+      ...(statusTickDLQ && { 'status-tick': statusTickDLQ.url }),
+      ...(integrationHealthCheckDeadLetter && {
+        'integration-health-check': integrationHealthCheckDeadLetter.queue.url,
+      }),
     }),
     // This raw AWS queue retains its existing provider-assigned physical name.
     ...(dlqAlarmHandlerDlq && { 'alarm-handler': dlqAlarmHandlerDlq.url }),

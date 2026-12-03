@@ -4,8 +4,9 @@ import {
   API_KEY_RATE_LIMIT_MAX_PER_DAY,
   IUserApiKeyRateLimit,
   IUserApiKeyRepository,
+  NotFoundError,
+  secureParameters,
 } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 
 /**

@@ -3,7 +3,7 @@ import React from 'react';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { InviteType, IInviteDocumentWithDetails } from '@bike4mind/common';
-import { acceptDocument } from '@client/app/utils/invitesAPICalls';
+import { acceptDocument, fetchUserInvites } from '@client/app/utils/invitesAPICalls';
 import { useAcceptDocument, useGetUserInvites, useRespondToInvites } from './invites';
 
 const { mockPost, mockToast } = vi.hoisted(() => ({
@@ -32,6 +32,25 @@ describe('useGetUserInvites', () => {
     const { result } = renderHook(() => useGetUserInvites(''), { wrapper });
 
     await waitFor(() => expect(result.current.data?.map(i => i.id)).toEqual(['future', 'none']));
+  });
+
+  it("refetches on mount within staleTime only when refetchOnMount is 'always'", async () => {
+    vi.mocked(fetchUserInvites).mockResolvedValue([]);
+    const mountCount = async (opts?: { refetchOnMount: 'always' }) => {
+      vi.mocked(fetchUserInvites).mockClear();
+      const queryClient = new QueryClient();
+      queryClient.setQueryData(['invites', 'inbox'], [invite('cached')]);
+      const wrapper = ({ children }: { children: React.ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      );
+      // Fresh data is younger than staleTime, so a plain mount serves the cache.
+      renderHook(() => useGetUserInvites('u1', opts), { wrapper });
+      await new Promise(r => setTimeout(r, 20));
+      return vi.mocked(fetchUserInvites).mock.calls.length;
+    };
+
+    expect(await mountCount()).toBe(0);
+    expect(await mountCount({ refetchOnMount: 'always' })).toBe(1);
   });
 });
 

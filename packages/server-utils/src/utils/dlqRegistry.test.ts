@@ -50,6 +50,7 @@ const mockDlqUrls = vi.hoisted(() => ({
     [
       'young-account-spend-alert',
       'api-probe-detector',
+      'detection-clear-case-digest',
       'cloud-security-scan',
       'image-moderation-review-sweep',
       'spend-monitor',
@@ -70,6 +71,8 @@ const mockDlqUrls = vi.hoisted(() => ({
       'completion-events',
       'business-metric-alerts',
       'side-app-health-alerts',
+      'status-tick',
+      'integration-health-check',
       'alarm-handler',
     ].map(label => [label, `https://sqs.us-east-2.amazonaws.com/123456789/${label}`])
   ),
@@ -219,6 +222,7 @@ describe('dlqRegistry', () => {
       expect(byLabel('spend-monitor')).toBeUndefined();
       expect(byLabel('young-account-spend-alert')).toBeUndefined();
       expect(byLabel('api-probe-detector')).toBeUndefined();
+      expect(byLabel('detection-clear-case-digest')).toBeUndefined();
     });
 
     it('includes tavern-heartbeat entry', () => {

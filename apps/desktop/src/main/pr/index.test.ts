@@ -36,6 +36,7 @@ function register(
 ): PrChatHooks {
   registerPullRequests({
     path: '/unused',
+    reviewsPath: '/unused-reviews',
     autoFixAttemptsPath: '/unused-attempts',
     chat: chat as never,
     store: { get: async () => session } as never,

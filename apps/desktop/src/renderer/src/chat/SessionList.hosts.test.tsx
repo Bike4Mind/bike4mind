@@ -60,7 +60,6 @@ function list(
       onToggleCollapsed={() => {}}
       onSelect={() => {}}
       onCreate={() => {}}
-      onOpenArtifacts={() => {}}
       onCreateInProject={() => {}}
       onCreateInSection={() => {}}
       onDelete={() => {}}

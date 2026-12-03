@@ -1,5 +1,13 @@
 import { basename } from 'node:path';
-import { withoutWrappers } from '../tools/shellScan';
+import {
+  commandWords,
+  CONTAINER_CLIS,
+  ghApiMethod,
+  gitSubcommandIndex,
+  operands,
+  VALUED_GH_OPTIONS,
+  VALUED_PACKAGE_OPTIONS,
+} from './commandWords';
 import type { ApprovalPrompt } from '../tools/types';
 import type { ApprovalReasonCode, CodedReason } from './approvalReasons';
 
@@ -43,6 +51,8 @@ const FLOOR_CODES: ReadonlySet<ApprovalReasonCode> = new Set<ApprovalReasonCode>
   'credential-outbound',
   'credential-write',
   'environment-dump',
+  'pr-merge',
+  'volume-delete',
 ]);
 
 /** Whether a reason code is a floor item: an ask no saved rule or mode can settle. */
@@ -161,104 +171,17 @@ export function shellFloorReasons(facts: ShellFloorFacts): CodedReason[] {
       add('force-push', 'Force-pushes to a default or unnamed branch, which can overwrite work others share.');
     }
     if (dumpsEnvironment(words, wrapped)) add('environment-dump', 'Prints the whole environment, secrets included.');
+    if (mergesPullRequest(words)) add('pr-merge', 'Merges a pull request into a branch others share.');
+    if (deletesContainerData(words)) {
+      add('volume-delete', 'Deletes container volumes, whose data cannot be brought back.');
+    }
   }
   return reasons;
-}
-
-/** A redirect operator on its own (`>`, `2>>`, `&>`), whose target is the next word. */
-const REDIRECT_OPERATOR = /^(\d*|&)(>>?|<|>&|<&)$/;
-/** A redirect with its target attached (`>out.txt`, `2>/dev/null`). */
-const ATTACHED_REDIRECT = /^(\d*|&)(>>?|<|>&|<&)\S/;
-
-/**
- * The command words as run: redirects and leading `VAR=value` assignments dropped, wrappers such as
- * `nice`, `timeout 60` and `env X=1` stepped past (the scan's own reading), quotes stripped.
- */
-function commandWords(text: string): { words: string[]; wrapped: string[] } {
-  const tokens = text
-    .trim()
-    .split(/\s+/)
-    .filter(word => word.length > 0);
-  const kept: string[] = [];
-  for (let index = 0; index < tokens.length; index += 1) {
-    if (REDIRECT_OPERATOR.test(tokens[index])) index += 1;
-    else if (!ATTACHED_REDIRECT.test(tokens[index])) kept.push(tokens[index]);
-  }
-  let start = 0;
-  while (start < kept.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(kept[start])) start += 1;
-  const wrapped = kept.slice(start).map(unquoted);
-  const rest = withoutWrappers(kept.slice(start)).map(unquoted);
-  if (rest.length > 0) rest[0] = basename(rest[0]);
-  let words = rest;
-  // A runner may launch another (`npx pnpm exec ...`); a few steps cover any real chain.
-  for (let depth = 0; depth < 3; depth += 1) {
-    const launched = launchedCommand(words);
-    if (launched === null) break;
-    words = launched;
-  }
-  return { words, wrapped };
-}
-
-const PACKAGE_RUNNERS = new Set(['npx', 'pnpx', 'bunx']);
-const RUNNER_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
-const RUN_SUBCOMMANDS = new Set(['exec', 'dlx', 'x']);
-
-/**
- * The words of the tool a package runner launches, or null when `words` is not a runner call:
- * `npx -y changeset publish`, `npx -p pkg tool`, `pnpm --filter app exec ...`, `npm exec -- npm publish`.
- */
-function launchedCommand(words: readonly string[]): string[] | null {
-  const [program] = words;
-  let index = 1;
-  if (RUNNER_MANAGERS.has(program)) {
-    while (index < words.length && words[index].startsWith('-')) {
-      index += VALUED_PACKAGE_OPTIONS.has(words[index]) ? 2 : 1;
-    }
-    if (!RUN_SUBCOMMANDS.has(words[index] ?? '')) return null;
-    index += 1;
-  } else if (!PACKAGE_RUNNERS.has(program)) {
-    return null;
-  }
-  while (index < words.length && words[index].startsWith('-')) {
-    if (words[index] === '--') {
-      index += 1;
-      break;
-    }
-    index += VALUED_RUNNER_OPTIONS.has(words[index]) ? 2 : 1;
-  }
-  return index < words.length ? [basename(words[index]), ...words.slice(index + 1)] : null;
-}
-
-const unquoted = (word: string): string => word.replace(/^(['"])(.*)\1$/, '$2');
-
-/** Arguments that are not options, minus the values of the `valued` options before them. */
-function operands(words: readonly string[], valued: ReadonlySet<string> = new Set()): string[] {
-  const out: string[] = [];
-  for (let index = 1; index < words.length; index += 1) {
-    if (valued.has(words[index])) index += 1;
-    else if (!words[index].startsWith('-')) out.push(words[index]);
-  }
-  return out;
 }
 
 function isCredentialFile(path: string): boolean {
   const name = basename(path);
   return /^\.env(\..+)?$/.test(name) && !/\.(example|sample|template|dist)$/.test(name);
-}
-
-const GIT_INFO_OPTIONS: ReadonlySet<string> = new Set(['-h', '--help', '-v', '--version']);
-
-function gitSubcommandIndex(words: readonly string[]): number {
-  if (words[0] !== 'git') return -1;
-  // Global options with a value of their own; the subcommand is the first other non-option word.
-  const valued = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path']);
-  for (let index = 1; index < words.length; index += 1) {
-    // git prints help or its version for these and runs no subcommand.
-    if (GIT_INFO_OPTIONS.has(words[index])) return -1;
-    if (valued.has(words[index])) index += 1;
-    else if (!words[index].startsWith('-')) return index;
-  }
-  return -1;
 }
 
 function isGitClean(words: readonly string[]): boolean {
@@ -268,19 +191,6 @@ function isGitClean(words: readonly string[]): boolean {
 }
 
 const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'changeset', 'lerna', 'poetry', 'uv', 'cargo']);
-/** Package-manager options that take the next word as their value. */
-const VALUED_PACKAGE_OPTIONS: ReadonlySet<string> = new Set([
-  '--filter',
-  '-F',
-  '--workspace',
-  '-w',
-  '--cwd',
-  '-C',
-  '--dir',
-  '--prefix',
-]);
-/** Package-runner options that take the next word as their value (`npx -p pkg tool`). */
-const VALUED_RUNNER_OPTIONS: ReadonlySet<string> = new Set([...VALUED_PACKAGE_OPTIONS, '-p', '--package']);
 function publishes(words: readonly string[]): boolean {
   const [program] = words;
   const args = operands(words);
@@ -299,15 +209,21 @@ function publishes(words: readonly string[]): boolean {
   return false;
 }
 
-/** The `-X`/`--method` value of a `gh api` call, upper-cased. */
-function ghApiMethod(words: readonly string[]): string | null {
-  for (let index = 1; index < words.length; index += 1) {
-    const word = words[index];
-    if (word === '-X' || word === '--method') return (words[index + 1] ?? '').toUpperCase();
-    const joined = /^(?:-X|--method=)(.+)$/.exec(word);
-    if (joined) return joined[1].toUpperCase();
-  }
-  return null;
+/** `gh pr merge` or `glab mr merge`, not just its help. */
+function mergesPullRequest(words: readonly string[]): boolean {
+  const [program] = words;
+  if (words.includes('--help') || words.includes('-h')) return false;
+  if (program === 'gh') return operands(words, VALUED_GH_OPTIONS).slice(0, 2).join(' ') === 'pr merge';
+  if (program === 'glab') return operands(words, VALUED_GH_OPTIONS).slice(0, 2).join(' ') === 'mr merge';
+  return false;
+}
+
+/** `docker volume rm|prune`, or a `system prune` that takes the volumes with it. */
+function deletesContainerData(words: readonly string[]): boolean {
+  if (!CONTAINER_CLIS.has(words[0])) return false;
+  const [group, verb] = operands(words);
+  if (group === 'volume') return verb === 'rm' || verb === 'remove' || verb === 'prune';
+  return group === 'system' && verb === 'prune' && words.includes('--volumes');
 }
 
 const CLOUD_DELETE = /^(delete|delete-.+|remove-.+|terminate-.+|deregister-.+|destroy|rm|rb|uninstall)$/;
@@ -363,8 +279,8 @@ const FORCE_OPTION = /^(-f|--force|--force-with-lease(=.*)?|--force-if-includes|
 
 /**
  * A forced push whose destinations are not all plainly named branches the agent may rewrite: a
- * default-like branch, a pattern, a qualified ref, HEAD, or no destination at all (git then picks
- * one the scan cannot see). `push` is the target the scan read, when it read one.
+ * default-like branch, a pattern, a qualified ref, HEAD, a word filled at run time, or no destination
+ * at all (git then picks one the scan cannot see). `push` is the target the scan read, when it read one.
  */
 function forcesSharedBranch(
   push: { destinations: readonly string[]; force: boolean } | undefined,
@@ -390,6 +306,8 @@ function forcesSharedBranch(
       branch === '@' ||
       branch === 'HEAD' ||
       branch.includes('*') ||
+      // A word the shell fills at run time may name any branch.
+      /[$`]/.test(branch) ||
       /^(refs|heads|remotes|tags)\//.test(branch) ||
       SHARED_BRANCHES.test(branch)
     );

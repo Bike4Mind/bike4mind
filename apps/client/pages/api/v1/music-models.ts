@@ -1,7 +1,7 @@
 /** GET /api/v1/music-models - the music models this caller can use right now. */
 import { listMusicModelsContract } from '@bike4mind/common';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
-import { getMusicJobDeps } from '@bike4mind/server-utils/generationJobs/wiring';
+import { getMusicModelAvailabilityDeps } from '@bike4mind/server-utils/generationJobs/modelAvailability';
 import { listUsableMusicModels } from '@bike4mind/server-utils/musicGenerations/listUsableMusicModels';
 import { filterAdmittedMediaModels } from '@bike4mind/server-utils/billing/assertMediaModelAdmission';
 import { resolveMediaBillingOrgId } from '@server/billing/resolveMediaBillingOrgId';
@@ -14,7 +14,7 @@ const handler = nextRouteForContract(listMusicModelsContract, {
   res.json({
     models: await filterAdmittedMediaModels(
       req.user,
-      await listUsableMusicModels(req.user.id, getMusicJobDeps()),
+      await listUsableMusicModels(req.user.id, getMusicModelAvailabilityDeps()),
       await resolveMediaBillingOrgId(req, undefined)
     ),
   })

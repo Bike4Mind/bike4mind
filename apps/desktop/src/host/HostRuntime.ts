@@ -14,7 +14,8 @@ import type {
   SendMessageRequest,
 } from '@shared/chat';
 import type { PendingTaskDecision, TaskDecisionAnswer } from '@shared/orchestration';
-import type { SessionSettingsPatch } from '@shared/hostProtocol';
+import type { OpenTurn, SessionSettingsPatch } from '@shared/hostProtocol';
+import type { UserTaskAction } from '@shared/orchestration';
 import type { AttachmentStore } from '../main/chat/AttachmentStore';
 import { attachFilePath } from '../main/chat/filePathLinks';
 import { attachStoredImage } from '../main/chat/imageMenuIpc';
@@ -27,6 +28,7 @@ import { ModelPreference } from '../main/chat/ModelPreference';
 import { ApprovalLog } from '../main/chat/permissions/ApprovalLog';
 import { DependencyInstaller } from '../main/chat/project/dependencyInstall';
 import { inspectProject } from '../main/chat/project/inspectProject';
+import { parseSkillsScope, skillsTrustTargetSchema } from '../main/chat/skills/scope';
 import { RecentFolderStore } from '../main/chat/project/RecentFolderStore';
 import { folderToRemember } from '../main/chat/project/recentFolderToRecord';
 import { PromptCacheTtlPreference } from '../main/chat/PromptCacheTtlPreference';
@@ -36,16 +38,18 @@ import { archiveFromSidebar, type ArchiveDecision, type SessionArchiveResult } f
 import { SessionActivity } from '../main/chat/SessionActivity';
 import { BackgroundJobsFeed } from '../main/chat/backgroundJobsFeed';
 import { BACKGROUND_EXIT_HOLD_MS } from '../main/chat/backgroundWake';
-import { sessionScopeForChat } from '../main/chat/sessionScope';
+import { sessionScopeForChat, sessionScopeKey } from '../main/chat/sessionScope';
 import { SessionEventLog } from '../main/chat/SessionEventLog';
 import { SessionStore } from '../main/chat/SessionStore';
 import { TurnExtensionsPreference } from '../main/chat/TurnExtensionsPreference';
 import { ApprovalJudgePreference, parseApprovalJudgeOverride } from '../main/chat/permissions/approvalJudge';
+import { ShellSandboxPreference } from '../main/chat/ShellSandboxPreference';
 import { AccessStore } from '../main/chat/tools/AccessStore';
 import { ApprovalGate } from '../main/chat/tools/ApprovalGate';
 import { BackgroundProcessRegistry } from '../main/chat/tools/BackgroundProcessRegistry';
 import { ForegroundCommandRegistry } from '../main/chat/tools/ForegroundCommandRegistry';
 import { keepSessionWritesIn } from '../main/chat/tools/sessionScripts';
+import { LocalUsageService } from '../main/usage/LocalUsageService';
 import { browseDirectory, type BrowseDirectoryResult } from './fs/browseDirectory';
 import { startupSweep } from './recovery/startupSweep';
 import { AttachmentUploads } from './attachments/AttachmentUploads';
@@ -56,6 +60,7 @@ import {
   type StoredAttachmentContent,
 } from './attachments/storedAttachmentContent';
 import type { SessionPageRequest } from '@shared/sessionPage';
+import { NO_SKILLS, type SkillsScope, type SkillsState } from '@shared/skills';
 import type {
   HostAuth,
   HostCollaborators,
@@ -120,6 +125,7 @@ export class HostRuntime {
   readonly store: SessionStore;
   readonly access: AccessStore;
   readonly turnExtensions: TurnExtensionsPreference;
+  readonly shellSandbox: ShellSandboxPreference;
   readonly approvals: ApprovalGate;
   readonly approvalLog: ApprovalLog;
   readonly activity: SessionActivity;
@@ -143,10 +149,12 @@ export class HostRuntime {
   readonly attachments: AttachmentStore | null;
   /** Uploads into `attachments`; null with it. */
   readonly uploads: AttachmentUploads | null;
+  /** Self-hosted model usage from the stored conversations; one scan per scope serves every client. */
+  readonly localUsage: LocalUsageService;
 
   constructor(options: HostRuntimeOptions) {
     const { environment, events, auth, logger, protection, machine = {}, collaborators = {}, hooks = {} } = options;
-    const { pullRequests, ...passedThrough } = collaborators;
+    const { pullRequests, modelServerNames, ...passedThrough } = collaborators;
     const dataDirectory = environment.dataDirectory;
     this.pullRequests = pullRequests;
     this.spareWorktrees = passedThrough.spareWorktrees;
@@ -201,12 +209,23 @@ export class HostRuntime {
       async scope => this.agentsRecovered((await startupSweep(scope, { logger })).blockedTasks)
     );
     keepSessionWritesIn(this.store);
+    this.localUsage = new LocalUsageService({
+      logger,
+      scan: force => this.store.localUsage(force),
+      scopeKey: () => {
+        const scope = sessionScopeForChat(auth.getState());
+        return scope ? sessionScopeKey(scope) : null;
+      },
+      // A host with no saved model servers names each server by its runtime id.
+      serverNames: modelServerNames ?? (async () => new Map()),
+    });
     this.access = new AccessStore(join(dataDirectory, 'tool-access.json'));
     this.turnExtensions = new TurnExtensionsPreference(join(dataDirectory, 'turn-extensions.json'));
     const approvalJudge = new ApprovalJudgePreference(
       join(dataDirectory, 'approval-judge.json'),
       APPROVAL_JUDGE_OVERRIDE
     );
+    this.shellSandbox = new ShellSandboxPreference(join(dataDirectory, 'shell-sandbox.json'));
 
     // Declared before the two things that feed it, because both take it as a constructor
     // argument: the gate reports who is waiting on the user, the service reports who is
@@ -272,6 +291,7 @@ export class HostRuntime {
       modelMemory: modelPreference,
       turnExtensions: () => this.turnExtensions.read(),
       approvalJudge: () => approvalJudge.read(),
+      shellSandbox: () => this.shellSandbox.read(),
       approvals: this.approvals,
       approvalLog: this.approvalLog,
       background: this.background,
@@ -299,14 +319,7 @@ export class HostRuntime {
       eventLog: this.eventLog,
       isDeviceLocal: () => sessionScopeForChat(auth.getState())?.local === true,
       getEnvironmentUrl: () => auth.getState().environment.url,
-      emit: event => {
-        events.streamEvent(event);
-        try {
-          hooks.observeStream?.(event);
-        } catch {
-          logger.warn('FLEET: activity observer failed');
-        }
-      },
+      emit: event => events.streamEvent(event),
       summaryChanged: summary => events.sessionSummary(summary),
       taskDecisionsChanged: decisions => events.taskDecisions(decisions),
       loopChanged: (sessionId, state) => events.loopChanged(sessionId, state),
@@ -362,6 +375,25 @@ export class HostRuntime {
     return inspectProject(directory);
   }
 
+  /**
+   * This host's skills for a session or draft here; see ChatService.listSkills. Folders are held
+   * to the rules the local IPC applies (parseSkillsScope): absolute, resolved, or nothing listed.
+   */
+  async listSkills(raw: SkillsScope): Promise<SkillsState> {
+    const scope = parseSkillsScope(raw);
+    return scope ? this.service.listSkills(scope) : NO_SKILLS;
+  }
+
+  async setProjectSkillsTrusted(
+    raw: SkillsScope,
+    trusted: boolean,
+    expectedProjectDirectory: string
+  ): Promise<SkillsState> {
+    const scope = parseSkillsScope(raw);
+    const target = skillsTrustTargetSchema.safeParse(expectedProjectDirectory);
+    return scope && target.success ? this.service.setProjectSkillsTrusted(scope, trusted, target.data) : NO_SKILLS;
+  }
+
   listRecentFolders(): Promise<RecentFolder[]> {
     return this.recentFolders.list();
   }
@@ -404,7 +436,15 @@ export class HostRuntime {
 
   /** Archiving a parent with sub-sessions needs `decision.confirmed`; without it the result carries the question. */
   setSessionArchived(sessionId: string, archived: boolean, decision?: ArchiveDecision): Promise<SessionArchiveResult> {
-    return archiveFromSidebar(this.service, this.store, sessionId, archived, decision);
+    const reviews = this.pullRequests?.().reviews;
+    return archiveFromSidebar(
+      this.service,
+      this.store,
+      sessionId,
+      archived,
+      decision,
+      reviews && (id => reviews.recordOf(id))
+    );
   }
 
   /** `allowDiscard` only from a client that showed what cleanup discards; see ChatService.deleteSession. */
@@ -444,6 +484,26 @@ export class HostRuntime {
   /** With `messageId`, refused unless that is still the reply a regenerate would replace. */
   regenerateReply(sessionId: string, messageId?: string) {
     return this.service.regenerateReply(sessionId, messageId);
+  }
+
+  /** `/clear`: refused as a result, never thrown; see ContextBoundaryResult. */
+  clearContext(sessionId: string) {
+    return this.service.clearContext(sessionId);
+  }
+
+  /** `/compact`: all or nothing, and refused while a turn is replying. */
+  compactContext(sessionId: string, focus?: string) {
+    return this.service.compactContext(sessionId, focus);
+  }
+
+  /** Null for an unknown session. */
+  setSessionPinned(sessionId: string, pinned: boolean) {
+    return this.service.setSessionPinned(sessionId, pinned);
+  }
+
+  /** The user's decision about a worker's task (never the worker's report); throws a plain error when it cannot apply. */
+  actOnTask(sessionId: string, action: UserTaskAction) {
+    return this.service.actOnTask(null, sessionId, action);
   }
 
   /** Null for an unknown session. */
@@ -542,6 +602,11 @@ export class HostRuntime {
 
   async draftDefaults() {
     return this.store.defaultsForNewSession(await this.service.modelForNewSession());
+  }
+
+  /** Where the session's running turn starts in its event log; see session/turnCursor. */
+  turnCursor(sessionId: string): OpenTurn | null {
+    return this.eventLog.turnCursor(sessionId, this.activity.turnInProgress(sessionId));
   }
 
   listModels(force: boolean | 'local') {

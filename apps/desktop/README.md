@@ -872,7 +872,8 @@ groups with per-group actions (new session, search, settings) and a leading stat
   global subscription to main's stream events, not the open conversation, so a session replying in
   the background shows as running.
 
-**Artifacts** opens a searchable grid of the artifacts created by this app across your machines.
+**Artifacts** on the app rail (Cmd+4, or Ctrl+4 on Windows and Linux) opens a searchable grid of
+the artifacts created by this app across your machines.
 Thumbnails load as cards approach the viewport; select a card to view it or share its live link.
 Use Back or Escape to return to the grid. **Refresh** reloads the list and thumbnail bodies after
 an edit in the web app. Search, filters and counts cover the newest 100 artifacts at most.
@@ -1225,9 +1226,23 @@ renderer drop both workarounds above and cut roughly a megabyte.
 "Approve for me" and "Full access" ask before a shell command Desktop cannot parse or fully follow.
 Known-safe Git forms retain their proved ref-change exception. Readable outbound calls and commands
 that follow web, MCP, browser or skill content run: Approve for me only stops for the specific reasons listed above
-(writes outside the shared folders, protected settings, `.env` reads, repeated calls). Explicit user
-permission rules retain precedence. Commands run as the user without an OS sandbox, so these checks
-are not filesystem confinement.
+(writes outside the shared folders, protected settings, `.env` reads, repeated calls), plus calls whose
+question is whether the user meant them: an MCP tool its server does not mark read-only and whose name
+does not only read (`get_`, `list_`, `search`...), an HTTP request with a body or a write method to a
+host other than this computer, a comment, review, close or reopen on an issue or pull request, a broad
+container prune, a package fetched and run (`pnpm dlx`, `npx pkg@version`), and discarding uncommitted
+changes (`git restore`, `git reset --hard`). Merging a pull request, deleting container volumes and an
+MCP tool whose name deletes ask in every mode, Full access included. Explicit user
+permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user
+without an OS sandbox, so these checks are not filesystem confinement.
+
+On macOS, Settings -> Permissions -> "Run commands in a sandbox" (off by default) runs each shell
+command under `sandbox-exec`. The command can write only in the shared folders, their git folders and
+temp, git hooks and config stay read-only, and it reaches no other computer (loopback stays open).
+With the setting on, Approve for me no longer asks about commands Desktop cannot follow, except git it
+cannot read. A command that needs the network runs outside the sandbox under the rules above. The
+model can ask to run a command outside with `unsandboxed: true`; that always asks, in every mode and
+whatever allow rules match, and is never remembered.
 
 Credit-spending tools follow the selected mode rather than a separate confirmation gate; spawn depth and concurrency
 limits remain. Protected paths and irreversible actions keep their own checks. Imported-cookie page content needs consent

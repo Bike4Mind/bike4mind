@@ -1,7 +1,17 @@
 import type { SshAliasDescription } from '@shared/hostConnection';
 
+export type AliasDescriber = {
+  /** Every destination `aliases` lists, in its order; one ssh cannot resolve is left out. */
+  describeAll(): Promise<SshAliasDescription[]>;
+  /** One destination, through the same cache; null when ssh cannot resolve it. */
+  describeOne(destination: string): Promise<SshAliasDescription | null>;
+};
+
 export type AliasDescriberOptions = {
-  /** The aliases to describe now; read on every call so a config edit shows up after the cache expires. */
+  /**
+   * The aliases (or other ssh destinations) to describe now; read on every call so a config edit
+   * shows up after the cache expires.
+   */
   aliases(): Promise<string[]>;
   /** One `ssh -G` resolution. */
   describe(alias: string): Promise<SshAliasDescription>;
@@ -21,7 +31,7 @@ const DEFAULT_CONCURRENCY = 4;
  * often the Connections page opens, and at most `concurrency` run at once. An alias ssh cannot
  * resolve is left out of the answer and tried again on the next call.
  */
-export function createAliasDescriber(options: AliasDescriberOptions): () => Promise<SshAliasDescription[]> {
+export function createAliasDescriber(options: AliasDescriberOptions): AliasDescriber {
   const { ttlMs = DEFAULT_TTL_MS, concurrency = DEFAULT_CONCURRENCY, now = Date.now } = options;
   const cache = new Map<string, { at: number; description: Promise<SshAliasDescription | null> }>();
 
@@ -39,7 +49,7 @@ export function createAliasDescriber(options: AliasDescriberOptions): () => Prom
     return description;
   };
 
-  return async () => {
+  const describeAll = async (): Promise<SshAliasDescription[]> => {
     const aliases = await options.aliases();
     const known = new Set(aliases);
     for (const alias of cache.keys()) if (!known.has(alias)) cache.delete(alias);
@@ -53,4 +63,5 @@ export function createAliasDescriber(options: AliasDescriberOptions): () => Prom
     await Promise.all(Array.from({ length: Math.min(concurrency, aliases.length) }, worker));
     return results.filter((description): description is SshAliasDescription => description !== null);
   };
+  return { describeAll, describeOne: resolve };
 }

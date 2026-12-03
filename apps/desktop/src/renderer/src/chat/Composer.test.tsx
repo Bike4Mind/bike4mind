@@ -28,7 +28,8 @@ import { skillQuery } from './skillMenu';
 import { caretInCode, codeRanges, fenceKeyAction, type ComposerEdit } from './composerMarkdown';
 import type { ComposerDrafts } from '@shared/composerDrafts';
 import type { ChatAttachment } from '@shared/chat';
-import { AttachmentRow } from './Attachments';
+import { AttachmentRow, WebUploadsContext } from './Attachments';
+import { WEB_UPLOAD_NOTICE_KEY } from './webUploadState';
 
 /**
  * Two kinds of test in one file. The indicator is answerable from static markup, so it is
@@ -500,6 +501,7 @@ describe('skills mid-sentence', () => {
     untrustedProject: null,
     refresh: async () => {},
     trustProject: async () => {},
+    unavailable: false,
   };
   const skillRows = () => Array.from(host?.querySelectorAll('[data-testid="skill-picker-option"]') ?? []);
   const marks = () =>
@@ -512,6 +514,14 @@ describe('skills mid-sentence', () => {
     expect(skillRows().map(row => row.textContent)).toEqual([expect.stringContaining('review')]);
     // A command run from here would throw away the sentence before it.
     expect(rows()).toHaveLength(0);
+  });
+
+  it('tells the user the host cannot list skills when the controller says so', () => {
+    mount({ skills: { ...skills, skills: [], projectDirectory: null, unavailable: true } });
+    type('/');
+
+    expect(host?.querySelector('[data-testid="skill-picker-unavailable-text"]')).not.toBeNull();
+    expect(host?.querySelector('[data-testid="skill-picker-empty-text"]')).toBeNull();
   });
 
   it('puts the picked skill in place and keeps the words before it', () => {
@@ -1688,6 +1698,38 @@ function markup(attachments: readonly ChatAttachment[]): string {
 }
 
 describe('AttachmentRow', () => {
+  it("shows a sent file's web upload state, but never on a tile still in the composer", () => {
+    const uploads = { [TEXT.id]: 'scanning' as const, [PDF.id]: 'sent' as const };
+    const sent = renderToStaticMarkup(
+      <WebUploadsContext.Provider value={uploads}>
+        <AttachmentRow sessionId="s1" attachments={[TEXT, PDF, IMAGE]} />
+      </WebUploadsContext.Provider>
+    );
+    expect(sent.match(/data-testid="attachment-web-upload-state"/g)).toHaveLength(2);
+    expect(sent).toContain('data-state="scanning"');
+    expect(sent).toContain('Checking...');
+    expect(sent).toContain('Sent');
+    const drafting = renderToStaticMarkup(
+      <WebUploadsContext.Provider value={uploads}>
+        <AttachmentRow sessionId="s1" attachments={[TEXT]} onRemove={() => {}} />
+      </WebUploadsContext.Provider>
+    );
+    expect(drafting).not.toContain('attachment-web-upload-state');
+  });
+
+  it('notes once that files sent in a synced chat go to the web files', () => {
+    const withFile = { ...draft, attachments: [TEXT] };
+    expect(statusMarkup({ webLinked: true, attachments: withFile })).toContain('composer-web-upload-notice');
+    expect(statusMarkup({ attachments: withFile })).not.toContain('composer-web-upload-notice');
+    expect(statusMarkup({ webLinked: true })).not.toContain('composer-web-upload-notice');
+    window.localStorage.setItem(WEB_UPLOAD_NOTICE_KEY, '1');
+    try {
+      expect(statusMarkup({ webLinked: true, attachments: withFile })).not.toContain('composer-web-upload-notice');
+    } finally {
+      window.localStorage.removeItem(WEB_UPLOAD_NOTICE_KEY);
+    }
+  });
+
   it('keeps a text attachment inert - there is nothing cropped to reveal', () => {
     const html = markup([TEXT]);
     expect(html).toContain('server.log');

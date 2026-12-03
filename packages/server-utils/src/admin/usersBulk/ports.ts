@@ -54,6 +54,23 @@ export type UsersBulkAuditEntry = {
   related?: { creditTransactionId?: string };
 };
 
+/**
+ * Grades a suspend or contain batch's detections confirmed_abuse, each entry stamped with the batch id,
+ * and audits every record graded. `graded` includes records already confirmed; `notGraded` counts those
+ * changed since selected, gone or errored.
+ */
+export type GradeBatchDetections = (input: {
+  items: { id: string; expectedRevision: number }[];
+  /** Accounts the batch left in the action's state; a detection naming none of them is not graded. */
+  userIds: string[];
+  reason: string;
+  reviewerId: string;
+  batchId: string;
+}) => Promise<{ graded: number; notGraded: number }>;
+
+/** Removes the grades GradeBatchDetections recorded for a batch that are still latest; returns how many. */
+export type RevertBatchDetectionGrades = (batchId: string) => Promise<number>;
+
 export type UsersBulkLogger = { error: (message: string, meta?: Record<string, unknown>) => void };
 
 /** Runs one user's steps atomically; may retry the callback, so every step re-reads its state. */

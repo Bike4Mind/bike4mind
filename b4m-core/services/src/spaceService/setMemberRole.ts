@@ -1,5 +1,12 @@
-import { ForbiddenError, ISpaceDocument, ISpaceRepository, IUserDocument, isSpaceOwner } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
+import {
+  ForbiddenError,
+  ISpaceDocument,
+  ISpaceRepository,
+  IUserDocument,
+  isSpaceOwner,
+  NotFoundError,
+  secureParameters,
+} from '@bike4mind/common';
 import { z } from 'zod';
 import { loadForMember } from './loadForMember';
 

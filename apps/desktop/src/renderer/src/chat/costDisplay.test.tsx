@@ -126,6 +126,8 @@ describe('developer dollar cost preference', () => {
         setSpawnLocation: async () => 'worktree',
         onSpawnLocation: () => () => undefined,
         getTurnExtensions: async () => 3,
+        getShellSandbox: async () => ({ enabled: false, available: true }),
+        setShellSandbox: async () => ({ enabled: false, available: true }),
         setTurnExtensions: async (extensions: number) => extensions,
         listRecentFolders: async () => [],
       },

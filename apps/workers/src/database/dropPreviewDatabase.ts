@@ -1,6 +1,7 @@
 import { MongoClient } from 'mongodb';
 import { Resource } from 'sst';
 import { Logger } from '@bike4mind/observability';
+import { isPreviewStageName } from '@bike4mind/infra';
 
 interface DropDatabaseInput {
   action: string;
@@ -22,9 +23,8 @@ interface DropDatabaseResult {
 export const handler = async (event: DropDatabaseInput): Promise<DropDatabaseResult> => {
   const stage = event.stage || Resource.App.stage;
 
-  // Safety: only allow dropping pr<digits> databases (e.g. pr123, pr456)
-  // Regex ensures 'production' and other non-preview stages are rejected
-  if (!/^pr\d+$/.test(stage)) {
+  // Safety: only preview stage names may be dropped, so 'production' and every other stage is rejected
+  if (!isPreviewStageName(stage)) {
     return { statusCode: 400, error: `Refused to drop database for non-preview stage: ${stage}` };
   }
 

@@ -16,7 +16,7 @@
  * comparison rule shared with the registry so domain/key matching is identical.
  */
 import { Logger } from '@bike4mind/observability';
-import { partnerSignupRuleRepository } from '@bike4mind/database';
+import { partnerSignupRuleRepository } from '@bike4mind/database/models/auth/PartnerSignupRuleModel';
 import { normalizeTag, KNOWN_ENTITLEMENT_KEYS, unknownEntitlementKeys } from '../lib/entitlements/registry';
 import { SUBSCRIPTION_PLANS } from '../lib/userSubscriptions/constants';
 import type { EntitlementKey } from '../lib/entitlements/types';

@@ -10,11 +10,18 @@ import {
   type HostResponse,
   type HostResult,
 } from '@shared/hostProtocol';
+import type { SkillsScope, SkillsState } from '@shared/skills';
 import { SessionEventLog } from '../../main/chat/SessionEventLog';
+import { LocalUsageService, type LocalUsageServiceDeps } from '../../main/usage/LocalUsageService';
 import { HostEventRelay } from './HostEventRelay';
 import { HostServer, pendingHostMethods, type HostServerRuntime } from './HostServer';
 
 const summary = (id: string): ChatSessionSummary => ({ id, title: id }) as ChatSessionSummary;
+const skillsState: SkillsState = {
+  skills: [{ name: 'lint', description: 'Lint.', source: 'global', filePath: '/home/.claude/skills/lint/SKILL.md' }],
+  projectDirectory: '/repo',
+  untrustedProject: null,
+};
 const status = (sessionId: string): ChatSessionStatusEvent => ({ sessionId, status: 'processing' });
 const token = (sessionId: string, text: string): ChatStreamEvent => ({
   type: 'delta',
@@ -26,6 +33,7 @@ const token = (sessionId: string, text: string): ChatStreamEvent => ({
 function fakeRuntime(eventLog = new SessionEventLog({ epoch: 'epoch-1' })) {
   const runtime = {
     listSessions: vi.fn(async () => [summary('s1'), summary('s2')]),
+    turnCursor: vi.fn((sessionId: string) => eventLog.turnCursor(sessionId, false)),
     listSessionPage: vi.fn(async () => ({ sessions: [summary('s1')], related: [], nextCursor: 'c1', total: 2 })),
     getSession: vi.fn(async (sessionId: string) =>
       sessionId === 'missing'
@@ -84,11 +92,26 @@ function fakeRuntime(eventLog = new SessionEventLog({ epoch: 'epoch-1' })) {
     sessionStatuses: vi.fn(() => [status('s1')]),
     draftDefaults: vi.fn(async () => ({ model: 'model-a', approvalMode: 'ask' })),
     listModels: vi.fn(async () => ({ models: [] })),
+    clearContext: vi.fn(async (sessionId: string) =>
+      sessionId === 'gone'
+        ? { ok: false as const, error: 'That conversation no longer exists.' }
+        : { ok: true as const, session: { id: sessionId } as ChatSession }
+    ),
+    compactContext: vi.fn(async (sessionId: string, _focus?: string) => ({
+      ok: true as const,
+      session: { id: sessionId } as ChatSession,
+    })),
+    setSessionPinned: vi.fn(async (sessionId: string, pinned: boolean) =>
+      sessionId === 'gone' ? null : { ...summary(sessionId), pinned }
+    ),
+    actOnTask: vi.fn(async (sessionId: string, _action: unknown) => summary(sessionId)),
     queuedMessages: vi.fn(async (sessionId: string) => [{ id: 'q1', sessionId }]),
     cancelQueued: vi.fn(),
     sendQueuedNow: vi.fn(),
     forgetRecentFolder: vi.fn(async () => []),
     inspectProject: vi.fn(async (directory: string) => ({ directory, isRepository: false, branches: [] })),
+    listSkills: vi.fn(async (_scope: SkillsScope) => skillsState),
+    setProjectSkillsTrusted: vi.fn(async (_scope: SkillsScope, _trusted: boolean, _expected: string) => skillsState),
     contextNotices: vi.fn((sessionId: string) =>
       sessionId === 's1' ? [{ kind: 'run-budget' as const, message: 'At 80%' }] : []
     ),
@@ -183,7 +206,17 @@ describe('HostServer', () => {
     ['turn/continue', {}],
     ['turn/edit', { sessionId: 's1', messageId: 'm1' }],
     ['turn/regenerate', { sessionId: 's1', messageId: 3 }],
+    ['session/clearContext', { sessionId: 's1', extra: 1 }],
+    ['session/compact', { sessionId: 's1', focus: 3 }],
+    ['session/setPinned', { sessionId: 's1' }],
+    ['task/action', { sessionId: 's1', action: { kind: 'report', report: { status: 'blocked' } } }],
     ['client/focus', { extra: 1 }],
+    ['session/turnCursor', { sessionId: '' }],
+    ['usage/local', { window: 'last-year' }],
+    ['skills/list', { scope: { sessionId: 's1', draftDirectory: '/repo' } }],
+    ['skills/list', { scope: {} }],
+    ['skills/setProjectTrusted', { scope: { sessionId: 's1' }, trusted: 'yes', expectedProjectDirectory: '/repo' }],
+    ['skills/setProjectTrusted', { scope: { sessionId: 's1' }, trusted: true, expectedProjectDirectory: '' }],
     ['attachment/uploadBegin', { sessionId: 's1', name: 'a.txt' }],
     ['attachment/uploadBeginTruncated', { sessionId: 's1', name: 'a.txt', byteSize: 1 }],
     ['attachment/uploadChunk', { uploadId: 'u1', index: -1, data: 'aGk=' }],
@@ -212,6 +245,83 @@ describe('HostServer', () => {
         patch: { approvalMode: 'auto' },
       });
     expect(errorOf(response).code).toBe(HOST_ERROR_CODES.sessionNotFound);
+  });
+
+  describe('skills', () => {
+    it('lists through the runtime and wraps the state', async () => {
+      const { client, runtime } = serve();
+      expect(resultOf(await client().call('skills/list', { scope: { draftDirectory: '/repo' } }))).toEqual({
+        state: skillsState,
+      });
+      expect(runtime.listSkills).toHaveBeenCalledExactlyOnceWith({ draftDirectory: '/repo' });
+    });
+
+    it('trusts a project through the runtime with the folder the picker showed', async () => {
+      const { client, runtime } = serve();
+      const params = { scope: { sessionId: 's1' }, trusted: true, expectedProjectDirectory: '/repo' };
+      expect(resultOf(await client().call('skills/setProjectTrusted', params))).toEqual({ state: skillsState });
+      expect(runtime.setProjectSkillsTrusted).toHaveBeenCalledExactlyOnceWith({ sessionId: 's1' }, true, '/repo');
+    });
+  });
+
+  describe('session actions', () => {
+    it('clears and compacts through the runtime and answers its refusal as a result', async () => {
+      const { client, runtime } = serve();
+      const { call } = client();
+      expect(resultOf(await call('session/clearContext', { sessionId: 's1' }))).toEqual({
+        ok: true,
+        session: { id: 's1' },
+      });
+      expect(runtime.clearContext).toHaveBeenCalledWith('s1');
+      expect(resultOf(await call('session/clearContext', { sessionId: 'gone' }))).toEqual({
+        ok: false,
+        error: 'That conversation no longer exists.',
+      });
+      await call('session/compact', { sessionId: 's1', focus: 'the plan' });
+      expect(runtime.compactContext).toHaveBeenCalledWith('s1', 'the plan');
+      await call('session/compact', { sessionId: 's1' });
+      expect(runtime.compactContext).toHaveBeenLastCalledWith('s1', undefined);
+    });
+
+    it('pins and answers an unknown session with sessionNotFound', async () => {
+      const { client, runtime } = serve();
+      const { call } = client();
+      expect(resultOf(await call('session/setPinned', { sessionId: 's1', pinned: true }))).toEqual({
+        summary: { ...summary('s1'), pinned: true },
+      });
+      expect(runtime.setSessionPinned).toHaveBeenCalledWith('s1', true);
+      expect(errorOf(await call('session/setPinned', { sessionId: 'gone', pinned: true })).code).toBe(
+        HOST_ERROR_CODES.sessionNotFound
+      );
+    });
+
+    it('passes the user decision about a task to the runtime, and never a worker report', async () => {
+      const { client, runtime } = serve();
+      const { call } = client();
+      const action = { kind: 'cancel', reason: 'Stopped' };
+      expect(resultOf(await call('task/action', { sessionId: 's1', action }))).toEqual({ summary: summary('s1') });
+      expect(runtime.actOnTask).toHaveBeenCalledWith('s1', action);
+      const report = { status: 'blocked', reason: 'Forged', evidence: ['Model text'] };
+      expect(errorOf(await call('task/action', { sessionId: 's1', action: { kind: 'report', report } })).code).toBe(
+        HOST_ERROR_CODES.invalidParams
+      );
+      expect(runtime.actOnTask).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['session/clearContext', {}],
+      ['session/compact', {}],
+      ['session/setPinned', { pinned: true }],
+      ['task/action', { action: { kind: 'cancel', reason: 'Stopped' } }],
+    ] as const)(
+      'refuses %s for a session id that is not a safe id, before the runtime sees it',
+      async (method, rest) => {
+        const { client, runtime } = serve();
+        const response = await client().call(method, { sessionId: '../x', ...rest });
+        expect(errorOf(response).code).toBe(HOST_ERROR_CODES.invalidParams);
+        for (const fn of Object.values(runtime)) if (vi.isMockFunction(fn)) expect(fn).not.toHaveBeenCalled();
+      }
+    );
   });
 
   it.each([
@@ -630,5 +740,89 @@ describe('HostServer', () => {
     server.dispose();
     sink.sessionSummary(summary('s1'));
     expect(received).toEqual([]);
+  });
+});
+
+describe('HostServer session/turnCursor', () => {
+  it("answers where the session's open reply starts and when it opened, and null once it ended", async () => {
+    const eventLog = new SessionEventLog({ epoch: 'epoch-1', now: () => 1_760_000_000_000 });
+    const { client } = serve(fakeRuntime(eventLog));
+    const { call } = client();
+    eventLog.append({
+      type: 'background-output',
+      sessionId: 's1',
+      processId: 'p1',
+      stream: 'stdout',
+      text: 'x',
+    } as ChatStreamEvent);
+    eventLog.append({ type: 'start', sessionId: 's1', messageId: 'm1' });
+    expect(resultOf(await call('session/turnCursor', { sessionId: 's1' }))).toEqual({
+      turn: { phase: 'replying', turnStart: { epoch: 'epoch-1', seq: 1 }, startedAt: 1_760_000_000_000 },
+    });
+    eventLog.append({ type: 'done', sessionId: 's1', messageId: 'm1', content: 'ok' } as ChatStreamEvent);
+    expect(resultOf(await call('session/turnCursor', { sessionId: 's1' }))).toEqual({ turn: null });
+  });
+});
+
+describe('HostServer usage/local', () => {
+  function withLocalUsage(scan: LocalUsageServiceDeps['scan']) {
+    const runtime = Object.assign(fakeRuntime(), {
+      localUsage: new LocalUsageService({
+        logger: { warn: vi.fn() },
+        scan,
+        scopeKey: () => 'scope-1',
+        serverNames: async () => new Map(),
+        now: () => Date.parse('2026-12-01T10:00:00.000Z'),
+      }),
+    });
+    return serve(runtime);
+  }
+
+  it('answers every client from one scan of the stored conversations', async () => {
+    let finish: (value: Awaited<ReturnType<LocalUsageServiceDeps['scan']>>) => void = () => undefined;
+    const scan = vi.fn(() => new Promise<Awaited<ReturnType<LocalUsageServiceDeps['scan']>>>(r => (finish = r)));
+    const { client } = withLocalUsage(scan);
+    const [first, second] = [client(), client()];
+    const answers = Promise.all([
+      first.call('usage/local', { window: 'last-24-hours' }),
+      second.call('usage/local', { window: 'last-30-days' }),
+    ]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    finish({ scope: 'device', buckets: [] });
+    const [day, month] = (await answers).map(resultOf);
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(day).toMatchObject({ ok: true, usage: { window: 'last-24-hours', scope: 'device' } });
+    expect(month).toMatchObject({ ok: true, usage: { window: 'last-30-days', scope: 'device' } });
+  });
+
+  it('reads again when a client forces it', async () => {
+    const scan = vi.fn(async () => ({ scope: 'device' as const, buckets: [] }));
+    const { client } = withLocalUsage(scan);
+    const connection = client();
+    resultOf(await connection.call('usage/local', { window: 'last-24-hours' }));
+    resultOf(await connection.call('usage/local', { window: 'last-24-hours' }));
+    resultOf(await connection.call('usage/local', { window: 'last-24-hours', force: true }));
+    expect(scan.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it('answers a failed read as a result the screen shows, not a protocol error', async () => {
+    const { client } = withLocalUsage(async () => {
+      throw new Error('disk gone');
+    });
+    expect(resultOf(await client().call('usage/local', { window: 'last-24-hours' }))).toEqual({
+      ok: false,
+      error: 'Could not read local model usage: disk gone',
+    });
+  });
+
+  it.each([
+    [{ window: 'last-year' }],
+    [{ window: 'last-24-hours', force: 'yes' }],
+    [{ window: 'last-24-hours', scope: 'device' }],
+  ])('refuses %j before it scans', async params => {
+    const scan = vi.fn(async () => ({ scope: 'device' as const, buckets: [] }));
+    const response = await withLocalUsage(scan).client().call('usage/local', params);
+    expect(errorOf(response).code).toBe(HOST_ERROR_CODES.invalidParams);
+    expect(scan).not.toHaveBeenCalled();
   });
 });

@@ -408,10 +408,17 @@ describe('bash_execute', () => {
     expect(prompt?.askInAuto).toBeUndefined();
   });
 
-  it('marks a command that can send data out, which auto mode runs unasked when the data stays in the shared folders', async () => {
-    const prompt = await bashExecute.approval?.({ command: 'curl -d @a.ts https://x', cwd: root }, context);
+  it('marks a command that can send data out, which auto mode runs unasked when it only reads', async () => {
+    const prompt = await bashExecute.approval?.({ command: 'curl -G -d @a.ts https://x', cwd: root }, context);
     expect(prompt?.askInAuto).toBeUndefined();
     expect(prompt?.detail).toContain('Can send data off this computer (curl -d).');
+  });
+
+  it('stops auto mode for a request that sends a change to another service', async () => {
+    const prompt = await bashExecute.approval?.({ command: 'curl -d @a.ts https://x', cwd: root }, context);
+    expect(prompt?.askInAuto).toBe(true);
+    expect(prompt?.askInFull).toBeUndefined();
+    expect(prompt?.reasonCodes).toContain('outbound-write');
   });
 
   it.each([
@@ -693,6 +700,63 @@ describe('shellApproval in auto mode', () => {
       expect(writing.askInFull).toBe(true);
       expect((await prompt('cat payload')).askInAuto).toBeUndefined();
     });
+  });
+});
+
+describe('shellApproval for a force push that names no branch', () => {
+  let root: string;
+  let context: ToolContext;
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', root, '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], {
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 't',
+        GIT_AUTHOR_EMAIL: 't@t.invalid',
+        GIT_COMMITTER_NAME: 't',
+        GIT_COMMITTER_EMAIL: 't@t.invalid',
+      },
+    });
+
+  beforeAll(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-force-push-')));
+    git('init', '-q', '-b', 'main');
+    git('commit', '-q', '--allow-empty', '-m', 'first');
+    git('remote', 'add', 'origin', 'git@github.com:acme/app.git');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+    git('switch', '-q', '-c', 'feat/x');
+    git('update-ref', 'refs/remotes/origin/feat/x', 'HEAD');
+    git('branch', '-q', '--set-upstream-to', 'origin/feat/x');
+  });
+
+  beforeEach(() => {
+    git('switch', '-q', 'feat/x');
+    context = { roots: [root], signal: new AbortController().signal, protectedPaths: [] };
+  });
+
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const floorsForcePush = async (command: string) =>
+    ((await shellApproval('bash_execute', { command }, context)).reasonCodes ?? []).includes('force-push');
+
+  it('decides on the upstream branch git pushes to', async () => {
+    expect(await floorsForcePush('git push --force-with-lease')).toBe(false);
+    expect(await floorsForcePush('git push --force-with-lease origin')).toBe(false);
+    expect(await floorsForcePush('git push --force-with-lease 2>&1 | tail -5')).toBe(false);
+  });
+
+  it('still holds it when the branch is protected, unknown, or may change before the push', async () => {
+    expect(await floorsForcePush('git checkout main && git push --force-with-lease')).toBe(true);
+    expect(await floorsForcePush('git push --force-with-lease & git checkout main')).toBe(true);
+    expect(await floorsForcePush('git push --force-with-lease & git config push.default matching')).toBe(true);
+    expect(await floorsForcePush('git push --force-with-lease --tags')).toBe(true);
+    git('switch', '-q', 'main');
+    git('branch', '-q', '--set-upstream-to', 'origin/main');
+    expect(await floorsForcePush('git push --force-with-lease')).toBe(true);
+    git('switch', '-q', '-c', 'feat/fresh');
+    expect(await floorsForcePush('git push --force-with-lease')).toBe(true);
   });
 });
 
@@ -1107,11 +1171,47 @@ describe('shellApproval for folders a command only reads', () => {
     expect((await approval(command(outside))).always?.writtenDirectories).toEqual([outside]);
   });
 
-  it.each([
-    ['git -C a folder', (dir: string) => `git -C ${dir} status`],
-    ['git run from a folder it changed into', (dir: string) => `cd ${dir} && git status`],
-  ])('counts a folder %s reaches, since git may run a program the repository names', async (_, command) => {
+  const gitIn = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args]);
+  const readingGit: [string, (dir: string) => string][] = [
+    ['git -C a folder', dir => `git -C ${dir} status`],
+    ['git -C a folder, logging', dir => `git -C ${dir} --no-pager log --oneline -5`],
+    ['git run from a folder it changed into', dir => `cd ${dir} && git status`],
+  ];
+
+  it.each(readingGit)(
+    'leaves out a repository that %s only reads, when its config runs no program',
+    async (_, command) => {
+      gitIn(outside, 'init', '-q');
+      expect((await approval(command(outside))).always?.writtenDirectories).toEqual([]);
+    }
+  );
+
+  it.each(readingGit)('counts a repository %s reaches whose config names a program git may run', async (_, command) => {
+    gitIn(outside, 'init', '-q');
+    gitIn(outside, 'config', 'core.fsmonitor', './watch.sh');
     expect((await approval(command(outside))).always?.writtenDirectories).toEqual([outside]);
+  });
+
+  it('counts a repository whose worktree config names a program', async () => {
+    gitIn(outside, 'init', '-q');
+    gitIn(outside, 'config', 'extensions.worktreeConfig', 'true');
+    gitIn(outside, 'config', '--worktree', 'diff.external', './differ.sh');
+    expect((await approval(`git -C ${outside} diff`)).always?.writtenDirectories).toEqual([outside]);
+  });
+
+  it('counts a repository whose hooks folder holds a hook git may run', async () => {
+    gitIn(outside, 'init', '-q');
+    await writeFile(join(outside, '.git', 'hooks', 'post-index-change'), '#!/bin/sh\n', 'utf8');
+    expect((await approval(`git -C ${outside} status`)).always?.writtenDirectories).toEqual([outside]);
+  });
+
+  it('counts a folder in no repository that git -C reaches', async () => {
+    expect((await approval(`git -C ${outside} status`)).always?.writtenDirectories).toEqual([outside]);
+  });
+
+  it('counts a folder a git command that is not a report reaches', async () => {
+    gitIn(outside, 'init', '-q');
+    expect((await approval(`git -C ${outside} fetch`)).always?.writtenDirectories).toEqual([outside]);
   });
 
   it.each([

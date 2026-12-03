@@ -12578,7 +12578,23 @@ describe('ChatCompletionProcess', () => {
         const uiSideEffects = [{ type: 'example', payload: {} }];
         const structuredReplies = [{ type: 'text', text: 'Scripted answer' }];
         const toolResults = [{ toolName: 'example', result: 'ok' }];
-        respond.mockResolvedValue({ replies: ['Scripted ', 'answer'], uiSideEffects, structuredReplies, toolResults });
+        const deepResearchState = {
+          findings: [],
+          activities: [],
+          sources: [],
+          depth: 1,
+          completed: true,
+          nextSearchQueries: [],
+          completedSteps: 1,
+          totalExpectedSteps: 1,
+        };
+        respond.mockResolvedValue({
+          replies: ['Scripted ', 'answer'],
+          uiSideEffects,
+          structuredReplies,
+          toolResults,
+          deepResearchState,
+        });
 
         const turn = await runTurn({ surface: 'settings-surface' }, respondingTable);
 
@@ -12597,6 +12613,7 @@ describe('ChatCompletionProcess', () => {
           uiSideEffects,
           structuredReplies,
           toolResults,
+          deepResearchState,
         });
         expect(mockDb.quests.update.mock.calls.at(-1)?.[0].promptMeta?.model).toBeUndefined();
       });

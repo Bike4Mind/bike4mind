@@ -21,7 +21,7 @@ describe('previewStageNumber', () => {
     expect(previewStageNumber(stage)).toBe(expected);
   });
 
-  it.each(['production', 'dev', 'pr', 'pr12a', 'xpr12', 'jude'])('has no number for %s', stage => {
+  it.each(['production', 'dev', 'pr', 'pr12a', 'xpr12', 'jude', 'pr-demo-123'])('has no number for %s', stage => {
     expect(previewStageNumber(stage)).toBeUndefined();
   });
 });

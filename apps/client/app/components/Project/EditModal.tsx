@@ -1,4 +1,4 @@
-import { IProjectDocument } from '@bike4mind/common';
+import { IProjectDocument, ProjectNameSchema } from '@bike4mind/common';
 import { useUpdateProject } from '@client/app/hooks/data/projects';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
@@ -52,7 +52,7 @@ const ProjectEditModal: FC<ProjectEditModalProps> = ({ project, children, onSucc
     defaultValues: project,
     resolver: zodResolver(
       z.object({
-        name: z.string().min(1, 'Project name is required.'),
+        name: ProjectNameSchema,
         description: z.string(),
       }) as any
     ),

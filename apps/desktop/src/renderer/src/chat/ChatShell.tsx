@@ -34,6 +34,9 @@ import {
 } from '@shared/chat';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import { hostChat } from '../host/hostChat';
+import { WebUploadsContext } from './Attachments';
+import { markWebUploadNoticeSeen, NO_WEB_UPLOADS } from './webUploadState';
+import { offeredCommandNames } from './commands';
 import { useHostSessionCapabilities, useSessionCapabilities } from '../host/sessionCapabilities';
 import { summaryHostId } from '../host/sessionDirectory';
 import { useSessionHost } from '../host/sessionHost';
@@ -42,13 +45,13 @@ import { LocalCopyDialog } from './LocalCopyDialog';
 import { useOnline } from './useOnline';
 import { HostComposerChip } from './HostBadge';
 import { sessionHostMemory } from '../host/sessionHostMemory';
-import { useHostEntries } from '../host/hostRegistry';
+import { servingHostIds, useHostEntries } from '../host/hostRegistry';
 import { composerBlock, isLocalMode, noLocalModels } from './noLocalModels';
 import { closingText, plainText, snippetOf } from '@shared/agentOutcome';
 import { effectiveContextLimit, occupiedTokens } from '@shared/contextLimit';
 import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import type { ModelSettings } from '@shared/modelSettings';
-import { alertableSessions, needsYouBadgeCount } from '@shared/needsYou';
+import { alertableSessions, needsYouBadgeCount, rootSessionOf } from '@shared/needsYou';
 import { activeTodos } from '@shared/todos';
 import { artifactAttachment } from './artifactLibrary';
 import { ArtifactsMain, ArtifactsSidebar, type ArtifactsFilter } from './rail/ArtifactsPlace';
@@ -65,7 +68,13 @@ import { ModelPane, type PartEditTurn } from './ModelPane';
 import { useModelBackgroundBuilds } from './model3d/useModelBackgroundBuilds';
 import { useModelEngine } from './model3d/useModelEngine';
 import { useSimulatorView } from './useSimulatorView';
-import { readBrowserPaneOpen, writeBrowserPaneOpen } from './agentBrowser';
+import {
+  BROWSER_PANE_SESSIONS_KEY,
+  MODEL_PANE_SESSIONS_KEY,
+  readPaneSessions,
+  withPaneOpen,
+  writePaneSessions,
+} from './paneSessions';
 import { ApprovalModePill } from './ApprovalModePill';
 import { Composer } from './Composer';
 import { useLoop } from './LoopBar';
@@ -175,7 +184,7 @@ import { useWebChatModelCatalog } from './useWebChatModelCatalog';
 import { useSidebarSections } from './useSidebarSections';
 import { usePromptSuggestion } from './usePromptSuggestion';
 import { useFileDrop } from './useFileDrop';
-import { useSkills } from './useSkills';
+import { skillsSourceFor, useSkills } from './useSkills';
 import { useSessionStartTiming } from './useSessionStartTiming';
 import { SpawnFailureToast } from './SpawnFailureToast';
 import { useCreationTools } from './useCreationTools';
@@ -192,6 +201,7 @@ import { archivedAgentsOf } from '@shared/spawnTree';
 import {
   readAmbientHintSeen,
   readIntroSeen,
+  readSurface,
   writeAmbientHintSeen,
   writeIntroSeen,
   writeSurface,
@@ -390,7 +400,8 @@ export function ChatShell({
     if (session) setActiveId(session.id);
   }, []);
   const rememberedHost = useSessionHost(remembered?.id);
-  const hostsListed = useHostEntries().length > 0;
+  const hostEntries = useHostEntries();
+  const hostsListed = hostEntries.length > 0;
   const gate = restoreGate({
     rememberedHost,
     listing: hostListings.get(rememberedHost),
@@ -430,6 +441,7 @@ export function ChatShell({
   const sessionDraft = useSessionDraft(setActiveId, reload);
   const persistedId = isSessionDraft(activeId) ? null : activeId;
   const capabilities = useSessionCapabilities(activeId);
+  const offeredCommands = useMemo(() => offeredCommandNames(capabilities), [capabilities]);
   // A remote session's grounding is changed over IPC today, so only its draft can edit it.
   const groundingLocked = !capabilities.desktopChat && !isSessionDraft(activeId);
   // The id the IPC-backed hooks act on: none for a session on another host, which Desktop's main
@@ -466,14 +478,15 @@ export function ChatShell({
   const loop = useLoop(capabilities.loops ? persistedId : null);
   const videoJobs = useVideoJobs(ipcSessionId);
   const draftSession = draftActive ? sessionDraft.session : null;
-  const skillsScope: SkillsScope | null = !capabilities.desktopChat
-    ? null
-    : persistedId
-      ? { sessionId: persistedId }
-      : draftActive
-        ? { draftDirectory: draftSession?.mode === 'code' ? (draftSession.project?.directory ?? null) : null }
-        : null;
-  const skills = useSkills(skillsScope);
+  const skillsScope: SkillsScope | null = persistedId
+    ? { sessionId: persistedId }
+    : draftActive
+      ? { draftDirectory: draftSession?.mode === 'code' ? (draftSession.project?.directory ?? null) : null }
+      : null;
+  const skills = useSkills(
+    skillsScope,
+    skillsSourceFor(activeHost, capabilities, servingHostIds(hostEntries).includes(activeHost))
+  );
   const localMode = isLocalMode(auth);
   const catalog = useModelCatalog(localMode);
   const noLocal = localMode ? noLocalModels(catalog) : null;
@@ -515,16 +528,18 @@ export function ChatShell({
   // persistence - see backgroundTasks.ts for the keys and the blocked-storage fallback.
   const [tasksOpen, setTasksOpen] = useState(() => readPanelFlag('open'));
   const [tasksWide, setTasksWide] = useState(() => readPanelFlag('wide'));
-  const [browserOpen, setBrowserOpen] = useState(() => readBrowserPaneOpen());
+  // Per conversation, like the terminal: see paneSessions.ts.
+  const [browserSessions, setBrowserSessions] = useState(() => readPaneSessions(BROWSER_PANE_SESSIONS_KEY));
   const simulatorView = useSimulatorView();
-  const [simulatorOpen, setSimulatorOpen] = useState(false);
+  // The one conversation the simulator pane is open in: main streams a single device for the app.
+  const [simulatorFor, setSimulatorFor] = useState<string | null>(null);
   const darkMode = useTheme().palette.mode === 'dark';
   // Mounted here rather than in the pane so builds, GLB writes and screenshots keep working while it
   // is closed. Each conversation has its own model: the pane follows this one, and the background
   // builds keep every other conversation's model tools working.
   const modelEngine = useModelEngine(darkMode, ipcSessionId);
   useModelBackgroundBuilds(ipcSessionId, darkMode);
-  const [modelOpen, setModelOpen] = useState(false);
+  const [modelSessions, setModelSessions] = useState(() => readPaneSessions(MODEL_PANE_SESSIONS_KEY));
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioArea, setStudioArea] = useState<StudioArea>(placeMemory?.studio ?? 'create');
   const [studioKind, setStudioKind] = useState<StudioMediaKind | null>(null);
@@ -630,27 +645,41 @@ export function ChatShell({
   }, []);
   // The agent attaching a device (simulator_view) is the user asking to watch, so it opens the pane.
   const simulatorAttached = simulatorView.status !== 'idle';
+  // Read through a ref so a session switch alone never moves the pane; only a new attach does.
+  const simulatorAttachSession = useRef(activeId);
+  simulatorAttachSession.current = activeId;
   useEffect(() => {
-    if (simulatorAttached) setSimulatorOpen(true);
+    if (simulatorAttached) setSimulatorFor(simulatorAttachSession.current);
   }, [simulatorAttached]);
+  const simulatorOpen = !!activeId && simulatorFor === activeId;
   // Closing stops the stream: nothing should keep capturing a screen nobody is looking at.
   const toggleSimulator = useCallback(() => {
-    setSimulatorOpen(current => {
-      if (current) void window.b4m.simulator.detach();
-      return !current;
+    if (simulatorOpen) {
+      void window.b4m.simulator.detach();
+      setSimulatorFor(null);
+    } else if (activeId) setSimulatorFor(activeId);
+  }, [activeId, simulatorOpen]);
+  const modelOpen = !!activeId && modelSessions.includes(activeId);
+  const setModelPaneOpen = useCallback((sessionId: string, open: boolean) => {
+    setModelSessions(current => {
+      const next = withPaneOpen(current, sessionId, open);
+      writePaneSessions(MODEL_PANE_SESSIONS_KEY, next);
+      return next;
     });
   }, []);
-  // The agent opening a model (model_view) is the user asking to see it, so a new path opens the pane;
-  // a conversation opens with its pane showing its own model, or closed when it has none.
+  // The agent opening a model (model_view) is the user asking to see it, so a path the conversation
+  // has not shown yet opens its pane. Remembering the path keeps a pane the user closed closed when
+  // they come back to the conversation.
   const modelPath = modelEngine.state.path;
-  const modelPaneFor = useRef(activeId);
+  const modelPathsShown = useRef(new Map<string, string>());
   useEffect(() => {
-    if (modelPaneFor.current !== activeId) {
-      modelPaneFor.current = activeId;
-      setModelOpen(modelPath !== null);
-    } else if (modelPath) setModelOpen(true);
-  }, [activeId, modelPath]);
-  const toggleModel = useCallback(() => setModelOpen(current => !current), []);
+    if (!activeId || !modelPath || modelPathsShown.current.get(activeId) === modelPath) return;
+    modelPathsShown.current.set(activeId, modelPath);
+    setModelPaneOpen(activeId, true);
+  }, [activeId, modelPath, setModelPaneOpen]);
+  const toggleModel = useCallback(() => {
+    if (activeId) setModelPaneOpen(activeId, !modelOpen);
+  }, [activeId, modelOpen, setModelPaneOpen]);
   // The file a link opened, held for the conversation it was opened in so it never follows the
   // user into another one. `requested` is the path as the reply wrote it, which main re-resolves.
   const [openFile, setOpenFile] = useState<{ sessionId: string; requested: string; view: TextFileView } | null>(null);
@@ -672,12 +701,17 @@ export function ChatShell({
         : Promise.resolve({ ok: false as const, error: 'No conversation is open.' }),
     [activeId]
   );
-  const toggleBrowser = useCallback(() => {
-    setBrowserOpen(current => {
-      writeBrowserPaneOpen(!current);
-      return !current;
+  const browserOpen = !!activeId && browserSessions.includes(activeId);
+  const setBrowserPaneOpen = useCallback((sessionId: string, open: boolean) => {
+    setBrowserSessions(current => {
+      const next = withPaneOpen(current, sessionId, open);
+      writePaneSessions(BROWSER_PANE_SESSIONS_KEY, next);
+      return next;
     });
   }, []);
+  const toggleBrowser = useCallback(() => {
+    if (activeId) setBrowserPaneOpen(activeId, !browserOpen);
+  }, [activeId, browserOpen, setBrowserPaneOpen]);
 
   const selectSession = useCallback(
     (sessionId: string) => {
@@ -734,9 +768,8 @@ export function ChatShell({
   }, []);
 
   const showBrowserPane = useCallback(() => {
-    setBrowserOpen(true);
-    writeBrowserPaneOpen(true);
-  }, []);
+    if (activeId) setBrowserPaneOpen(activeId, true);
+  }, [activeId, setBrowserPaneOpen]);
   const setHistory = conversation.setHistory;
   const onHistory = useCallback((enabled: boolean) => void setHistory(enabled), [setHistory]);
   const openInBrowserPane = useCallback(
@@ -1243,12 +1276,26 @@ export function ChatShell({
         wakeAmbient();
         setSelectedAgentId(sessionId);
         markSessionViewed(sessionId);
-      } else {
-        setSelectedAgentId(null);
-        selectSession(sessionId);
+        return;
       }
+      setSelectedAgentId(null);
+      const rootId = rootSessionOf(sessions, sessionId);
+      // From outside its root, a descendant still opens in the scene that root was left on, as a
+      // needs-you notice does (openNotice).
+      if (
+        screen === 'conversation' &&
+        rootId !== sessionId &&
+        readSurface(rootId) === 'orchestrate' &&
+        descendantIds(sessions, rootId).has(sessionId)
+      ) {
+        selectSession(rootId);
+        setAgentFocus({ rootId, agentId: sessionId });
+        markSessionViewed(sessionId);
+        return;
+      }
+      selectSession(sessionId);
     },
-    [viewerVisible, rosterIds, wakeAmbient, selectSession]
+    [viewerVisible, rosterIds, wakeAmbient, selectSession, sessions, screen]
   );
   const openNotice = ({ sessionId, rootId }: AttentionOpenEvent) => {
     // A notice outlives its session in the OS notification centre; a deleted one has nothing to open.
@@ -1309,8 +1356,8 @@ export function ChatShell({
     [selectSession, sessions, toggleArchived]
   );
   const paneSessions = useMemo(
-    () => ({ sessions, statuses, prSummaries, preparing }),
-    [sessions, statuses, prSummaries, preparing]
+    () => ({ sessions, statuses, prSummaries, preparing, unreadReplies }),
+    [sessions, statuses, prSummaries, preparing, unreadReplies]
   );
   const initialCodeSetup = conversation.session?.mode === 'code' && conversation.messages.length === 0;
 
@@ -1383,8 +1430,14 @@ export function ChatShell({
       },
       tucked: composerTucked,
       onReveal: revealComposer,
+      canTuck: !composerRegionAsks,
+      onToggleShown: () => {
+        if (composerTucked) return revealComposer();
+        if (!orchestratorPrefs.hideComposer) setHideComposer(true);
+        tuckComposer();
+      },
     }),
-    [orchestratorPrefs.hideComposer, setHideComposer, tuckComposer, composerTucked, revealComposer]
+    [orchestratorPrefs.hideComposer, setHideComposer, tuckComposer, composerTucked, revealComposer, composerRegionAsks]
   );
   useEffect(() => {
     if (!composerTucked) return;
@@ -1492,6 +1545,15 @@ export function ChatShell({
   const continueAsLocalCopy = conversation.continueAsLocalCopy;
   const keepConversationSynced = conversation.keepSynced;
   const restoreAttachments = draft.restore;
+  const returnedTurn = conversation.returned;
+  // Keyed on the batch id: the restore function changes with the conversation, and a batch must
+  // not land a second time in whichever conversation is open by then.
+  const restoredBatch = useRef<number | null>(null);
+  useEffect(() => {
+    if (!returnedTurn?.attachments || restoredBatch.current === returnedTurn.id) return;
+    restoredBatch.current = returnedTurn.id;
+    restoreAttachments(returnedTurn.attachments);
+  }, [returnedTurn, restoreAttachments]);
   const keepSynced = useCallback(
     () => restoreAttachments(keepConversationSynced()),
     [keepConversationSynced, restoreAttachments]
@@ -1539,15 +1601,15 @@ export function ChatShell({
       if (activeId && quote) setQuote(activeId, null);
       const attached = draft.attachments;
       // Cleared before the await so the row does not sit under the composer while the turn is
-      // accepted; a rejected turn restores its text (see useConversation.send) but not its
-      // attachments.
+      // accepted; a rejected turn hands its text and files back through `returned`.
       if (!draftActive) draft.clear();
       const accepted = await conversation.send(text, attached);
+      if (accepted && linkedWebChat && attached.length > 0) markWebUploadNoticeSeen();
       if (!accepted && draftActive && activeIdRef.current === activeId) fillComposer(typed);
       // Main knows something this window did not: reread so the banner and Send gate catch up.
       if (!accepted && localMode) void catalog.reload();
     },
-    [activeId, quotes, setQuote, conversation, draft, localMode, catalog, draftActive, fillComposer]
+    [activeId, quotes, setQuote, conversation, draft, localMode, catalog, draftActive, fillComposer, linkedWebChat]
   );
 
   /**
@@ -1942,114 +2004,116 @@ export function ChatShell({
                 selectionEpoch={fileSelectionEpoch}
                 onAttach={activeId && capabilities.attachments ? draft.attachFilePath : undefined}
               >
-                <MessageThread
-                  // Remounted per conversation, so its window and scroll start over and nothing it
-                  // set going outlives the conversation it was for. Prefixed, as the session panel
-                  // beside it is: two siblings sharing a key leave one of them mounted in the DOM
-                  // after React drops it.
-                  key={`thread-${activeId ?? 'none'}`}
-                  messages={conversation.messages}
-                  findable
-                  childSessions={paneSessions}
-                  sessionId={activeId}
-                  // What stands in for the transcript when there is no session to have one. It is the
-                  // only control on screen that starts one from here, so it is a button and not a
-                  // sentence pointing at the sidebar: the header above says what the state is, this
-                  // says what to do about it, and the composer's placeholder names the same step.
-                  noSession={
-                    mode === 'code' ? (
-                      <Stack spacing={1.5} alignItems="center">
-                        <Typography level="body-sm" textColor="text.tertiary" data-testid="chat-thread-no-session">
-                          Start a Code session to run a task here.
-                        </Typography>
-                        <Button
-                          size="sm"
-                          variant="soft"
-                          loading={creatingCode}
-                          onClick={() => void onCreate()}
-                          data-testid="chat-start-session-btn"
-                        >
-                          New Code session
-                        </Button>
-                      </Stack>
-                    ) : (
-                      <BlankChatGreeting line="Start a conversation to chat, write, or create something new.">
-                        <Button
-                          size="sm"
-                          variant="soft"
-                          loading={creatingCode}
-                          onClick={() => void onCreate()}
-                          sx={{ mt: 2.5 }}
-                          data-testid="chat-start-session-btn"
-                        >
-                          New conversation
-                        </Button>
-                      </BlankChatGreeting>
-                    )
-                  }
-                  emptySession={
-                    initialCodeSetup ? (
-                      <Box sx={{ width: '100%', maxWidth: 420, minWidth: 0 }} data-testid="chat-code-workspace-setup">
-                        <Typography level="title-sm" sx={{ mb: 1.5 }}>
-                          Set up this workspace
-                        </Typography>
-                        <SessionChips
-                          layout="embedded"
-                          project={conversation.session?.project ?? null}
-                          {...(conversation.session?.grantedDirectories
-                            ? { grantedDirectories: conversation.session.grantedDirectories }
-                            : {})}
-                          binding={conversation.project}
-                          settledTurns={conversation.settledTurns}
-                          inUse={groundingLocked}
-                          preparing={conversation.preparing !== null}
-                        />
-                      </Box>
-                    ) : blankChatId ? (
-                      <BlankChat sessionId={blankChatId} tools={creationTools} onPick={fillComposer} />
-                    ) : undefined
-                  }
-                  // turnOpen, not `streaming`: a turn this window never saw start - after a reload, or
-                  // one parked at the approval gate - is still running, and Continue must not be
-                  // offered on top of it.
-                  streaming={turnOpen}
-                  onRespond={conversation.respondToApproval}
-                  {...(capabilities.turnRevision && {
-                    onContinue: () => void conversation.continueReply(),
-                    onEditMessage: conversation.editMessage,
-                    onRegenerate: () => void conversation.regenerate(),
-                  })}
-                  {...(capabilities.desktopChat && {
-                    onMove: background.moveToBackground,
-                    onReplyToSelection,
-                    onSideChatFromSelection: (text: string) => void onSideChatFromSelection(text),
-                  })}
-                  status={conversation.turn && <TurnStatus turn={conversation.turn} activity={activity} />}
-                  statsRail={statsRailFits && statsRailOn}
-                  liveTurn={conversation.turn}
-                  // At the foot of the thread rather than above the composer: a background command is
-                  // something this conversation started, so it reads as the last thing that happened
-                  // in it. It scrolls with the transcript, which is the trade - the panel is reached
-                  // from the bottom of the thread, not from a bar that is always on screen.
-                  footer={
-                    <>
-                      {/* The turn line's own slot only exists once a reply does, and the worktree is
-              cut before there is one; this sits where that line will appear. */}
-                      {!conversation.turn && conversation.preparing && (
-                        <Box data-testid="chat-workspace-status">
-                          <TurnStatus
-                            turn={{ startedAt: conversation.preparing.since, tokens: null }}
-                            activity={{ kind: 'tool', label: workspacePhrase(conversation.preparing) }}
+                <WebUploadsContext.Provider value={conversation.webUploads ?? NO_WEB_UPLOADS}>
+                  <MessageThread
+                    // Remounted per conversation, so its window and scroll start over and nothing it
+                    // set going outlives the conversation it was for. Prefixed, as the session panel
+                    // beside it is: two siblings sharing a key leave one of them mounted in the DOM
+                    // after React drops it.
+                    key={`thread-${activeId ?? 'none'}`}
+                    messages={conversation.messages}
+                    findable
+                    childSessions={paneSessions}
+                    sessionId={activeId}
+                    // What stands in for the transcript when there is no session to have one. It is the
+                    // only control on screen that starts one from here, so it is a button and not a
+                    // sentence pointing at the sidebar: the header above says what the state is, this
+                    // says what to do about it, and the composer's placeholder names the same step.
+                    noSession={
+                      mode === 'code' ? (
+                        <Stack spacing={1.5} alignItems="center">
+                          <Typography level="body-sm" textColor="text.tertiary" data-testid="chat-thread-no-session">
+                            Start a Code session to run a task here.
+                          </Typography>
+                          <Button
+                            size="sm"
+                            variant="soft"
+                            loading={creatingCode}
+                            onClick={() => void onCreate()}
+                            data-testid="chat-start-session-btn"
+                          >
+                            New Code session
+                          </Button>
+                        </Stack>
+                      ) : (
+                        <BlankChatGreeting line="Start a conversation to chat, write, or create something new.">
+                          <Button
+                            size="sm"
+                            variant="soft"
+                            loading={creatingCode}
+                            onClick={() => void onCreate()}
+                            sx={{ mt: 2.5 }}
+                            data-testid="chat-start-session-btn"
+                          >
+                            New conversation
+                          </Button>
+                        </BlankChatGreeting>
+                      )
+                    }
+                    emptySession={
+                      initialCodeSetup ? (
+                        <Box sx={{ width: '100%', maxWidth: 420, minWidth: 0 }} data-testid="chat-code-workspace-setup">
+                          <Typography level="title-sm" sx={{ mb: 1.5 }}>
+                            Set up this workspace
+                          </Typography>
+                          <SessionChips
+                            layout="embedded"
+                            project={conversation.session?.project ?? null}
+                            {...(conversation.session?.grantedDirectories
+                              ? { grantedDirectories: conversation.session.grantedDirectories }
+                              : {})}
+                            binding={conversation.project}
+                            settledTurns={conversation.settledTurns}
+                            inUse={groundingLocked}
+                            preparing={conversation.preparing !== null}
                           />
                         </Box>
-                      )}
-                      {/* The panel lists these itself while it is on screen. */}
-                      {!panelShown && (
-                        <BackgroundTaskChip running={background.running} onClick={() => setTasksPanelOpen(true)} />
-                      )}
-                    </>
-                  }
-                />
+                      ) : blankChatId ? (
+                        <BlankChat sessionId={blankChatId} tools={creationTools} onPick={fillComposer} />
+                      ) : undefined
+                    }
+                    // turnOpen, not `streaming`: a turn this window never saw start - after a reload, or
+                    // one parked at the approval gate - is still running, and Continue must not be
+                    // offered on top of it.
+                    streaming={turnOpen}
+                    onRespond={conversation.respondToApproval}
+                    {...(capabilities.turnRevision && {
+                      onContinue: () => void conversation.continueReply(),
+                      onEditMessage: conversation.editMessage,
+                      onRegenerate: () => void conversation.regenerate(),
+                    })}
+                    {...(capabilities.desktopChat && {
+                      onMove: background.moveToBackground,
+                      onReplyToSelection,
+                      onSideChatFromSelection: (text: string) => void onSideChatFromSelection(text),
+                    })}
+                    status={conversation.turn && <TurnStatus turn={conversation.turn} activity={activity} />}
+                    statsRail={statsRailFits && statsRailOn}
+                    liveTurn={conversation.turn}
+                    // At the foot of the thread rather than above the composer: a background command is
+                    // something this conversation started, so it reads as the last thing that happened
+                    // in it. It scrolls with the transcript, which is the trade - the panel is reached
+                    // from the bottom of the thread, not from a bar that is always on screen.
+                    footer={
+                      <>
+                        {/* The turn line's own slot only exists once a reply does, and the worktree is
+              cut before there is one; this sits where that line will appear. */}
+                        {!conversation.turn && conversation.preparing && (
+                          <Box data-testid="chat-workspace-status">
+                            <TurnStatus
+                              turn={{ startedAt: conversation.preparing.since, tokens: null }}
+                              activity={{ kind: 'tool', label: workspacePhrase(conversation.preparing) }}
+                            />
+                          </Box>
+                        )}
+                        {/* The panel lists these itself while it is on screen. */}
+                        {!panelShown && (
+                          <BackgroundTaskChip running={background.running} onClick={() => setTasksPanelOpen(true)} />
+                        )}
+                      </>
+                    }
+                  />
+                </WebUploadsContext.Provider>
               </FilePathLinkProvider>
             </ImageMenuProvider>
           </SessionOpenerContext.Provider>
@@ -2106,6 +2170,7 @@ export function ChatShell({
         <LocalCopyDialog
           key={conversation.localCopy.sessionId}
           reason={conversation.localCopy.reason}
+          explanation={conversation.localCopy.explanation}
           onCancel={keepSynced}
           onContinue={openLocalCopy}
         />
@@ -2198,11 +2263,11 @@ export function ChatShell({
             activeId={selectedRosterId ?? activeId}
             statuses={statuses}
             prSummaries={prSummaries}
+            unreadReplies={unreadReplies}
             collapsed={collapsed}
             onToggleCollapsed={() => setCollapsed(current => !current)}
             onSelect={selectSidebarSession}
             onCreate={() => void onCreate()}
-            onOpenArtifacts={() => selectPlace('artifacts')}
             onOpenMissionControl={() => setScreen('mission-control')}
             onCreateInProject={(hostId, directory) => void onCreateInProject(hostId, directory)}
             onCreateInSection={sectionId => void onCreateInSection(sectionId)}
@@ -2507,6 +2572,7 @@ export function ChatShell({
                     preparing={preparing}
                     background={backgroundJobs}
                     prSummaries={prSummaries}
+                    unreadReplies={unreadReplies}
                     canStartAgents={orchestrateCapable}
                     layout={orchestratorLayout}
                     onLayoutChange={changeOrchestratorLayout}
@@ -2784,7 +2850,6 @@ export function ChatShell({
                     suggestions={spawnSuggestions.suggestions}
                     onStart={onStartSuggestion}
                     onDismiss={spawnSuggestions.dismiss}
-                    onOpenSession={selectSession}
                     location={spawnLocation}
                   />
 
@@ -2839,6 +2904,7 @@ export function ChatShell({
 
               <Composer
                 sessionId={activeId}
+                webLinked={linkedWebChat}
                 promptHistory={sentPrompts}
                 disabled={!activeId || creatingCode || sessionDraft.busy || openFailed}
                 disabledPlaceholder={disabledPlaceholder}
@@ -2877,10 +2943,11 @@ export function ChatShell({
                 }
                 onSend={text => void onSend(text)}
                 onStop={conversation.stop}
-                {...(capabilities.desktopChat && {
+                {...(offeredCommands.size > 0 && {
                   onRunCommand: (name: string, args: string) => void conversation.runCommand(name, args),
-                  onBrowseSkillMarket: () => openSkillMarket(),
+                  offeredCommands,
                 })}
+                {...(capabilities.desktopChat && { onBrowseSkillMarket: () => openSkillMarket() })}
                 // A Code session shares folders from its workspace controls instead. Both must say
                 // Chat: for a frame after a mode switch, the open session is still the old mode's.
                 addFolder={

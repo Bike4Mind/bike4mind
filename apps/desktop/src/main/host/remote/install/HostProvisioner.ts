@@ -13,7 +13,7 @@ import {
   type HostConnectFailure,
   type HostTransport,
 } from '@shared/hostProtocol';
-import { isNewerRelease } from '@shared/update';
+import { relateHostBuild } from '@shared/hostBuild';
 import { HostNeedsUserError, initializeHost, withTimeout, type ClientIdentity } from '../../handshake';
 import { HostArtifactRuntimeMissingError, type HostArtifact } from './hostArtifact';
 import type { HostInstallDriver } from './hostInstallDriver';
@@ -77,27 +77,31 @@ const failureOf = (error: unknown): HostInstallFailure =>
     : { kind: 'installFailed', detail: messageOf(error), stderrTail: '' };
 
 /**
- * A daemon that is not at `target` and not a newer release than it, or one whose version could not
- * be read, is still running: it is restarted, never replaced by an older build.
+ * Whether the machine keeps the build `installed` rather than take this Desktop's (`version`): the
+ * same build or a newer one always, and a different build of the same release (relateHostBuild)
+ * unless the user asked for this Desktop's. A source run and a packaged build sharing a machine
+ * must never replace each other on their own; each replacement is a user's click.
  */
-const otherDaemonRuns = (probe: HostProbe, target: string): boolean =>
-  probe.daemon.state === 'unknown' ||
-  (probe.daemon.state === 'running' &&
-    probe.daemon.version !== target &&
-    !isNewerRelease(probe.daemon.version, target));
+function keeps(installed: string, version: string, userAsked: boolean): boolean {
+  const { kind } = relateHostBuild(installed, version);
+  return kind === 'same' || kind === 'hostNewer' || (kind === 'differentBuild' && !userAsked);
+}
+
+/** The launcher works and is kept: an install would add nothing, be a downgrade, or replace a build nobody asked to replace. */
+const launcherKept = (probe: HostProbe, version: string, userAsked: boolean): boolean =>
+  probe.launcher.state === 'works' && keeps(probe.launcher.version, version, userAsked);
+
+/** A running daemon a connection serves from as it is, never stopped for this Desktop's build without the user. */
+const daemonKept = (probe: HostProbe, version: string): boolean =>
+  probe.daemon.state === 'running' && keeps(probe.daemon.version, version, false);
 
 /**
- * The launcher is at this Desktop's version, or a newer release: it is kept, since an install
- * would add nothing or be a downgrade. Releases are compared as `isNewerRelease` does, so a local
- * build is not ranked below the release it was cut from.
+ * A daemon still running that the switch to `target` must restart: one whose version could not be
+ * read, or one `target` replaces (see keeps).
  */
-const launcherSuffices = (probe: HostProbe, version: string): boolean =>
-  probe.launcher.state === 'works' &&
-  (probe.launcher.version === version || isNewerRelease(probe.launcher.version, version));
-
-/** A running daemon is newer than this Desktop: a connection serves from it, and it is never stopped for an older build. */
-const daemonIsNewer = (probe: HostProbe, version: string): boolean =>
-  probe.daemon.state === 'running' && isNewerRelease(probe.daemon.version, version);
+const otherDaemonRuns = (probe: HostProbe, target: string, userAsked: boolean): boolean =>
+  probe.daemon.state === 'unknown' ||
+  (probe.daemon.state === 'running' && !keeps(probe.daemon.version, target, userAsked));
 
 /**
  * Keeps a machine's host program at this Desktop's version, and decides when that may happen
@@ -105,10 +109,12 @@ const daemonIsNewer = (probe: HostProbe, version: string): boolean =>
  * missing install waits for the user (`needsInstall`), unless the target installs when absent, as
  * this computer does. With another version installed, a
  * running daemon is connected to as it is (the handshake decides whether its protocol fits, and
- * the UI compares `hostVersion`); with no daemon, the install is replaced quietly when the user
- * has agreed to installs on that host, and otherwise waits for the user (`needsUpdate`).
- * `install` and `update` are the user's answers. An update never stops a daemon with work running
- * unless the caller passes `force` after seeing that work.
+ * the UI relates `hostVersion` to this build); a newer build or a different build of this release
+ * (relateHostBuild) is connected to as it is too. With no daemon, an older install is replaced
+ * quietly when the user has agreed to installs on that host, and otherwise waits for the user
+ * (`needsUpdate`). `install` and `update` are the user's answers, and only they replace a
+ * different build of this release. An update never stops a daemon with work running unless the
+ * caller passes `force` after seeing that work.
  *
  * Calls for one host run one at a time, so a connection attempt waits for an install in flight
  * rather than racing it; a second Desktop is kept out by the installer's remote lock.
@@ -168,7 +174,7 @@ export class HostProvisioner {
       this.ready.add(hostId);
       return;
     }
-    if (launcherSuffices(probe, version) || daemonIsNewer(probe, version)) {
+    if (launcherKept(probe, version, false) || daemonKept(probe, version)) {
       this.ready.add(hostId);
       return;
     }
@@ -239,16 +245,18 @@ export class HostProvisioner {
       const artifact = await this.artifact();
       emit({ phase: 'probing' });
       const probe = await installer.probe(alias);
-      const launcherOk = launcherSuffices(probe, version);
+      const userAsked = startedBy === 'user';
+      const launcherOk = launcherKept(probe, version, userAsked);
       // What the launcher serves once the daemon is restarted: its own version when that is kept.
       const kept = launcherOk && probe.launcher.state === 'works' ? probe.launcher.version : version;
-      const restart = otherDaemonRuns(probe, kept);
+      const restart = otherDaemonRuns(probe, kept, userAsked);
       // Only an install needs the login shell's Node.js; nothing has changed yet, so the host
       // stays usable on the build it has.
       const blocker = launcherOk ? null : this.blockerFor(probe, alias);
       if (blocker) throw new HostInstallError(blocker);
       if (launcherOk && !restart) {
-        // Nothing to replace: a newer host is left as it is, as a downgrade would be no update.
+        // Nothing to replace: a newer host is left as it is, as a downgrade would be no update,
+        // and so is a different build of this release unless the user asked for this one.
         const served = probe.daemon.state === 'running' ? probe.daemon.version : kept;
         this.ready.add(hostId);
         emit({ phase: 'done', version: served });

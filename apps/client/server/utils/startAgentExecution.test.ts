@@ -67,6 +67,10 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: mockUserFindById },
 }));
 
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: mockOrgFindById },
+}));
+
 vi.mock('@bike4mind/server-utils/middlewares/studioFeatureFlag', () => ({
   isStudioFeatureEnabled: mockIsStudioFeatureEnabled,
 }));
@@ -190,6 +194,24 @@ describe('startAgentExecution', () => {
 
     await startAgentExecution(input({ userId: 'personal-start', apiKeyInfo: keyInfo }), logger);
     expect(mockCreateExecution.mock.calls.at(-1)?.[0]).not.toHaveProperty('oauthClientId');
+  });
+
+  it.each([
+    ['defaults a key start to all', true, undefined, 'all'],
+    ['persists a key start that asks for followed', true, 'followed', 'followed'],
+    ['leaves a signed-in start unset', false, 'all', undefined],
+  ] as const)('public lake scope: %s', async (name, viaKey, publicLakes, expected) => {
+    const keyInfo = {
+      keyId: 'k1',
+      scopes: [ApiKeyScope.AI_CHAT],
+      ownerUntrusted: false,
+      billingOwnerType: CreditHolderType.User,
+    } satisfies NonNullable<StartAgentExecutionInput['apiKeyInfo']>;
+    await startAgentExecution(
+      input({ userId: `lake-scope-${name}`, apiKeyInfo: viaKey ? keyInfo : undefined, publicLakes }),
+      logger
+    );
+    expect(mockCreateExecution.mock.calls.at(-1)?.[0]?.publicLakeScope).toBe(expected);
   });
 
   it('leaves signed-in starts outside the API-key quota', async () => {

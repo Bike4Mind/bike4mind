@@ -80,6 +80,11 @@ vi.mock('@bike4mind/utils', async importOriginal => {
   return { ...actual, getSettingsMap: vi.fn(async () => ({})) };
 });
 
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
+  getSettingsMap: vi.fn(async () => ({})),
+}));
+
 vi.mock('@server/files/fileUploadBudget', () => ({ consumeFileUploadBudget: h.consumeFileUploadBudget }));
 vi.mock('@server/files/pendingUploads', () => ({ admitPendingUploads: h.admitPendingUploads }));
 

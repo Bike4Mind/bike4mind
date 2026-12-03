@@ -87,8 +87,28 @@ beforeEach(() => {
 describe('premium data subject registry', () => {
   it('emits the empty typed form when no overlay contributes', () => {
     const out = generate();
-    expect(out).toContain(`import type { ContributedDataHolderRegistry } from '../dataSubject/types';`);
+    expect(out).toContain(
+      `import type { ContributedDataHolderRegistry, ContributedStoragePrefix } from '../dataSubject/types';`
+    );
     expect(out).toContain('premiumDataSubjectRegistries: readonly ContributedDataHolderRegistry[] = [];');
+    expect(out).toContain('premiumDataSubjectStoragePrefixes: readonly (readonly ContributedStoragePrefix[])[] = [];');
+  });
+
+  it('imports storage prefixes only from overlays that declare them, even from the registry module', () => {
+    writeOverlay('alpha', {
+      dataSubjectRegistryExport: '@bike4mind/premium-alpha/data-subject',
+      dataSubjectStoragePrefixesExport: '@bike4mind/premium-alpha/data-subject',
+    });
+    writeOverlay('beta', { dataSubjectRegistryExport: '@bike4mind/premium-beta/data-subject' });
+    const out = generate();
+    expect(out).toContain(
+      `import { dataSubjectStoragePrefixes as prefixes0 } from '../../../premium/alpha/src/data-subject';`
+    );
+    expect(out).toContain(
+      'premiumDataSubjectStoragePrefixes: readonly (readonly ContributedStoragePrefix[])[] = [\n  prefixes0\n];'
+    );
+    expect(out).not.toContain(`import { dataSubjectStoragePrefixes as prefixes1 }`);
+    expect(out).toContain('= [\n  registry0,\n  registry1\n];');
   });
 
   it('imports each contributing overlay module and keeps one entry per package', () => {
