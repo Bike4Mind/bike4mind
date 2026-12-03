@@ -128,17 +128,16 @@ const handler = baseApi({
     titleSort: { $toLower: '$title' },
   };
 
-  // Reply rows published before deriveTitle stripped inline markdown still store "Recap: *Tides*". The
-  // list shows them the way the share page does (displayReplyTitle), which needs the reply body, so
-  // ship it only for reply rows whose title holds a marker character. `q` and the title sort still run
-  // on the stored value: a legacy title differs from its display only by markers, so a word search
-  // still hits and the order moves only for a title that opens with a link or code span.
+  // Reply rows published by an older title derivation still store "Recap: *Tides*", "| name | value |"
+  // or a code fence. The list shows them the way the share page does (displayReplyTitle), which needs
+  // the reply body, so ship it only for reply rows whose title holds a marker character. `q` and the
+  // title sort still run on the stored value, so a table/fence row sorts and searches by its old title.
   const replyTitleBody = {
     $cond: [
       {
         $and: [
           { $eq: ['$source.kind', 'reply'] },
-          { $regexMatch: { input: { $ifNull: ['$title', ''] }, regex: '[*_~`\\[]' } },
+          { $regexMatch: { input: { $ifNull: ['$title', ''] }, regex: '[*_~`|\\[]' } },
         ],
       },
       '$renderedBody',
