@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { NON_ADMIN, call } from './harness';
+import { NON_ADMIN, call, baseApiOptions } from './harness';
 
 const h = vi.hoisted(() => ({
   findById: vi.fn(),
@@ -56,6 +56,10 @@ beforeEach(() => {
 });
 
 describe('/api/admin/github/platform-connections/[id]', () => {
+  it('requires JWT-only auth', () => {
+    expect(baseApiOptions.last?.auth).toBe('jwtOnly');
+  });
+
   it('refuses a non-admin caller', async () => {
     await expect(call(handler, { method: 'DELETE', query, user: NON_ADMIN })).rejects.toMatchObject({
       statusCode: 403,

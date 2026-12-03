@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { NON_ADMIN, call } from './harness';
+import { NON_ADMIN, call, baseApiOptions } from './harness';
 
 const h = vi.hoisted(() => ({
   byApp: vi.fn(),
@@ -39,6 +39,10 @@ beforeEach(() => {
 });
 
 describe('POST /api/admin/github/platform-connections/rotate-key', () => {
+  it('requires JWT-only auth', () => {
+    expect(baseApiOptions.last?.auth).toBe('jwtOnly');
+  });
+
   it('refuses a non-admin caller', async () => {
     await expect(call(handler, { method: 'POST', body, user: NON_ADMIN })).rejects.toMatchObject({ statusCode: 403 });
     expect(h.update).not.toHaveBeenCalled();

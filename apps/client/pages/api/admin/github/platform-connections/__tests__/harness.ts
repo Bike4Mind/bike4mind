@@ -14,8 +14,11 @@ type Chain = ((req: { method: string }, res: unknown) => Promise<unknown>) & {
 };
 
 /** baseApi stand-in that runs `.use` middlewares (so the real adminApi permission check runs) and then the method handler. */
+export const baseApiOptions: { last?: Record<string, unknown> } = {};
+
 export const baseApiMock = {
-  baseApi: () => {
+  baseApi: (options?: Record<string, unknown>) => {
+    baseApiOptions.last = options;
     const middlewares: Middleware[] = [];
     const routes: Record<string, Route> = {};
     const chain = (async (req: { method: string }, res: unknown) => {
