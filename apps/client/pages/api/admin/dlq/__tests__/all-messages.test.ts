@@ -160,6 +160,7 @@ describe('GET /api/admin/dlq/all-messages', () => {
     ['a full admin', { id: 'admin-1', isAdmin: true }],
     ['a logs:read_restricted delegate', { id: 'admin-1', adminPermissions: ['support:read', 'logs:read_restricted'] }],
   ])('shows a restricted queue body to %s', async (_label, user) => {
+    h.findUsersByEmail.mockResolvedValue([{ email: 'a@example.com' }]);
     h.restricted = new Set(['billing']);
     h.messages.billing = [sqsMessage('b-new', 300, '{"detail":{"to":"a@example.com","code":"123456"}}')];
     const { messages } = await call(user);
@@ -170,7 +171,10 @@ describe('GET /api/admin/dlq/all-messages', () => {
 
   it('withholds a restricted body addressed to an admin account from a delegate, without failing the queue', async () => {
     h.restricted = new Set(['billing']);
-    h.findUsersByEmail.mockResolvedValue([{ email: 'a@example.com', adminPermissions: ['support:read'] }]);
+    h.findUsersByEmail.mockResolvedValue([
+      { email: 'a@example.com', adminPermissions: ['support:read'] },
+      { email: 'c@example.com' },
+    ]);
     h.messages.billing = [
       sqsMessage('b-admin', 300, '{"detail":{"to":"a@example.com","code":"123456"}}'),
       sqsMessage('b-user', 200, '{"detail":{"to":"c@example.com","code":"654321"}}'),
@@ -180,6 +184,20 @@ describe('GET /api/admin/dlq/all-messages', () => {
     expect(byId('b-admin')).toMatchObject({ body: '', bodyWithheld: true });
     expect(byId('b-user').body).toContain('654321');
     expect(queues.find((q: { label: string }) => q.label === 'billing').failed).toBe(false);
+  });
+
+  it.each([
+    ['none of its recipients resolve', []],
+    ['only some recipients resolve', [{ email: 'a@example.com' }]],
+  ])('withholds a restricted body when %s without failing the queue', async (_label, users) => {
+    h.restricted = new Set(['billing']);
+    h.findUsersByEmail.mockResolvedValue(users);
+    h.messages.billing = [sqsMessage('b-new', 300, '{"detail":{"to":"a@example.com, b@example.com","code":"123456"}}')];
+    const { messages, queues } = await call({ id: 'admin-1', adminPermissions: ['logs:read_restricted'] });
+    const row = messages.find((message: { messageId: string }) => message.messageId === 'b-new');
+    expect(row).toMatchObject({ body: '', bodyWithheld: true });
+    expect(JSON.stringify(row)).not.toContain('123456');
+    expect(queues.find((queue: { label: string }) => queue.label === 'billing').failed).toBe(false);
   });
 
   it('describes each message with its queue describe, or null', async () => {

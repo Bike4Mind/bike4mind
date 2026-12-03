@@ -256,6 +256,24 @@ describe('GET /api/admin/model-logs/[id]', () => {
       expect(await AdminSupportAccessAuditLog.countDocuments()).toBe(0);
     });
 
+    it('refuses a delegate when the recorded owner id no longer resolves, before recording or serving content', async () => {
+      const quest = await createLog(new mongoose.Types.ObjectId().toString());
+      const { req, res } = run(quest.id);
+      (req as Record<string, unknown>).user = {
+        id: 'delegate1',
+        isAdmin: false,
+        adminPermissions: ['logs:read_restricted'],
+      };
+
+      await expect(handler(req, res)).rejects.toThrow(/only full administrators/i);
+      expect(await AdminSupportAccessAuditLog.countDocuments()).toBe(0);
+      expect(res._isEndCalled()).toBe(false);
+
+      const fullAdmin = run(quest.id);
+      await handler(fullAdmin.req, fullAdmin.res);
+      expect(fullAdmin.res._getStatusCode()).toBe(200);
+    });
+
     it('refuses a support:read-only delegate even with a case, and records nothing', async () => {
       const quest = await createLog();
       const findSpy = vi.spyOn(Quest, 'findById');

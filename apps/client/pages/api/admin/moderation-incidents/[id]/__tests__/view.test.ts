@@ -231,6 +231,17 @@ describe('admin/moderation-incidents/[id]/view', () => {
     expect(res.json).not.toHaveBeenCalled();
   });
 
+  it('refuses a delegate when a valid flagged user id no longer resolves, before auditing or signing', async () => {
+    m.findUserById.mockResolvedValue(null);
+    const res = makeRes();
+    await expect(
+      runHandler(makeReq({ user: { id: 'delegate', isAdmin: false, adminPermissions: ['logs:read_restricted'] } }), res)
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(m.record).not.toHaveBeenCalled();
+    expect(m.sign).not.toHaveBeenCalled();
+    expect(res.json).not.toHaveBeenCalled();
+  });
+
   it('refuses a delegate an incident whose flagged user id is not a valid id, before auditing or signing', async () => {
     m.findById.mockResolvedValue({ ...INCIDENT, userId: 'not-an-object-id' });
     const res = makeRes();

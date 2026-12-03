@@ -372,6 +372,33 @@ describe('GET /api/admin/dlq/messages', () => {
     expect(JSON.stringify(row)).not.toContain('123456');
   });
 
+  it.each([
+    ['no recipients resolve', []],
+    ['only one recipient resolves', [{ email: 'a@example.com' }]],
+    [
+      'a case-insensitive account collision includes an admin',
+      [{ email: 'a@example.com' }, { email: 'A@example.com', isAdmin: true }, { email: 'b@example.com' }],
+    ],
+  ])('withholds a restricted body when %s', async (_label, users) => {
+    h.findUsersByEmail.mockResolvedValue(users);
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"a@example.com, b@example.com","body":"code 123456"}}' },
+    ]);
+    const row = (await peek(['support:read', 'logs:read_restricted'], 'restricted')).messages[0];
+    expect(row).toMatchObject({ body: '', bodyWithheld: true });
+    expect(JSON.stringify(row)).not.toContain('123456');
+  });
+
+  it('reveals a restricted body when every recipient resolves to an ordinary account', async () => {
+    h.findUsersByEmail.mockResolvedValue([{ email: 'A@example.com' }, { email: 'b@example.com' }]);
+    h.receiveFromQueue.mockResolvedValue([
+      { ...message, Body: '{"detail":{"to":"a@example.com, B@example.com","body":"code 123456"}}' },
+    ]);
+    const row = (await peek(['support:read', 'logs:read_restricted'], 'restricted')).messages[0];
+    expect(row.body).toContain('123456');
+    expect(row).not.toHaveProperty('bodyWithheld');
+  });
+
   it('resolves a display-name recipient to its address and withholds a body with an unparseable recipient', async () => {
     h.findUsersByEmail.mockResolvedValue([{ email: 'a@example.com', isAdmin: true }]);
     h.receiveFromQueue.mockResolvedValue([

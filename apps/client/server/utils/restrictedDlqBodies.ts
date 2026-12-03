@@ -25,7 +25,7 @@ function recipientsOf(body: string | undefined): string[] {
 
 /**
  * Ids of the restrictedBody DLQ messages `actor` may read. A full admin reads them all. A
- * logs:read_restricted delegate reads one only when it names its recipients (`detail.to`) and none
+ * logs:read_restricted delegate reads one only when all its named recipients (`detail.to`) resolve to accounts and none
  * is an account with admin access or one in its deletion grace period, the same owner rule
  * assertSupportReadableOwner (adminSupportAccess.ts) applies to model logs. A delegate calling with an API
  * key reads none, as model log content and incident images are session-only. A failed recipient lookup
@@ -52,12 +52,15 @@ export async function readableRestrictedDlqBodies(
     });
     return new Set();
   }
+  const resolved = new Set(users.map(user => (user.email ?? '').toLowerCase()));
   const refused = new Set(
     users.filter(user => user.deletion || canAccessAdmin(user)).map(user => (user.email ?? '').toLowerCase())
   );
   return new Set(
     messages.flatMap((message, index) =>
-      recipients[index].length > 0 && recipients[index].every(email => !refused.has(email)) ? ids(message) : []
+      recipients[index].length > 0 && recipients[index].every(email => resolved.has(email) && !refused.has(email))
+        ? ids(message)
+        : []
     )
   );
 }

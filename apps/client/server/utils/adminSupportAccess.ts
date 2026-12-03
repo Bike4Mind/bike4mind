@@ -123,7 +123,7 @@ export function authorizeSupportCase(
 
 /**
  * Whose content a support read may serve, whichever route serves it: not an account in its deletion
- * grace period, and, for a delegated reader, not an account with admin access. Call it once the
+ * grace period, and, for a delegated reader, only a resolved account without admin access. Call it once the
  * content's owner is known, before the read is recorded or served.
  */
 export async function assertSupportReadableOwner(
@@ -131,6 +131,7 @@ export async function assertSupportReadableOwner(
   ownerUserId: string
 ): Promise<void> {
   const owner = await userRepository.findById(ownerUserId);
+  if (!owner) assertFullAdmin(actor, 'read content whose owner cannot be resolved');
   if (owner?.deletion) {
     throw new ForbiddenError('This account is scheduled for deletion');
   }
