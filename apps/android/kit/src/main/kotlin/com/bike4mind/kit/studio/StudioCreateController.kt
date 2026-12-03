@@ -43,6 +43,8 @@ data class StudioCreateState(
     val prompt: String = "",
     val models: Map<GenerationKind, List<GenerationModel>> = emptyMap(),
     val selectedModelIds: Map<GenerationKind, String> = emptyMap(),
+    /** The model each kind's settings were last carried to; differs from the pick while attached images narrow the list. */
+    val fittedModelIds: Map<GenerationKind, String> = emptyMap(),
     /** Changed values per kind, kept while switching kinds so nothing is lost. */
     val paramsByKind: Map<GenerationKind, GenerationParams> = emptyMap(),
     val note: ParamsNote? = null,
@@ -89,17 +91,17 @@ data class StudioCreateState(
         }
 
     /**
-     * Pins the selection to the model actually in use and carries the settings to it. Attaching images can narrow the
-     * list so the selection silently moves to another model; its settings must follow, as in a model switch.
+     * Carries the settings to the model actually in use. Attaching images can narrow the list so the model in use
+     * moves off the user's pick; its settings must follow, as in a model switch, and the pick itself stays untouched.
      */
     fun fitted(): StudioCreateState {
         val model = selectedModel ?: return this
-        if (selectedModelIds[kind] == model.id) return this
+        if ((fittedModelIds[kind] ?: selectedModelIds[kind]) == model.id) return this
         val (kept, dropped) = params.carriedTo(model.capabilities)
         return copy(
-            selectedModelIds = selectedModelIds + (kind to model.id),
+            fittedModelIds = fittedModelIds + (kind to model.id),
             paramsByKind = paramsByKind + (kind to kept),
-            note = if (dropped.isEmpty()) note else ParamsNote.Reset(model.name, dropped),
+            note = if (dropped.isEmpty()) null else ParamsNote.Reset(model.name, dropped),
         )
     }
 
@@ -169,6 +171,7 @@ class StudioCreateController(
             val (kept, dropped) = state.params.carriedTo(model.capabilities)
             state.copy(
                 selectedModelIds = state.selectedModelIds + (state.kind to model.id),
+                fittedModelIds = state.fittedModelIds + (state.kind to model.id),
                 paramsByKind = state.paramsByKind + (state.kind to kept),
                 note = if (dropped.isEmpty()) null else ParamsNote.Reset(model.name, dropped),
             )
@@ -233,6 +236,7 @@ class StudioCreateController(
                 val (kept, dropped) = (handle.params ?: GenerationParams()).carriedTo(selected.selectedModel?.capabilities)
                 val name = selected.selectedModel?.name.orEmpty()
                 selected.copy(
+                    fittedModelIds = selected.selectedModel?.let { selected.fittedModelIds + (handle.kind to it.id) } ?: selected.fittedModelIds,
                     paramsByKind = selected.paramsByKind + (handle.kind to kept),
                     note = if (original == null || dropped.isNotEmpty()) ParamsNote.Restored(name, original == null, dropped.isNotEmpty()) else null,
                     prompt = if (selected.prompt.isBlank()) handle.prompt else selected.prompt,

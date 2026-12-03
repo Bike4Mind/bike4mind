@@ -321,4 +321,21 @@ class StudioCreateControllerTest {
         assertEquals(1, controller.state.value.inputs.size)
         assertTrue(controller.state.value.error != null)
     }
+
+    @Test
+    fun removingTheImagesBringsBackTheModelThePersonPicked() = runTest {
+        val picked = GenerationModel("kling-3", "Kling 3", ModelCapabilities.Video(modes = listOf("text_to_video")))
+        api.models[GenerationKind.VIDEO] = listOf(wide, picked, animator)
+        val controller = setup().controller
+        controller.selectKind(GenerationKind.VIDEO)
+        runCurrent()
+        controller.selectModel(picked)
+        controller.apply(StudioSeed(GenerationKind.VIDEO, "waves", listOf(StudioInput(VideoInputRole.FIRST_FRAME, photo))))
+        runCurrent()
+        assertEquals(animator.id, controller.state.value.selectedModel?.id)
+
+        controller.removeInput(controller.state.value.inputs.single())
+        runCurrent()
+        assertEquals("kling-3", controller.state.value.selectedModel?.id)
+    }
 }
