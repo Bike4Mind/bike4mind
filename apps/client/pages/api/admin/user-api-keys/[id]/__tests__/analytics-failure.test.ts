@@ -51,11 +51,9 @@ const updateApiKeyRateLimit = vi.hoisted(() =>
     .mockResolvedValue({ id: 'key-1', name: 'wedged key', rateLimit: { requestsPerMinute: 60, requestsPerDay: 5000 } })
 );
 const incrementUserCounter = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock('@bike4mind/services', () => ({
-  userApiKeyService: {
-    updateApiKeyRateLimit,
-    API_KEY_RATE_LIMIT_DEFAULTS: { requestsPerMinute: 60, requestsPerDay: 1000 },
-  },
+vi.mock('@bike4mind/services/userApiKeyService', () => ({
+  updateApiKeyRateLimit,
+  API_KEY_RATE_LIMIT_DEFAULTS: { requestsPerMinute: 60, requestsPerDay: 1000 },
 }));
 vi.mock('@bike4mind/services/countersService/incrementUserCounter', () => ({ incrementUserCounter }));
 vi.mock('@bike4mind/database', () => ({

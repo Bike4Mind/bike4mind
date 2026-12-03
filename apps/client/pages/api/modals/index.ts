@@ -1,11 +1,11 @@
-import { ModalModel } from '@bike4mind/database/social';
+import { ModalModel } from '@bike4mind/database/models/social/ModalModel';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { FilterQuery } from 'mongoose';
 import { IModalDocument, hasAdminPermission } from '@bike4mind/common';
 import { withSignedModalImage } from '@client/server/tools/modalImageUrls';
-import { extractVariantForViewer, viewerClassifier } from '@bike4mind/services';
+import { extractVariantForViewer, viewerClassifier } from '@bike4mind/services/audienceVariants';
 
 const WHATS_NEW_TAG = 'whats-new';
 

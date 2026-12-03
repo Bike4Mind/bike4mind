@@ -18,7 +18,7 @@ vi.mock('@server/middlewares/baseApi', () => {
   return { baseApi: () => chain };
 });
 vi.mock('@casl/mongoose', () => ({ accessibleBy: () => ({ ofType: () => ({}) }) }));
-vi.mock('@bike4mind/database', () => ({ UserActivityCounter: { find: h.find } }));
+vi.mock('@bike4mind/database/models/auth/UserActivityCounterModel', () => ({ UserActivityCounter: { find: h.find } }));
 
 import '../index';
 

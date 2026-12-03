@@ -18,6 +18,7 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   connectDB: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 
 vi.mock('@bike4mind/services', () => ({
   apiKeyService: { getEffectiveLLMApiKeys: vi.fn().mockResolvedValue({ openai: 'sk-test' }) },

@@ -1,4 +1,4 @@
-import { organizationRepository } from '@bike4mind/database/infra';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 
 type AuditableRequest = Parameters<typeof recordAdminActionFromRequest>[0] & {

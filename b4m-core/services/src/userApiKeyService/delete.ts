@@ -4,8 +4,8 @@ import {
   IOrganizationRepository,
   IUserApiKeyRepository,
   NotFoundError,
+  secureParameters,
 } from '@bike4mind/common';
-import { secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 import { resolveOwnedApiKey } from './resolveOwnedApiKey';
 

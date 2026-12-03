@@ -175,6 +175,7 @@ describePosix('the built b4m-host program', () => {
       'clientRequests',
       'localUsage',
       'turnCursor',
+      'skills',
     ]);
     expect(hello.account).toMatchObject({ userId: USER_ID });
     expect(await result(first.request('host/info'))).toMatchObject({ hostId: hello.hostId });
