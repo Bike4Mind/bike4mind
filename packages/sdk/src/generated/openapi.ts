@@ -1501,7 +1501,7 @@ export interface paths {
     };
     /**
      * List data lakes
-     * @description Lists the data lakes the caller can reach as a member: lakes they own, lakes shared with them through an organization or an access grant, public lakes, and the built-in lakes their plan entitles them to. Each lake carries `access_reason`, which says why it is listed. Following does not change which lakes are listed here. Platform-administrator reach is deliberately NOT applied here, so an admin key lists its owner's own lakes rather than every lake on the platform. Only `draft` and `active` lakes are listed. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`.
+     * @description Lists the data lakes the caller can reach as a member: lakes they own, lakes shared with them through an organization or an access grant, public lakes, and the built-in lakes their plan entitles them to. Each lake carries `access_reason`, which says why it is listed. By default every public lake is listed, followed or not; pass `public_lakes=followed` to drop public lakes you do not follow. Platform-administrator reach is deliberately NOT applied here, so an admin key lists its owner's own lakes rather than every lake on the platform. Only `draft` and `active` lakes are listed. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`.
      */
     get: operations['listDataLakes'];
     put?: never;
@@ -3936,6 +3936,11 @@ export interface components {
       includeSystemPrompt?: boolean;
       /** @description System-prompt text for this request only, never persisted. Rendered as a defended block appended after every other system-prompt source, with prose instructing the model to defer to organization, session and data-lake guidance. Over the cap is a 422, never truncated. */
       systemPrompt?: string;
+      /**
+       * @description Which public lakes unscoped lake retrieval may read for an API-key caller. `all` (the default) keeps every public lake; `followed` keeps only public lakes you follow (`POST /api/v1/data-lakes/{id}/follow`). Lakes you own or reach through an organization, share or plan are never dropped. Ignored for a signed-in browser session. While lake following is switched off on the deployment there is no follow set, so `followed` behaves as `all`.
+       * @enum {string}
+       */
+      public_lakes?: 'all' | 'followed';
     };
     startAgentExecutionResponse202: {
       id: string;
@@ -4001,6 +4006,11 @@ export interface components {
       enable_artifacts?: boolean;
       /** @description Admin only. Scripted per-iteration confidence scores (0 to 1) that replace the real score at the confidence gate: entry i scores iteration i + 1, and iterations past the end use the real score. The gate pauses the run for review on a streak of consecutive evaluated iterations below its threshold (currently 2), so script one low entry per iteration you want in the streak. Only iterations that ran tools are evaluated, scripted or not, and a finished run never pauses. A non-admin caller gets 403. */
       confidence_overrides?: number[];
+      /**
+       * @description Which public lakes unscoped lake retrieval may read for an API-key caller. `all` (the default) keeps every public lake; `followed` keeps only public lakes you follow (`POST /api/v1/data-lakes/{id}/follow`). Lakes you own or reach through an organization, share or plan are never dropped. Ignored for a signed-in browser session. While lake following is switched off on the deployment there is no follow set, so `followed` behaves as `all`. Inherited by any subagent this run dispatches.
+       * @enum {string}
+       */
+      public_lakes?: 'all' | 'followed';
     };
     getAgentExecutionResponse200: {
       id: string;
@@ -5079,6 +5089,11 @@ export interface components {
       organization_id?: string | null;
       /** @description Epoch ms when the client submitted the message, for the turn timing log. */
       client_submitted_at?: number;
+      /**
+       * @description Which public lakes unscoped lake retrieval may read for an API-key caller. `all` (the default) keeps every public lake; `followed` keeps only public lakes you follow (`POST /api/v1/data-lakes/{id}/follow`). Lakes you own or reach through an organization, share or plan are never dropped. Ignored for a signed-in browser session. While lake following is switched off on the deployment there is no follow set, so `followed` behaves as `all`.
+       * @enum {string}
+       */
+      public_lakes?: 'all' | 'followed';
     };
     /**
      * @example {
@@ -32881,6 +32896,8 @@ export interface operations {
       query?: {
         limit?: number;
         cursor?: string;
+        /** @description `all` (the default) lists every public lake. `followed` drops public lakes you reach only because they are public and that you do not follow (`access_reason: 'public'`); every other row stays. While lake following is switched off on the deployment there is no follow set, so `followed` behaves as `all`. */
+        public_lakes?: 'all' | 'followed';
       };
       header?: never;
       path?: never;
@@ -32958,7 +32975,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description `limit` is out of range, or `cursor` is malformed or was issued by a different endpoint. A cursor is opaque: pass back exactly the `next_cursor` you were given. */
+      /** @description `limit` is out of range, `public_lakes` is not `all` or `followed`, or `cursor` is malformed or was issued by a different endpoint. A cursor is opaque: pass back exactly the `next_cursor` you were given. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

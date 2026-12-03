@@ -43,10 +43,12 @@ import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter
 import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import './businessMetricAlerts';
 import './sideAppHealthAlerts';
+import './statusPage';
 import './imageModerationReviewSweep';
 import './adminMorningBrief';
 import './organizationRetention';
 import { secrets } from './secrets';
+import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
 import { dlqTriageEvidencePermissions, dlqTriagePermissions, dlqTriageRoleNames } from './dlqTriagePermissions';
 import { cloudSecurityScanDeadLetter } from './cloudScanDeadLetter';
@@ -796,27 +798,34 @@ const referralRewardReleaseCron = runsScheduledJobs
 
 // Integration Health Check - runs every 5 minutes to probe external APIs
 // Probes: Slack, GitHub, Jira, Confluence
-const integrationHealthCheckCron = runsScheduledJobs
-  ? new sst.aws.Cron('integrationHealthCheck', {
-      schedule: 'rate(5 minutes)',
-      function: {
-        vpc: lambdaVpc,
-        handler: 'apps/workers/src/cron/integrationHealthCheck.handler',
-        runtime: 'nodejs24.x',
-        timeout: '2 minutes',
-        link: [...allSecrets],
-        environment: {
-          ...DEFAULT_LAMBDA_ENVIRONMENT,
-        },
-        permissions: [
-          {
-            actions: ['cloudwatch:PutMetricData'],
-            resources: ['*'],
+const integrationHealthCheckCron =
+  runsScheduledJobs && integrationHealthCheckDeadLetter
+    ? new sst.aws.Cron('integrationHealthCheck', {
+        schedule: 'rate(5 minutes)',
+        function: {
+          vpc: lambdaVpc,
+          handler: 'apps/workers/src/cron/integrationHealthCheck.handler',
+          runtime: 'nodejs24.x',
+          timeout: '2 minutes',
+          link: [...allSecrets],
+          environment: {
+            ...DEFAULT_LAMBDA_ENVIRONMENT,
           },
-        ],
-      },
-    })
-  : undefined;
+          permissions: [
+            integrationHealthCheckDeadLetter.sendPermission,
+            {
+              actions: ['cloudwatch:PutMetricData'],
+              resources: ['*'],
+            },
+          ],
+          transform: integrationHealthCheckDeadLetter.functionTarget,
+        },
+        transform: { target: { ...integrationHealthCheckDeadLetter.ruleTarget.target, input: undefined } },
+      })
+    : undefined;
+if (integrationHealthCheckCron && integrationHealthCheckDeadLetter) {
+  integrationHealthCheckDeadLetter.allowRules([$util.output(integrationHealthCheckCron)]);
+}
 
 // Present only when a package contributes the pair; the worker skips the publish without it.
 const scanFindingsQueue = contributedQueues['secopsTriageQueue']?.queue;

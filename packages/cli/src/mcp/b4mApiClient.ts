@@ -402,9 +402,14 @@ export class B4mApiClient {
   async listDataLakes(args: {
     limit: number;
     cursor?: string;
+    public_lakes?: 'all' | 'followed';
   }): Promise<{ data: RawDataLake[]; nextCursor: string | null }> {
     const result = await this.sdk.call('listDataLakes', {
-      query: { limit: args.limit, ...(args.cursor ? { cursor: args.cursor } : {}) },
+      query: {
+        limit: args.limit,
+        ...(args.cursor ? { cursor: args.cursor } : {}),
+        ...(args.public_lakes ? { public_lakes: args.public_lakes } : {}),
+      },
     });
     return { data: result.data ?? [], nextCursor: result.next_cursor ?? null };
   }

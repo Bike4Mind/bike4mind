@@ -319,6 +319,26 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - turn auth', () => {
     expect((mockInvoke.mock.calls[0][0] as { body: { organizationId?: string } }).body.organizationId).toBe('home-org');
   });
 
+  it("forwards the token's public lake scope to invoke() and the process() body", async () => {
+    mockVerifyVoiceSessionToken.mockReturnValue({
+      userId: 'user-1',
+      sessionId: 'session-1',
+      organizationId: '',
+      reasoningModelId: 'test-model',
+      authOrigin: 'apiKey',
+      apiKeyId: 'key-1',
+      publicLakeScope: 'all',
+      voiceHoldStartedAt: recentHold(),
+    });
+
+    await handler(makeReq() as never, makeRes() as never);
+
+    expect(mockInvoke.mock.calls[0][0]).toEqual(expect.objectContaining({ publicLakeScope: 'all' }));
+    expect((mockProcess.mock.calls[0][0] as ProcessArg).body).toEqual(
+      expect.objectContaining({ publicLakeScope: 'all' })
+    );
+  });
+
   it('leaves the billing owner type unset for a token minted without it', async () => {
     mockVerifyVoiceSessionToken.mockReturnValue({
       userId: 'user-1',

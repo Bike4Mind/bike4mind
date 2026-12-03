@@ -37,6 +37,7 @@ export * from './mailAlarms';
 export * from './vectorizeAlarms';
 export * from './signupAlarms';
 export * from './sideAppMintAlarms';
+export * from './statusPageAlarms';
 export * from './turnstileAlarms';
 export * from './imageModerationReviewAlarms';
 export * from './accountCreationAlarms';
