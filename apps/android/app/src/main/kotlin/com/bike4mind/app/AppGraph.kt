@@ -81,6 +81,7 @@ import com.bike4mind.kit.realtime.RealtimeConnection
 import com.bike4mind.kit.sessions.SessionsRepository
 import com.bike4mind.kit.studio.FileGenerationStore
 import com.bike4mind.kit.studio.GenerationTracker
+import com.bike4mind.kit.studio.PhotoUploader
 import com.bike4mind.kit.studio.StudioCreateController
 import com.bike4mind.kit.studio.StudioModelCatalog
 import com.bike4mind.kit.studio.StudioWire
@@ -168,6 +169,9 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     /** Gallery tiles and full images, fetched from presigned storage URLs through [storageHttp]. */
     val mediaImages = MediaImageLoader(storageHttp, File(context.cacheDir, "media-thumbnails"), environment)
     private val captureWire = CaptureWire(environment, http, storageHttp)
+
+    /** Uploads a photo for Studio to start a video from. */
+    val photos = PhotoUploader(captureWire, media)
     private val transcription = TranscriptionWire(environment, http, storageHttp)
     private val obligations = ObligationsWire(environment, http)
 
