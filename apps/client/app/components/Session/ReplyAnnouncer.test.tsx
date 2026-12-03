@@ -47,6 +47,19 @@ describe('replyAnnouncementText', () => {
     expect(replyAnnouncementText({ reply })).toBe(expected);
   });
 
+  it.each([
+    ['closed fence', 'closed'],
+    ['open fence', 'open'],
+  ])('leaves the choices block out of the announcement: %s', (_label, kind) => {
+    const json =
+      '{"options":[{"label":"Add details","description":"Add time."},{"label":"More styling","description":"Style it."}]}';
+    const fence = kind === 'closed' ? `\`\`\`choices\n${json}\n\`\`\`` : `\`\`\`choices\n${json.slice(0, 40)}`;
+    expect(replyAnnouncementText({ reply: `Updated the subtitle.\n\n${fence}` })).toBe('Updated the subtitle.');
+    expect(replyAnnouncementText({ reply: null, replies: [`Updated the subtitle.\n\n${fence}`] })).toBe(
+      'Updated the subtitle.'
+    );
+  });
+
   it('gives image- and video-only replies a cue, and text wins over media', () => {
     expect(replyAnnouncementText({ reply: '', images: ['a.png'] })).toBe('Image ready');
     expect(replyAnnouncementText({ reply: null, videos: ['a.mp4'] })).toBe('Video ready');
