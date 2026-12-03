@@ -184,6 +184,19 @@ describe('Connections page', () => {
       expect(bridge.management.uninstalls).toEqual([]);
     });
 
+    it('keeps the dialog open while the uninstall runs, since cancelling could not stop it', async () => {
+      const bridge = await mountWith(current);
+      let finish: (result: HostUninstallResult) => void = () => {};
+      bridge.uninstall = () => new Promise(resolve => (finish = resolve));
+      await click('connections-action-uninstall-btn');
+      await click('host-uninstall-confirm-btn');
+      expect(byTestId('host-uninstall-cancel-btn')?.hasAttribute('disabled')).toBe(true);
+      await click('host-uninstall-cancel-btn');
+      expect(byTestId('host-uninstall-confirm')).not.toBeNull();
+      await act(async () => finish({ status: 'uninstalled' }));
+      expect(byTestId('host-uninstall-confirm')).toBeNull();
+    });
+
     it('uninstalls on yes and closes the dialog', async () => {
       const bridge = await mountWith(current);
       await click('connections-action-uninstall-btn');

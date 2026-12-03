@@ -155,8 +155,8 @@ function UninstallConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  // Main cannot cancel an uninstall once it has started, so the dialog stays until it settles.
   return (
+    // Main cannot stop an uninstall once it has started, so the dialog stays until it ends.
     <Modal open onClose={busy ? undefined : onCancel} data-testid="host-uninstall-confirm">
       <ModalDialog size="md" sx={{ width: 440, maxWidth: 'calc(100vw - 32px)' }} color="danger" variant="outlined">
         <DialogTitle>Uninstall from {label}?</DialogTitle>
