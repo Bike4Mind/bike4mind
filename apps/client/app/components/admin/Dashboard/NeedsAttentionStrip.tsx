@@ -12,6 +12,7 @@ import { useUser } from '@client/app/contexts/UserContext';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import { adminTabFromSlug } from '../adminTabSlugs';
 import type { AdminTab } from '../adminSidebarConfig';
+import { AdminTabAction } from '../Models/AdminTabAction';
 import { ErrorState, LoadingState } from '../shared';
 import { useAdminNotifications } from '../useAdminNotifications';
 import { ACTION_COUNT_TABS } from './dashboardNav';
@@ -81,19 +82,26 @@ export function NeedsAttentionStrip({ onNavigate }: { onNavigate: (tab: AdminTab
       {items.length > 0 && (
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
           {items.map(item => (
-            <Button
-              key={item.id}
-              variant="outlined"
-              color="neutral"
-              onClick={() => onNavigate(item.tab)}
-              data-testid={`admin-dashboard-attention-${item.id}`}
-              sx={{ gap: 1, justifyContent: 'flex-start', fontWeight: 400 }}
-            >
-              <Typography component="span" sx={{ fontWeight: 600, fontSize: 16, fontVariantNumeric: 'tabular-nums' }}>
-                {item.count}
-              </Typography>
-              {item.label}
-            </Button>
+            <AdminTabAction key={item.id} tab={item.tab} testId={`admin-dashboard-attention-${item.id}-blocked`}>
+              {disabled => (
+                <Button
+                  variant="outlined"
+                  color="neutral"
+                  disabled={disabled}
+                  onClick={() => onNavigate(item.tab)}
+                  data-testid={`admin-dashboard-attention-${item.id}`}
+                  sx={{ gap: 1, justifyContent: 'flex-start', fontWeight: 400 }}
+                >
+                  <Typography
+                    component="span"
+                    sx={{ fontWeight: 600, fontSize: 16, fontVariantNumeric: 'tabular-nums' }}
+                  >
+                    {item.count}
+                  </Typography>
+                  {item.label}
+                </Button>
+              )}
+            </AdminTabAction>
           ))}
         </Box>
       )}

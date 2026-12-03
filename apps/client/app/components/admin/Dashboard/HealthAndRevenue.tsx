@@ -9,6 +9,7 @@ import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import { SectionCard, formatMoney } from '../shared';
 import { formatCount } from '../Analytics/analyticsFormat';
 import { AdminTab } from '../adminSidebarConfig';
+import { AdminTabAction } from '../Models/AdminTabAction';
 import { RANGE_DAYS, spendKpi, trendWindow, type DashboardRange } from './dashboardRange';
 
 type QueryState<T> = { data: T | undefined; isLoading: boolean; isError: boolean; refetch: () => unknown };
@@ -93,14 +94,19 @@ export function PlatformHealthCard({
       body="custom"
       data-testid="admin-dashboard-health"
       action={
-        <Button
-          size="sm"
-          variant="plain"
-          onClick={() => onNavigate(AdminTab.SystemHealth)}
-          aria-label="Open System health"
-        >
-          Open
-        </Button>
+        <AdminTabAction tab={AdminTab.SystemHealth} testId="admin-dashboard-health-blocked-action">
+          {disabled => (
+            <Button
+              size="sm"
+              variant="plain"
+              disabled={disabled}
+              onClick={() => onNavigate(AdminTab.SystemHealth)}
+              aria-label="Open System health"
+            >
+              Open
+            </Button>
+          )}
+        </AdminTabAction>
       }
     >
       <Box sx={cellGridSx}>
@@ -165,9 +171,19 @@ export function RevenueMovementCard({
       body="custom"
       data-testid="admin-dashboard-revenue"
       action={
-        <Button size="sm" variant="plain" onClick={() => onNavigate(AdminTab.Revenue)} aria-label="Open Revenue">
-          Open
-        </Button>
+        <AdminTabAction tab={AdminTab.Revenue} testId="admin-dashboard-revenue-blocked-action">
+          {disabled => (
+            <Button
+              size="sm"
+              variant="plain"
+              disabled={disabled}
+              onClick={() => onNavigate(AdminTab.Revenue)}
+              aria-label="Open Revenue"
+            >
+              Open
+            </Button>
+          )}
+        </AdminTabAction>
       }
     >
       {revenue.data && !revenue.data.stripeConfigured ? (

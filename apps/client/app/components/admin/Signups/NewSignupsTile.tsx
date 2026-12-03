@@ -1,4 +1,6 @@
 import { Alert, Box, Button, LinearProgress, Sheet, Stack, Typography } from '@mui/joy';
+import { AdminTab } from '../adminSidebarConfig';
+import { AdminTabAction } from '../Models/AdminTabAction';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { adminSurface } from '../shared/adminStyles';
 import { SignupChart } from './SignupChart';
@@ -39,16 +41,22 @@ export function NewSignupsTile({ onReview }: { onReview: () => void }) {
               {totals.unclassified > 0 && `, ${totals.unclassified.toLocaleString()} not classified`}
             </Typography>
           )}
-          <Button
-            variant="plain"
-            size="sm"
-            endDecorator={<ArrowForwardIcon />}
-            onClick={onReview}
-            sx={{ mt: 1, px: 0 }}
-            data-testid="admin-dashboard-signups-review-btn"
-          >
-            Review signups
-          </Button>
+          {/* onReview opens the Users tab. */}
+          <AdminTabAction tab={AdminTab.Users} testId="admin-dashboard-signups-review-blocked">
+            {disabled => (
+              <Button
+                variant="plain"
+                size="sm"
+                endDecorator={<ArrowForwardIcon />}
+                disabled={disabled}
+                onClick={onReview}
+                sx={{ mt: 1, px: 0 }}
+                data-testid="admin-dashboard-signups-review-btn"
+              >
+                Review signups
+              </Button>
+            )}
+          </AdminTabAction>
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           {query.isLoading && <LinearProgress aria-label="Loading signups" />}

@@ -3,10 +3,13 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
-const { query } = vi.hoisted(() => ({ query: vi.fn() }));
+const { query, user } = vi.hoisted(() => ({
+  query: vi.fn(),
+  user: { current: { isAdmin: true } as Record<string, unknown> },
+}));
 vi.mock('@tanstack/react-query', () => ({ useQuery: query }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: vi.fn() } }));
-vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: { isAdmin: true } }) }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: user.current }) }));
 import { MorningBriefCard } from './MorningBriefCard';
 const theme = extendTheme({ ...getThemeConfig() });
 const wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -36,5 +39,13 @@ describe('MorningBriefCard', () => {
     query.mockReturnValue({ data: { brief: null } });
     const { container } = render(<MorningBriefCard />, { wrapper });
     expect(container).toBeEmptyDOMElement();
+  });
+  it('never requests the brief for a delegated admin', () => {
+    user.current = { isAdmin: false, adminPermissions: ['support:read'] };
+    query.mockReturnValue({ data: undefined });
+    const { container } = render(<MorningBriefCard />, { wrapper });
+    expect(container).toBeEmptyDOMElement();
+    expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
+    user.current = { isAdmin: true };
   });
 });

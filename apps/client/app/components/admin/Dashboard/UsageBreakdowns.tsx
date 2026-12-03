@@ -5,6 +5,7 @@ import { formatCount } from '../Analytics/analyticsFormat';
 import { formatShare, formatUsd } from '../SpendExplorer/spendExplorerModel';
 import { seriesLabel } from '../SpendExplorer/seriesLabels';
 import { AdminTab } from '../adminSidebarConfig';
+import { AdminTabAction } from '../Models/AdminTabAction';
 
 /** The cards sit three across; their tables squeeze to this before scrolling sideways. */
 const CARD_TABLE_MIN_WIDTH = '16rem';
@@ -20,9 +21,19 @@ const FLAG_LABELS: Record<SpendByAccountRow['flags'][number], string> = {
 
 function OpenButton({ label, tab, onNavigate }: { label: string; tab: AdminTab; onNavigate: (tab: AdminTab) => void }) {
   return (
-    <Button size="sm" variant="plain" onClick={() => onNavigate(tab)} aria-label={`Open ${label}`}>
-      Open
-    </Button>
+    <AdminTabAction tab={tab} testId="admin-dashboard-open-blocked-action">
+      {disabled => (
+        <Button
+          size="sm"
+          variant="plain"
+          disabled={disabled}
+          onClick={() => onNavigate(tab)}
+          aria-label={`Open ${label}`}
+        >
+          Open
+        </Button>
+      )}
+    </AdminTabAction>
   );
 }
 

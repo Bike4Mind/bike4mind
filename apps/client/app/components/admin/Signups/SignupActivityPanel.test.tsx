@@ -9,6 +9,7 @@ vi.mock('./useSignupTimeseries', async importOriginal => ({
   ...(await importOriginal<typeof import('./useSignupTimeseries')>()),
   useSignupTimeseries: mocks.useSignupTimeseries,
 }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: { id: 'a1', isAdmin: true } }) }));
 // recharts needs a measured container; jsdom has none, so the chart itself is stubbed.
 vi.mock('./SignupChart', () => ({
   SignupChart: ({ testId, mode }: { testId?: string; mode?: string }) => <div data-testid={testId}>{mode}</div>,
