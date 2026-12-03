@@ -391,6 +391,21 @@ describe.each(HOT_ROUTES)('%s root barrels', (entry, allowed, allowedFirstUse = 
   });
 });
 
+// Routes that keep more than the shared lists off their static graph: write-path and Lambda clients behind lazy imports.
+const ROUTE_FORBIDDEN_PACKAGES: Array<[string, string[]]> = [
+  ['apps/client/pages/api/sessions/[id]/index.ts', [...WRITE_PATH_CLIENTS, '@aws-sdk/client-apigatewaymanagementapi']],
+  ['apps/client/pages/api/mcp-servers/index.ts', ['@aws-sdk/client-lambda']],
+];
+
+describe.each(ROUTE_FORBIDDEN_PACKAGES)('%s lazy clients', (entry, packages) => {
+  const closure = walk(entry);
+
+  it.each(packages)('does not load %s', pkg => {
+    const chain = closure.packages.get(pkg)?.[0];
+    expect(chain, `import it inside the handler that uses it; reached via:${describeChain(chain)}`).toBeUndefined();
+  });
+});
+
 describe('cold-start import graph walker', () => {
   it('reaches baseApi and the session search from /api/sessions', () => {
     const sessions = walk('apps/client/pages/api/sessions/index.ts');
