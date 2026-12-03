@@ -42,6 +42,15 @@ export { STEP_UP_REQUIRED_CODE, STEP_UP_FAILED_CODE, type StepUpMethod } from '@
 
 type StepUpUser = Pick<IUserDocument, 'id'> & { sid?: string };
 
+/** `windowMs` replaces STEP_UP_WINDOW_MS when a route accepts an older stamp; the stamp itself never changes. */
+export type StepUpOptions = { windowMs?: number };
+
+function resolveWindowMs(options: StepUpOptions): number {
+  const windowMs = options.windowMs ?? STEP_UP_WINDOW_MS;
+  if (!Number.isFinite(windowMs) || windowMs <= 0) throw new RangeError('The step-up window must be a positive number');
+  return windowMs;
+}
+
 export const stepUpRequiredError = () =>
   new ForbiddenError('Recent verification required', { code: STEP_UP_REQUIRED_CODE });
 
@@ -72,10 +81,15 @@ export async function isFreshSignIn(user: StepUpUser, now = new Date()): Promise
 }
 
 /** End of the current step-up window for this request's session, or null when not stepped up. */
-export async function getStepUpUntil(user: StepUpUser, now = new Date()): Promise<Date | null> {
+export async function getStepUpUntil(
+  user: StepUpUser,
+  now = new Date(),
+  options: StepUpOptions = {}
+): Promise<Date | null> {
+  const windowMs = resolveWindowMs(options);
   const session = await findLiveSession(user, now);
   if (!session?.stepUpAt) return null;
-  const until = new Date(new Date(session.stepUpAt).getTime() + STEP_UP_WINDOW_MS);
+  const until = new Date(new Date(session.stepUpAt).getTime() + windowMs);
   return until > now ? until : null;
 }
 
@@ -83,10 +97,11 @@ export async function getStepUpUntil(user: StepUpUser, now = new Date()): Promis
  * Throws the 403 `step_up_required` error unless this session verified within the window, or
  * `step_up_unavailable` when the request has no session to verify.
  */
-export async function requireStepUp(req: Pick<Request, 'user'>): Promise<void> {
+export async function requireStepUp(req: Pick<Request, 'user'>, options: StepUpOptions = {}): Promise<void> {
+  resolveWindowMs(options);
   // Without a session id no proof could ever be recorded, so prompting would be a dead end.
   if (req.user && !req.user.sid) throw stepUpUnavailableError();
-  if (!req.user || !(await getStepUpUntil(req.user))) throw stepUpRequiredError();
+  if (!req.user || !(await getStepUpUntil(req.user, new Date(), options))) throw stepUpRequiredError();
 }
 
 /**
@@ -94,10 +109,10 @@ export async function requireStepUp(req: Pick<Request, 'user'>): Promise<void> {
  * that is only bounced for verification does not spend the caller's allowance.
  */
 export const stepUpGate =
-  (options: { skip?: (req: Request) => boolean | Promise<boolean> } = {}): RequestHandler =>
+  (options: { skip?: (req: Request) => boolean | Promise<boolean>; windowMs?: number } = {}): RequestHandler =>
   async (req, _res, next) => {
     try {
-      if (!(await options.skip?.(req))) await requireStepUp(req);
+      if (!(await options.skip?.(req))) await requireStepUp(req, { windowMs: options.windowMs });
       next();
     } catch (error) {
       next(error);
@@ -105,10 +120,15 @@ export const stepUpGate =
   };
 
 /** Stamp this session as stepped up now; returns the window's end, or null if the session is gone. */
-export async function markStepUp(user: StepUpUser, now = new Date()): Promise<Date | null> {
+export async function markStepUp(
+  user: StepUpUser,
+  now = new Date(),
+  options: StepUpOptions = {}
+): Promise<Date | null> {
+  const windowMs = resolveWindowMs(options);
   if (!user.sid) return null;
   const session = await authSessionRepository.markStepUp(user.sid, user.id, now);
-  return session ? new Date(now.getTime() + STEP_UP_WINDOW_MS) : null;
+  return session ? new Date(now.getTime() + windowMs) : null;
 }
 
 /**
