@@ -97,6 +97,20 @@ describe('host badge', () => {
     expect(byTestId('host-panel-action-install-btn')).toBeNull();
   });
 
+  it('hides the panel actions while an update runs', async () => {
+    await mountWith(
+      { ...connected, info: { ...connected.info, hostVersion: '1.0.0' } },
+      <HostBadge hostId={HOST_ID} />
+    );
+    let finish: (value: { status: 'installed'; version: string; restarted: boolean }) => void = () => undefined;
+    vi.spyOn(window.b4m.host, 'update').mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
+    await click('host-badge');
+    await click('host-panel-action-update-btn');
+    expect(allByTestId('host-panel-action-reconnect-btn')).toHaveLength(0);
+    expect(allByTestId('host-panel-action-update-btn')).toHaveLength(0);
+    await act(async () => finish({ status: 'installed', version: DESKTOP_VERSION, restarted: true }));
+  });
+
   it('offers no Update for a host newer than this Desktop, and says to update Desktop', async () => {
     await mountWith(
       { ...connected, info: { ...connected.info, hostVersion: '3.0.0' } },

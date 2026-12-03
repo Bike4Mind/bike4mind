@@ -280,21 +280,23 @@ export function HostActionButtons({
   const { actions, busy, error, run } = controller;
   return (
     <>
-      <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
-        {actions.map((action, index) => (
-          <Button
-            key={action}
-            size={size}
-            variant={index === 0 && !QUIET.has(action) ? 'solid' : 'outlined'}
-            color={action === 'remove' ? 'danger' : 'primary'}
-            disabled={busy}
-            onClick={() => run(action)}
-            data-testid={`${testIdPrefix}-${action}-btn`}
-          >
-            {ACTION_LABEL[action]}
-          </Button>
-        ))}
-      </Stack>
+      {/* The running install or update shows its own progress beside these, so none of them is offered meanwhile. */}
+      {!busy && (
+        <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+          {actions.map((action, index) => (
+            <Button
+              key={action}
+              size={size}
+              variant={index === 0 && !QUIET.has(action) ? 'solid' : 'outlined'}
+              color={action === 'remove' ? 'danger' : 'primary'}
+              onClick={() => run(action)}
+              data-testid={`${testIdPrefix}-${action}-btn`}
+            >
+              {ACTION_LABEL[action]}
+            </Button>
+          ))}
+        </Stack>
+      )}
       {error && (
         <Alert color="danger" size="sm" sx={{ mt: 0.75 }} data-testid={`${testIdPrefix}-error`}>
           {error}

@@ -100,6 +100,7 @@ describe('this computer in Connections', () => {
       );
     await emit(1, { phase: 'uploading', sentBytes: 50, totalBytes: 100 });
     expect(textOf('connections-host-status')).toBe('Installing');
+    expect(actionsShown()).toEqual([]);
     await emit(1, {
       phase: 'failed',
       failure: { kind: 'hashMismatch', detail: 'b4m-host.tgz does not match its manifest', stderrTail: '' },
@@ -127,7 +128,6 @@ describe('this computer in Connections', () => {
         progress: { phase: 'failed', failure },
       })
     );
-    expect(byTestId('connections-host-operation')).not.toBeNull();
     expect(byTestId('connections-host-failure')).toBeNull();
     await act(async () => hostOperations.dismiss(LOCAL));
   });
@@ -273,7 +273,7 @@ describe('Connections page', () => {
     expect(byTestId('host-install-consent')).toBeNull();
   });
 
-  it('shows install progress', async () => {
+  it('shows install progress in place of the action buttons until it ends', async () => {
     const bridge = await mountWith({ status: 'needsInstall' });
     let release: () => void = () => undefined;
     bridge.install = () =>
@@ -291,7 +291,10 @@ describe('Connections page', () => {
     );
     expect(textOf('connections-host-operation-progress')).toContain('Uploading');
     expect(textOf('connections-host-status')).toBe('Installing');
+    expect(actionsShown()).toEqual([]);
     await act(async () => release());
+    await settle();
+    expect(actionsShown()).not.toEqual([]);
   });
 
   it('asks before an update that would stop running sessions, and forces only on yes', async () => {
@@ -349,6 +352,7 @@ describe('Connections page', () => {
     vi.spyOn(window.b4m.host, 'update').mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
     await click('connections-action-installDesktopBuild-btn');
     expect(textOf('connections-host-status')).toBe('Installing');
+    expect(actionsShown()).toEqual([]);
     await act(async () => finish({ status: 'installed', version: DESKTOP_VERSION, restarted: true }));
   });
 
@@ -386,7 +390,6 @@ describe('Connections page', () => {
     await click('connections-action-install-btn');
     await click('host-install-consent-confirm-btn');
     await settle();
-    expect(byTestId('connections-host-operation')).not.toBeNull();
     await act(async () => bridge.remote?.setState(current));
     await settle();
     expect(byTestId('connections-host-operation')).toBeNull();
