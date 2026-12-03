@@ -73,6 +73,19 @@ describe('shell scan following read-only GitHub calls in loops and captures', ()
     });
 
     it.each([
+      `false && K=$(gh pr view 1 --json x --jq .x); gh api "repos/o/r/issues/$K"`,
+      `(K=$(gh pr view 1 --json x --jq .x)); gh api "repos/o/r/issues/$K"`,
+      `true | K=$(gh pr view 1 --json x --jq .x); gh api "repos/o/r/issues/$K"`,
+      `f() { K=$(gh pr view 1 --json x --jq .x); }; gh api "repos/o/r/issues/$K"`,
+      `if false; then K=$(gh pr view 1 --json x --jq .x); fi; gh api "repos/o/r/issues/$K"`,
+      `K=$(gh pr view 1 --json x --jq .x) & gh api "repos/o/r/issues/$K"`,
+      `for n in 1; do K=$(gh pr view $n --json x --jq .x); done; gh api "repos/o/r/issues/$K"`,
+      `for K in $(gh api repos/o/r/rulesets --jq '.[].id'); do :; done; gh api "repos/o/r/rulesets/$K"`,
+    ])('still asks when the capture may not run before the use: %s', async command => {
+      expect((await decide(command)).auto).toBe(false);
+    });
+
+    it.each([
       `sha=$(gh pr view 1 --json headRefOid --jq .headRefOid); gh api repos/o/r/commits/$sha`,
       `gh api repos/o/r/commits/$(gh pr view 1 --json headRefOid --jq .headRefOid)`,
       `sha=$(gh pr view 1 --json headRefOid --jq .headRefOid); gh 'api' "$sha/check-runs"`,

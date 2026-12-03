@@ -7249,10 +7249,15 @@ export async function scanShell(
         .filter((found): found is Node => found !== null && readsFromGitHub(found))
         .map(found => found.text)
     );
-    const gitHubCaptures = new Map<string, { sets: number; splits: boolean }>();
-    const noteGitHubCapture = (name: string, splits: boolean): void => {
+    // `blocks` are the statement lists a capture surely runs in; a use outside all of them may see an inherited value.
+    const gitHubCaptures = new Map<string, { sets: number; splits: boolean; blocks: Node[] }>();
+    const noteGitHubCapture = (name: string, splits: boolean, block: Node): void => {
       const seen = gitHubCaptures.get(name);
-      gitHubCaptures.set(name, { sets: (seen?.sets ?? 0) + 1, splits: splits || seen?.splits === true });
+      gitHubCaptures.set(name, {
+        sets: (seen?.sets ?? 0) + 1,
+        splits: splits || seen?.splits === true,
+        blocks: [...(seen?.blocks ?? []), block],
+      });
     };
     // git settings the script or this process may hand git, so what it reports from a folder is not what the scan asks.
     const gitEnvironment =
@@ -7431,12 +7436,16 @@ export async function scanShell(
       );
     };
 
-    /** Whether `$name` holds only what GitHub reads printed: every set of it the script makes is one, all passed. */
-    const fromGitHub = (name: string): { splits: boolean } | null => {
+    /**
+     * Whether `$name` holds only what GitHub reads printed where `use` runs: every set of it the script makes is one,
+     * all passed, and one of them surely ran before `use` (it opens a statement list `use` sits in, walked earlier).
+     */
+    const fromGitHub = (name: string, use: Node): { splits: boolean } | null => {
       if (anyName || sourced || MAY_UNBIND.test(gateText)) return null;
       const captured = gitHubCaptures.get(name);
       const sets = variables.set.filter(set => set.name.replace(/\[[^]*$/, '') === name).length;
-      return captured !== undefined && captured.sets === sets ? captured : null;
+      if (captured === undefined || captured.sets !== sets) return null;
+      return captured.blocks.some(block => encloses(block, use)) ? captured : null;
     };
 
     /**
@@ -7444,7 +7453,7 @@ export async function scanShell(
      * printed, so it carries nothing from this computer. For `gh api` it must open with literal text and a value bash
      * may split must be quoted, so no part of it becomes an option.
      */
-    const gitHubWord = (raw: string, api: boolean): boolean => {
+    const gitHubWord = (raw: string, api: boolean, use: Node): boolean => {
       const pieces = wordPieces(raw);
       if (api && isDynamic(raw) && !opensLiterally(pieces)) return false;
       return pieces.every(piece => {
@@ -7457,7 +7466,7 @@ export async function scanShell(
         if (literalBindings.has(name)) return true;
         const bound = loopBindings.get(name);
         if (bound) return !(api && unquoted) || bound.values.every(value => PLAIN_LOOP_VALUE.test(value));
-        const captured = fromGitHub(name);
+        const captured = fromGitHub(name, use);
         return captured !== null && !(api && unquoted && captured.splits);
       });
     };
@@ -9494,7 +9503,7 @@ export async function scanShell(
             for (const part of passed) await check(part, state.cwd, false, 'windows');
             if (passed.length > 0) continue;
           }
-          if (gitHubRead && gitHubWord(arg, gitHubApi)) continue;
+          if (gitHubRead && gitHubWord(arg, gitHubApi, node)) continue;
           const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : arg;
           // An option's empty value (`--format=`) and the `=` of `test a = b` name no place, though expandBraces reads
           // an empty word as a dropped alternative.
@@ -10138,9 +10147,16 @@ export async function scanShell(
       else if (printsLineNumbers(substitution, plainFile)) numericBindings.add(name.text);
     };
 
-    /** Records `NAME=$(gh read)` and `NAME="$(gh read)"` (readsFromGitHub), wherever in the script it runs. */
+    /**
+     * Records `NAME=$(gh read)` and `NAME="$(gh read)"` (readsFromGitHub) when it surely runs in its statement list
+     * (alwaysRunsIn). Any other capture stays unrecorded, so fromGitHub sees a set that is not one and the use asks.
+     */
     const noteAssignedCapture = (node: Node): void => {
       if (node.type !== 'variable_assignment' || node.children.some(child => child?.type === '+=')) return;
+      // `NAME=x &` sets it in a subshell, so later words see the value it inherited.
+      if (node.nextSibling?.type === '&') return;
+      const block = alwaysRunsIn(node);
+      if (block === null) return;
       const name = node.childForFieldName('name');
       const value = node.childForFieldName('value');
       if (name?.type !== 'variable_name' || !value) return;
@@ -10151,7 +10167,29 @@ export async function scanShell(
           : quoted?.type === 'command_substitution' && value.text === `"${quoted.text}"`
             ? quoted
             : null;
-      if (substitution !== null && gitHubSubstitutions.has(substitution.text)) noteGitHubCapture(name.text, true);
+      if (substitution !== null && gitHubSubstitutions.has(substitution.text))
+        noteGitHubCapture(name.text, true, block);
+    };
+
+    /**
+     * The statement list `node` runs in whenever that list does: the script or a loop body, when `node` is a statement
+     * of it or opens one of its `&&`/`||` lists. Null inside a branch, subshell, pipeline, function body or later part
+     * of a list, where it may never run (runsFirst is the script-level case).
+     */
+    const alwaysRunsIn = (node: Node): Node | null => {
+      let at = node;
+      while (
+        (at.parent?.type === 'list' || at.parent?.type === 'redirected_statement') &&
+        at.parent.namedChildren.find(child => child?.type !== 'comment')?.id === at.id
+      ) {
+        at = at.parent;
+      }
+      return at.parent?.type === 'program' || at.parent?.type === 'do_group' ? at.parent : null;
+    };
+
+    const encloses = (outer: Node, inner: Node): boolean => {
+      for (let at: Node | null = inner; at !== null; at = at.parent) if (at.id === outer.id) return true;
+      return false;
     };
 
     /**
@@ -10254,7 +10292,8 @@ export async function scanShell(
           bodyKeeps(variable, bodyText, functions);
         const listed = splitsOne && !state.lost ? substitutionLister(only, gateText) : null;
         // Split by the loop already, each word of GitHub output stays one word wherever it is used unquoted.
-        if (splitsOne && gitHubSubstitutions.has(only.text)) noteGitHubCapture(variable, false);
+        // The loop may run no round, so the value only holds inside its body.
+        if (splitsOne && body && gitHubSubstitutions.has(only.text)) noteGitHubCapture(variable, false, body);
         const outer = loopBindings.get(variable);
         const outerListed = listedBindings.get(variable);
         if (bind) loopBindings.set(variable, { values, unquoted: !/\bIFS\b/.test(gateText) });
