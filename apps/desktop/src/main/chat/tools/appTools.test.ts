@@ -15,6 +15,7 @@ type Inspection =
       exists: true;
       label: string;
       secret: boolean;
+      noDrive: string | null;
       approval: { request: string } | null;
       submitApproval: { request: string; label: string } | null;
     };
@@ -23,6 +24,7 @@ const plain = (label: string, extra: Partial<Extract<Inspection, { exists: true 
   exists: true,
   label,
   secret: false,
+  noDrive: null,
   approval: null,
   submitApproval: null,
   ...extra,
@@ -356,6 +358,22 @@ describe('app tools', () => {
     app.refs.set('2', plain('Password', { secret: true }));
     await expect(ask('app_type', { app: 'bg1', ref: '2', text: 'x' })).rejects.toThrow(/password/);
     await expect(call('app_type', { app: 'bg1', ref: '2', text: 'x' })).rejects.toThrow(/password/);
+  });
+
+  it('never clicks, types or presses a key inside a no-drive surface, and shows no card for it', async () => {
+    await launch();
+    app.refs.set('3', plain('Save', { noDrive: 'the MCP server settings' }));
+    app.focused = plain('Terminal input', { noDrive: 'the terminal' });
+    await expect(ask('app_click', { app: 'bg1', ref: '3' })).rejects.toThrow(/inside the MCP server settings/);
+    await expect(call('app_click', { app: 'bg1', ref: '3' })).rejects.toThrow(/inside the MCP server settings/);
+    await expect(ask('app_type', { app: 'bg1', ref: '3', text: 'rm -rf ~' })).rejects.toThrow(/without asking/);
+    await expect(call('app_type', { app: 'bg1', ref: '3', text: 'rm -rf ~' })).rejects.toThrow(/without asking/);
+    for (const key of ['Enter', 'x', 'ArrowUp', 'Tab']) {
+      await expect(ask('app_press', { app: 'bg1', key }), key).rejects.toThrow(/inside the terminal/);
+      await expect(call('app_press', { app: 'bg1', key }), key).rejects.toThrow(/inside the terminal/);
+    }
+    expect(app.sent.some(entry => entry.method === 'Input.dispatchKeyEvent')).toBe(false);
+    expect(app.sent.some(entry => /pointerdown|setValue/.test(String(entry.params.expression)))).toBe(false);
   });
 
   it('types and submits with a real Enter key event', async () => {

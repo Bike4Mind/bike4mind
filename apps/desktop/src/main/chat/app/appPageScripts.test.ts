@@ -26,10 +26,26 @@ describe('INSPECT_REF', () => {
       exists: true,
       label: 'New chat',
       secret: false,
+      noDrive: null,
       approval: null,
       submitApproval: null,
     });
     expect(inspect('1')).toMatchObject({ exists: true, secret: false, approval: null });
+  });
+
+  it('names the no-drive surface a control or the focus sits in', () => {
+    inPage(`
+      document.body.innerHTML =
+        '<div data-agent-no-drive="the terminal"><textarea data-b4m-ref="1"></textarea></div>' +
+        '<section data-agent-no-drive=""><button data-b4m-ref="2">Save</button></section>' +
+        '<button data-b4m-ref="3">Save</button>';
+      document.querySelector('textarea').focus();
+    `);
+    expect(inspect('1')).toMatchObject({ noDrive: 'the terminal' });
+    expect(inspect(null)).toMatchObject({ noDrive: 'the terminal' });
+    // An unnamed marker still refuses, naming the control instead.
+    expect(inspect('2')).toMatchObject({ noDrive: 'Save' });
+    expect(inspect('3')).toMatchObject({ noDrive: null });
   });
 
   it('flags password and one-time-code fields as secret', () => {

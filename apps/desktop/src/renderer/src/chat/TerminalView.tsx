@@ -134,8 +134,10 @@ export default function TerminalView({
 
   // The inset lives on the wrapper: the fit addon sizes rows to the host's computed box, so
   // padding on the host itself would push the last row out of view.
+  // data-agent-no-drive: the user's own shell runs whatever is typed with no card, so app_* tools refuse
+  // it (see appPageScripts.ts INSPECT_REF).
   return (
-    <Box sx={{ position: 'absolute', inset: 0, pl: 1.5, pt: 0.5 }}>
+    <Box sx={{ position: 'absolute', inset: 0, pl: 1.5, pt: 0.5 }} data-agent-no-drive="the terminal">
       <Box ref={host} sx={{ width: '100%', height: '100%' }} data-testid="terminal-view-screen" />
     </Box>
   );

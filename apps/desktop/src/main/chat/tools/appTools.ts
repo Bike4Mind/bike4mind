@@ -278,6 +278,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
       if (ref !== null && !found.exists)
         throw new Error(`No element with ref ${ref} in that window. Take a new app_snapshot.`);
       if (!found.exists) return drivePrompt(app, action);
+      assertDrivable(found);
       const key = ref === null ? requireKey(input) : null;
       if (key !== null && found.secret && typesText(key)) throw new Error(SECRET_REFUSAL);
       const answer = answerOf(found, ref, key);
@@ -489,7 +490,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
     schema: {
       name: 'app_click',
       description:
-        "Click a control in the launched app by its ref from app_snapshot. Clicking a control that answers the app's own permission prompt (Allow, Deny, ...) asks the user first, every time.",
+        "Click a control in the launched app by its ref from app_snapshot. Clicking a control that answers the app's own permission prompt (Allow, Deny, ...) asks the user first, every time. Anything inside a surface the app marks as running commands unasked (a terminal, a server-command form) is refused.",
       parameters: {
         type: 'object',
         properties: {
@@ -508,6 +509,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
       return withPage(app, optionalString(input, 'window'), true, async session => {
         const found = await inspect(session, ref);
         if (!found.exists) throw new Error(`No element with ref ${ref} in that window. Take a new app_snapshot.`);
+        assertDrivable(found);
         assertActivationApproved(app, found, ref, null, context);
         const outcome = await session.evaluate<ElementOutcome>(pageCall(CLICK_REF, ref));
         if (!outcome.ok) throw new Error(outcome.error);
@@ -521,7 +523,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
     schema: {
       name: 'app_type',
       description:
-        "Type text into a field of the launched app by its ref, replacing what is there; `submit` then presses Enter. Password, PIN and one-time-code fields are refused: ask the user to fill those. Submitting a form whose button answers the app's permission prompt asks the user first.",
+        "Type text into a field of the launched app by its ref, replacing what is there; `submit` then presses Enter. Password, PIN and one-time-code fields are refused: ask the user to fill those. Submitting a form whose button answers the app's permission prompt asks the user first. Anything inside a surface the app marks as running commands unasked (a terminal, a server-command form) is refused.",
       parameters: {
         type: 'object',
         properties: {
@@ -541,6 +543,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
       return withPage(app, optionalString(input, 'window'), true, async session => {
         const found = await inspect(session, ref);
         if (!found.exists) throw new Error(`No element with ref ${ref} in that window. Take a new app_snapshot.`);
+        assertDrivable(found);
         if (found.secret) throw new Error(SECRET_REFUSAL);
         // Typing alone answers nothing; `submit` presses Enter in the field, as app_press would.
         const answer = input.submit === true ? answerOf(found, ref, 'Enter') : null;
@@ -555,6 +558,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
       return withPage(app, optionalString(input, 'window'), true, async session => {
         const found = await inspect(session, ref);
         if (!found.exists) throw new Error(`No element with ref ${ref} in that window. Take a new app_snapshot.`);
+        assertDrivable(found);
         if (found.secret) throw new Error(SECRET_REFUSAL);
         if (input.submit === true) assertActivationApproved(app, found, ref, 'Enter', context);
         const outcome = await session.evaluate<ElementOutcome>(pageCall(FILL_REF, ref, text));
@@ -569,7 +573,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
   const appPress: ToolDefinition = {
     schema: {
       name: 'app_press',
-      description: `Press one key in the launched app's focused element: ${Object.keys(KEYS).join(', ')}, or a single character. A key other than Tab, the arrows, PageUp/PageDown and Home/End on a control that answers the app's permission prompt asks the user first; typing into a password or one-time-code field is refused.`,
+      description: `Press one key in the launched app's focused element: ${Object.keys(KEYS).join(', ')}, or a single character. A key other than Tab, the arrows, PageUp/PageDown and Home/End on a control that answers the app's permission prompt asks the user first; typing into a password or one-time-code field is refused. Anything inside a surface the app marks as running commands unasked (a terminal, a server-command form) is refused.`,
       parameters: {
         type: 'object',
         properties: { ...appProperty, key: { type: 'string', description: 'The key.' }, ...windowProperty },
@@ -579,15 +583,20 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
     },
     approval(input, context) {
       const key = requireKey(input);
-      if (NAVIGATION_KEYS.has(key)) return drivePrompt(requireApp(input, context), `Press ${key}`);
-      return promptForActivation(input, context, null, `Press ${key}`);
+      if (!NAVIGATION_KEYS.has(key)) return promptForActivation(input, context, null, `Press ${key}`);
+      const app = requireApp(input, context);
+      return withPage(app, optionalString(input, 'window'), true, async session => {
+        assertDrivable(await inspect(session, null));
+        return drivePrompt(app, `Press ${key}`);
+      });
     },
     async run(input, context) {
       const app = requireApp(input, context);
       const key = requireKey(input);
       return withPage(app, optionalString(input, 'window'), true, async session => {
+        const focused = await inspect(session, null);
+        assertDrivable(focused);
         if (!NAVIGATION_KEYS.has(key)) {
-          const focused = await inspect(session, null);
           if (focused.exists && focused.secret && typesText(key)) throw new Error(SECRET_REFUSAL);
           assertActivationApproved(app, focused, null, key, context);
         }
@@ -693,6 +702,14 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
 
 const SECRET_REFUSAL =
   'That is a password, PIN or one-time-code field. The agent never types those: ask the user to fill it in the app themselves.';
+
+/** Refuses a click or key inside a surface that runs commands as the user with no card to answer. */
+function assertDrivable(found: RefInspection): void {
+  if (!found.exists || !found.noDrive) return;
+  throw new Error(
+    `That is inside ${found.noDrive}, which runs commands as the user without asking. The agent never clicks or types there: ask the user to do it in the app themselves.`
+  );
+}
 
 const UNAPPROVED_ANSWER =
   "That control now answers the app's permission prompt, which the user did not approve. Nothing was done. Call the tool again so the user is asked.";

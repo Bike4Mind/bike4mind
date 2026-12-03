@@ -16,6 +16,11 @@ export type RefInspection =
       label: string;
       /** A password, one-time-code, PIN or card-security field, which the agent never types into. */
       secret: boolean;
+      /**
+       * The surface an ancestor marked `data-agent-no-drive` names: one that runs a command as the user
+       * with no approval to answer (Desktop's terminal and MCP server settings). Never clicked or typed in.
+       */
+      noDrive: string | null;
       /** Set when the element answers the app's own permission prompt. Asked of the user in every mode. */
       approval: ApprovalAnswer | null;
       /**
@@ -33,7 +38,8 @@ export type RefInspection =
  * Desktop marks its approval card and the scene view's dialogue; see ToolCallList.tsx and
  * SceneDialogue.tsx), any control inside a dialog, or a control whose words are an approval answer.
  * The last two catch apps that mark nothing, at the cost of sometimes asking for a button that only
- * looks like one.
+ * looks like one. A surface that runs commands with no approval at all is marked `data-agent-no-drive`
+ * instead (TerminalView.tsx, McpServersSettings.tsx): there is nothing to ask about, so it is refused.
  */
 export const INSPECT_REF = String.raw`function (ref) {
   function clean(value) { return (value || '').replace(/\s+/g, ' ').trim(); }
@@ -83,6 +89,8 @@ export const INSPECT_REF = String.raw`function (ref) {
     /one-time-code|current-password|new-password|cc-/.test(attr(el, 'autocomplete')) ||
     SECRET_NAMES.test(nameWords(el, 'name')) || SECRET_NAMES.test(nameWords(el, 'id'))
   );
+  var guarded = closestAcross(el, '[data-agent-no-drive]');
+  var noDrive = guarded ? clean(guarded.getAttribute('data-agent-no-drive')) || label : null;
   var approval = approvalOf(el);
   // Focus inside an embedded frame cannot be read from here, so a key sent there is asked of the user.
   if (!approval && ref === null && FRAMES.test(el.tagName)) {
@@ -99,5 +107,5 @@ export const INSPECT_REF = String.raw`function (ref) {
     var dialog = closestAcross(el, DIALOG);
     if (dialog) submitApproval = { request: clean(dialog.innerText || dialog.textContent).slice(0, 600), label: 'Enter' };
   }
-  return { exists: true, label: label, secret: secret, approval: approval, submitApproval: submitApproval };
+  return { exists: true, label: label, secret: secret, noDrive: noDrive, approval: approval, submitApproval: submitApproval };
 }`;
