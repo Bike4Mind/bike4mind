@@ -64,6 +64,7 @@ describe('sharingService - acceptInvite (Space)', () => {
       findLiveById: vi.fn(async () => space),
       addMember: vi.fn(async () => makeSpace()),
     },
+    spaceAudit: { record: vi.fn(async () => undefined) },
   });
 
   const run = (limits = { spaceMaxMembers: 1000, spacesEnabled: true }) =>
@@ -84,6 +85,14 @@ describe('sharingService - acceptInvite (Space)', () => {
       { cap: 7, clearRemoved: false }
     );
     expect(db.invites.acceptRecipient).toHaveBeenCalledWith('link1', 'joiner@example.com', { allowRepeat: true });
+    expect(db.spaceAudit.record).toHaveBeenCalledWith({
+      spaceId,
+      actorUserId: userId,
+      action: 'member.joined',
+      targetUserId: userId,
+      newRole: 'member',
+      metadata: { via: 'link' },
+    });
   });
 
   it('never touches the joiner organization pointer, seats or billing', async () => {
@@ -112,6 +121,7 @@ describe('sharingService - acceptInvite (Space)', () => {
     await expect(run()).rejects.toBeInstanceOf(ForbiddenError);
     expect(db.spaces.addMember).not.toHaveBeenCalled();
     expect(db.invites.acceptRecipient).not.toHaveBeenCalled();
+    expect(db.spaceAudit.record).not.toHaveBeenCalled();
   });
 
   it('admits a removed user by a named invite and lifts the block', async () => {
@@ -126,6 +136,7 @@ describe('sharingService - acceptInvite (Space)', () => {
       expect.objectContaining({ joinedVia: 'invite' }),
       expect.objectContaining({ clearRemoved: true })
     );
+    expect(db.spaceAudit.record).toHaveBeenCalledWith(expect.objectContaining({ metadata: { via: 'invite' } }));
   });
 
   it('refuses a named invite whose inviter was demoted', async () => {

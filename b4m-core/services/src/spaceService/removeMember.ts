@@ -2,6 +2,7 @@ import {
   ConflictError,
   ForbiddenError,
   IInviteRepository,
+  ISpaceAuditRepository,
   ISpaceRepository,
   IUserDocument,
   isSpaceManager,
@@ -19,6 +20,7 @@ type RemoveMemberParameters = z.infer<typeof removeMemberSchema>;
 interface RemoveMemberAdapters {
   db: {
     spaces: Pick<ISpaceRepository, 'findLiveById' | 'removeMember'>;
+    spaceAudit: Pick<ISpaceAuditRepository, 'record'>;
     invites: Pick<IInviteRepository, 'findAllByDocumentId' | 'cancelPendingRecipient'>;
     users: { findById: (id: string) => Promise<IUserDocument | null> };
   };
@@ -48,6 +50,14 @@ export async function removeMember(
     actor: { userId: user.id, isOwner: isSpaceOwner(user.id, space) },
   });
   if (!removed) throw new ConflictError('Membership changed; reload and try again');
+  await db.spaceAudit.record({
+    spaceId,
+    actorUserId: user.id,
+    action: 'member.removed',
+    targetUserId: userId,
+    oldRole: target.role,
+    metadata: { blocked: true },
+  });
 
   // A named invite still pending for the removed user would otherwise clear the block and re-admit them.
   const removedUser = await db.users.findById(userId);
