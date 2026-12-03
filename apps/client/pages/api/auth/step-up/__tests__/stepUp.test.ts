@@ -135,6 +135,13 @@ vi.mock('@bike4mind/database', () => ({
   realtimeConnectionRepository: {},
 }));
 
+vi.mock('@bike4mind/auth/mfaService/utils', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/auth/mfaService/utils')>()),
+  userHasMFAConfigured: (user: { mfa?: { totpEnabled?: boolean; passkeyEnabled?: boolean } }) =>
+    !!user.mfa?.totpEnabled || !!user.mfa?.passkeyEnabled,
+  userHasTotpConfigured: (user: { mfa?: { totpEnabled?: boolean } }) => !!user.mfa?.totpEnabled,
+}));
+
 vi.mock('@bike4mind/services', async () => {
   const actual = await vi.importActual<typeof import('@bike4mind/services')>('@bike4mind/services');
   const { isMfaAttemptRejectedError, recordFailedMfaAttempt } =
@@ -147,9 +154,6 @@ vi.mock('@bike4mind/services', async () => {
       OTC_CODE_LENGTH: actual.userService.OTC_CODE_LENGTH,
     },
     mfaService: {
-      userHasMFAConfigured: (user: { mfa?: { totpEnabled?: boolean; passkeyEnabled?: boolean } }) =>
-        !!user.mfa?.totpEnabled || !!user.mfa?.passkeyEnabled,
-      userHasTotpConfigured: (user: { mfa?: { totpEnabled?: boolean } }) => !!user.mfa?.totpEnabled,
       isUserLockedOut: (user: { mfa?: { lockedUntil?: Date } }) =>
         !!user.mfa?.lockedUntil && new Date(user.mfa.lockedUntil) > new Date(),
       getLockoutTimeRemaining: () => 15,
