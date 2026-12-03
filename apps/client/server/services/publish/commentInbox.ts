@@ -2,11 +2,12 @@ import type { AnnotationDto, PublishScopeTier } from '@bike4mind/common';
 import { Annotation, PublishedArtifact } from '@bike4mind/database';
 import { buildPublishUrlPath } from '@bike4mind/server-utils/services/publish/paths';
 import { toAnnotationDto, type AnnotationLean } from './annotations';
+import { heldPublicationsFilter } from './publicationControl';
 import { absolutePublishUrl } from './publishedPageUrl';
 
 /**
- * The owner's comment inbox: comments across every live page the caller owns (ownerId, not admin or
- * org-manager reach), oldest change first, keyset-paged on (updatedAt, _id). Backs
+ * The owner's comment inbox: comments across every live page the caller owns and still holds
+ * (ownerId plus heldPublicationsFilter, not admin or org-manager reach), oldest change first, keyset-paged on (updatedAt, _id). Backs
  * GET /api/v1/published-pages/comments; the page GET reuses countOpenComments.
  */
 
@@ -58,7 +59,11 @@ export async function listCommentInbox({
   since,
   page,
 }: CommentInboxInput): Promise<CommentInboxResult> {
-  const owned = await PublishedArtifact.find({ ownerId: userId, deletedAt: null })
+  const owned = await PublishedArtifact.find({
+    ownerId: userId,
+    deletedAt: null,
+    ...(await heldPublicationsFilter(userId)),
+  })
     .select('publicId title tier scopeId slug')
     .lean<OwnedPageLean[]>();
   if (owned.length === 0) return { items: [], hasMore: false };

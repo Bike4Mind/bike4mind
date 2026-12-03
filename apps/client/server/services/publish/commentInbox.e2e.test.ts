@@ -6,7 +6,7 @@ import {
   createMongoServer,
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../packages/database/src/__test__/createMongoServer';
-import { Annotation, PublishedArtifact } from '@bike4mind/database';
+import { Annotation, Organization, PublishedArtifact } from '@bike4mind/database';
 import { countOpenComments, listCommentInbox, type CommentInboxInput } from './commentInbox';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -100,6 +100,25 @@ describe('listCommentInbox (real database)', () => {
     await comment('theirs');
 
     expect((await listCommentInbox({ userId: 'admin', status: 'all', page: { limit: 100 } })).items).toEqual([]);
+  });
+
+  it('drops org-tier pages the caller no longer holds: an org they left, or a deleted org', async () => {
+    const member = await Organization.create({ name: 'Member Org', userId: OWNER, seats: 5 });
+    const left = await Organization.create({ name: 'Left Org', userId: 'someone-else', seats: 5 });
+    const deleted = await Organization.create({ name: 'Deleted Org', userId: OWNER, seats: 5 });
+    await Organization.collection.updateOne({ _id: deleted._id }, { $set: { deletedAt: T(0) } });
+    const org = (publicId: string, scopeId: unknown) =>
+      page(publicId, OWNER, { tier: 'organization', scopeId: String(scopeId) });
+    await page('mine');
+    await org('held', member._id);
+    await org('left', left._id);
+    await org('deleted', deleted._id);
+    const keepUser = await comment('mine', { updatedAt: T(1) });
+    const keepOrg = await comment('held', { updatedAt: T(2) });
+    await comment('left', { updatedAt: T(3) });
+    await comment('deleted', { updatedAt: T(4) });
+
+    expect(ids(await inbox({ status: 'all' }))).toEqual([keepUser, keepOrg]);
   });
 
   it('defaults to open comments; status all includes resolved ones', async () => {

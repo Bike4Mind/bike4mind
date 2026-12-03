@@ -509,6 +509,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'POST /api/v1/published-pages/:public_id/restore',
     'GET|POST /api/v1/published-pages/:public_id/share-links',
     'DELETE /api/v1/published-pages/:public_id/share-links/:link_id',
+    'GET /api/v1/published-pages/comments',
     'POST /api/v1/published-pages/uploads',
     'POST /api/v1/published-pages/uploads/:draft_id/finalize',
   ],
