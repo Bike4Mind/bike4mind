@@ -741,6 +741,7 @@ describe('UserApiKeysTab - MCP access level', () => {
       explicitScopeOnly?: boolean;
       exposureCeiling?: string;
       expiresAt?: Date;
+      rateLimit?: { requestsPerMinute: number; requestsPerDay: number };
     };
   };
 
@@ -752,6 +753,7 @@ describe('UserApiKeysTab - MCP access level', () => {
     const sent = submit();
     expect(sent.explicitScopeOnly).toBe(true);
     expect(sent.exposureCeiling).toBe('private');
+    expect(sent.rateLimit).toEqual({ requestsPerMinute: 240, requestsPerDay: 5000 });
     expect(sent.scopes).toEqual(expect.arrayContaining([ApiKeyScope.ME_READ, ApiKeyScope.READ_NOTEBOOKS]));
     expect(sent.scopes).not.toContain(ApiKeyScope.FUNCTIONS_INVOKE);
     const days = ((sent.expiresAt as Date).getTime() - Date.now()) / 86_400_000;
@@ -767,6 +769,50 @@ describe('UserApiKeysTab - MCP access level', () => {
     const sent = submit();
     expect(sent).not.toHaveProperty('explicitScopeOnly');
     expect(sent).not.toHaveProperty('exposureCeiling');
+    expect(sent.rateLimit).toEqual({ requestsPerMinute: 60, requestsPerDay: 1000 });
+  });
+
+  it.each([
+    ['ordinary', 'minute', 60],
+    ['ordinary', 'day', 1000],
+    ['mcp', 'minute', 240],
+    ['mcp', 'day', 5000],
+  ] as const)('preserves an explicitly restored %s default for %s when changing key kind', (kind, field, expected) => {
+    openModal();
+    if (kind === 'mcp') fireEvent.click(mcpChip());
+    const input = screen.getByTestId(`api-key-rate-per-${field}-input`).querySelector('input')!;
+    fireEvent.change(input, { target: { value: '30' } });
+    fireEvent.change(input, { target: { value: String(expected) } });
+    fireEvent.click(kind === 'mcp' ? screen.getByTestId('api-key-preset-read').querySelector('button')! : mcpChip());
+    const rate = submit().rateLimit!;
+    expect(field === 'minute' ? rate.requestsPerMinute : rate.requestsPerDay).toBe(expected);
+  });
+
+  it('uses kind defaults again for a new key after a custom key was created', () => {
+    openModal();
+    const input = screen.getByTestId('api-key-rate-per-minute-input').querySelector('input')!;
+    fireEvent.change(input, { target: { value: '30' } });
+    fireEvent.click(mcpChip());
+    expect(submit().rateLimit?.requestsPerMinute).toBe(30);
+    fireEvent.click(screen.getByTestId('api-key-created-continue-btn'));
+    h.createMutate.mockClear();
+    fireEvent.click(screen.getByTestId('api-keys-create-btn'));
+    fireEvent.click(mcpChip());
+    expect(submit().rateLimit).toEqual({ requestsPerMinute: 240, requestsPerDay: 5000 });
+  });
+
+  it('keeps rate limits the user typed when the key kind is switched either way', () => {
+    const setRate = (which: 'minute' | 'day', value: string) =>
+      fireEvent.change(screen.getByTestId(`api-key-rate-per-${which}-input`).querySelector('input')!, {
+        target: { value },
+      });
+    openModal();
+    setRate('minute', '30');
+    fireEvent.click(mcpChip());
+    setRate('day', '7000');
+    fireEvent.click(screen.getByTestId('api-key-preset-read').querySelector('button')!);
+    fireEvent.click(mcpChip());
+    expect(submit().rateLimit).toEqual({ requestsPerMinute: 30, requestsPerDay: 7000 });
   });
 
   it('keeps the ticked functions scope, the ceiling and the expiry when the active MCP chip is clicked again', () => {
