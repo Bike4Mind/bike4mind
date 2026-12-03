@@ -5,6 +5,7 @@ import {
   fabFileRepository,
   organizationRepository,
   assertOrganizationPublicLink,
+  type McpConfirmationOperation,
 } from '@bike4mind/database';
 import {
   BadRequestError,
@@ -14,6 +15,7 @@ import {
   ForbiddenError,
   PUBLIC_SHARING_BLOCKED,
   PUBLIC_SHARING_BLOCKED_ERROR_CODE,
+  type ApiKeyExposureCeiling,
   type PublishScopeTier,
 } from '@bike4mind/common';
 import { MISSING_ORG_MESSAGE } from '@server/billing/apiKeyBillingOrg';
@@ -28,7 +30,17 @@ export type PublicationPolicyContext = {
   credential?: PublicationCredential;
 };
 
-export type PublicationCredential = { billingOrganizationId: string | null };
+export type PublicationCredential = {
+  billingOrganizationId: string | null;
+  keyId?: string;
+  /** Widest audience the key may open a page to without its owner's confirmation (exposureCeiling.ts). */
+  exposureCeiling?: ApiKeyExposureCeiling;
+  /**
+   * Set only by executeMcpConfirmation.ts when it runs an approved action: lets exactly that operation, on
+   * exactly the frozen state, past the ceiling. Never derived from a request.
+   */
+  confirmation?: { id: string; operation: McpConfirmationOperation; frozen: Record<string, unknown> };
+};
 
 export async function publicationOrganizationIds(context: PublicationPolicyContext): Promise<string[]> {
   const ids = new Set<string>();

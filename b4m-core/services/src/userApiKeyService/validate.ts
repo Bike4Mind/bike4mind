@@ -1,6 +1,7 @@
 import { Logger } from '@bike4mind/observability';
 import {
   ApiKeyBillingOwnerType,
+  ApiKeyExposureCeiling,
   ApiKeyStoredSecret,
   ApiKeyScopeValue,
   ApiKeyStatus,
@@ -67,6 +68,8 @@ export interface ValidationResult {
   oauthExchangeClientId?: string;
   /** An MCP key: admitted only on routes naming a scope it holds (IUserApiKey.explicitScopeOnly). */
   explicitScopeOnly?: boolean;
+  /** Widest audience the key may publish or share to without owner confirmation (MCP keys). */
+  exposureCeiling?: ApiKeyExposureCeiling;
   /** The exchange key owner's paid standing at mint; absent when the mint could not read it. */
   payerStanding?: PayerStanding;
   /** An org-owned key's reach grants (IUserApiKey.orgOwned.grants); present iff the key is org-owned. */
@@ -145,6 +148,7 @@ function finalizeApiKeyValidation(
     oauthExchangeClientId: isExchangeKeyMetadata(apiKey.metadata) ? apiKey.metadata.oauthClientId : undefined,
     payerStanding: isExchangeKeyMetadata(apiKey.metadata) ? apiKey.metadata.payerStanding : undefined,
     explicitScopeOnly: apiKey.explicitScopeOnly === true ? true : undefined,
+    exposureCeiling: apiKey.exposureCeiling,
     orgOwnedGrants: apiKey.orgOwned ? (apiKey.orgOwned.grants ?? []) : undefined,
   };
 }

@@ -155,6 +155,12 @@ export const contentHolders = {
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
     secretPaths: ['errorStack'],
   },
+  // An API key's publish action awaiting its owner's answer; purged a week after it lapses.
+  McpConfirmation: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+    unrelatedPaths: ['credentialKeyId', 'publicId', 'allowanceActionId'],
+  },
   Memento: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],

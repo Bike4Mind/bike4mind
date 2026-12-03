@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { normalizePublishTags, type PublishVisibility } from '@bike4mind/common';
+import { VISIBILITY_ORDER, normalizePublishTags, type PublishVisibility } from '@bike4mind/common';
 import { Organization, PublishedArtifact, Project, liveShareTokens } from '@bike4mind/database';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { deletePublishThumbnails } from '@bike4mind/server-utils/utils/publishThumbnails';
@@ -28,6 +28,7 @@ import {
 import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
 import { mayManagePublication, type ControlledPublication } from './publicationControl';
 import { consumePublishAction } from './publishRateLimit';
+import { enforceExposureCeiling, opensComments, pageAudience } from './exposureCeiling';
 import { displayReplyTitle } from './plainTitle';
 import { signOwnerThumbnailUrl } from './thumbnailUrl';
 
@@ -401,8 +402,12 @@ export async function getPublishedPage(input: GetPublishedPageInput): Promise<Ge
 
 // ---------- update ----------
 
+/** A passphrase arrives in plain text from a request, or already hashed when a confirmed action is replayed. */
 export type PublishedPageAccessGatePatch =
-  { kind: 'passphrase'; passphrase: string } | { kind: 'domain'; allowedDomains: string[] } | null;
+  | { kind: 'passphrase'; passphrase: string }
+  | { kind: 'passphrase'; passphraseHash: string }
+  | { kind: 'domain'; allowedDomains: string[] }
+  | null;
 
 export interface PublishedPagePatch {
   title?: string;
@@ -429,10 +434,19 @@ export interface UpdatePublishedPageInput {
 }
 
 export async function updatePublishedPage(input: UpdatePublishedPageInput): Promise<PublishedPageRecord> {
-  const { user, logger, publicId, patch, request, credential } = input;
+  const { user, logger, publicId, request, credential } = input;
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null });
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
   if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to update this artifact');
+  // Hashed first, so a patch frozen for confirmation never stores the passphrase itself.
+  const gatePatch = input.patch.accessGate;
+  const patch: PublishedPagePatch =
+    gatePatch?.kind === 'passphrase' && 'passphrase' in gatePatch
+      ? {
+          ...input.patch,
+          accessGate: { kind: 'passphrase', passphraseHash: await bcrypt.hash(gatePatch.passphrase, 10) },
+        }
+      : input.patch;
 
   // Both are rendered into the cached share page (header, title, link preview, markdown export).
   const displayChanged =
@@ -446,6 +460,17 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   // `visibility` alone but must still purge the CDN, so the gate is part of the comparison.
   const wasPublic = artifact.visibility === 'public';
   const wasOpenPublic = wasPublic && !artifact.accessGate;
+  const before = {
+    visibility: artifact.visibility as PublishVisibility,
+    commentPolicy: artifact.commentPolicy ?? 'none',
+    accessGate:
+      artifact.accessGate?.kind === 'domain'
+        ? [...(artifact.accessGate.allowedDomains ?? [])]
+        : (artifact.accessGate?.kind ?? null),
+    discoverable: !!artifact.discoverable,
+    embedOrigins: [...(artifact.embedOrigins ?? [])],
+    shareLinked: liveShareTokens(artifact).length > 0,
+  };
   const gateKindBefore = artifact.accessGate?.kind ?? null;
   const domainsBefore = artifact.accessGate?.kind === 'domain' ? [...(artifact.accessGate.allowedDomains ?? [])] : [];
   const embedOriginsBefore = [...(artifact.embedOrigins ?? [])];
@@ -470,7 +495,10 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     } else if (patch.accessGate.kind === 'passphrase') {
       artifact.accessGate = {
         kind: 'passphrase',
-        passphraseHash: await bcrypt.hash(patch.accessGate.passphrase, 10),
+        passphraseHash:
+          'passphraseHash' in patch.accessGate
+            ? patch.accessGate.passphraseHash
+            : await bcrypt.hash(patch.accessGate.passphrase, 10),
       };
     } else {
       // Each entry must be a real registrable domain (rejects a bare suffix like co.uk), but is
@@ -552,6 +580,21 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     gateLoosened ||
     (!!artifact.discoverable && !discoverableBefore) ||
     (artifact.embedOrigins ?? []).some(origin => !embedOriginsBefore.includes(origin));
+  // Wider than the outbound trust gate above: any step up the visibility ladder, and opening comments.
+  const widensAudience =
+    widensExposure ||
+    VISIBILITY_ORDER.indexOf(artifact.visibility as PublishVisibility) > VISIBILITY_ORDER.indexOf(before.visibility) ||
+    opensComments(before.commentPolicy, artifact.commentPolicy);
+  await enforceExposureCeiling({
+    credential,
+    userId: String(user.id),
+    operation: 'updateSettings',
+    publicId,
+    // Every widening above either moves visibility or only takes effect where the page is publicly reachable.
+    to: widensAudience ? pageAudience(artifact) : undefined,
+    summary: { title: artifact.title, from: before.visibility },
+    frozen: { params: { patch }, before },
+  });
   if (widensExposure) {
     // Loaded on demand: the trust gate's import chain (subscriptions, api keys) is only needed on a widening edit.
     const { assertOutboundActionAllowed: assertAllowed } = await import('@server/auth/assertOutboundActionAllowed');
@@ -597,13 +640,22 @@ export interface DeletePublishedPageInput {
   user: PublishUser;
   logger: ManageLogger;
   publicId: string;
+  credential?: PublicationCredential;
 }
 
 export async function deletePublishedPage(input: DeletePublishedPageInput): Promise<void> {
-  const { user, logger, publicId } = input;
+  const { user, logger, publicId, credential } = input;
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null });
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
   if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to delete this artifact');
+  await enforceExposureCeiling({
+    credential,
+    userId: String(user.id),
+    operation: 'unpublish',
+    publicId,
+    summary: { title: artifact.title, from: artifact.visibility as PublishVisibility },
+    frozen: { params: {} },
+  });
   const wasPublic = artifact.visibility === 'public';
   await artifact.softDelete(String(user.id));
   // Best-effort and never blocks the delete: a deleted public page must stop serving from cache.

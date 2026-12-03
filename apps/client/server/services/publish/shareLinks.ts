@@ -4,7 +4,7 @@ import {
   liveShareTokens,
   type PublishedArtifactShareToken,
 } from '@bike4mind/database';
-import { requireEnv, type PublishScopeTier } from '@bike4mind/common';
+import { requireEnv, type PublishScopeTier, type PublishVisibility } from '@bike4mind/common';
 import { Types } from 'mongoose';
 import * as z from 'zod';
 import { generateShareToken } from '@server/services/publish';
@@ -16,6 +16,7 @@ import {
 import { PublishServiceError } from './publishServiceError';
 import { mayManagePublication } from './publicationControl';
 import { consumePublishAction, type PublishActor } from './publishRateLimit';
+import { enforceExposureCeiling } from './exposureCeiling';
 
 /**
  * Owner-only management of a published artifact's no-sign-in share links (the capability behind
@@ -94,6 +95,7 @@ interface ShareTokenArtifactLean extends PublicationPolicyContext {
   shareTokens?: PublishedArtifactShareToken[];
   visibility?: string;
   accessGate?: unknown;
+  title?: string;
 }
 
 /** Joins a view's relative `shareUrl` to the app origin. Throws when APP_URL is unset, so only v1 doors call it. */
@@ -319,6 +321,21 @@ export async function createShareLink(input: CreateShareLinkInput): Promise<Crea
   }
 
   const live = liveLinkViews(artifact, now);
+
+  // Anyone holding a link can view the page, so a link is public exposure; handing back an existing one counts too.
+  await enforceExposureCeiling({
+    credential,
+    userId: String(user.id),
+    operation: 'createShareLink',
+    publicId: artifact.publicId,
+    to: 'public',
+    summary: { title: artifact.title, from: artifact.visibility as PublishVisibility | undefined },
+    frozen: {
+      params: { regenerate, additional, expiresAt: opts.expiresAt ?? null },
+      visibility: artifact.visibility ?? null,
+      liveLinkIds: live.map(link => link.id),
+    },
+  });
 
   // Fast path: a link is live and we are neither rotating nor adding -> return it (idempotent).
   if (!regenerate && !additional && live.length) return createResult(newestShareLink(live)!, live);

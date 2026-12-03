@@ -31,6 +31,7 @@ import {
   normalizePublishTags,
   type ArtifactFile,
   type PublishResult,
+  type PublishVisibility,
   type UploadUrlRequest,
   type UploadUrlResponse,
   type ValidationViolation,
@@ -59,6 +60,7 @@ import {
 } from '@server/services/publish';
 import { decodeReactPublishUpload } from '@client/app/utils/reactArtifactPublish';
 import type { PublishFileSourceResolver } from '@server/services/publish/resolvePublishFileSource';
+import { enforceExposureCeiling } from '@server/services/publish/exposureCeiling';
 
 /**
  * Business logic of the bundle publish flow: `createBundleUpload` issues a draft and its upload
@@ -376,6 +378,8 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
     keep: keep.length ? keep : undefined,
     baseSha256Index,
     fileSources: sources.length ? sources : undefined,
+    // Handed back if finalize is frozen for the owner's confirmation and never runs (exposureCeiling.ts).
+    allowanceActionId: action.actionId,
   };
 
   const storage = getPublishedArtifactsStorage();
@@ -440,6 +444,7 @@ const DraftManifestSchema = z.object({
   keep: z.array(z.object({ path: z.string(), sha256: z.string() })).optional(),
   baseSha256Index: z.string().optional(),
   fileSources: z.array(z.object({ path: z.string(), fileId: z.string() })).optional(),
+  allowanceActionId: z.string().optional(),
 });
 type DraftManifest = z.infer<typeof DraftManifestSchema>;
 
@@ -645,6 +650,25 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     bufferCache.set(k.path, buf);
   }
   if (violations.length > 0) throw validationFailed(violations);
+
+  // 4a. Above the key's exposure ceiling this is frozen on the exact bytes collected above, for the owner to confirm.
+  await enforceExposureCeiling({
+    credential,
+    userId: user.id,
+    operation: 'finalize',
+    publicId: previous?.publicId ?? null,
+    // A live share link keeps a republished page reachable by anyone holding it, whatever its visibility.
+    to: previous && liveShareTokens(previous).length > 0 ? 'public' : manifest.visibility,
+    summary: { title: manifest.title, from: previous?.visibility as PublishVisibility | undefined },
+    frozen: {
+      params: { draftId },
+      visibility: manifest.visibility,
+      files: filesWithMeta.map(f => ({ path: f.path, sha256: f.sha256 })),
+      previousSha256Index: previous?.sha256Index ?? null,
+      previousVisibility: previous?.visibility ?? null,
+    },
+    allowanceActionId: manifest.allowanceActionId,
+  });
 
   // 5. Locate index.html (required)
   const indexEntry = filesWithMeta.find(f => f.path === 'index.html');

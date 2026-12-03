@@ -78,7 +78,13 @@ const deleteRoute = nextRouteForContract(deletePublishedPageContract, {
   const { public_id } = req.validatedParams;
   await loadManagedPage(req.user, public_id);
   await withStatusMap(
-    () => deletePublishedPage({ user: req.user, logger: req.logger, publicId: public_id }),
+    () =>
+      deletePublishedPage({
+        user: req.user,
+        logger: req.logger,
+        publicId: public_id,
+        credential: publicationCredential(req),
+      }),
     declaredStatuses([404])
   );
   return res.status(204).end();
