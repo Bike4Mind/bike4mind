@@ -129,6 +129,7 @@
     "@bike4mind/database": "workspace:*",
     "@bike4mind/db-core": "workspace:*",
     "@bike4mind/fab-pipeline": "workspace:*",
+    "@bike4mind/infra": "workspace:*",
     "@bike4mind/llm-adapters": "workspace:*",
     "@bike4mind/local-models": "workspace:*",
     "@bike4mind/observability": "workspace:*",

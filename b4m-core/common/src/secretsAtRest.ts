@@ -8,6 +8,3 @@ export const SECRETS_AT_REST_PURPOSE = 'secrets-at-rest';
 
 /** Name of the SST secret holding the wrapped per-stage data key (declared in infra/secrets.ts). */
 export const WRAPPED_DATA_KEY_SECRET_NAME = 'SECRET_DATA_KEY_WRAPPED';
-
-/** Preview stages are named `pr<N>`. */
-export const isPreviewStageName = (stage: string) => /^pr\d+$/.test(stage);

@@ -2247,6 +2247,9 @@ importers:
       '@bike4mind/fab-pipeline':
         specifier: workspace:*
         version: link:../../b4m-core/fab-pipeline
+      '@bike4mind/infra':
+        specifier: workspace:*
+        version: link:../../b4m-core/infra
       '@bike4mind/llm-adapters':
         specifier: workspace:*
         version: link:../../b4m-core/llm-adapters

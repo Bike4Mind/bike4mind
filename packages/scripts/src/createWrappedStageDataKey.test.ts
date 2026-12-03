@@ -74,6 +74,9 @@ describe('createWrappedStageDataKey', () => {
 
   it('requires --key on a preview and fails on a disabled key', async () => {
     await expect(setup(undefined, { stage: 'pr1', isPreview: true }).run()).rejects.toThrow('--key is required');
+    await expect(setup(undefined, { stage: 'pr-demo-123', isPreview: true }).run()).rejects.toThrow(
+      '--key is required'
+    );
     const { deps, run } = setup(undefined);
     deps.describeKey.mockResolvedValue({ enabled: false, arn: 'arn:key' });
     await expect(run()).rejects.toThrow('not enabled');
@@ -196,6 +199,8 @@ describe('parseCliOptions', () => {
   it('requires --stage and flags preview stages', () => {
     expect(() => parseCliOptions([], {})).toThrow('--stage is required');
     expect(parseCliOptions(['--stage', 'pr1'], {}).isPreview).toBe(true);
+    expect(parseCliOptions(['--stage', 'pr-demo-123'], {}).isPreview).toBe(true);
+    expect(parseCliOptions(['--stage', 'prod1'], {}).isPreview).toBe(false);
     expect(parseCliOptions(['--stage', 'pr1', '--key', 'alias/x'], {}).key).toBe('alias/x');
     expect(parseCliOptions(['--stage', 'dev'], { IS_PREVIEW: 'true' }).isPreview).toBe(true);
     expect(parseCliOptions(['--stage', 'production', '--dry-run'], {})).toMatchObject({

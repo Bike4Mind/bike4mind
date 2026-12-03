@@ -1,12 +1,8 @@
 import { DescribeKeyCommand, GenerateDataKeyWithoutPlaintextCommand, KMSClient } from '@aws-sdk/client-kms';
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import {
-  isPlaceholderValue,
-  isPreviewStageName,
-  SECRETS_AT_REST_PURPOSE,
-  WRAPPED_DATA_KEY_SECRET_NAME,
-} from '@bike4mind/common';
+import { isPlaceholderValue, SECRETS_AT_REST_PURPOSE, WRAPPED_DATA_KEY_SECRET_NAME } from '@bike4mind/common';
+import { isPreviewStageName } from '@bike4mind/infra';
 
 /**
  * Mints the per-stage wrapped data key: asks KMS for an AES-256 data key under the stage's secrets-at-rest
