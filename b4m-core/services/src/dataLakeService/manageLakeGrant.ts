@@ -126,7 +126,11 @@ function assertManageableLake(lake: IDataLakeDocument, actor: ManageActor, grant
  * attributable (`lakeConfigWriteStamp` returns `{}` for a blank id); the sole caller is a route
  * passing `req.user.id`. The stamp bumps `updatedAt` on purpose, including on a transitional lake
  * (see `strandedCutoffMsFor`): skipping it there would let a revoked curator's grant land unserialized.
- * What is NOT serialized this way is stated on `canManageLake` (WRITE-TIME RESIDUAL).
+ * What is NOT serialized this way is stated on `canManageLake` (WRITE-TIME RESIDUAL). A grant sent
+ * as an OFFER stamps the lake too, so an offer from a curator revoked mid-request aborts the same way.
+ *
+ * A direct write closes any pending offer to the same user, as `revokeLakeAccess` does, so an offer
+ * a manager has since overridden can never be accepted over the newer decision.
  *
  * Order is grant row -> stamp -> audit, so the audit can never claim a grant that failed.
  *
@@ -191,7 +195,8 @@ export async function grantLakeAccess(
   const expiresAt = input.expiresAt !== undefined ? input.expiresAt : lapsed ? null : undefined;
 
   // A user outside the lake's organization gets an offer, not a grant: nothing is written until they
-  // accept (see lakeGrantOffer.ts). Nothing changed on the lake yet, so no stamp and no audit row.
+  // accept (see lakeGrantOffer.ts). Nothing was granted yet, so no audit row; the stamp is still
+  // written so the offer serializes against a concurrent revoke of the actor.
   if (
     input.principalType === 'user' &&
     input.role !== 'owner' &&
@@ -207,6 +212,7 @@ export async function grantLakeAccess(
       },
       db
     );
+    await stampLake(lake, actor, adapters);
     return {
       principalType: input.principalType,
       principalId,
@@ -231,6 +237,7 @@ export async function grantLakeAccess(
     nextExpiresAt
   );
 
+  await cancelPendingOffer(lake.id, input.principalType, principalId, db);
   await db.dataLakeAccessGrants.upsertGrant({
     dataLakeId: lake.id,
     principalType: input.principalType,
@@ -265,7 +272,8 @@ export async function grantLakeAccess(
  *
  * A principal with no grant is an accepted no-op (`revoked: false`) rather than a 404 - the caller
  * asked for a state that already holds, and a manager racing a peer's revoke should not see an error
- * for the outcome they wanted.
+ * for the outcome they wanted. A pending offer to the same user is closed either way, so revoking
+ * cannot be undone by the recipient accepting an older offer.
  */
 export async function revokeLakeAccess(
   actor: ManageActor,
@@ -278,13 +286,17 @@ export async function revokeLakeAccess(
   assertManageableLake(lake, actor, grants);
 
   const existing = await db.dataLakeAccessGrants.findGrant(lake.id, input.principalType, input.principalId);
-  if (!existing) return { revoked: false };
+  if (!existing) {
+    await cancelPendingOffer(lake.id, input.principalType, input.principalId, db);
+    return { revoked: false };
+  }
 
   const refusal = refuseOwnerGrantChange(existing);
   if (refusal) {
     throw new BadRequestError(refusal);
   }
 
+  await cancelPendingOffer(lake.id, input.principalType, input.principalId, db);
   const revoked = await db.dataLakeAccessGrants.removeGrant(lake.id, input.principalType, input.principalId);
   if (!revoked) return { revoked: false };
   await stampLake(lake, actor, adapters);
@@ -307,6 +319,17 @@ export async function revokeLakeAccess(
   );
 
   return { revoked: true };
+}
+
+async function cancelPendingOffer(
+  dataLakeId: string,
+  principalType: DataLakePrincipalType,
+  principalId: string,
+  db: ManageLakeGrantAdapters['db']
+): Promise<void> {
+  if (principalType !== 'user') return;
+  const live = await db.grantOffers.findPendingFor(dataLakeId, principalId);
+  if (live) await db.grantOffers.resolve(live.id, 'cancelled');
 }
 
 /**

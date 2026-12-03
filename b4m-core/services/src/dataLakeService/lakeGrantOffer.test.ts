@@ -223,6 +223,13 @@ describe('acceptLakeGrantOffer', () => {
     expect(upsertGrant).not.toHaveBeenCalled();
   });
 
+  it('refuses a reader offer over a curator grant made since, leaving the grant alone', async () => {
+    const { adapters, upsertGrant, resolve } = makeAdapters({ existing: grant({ role: 'curator' }) });
+    await expect(acceptLakeGrantOffer('recipient', 'offer1', adapters)).rejects.toThrow(/already have curator/i);
+    expect(resolve).not.toHaveBeenCalled();
+    expect(upsertGrant).not.toHaveBeenCalled();
+  });
+
   it('refuses to re-role an owner', async () => {
     const { adapters } = makeAdapters({ existing: grant({ role: 'owner' }) });
     await expect(acceptLakeGrantOffer('recipient', 'offer1', adapters)).rejects.toThrow(/already own/i);
@@ -245,23 +252,37 @@ describe('declineLakeGrantOffer', () => {
 });
 
 describe('cancelLakeGrantOffer', () => {
+  const loadLake = () => vi.fn(async () => ({ lake: lake(), grants: [] }));
+
   it('lets a manager withdraw an offer on their lake', async () => {
     const { adapters, resolve } = makeAdapters({ offer: offerRow({ offeredByUserId: 'someoneElse' }) });
-    await cancelLakeGrantOffer({ userId: 'creator', isAdmin: false }, lake(), [], 'offer1', adapters);
+    const load = loadLake();
+    await cancelLakeGrantOffer({ userId: 'creator', isAdmin: false }, 'lake1', 'offer1', load, adapters);
+    expect(load).toHaveBeenCalled();
+    expect(resolve).toHaveBeenCalledWith('offer1', 'cancelled');
+  });
+
+  it('lets the offerer withdraw without the lake access gate, which they may no longer pass', async () => {
+    const { adapters, resolve } = makeAdapters({ offer: offerRow({ offeredByUserId: 'gone' }) });
+    const load = vi.fn(async () => {
+      throw new Error('Data lake not found');
+    });
+    await cancelLakeGrantOffer({ userId: 'gone', isAdmin: false }, 'lake1', 'offer1', load, adapters);
+    expect(load).not.toHaveBeenCalled();
     expect(resolve).toHaveBeenCalledWith('offer1', 'cancelled');
   });
 
   it('refuses a non-manager who did not make the offer', async () => {
     const { adapters } = makeAdapters();
     await expect(
-      cancelLakeGrantOffer({ userId: 'rdr', isAdmin: false }, lake(), [], 'offer1', adapters)
+      cancelLakeGrantOffer({ userId: 'rdr', isAdmin: false }, 'lake1', 'offer1', loadLake(), adapters)
     ).rejects.toThrow(/permission/i);
   });
 
   it('refuses an offer that belongs to another lake', async () => {
     const { adapters } = makeAdapters({ offer: offerRow({ dataLakeId: 'lake2' }) });
     await expect(
-      cancelLakeGrantOffer({ userId: 'creator', isAdmin: false }, lake(), [], 'offer1', adapters)
+      cancelLakeGrantOffer({ userId: 'creator', isAdmin: false }, 'lake1', 'offer1', loadLake(), adapters)
     ).rejects.toThrow(/not found/i);
   });
 });

@@ -238,6 +238,8 @@ export async function applyLakeOwnershipTransfer(
       role: 'curator',
       grantedByUserId: actor.userId,
       expiresAt: null,
+      // Their own lake until now: no keep-or-leave notice for access they already had.
+      recipientAcknowledgedAt: new Date(),
     });
     demotedUserIds.push(priorOwnerUserId);
   }

@@ -14,6 +14,7 @@ import {
   DataLakeAccessGrantModel,
   LakeConfigChangeEventModel,
   DataLakeResearchConfigModel,
+  DataLakeGrantOfferModel,
   dataLakeRepository,
   dataLakeResearchConfigRepository,
   dataLakeAccessGrantRepository,
@@ -50,6 +51,7 @@ const MODELS = [
   DataLakeAccessGrantModel,
   LakeConfigChangeEventModel,
   DataLakeResearchConfigModel,
+  DataLakeGrantOfferModel,
 ] as const;
 
 beforeAll(async () => {
@@ -156,6 +158,8 @@ const revokeAsOwner = (owner: { id: string }, lakeId: string, curatorId: string)
           dataLakes: dataLakeRepository,
           dataLakeAccessGrants: dataLakeAccessGrantRepository,
           users: userRepository,
+          organizations: { findMembershipOrgIds: async () => [] },
+          grantOffers: dataLakeGrantOfferRepository,
           lakeConfigChangeEvents: lakeConfigChangeEventRepository,
         },
       }
@@ -340,6 +344,49 @@ describe('lake manage writes vs a concurrent grant revoke (replica set)', () => 
     expect(attempts).toBeGreaterThanOrEqual(2);
     expect(await dataLakeAccessGrantRepository.findGrant(lake.id, 'user', reader.id)).toBeNull();
     expect(await dataLakeAccessGrantRepository.findGrant(lake.id, 'user', curator.id)).toBeNull();
+  });
+
+  it('aborts an offer from a curator whose own grant was revoked mid-request, leaving no offer behind', async () => {
+    // A personal lake, so the grant goes down the offer path rather than the direct write.
+    const { owner, curator, lake, s } = await seed('active');
+    const outsider = await createUser('outsider', s);
+    const { repo, atGate, release } = pausingGrants();
+    let attempts = 0;
+
+    const grant = withTransaction(async () => {
+      attempts++;
+      const { lake: resolved, grants } = await dataLakeService.assertLakeAccessWithGrants(lake.id, ctxFor(curator.id), {
+        db: { dataLakes: dataLakeRepository, dataLakeAccessGrants: repo },
+      });
+      return dataLakeService.grantLakeAccess(
+        ctxFor(curator.id),
+        resolved,
+        grants,
+        { principalType: 'user', principalEmail: outsider.email!, role: 'reader' },
+        {
+          db: {
+            dataLakes: dataLakeRepository,
+            dataLakeAccessGrants: dataLakeAccessGrantRepository,
+            users: userRepository,
+            organizations: { findMembershipOrgIds: async () => [] },
+            grantOffers: dataLakeGrantOfferRepository,
+            lakeConfigChangeEvents: lakeConfigChangeEventRepository,
+          },
+        }
+      );
+    });
+    const outcome = grant.then(
+      () => null,
+      (e: unknown) => e
+    );
+
+    await atGate;
+    await expect(revokeAsOwner(owner, lake.id, curator.id)).resolves.toEqual({ revoked: true });
+    release();
+
+    expect(String(await outcome)).toMatch(/Data lake not found/);
+    expect(attempts).toBeGreaterThanOrEqual(2);
+    expect(await dataLakeGrantOfferRepository.findPendingFor(lake.id, outsider.id)).toBeNull();
   });
 
   // The collision needs the stamp to be a REAL write even when `lastUpdatedByUserId` already names

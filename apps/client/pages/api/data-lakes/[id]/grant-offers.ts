@@ -37,12 +37,18 @@ const handler = baseApi({ auth: 'jwtOnly' })
   .delete(async (req: Request<{}, unknown, unknown, GrantOffersQuery>, res) => {
     const offerId = z.string().trim().min(1).parse(firstQueryValue(req.query.offerId));
     const ctx = await toAccessContext(req);
-    const offer = await withTransaction(async () => {
-      const { lake, grants } = await dataLakeService.assertLakeAccessWithGrantsById(req.query.id, ctx, {
-        db: { dataLakes: dataLakeRepository, dataLakeAccessGrants: dataLakeAccessGrantRepository },
-      });
-      return dataLakeService.cancelLakeGrantOffer(ctx, lake, grants, offerId, { db: lakeGrantOfferDb });
-    });
+    const offer = await withTransaction(async () =>
+      dataLakeService.cancelLakeGrantOffer(
+        ctx,
+        req.query.id,
+        offerId,
+        () =>
+          dataLakeService.assertLakeAccessWithGrantsById(req.query.id, ctx, {
+            db: { dataLakes: dataLakeRepository, dataLakeAccessGrants: dataLakeAccessGrantRepository },
+          }),
+        { db: lakeGrantOfferDb }
+      )
+    );
     return res.json({ data: { id: offer.id, status: offer.status } });
   });
 

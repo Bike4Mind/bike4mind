@@ -184,11 +184,15 @@ export async function acceptLakeGrantOffer(
   const existing = await db.dataLakeAccessGrants.findGrant(lake.id, 'user', recipientUserId);
   const ownerRefusal = refuseOwnerGrantChange(existing);
   if (ownerRefusal) throw new BadRequestError('You already own this data lake');
+  const lapsed = !!existing?.expiresAt && existing.expiresAt.getTime() <= now.getTime();
+  // Accepting must never lower access: a reader offer cannot overwrite a curator grant made since.
+  if (!lapsed && existing?.role === 'curator' && offer.role === 'reader') {
+    throw new BadRequestError('You already have curator access to this data lake');
+  }
 
   const accepted = await db.grantOffers.resolve(offer.id, 'accepted');
   if (!accepted) throw new BadRequestError(OFFER_CLOSED);
 
-  const lapsed = !!existing?.expiresAt && existing.expiresAt.getTime() <= now.getTime();
   const grantExpiresAt = offer.grantExpiresAt ?? null;
   const change = grantChange(
     'user',
@@ -230,19 +234,28 @@ export async function declineLakeGrantOffer(
   return declined;
 }
 
-/** Withdraw a pending offer on `lake`: open to the offerer and to anyone who manages the lake. */
+/**
+ * Withdraw a pending offer on lake `dataLakeId`: open to the offerer and to anyone who manages the
+ * lake. `loadLake` is the caller's access gate, run only for a non-offerer, so an offerer who has
+ * since lost access to the lake can still take back their own offer.
+ */
 export async function cancelLakeGrantOffer(
   actor: ManageActor,
-  lake: IDataLakeDocument,
-  grants: LakeGrant[],
+  dataLakeId: string,
   offerId: string,
+  loadLake: () => Promise<{ lake: IDataLakeDocument; grants: LakeGrant[] }>,
   { db }: Pick<LakeGrantOfferAdapters, 'db'>
 ): Promise<IDataLakeGrantOfferDocument> {
   const offer = await db.grantOffers.findById(offerId);
-  if (!offer || offer.dataLakeId !== lake.id || offer.status !== 'pending') throw new NotFoundError(OFFER_NOT_FOUND);
+  if (!offer || offer.dataLakeId !== dataLakeId || offer.status !== 'pending') {
+    throw new NotFoundError(OFFER_NOT_FOUND);
+  }
   const isOfferer = !!actor.userId && actor.userId === offer.offeredByUserId;
-  if (!isOfferer && !canManageLake(lake, actor, grants)) {
-    throw new ForbiddenError('You do not have permission to manage access to this data lake');
+  if (!isOfferer) {
+    const { lake, grants } = await loadLake();
+    if (!canManageLake(lake, actor, grants)) {
+      throw new ForbiddenError('You do not have permission to manage access to this data lake');
+    }
   }
   const cancelled = await db.grantOffers.resolve(offer.id, 'cancelled');
   if (!cancelled) throw new BadRequestError(OFFER_CLOSED);

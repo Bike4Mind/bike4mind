@@ -120,7 +120,12 @@ describe('transferLakeOwnership', () => {
       expect.objectContaining({ principalType: 'user', principalId: 'newOwner', role: 'owner' })
     );
     expect(upsertGrant).toHaveBeenCalledWith(
-      expect.objectContaining({ principalType: 'user', principalId: 'creator', role: 'curator' })
+      expect.objectContaining({
+        principalType: 'user',
+        principalId: 'creator',
+        role: 'curator',
+        recipientAcknowledgedAt: expect.any(Date),
+      })
     );
     expect(result).toEqual({ newOwnerUserId: 'newOwner', demotedUserIds: ['creator'] });
     // createdByUserId is never mutated. The service does now write the lake document - but only to
