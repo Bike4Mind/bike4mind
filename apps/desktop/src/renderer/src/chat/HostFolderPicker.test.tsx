@@ -235,11 +235,13 @@ describe('HostFolderPicker', () => {
     const source = fakeSource({
       createFolder: vi.fn(() => new Promise<{ path: string }>(resolve => (finish = resolve))),
     });
-    await mount(source, true);
+    const { onPick } = await mount(source, true);
     await act(async () => byTestId('host-folder-picker-new-folder-btn')?.click());
     await typeInto(NAME_INPUT, 'fresh');
     await press(NAME_INPUT, 'Enter');
     expect(pathInput().disabled).toBe(true);
+    await act(async () => allByTestId('host-folder-picker-recent-item')[0].click());
+    expect(onPick).not.toHaveBeenCalled();
     expect((byTestId('host-folder-picker-go-btn') as HTMLButtonElement).disabled).toBe(true);
     expect((byTestId('host-folder-picker-up-btn') as HTMLButtonElement).disabled).toBe(true);
     expect((byTestId('host-folder-picker-choose-btn') as HTMLButtonElement).disabled).toBe(true);

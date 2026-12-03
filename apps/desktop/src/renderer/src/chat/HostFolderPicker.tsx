@@ -269,6 +269,7 @@ export function HostFolderPicker({
                     <ListItem key={folder.path}>
                       <ListItemButton
                         onClick={() => onPick(folder.path)}
+                        disabled={busy}
                         title={folder.path}
                         data-testid="host-folder-picker-recent-item"
                       >
