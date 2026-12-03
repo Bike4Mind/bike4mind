@@ -1,3 +1,4 @@
+import { GetAccountCommand, SESv2Client } from '@aws-sdk/client-sesv2';
 import { SmtpTransport, type SmtpTransportOptions } from '../../utils/mailer/smtpTransport';
 import type { MailProbeTarget, ProbeResult, SesAccountState, StatusProbe } from '../registry';
 import { networkErrorClass } from './shared';
@@ -32,6 +33,15 @@ export function createSmtpVerifier(
       close();
     }
   };
+}
+
+let sesClient: SESv2Client | undefined;
+
+/** Reads the SES account's sending state; nothing is sent. */
+export async function readSesAccount(signal?: AbortSignal): Promise<SesAccountState> {
+  sesClient ??= new SESv2Client({});
+  const account = await sesClient.send(new GetAccountCommand({}), { abortSignal: signal });
+  return { sendingEnabled: account.SendingEnabled, enforcementStatus: account.EnforcementStatus };
 }
 
 type Failure = Pick<ProbeResult, 'errorClass' | 'errorDetail'>;

@@ -1,4 +1,3 @@
-import { GetAccountCommand, SESv2Client } from '@aws-sdk/client-sesv2';
 import { Resource } from 'sst';
 import { buildLinkHosts } from '@bike4mind/common/status';
 import { isUnconfiguredSecret } from '@bike4mind/common';
@@ -14,7 +13,7 @@ import { assertUrlAllowed, fetchPinned } from '../utils/ssrfProtection';
 import { Config } from '../utils/config';
 import { getMailConfigStatus, isUnauthenticatedSmtpRelay, statusTransportKind } from '../utils/mailer/configStatus';
 import { statusSiteOrigin } from './config';
-import { createSmtpVerifier } from './probes/mailTransport';
+import { createSmtpVerifier, readSesAccount } from './probes/mailTransport';
 import { configuredSignInStrategies } from './derive';
 import { createMongoPublisher } from './publish/mongoPublisher';
 import type { StatusPublisher } from './publish/types';
@@ -119,23 +118,12 @@ function mailBackendKnown(env: NodeJS.ProcessEnv = process.env): boolean {
   return !!named?.trim();
 }
 
-let sesClient: SESv2Client | undefined;
-
 /** The backend this process knows it sends through, or null when that is unknown or its settings are incomplete. */
 function mailTarget(): MailProbeTarget | null {
   if (!mailBackendKnown()) return null;
   const kind = statusTransportKind();
   if (!getMailConfigStatus(kind).configured) return null;
-  if (kind === 'ses') {
-    return {
-      kind,
-      async account(signal) {
-        sesClient ??= new SESv2Client({});
-        const account = await sesClient.send(new GetAccountCommand({}), { abortSignal: signal });
-        return { sendingEnabled: account.SendingEnabled, enforcementStatus: account.EnforcementStatus };
-      },
-    };
-  }
+  if (kind === 'ses') return { kind, account: readSesAccount };
   const authenticated = !isUnauthenticatedSmtpRelay();
   return {
     kind,

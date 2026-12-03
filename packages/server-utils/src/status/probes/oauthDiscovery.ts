@@ -44,6 +44,7 @@ export function createOauthDiscoveryProbe(strategy: string): StatusProbe {
       try {
         const { response, latencyMs } = await fetchDiscoveryDocument(ctx, url);
         await response.body?.cancel().catch(() => undefined);
+        // Reachability only: a 4xx is still the provider answering, and may be about this caller, not the provider.
         if (response.status >= 500) {
           return { outcome: 'fail', latencyMs, statusCode: response.status, errorClass: `http_${response.status}` };
         }
