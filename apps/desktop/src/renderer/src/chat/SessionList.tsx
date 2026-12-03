@@ -911,7 +911,7 @@ const SessionRow = memo(function SessionRow({
             // it. Other keys pass, so the window's sidebar shortcuts still work from the badge.
             <Box
               sx={{ display: 'flex', flexShrink: 0 }}
-              onClick={event => event.stopPropagation()}
+              onClick={isolate}
               onKeyDown={event => {
                 if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') event.stopPropagation();
               }}
