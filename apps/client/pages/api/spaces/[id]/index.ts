@@ -46,14 +46,13 @@ const handler = baseApi({ auth: 'jwtOnly' })
   )
   .delete(
     asyncHandler<{}, unknown, unknown, Query>(async (req, res) => {
-      const spaceId = req.query.id ?? '';
       await withTransaction(async () => {
-        await spaceService.remove(
+        const space = await spaceService.remove(
           req.user!,
-          { spaceId },
+          { spaceId: req.query.id ?? '' },
           { db: { spaces: spaceRepository, invites: inviteRepository, orgDomainClaims: orgDomainClaimRepository } }
         );
-        await withdrawSpaceListings(spaceId);
+        await withdrawSpaceListings(space.id);
       });
       res.status(204).end();
     })

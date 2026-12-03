@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   handlers: {} as Record<string, Handler>,
   permissions: [] as Record<string, unknown>[],
   txRuns: 0,
+  inTx: false,
   findLiveById: vi.fn(),
   searchAll: vi.fn(),
   findByIds: vi.fn(),
@@ -45,7 +46,12 @@ vi.mock('@bike4mind/database', () => ({
   inviteRepository: { findAllByDocumentId: mocks.findAllByDocumentId },
   withTransaction: async (fn: () => Promise<unknown>) => {
     mocks.txRuns += 1;
-    return fn();
+    mocks.inTx = true;
+    try {
+      return await fn();
+    } finally {
+      mocks.inTx = false;
+    }
   },
 }));
 vi.mock('@bike4mind/services', () => ({
@@ -112,6 +118,10 @@ beforeEach(() => {
   mocks.adminRemove.mockResolvedValue(buildSpace());
   mocks.adminRemoveMember.mockResolvedValue(buildSpace());
   mocks.audit.mockResolvedValue({});
+  mocks.withdrawSpaceListings.mockImplementation(async () => {
+    expect(mocks.inTx).toBe(true);
+    return 0;
+  });
 });
 
 describe('admin Space routes', () => {
