@@ -13,6 +13,7 @@ import { ApiKeyScope, API_KEY_RATE_LIMIT_HEADER_NAMES, isShadowTier } from '@bik
 import { persistedIsAdmin } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveRouteTemplate } from '@bike4mind/server-utils/utils/resolveRouteTemplate';
 import { Logger } from '@bike4mind/observability';
+import { isInProcessDispatch } from '@server/mcp/hosted/dispatchMarker';
 
 const logger = new Logger({ metadata: { service: 'apiKeyRateLimit' } });
 
@@ -59,8 +60,9 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 export const apiKeyRateLimit =
   (options: ApiKeyRateLimitOptions = {}): RequestHandler =>
   async (req, res, next) => {
-    // Only apply to API key authenticated requests
-    if (!req.apiKeyInfo || options.skip?.(req)) {
+    // Only apply to API key authenticated requests. A route the hosted MCP endpoint dispatches in-process was
+    // charged once as the outer tools/call, so it is not charged again here.
+    if (!req.apiKeyInfo || options.skip?.(req) || isInProcessDispatch(req)) {
       return next();
     }
 
