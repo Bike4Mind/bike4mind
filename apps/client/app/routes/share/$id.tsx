@@ -291,7 +291,7 @@ const SharePage = () => {
   }
   const first = (invites.find(item => !isOwnInvite(item)) ?? invites[0])?.invite;
   const copy = (!isMultiple && INVITE_COPY[first?.type ?? '']) || DEFAULT_INVITE_COPY;
-  const inviter = first?.username || 'Someone';
+  const inviter = first?.inviterName || first?.username || 'Someone';
   const me = currentUser?.name || currentUser?.username;
   const note = invites.find(item => item.invite?.description)?.invite?.description;
 

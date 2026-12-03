@@ -165,6 +165,20 @@ describe('SharePage', () => {
     expect(screen.getByTestId('share-decline-btn')).toBeTruthy();
   });
 
+  it('names the inviter by their display name when the invite carries one', async () => {
+    vi.mocked(fetchInvite).mockResolvedValue({
+      name: 'Plan',
+      type: 'Session',
+      username: 'anna-x',
+      inviterName: 'Anna Owner',
+    } as never);
+    renderPage();
+
+    const card = await screen.findByTestId('share-invite-card');
+    expect(card.textContent).toContain('Anna Owner invited you to a session');
+    expect(card.textContent).not.toContain('anna-x');
+  });
+
   it('opens a joined notebook where it lives', async () => {
     vi.mocked(fetchInvite).mockResolvedValue({
       name: 'Plan',

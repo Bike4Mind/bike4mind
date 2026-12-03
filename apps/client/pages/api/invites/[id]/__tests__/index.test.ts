@@ -71,10 +71,11 @@ vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepos
 vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ inviteRepository: {} }));
 const getInviteDetails = vi.hoisted(() => vi.fn());
 const getSpaceInvitePreview = vi.hoisted(() => vi.fn());
+const inviterNameOf = vi.hoisted(() => vi.fn());
 // Keep the real filterInviteRecipientsToSelf; stub only the DB-touching getInviteDetails.
 vi.mock('@server/managers/inviteManager', async importOriginal => {
   const actual = await importOriginal<typeof import('@server/managers/inviteManager')>();
-  return { ...actual, getInviteDetails, getSpaceInvitePreview };
+  return { ...actual, getInviteDetails, getSpaceInvitePreview, inviterNameOf };
 });
 
 import '@pages/api/invites/[id]/index';
@@ -162,6 +163,18 @@ describe('GET /api/invites/[id] - recipient email strip', () => {
     expect(body.recipients.pending).toEqual(['me@x.com']);
     expect(JSON.stringify(body)).not.toContain('other@x.com');
     expect(JSON.stringify(body)).not.toContain('third@x.com');
+  });
+
+  it("carries the minter's display name for the invite card", async () => {
+    resolveRedeemableInvite.mockResolvedValue({ id: 'inv-1', type: 'Session', documentId: 'doc-1', inviterId: 'm1' });
+    getInviteDetails.mockResolvedValue({ id: 'inv-1', type: 'Session', name: 'Plan', username: 'anna-x' });
+    inviterNameOf.mockResolvedValue('Anna Owner');
+    const { req, res } = createMocks({ method: 'GET', query: { id: VALID_INVITE_ID } });
+    (req as any).user = { id: 'u1', email: 'me@x.com' };
+    await mockRefs.getHandler!(req, res);
+
+    expect(inviterNameOf).toHaveBeenCalledWith(expect.objectContaining({ inviterId: 'm1' }));
+    expect(res._getJSONData().inviterName).toBe('Anna Owner');
   });
 });
 
