@@ -15,6 +15,7 @@ import { grantChange } from './diffLakeConfig';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
 import { refuseGrantWrite, refuseOwnerGrantChange } from './lakeGrantWriteRule';
 import { recordLakeConfigChange, type LakeConfigAuditAdapters } from './recordLakeConfigChange';
+import { cancelPendingOffer } from './cancelPendingOffer';
 import { createLakeGrantOffer, grantNeedsRecipientConsent } from './lakeGrantOffer';
 import { Logger } from '@bike4mind/observability';
 
@@ -320,18 +321,6 @@ export async function revokeLakeAccess(
   );
 
   return { revoked: true };
-}
-
-async function cancelPendingOffer(
-  dataLakeId: string,
-  principalType: DataLakePrincipalType,
-  principalId: string,
-  db: ManageLakeGrantAdapters['db']
-): Promise<boolean> {
-  if (principalType !== 'user') return false;
-  const live = await db.grantOffers.findPendingFor(dataLakeId, principalId);
-  if (!live) return false;
-  return (await db.grantOffers.resolve(live.id, 'cancelled')) !== null;
 }
 
 /**

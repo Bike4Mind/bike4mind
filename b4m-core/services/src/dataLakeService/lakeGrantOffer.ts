@@ -189,6 +189,15 @@ export async function acceptLakeGrantOffer(
   if (!lapsed && existing?.role === 'curator' && offer.role === 'reader') {
     throw new BadRequestError('You already have curator access to this data lake');
   }
+  // Same role (or curator over a reader offer) must not shorten an active grant's expiry either.
+  const roleNotRaised = existing?.role === offer.role || (existing?.role === 'curator' && offer.role === 'reader');
+  const offerExpiry = offer.grantExpiresAt ?? null;
+  const existingExpiry = existing?.expiresAt ?? null;
+  const shortensExpiry =
+    offerExpiry !== null && (existingExpiry === null || offerExpiry.getTime() < existingExpiry.getTime());
+  if (!lapsed && existing && roleNotRaised && shortensExpiry) {
+    throw new BadRequestError('You already have longer-lasting access to this data lake');
+  }
 
   const accepted = await db.grantOffers.resolve(offer.id, 'accepted');
   if (!accepted) throw new BadRequestError(OFFER_CLOSED);

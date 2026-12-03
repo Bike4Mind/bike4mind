@@ -31,9 +31,12 @@ const makeAdapters = (
 ) => {
   const upsertGrant = vi.fn(async input => activeGrant(input));
   const update = vi.fn(async () => (over.lakeDoc === undefined ? lake() : over.lakeDoc));
+  const findPendingFor = vi.fn(async (_lakeId: string, userId: string) => ({ id: `offer-${userId}` }));
+  const resolve = vi.fn(async (id: string) => ({ id }));
   return {
     upsertGrant,
     update,
+    resolve,
     // The resolved (lake, grants) pair the API route reads from its access gate and hands to the
     // service, spread into each call below so the real argument order stays visible at the call site.
     lakeArgs: [
@@ -44,6 +47,7 @@ const makeAdapters = (
       db: {
         dataLakes: { update },
         dataLakeAccessGrants: { upsertGrant },
+        grantOffers: { findPendingFor, resolve },
         users: { findById: vi.fn(async () => (over.userExists === false ? null : ({ id: 'newOwner' } as never))) },
         organizations: {
           // Default roster carries every principal the tests below hand a lake to, so the org
@@ -110,6 +114,15 @@ describe('transferLakeOwnership', () => {
   it('rejects a new owner that does not exist', async () => {
     const { adapters, lakeArgs } = makeAdapters({ userExists: false });
     await expect(transferLakeOwnership(owner, ...lakeArgs, 'ghost', adapters)).rejects.toThrow(/could not be found/i);
+  });
+
+  it('cancels the pending grant offer of the new owner and of each demoted prior owner', async () => {
+    const { adapters, lakeArgs, resolve } = makeAdapters();
+    await transferLakeOwnership(owner, ...lakeArgs, 'newOwner', adapters);
+
+    expect(resolve).toHaveBeenCalledWith('offer-newOwner', 'cancelled');
+    expect(resolve).toHaveBeenCalledWith('offer-creator', 'cancelled');
+    expect(resolve).toHaveBeenCalledTimes(2);
   });
 
   it('transfers by granting the new owner and demoting the prior (fallback) creator to curator', async () => {

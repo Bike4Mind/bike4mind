@@ -230,6 +230,42 @@ describe('acceptLakeGrantOffer', () => {
     expect(upsertGrant).not.toHaveBeenCalled();
   });
 
+  it('refuses a curator offer with an expiry over a permanent curator grant', async () => {
+    const { adapters, upsertGrant, resolve } = makeAdapters({
+      offer: offerRow({ role: 'curator', grantExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) }),
+      existing: grant({ role: 'curator', expiresAt: null }),
+    });
+    await expect(acceptLakeGrantOffer('recipient', 'offer1', adapters)).rejects.toThrow(/longer-lasting access/i);
+    expect(resolve).not.toHaveBeenCalled();
+    expect(upsertGrant).not.toHaveBeenCalled();
+  });
+
+  it('refuses a curator offer that expires before the active curator grant does', async () => {
+    const { adapters } = makeAdapters({
+      offer: offerRow({ role: 'curator', grantExpiresAt: new Date(Date.now() + 1 * 24 * 60 * 60 * 1000) }),
+      existing: grant({ role: 'curator', expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) }),
+    });
+    await expect(acceptLakeGrantOffer('recipient', 'offer1', adapters)).rejects.toThrow(/longer-lasting access/i);
+  });
+
+  it('still accepts a curator offer that extends or removes the expiry of an active curator grant', async () => {
+    const soon = new Date(Date.now() + 1 * 24 * 60 * 60 * 1000);
+    const later = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const extend = makeAdapters({
+      offer: offerRow({ role: 'curator', grantExpiresAt: later }),
+      existing: grant({ role: 'curator', expiresAt: soon }),
+    });
+    await acceptLakeGrantOffer('recipient', 'offer1', extend.adapters);
+    expect(extend.upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ role: 'curator', expiresAt: later }));
+
+    const permanent = makeAdapters({
+      offer: offerRow({ role: 'curator', grantExpiresAt: null }),
+      existing: grant({ role: 'curator', expiresAt: soon }),
+    });
+    await acceptLakeGrantOffer('recipient', 'offer1', permanent.adapters);
+    expect(permanent.upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ role: 'curator', expiresAt: null }));
+  });
+
   it('refuses to re-role an owner', async () => {
     const { adapters } = makeAdapters({ existing: grant({ role: 'owner' }) });
     await expect(acceptLakeGrantOffer('recipient', 'offer1', adapters)).rejects.toThrow(/already own/i);
