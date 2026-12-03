@@ -6,7 +6,7 @@ const expiresAt = new Date('2027-01-14T08:00:00Z');
 describe('renderApiKeyExpiringEmail', () => {
   it('names the key and date, links the renewal page, and escapes the key name', () => {
     const { subject, html } = renderApiKeyExpiringEmail('<b>mcp\nkey</b>', expiresAt, 'https://app.example.com/x');
-    expect(subject).toBe('Your API key "<b>mcp key</b>" expires on 2027-01-14');
+    expect(subject).toBe('Your API key "<b>mcp key</b>" expires on 2027-01-14 08:00 UTC');
     expect(html).toContain('&lt;b&gt;');
     expect(html).toContain('href="https://app.example.com/x"');
   });
@@ -28,8 +28,8 @@ describe('notifyApiKeyExpiring', () => {
     expect(d.db.users.findActiveEmailsByIds).toHaveBeenCalledWith(['u1']);
     const [to, message] = d.mailer.sendEmail.mock.calls[0];
     expect(to).toBe('o@example.com');
-    expect(message.subject).toBe('Your API key "laptop" expires on 2027-01-14');
-    expect(message.html).toContain('2027-01-14');
+    expect(message.subject).toBe('Your API key "laptop" expires on 2027-01-14 08:00 UTC');
+    expect(message.html).toContain('2027-01-14 08:00 UTC');
     expect(message.html).toContain('href="https://app.example.com/r"');
   });
 

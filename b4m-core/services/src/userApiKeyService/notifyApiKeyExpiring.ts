@@ -11,7 +11,8 @@ export function renderApiKeyExpiringEmail(
 ): { subject: string; html: string } {
   // Strip CR/LF to guard against header injection (key name is free-text user input).
   const subjectName = keyName.replace(/[\r\n]+/g, ' ');
-  const date = expiresAt.toISOString().slice(0, 10);
+  // Label the instant as UTC: a bare calendar date reads as local and can be a day late west of UTC.
+  const date = `${expiresAt.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
   const renew = renewUrl
     ? `<p><a href="${escapeHtml(renewUrl)}">Create a replacement key</a> before then to avoid an interruption.</p>`
     : '<p>Create a replacement key from your account settings before then to avoid an interruption.</p>';

@@ -24,7 +24,7 @@ vi.mock('@bike4mind/database', () => ({
 }));
 vi.mock('@bike4mind/services', () => ({ userApiKeyService: { notifyApiKeyExpiring: h.notify } }));
 
-import { runApiKeyExpiryReminder } from './apiKeyExpiryReminder';
+import { handler, runApiKeyExpiryReminder } from './apiKeyExpiryReminder';
 
 const now = new Date('2027-01-10T00:00:00Z');
 const key = (id: string) => ({ id, userId: `u-${id}`, name: `key ${id}`, expiresAt: new Date('2027-01-14T00:00:00Z') });
@@ -87,5 +87,25 @@ describe('runApiKeyExpiryReminder', () => {
     await expect(runApiKeyExpiryReminder(now)).resolves.toEqual({ found: 2, reminded: 1, failed: 1 });
     expect(h.release).toHaveBeenCalledTimes(1);
     expect(h.release.mock.calls[0][0]).toBe('a');
+  });
+});
+
+describe('handler', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.claim.mockResolvedValue(true);
+    h.release.mockResolvedValue(undefined);
+  });
+
+  it('returns the summary when every reminder was sent', async () => {
+    h.findExpiring.mockResolvedValue([key('a')]);
+    h.notify.mockResolvedValue(true);
+    await expect(handler()).resolves.toEqual({ found: 1, reminded: 1, failed: 0 });
+  });
+
+  it('fails the invocation when any reminder failed, so the Lambda error metric fires', async () => {
+    h.findExpiring.mockResolvedValue([key('a')]);
+    h.notify.mockResolvedValue(false);
+    await expect(handler()).rejects.toThrow('API key expiry reminder failed for 1 key(s)');
   });
 });

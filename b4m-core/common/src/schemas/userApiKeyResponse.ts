@@ -7,8 +7,8 @@ import { adminApiKeyAccessSchema, adminApiKeyRequestCountsSchema } from './admin
  * Fields of an API key never sent to a client: the legacy bcrypt hash, the SHA-256 digest of the
  * raw key, the callback signing secret, and the admin-set moderation exception (its reason and
  * acting admin are not the key owner's to read), and the expiry reminder's cron marker (bookkeeping, not a
- * property of the key). UserApiKeyModel's toJSON transform also drops
- * them; this keeps them out if a read path skips serialization.
+ * property of the key). UserApiKeyModel's toJSON transform also drops them (keep the two lists in
+ * sync); this keeps them out if a read path skips serialization.
  */
 export const USER_API_KEY_WITHHELD_FIELDS = [
   'keyHash',

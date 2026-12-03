@@ -57,5 +57,8 @@ export async function runApiKeyExpiryReminder(now: Date = new Date()) {
 
 export const handler = async () => {
   await connectDB(Config.MONGODB_URI.replace('%STAGE%', Resource.App.stage));
-  return runApiKeyExpiryReminder();
+  const result = await runApiKeyExpiryReminder();
+  // Fail the invocation so the Lambda error metric fires, matching the self-host wrapper.
+  if (result.failed > 0) throw new Error(`API key expiry reminder failed for ${result.failed} key(s)`);
+  return result;
 };

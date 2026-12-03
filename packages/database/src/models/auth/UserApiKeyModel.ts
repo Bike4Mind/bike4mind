@@ -748,6 +748,7 @@ const UserApiKeySchema = new mongoose.Schema<IUserApiKeyDocument, IUserApiKeyMod
         delete ret.keyDigest;
         delete ret.callbackSigningSecret;
         delete ret.moderationException;
+        delete ret.expiryReminderSentAt;
         return ret;
       },
     },
@@ -764,7 +765,11 @@ UserApiKeySchema.index({ createdAt: 1 });
 UserApiKeySchema.index({ productId: 1, status: 1 }, { sparse: true });
 UserApiKeySchema.index({ organizationId: 1, status: 1 }, { sparse: true });
 UserApiKeySchema.index({ agentId: 1, status: 1 }, { sparse: true });
-UserApiKeySchema.index({ explicitScopeOnly: 1, expiresAt: 1 }, { sparse: true });
+// Partial, not sparse: a sparse compound index would also cover every non-MCP key with an expiresAt.
+UserApiKeySchema.index(
+  { explicitScopeOnly: 1, expiresAt: 1 },
+  { partialFilterExpression: { explicitScopeOnly: true } }
+);
 
 UserApiKeySchema.plugin(softDeletePlugin);
 
