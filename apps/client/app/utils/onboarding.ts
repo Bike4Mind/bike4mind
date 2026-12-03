@@ -69,6 +69,23 @@ export function isSignupGrantHeldForReview(
   );
 }
 
+/** Which review is holding the starter grant: this account alone, or its email domain. */
+export type SignupReviewHold = 'risk_review' | 'domain';
+
+/** The review holding the starter grant, or null when none is. Domain holds carry no held reason of their own. */
+export function signupReviewHold(
+  user:
+    { emailVerified?: boolean | null; tags?: string[] | null; signupGrantHeldReason?: string | null } | null | undefined
+): SignupReviewHold | null {
+  if (!isSignupGrantHeldForReview(user)) return null;
+  return user?.signupGrantHeldReason === 'risk_review' ? 'risk_review' : 'domain';
+}
+
+/** What the review judges. A risk review judges this account alone, so blaming its email domain would be untrue. */
+export function signupReviewSubject(hold: SignupReviewHold): string {
+  return hold === 'risk_review' ? 'your signup' : 'new signups from your email domain';
+}
+
 export interface ResendVerificationError {
   response?: { status?: number; data?: { message?: string; isConfigError?: boolean } };
 }
