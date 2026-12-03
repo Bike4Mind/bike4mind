@@ -81,6 +81,7 @@
     "@bike4mind/server-utils": "workspace:*",
     "@bike4mind/services": "workspace:@bike4mind/services-core@*",
     "@bike4mind/slack": "workspace:*",
+    "@bike4mind/status-ui": "workspace:*",
     "@bike4mind/utils": "workspace:*",
     "@bike4mind/voice": "workspace:*",
     "@casl/ability": "^6.8.1",

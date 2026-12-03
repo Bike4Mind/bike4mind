@@ -36,7 +36,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 ## Summary
 
-1332 routes: 160 contracted, 11 aliases of another route, 386 with no static caller in `apps/client/app`.
+1333 routes: 160 contracted, 11 aliases of another route, 387 with no static caller in `apps/client/app`.
 
 | Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -139,6 +139,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | slack | 16 | 0 | 7 | 1 | 0 | 8 | 8 |
 | spaces | 13 | 0 | 0 | 13 | 0 | 0 | 9 |
 | sre | 12 | 0 | 11 | 0 | 0 | 1 | 1 |
+| status | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
 | stripe | 5 | 0 | 2 | 2 | 0 | 1 | 1 |
 | studio | 7 | 0 | 0 | 7 | 0 | 0 | 0 |
 | subscribers | 5 | 0 | 4 | 0 | 0 | 1 | 0 |
@@ -1710,6 +1711,12 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/sre/tracking/[id]/retry` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/SreAgentTab.tsx` |
 | `/api/sre/trigger` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/SreAgentTab.tsx` |
 | `/api/sre/workflow-callback` | POST | handler | - | - | no | - | 0 |
+
+### status
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/status/[file]` | GET | handler | - | - | no | - | 0 |
 
 ### stripe
 

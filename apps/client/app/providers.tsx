@@ -13,7 +13,7 @@ import { resolveStorageEventRedirect } from '@client/app/utils/crossTabLogout';
 import { AppTheme } from '@client/app/utils/themes';
 import { WebsocketConfigProvider } from '@client/app/contexts/WebsocketConfigProvider';
 import { UserProvider } from '@client/app/contexts/UserContext';
-import { ServerStatusProvider } from '@client/app/contexts/ServerStatusProvider';
+import { ServerStatusProvider, type PathnameSource } from '@client/app/contexts/ServerStatusProvider';
 import DefaultMetaTags from '@client/app/components/DefaultMetaTags';
 import ConfirmationModal from '@client/app/components/ConfirmationModal';
 import StepUpModal from '@client/app/components/auth/StepUpModal';
@@ -140,7 +140,7 @@ function CoreProviders({ children }: { children: ReactNode }) {
 
 // Main provider component with conditional loading
 // Note: WebsocketProvider is always available but only connects when accessToken exists
-export function ClientProviders({ children }: { children: ReactNode }) {
+export function ClientProviders({ children, history }: { children: ReactNode; history?: PathnameSource }) {
   // Defer Toaster render until after hydration to avoid mismatch
   // (sonner injects a <section> element client-side that doesn't exist in server HTML)
   const [mounted, setMounted] = useState(false);
@@ -222,7 +222,7 @@ export function ClientProviders({ children }: { children: ReactNode }) {
             </Suspense>
             <UserProvider>
               <OrgModelCatalogSync />
-              <ServerStatusProvider>
+              <ServerStatusProvider history={history}>
                 <QuestPreparationOverlay />
                 <Box sx={{ display: 'flex', flexDirection: 'column', height: '100dvh' }}>
                   <ImpersonationBanner />

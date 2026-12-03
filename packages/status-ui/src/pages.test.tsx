@@ -1,0 +1,202 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { StatusPage } from './StatusPage';
+
+const merge = vi.hoisted(() => ({ fail: false }));
+vi.mock('@bike4mind/common/status', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/common/status')>();
+  return {
+    ...actual,
+    mergeStatusSources: (...args: Parameters<typeof actual.mergeStatusSources>) => {
+      if (merge.fail) throw new Error('merge failed');
+      return actual.mergeStatusSources(...args);
+    },
+  };
+});
+import { boundaryElement } from './__fixtures__/boundary';
+import {
+  NOW,
+  detail,
+  fakeSource,
+  head,
+  incidentsIndex,
+  indexRow,
+  okDays,
+  summary,
+  uptimeFile,
+} from './__fixtures__/data';
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+});
+afterEach(() => {
+  merge.fail = false;
+  vi.useRealTimers();
+});
+
+const files = (extra: Record<string, unknown> = {}) => ({
+  'summary.json': summary({ activeIncidents: [head()] }),
+  'incidents.json': incidentsIndex([
+    indexRow({ id: 'p3v9q2m7xa', title: 'Earlier outage', startedAt: '2026-11-01T10:00:00Z' }),
+  ]),
+  'uptime.json': uptimeFile(okDays()),
+  ...extra,
+});
+
+describe('incident page', () => {
+  it('shows the timeline newest first with local and UTC times and the permalink', async () => {
+    const fake = fakeSource(files({ 'incidents/k3v9q2m7xa.json': detail() }));
+    render(
+      <StatusPage
+        dataSource={fake.source}
+        route={{ name: 'incident', id: 'k3v9q2m7xa' }}
+        permalinkBase="https://app.example.com/status"
+      />
+    );
+    expect(await screen.findByRole('heading', { name: 'Chat responses are slow' })).toBeInTheDocument();
+    const items = screen.getAllByRole('listitem').filter(li => li.closest('.su-timeline'));
+    expect(items.map(li => li.querySelector('strong')?.textContent)).toEqual(['Resolved', 'Identified']);
+    expect(items[1].textContent).toContain('(edited)');
+    expect(items[0].textContent).toMatch(/\(\d\d:\d\d UTC\)|UTC/);
+    expect(
+      screen.getByRole('link', { name: 'https://app.example.com/status/incidents/k3v9q2m7xa' })
+    ).toBeInTheDocument();
+    expect(fake.calls).toContain('incidents/k3v9q2m7xa.json');
+  });
+
+  it('shows a real not-found state for a retracted or unknown id', async () => {
+    const fake = fakeSource(files());
+    render(
+      <StatusPage
+        dataSource={fake.source}
+        route={{ name: 'incident', id: 'zzzzzzzzzz' }}
+        permalinkBase="https://app.example.com/status"
+      />
+    );
+    expect(await screen.findByRole('heading', { name: 'Incident not found' })).toBeInTheDocument();
+  });
+
+  it('does not request a file for an id that is not a valid incident id', async () => {
+    const fake = fakeSource(files());
+    render(
+      <StatusPage
+        dataSource={fake.source}
+        route={{ name: 'incident', id: '../summary' }}
+        permalinkBase="https://app.example.com/status"
+      />
+    );
+    expect(await screen.findByRole('heading', { name: 'Incident not found' })).toBeInTheDocument();
+    expect(fake.calls.some(path => path.startsWith('incidents/'))).toBe(false);
+  });
+
+  it('says the data is unavailable on a network failure, not not-found', async () => {
+    const fake = fakeSource(files({ 'incidents/k3v9q2m7xa.json': null }));
+    render(
+      <StatusPage
+        dataSource={fake.source}
+        route={{ name: 'incident', id: 'k3v9q2m7xa' }}
+        permalinkBase="https://app.example.com/status"
+      />
+    );
+    expect(await screen.findByRole('heading', { name: 'Incident data unavailable' })).toBeInTheDocument();
+  });
+});
+
+describe('history page', () => {
+  it('lists the 90-day index and loads an older year on demand', async () => {
+    const fake = fakeSource(
+      files({
+        'archive/2025.json': {
+          schemaVersion: 1,
+          year: 2025,
+          incidents: [indexRow({ id: 'q3v9q2m7xa', title: 'Last year outage', startedAt: '2025-03-01T10:00:00Z' })],
+        },
+      })
+    );
+    render(
+      <StatusPage dataSource={fake.source} route={{ name: 'history' }} permalinkBase="https://app.example.com/status" />
+    );
+    expect(await screen.findByRole('heading', { name: 'Incidents in the last 90 days' })).toBeInTheDocument();
+    expect(screen.getByText('Earlier outage')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '2025' }));
+    expect(await screen.findByText('Last year outage')).toBeInTheDocument();
+    expect(fake.calls).toContain('archive/2025.json');
+  });
+
+  it('says an archive year has no incidents when its file is missing', async () => {
+    const fake = fakeSource(files());
+    render(
+      <StatusPage dataSource={fake.source} route={{ name: 'history' }} permalinkBase="https://app.example.com/status" />
+    );
+    await screen.findByRole('heading', { name: 'Older incidents' });
+    fireEvent.click(screen.getByRole('button', { name: '2024' }));
+    await waitFor(() => expect(screen.getAllByText('No incidents recorded.').length).toBeGreaterThan(0));
+  });
+});
+
+describe('not found and navigation', () => {
+  it('renders the in-app not-found state', async () => {
+    const fake = fakeSource(files());
+    render(
+      <StatusPage
+        dataSource={fake.source}
+        route={{ name: 'not-found' }}
+        permalinkBase="https://app.example.com/status"
+      />
+    );
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
+  });
+
+  it('uses the navigation hooks for links and intercepts plain clicks only', async () => {
+    const fake = fakeSource(files());
+    const onNavigate = vi.fn();
+    render(
+      <StatusPage
+        dataSource={fake.source}
+        navigation={{
+          hrefFor: route =>
+            `/status${route.name === 'history' ? '/history' : route.name === 'incident' ? `/incidents/${route.id}` : ''}`,
+          onNavigate,
+        }}
+        permalinkBase="https://app.example.com/status"
+      />
+    );
+    const link = await screen.findByRole('link', { name: 'Chat responses are slow' });
+    expect(link).toHaveAttribute('href', '/status/incidents/k3v9q2m7xa');
+    fireEvent.click(link, { metaKey: true });
+    expect(onNavigate).not.toHaveBeenCalled();
+    fireEvent.click(link);
+    expect(onNavigate).toHaveBeenCalledWith({ name: 'incident', id: 'k3v9q2m7xa' });
+  });
+});
+
+describe('error boundary', () => {
+  it('lists the raw summary as plain text, with its time, when rendering throws', async () => {
+    const { container } = render(await boundaryElement(1));
+    expect(container.textContent).toContain('The status page could not be displayed.');
+    expect(container.textContent).toContain('(19:39 UTC)');
+    expect(screen.getByText('Chat and AI responses: Partial outage')).toBeInTheDocument();
+    expect(screen.getByText('File uploads: Operational')).toBeInTheDocument();
+    expect(screen.getByText('Chat responses are slow')).toBeInTheDocument();
+  });
+
+  it('never words stale data as operational', async () => {
+    const { container } = render(await boundaryElement(30));
+    expect(container.textContent).toContain('out of date');
+    expect(container.textContent).not.toMatch(/Operational/);
+    expect(screen.getByText('File uploads: Not confirmed (data out of date)')).toBeInTheDocument();
+    expect(screen.getByText('Chat and AI responses: Partial outage')).toBeInTheDocument();
+  });
+
+  it('catches a throw while the data is merged, not only while it renders', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fake = fakeSource({ 'summary.json': summary() });
+    merge.fail = true;
+    const { container } = render(
+      <StatusPage dataSource={fake.source} permalinkBase="https://app.example.com/status" />
+    );
+    await screen.findByText('The status page could not be displayed. The current data is listed below.');
+    expect(container.textContent).toContain('Status data unavailable');
+  });
+});

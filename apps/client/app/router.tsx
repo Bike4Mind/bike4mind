@@ -43,6 +43,9 @@ import { defaultFeedbackRollupWindow } from './utils/feedbackRollupWindow';
 import { lazyWithPreload } from './utils/lazyWithPreload';
 import { parseStudioMedium } from './components/Studio/studioModality';
 import { hasQaSearchKeys, parseQaStatusSearch } from './hooks/data/qaStatus';
+import { statusPathTarget } from '@bike4mind/common/status';
+import type { StatusRoute } from '@bike4mind/status-ui';
+import { externalStatusUrl } from './routes/status/statusSite';
 import { parseAdminSearch } from './components/admin/adminTabParams';
 import { legacyUserLinkRedirect, parseUserProfileSearch } from './components/admin/Users/Profile/userProfileSearch';
 import { parseSubscriptionDetailSearch } from './components/admin/Subscriptions/Detail/subscriptionDetailSearch';
@@ -1419,19 +1422,71 @@ export const qaTestRoute = createRoute({
   ),
 });
 
-// The QA pages used to live under /status (links already sent, e.g. in Slack, still point there);
-// each old URL redirects to its /admin/qa twin. These stay under the root so no layout renders first.
-export const legacyQaStatusRoute = createRoute({
+// The public status page shares the prefix: /status, /status/history and /status/incidents/$id render
+// bare (anonymous), and an external status site, when configured, takes them over.
+const StatusRoutePage = lazy(() => import('./routes/status/StatusRoutePage'));
+
+function leaveForExternalStatusSite({ search, preload }: { search: Record<string, unknown>; preload: boolean }) {
+  // A hover or viewport preload must not navigate the browser away.
+  if (preload) return;
+  const url = externalStatusUrl(window.location.pathname, search);
+  if (url) {
+    window.location.replace(url);
+    // Hold the router here: the browser is leaving.
+    return new Promise<never>(() => {});
+  }
+}
+
+function StatusView({ route }: { route: StatusRoute }) {
+  return (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <StatusRoutePage route={route} />
+    </Suspense>
+  );
+}
+
+export const statusHistoryRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: '/status',
-  beforeLoad: ({ search }) => {
-    if (hasQaSearchKeys(search)) {
-      throw redirect({ to: '/admin/qa', search: parseQaStatusSearch(search), replace: true });
-    }
-    throw redirect({ to: '/admin/qa', replace: true });
+  path: '/status/history',
+  beforeLoad: leaveForExternalStatusSite,
+  component: () => <StatusView route={{ name: 'history' }} />,
+});
+
+export const statusIncidentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/status/incidents/$id',
+  beforeLoad: leaveForExternalStatusSite,
+  component: function StatusIncidentRoute() {
+    const { id } = statusIncidentRoute.useParams();
+    return <StatusView route={{ name: 'incident', id }} />;
   },
 });
 
+// /status itself and any /status/... path no route above claims. A splat route ranks above a static
+// /status for the bare path, so it carries the overview too: an empty splat is the overview, anything
+// else is the in-app not-found, and a QA deep link redirects to /admin/qa.
+export const statusSplatRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/status/$',
+  beforeLoad: ({ search, preload }) => {
+    const target = statusPathTarget(window.location.pathname, Object.keys(search));
+    if (target.kind === 'qa') {
+      throw redirect({
+        to: '/admin/qa',
+        search: hasQaSearchKeys(search) ? parseQaStatusSearch(search) : undefined,
+        replace: true,
+      });
+    }
+    return leaveForExternalStatusSite({ search, preload });
+  },
+  component: function StatusSplatRoute() {
+    const { _splat } = statusSplatRoute.useParams();
+    return <StatusView route={_splat ? { name: 'not-found' } : { name: 'overview' }} />;
+  },
+});
+
+// The QA pages used to live under /status (links already sent, e.g. in Slack, still point there);
+// each old URL redirects to its /admin/qa twin.
 export const legacyQaRunRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/status/runs/$id',
@@ -1633,10 +1688,12 @@ const routeTree = rootRoute.addChildren([
     studioLibraryRoute,
     ...builtAppShellPremiumRoutes,
   ]),
-  legacyQaStatusRoute,
+  statusHistoryRoute,
+  statusIncidentRoute,
   legacyQaRunRoute,
   legacyQaTestRoute,
   ...legacyQaSegmentlessRoutes,
+  statusSplatRoute,
   // Standalone auth routes (no layout)
   authCallbackRoute,
   authSuccessRoute,

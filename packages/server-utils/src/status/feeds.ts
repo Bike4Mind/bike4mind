@@ -1,0 +1,135 @@
+import {
+  parseMarkdown,
+  renderMarkdownHtml,
+  type LinkPolicyOptions,
+  type PublicIncidentDetail,
+} from '@bike4mind/common/status';
+
+export const FEED_MAX_ENTRIES = 50;
+
+/** One published update or postmortem attach. */
+export interface FeedEntry {
+  /** `<publicId>#<updateId>`, stable for the life of the update. */
+  id: string;
+  incidentId: string;
+  title: string;
+  at: string;
+  html: string;
+}
+
+export interface FeedInput {
+  title: string;
+  /** The status page address without a trailing slash; permalinks are `<siteUrl>/incidents/<id>`. */
+  siteUrl: string;
+  feedUrl: string;
+  /** Feed-level timestamp, taken from the data so an unchanged feed keeps its bytes. */
+  updatedAt: string;
+  entries: readonly FeedEntry[];
+}
+
+// Characters XML 1.0 cannot carry, lone surrogates included.
+const INVALID_XML_CHARS = /[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
+
+function esc(value: string): string {
+  return value
+    .replace(INVALID_XML_CHARS, '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+const utc = (iso: string): string => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+
+const STATUS_LABEL: Record<string, string> = {
+  investigating: 'Investigating',
+  identified: 'Identified',
+  monitoring: 'Monitoring',
+  resolved: 'Resolved',
+  scheduled: 'Scheduled',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+};
+
+/** Entries for every update and postmortem of the given incidents, newest first, capped. */
+export function buildFeedEntries(details: readonly PublicIncidentDetail[], policy: LinkPolicyOptions): FeedEntry[] {
+  const entries: FeedEntry[] = [];
+  for (const { incident, postmortem } of details) {
+    const heading = (label: string, at: string) => `[${incident.impact}] ${incident.title}: ${label} (${utc(at)})`;
+    for (const update of incident.updates) {
+      entries.push({
+        id: `${incident.id}#${update.id}`,
+        incidentId: incident.id,
+        title: heading(STATUS_LABEL[update.status] ?? update.status, update.at),
+        at: update.at,
+        html: renderMarkdownHtml(parseMarkdown(update.body, policy)),
+      });
+    }
+    if (postmortem?.publishedAt) {
+      const link = postmortem.url
+        ? `<p><a href="${esc(postmortem.url)}" rel="noopener noreferrer nofollow">Postmortem</a> (${esc(new URL(postmortem.url).host)})</p>`
+        : '';
+      entries.push({
+        id: `${incident.id}#postmortem`,
+        incidentId: incident.id,
+        title: heading('Postmortem', postmortem.publishedAt),
+        at: postmortem.publishedAt,
+        html: (postmortem.body ? renderMarkdownHtml(parseMarkdown(postmortem.body, policy)) : '') + link,
+      });
+    }
+  }
+  return entries.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? -1 : 1)).slice(0, FEED_MAX_ENTRIES);
+}
+
+const permalink = (input: FeedInput, entry: FeedEntry): string => `${input.siteUrl}/incidents/${entry.incidentId}`;
+const shown = (input: FeedInput): FeedEntry[] => input.entries.slice(0, FEED_MAX_ENTRIES);
+
+export function buildAtomFeed(input: FeedInput): string {
+  const entries = shown(input).map(
+    entry =>
+      `  <entry>
+    <id>${esc(entry.id)}</id>
+    <title>${esc(entry.title)}</title>
+    <link rel="alternate" type="text/html" href="${esc(permalink(input, entry))}"/>
+    <published>${esc(entry.at)}</published>
+    <updated>${esc(entry.at)}</updated>
+    <author><name>${esc(input.title)}</name></author>
+    <content type="html">${esc(entry.html)}</content>
+  </entry>`
+  );
+  return `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <id>${esc(input.feedUrl)}</id>
+  <title>${esc(input.title)}</title>
+  <link rel="alternate" type="text/html" href="${esc(input.siteUrl)}"/>
+  <link rel="self" type="application/atom+xml" href="${esc(input.feedUrl)}"/>
+  <updated>${esc(input.updatedAt)}</updated>
+  <author><name>${esc(input.title)}</name></author>
+${entries.join('\n')}${entries.length > 0 ? '\n' : ''}</feed>
+`;
+}
+
+export function buildRssFeed(input: FeedInput): string {
+  const items = shown(input).map(
+    entry =>
+      `    <item>
+      <title>${esc(entry.title)}</title>
+      <link>${esc(permalink(input, entry))}</link>
+      <guid isPermaLink="false">${esc(entry.id)}</guid>
+      <pubDate>${new Date(entry.at).toUTCString()}</pubDate>
+      <description>${esc(entry.html)}</description>
+    </item>`
+  );
+  return `<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>${esc(input.title)}</title>
+    <link>${esc(input.siteUrl)}</link>
+    <description>${esc(`Incidents and maintenance for ${input.title}`)}</description>
+    <lastBuildDate>${new Date(input.updatedAt).toUTCString()}</lastBuildDate>
+    <atom:link href="${esc(input.feedUrl)}" rel="self" type="application/rss+xml"/>
+${items.join('\n')}${items.length > 0 ? '\n' : ''}  </channel>
+</rss>
+`;
+}

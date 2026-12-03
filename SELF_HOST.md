@@ -735,6 +735,10 @@ The worker reuses the chatCompletion image and connects to Mongo, ElasticMQ, Min
 
 Running the app on your host with `next dev` instead of the compose `app`? Keep this `worker` up and see [Frontend dev mode](#frontend-dev-mode-host-next-dev) for pointing the app at the compose services - and for why uploads still chunk when the MinIO webhook can't reach your host app.
 
+### Status page
+
+A public `/status` page, served by the app itself and readable without signing in (also in maintenance mode), is off by default. See [Status page](./docs/self-host/status-page.md) for the two admin settings, the `/api/status/*` files and what to monitor externally.
+
 ### Model discovery (off by default)
 
 Model discovery refreshes the model catalog - new model ids, context windows, prices - by querying the providers you have keys for plus two public model catalogs. **It is off unless you turn it on**, and while it is off the stack makes no discovery request at all, so an offline install stays offline.

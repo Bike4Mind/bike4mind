@@ -13,3 +13,4 @@ export * from './templates';
 export * from './uptimeDisplay';
 export * from './sizeLadder';
 export { PUBLIC_SNAPSHOT_KEY_PATHS } from './publicKeyPaths';
+export { QA_STATUS_SEARCH_KEYS, statusPathTarget, isPublicStatusPath, type StatusPathTarget } from './statusPaths';
