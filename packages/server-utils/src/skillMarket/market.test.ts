@@ -7,6 +7,10 @@ const h = vi.hoisted(() => ({
   spaceAdmin: vi.fn(),
   orgMember: vi.fn(),
   orgAdmin: vi.fn(),
+  listingFind: vi.fn(),
+  listingWithdraw: vi.fn(),
+  versionUpdateMany: vi.fn(),
+  proposalUpdateMany: vi.fn(),
 }));
 vi.mock('../middlewares/featureFlag', () => ({ isFeatureEnabled: h.spacesOn }));
 vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({
@@ -18,7 +22,15 @@ vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
 vi.mock('@bike4mind/database/models/social/InboxModel', () => ({
   inboxRepository: { createInboxMessage: vi.fn() },
 }));
-vi.mock('@bike4mind/database/models/ai/SkillListingModel', () => ({ SkillListing: {} }));
+vi.mock('@bike4mind/database/models/ai/SkillListingModel', () => ({
+  SkillListing: { find: h.listingFind, findOneAndUpdate: h.listingWithdraw },
+}));
+vi.mock('@bike4mind/database/models/ai/SkillListingVersionModel', () => ({
+  SkillListingVersion: { updateMany: h.versionUpdateMany },
+}));
+vi.mock('@bike4mind/database/models/ai/SkillListingProposalModel', () => ({
+  SkillListingProposal: { updateMany: h.proposalUpdateMany },
+}));
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findMembershipOrgIds: h.orgMember, findIdsAdministeredBy: h.orgAdmin },
 }));
@@ -39,6 +51,7 @@ import {
   meetsPublicAccountAge,
   numericSetting,
   publicVersionView,
+  withdrawSpaceListings,
 } from './market';
 
 describe('numericSetting', () => {
@@ -277,5 +290,38 @@ describe('Space audience', () => {
       expect(canReviewListing(spaceListing(), { id: 'root', isAdmin: true }, none)).toBe(true);
       expect(canRestoreListing(taken, { id: 'root', isAdmin: true }, none)).toBe(true);
     });
+  });
+});
+
+describe('withdrawSpaceListings', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('withdraws every live listing of the Space and closes their proposals', async () => {
+    h.listingFind.mockReturnValue({ lean: async () => [{ _id: 'l1' }, { _id: 'l2' }] });
+    h.listingWithdraw.mockResolvedValueOnce({ currentApprovedVersionId: 'v1' }).mockResolvedValueOnce(null);
+
+    await expect(withdrawSpaceListings('sp1')).resolves.toBe(1);
+
+    expect(h.listingFind).toHaveBeenCalledWith(
+      { spaceId: 'sp1', visibility: 'space', deletedAt: null, status: { $nin: ['withdrawn', 'delisted'] } },
+      { _id: 1 }
+    );
+    expect(h.listingWithdraw).toHaveBeenCalledWith(
+      { _id: 'l1', status: { $nin: ['withdrawn', 'delisted'] } },
+      expect.objectContaining({ $set: expect.objectContaining({ status: 'withdrawn' }), $unset: { activeSlot: 1 } }),
+      { new: false }
+    );
+    expect(h.proposalUpdateMany).toHaveBeenCalledTimes(1);
+    expect(h.proposalUpdateMany).toHaveBeenCalledWith(
+      { listingId: 'l1', status: 'open' },
+      expect.anything(),
+      expect.anything()
+    );
+  });
+
+  it('does nothing when the Space has no live listings', async () => {
+    h.listingFind.mockReturnValue({ lean: async () => [] });
+    await expect(withdrawSpaceListings('sp1')).resolves.toBe(0);
+    expect(h.listingWithdraw).not.toHaveBeenCalled();
   });
 });

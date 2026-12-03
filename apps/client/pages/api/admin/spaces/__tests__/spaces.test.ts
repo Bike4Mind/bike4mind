@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   adminRemoveMember: vi.fn(),
   audit: vi.fn(),
   notifyOwner: vi.fn(),
+  withdrawSpaceListings: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -58,6 +59,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => {
     userAuditTarget: async (id: string) => ({ kind: 'user', id, displayName: 'ada@example.com' }),
   };
 });
+vi.mock('@bike4mind/server-utils/skillMarket/market', () => ({ withdrawSpaceListings: mocks.withdrawSpaceListings }));
 vi.mock('@server/spaces/adminSpaces', async importOriginal => {
   const actual = await importOriginal<typeof import('@server/spaces/adminSpaces')>();
   return { ...actual, notifyOwnerSpaceDeletedByAdmin: mocks.notifyOwner };
@@ -156,6 +158,7 @@ describe('admin Space routes', () => {
       const res = await call(DETAIL_DELETE, { body: { reason: 'Abuse' } });
       expect(res._getJSONData()).toEqual({ id: SPACE });
       expect(mocks.txRuns).toBe(1);
+      expect(mocks.withdrawSpaceListings).toHaveBeenCalledWith(SPACE);
       expect(mocks.audit).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({
