@@ -21,6 +21,8 @@ vi.mock('./components/CreditAdjustmentsAuditLink', () => ({ CreditAdjustmentsAud
 vi.mock('./components/CreditEconomy', () => ({ CreditEconomy: stub('stub-economy') }));
 vi.mock('@tanstack/react-router', () => ({ useSearch: () => search, useNavigate: () => navigate }));
 vi.mock('@client/app/components/help/ContextHelpButton', () => ({ default: () => null }));
+const user = vi.hoisted(() => ({ current: { id: 'a1', isAdmin: true } as Record<string, unknown> }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: user.current }) }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
@@ -143,5 +145,41 @@ describe('CreditAnalyticsTab', () => {
     fireEvent.click(screen.getByTestId('credit-analysis-users-tab'));
     const reset = navigate.mock.calls.at(-1)?.[0].search as (previous: object) => Record<string, unknown>;
     expect(reset({ creditTab: 'side-apps' }).creditTab).toBeUndefined();
+  });
+
+  it('hides User credits from a delegate and lands a stored users tab on Economy', () => {
+    user.current = { id: 'd1', isAdmin: false, adminPermissions: ['support:read', 'credits:adjust'] };
+    useCreditAnalysisStore.getState().setActiveTab('users');
+    try {
+      render(
+        <CssVarsProvider theme={appTheme}>
+          <CreditAnalyticsTab />
+        </CssVarsProvider>
+      );
+      expect(screen.queryByTestId('credit-analysis-users-tab')).toBeNull();
+      expect(screen.queryByTestId('stub-user-credits')).toBeNull();
+      expect(screen.getByTestId('credit-analysis-economy-tab')).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByTestId('stub-economy')).toBeInTheDocument();
+    } finally {
+      user.current = { id: 'a1', isAdmin: true };
+    }
+  });
+
+  it('lands a delegate on Economy when a deep link names no known sub-tab', () => {
+    user.current = { id: 'd1', isAdmin: false, adminPermissions: ['support:read'] };
+    search.creditTab = 'users';
+    useCreditAnalysisStore.getState().setActiveTab('users');
+    try {
+      render(
+        <CssVarsProvider theme={appTheme}>
+          <CreditAnalyticsTab />
+        </CssVarsProvider>
+      );
+      expect(screen.getByTestId('stub-economy')).toBeInTheDocument();
+      expect(screen.queryByTestId('stub-user-credits')).toBeNull();
+    } finally {
+      search.creditTab = undefined;
+      user.current = { id: 'a1', isAdmin: true };
+    }
   });
 });

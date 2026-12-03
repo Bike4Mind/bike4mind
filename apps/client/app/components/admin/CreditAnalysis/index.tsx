@@ -5,7 +5,8 @@ import { UsageDashboard } from './components/UsageDashboard';
 import { PlatformUsageDashboard } from './components/PlatformUsageDashboard';
 import { SideAppsDashboard } from './components/SideAppsDashboard';
 import { ElevenLabsDashboard } from './components/ElevenLabsDashboard';
-import { CreditHolderType } from '@bike4mind/common';
+import { CreditHolderType, isFullAdmin } from '@bike4mind/common';
+import { useUser } from '@client/app/contexts/UserContext';
 import { TransactionLedger } from './components/TransactionLedger';
 import { CreditAdjustmentsAuditLink } from './components/CreditAdjustmentsAuditLink';
 import { UserCreditsManager } from './components/UserCreditsManager';
@@ -23,7 +24,12 @@ export const CreditAnalyticsTab: React.FC = () => {
   const search = useSearch({ strict: false });
   const navigate = useNavigate();
   const linkedTab = parseCreditTab(search.creditTab);
-  const selectedTab = search.creditView === 'economy' ? 'economy' : (linkedTab ?? activeTab);
+  const { currentUser } = useUser();
+  // User credits reads /api/users, which scopes a delegate to their own reach, and its adjust
+  // dialog is the full-admin path; delegates land on Economy instead.
+  const canManageUserCredits = isFullAdmin(currentUser);
+  const requestedTab = search.creditView === 'economy' ? 'economy' : (linkedTab ?? activeTab);
+  const selectedTab = requestedTab === 'users' && !canManageUserCredits ? 'economy' : requestedTab;
 
   useEffect(() => {
     if (linkedTab) setActiveTab(linkedTab);
@@ -56,9 +62,11 @@ export const CreditAnalyticsTab: React.FC = () => {
           <Tab value="economy" data-testid="credit-analysis-economy-tab">
             Economy
           </Tab>
-          <Tab value="users" data-testid="credit-analysis-users-tab">
-            User credits
-          </Tab>
+          {canManageUserCredits && (
+            <Tab value="users" data-testid="credit-analysis-users-tab">
+              User credits
+            </Tab>
+          )}
 
           <Tab value="margins" data-testid="credit-analysis-margins-tab">
             Margins
@@ -86,9 +94,11 @@ export const CreditAnalyticsTab: React.FC = () => {
         <TabPanel value="economy" sx={{ p: 0 }}>
           <CreditEconomy />
         </TabPanel>
-        <TabPanel value="users" sx={{ p: 0 }}>
-          <UserCreditsManager />
-        </TabPanel>
+        {canManageUserCredits && (
+          <TabPanel value="users" sx={{ p: 0 }}>
+            <UserCreditsManager />
+          </TabPanel>
+        )}
 
         <TabPanel value="margins" sx={{ p: 0 }}>
           <MarginDashboard />

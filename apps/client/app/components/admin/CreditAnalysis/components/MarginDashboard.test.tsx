@@ -10,6 +10,9 @@ const mockPost = vi.fn();
 vi.mock('@client/app/contexts/ApiContext', () => ({
   api: { get: (...a: unknown[]) => mockGet(...a), post: (...a: unknown[]) => mockPost(...a) },
 }));
+const FULL_ADMIN = { id: 'a1', isAdmin: true };
+const user = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: user.current }) }));
 
 import { MarginDashboard } from './MarginDashboard';
 
@@ -86,6 +89,10 @@ function renderDashboard() {
   );
 }
 
+beforeEach(() => {
+  user.current = FULL_ADMIN;
+});
+
 describe('MarginDashboard invoice reconciliation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -143,6 +150,33 @@ describe('MarginDashboard invoice reconciliation', () => {
     });
     renderDashboard();
     expect(await screen.findByTestId('margin-invoice-chip-2026-06-openai')).toHaveTextContent(label);
+  });
+
+  it('disables invoice entry for a delegate without settings:manage', async () => {
+    user.current = { id: 'd1', isAdmin: false, adminPermissions: ['support:read', 'credits:adjust'] };
+    setResponses({
+      'view=provider-month': {
+        targetCreditsPerUsd: 1200,
+        rows: [providerRow(), providerRow({ provider: 'anthropic' })],
+      },
+      'provider-invoices': { invoices: [{ month: '2026-06', provider: 'anthropic', invoiceUsd: 100, note: 'INV-1' }] },
+    });
+    renderDashboard();
+    const enter = await screen.findByTestId('margin-invoice-enter-2026-06-openai');
+    expect(enter).toBeDisabled();
+    expect(enter.closest('[data-testid="admin-missing-permission-action"]')).toHaveAttribute(
+      'aria-label',
+      expect.stringContaining('settings:manage')
+    );
+    fireEvent.click(screen.getByTestId('margin-invoice-chip-2026-06-anthropic'));
+    expect(screen.queryByTestId('margin-invoice-modal')).toBeNull();
+  });
+
+  it('keeps invoice entry enabled for a settings:manage delegate', async () => {
+    user.current = { id: 'd2', isAdmin: false, adminPermissions: ['support:read', 'settings:manage'] };
+    renderDashboard();
+    expect(await screen.findByTestId('margin-invoice-enter-2026-06-openai')).toBeEnabled();
+    expect(screen.queryByTestId('admin-missing-permission-action')).toBeNull();
   });
 
   it('renders the entered invoice amount and the signed delta', async () => {

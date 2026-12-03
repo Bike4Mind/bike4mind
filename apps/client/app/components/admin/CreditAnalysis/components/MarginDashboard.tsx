@@ -28,12 +28,14 @@ import { ReconciliationBanner } from './ReconciliationBanner';
 import {
   AdminDialog,
   AdminPageHeader,
+  AdminPermissionAction,
   AdminSearchInput,
   DataTable,
   EmptyState,
   ErrorState,
   FilterToolbar,
   LoadingState,
+  useMissingAdminPermission,
 } from '../../shared';
 
 interface MarginResponse<T> {
@@ -109,6 +111,8 @@ export const MarginDashboard: React.FC = () => {
 
   // Entry modal state; target null = closed.
   const [entryTarget, setEntryTarget] = useState<{ month: string; provider: string } | null>(null);
+  // Must match the POST gate in pages/api/admin/provider-invoices.ts.
+  const canEnterInvoices = useMissingAdminPermission('settings:manage') === null;
   const [entryUsd, setEntryUsd] = useState('');
   const [entryNote, setEntryNote] = useState('');
   const [entryError, setEntryError] = useState<string | null>(null);
@@ -397,20 +401,24 @@ export const MarginDashboard: React.FC = () => {
                         {invoice ? (
                           `$${invoice.invoiceUsd.toFixed(2)}`
                         ) : (
-                          <Button
-                            size="sm"
-                            variant="plain"
-                            disabled={row.month === currentMonth}
-                            title={
-                              row.month === currentMonth
-                                ? 'Month still accruing; reconcile closed months only'
-                                : undefined
-                            }
-                            onClick={() => openEntry(row.month, row.provider)}
-                            data-testid={`margin-invoice-enter-${key}`}
-                          >
-                            Enter
-                          </Button>
+                          <AdminPermissionAction requirement="settings:manage">
+                            {blocked => (
+                              <Button
+                                size="sm"
+                                variant="plain"
+                                disabled={blocked || row.month === currentMonth}
+                                title={
+                                  !blocked && row.month === currentMonth
+                                    ? 'Month still accruing; reconcile closed months only'
+                                    : undefined
+                                }
+                                onClick={() => openEntry(row.month, row.provider)}
+                                data-testid={`margin-invoice-enter-${key}`}
+                              >
+                                Enter
+                              </Button>
+                            )}
+                          </AdminPermissionAction>
                         )}
                       </span>
                     );
@@ -445,7 +453,7 @@ export const MarginDashboard: React.FC = () => {
                       <Chip
                         size="sm"
                         color={status.color}
-                        onClick={() => openEntry(row.month, row.provider, invoice)}
+                        onClick={canEnterInvoices ? () => openEntry(row.month, row.provider, invoice) : undefined}
                         data-testid={`margin-invoice-chip-${key}`}
                       >
                         {status.label}
