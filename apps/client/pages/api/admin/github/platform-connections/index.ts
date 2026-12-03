@@ -27,10 +27,12 @@ import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/admi
 
 const logger = new Logger({ metadata: { component: 'admin-github-platform-connections' } });
 
+const normalizePem = (pem: string) => pem.replace(/\r\n/g, '\n').trim();
+
 function sameStoredKey(stored: string | undefined, supplied: string): boolean {
   if (!stored) return false;
   try {
-    return decryptStoredSecret(stored) === supplied;
+    return normalizePem(decryptStoredSecret(stored)) === normalizePem(supplied);
   } catch {
     return false;
   }

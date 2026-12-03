@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ADMIN, NON_ADMIN, call } from './harness';
+import { ADMIN, NON_ADMIN, call, baseApiOptions } from './harness';
 
 const h = vi.hoisted(() => ({
   list: vi.fn(),
@@ -59,6 +59,10 @@ beforeEach(() => {
 });
 
 describe('/api/admin/github/platform-connections', () => {
+  it('requires JWT-only auth', () => {
+    expect(baseApiOptions.last?.auth).toBe('jwtOnly');
+  });
+
   it('refuses a non-admin caller', async () => {
     await expect(call(handler, { method: 'POST', body, user: NON_ADMIN })).rejects.toMatchObject({ statusCode: 403 });
     await expect(call(handler, { method: 'GET', user: NON_ADMIN })).rejects.toMatchObject({ statusCode: 403 });
@@ -100,6 +104,13 @@ describe('/api/admin/github/platform-connections', () => {
 
   it('accepts a second installation of an app when the private key matches', async () => {
     h.byApp.mockResolvedValue([{ ...row, installationId: '111' }]);
+    const { res } = await call(handler, { method: 'POST', body });
+    expect(res._getStatusCode()).toBe(201);
+  });
+
+  it('treats the same key with CRLF and a trailing newline as matching', async () => {
+    h.byApp.mockResolvedValue([{ ...row, installationId: '111' }]);
+    h.decrypt.mockReturnValue(PRIVATE_KEY.replace(/\n/g, '\r\n') + '\r\n');
     const { res } = await call(handler, { method: 'POST', body });
     expect(res._getStatusCode()).toBe(201);
   });
