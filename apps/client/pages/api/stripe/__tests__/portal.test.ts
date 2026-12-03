@@ -34,8 +34,8 @@ vi.mock('@bike4mind/database', () => ({
   User: { findOneAndUpdate: (...args: unknown[]) => mockUserFindOneAndUpdate(...args) },
 }));
 
-// verifyOrgPermission reads the org through the /infra entry; the real gate runs against this stub.
-vi.mock('@bike4mind/database/infra', () => ({
+// verifyOrgPermission reads the org through the organization model; the real gate runs against this stub.
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findById: (...args: unknown[]) => mockOrgFindById(...args) },
 }));
 

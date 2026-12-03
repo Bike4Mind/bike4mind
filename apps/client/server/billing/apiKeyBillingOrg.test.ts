@@ -7,11 +7,10 @@ const { mockFindById, mockResolveBillingOrgId } = vi.hoisted(() => ({
   mockResolveBillingOrgId: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({ organizationRepository: { findById: mockFindById } }));
-vi.mock('@bike4mind/server-utils/utils/orgAccess', () => ({ resolveBillingOrgId: mockResolveBillingOrgId }));
-vi.mock('@bike4mind/services', async () => ({
-  organizationService: await import('../../../../b4m-core/services/src/organizationService/orgAuthority'),
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: mockFindById },
 }));
+vi.mock('@bike4mind/server-utils/utils/orgAccess', () => ({ resolveBillingOrgId: mockResolveBillingOrgId }));
 
 import { resolveApiKeyBillingOrg, resolveRequestBillingOrgId } from './apiKeyBillingOrg';
 import { resolveMediaBillingOrgId } from './resolveMediaBillingOrgId';

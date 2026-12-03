@@ -41,7 +41,8 @@ config-defined hooks needs git 2.54 or newer, which is when git began running th
 
 New distribution releases require Developer ID signing and notarization. Legacy unsigned
 builds in the source repository do not gain an updater retroactively: install the first signed
-feed-enabled build manually. `SHA256SUMS.txt` accompanies each release for checksum verification.
+feed-enabled build manually. `SHA256SUMS.txt` accompanies each release for checksum verification,
+with a detached signature and build provenance; see Release integrity below.
 
 ## Running it
 
@@ -431,6 +432,44 @@ are pinned to the version tag, so a later Latest switch cannot break an already 
 update. All assets are uploaded to a draft and downloaded for byte comparison before
 publication promotes the complete release to Latest. A failed upload never exposes a
 partial manifest. Published assets are not overwritten on retry.
+
+#### Release integrity
+
+Every published release carries three checks:
+
+- **Build provenance.** The `attest` job publishes a GitHub artifact attestation for every file
+  listed in `SHA256SUMS.txt`, signed with this workflow's own OIDC identity. `publish` waits for it.
+  Anyone can check a download with
+  `gh attestation verify <file> --repo Bike4Mind/bike4mind --signer-workflow Bike4Mind/bike4mind/.github/workflows/desktop-release.yml`.
+- **Signed checksum list.** With the repository variable `DESKTOP_RELEASE_PUBLIC_KEY` set, the `sign`
+  job signs `SHA256SUMS.txt` with `DESKTOP_RELEASE_SIGNING_KEY` (ECDSA P-256, held only in the
+  `desktop-update-signing` environment) into `SHA256SUMS.txt.sig`, and `publish` refuses to release
+  without it. `validate` bakes the public key into the published `install.sh`, which then refuses a
+  release whose checksum list does not verify before it downloads any installer. The install command
+  fetches `install.sh` from the same release, so this check covers the installer `install.sh`
+  downloads, not `install.sh` itself. Serving `install.sh` from outside the release,
+  with the public key committed in source, is planned. ECDSA P-256 through
+  `openssl dgst` is used because macOS ships LibreSSL, which verifies neither Ed25519 nor
+  Sigstore bundles, and install.sh must not depend on `gh` being installed.
+- **Pinned macOS signer.** `validate` also bakes a codesign requirement into `install.sh`: on the
+  Developer ID path, Apple-anchored with the Team ID from the variable `DESKTOP_APPLE_TEAM_ID`
+  (the signing step checks the built app carries that Team ID); on the self-signed path, the
+  certificate leaf from `DESKTOP_MAC_SELFSIGNED_CERT_SHA1`. Ad-hoc builds name no signer, so they
+  get the plain integrity check.
+
+In-app updates on every platform take only manifests signed with the update key (see Signed
+update manifests); a build without update keys does not update itself.
+
+To enable the signed checksum list:
+
+```bash
+(umask 077 && openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt > desktop-release-signing.pem)
+openssl pkey -in desktop-release-signing.pem -pubout -outform DER | base64 | tr -d '\n'
+```
+
+Add the PEM as the `desktop-update-signing` environment secret `DESKTOP_RELEASE_SIGNING_KEY`, then
+set the printed key as the repository variable `DESKTOP_RELEASE_PUBLIC_KEY`. Each `install.sh`
+trusts the key it was published with, so a rotation takes effect from the next release.
 
 #### Distribution setup checklist
 
@@ -872,7 +911,8 @@ groups with per-group actions (new session, search, settings) and a leading stat
   global subscription to main's stream events, not the open conversation, so a session replying in
   the background shows as running.
 
-**Artifacts** opens a searchable grid of the artifacts created by this app across your machines.
+**Artifacts** on the app rail (Cmd+4, or Ctrl+4 on Windows and Linux) opens a searchable grid of
+the artifacts created by this app across your machines.
 Thumbnails load as cards approach the viewport; select a card to view it or share its live link.
 Use Back or Escape to return to the grid. **Refresh** reloads the list and thumbnail bodies after
 an edit in the web app. Search, filters and counts cover the newest 100 artifacts at most.
@@ -1063,7 +1103,7 @@ packaging config once it lands.
 ### Signed update manifests
 
 `B4M_UPDATE_PUBLIC_KEYS` is baked in exactly like `B4M_UPDATE_FEED_URL`: a comma-separated list
-of base64 Ed25519 public keys (SPKI DER). Unset, the app reads the feed's manifests as before.
+of base64 Ed25519 public keys (SPKI DER). Unset, the build does not check for updates at all.
 Set, it fetches `<manifest>.sig` beside `latest.yml`, `latest-mac.yml` or `latest-linux.yml` and
 offers an update only if that signature verifies under one of the listed keys; a missing or bad
 signature is a failed check, logged and not shown. A downloaded payload must also match the
@@ -1225,7 +1265,13 @@ renderer drop both workarounds above and cut roughly a megabyte.
 "Approve for me" and "Full access" ask before a shell command Desktop cannot parse or fully follow.
 Known-safe Git forms retain their proved ref-change exception. Readable outbound calls and commands
 that follow web, MCP, browser or skill content run: Approve for me only stops for the specific reasons listed above
-(writes outside the shared folders, protected settings, `.env` reads, repeated calls). Explicit user
+(writes outside the shared folders, protected settings, `.env` reads, repeated calls), plus calls whose
+question is whether the user meant them: an MCP tool its server does not mark read-only and whose name
+does not only read (`get_`, `list_`, `search`...), an HTTP request with a body or a write method to a
+host other than this computer, a comment, review, close or reopen on an issue or pull request, a broad
+container prune, a package fetched and run (`pnpm dlx`, `npx pkg@version`), and discarding uncommitted
+changes (`git restore`, `git reset --hard`). Merging a pull request, deleting container volumes and an
+MCP tool whose name deletes ask in every mode, Full access included. Explicit user
 permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user
 without an OS sandbox, so these checks are not filesystem confinement.
 

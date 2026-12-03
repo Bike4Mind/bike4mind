@@ -1,5 +1,5 @@
 import { orgAclRowConfersMembership, type IUserDocument } from '@bike4mind/common';
-import { organizationRepository } from '@bike4mind/database';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 
 /** The notebook's own team org when `user` is a member of it; undefined (unbound) otherwise. */
 export async function resolveRetentionOrganization(

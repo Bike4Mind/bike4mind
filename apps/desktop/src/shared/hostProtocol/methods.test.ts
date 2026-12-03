@@ -167,6 +167,24 @@ const methodSamples: Record<HostMethod, { params: unknown; badParams: unknown; r
     badParams: { window: 'last-year' },
     result: { ok: false, error: 'Could not read local model usage.' },
   },
+  'skills/list': {
+    params: { scope: { sessionId: 's1' } },
+    badParams: { scope: { sessionId: 's1', draftDirectory: '/repo' } },
+    result: { state: { skills: [], projectDirectory: null, untrustedProject: null } },
+  },
+  'skills/setProjectTrusted': {
+    params: { scope: { draftDirectory: '/repo' }, trusted: true, expectedProjectDirectory: '/repo' },
+    badParams: { scope: { draftDirectory: '/repo' }, trusted: 'yes', expectedProjectDirectory: '/repo' },
+    result: {
+      state: {
+        skills: [
+          { name: 'lint', description: 'Lint.', source: 'global', filePath: '/home/.claude/skills/lint/SKILL.md' },
+        ],
+        projectDirectory: '/repo',
+        untrustedProject: null,
+      },
+    },
+  },
   'turn/regenerate': { params: { sessionId: 's1' }, badParams: { messageId: 'm1' }, result: turnResult },
   'attachment/uploadBegin': {
     params: { sessionId: 'draft-1', name: 'a.png', mediaType: 'image/png', byteSize: 10 },

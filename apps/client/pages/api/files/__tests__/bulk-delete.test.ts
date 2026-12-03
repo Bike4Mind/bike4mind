@@ -52,8 +52,6 @@ vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
 
 vi.mock('@bike4mind/database', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/database')>()),
-  changeStorageSize: h.changeStorageSize,
-  organizationRepository: { incrementCurrentStorage: h.incrementCurrentStorage },
   dataLakeRepository: {
     findByDatalakeTag: h.findByDatalakeTag,
     setStats: h.setStats,
@@ -81,7 +79,15 @@ vi.mock('@bike4mind/database', async importOriginal => ({
   },
   projectRepository: { pullFileReferences: h.pullFileReferences },
   withTransaction: (fn: (session?: unknown) => Promise<unknown>) => fn(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  changeStorageSize: h.changeStorageSize,
   User: { findById: (id: string) => ({ session: async () => h.userForRefund(id) }) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  organizationRepository: { incrementCurrentStorage: h.incrementCurrentStorage },
 }));
 
 import handler from '../bulk-delete';

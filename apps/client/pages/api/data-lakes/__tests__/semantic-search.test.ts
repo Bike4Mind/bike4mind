@@ -102,6 +102,11 @@ vi.mock('@bike4mind/database', () => ({
   scopedSettingsRepository: 'SCOPED_SETTINGS_REPO_MARKER',
   spendFreezeRepository: { findActiveForSubject: async () => null },
 }));
+// requestMembership imports the model directly; it has to see the same spies as the route.
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
 // The report helpers are the REAL ones: the wording and snake_case mapping are what these tests
 // check, so a reimplementation here would prove nothing. Imported from source because the module
 // is pure, while pulling the whole services barrel into jsdom is not.
@@ -502,6 +507,37 @@ describe('POST /api/data-lakes/semantic-search lake scoping', () => {
       mockFollowedLakeIds.mockResolvedValue([]);
       await handler(makeReq({ query: 'onboarding', tags: ['datalake:pub'] }), makeRes());
       expect(searchParams().dataLakeTags).toContain('datalake:pub');
+    });
+    describe('API-key caller', () => {
+      const KEY = { keyId: 'key-1', scopes: ['datalake:query'] };
+
+      it('keeps an unfollowed public lake by default', async () => {
+        mockResolveScope.mockResolvedValue(WITH_PUBLIC);
+        mockFollowedLakeIds.mockResolvedValue([]);
+        await handler(makeReq({ query: 'onboarding' }, undefined, KEY), makeRes());
+        expect(searchParams().dataLakeTags).toContain('datalake:pub');
+      });
+
+      it("drops it with public_lakes: 'followed'", async () => {
+        mockResolveScope.mockResolvedValue(WITH_PUBLIC);
+        mockFollowedLakeIds.mockResolvedValue([]);
+        await handler(makeReq({ query: 'onboarding', public_lakes: 'followed' }, undefined, KEY), makeRes());
+        expect(searchParams().dataLakeTags).toEqual(['datalake:acme-handbook']);
+      });
+
+      it("ignores public_lakes: 'all' from a browser caller", async () => {
+        mockResolveScope.mockResolvedValue(WITH_PUBLIC);
+        mockFollowedLakeIds.mockResolvedValue([]);
+        await handler(makeReq({ query: 'onboarding', public_lakes: 'all' }), makeRes());
+        expect(searchParams().dataLakeTags).toEqual(['datalake:acme-handbook']);
+      });
+
+      it('rejects an unknown value', async () => {
+        const res = makeRes();
+        await handler(makeReq({ query: 'onboarding', public_lakes: 'some' }, undefined, KEY), res);
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(mockSemanticSearch).not.toHaveBeenCalled();
+      });
     });
   });
 

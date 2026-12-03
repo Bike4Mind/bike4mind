@@ -73,6 +73,16 @@
         "types": "./dist/resolveDeprecatedModel.d.cts",
         "default": "./dist/resolveDeprecatedModel.cjs"
       }
+    },
+    "./PipelineTimer": {
+      "import": {
+        "types": "./dist/PipelineTimer.d.mts",
+        "default": "./dist/PipelineTimer.mjs"
+      },
+      "require": {
+        "types": "./dist/PipelineTimer.d.cts",
+        "default": "./dist/PipelineTimer.cjs"
+      }
     }
   },
   "files": [

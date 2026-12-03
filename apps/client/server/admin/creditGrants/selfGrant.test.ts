@@ -3,21 +3,27 @@ import type { AdminApproval } from '@bike4mind/common';
 import { SELF_GRANT_APPROVAL, isApprovedSelfGrant, isHeldSelfGrant } from './selfGrant';
 
 describe('isHeldSelfGrant', () => {
-  it('holds a full admin granting to themselves', () => {
-    expect(isHeldSelfGrant({ id: 'a', isAdmin: true }, true)).toBe(true);
+  it('lets a full admin grant to themselves without a hold', () => {
+    expect(isHeldSelfGrant({ id: 'a', isAdmin: true }, true)).toBe(false);
   });
 
-  it('lets an admin holding credits:self_grant, directly or by role, grant to themselves', () => {
-    expect(isHeldSelfGrant({ id: 'a', isAdmin: true, adminPermissions: ['credits:self_grant'] }, true)).toBe(false);
-    expect(isHeldSelfGrant({ id: 'a', isAdmin: true, roleAdminPermissions: ['credits:self_grant'] }, true)).toBe(false);
+  it('holds a delegated admin without credits:self_grant granting to themselves', () => {
+    expect(isHeldSelfGrant({ id: 'a', isAdmin: false, adminPermissions: ['credits:adjust'] }, true)).toBe(true);
+  });
+
+  it('lets a delegated admin holding credits:self_grant, directly or by role, grant to themselves', () => {
+    expect(isHeldSelfGrant({ id: 'a', isAdmin: false, adminPermissions: ['credits:self_grant'] }, true)).toBe(false);
+    expect(isHeldSelfGrant({ id: 'a', isAdmin: false, roleAdminPermissions: ['credits:self_grant'] }, true)).toBe(
+      false
+    );
   });
 
   it('never holds a grant to someone else', () => {
     expect(isHeldSelfGrant({ id: 'a', isAdmin: true }, false)).toBe(false);
   });
 
-  it('holds an impersonated actor granting to themselves even when the account holds credits:self_grant', () => {
-    const actor = { id: 'a', isAdmin: true, adminPermissions: ['credits:self_grant'], impersonatedBy: 'b' };
+  it('holds an impersonated actor granting to themselves even when the account is a full admin', () => {
+    const actor = { id: 'a', isAdmin: true, impersonatedBy: 'b' };
     expect(isHeldSelfGrant(actor, true)).toBe(true);
   });
 

@@ -12,7 +12,7 @@ import {
   SETTING_SCOPE_PRECEDENCE,
   settingsMap,
 } from '@bike4mind/common';
-import { getScopedOverrides, getSettingsByNames, getSettingsValue, scopedOverrideKey } from '@bike4mind/utils';
+import { getScopedOverrides, getSettingsByNames, getSettingsValue, scopedOverrideKey } from '@bike4mind/utils/settings';
 import { Logger } from '@bike4mind/observability';
 
 /**

@@ -45,54 +45,96 @@ vi.mock('@server/middlewares/asyncHandler', () => ({
   asyncHandler: (fn: unknown) => fn,
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({
   Project: {
     exists: (...a: unknown[]) => mocks.projectExists(...a),
     aggregate: (...a: unknown[]) => mocks.projectAggregate(...a),
   },
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
   FabFile: { exists: (...a: unknown[]) => mocks.fabFileExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
   PublishedArtifact: { exists: (...a: unknown[]) => mocks.publishedExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/ArtifactModel', () => ({
   Artifact: { exists: (...a: unknown[]) => mocks.artifactExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({
   ApiKey: { exists: (...a: unknown[]) => mocks.apiKeyExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({
   UsageEvent: { distinct: (...a: unknown[]) => mocks.usageDistinct(...a) },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: {
     exists: (...a: unknown[]) => mocks.miscExists(...a),
     findById: (...a: unknown[]) => mocks.userFindById(...a),
   },
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
   Session: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({
   Agent: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
-  Memento: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
-  QuestMasterPlan: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
-  McpServer: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
   agentRepository: { countByUserId: (...a: unknown[]) => mocks.agentCount(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/MementoModel', () => ({
+  Memento: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/QuestMasterPlanModel', () => ({
+  QuestMasterPlan: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/ai/McpServerModel', () => ({
+  McpServer: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({
   dataLakeRepository: { findOne: (...a: unknown[]) => mocks.dataLakeFindOne(...a) },
+}));
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', () => ({
   creditTransactionRepository: { find: (...a: unknown[]) => mocks.txFind(...a) },
+}));
+vi.mock('@bike4mind/database/models/billing/HeldCreditRewardModel', () => ({
   heldCreditRewardRepository: { findByTransactionIds: (...a: unknown[]) => mocks.heldFind(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/GearStampModel', () => ({
   gearStampRepository: {
     stampedKeys: (...a: unknown[]) => mocks.stampedKeys(...a),
   },
-  gearOverrideRepository: { byKey: (...a: unknown[]) => mocks.overridesByKey(...a) },
-  adminSettingsRepository: { getSettingsValue: (...a: unknown[]) => mocks.gearMinAgeSetting(...a) },
-  hearthRepository: { hasAnyChannelForUser: (...a: unknown[]) => mocks.hearthHasAnyChannel(...a) },
-  importHistoryJobRepository: { findOne: (...a: unknown[]) => mocks.importFindOne(...a) },
-  rapidReplyAuditLogRepository: { findOne: (...a: unknown[]) => mocks.miscFindOne(...a) },
-  researchDataRepository: { findOne: (...a: unknown[]) => mocks.miscFindOne(...a) },
-  userRepository: {},
 }));
-vi.mock('@bike4mind/services', () => ({
-  creditService: {
-    addCredits: (...a: unknown[]) => mocks.addCredits(...a),
-    // Stand-in for the payout gate (the real services bundle cannot load under the common mock below).
-    isRewardRecipientBlocked: (party: {
-      isBanned?: boolean;
-      moderation?: { status?: string };
-      signupGrant?: { blocked?: unknown; unlockForfeited?: unknown };
-    }) =>
-      !!party.isBanned ||
-      party.moderation?.status === 'suspend_pending' ||
-      !!party.signupGrant?.blocked ||
-      !!party.signupGrant?.unlockForfeited,
-  },
+vi.mock('@bike4mind/database/models/content/GearOverrideModel', () => ({
+  gearOverrideRepository: { byKey: (...a: unknown[]) => mocks.overridesByKey(...a) },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: { getSettingsValue: (...a: unknown[]) => mocks.gearMinAgeSetting(...a) },
+}));
+vi.mock('@bike4mind/database/models/hearth/MongoHearthStore', () => ({
+  hearthRepository: { hasAnyChannelForUser: (...a: unknown[]) => mocks.hearthHasAnyChannel(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/ImportHistoryJobModel', () => ({
+  importHistoryJobRepository: { findOne: (...a: unknown[]) => mocks.importFindOne(...a) },
+}));
+vi.mock('@bike4mind/database/models/ai/RapidReplyAuditLogModel', () => ({
+  rapidReplyAuditLogRepository: { findOne: (...a: unknown[]) => mocks.miscFindOne(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/ResearchDataModel', () => ({
+  researchDataRepository: { findOne: (...a: unknown[]) => mocks.miscFindOne(...a) },
+}));
+// Not on the status path: kept so the read-only assertions below fail if the route ever pays a reward.
+vi.mock('@bike4mind/services/creditService/addCredits', () => ({
+  addCredits: (...a: unknown[]) => mocks.addCredits(...a),
+}));
+vi.mock('@bike4mind/services/creditService/payCreditReward', () => ({
+  // Stand-in for the payout gate (the real services bundle cannot load under the common mock below).
+  isRewardRecipientBlocked: (party: {
+    isBanned?: boolean;
+    moderation?: { status?: string };
+    signupGrant?: { blocked?: unknown; unlockForfeited?: unknown };
+  }) =>
+    !!party.isBanned ||
+    party.moderation?.status === 'suspend_pending' ||
+    !!party.signupGrant?.blocked ||
+    !!party.signupGrant?.unlockForfeited,
 }));
 vi.mock('@bike4mind/common', () => ({
   ApiKeyScope: { ME_READ: 'me:read', ADMIN: 'admin:*' },

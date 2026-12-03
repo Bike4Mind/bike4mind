@@ -9,20 +9,23 @@ import {
   hasAdminPermission,
   createdFabFileResponseSchema,
 } from '@bike4mind/common';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { dataLakeBatchRepository, dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
+import { scopedSettingsRepository } from '@bike4mind/database/models/infra/ops/ScopedSettingModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { User, userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { FabFile } from '@bike4mind/database/models/content/FabFileModel';
+import { withTransaction } from '@bike4mind/db-core';
+import { assertCanWriteDataLakeTags } from '@bike4mind/services/dataLakeService/authorizeLakeWrite';
+import { assertBatchOwnership } from '@bike4mind/services/dataLakeService/authorizeBatchAccess';
 import {
-  adminSettingsRepository,
-  dataLakeBatchRepository,
-  dataLakeRepository,
-  dataLakeAccessGrantRepository,
-  scopedSettingsRepository,
-  organizationRepository,
-  userRepository,
-  FabFile,
-  User,
-  withTransaction,
-} from '@bike4mind/database';
-import { dataLakeService, fabFilesService } from '@bike4mind/services';
-import { checkStorageLimitForOwner, getFileExtension } from '@bike4mind/utils';
+  createFabFile,
+  createFabFileSchema as baseCreateFabFileSchema,
+} from '@bike4mind/services/fabFileService/create';
+import { pickOwnerOrganizationId } from '@bike4mind/services/fabFileService/resolveOwnerOrganization';
+import { checkStorageLimitForOwner } from '@bike4mind/utils/user';
+import { getFileExtension } from '@bike4mind/utils/file';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -46,7 +49,7 @@ import { persistedIsAdmin, requesterScopedUsers } from '@bike4mind/server-utils/
 // No caller-chosen `prefix`: the key namespace decides how the S3 upload hook treats an object,
 // and a prefix such as `tmp` lands in one it skips (`isUntrackedFabFileKey`), so the object
 // would escape the storage charge, size check and moderation. Server-side callers still set it.
-const createFabFileSchema = fabFilesService.createFabFileSchema
+const createFabFileSchema = baseCreateFabFileSchema
   .omit({ prefix: true })
   .extend({ purpose: z.literal('modal-media').optional() });
 
@@ -144,7 +147,7 @@ const handler = baseApi({ requiredScopes: FILES_WRITE_OR_RELEASE_NOTES_SCOPES })
         db: { dataLakes: dataLakeRepository },
       });
       const ctx = await toAccessContext(req);
-      const targetLakes = await dataLakeService.assertCanWriteDataLakeTags(ctx, requestedTagNames, {
+      const targetLakes = await assertCanWriteDataLakeTags(ctx, requestedTagNames, {
         db: {
           dataLakes: dataLakeRepository,
           dataLakeAccessGrants: dataLakeAccessGrantRepository,
@@ -160,7 +163,7 @@ const handler = baseApi({ requiredScopes: FILES_WRITE_OR_RELEASE_NOTES_SCOPES })
       // Verify batch ownership before stamping - batchId comes from the body (IDOR otherwise).
       // Shared with the presign routes (see assertBatchOwnership).
       if (params.batchId) {
-        await dataLakeService.assertBatchOwnership(user.id, params.batchId, {
+        await assertBatchOwnership(user.id, params.batchId, {
           db: { batches: dataLakeBatchRepository },
         });
       }
@@ -170,7 +173,7 @@ const handler = baseApi({ requiredScopes: FILES_WRITE_OR_RELEASE_NOTES_SCOPES })
       let pending: PendingUploads | undefined;
       if (!('content' in params && params.content)) {
         if (params.fileSize <= 0) throw new BadRequestError('File size must be positive');
-        const ownerOrganizationId = fabFilesService.pickOwnerOrganizationId(targetLakes);
+        const ownerOrganizationId = pickOwnerOrganizationId(targetLakes);
         pending = await admitPendingUploads(req, 1, [ownerOrganizationId]);
         const quotaUser = ownerOrganizationId ? user : await userRepository.findById(user.id);
         if (!quotaUser) throw new BadRequestError('User not found');
@@ -185,7 +188,7 @@ const handler = baseApi({ requiredScopes: FILES_WRITE_OR_RELEASE_NOTES_SCOPES })
       await consumeFileUploadBudget(req, 1);
 
       const result = await withTransaction(async () => {
-        return fabFilesService.createFabFile(user.id, params, {
+        return createFabFile(user.id, params, {
           db: {
             adminSettings: adminSettingsRepository,
             fabFiles: FabFile,

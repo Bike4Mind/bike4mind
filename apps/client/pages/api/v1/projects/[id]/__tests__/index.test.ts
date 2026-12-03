@@ -227,10 +227,13 @@ describe('PATCH /api/v1/projects/{id}', () => {
   });
 
   // baseApi's error handler (stubbed here) renders a ZodError as the 422.
-  it.each([[{ users: [] }], [{ name: '' }], [{ systemPrompts: [] }]])('rejects body %j as a 422', async body => {
-    expect(((await errorOf(PROJECT_ID, 'PATCH', body)) as { name?: string }).name).toBe('ZodError');
-    expect(mockUpdate).not.toHaveBeenCalled();
-  });
+  it.each([[{ users: [] }], [{ name: '' }], [{ name: '  ' }], [{ name: '\t\n' }], [{ systemPrompts: [] }]])(
+    'rejects body %j as a 422',
+    async body => {
+      expect(((await errorOf(PROJECT_ID, 'PATCH', body)) as { name?: string }).name).toBe('ZodError');
+      expect(mockUpdate).not.toHaveBeenCalled();
+    }
+  );
 
   it('answers 422 when the new name collides with another live project', async () => {
     mockUpdate.mockRejectedValue(Object.assign(new Error('E11000 duplicate key'), { code: 11000 }));

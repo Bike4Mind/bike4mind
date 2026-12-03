@@ -92,21 +92,13 @@ describe('createAdminRole', () => {
     );
   });
 
-  it('refuses a full admin without it creating a role with an explicit-only permission', async () => {
-    await expect(
-      createAdminRole(ADMIN, { name: 'Approvers', description: '', permissions: ['credits:approve_self_grant'] }, deps)
-    ).rejects.toBeInstanceOf(ForbiddenError);
-    expect(deps.roles.create).not.toHaveBeenCalled();
-  });
-
-  it('lets a holder create a role with an explicit-only permission', async () => {
-    const holder = { ...ADMIN, adminPermissions: ['credits:approve_self_grant'] };
+  it('lets a full admin create a role with a holder-granted permission, since they hold it', async () => {
     await createAdminRole(
-      holder,
+      ADMIN,
       { name: 'Approvers', description: '', permissions: ['credits:approve_self_grant'] },
       deps
     );
-    expect(deps.roles.create).toHaveBeenCalled();
+    expect(deps.roles.create).toHaveBeenCalledOnce();
   });
 
   it('answers 409 for a taken name', async () => {
@@ -135,22 +127,14 @@ describe('updateAdminRole', () => {
     );
   });
 
-  it('refuses a full admin without it adding an explicit-only permission, before any write', async () => {
-    await expect(
-      updateAdminRole(ADMIN, ROLE_ID, { permissions: ['support:read', 'credits:self_grant'], reason: REASON }, deps)
-    ).rejects.toBeInstanceOf(ForbiddenError);
-    expect(deps.roles.update).not.toHaveBeenCalled();
-  });
-
-  it('lets a holder add an explicit-only permission', async () => {
-    const holder = { ...ADMIN, adminPermissions: ['credits:self_grant'] };
+  it('lets a full admin add a holder-granted permission, since they hold it', async () => {
     await updateAdminRole(
-      holder,
+      ADMIN,
       ROLE_ID,
       { permissions: ['support:read', 'credits:self_grant'], reason: REASON },
       deps
     );
-    expect(deps.roles.update).toHaveBeenCalled();
+    expect(deps.roles.update).toHaveBeenCalledOnce();
   });
 
   it('needs no step-up to revoke or rename, and still audits', async () => {

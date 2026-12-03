@@ -7,6 +7,7 @@ import Close from '@mui/icons-material/Close';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
 import { useUser } from '@client/app/contexts/UserContext';
+import { COOKIE_BANNER_SPACE } from '@client/app/utils/cookieBannerSpace';
 import { fetchOrgDomainJoinSuggestions, joinOrgViaDomain } from '@client/app/utils/orgDomainAPICalls';
 
 const DISMISS_KEY_PREFIX = 'orgDomainJoinDismissed:';
@@ -79,7 +80,7 @@ const OrgDomainJoinBanner: React.FC = () => {
       data-testid="org-domain-join-banner"
       sx={{
         position: 'fixed',
-        bottom: 16,
+        bottom: `calc(16px + ${COOKIE_BANNER_SPACE})`,
         right: 16,
         maxWidth: 'calc(100vw - 32px)',
         zIndex: 'var(--joy-zIndex-snackbar, 1400)',

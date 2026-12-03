@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, Mock } from 'vitest';
+import { UnprocessableEntityError } from '@bike4mind/common';
 import { update } from './update';
 
 describe('projectService - update (narrowed writes)', () => {
@@ -66,5 +67,11 @@ describe('projectService - update (narrowed writes)', () => {
       name: 'new name',
       updatedAt: new Date('2026-01-01T00:00:00Z'),
     });
+  });
+
+  it.each([[''], ['  '], ['\t\n']])('rejects a rename to %j without reading or writing', async name => {
+    await expect(update(USER_ID, { id: PROJECT_ID, name }, adapters())).rejects.toThrow(UnprocessableEntityError);
+    expect(db.projects.findByIdAndUserId).not.toHaveBeenCalled();
+    expect(db.projects.update).not.toHaveBeenCalled();
   });
 });

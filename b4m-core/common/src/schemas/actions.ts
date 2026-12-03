@@ -421,6 +421,7 @@ export const StreamedChatCompletionAction = z.object({
           sources: z.array(
             z.object({
               url: z.string(),
+              type: z.string(),
               title: z.string(),
               description: z.string(),
               status: z.enum(['found', 'analyzing', 'complete', 'error']),

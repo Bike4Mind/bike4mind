@@ -666,6 +666,122 @@ describe('shadowDetectionRepository', () => {
     });
   });
 
+  describe('bulk batch grades', () => {
+    const BATCH = 'batch-1';
+    const gradeBatch = (items: { id: string; expectedRevision: number }[], batchId = BATCH, userIds = ['u1']) =>
+      shadowDetectionRepository.gradeForBulkBatch({
+        items,
+        userIds,
+        reason: 'Suspended the cohort',
+        reviewerId: 'admin1',
+        batchId,
+        onError: vi.fn(),
+      });
+
+    it('grades confirmed_abuse stamped with the batch, reporting conflicts and skipping confirmed records', async () => {
+      const [fresh, stale, confirmed] = await Promise.all([
+        shadowDetectionRepository.record(detection()),
+        shadowDetectionRepository.record(detection()),
+        shadowDetectionRepository.record(detection()),
+      ]);
+      await grade(stale, 0, 'legitimate_human');
+      await grade(confirmed, 0, 'confirmed_abuse');
+      const gone = new Types.ObjectId().toString();
+
+      const result = await gradeBatch([
+        { id: fresh, expectedRevision: 0 },
+        { id: stale, expectedRevision: 0 },
+        { id: confirmed, expectedRevision: 1 },
+        { id: gone, expectedRevision: 0 },
+      ]);
+
+      expect(result.graded.map(item => item.id)).toEqual([fresh]);
+      expect(result.graded[0]).toMatchObject({ verdict: 'confirmed_abuse', revision: 1 });
+      expect(result.graded[0]?.verdicts).toEqual([
+        expect.objectContaining({ verdict: 'confirmed_abuse', source: 'review', batchId: BATCH, reviewerId: 'admin1' }),
+      ]);
+      expect(result.conflicts.map(item => [item.id, item.verdict])).toEqual([[stale, 'legitimate_human']]);
+      expect(result.alreadyConfirmed).toEqual([confirmed]);
+      expect(result.missing).toEqual([gone]);
+      const untouched = await ShadowDetectionModel.findById(confirmed).lean();
+      expect(untouched?.revision).toBe(1);
+    });
+
+    it('leaves a record naming none of the batch accounts ungraded and lists it as unrelated', async () => {
+      const [named, other] = await Promise.all([
+        shadowDetectionRepository.record(detection({ userIds: ['u1', 'u2'] })),
+        shadowDetectionRepository.record(detection({ userIds: ['u3'] })),
+      ]);
+
+      const result = await gradeBatch(
+        [
+          { id: named, expectedRevision: 0 },
+          { id: other, expectedRevision: 0 },
+        ],
+        BATCH,
+        ['u2']
+      );
+
+      expect(result.graded.map(item => item.id)).toEqual([named]);
+      expect(result.unrelated).toEqual([other]);
+      const untouched = await ShadowDetectionModel.findById(other).lean();
+      expect(untouched).toMatchObject({ verdict: null, revision: 0 });
+    });
+
+    it('reverts only records whose latest entry is the batch grade, restoring the verdict before it', async () => {
+      const [ungraded, previouslyLegit, regraded, otherBatch] = await Promise.all([
+        shadowDetectionRepository.record(detection()),
+        shadowDetectionRepository.record(detection()),
+        shadowDetectionRepository.record(detection()),
+        shadowDetectionRepository.record(detection()),
+      ]);
+      await grade(previouslyLegit, 0, 'legitimate_human');
+      await gradeBatch([
+        { id: ungraded, expectedRevision: 0 },
+        { id: previouslyLegit, expectedRevision: 1 },
+        { id: regraded, expectedRevision: 0 },
+      ]);
+      await gradeBatch([{ id: otherBatch, expectedRevision: 0 }], 'batch-2');
+      // A reviewer graded this record again after the batch; that later verdict stays.
+      await shadowDetectionRepository.addVerdict({
+        id: regraded,
+        expectedRevision: 1,
+        verdict: 'confirmed_abuse',
+        reason: 'Reviewed again',
+        reviewerId: 'admin2',
+      });
+
+      const { reverted, raced } = await shadowDetectionRepository.revertBatchGrades(BATCH);
+
+      expect(raced).toEqual([]);
+      expect(Object.fromEntries(reverted.map(item => [item.id, [item.verdict, item.verdicts.length]]))).toEqual({
+        [ungraded]: [null, 0],
+        [previouslyLegit]: ['legitimate_human', 1],
+      });
+      const [regradedDoc, otherDoc] = await Promise.all([
+        ShadowDetectionModel.findById(regraded).lean(),
+        ShadowDetectionModel.findById(otherBatch).lean(),
+      ]);
+      expect(regradedDoc?.verdicts.map(entry => entry.reviewerId)).toEqual(['admin1', 'admin2']);
+      expect(regradedDoc?.verdict).toBe('confirmed_abuse');
+      expect(otherDoc?.verdicts.map(entry => entry.batchId)).toEqual(['batch-2']);
+    });
+
+    it('retries a revert that lost a race to a concurrent revision bump', async () => {
+      const id = await shadowDetectionRepository.record(detection());
+      await gradeBatch([{ id, expectedRevision: 0 }]);
+      // The candidate is read at revision 1, then another writer bumps the revision before the conditional write.
+      const stale = await ShadowDetectionModel.find({ _id: id }).lean();
+      await ShadowDetectionModel.updateOne({ _id: id }, { $inc: { revision: 1 } });
+      vi.spyOn(ShadowDetectionModel, 'find').mockReturnValueOnce({ lean: async () => stale } as never);
+
+      const { reverted, raced } = await shadowDetectionRepository.revertBatchGrades(BATCH);
+
+      expect(raced).toEqual([]);
+      expect(reverted.map(item => [item.id, item.verdict, item.revision])).toEqual([[id, null, 3]]);
+    });
+  });
+
   describe('automation verdicts', () => {
     const automate = (id: string, expectedRevision = 0) =>
       shadowDetectionRepository.addAutomationVerdict({

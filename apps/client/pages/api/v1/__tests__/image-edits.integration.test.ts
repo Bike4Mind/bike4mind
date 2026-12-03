@@ -99,6 +99,21 @@ vi.mock('@bike4mind/database', async orig => {
     },
   };
 });
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/content/QuestModel', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    questRepository: {
+      ...(actual.questRepository as object),
+      armCallback: (...a: unknown[]) => mockArmCallback(...a),
+      findCallbackById: (...a: unknown[]) => mockFindCallbackById(...a),
+      // Short-circuits dispatchQuestCallback (called from armGenerationCallback) so it never
+      // reaches SQS/sst - dispatch mechanics are covered by dispatchQuestCallback.test.ts.
+      claimCallbackDispatch: (...a: unknown[]) => mockClaimCallbackDispatch(...a),
+    },
+  };
+});
 vi.mock('@bike4mind/database/connect', () => ({
   connectDB: vi.fn().mockResolvedValue(undefined),
 }));

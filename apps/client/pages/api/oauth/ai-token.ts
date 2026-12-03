@@ -32,8 +32,9 @@ import {
   userRepository,
   UserApiKeyAuditLog,
 } from '@bike4mind/database/auth';
-import { userApiKeyService, API_KEY_USER_CAP_ERROR_CODE } from '@bike4mind/services';
+import * as userApiKeyService from '@bike4mind/services/userApiKeyService';
 import {
+  API_KEY_USER_CAP_ERROR_CODE,
   ApiKeyScope,
   ApiKeyStatus,
   BadRequestError,

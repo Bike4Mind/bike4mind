@@ -104,6 +104,15 @@ vi.mock('@bike4mind/database', async importOriginal => ({
   withTransaction: (fn: () => Promise<unknown>) => fn(),
   User: {},
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  adminSettingsRepository: { findBySettingNames: h.findBySettingNames, findAll: h.findAll },
+}));
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  lakeConfigChangeEventRepository: { record: h.recordConfigChange },
+}));
 
 // Stubbed so the real one's entitlement + org-admin Mongo reads stay out of this spec; the actor
 // identity still comes from req.user, never the body.

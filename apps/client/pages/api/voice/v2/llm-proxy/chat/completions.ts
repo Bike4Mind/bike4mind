@@ -218,6 +218,7 @@ async function runFullPipeline(
     apiKeyId: sessionCtx.apiKeyId,
     fileInputsAllowed: sessionCtx.fileInputsAllowed,
     apiKeyBillingOwnerType: sessionCtx.apiKeyBillingOwnerType,
+    ...(sessionCtx.publicLakeScope ? { publicLakeScope: sessionCtx.publicLakeScope } : {}),
     contributedToolNames: premiumLlmToolNames,
   });
   if (!quest) throw new Error('Voice v2: failed to create quest');
@@ -237,6 +238,7 @@ async function runFullPipeline(
       apiKeyId: sessionCtx.apiKeyId,
       fileInputsAllowed: sessionCtx.fileInputsAllowed,
       apiKeyBillingOwnerType: sessionCtx.apiKeyBillingOwnerType,
+      ...(sessionCtx.publicLakeScope ? { publicLakeScope: sessionCtx.publicLakeScope } : {}),
       embeddingModel,
       queryComplexity: 'simple',
       dashboardParams: undefined,

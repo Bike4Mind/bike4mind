@@ -200,6 +200,12 @@ export function isFocusToggle(event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' |
   return mod && event.shiftKey && !event.altKey && event.code === 'KeyF';
 }
 
+/** Mod+Shift+M ("message"), matched by `code` like the others: shows or hides Agent View's composer. */
+export function isComposerToggle(event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'code'>) {
+  const mod = isMac ? event.metaKey : event.ctrlKey;
+  return mod && event.shiftKey && !event.altKey && event.code === 'KeyM';
+}
+
 /** Mod+Shift+Esc, matched by `code` like the others: the reserved way back to a known layout. */
 export function isViewReset(event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'code'>) {
   const mod = isMac ? event.metaKey : event.ctrlKey;
@@ -228,6 +234,7 @@ function focusedPane(layout: OrchestratorLayout): number {
 const SHORTCUT_HINT = isMac ? '\u2318\u21E7[ ]' : 'Ctrl+Shift+[ ]';
 const FOCUS_SHORTCUT = isMac ? '\u2318\u21E7F' : 'Ctrl+Shift+F';
 const RESET_SHORTCUT = isMac ? '\u2318\u21E7Esc' : 'Ctrl+Shift+Esc';
+export const COMPOSER_SHORTCUT = isMac ? '\u2318\u21E7M' : 'Ctrl+Shift+M';
 
 /** Window space a menu leaves free, in px; Joy Menu's 4px offset comes out of it, leaving a 4px gap. */
 const MENU_VIEWPORT_MARGIN = 8;
@@ -281,7 +288,7 @@ export function ViewSwitcher({
   focus?: Toggle;
   /** Presenter mode (presenter.ts), on top of whichever view is chosen; Reset leaves it as it is. */
   presenter?: Toggle;
-  /** Agent View's composer kept out of the way until asked for (button or /); install-wide, off by default. */
+  /** Agent View's composer kept out of the way until asked for (button, / or Mod+Shift+M); install-wide, off by default. */
   hideComposer?: Toggle;
   /** The always-on-top Orchestrate mini window (orchestrateMini.ts); absent without the desktop bridge. */
   miniWindow?: Toggle;
@@ -454,7 +461,7 @@ export function ViewSwitcher({
                 <Box sx={{ flex: 1, minWidth: 0 }}>
                   <Typography level="body-sm">Hide composer</Typography>
                   <Typography level="body-xs" textColor="text.tertiary">
-                    Give the stage the room; bring it back with Message or /
+                    {`Give the stage the room; ${COMPOSER_SHORTCUT}, Message or / brings it back`}
                   </Typography>
                 </Box>
                 {hideComposer.on && <CheckIcon />}

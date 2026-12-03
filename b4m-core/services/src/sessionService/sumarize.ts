@@ -1,7 +1,12 @@
-import { IChatHistoryItem, IMessage, ISession } from '@bike4mind/common';
+import {
+  IChatHistoryItem,
+  IMessage,
+  ISession,
+  secureParameters,
+  NotFoundError,
+  UnprocessableEntityError,
+} from '@bike4mind/common';
 import { z } from 'zod';
-import { secureParameters } from '@bike4mind/utils';
-import { NotFoundError, UnprocessableEntityError } from '@bike4mind/utils';
 import { stripToolOutputMarker } from '@bike4mind/utils/artifactParser';
 
 const sumarizeSessionSchema = z.object({

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ProjectEvents, projectResponseSchema } from '@bike4mind/common';
+import { ProjectEvents, ProjectNameSchema, projectResponseSchema } from '@bike4mind/common';
 import {
   fabFileRepository,
   projectRepository,
@@ -22,7 +22,7 @@ import { respond } from '@server/utils/respond';
 import { rescopeUserSubscriptions } from '@server/websocket/rescopeUserSubscriptions';
 
 const updateProjectBodySchema = z.object({
-  name: z.string().optional(),
+  name: ProjectNameSchema.optional(),
   description: z.string().optional(),
 });
 

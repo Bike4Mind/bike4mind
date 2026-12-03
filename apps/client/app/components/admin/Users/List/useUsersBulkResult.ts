@@ -55,7 +55,10 @@ export function useUsersBulkResult() {
           );
         if (restored.failed.length > 0)
           toast.warning(`${restored.failed.length.toLocaleString()} users could not be restored.`);
-        else toast.success(`Restored ${plural(restored.restored)}`);
+        else
+          toast.success(
+            `Restored ${plural(restored.restored)}${restored.detectionGradesReverted ? ` and removed ${restored.detectionGradesReverted.toLocaleString()} detection grade(s)` : ''}`
+          );
       },
     });
   };

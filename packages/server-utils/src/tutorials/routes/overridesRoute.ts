@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ForbiddenError, type TutorialStep } from '@bike4mind/common';
-import { withTransaction } from '@bike4mind/database';
+import { withTransaction } from '@bike4mind/db-core';
 import type { TutorialContent, ModuleOverrideReport } from '../effectiveModules';
 import { TUTORIAL_MODULE_ID, type TutorialModels } from '../models';
 import {

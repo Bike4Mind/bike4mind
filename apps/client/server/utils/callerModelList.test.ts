@@ -14,17 +14,20 @@ const { mocks } = vi.hoisted(() => ({
     findOrg: vi.fn(),
   },
 }));
+const resolveSuccessorChain = vi.hoisted(() => (id: string) => (id === 'retired-claude' ? 'claude' : id));
 
 vi.mock('@bike4mind/llm-adapters', () => ({
   PICKER_LISTING_OPTIONS: {},
   buildApiKeyTable: () => ({}),
   getAvailableModels: (...a: unknown[]) => mocks.getAvailableModels(...a),
   getSupersededModels: (...a: unknown[]) => mocks.getSupersededModels(...a),
-  resolveSuccessorChain: (id: string) => (id === 'retired-claude' ? 'claude' : id),
+  resolveSuccessorChain,
 }));
-vi.mock('@bike4mind/services', () => ({
-  apiKeyService: { getEffectiveLLMApiKeys: vi.fn(async () => ({})) },
+vi.mock('@bike4mind/llm-adapters/resolveDeprecatedModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/llm-adapters/resolveDeprecatedModel')>()),
+  resolveSuccessorChain,
 }));
+vi.mock('@bike4mind/auth/apiKeyService', () => ({ getEffectiveLLMApiKeys: vi.fn(async () => ({})) }));
 // The real predicates, so the gate rule is exercised as production applies it; only the settings read is faked.
 vi.mock('@bike4mind/services/llm/modelAdmission', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/services/llm/modelAdmission')>()),
@@ -34,18 +37,22 @@ vi.mock('@bike4mind/server-utils/entitlements/index', () => ({
   getUserEntitlements: (...a: unknown[]) => mocks.getUserEntitlements(...a),
   toEntitlementUser: (user: unknown) => user,
 }));
-vi.mock('@bike4mind/database', () => ({
-  apiKeyRepository: {},
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { findOne: (...a: unknown[]) => mocks.findAdminSetting(...a) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findById: (...a: unknown[]) => mocks.findOrg(...a) },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
   cacheRepository: {
     find: (...a: unknown[]) => mocks.cacheFind(...a),
     createOrUpdate: (...a: unknown[]) => mocks.cacheCreateOrUpdate(...a),
   },
 }));
 // The real getSettingsValue, so the setting is parsed exactly as production parses it.
-vi.mock('@bike4mind/utils', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap: (...a: unknown[]) => mocks.getSettingsMap(...a),
 }));
 

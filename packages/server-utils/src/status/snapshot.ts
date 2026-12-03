@@ -86,6 +86,8 @@ export function buildComponentRuntimes(input: {
   return input.components.map(component => {
     const automatic = computeComponentAutomatic({
       componentKey: component.key,
+      source: component.source,
+      probeKeys: component.probeKeys,
       monitoring: component.monitoring,
       probes: input.probes,
       states: input.states,

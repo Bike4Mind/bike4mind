@@ -46,7 +46,7 @@ import { Logger } from '@bike4mind/observability';
 import { ensureToolPairingIntegrity, isConverseBedrockModel } from '@bike4mind/llm-adapters';
 import { getFileContent } from '../fabfile';
 import { escapeRegex } from '../escapeRegex';
-import { signedUrlExpiresAt } from '../signedUrlExpiry';
+import { getCachedSignedUrl } from '../cachedSignedUrl';
 import { BadRequestError, CorruptedFileError } from '../errors';
 import { isAxiosError } from 'axios';
 import { ITokenizer, TiktokenTokenizer } from '../tokenCounting';
@@ -1184,24 +1184,7 @@ export async function fetchAndConvertFabFiles(
   return { files, missingIds };
 }
 
-export async function getCachedSignedUrl(
-  filePath: string,
-  storage: BaseStorage,
-  db: { caches: ICacheRepository }
-): Promise<string> {
-  const key = `cachedSignedUrl:${filePath}`;
-
-  const cachedSignedUrl = await db.caches.findByKey(key);
-  if (cachedSignedUrl) {
-    return cachedSignedUrl.result as string;
-  }
-
-  const expiryInSeconds = 3600; // 1 hour
-  const signedUrl = await storage.getSignedUrl(filePath, 'get', { expiresIn: expiryInSeconds });
-  const expiresAt = signedUrlExpiresAt(signedUrl, expiryInSeconds);
-  await db.caches.createOrUpdate({ key, result: signedUrl, expiresAt });
-  return signedUrl;
-}
+export { getCachedSignedUrl };
 
 // When estimateOnly=false this uses the WASM tiktoken encoder for accurate counts (fast since
 // tiktoken v1.0.21+). Reuse the tokenizer's encoder cache across requests (singleton) to avoid

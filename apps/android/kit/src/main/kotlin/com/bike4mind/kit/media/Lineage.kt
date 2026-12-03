@@ -74,10 +74,11 @@ data class FileLineage(
             ancestors.firstOrNull { it.id == edge.parentId }?.let { LineageLink(it, edge.role) }
         }
 
-    /** The direct children, in the server's order (newest first). */
+    /** The direct children, in the server's order (newest first), one link per edge like [madeFrom]. */
     val madeInto: List<LineageLink>
-        get() = children.map { child ->
-            LineageLink(child, edges.firstOrNull { it.childId == child.id && it.parentId == fileId }?.role ?: LineageRole.OTHER)
+        get() = children.flatMap { child ->
+            val roles = edges.filter { it.childId == child.id && it.parentId == fileId }.map { it.role }
+            roles.ifEmpty { listOf(LineageRole.OTHER) }.map { LineageLink(child, it) }
         }
 
     val isEmpty: Boolean get() = madeFrom.isEmpty() && madeInto.isEmpty()

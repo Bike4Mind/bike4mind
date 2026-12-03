@@ -17,7 +17,7 @@ const MAX_LINK_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
 
 const bodySchema = z.object({
   expiresAt: z.coerce
-    .date()
+    .date({ error: 'expiresAt is required and must be a date within 90 days' })
     .refine(date => date.getTime() > Date.now(), 'expiresAt must be in the future')
     .refine(date => date.getTime() <= Date.now() + MAX_LINK_LIFETIME_MS, 'expiresAt must be within 90 days'),
   available: z.number().int().min(1).max(sharingService.MAX_ORG_LINK_AVAILABLE).optional(),

@@ -24,7 +24,9 @@ vi.mock('@bike4mind/database', () => ({
   fabFileRepository: {},
   projectRepository: {},
   userRepository: {},
-  // toAccessContext resolves the membership set (#1674) and the org-admin set (#1668) here.
+}));
+// toAccessContext resolves the membership set and the org-admin set here.
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: {
     findMembershipOrgIds: mockFindMembershipOrgIds,
     findIdsWithAdminRights: vi.fn().mockResolvedValue([]),

@@ -448,7 +448,8 @@ export type RetrievabilityLabeledDataLake = ManageableDataLakeConfig & DataLakeR
  * getAccessibleDataLakePrompts, which reads it off the raw documents for the same reason).
  */
 /** Why a lake is on the caller's list (GET /api/data-lakes), in precedence order. */
-export type LakeAccessReason = 'owner' | 'manager' | 'organization' | 'shared' | 'tag' | 'followed' | 'public';
+export const LAKE_ACCESS_REASONS = ['owner', 'manager', 'organization', 'shared', 'tag', 'followed', 'public'] as const;
+export type LakeAccessReason = (typeof LAKE_ACCESS_REASONS)[number];
 
 export interface ManageableDataLakeConfig extends DataLakeConfig {
   /** Why the caller sees this lake. Set by the non-admin list route only; absent on the admin list. */

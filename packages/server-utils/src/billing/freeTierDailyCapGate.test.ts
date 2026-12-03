@@ -20,13 +20,17 @@ const {
   findByIdMock: vi.fn(),
 }));
 
-vi.mock('@bike4mind/utils', () => ({
+vi.mock('@bike4mind/utils/settings', () => ({
   getSettingsMap: getSettingsMapMock,
   getSettingsValue: getSettingsValueMock,
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: {},
+}));
+
+vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
+  userLimitEventRepository: { record: vi.fn().mockResolvedValue(undefined) },
 }));
 
 vi.mock('../utils/userRateTier', () => ({

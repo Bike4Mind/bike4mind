@@ -10,6 +10,7 @@ import { Avatar, Box, Button, LinearProgress, Modal, Sheet, Typography } from '@
 import { useNavigate, useParams } from '@tanstack/react-router';
 import React from 'react';
 import { toast } from 'sonner';
+import SpaceJoinLanding from '@client/app/components/spaces/SpaceJoinLanding';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useQuery } from '@tanstack/react-query';
 import { useOpenSessionHome } from '@client/app/hooks/useJoinSessionInvite';
@@ -76,8 +77,10 @@ const StatusModal = ({
   onClose: () => void;
 }) => (
   <Modal open sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }} onClose={onClose}>
-    <Sheet data-testid={testId} sx={CARD_SX}>
-      <Typography sx={TITLE_SX}>{title}</Typography>
+    <Sheet role="dialog" aria-modal="true" aria-labelledby={`${testId}-title`} data-testid={testId} sx={CARD_SX}>
+      <Typography id={`${testId}-title`} sx={TITLE_SX}>
+        {title}
+      </Typography>
       <Typography level="body-sm" sx={{ mt: '10px', textWrap: 'pretty' }}>
         {body}
       </Typography>
@@ -281,6 +284,10 @@ const SharePage = () => {
         onClose={goHome}
       />
     );
+  }
+  // Your own Space link keeps the card below, which offers it for copying.
+  if (isSpaceInvite && invites.length === 1 && !hasOwnInvite && !query.isFetching) {
+    return <SpaceJoinLanding inviteId={invites[0].id} invite={invites[0].invite} onClose={goHome} />;
   }
   const first = (invites.find(item => !isOwnInvite(item)) ?? invites[0])?.invite;
   const copy = (!isMultiple && INVITE_COPY[first?.type ?? '']) || DEFAULT_INVITE_COPY;
