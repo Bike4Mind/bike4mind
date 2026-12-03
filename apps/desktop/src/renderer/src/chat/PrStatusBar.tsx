@@ -7,16 +7,42 @@ import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
 import { prIconStatus } from '@shared/prAttention';
-import type { PrActionResult, PrBarState, PrOption } from '@shared/pullRequest';
+import {
+  isReviewerBinding,
+  type PrActionResult,
+  type PrBarState,
+  type PrOption,
+  type PrViewerReview,
+} from '@shared/pullRequest';
 import { DiffCount } from './DiffCount';
 import { CloseIcon, ExternalLinkIcon, PullRequestIcon, ReloadIcon } from './icons';
 import { ghFixLine, lifecycleLabel, middleTruncate, timeAgo } from './prBarModel';
-import { PrAutomations, autoFixDescription, autoMergeDescription } from './PrAutomations';
+import { PrAutomations, autoFixDescription, autoMergeDescription, autoReviewDescription } from './PrAutomations';
 import { PrCiMenu } from './PrCiMenu';
 import { PrStateIcon, prIconLabel, prStateColor } from './prStateStyle';
 import { SYSTEM_BROWSER_HINT, openInSystemBrowser, routePrLink, type BuiltInBrowserOpener } from './prLinks';
 
 const BRANCH_MAX_CHARS = 36;
+
+const VIEWER_REVIEW_CHIP: Record<
+  PrViewerReview['state'],
+  { label: string; color: 'success' | 'warning' | 'neutral' | 'danger' }
+> = {
+  APPROVED: { label: 'You approved', color: 'success' },
+  CHANGES_REQUESTED: { label: 'You requested changes', color: 'warning' },
+  COMMENTED: { label: 'You commented', color: 'neutral' },
+  DISMISSED: { label: 'Your review was dismissed', color: 'danger' },
+};
+
+/** The viewer's own review on a PR they review, and whether the head has moved since. */
+export function viewerReviewChip(
+  review: PrViewerReview,
+  headSha: string
+): { label: string; color: 'success' | 'warning' | 'neutral' | 'danger'; stale: boolean } {
+  const chip = VIEWER_REVIEW_CHIP[review.state];
+  const stale = !!review.commitSha && !!headSha && review.commitSha !== headSha;
+  return { ...chip, label: stale ? `${chip.label} (new commits since)` : chip.label, stale };
+}
 
 function StateIcon({ state }: { state: PrBarState }) {
   const snapshot = state.snapshot;
@@ -96,9 +122,18 @@ export function PrStatusBar({
   const open = snapshot?.state === 'OPEN';
   const mergedColor = prStateColor('merged', theme.palette.mode === 'dark' ? 'dark' : 'light');
   const mergedAgo = merged && snapshot.mergedAt ? timeAgo(snapshot.mergedAt, Date.now()) : null;
+  const reviewer = isReviewerBinding(binding);
+  const myReview =
+    reviewer && snapshot?.viewerReview ? viewerReviewChip(snapshot.viewerReview, snapshot.headSha) : null;
 
   return (
-    <Stack spacing={0.75} sx={{ minWidth: 0 }} data-testid="pr-bar" data-state={snapshot?.state}>
+    <Stack
+      spacing={0.75}
+      sx={{ minWidth: 0 }}
+      data-testid="pr-bar"
+      data-state={snapshot?.state}
+      data-role={reviewer ? 'reviewer' : 'author'}
+    >
       <Stack direction="row" alignItems="center" spacing={0.75} sx={{ minWidth: 0 }}>
         <StateIcon state={state} />
 
@@ -248,6 +283,36 @@ export function PrStatusBar({
           </Tooltip>
         )}
 
+        {!fix && reviewer && snapshot && (
+          <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid="pr-review-author">
+            {`by @${snapshot.author}`}
+          </Typography>
+        )}
+
+        {!fix && myReview && snapshot?.viewerReview && (
+          <Tooltip
+            title={
+              snapshot.viewerReview.commitSha
+                ? `On commit ${snapshot.viewerReview.commitSha.slice(0, 7)}`
+                : 'Your latest review'
+            }
+            size="sm"
+            variant="soft"
+            placement="left"
+          >
+            <Chip
+              size="sm"
+              variant="soft"
+              color={myReview.color}
+              data-testid="pr-review-status"
+              data-state={snapshot.viewerReview.state}
+              data-stale={myReview.stale ? 'true' : undefined}
+            >
+              {myReview.label}
+            </Chip>
+          </Tooltip>
+        )}
+
         {snapshot && !fix && open && (
           <PrCiMenu state={state} onOpenLink={onOpenLink}>
             <PrAutomations state={state} onSetOption={onSetOption} />
@@ -272,6 +337,24 @@ export function PrStatusBar({
               {state.autoFix.status === 'exhausted'
                 ? 'Auto-fix gave up'
                 : `Auto-fix ${state.autoFix.attempts}/${state.autoFix.max}`}
+            </Chip>
+          </Tooltip>
+        )}
+
+        {reviewer && binding.autoReview && open && (
+          <Tooltip title={autoReviewDescription(state)} size="sm" variant="soft" placement="left">
+            <Chip
+              size="sm"
+              variant="soft"
+              color={state.autoReview.status === 'exhausted' ? 'warning' : 'neutral'}
+              data-testid="pr-bar-autoreview-status"
+              data-status={state.autoReview.status}
+            >
+              {state.autoReview.status === 'exhausted'
+                ? 'Auto review stopped'
+                : state.autoReview.status === 'started'
+                  ? 'Re-reviewing...'
+                  : `Auto review ${state.autoReview.attempts}/${state.autoReview.max}`}
             </Chip>
           </Tooltip>
         )}

@@ -812,7 +812,9 @@ export type ChatRelayHoldReason = 'other-project' | 'looser-mode';
  * message it becomes, so the thread can say who started it.
  *
  * 'auto-fix' runs on the user's standing instruction for a pull request (see main/pr/autoFix.ts),
- * and a guard holds it to the rules they agreed to (no force-push, no merge). 'background-exit'
+ * and a guard holds it to the rules they agreed to (no force-push, no merge). 'auto-review' re-reviews
+ * someone else's PR on the same kind of standing instruction (see main/pr/autoReview.ts), and its guard
+ * forbids pushing and merging altogether. 'background-exit'
  * tells the model a background command it started has ended (see main/chat/backgroundWake.ts).
  * 'agents-settled' tells an Orchestrate parent that every agent it started has stopped running
  * (see main/chat/agentWake.ts).
@@ -823,6 +825,13 @@ export type ChatAutomaticOrigin =
       prUrl: string;
       prNumber: number;
       /** One line for the thread's collapsed row, e.g. "2 failing checks on #611". */
+      summary: string;
+    }
+  | {
+      kind: 'auto-review';
+      prUrl: string;
+      prNumber: number;
+      /** One line for the thread's collapsed row, e.g. "approval dismissed on #611". */
       summary: string;
     }
   | {
