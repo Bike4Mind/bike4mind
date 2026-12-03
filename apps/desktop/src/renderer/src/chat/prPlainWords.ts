@@ -39,19 +39,6 @@ export function prHeadline(status: PrIconStatus): PrHeadline {
   return STATE_WORDS[status.state];
 }
 
-/** The glyph legend, in the order prAttention ranks them (worst first), then the lifecycle states. */
-export const PR_LEGEND: readonly { status: PrIconStatus; label: string }[] = [
-  ...(
-    ['conflict', 'ciFailed', 'changesRequested', 'ciRunning', 'awaitingReview', 'approvedBlocked', 'ready'] as const
-  ).map(attention => ({ status: { state: 'open', attention } as const, label: ATTENTION_WORDS[attention].title })),
-  { status: { state: 'open', behind: true }, label: 'Behind the base branch' },
-  { status: { state: 'open', autoMerge: true }, label: 'Auto-merge on' },
-  ...(['draft', 'queued', 'merged', 'closed'] as const).map(state => ({
-    status: { state },
-    label: STATE_WORDS[state].title,
-  })),
-];
-
 /** "3 passed, 1 failed, 2 running"; skipped checks are left out unless they are all there is. */
 export function ciLine(checks: PrBarSnapshot['checks']): string {
   if (checks.length === 0) return 'No checks';

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PR_ATTENTIONS } from '@shared/prAttention';
 import type { PrCheck } from '@shared/pullRequest';
-import { ciLine, freshnessLine, mergeLine, PR_LEGEND, prHeadline, prPageUrl, reviewLine } from './prPlainWords';
+import { ciLine, freshnessLine, mergeLine, prHeadline, prPageUrl, reviewLine } from './prPlainWords';
 
 const check = (bucket: PrCheck['bucket']): PrCheck => ({ name: bucket, bucket, required: false });
 
@@ -25,15 +25,6 @@ describe('prHeadline', () => {
     expect(prHeadline({ state: 'open' }).title).toBe('Open');
     expect(prHeadline({ state: 'closed' }).hint).toBe('Closed without merging.');
     expect(prHeadline({ state: 'merged', attention: 'conflict' }).title).toBe('Merged');
-  });
-});
-
-describe('PR_LEGEND', () => {
-  it('lists every attention glyph and lifecycle state once', () => {
-    const labels = PR_LEGEND.map(entry => entry.label);
-    expect(new Set(labels).size).toBe(labels.length);
-    for (const attention of PR_ATTENTIONS) expect(labels).toContain(prHeadline({ state: 'open', attention }).title);
-    expect(labels).toEqual(expect.arrayContaining(['Draft', 'Merged', 'Closed', 'Behind the base branch']));
   });
 });
 
