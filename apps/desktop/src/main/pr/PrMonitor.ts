@@ -304,6 +304,11 @@ export class PrMonitor {
     return this.deps.reviews;
   }
 
+  /** When the pause GitHub's rate limit set ends (ms since epoch); 0 when none. */
+  readsPausedUntil(): number {
+    return this.pausedUntil;
+  }
+
   /** The user pasted a URL. Always replaces what was there, unless auto-merge is armed on it. */
   async bindManual(sessionId: string, url: string): Promise<PrActionResult> {
     const outcome = await this.bindExplicit(
@@ -355,6 +360,8 @@ export class PrMonitor {
    * or agent chose, until that one is merged or closed.
    */
   protected async bind(sessionId: string, ref: PrRef, source: PrBindingSource): Promise<void> {
+    // Any bind, kept or not, says this session works on `ref` as its author, not as a reviewer.
+    this.deps.reviews?.observeBinding(sessionId, ref);
     const current = await this.deps.store.get(sessionId);
     const explicit = isExplicitBinding(source);
     if (current && samePullRequest(current, ref)) {

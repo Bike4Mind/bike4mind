@@ -49,12 +49,16 @@ export function registerPullRequests(options: RegisterPullRequestsOptions): PrMo
         sideChat: session.origin?.kind === 'side-chat',
         createdAt: session.createdAt,
         title: session.title,
+        ...(session.workerTask && { brief: session.workerTask.contract.outcome }),
+        updatedAt: session.updatedAt,
         archived: session.archived === true,
         ...(session.mode === 'code' && session.project && { workingDirectory: session.project.workingDirectory }),
       };
     },
     authoredBinding: sessionId => bindings.get(sessionId),
     emit: event => send(IPC_CHANNELS.prReviewChanged, event),
+    // Lazy: the monitor is built just below, and owns the pause both obey.
+    pausedUntil: () => monitor.readsPausedUntil(),
     logger,
   });
   const monitor = new PrMonitor({

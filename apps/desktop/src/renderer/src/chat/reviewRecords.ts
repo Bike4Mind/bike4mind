@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react';
-import type { AgentState } from '@shared/agentState';
-import type { ChatSessionStatus } from '@shared/chat';
+import { deriveTaskAgentState, type AgentState } from '@shared/agentState';
+import type { ChatSessionStatus, ChatSessionSummary } from '@shared/chat';
 import {
+  REVIEW_ACTIVE_STATES,
   deriveReviewStatus,
   sameReviewRecord,
   type ReviewRecord,
@@ -23,18 +24,18 @@ export function applyReviewEvents(current: ReviewRecords, events: readonly Revie
   return next ?? current;
 }
 
-/** Agent states in which a review child is still going: no verdict is owed yet. */
-const ACTIVE_STATES: ReadonlySet<AgentState> = new Set<AgentState>(['working', 'needs-you', 'waiting', 'paused']);
-
+/** Agent View's rule: a review child in one of REVIEW_ACTIVE_STATES owes no verdict yet. */
 export function reviewStatusForAgent(record: ReviewRecord | undefined, state: AgentState): ReviewStatus | undefined {
-  return record && deriveReviewStatus(record, ACTIVE_STATES.has(state));
+  return record && deriveReviewStatus(record, REVIEW_ACTIVE_STATES.has(state));
 }
 
+/** The sidebar's form: the row's agent state, derived as the roster derives it, under the same rule. */
 export function reviewStatusForSession(
   record: ReviewRecord | undefined,
+  session: Pick<ChatSessionSummary, 'workerTask' | 'lastOutcome'>,
   status: ChatSessionStatus | undefined
 ): ReviewStatus | undefined {
-  return record && deriveReviewStatus(record, status === 'processing' || status === 'needs-action');
+  return record && reviewStatusForAgent(record, deriveTaskAgentState(session, status));
 }
 
 // One subscription for the whole window, made on first use and kept for its lifetime: every view

@@ -250,4 +250,13 @@ describe('quests', () => {
       { agent: idle, done: false, held: true },
     ]);
   });
+
+  it('lists held reviews after live quests, and releases one whose PR closed', () => {
+    const pr = { owner: 'acme', repo: 'app', number: 1, url: 'https://github.com/acme/app/pull/1' };
+    const held = agent('r', 'done', { review: { pr, kind: 'unposted' } });
+    const closed = agent('c', 'done', { review: { pr, kind: 'unposted', closed: true } });
+    const working = agent('w', 'working');
+    const ledger = trackQuests(EMPTY_LEDGER, [held, closed, working], 0);
+    expect(questNotes([held, closed, working], ledger).map(note => note.agent.id)).toEqual(['w', 'r']);
+  });
 });

@@ -1,11 +1,12 @@
 import type { ChatToolCall } from '@shared/chat';
-import { isFinishedState, parsePullRequestTarget, samePullRequest, type PrRef } from '@shared/pullRequest';
+import { isFinishedState, samePullRequest, type PrRef } from '@shared/pullRequest';
 import {
   REVIEW_LINK_RANK,
   createdPullRequest,
   needsRepository,
-  prNumberInTitle,
   resolveReviewTarget,
+  reviewIntentPr,
+  hasReviewIntent,
   reviewCommandsIn,
   reviewPostFailure,
   sameReviewRecord,
@@ -27,6 +28,17 @@ const AFTER_POST_MS = 2_000;
 /** A read older than this (ms) is refreshed when a window asks for every record. */
 const STALE_ON_ASK_MS = 2 * 60_000;
 
+/** A repo lookup that found nothing is tried again after this long (ms): the folder may get a remote. */
+const REPOSITORY_RETRY_MS = 60_000;
+
+/** An unposted review whose child has been quiet this long (ms) drops to the slow cadence. */
+const QUIET_CHILD_MS = 60 * 60_000;
+
+/** How long every read waits after GitHub reports a rate limit (ms); matches POLL_MS.rateLimitPause. */
+const RATE_LIMIT_PAUSE_MS = 15 * 60_000;
+
+const MAX_TIMER_MS = 2_147_483_647;
+
 /** What the tracker needs to know about a session. Read fresh each time; titles and archive flags change. */
 export interface ReviewSessionInfo {
   /** Set only on a sub-session. */
@@ -35,6 +47,10 @@ export interface ReviewSessionInfo {
   /** ISO; a review counts as this agent's only if submitted since. */
   createdAt: string;
   title: string;
+  /** Its task contract's outcome, when it was spawned with one; read for review intent like the title. */
+  brief?: string;
+  /** ISO; when the session last changed, which says how long a stopped child has been quiet. */
+  updatedAt?: string;
   archived: boolean;
   /** A Code session's folder, whose git remote names the repo of a bare `#N`. */
   workingDirectory?: string;
@@ -48,12 +64,16 @@ export interface ReviewTrackerDeps {
   authoredBinding(sessionId: string): Promise<PrRef | null>;
   emit(event: ReviewRecordEvent): void;
   logger: PrMonitorLogger;
+  /** When the PR monitor's own rate-limit pause ends (ms), so both stop reading together. */
+  pausedUntil?: () => number;
   now?: () => number;
   timers?: PrTimers;
 }
 
 interface Entry {
   record?: ReviewRecord;
+  /** The tool call parked at the approval gate that set `record.parked`; only its end clears it. */
+  parkedCallId?: string;
   authored: Set<string>;
   /** When to read next (ms); undefined for no timed read. */
   nextAt?: number;
@@ -75,10 +95,12 @@ const prKey = (ref: Pick<PrRef, 'owner' | 'repo' | 'number'>) =>
 /**
  * Links each review sub-session to the PR it reviews and keeps GitHub's word on whether it posted.
  *
- * Linking, strongest first: a PR the child posts a review to (`gh pr review`, or a POST to the
- * reviews API), one it reads (`gh pr diff|view|checkout`, or a GET on the PR's API path), and
- * `PR#n` in its title. Only sub-sessions that are not side chats qualify, and never for a PR the
- * session authored (bound to it, or created it with `gh pr create`).
+ * A session becomes a review child only on a review signal: it posts a review (`gh pr review`, or
+ * a POST to the reviews API), or its title or task outcome says "review" (not "address review" or
+ * "review comments", which mean fixing feedback; see hasReviewIntent). The PR is the one it posts
+ * to, else the one that text names, else one it reads (`gh pr diff|view|checkout`). Only a review
+ * post to another PR moves the link. Root sessions, side chats and a PR the session authored
+ * (bound to it at any time, or created with `gh pr create`) never qualify.
  *
  * Reads go out batched, one `gh api graphql` per tick, at the cadence reviewPollDelay sets, and at
  * once after a review-post command finishes or the child's turn ends. Nothing reads an archived
@@ -87,7 +109,11 @@ const prKey = (ref: Pick<PrRef, 'owner' | 'repo' | 'number'>) =>
 export class ReviewTracker {
   private readonly entries = new Map<string, Entry>();
   private readonly sent = new Map<string, ReviewRecord>();
-  private readonly repositories = new Map<string, Promise<{ owner: string; repo: string } | null>>();
+  private readonly repositories = new Map<
+    string,
+    { at: number; found: Promise<{ owner: string; repo: string } | null>; missing?: boolean }
+  >();
+  private pausedUntil = 0;
   private loaded: Promise<void> | null = null;
   private timer: unknown;
   private reading = false;
@@ -147,7 +173,7 @@ export class ReviewTracker {
     if (!SHELL_TOOLS.has(call.name) || call.status !== 'awaiting-approval') return;
     const posts = reviewCommandsIn(commandOf(call)).filter(command => command.kind === 'post');
     if (posts.length === 0) return;
-    void this.onParked(sessionId, posts[posts.length - 1]).catch(err =>
+    void this.onParked(sessionId, call.id, posts[posts.length - 1]).catch(err =>
       this.deps.logger.warn(`REVIEW: could not record a parked post: ${err}`)
     );
   }
@@ -163,9 +189,8 @@ export class ReviewTracker {
   turnSettled(sessionId: string): void {
     void (async () => {
       await this.start();
-      const entry = this.entries.get(sessionId);
-      if (entry?.record) this.readSoon(sessionId, 0);
-      else await this.linkFromTitle(sessionId);
+      await this.linkFromIntent(sessionId);
+      if (this.entries.get(sessionId)?.record) this.readSoon(sessionId, 0);
     })().catch(err => this.deps.logger.warn(`REVIEW: turn end failed: ${err}`));
   }
 
@@ -192,36 +217,57 @@ export class ReviewTracker {
     return entry;
   }
 
-  private async onParked(sessionId: string, command: ReviewCommand): Promise<void> {
+  private async onParked(sessionId: string, callId: string, command: ReviewCommand): Promise<void> {
     await this.start();
     const ref = await this.resolve(sessionId, command);
     if (!ref || !(await this.link(sessionId, ref, 'posted'))) return;
-    const record = this.entries.get(sessionId)?.record;
-    if (!record) return;
-    record.parked = true;
+    const entry = this.entries.get(sessionId);
+    if (!entry?.record) return;
+    entry.record.parked = true;
+    entry.parkedCallId = callId;
     this.publish(sessionId);
+  }
+
+  /**
+   * The PR monitor bound this session to `ref` as its own PR (a shell detection, `/pr`, or the
+   * agent at the user's word): it is that PR's author, not its reviewer.
+   */
+  observeBinding(sessionId: string, ref: PrRef): void {
+    void (async () => {
+      await this.start();
+      await this.markAuthored(sessionId, ref);
+    })().catch(err => this.deps.logger.warn(`REVIEW: binding update failed: ${err}`));
   }
 
   private async onToolEnd(sessionId: string, call: ChatToolCall): Promise<void> {
     await this.start();
     const command = commandOf(call);
     const preview = call.preview ?? '';
-    const existing = this.entries.get(sessionId)?.record;
-    if (existing?.parked) {
-      delete existing.parked;
+    const parkedEntry = this.entries.get(sessionId);
+    if (parkedEntry?.record?.parked && parkedEntry.parkedCallId === call.id) {
+      delete parkedEntry.record.parked;
+      delete parkedEntry.parkedCallId;
       this.publish(sessionId);
     }
 
     const created = call.status === 'done' ? createdPullRequest(command, preview) : null;
     if (created) await this.markAuthored(sessionId, created);
 
-    const commands = reviewCommandsIn(command);
-    for (const found of commands) {
+    // A post is review intent in itself. A read links only a session whose title or task says it
+    // reviews, and only when that text names no PR of its own; otherwise the named PR is the one.
+    let intent: Intent | undefined;
+    for (const found of reviewCommandsIn(command)) {
+      if (found.kind === 'post') {
+        const ref = await this.resolve(sessionId, found);
+        if (ref && (await this.link(sessionId, ref, 'posted'))) await this.recordPost(sessionId, call, preview);
+        continue;
+      }
+      intent ??= await this.intentOf(sessionId);
+      if (!intent.stated || intent.pr) continue;
       const ref = await this.resolve(sessionId, found);
-      if (!ref || !(await this.link(sessionId, ref, found.kind === 'post' ? 'posted' : 'read'))) continue;
-      if (found.kind === 'post') await this.recordPost(sessionId, call, preview);
+      if (ref) await this.link(sessionId, ref, 'read');
     }
-    if (commands.length === 0 && !this.entries.get(sessionId)?.record) await this.linkFromTitle(sessionId);
+    await this.linkFromIntent(sessionId, intent);
   }
 
   private async recordPost(sessionId: string, call: ChatToolCall, preview: string): Promise<void> {
@@ -241,20 +287,30 @@ export class ReviewTracker {
   }
 
   private async markAuthored(sessionId: string, ref: PrRef): Promise<void> {
+    // Only a session that could be a review child needs to remember what it authored.
+    const info = await this.deps.session(sessionId);
+    if (!info || !eligible(info)) return;
     const entry = this.entry(sessionId);
+    if (entry.authored.has(prKey(ref)) && !(entry.record && samePullRequest(entry.record.target, ref))) return;
     entry.authored.add(prKey(ref));
     if (entry.record && samePullRequest(entry.record.target, ref)) delete entry.record;
     await this.save(sessionId);
     this.publish(sessionId);
   }
 
-  private async linkFromTitle(sessionId: string): Promise<void> {
+  /** The review intent a session's title or task outcome states, and the PR that text names. */
+  private async intentOf(sessionId: string): Promise<Intent> {
     const info = await this.deps.session(sessionId);
-    const number = info && eligible(info) ? prNumberInTitle(info.title) : null;
-    if (number === null) return;
-    const repo = await this.repositoryOf(info?.workingDirectory);
-    const ref = parsePullRequestTarget(String(number), repo);
-    if (ref) await this.link(sessionId, ref, 'title');
+    if (!info || !eligible(info)) return { stated: false, pr: null };
+    const text = [info.title, info.brief ?? ''].join('\n');
+    if (!hasReviewIntent(text)) return { stated: false, pr: null };
+    return { stated: true, pr: reviewIntentPr(text, await this.repositoryOf(info.workingDirectory)) };
+  }
+
+  /** Link to the PR the session's own title or task names beside the word "review". */
+  private async linkFromIntent(sessionId: string, known?: Intent): Promise<void> {
+    const intent = known ?? (await this.intentOf(sessionId));
+    if (intent.pr) await this.link(sessionId, intent.pr, 'title');
   }
 
   private async resolve(sessionId: string, command: ReviewCommand): Promise<PrRef | null> {
@@ -263,14 +319,29 @@ export class ReviewTracker {
     return resolveReviewTarget(command, await this.repositoryOf(info?.workingDirectory));
   }
 
+  /** The folder's GitHub repo, cached; a lookup that found none is retried after REPOSITORY_RETRY_MS. */
   private repositoryOf(directory: string | undefined): Promise<{ owner: string; repo: string } | null> {
     if (!directory) return Promise.resolve(null);
-    let found = this.repositories.get(directory);
-    if (!found) {
-      found = this.deps.github.repositoryAt(directory).catch(() => null);
-      this.repositories.set(directory, found);
-    }
-    return found;
+    const cached = this.repositories.get(directory);
+    if (cached && !(cached.missing && this.now() - cached.at > REPOSITORY_RETRY_MS)) return cached.found;
+    const lookup: { at: number; found: Promise<{ owner: string; repo: string } | null>; missing?: boolean } = {
+      at: this.now(),
+      found: Promise.resolve(null),
+    };
+    lookup.found = this.deps.github
+      .repositoryAt(directory)
+      .catch(() => null)
+      .then(repo => {
+        if (!repo) lookup.missing = true;
+        return repo;
+      });
+    this.repositories.set(directory, lookup);
+    return lookup.found;
+  }
+
+  /** Reads stop until both this tracker's and the PR monitor's rate-limit pauses end. */
+  private pauseEnd(): number {
+    return Math.max(this.pausedUntil, this.deps.pausedUntil?.() ?? 0);
   }
 
   /**
@@ -315,14 +386,15 @@ export class ReviewTracker {
     this.arm();
   }
 
-  /** Set the next timed read from the last answer. */
-  private plan(entry: Entry, archived = false): void {
+  /** Set the next timed read from the last answer. `quiet`: the child stopped long ago. */
+  private plan(entry: Entry, archived = false, quiet = false): void {
     const record = entry.record;
     const delay = record
       ? reviewPollDelay({
           finished: isFinishedState(record.github?.prState),
           archived,
-          posted: !!record.github?.review,
+          // Nothing new is likely from a child quiet for an hour; read it as rarely as a posted one.
+          posted: !!record.github?.review || quiet,
           failures: entry.failures,
         })
       : null;
@@ -338,12 +410,14 @@ export class ReviewTracker {
     for (const entry of this.entries.values())
       if (entry.nextAt !== undefined) soonest = Math.min(soonest, entry.nextAt);
     if (soonest === Infinity) return;
+    soonest = Math.max(soonest, this.pauseEnd());
     this.timer = this.timers.set(
       () => {
         this.timer = undefined;
         void this.tick().catch(err => this.deps.logger.warn(`REVIEW: read failed: ${err}`));
       },
-      Math.max(0, soonest - this.now())
+      // setTimeout fires at once past its 32-bit limit, so a far-off pause end is clamped.
+      Math.min(Math.max(0, soonest - this.now()), MAX_TIMER_MS)
     );
   }
 
@@ -351,7 +425,8 @@ export class ReviewTracker {
     if (this.disposed || this.reading) return;
     this.reading = true;
     try {
-      const due: [string, Entry & { record: ReviewRecord }][] = [];
+      if (this.now() < this.pauseEnd()) return;
+      const due: Due[] = [];
       for (const [sessionId, entry] of this.entries) {
         if (!entry.record || entry.nextAt === undefined || entry.nextAt > this.now()) continue;
         const info = await this.deps.session(sessionId);
@@ -359,7 +434,9 @@ export class ReviewTracker {
           this.plan(entry, true);
           continue;
         }
-        due.push([sessionId, entry as Entry & { record: ReviewRecord }]);
+        const updated = info.updatedAt ? Date.parse(info.updatedAt) : NaN;
+        const quiet = Number.isFinite(updated) && this.now() - updated > QUIET_CHILD_MS;
+        due.push([sessionId, entry as Entry & { record: ReviewRecord }, quiet]);
       }
       for (let start = 0; start < due.length; start += MAX_BATCH)
         await this.readBatch(due.slice(start, start + MAX_BATCH));
@@ -369,7 +446,7 @@ export class ReviewTracker {
     }
   }
 
-  private async readBatch(batch: [string, Entry & { record: ReviewRecord }][]): Promise<void> {
+  private async readBatch(batch: Due[]): Promise<void> {
     let results: Awaited<ReturnType<ReviewTrackerDeps['github']['reviews']>>;
     try {
       results = await this.deps.github.reviews(
@@ -377,19 +454,20 @@ export class ReviewTracker {
       );
     } catch (err) {
       this.deps.logger.warn(`REVIEW: could not read reviews: ${err instanceof Error ? err.message : String(err)}`);
-      for (const [, entry] of batch) {
+      if (err instanceof GhError && err.kind === 'rate-limited') this.pausedUntil = this.now() + RATE_LIMIT_PAUSE_MS;
+      for (const [, entry, quiet] of batch) {
         entry.failures += 1;
-        this.plan(entry);
+        this.plan(entry, false, quiet);
       }
       return;
     }
-    for (const [index, [sessionId, entry]] of batch.entries()) {
+    for (const [index, [sessionId, entry, quiet]] of batch.entries()) {
       const result = results[index];
       // The session may have been re-linked or forgotten while gh ran.
       if (this.entries.get(sessionId) !== entry || !entry.record) continue;
       if (!result || result instanceof GhError) {
         entry.failures += 1;
-        this.plan(entry);
+        this.plan(entry, false, quiet);
         if (result instanceof GhError && result.kind === 'not-found') entry.nextAt = undefined;
         continue;
       }
@@ -405,7 +483,7 @@ export class ReviewTracker {
       };
       // A review GitHub has now is the answer to any earlier failed attempt.
       if (result.review) delete entry.record.failure;
-      this.plan(entry);
+      this.plan(entry, false, quiet);
       await this.save(sessionId);
       this.publish(sessionId);
     }
@@ -432,6 +510,12 @@ export class ReviewTracker {
     this.deps.emit({ sessionId, record: record && { ...record } });
   }
 }
+
+/** A read that is due: the session, its entry, and whether the child has been quiet for long. */
+type Due = [string, Entry & { record: ReviewRecord }, boolean];
+
+/** What a session's title and task outcome say: whether it reviews, and the PR they name. */
+type Intent = { stated: boolean; pr: PrRef | null };
 
 function withoutParked({ parked: _parked, ...record }: ReviewRecord): Omit<ReviewRecord, 'parked'> {
   return record;

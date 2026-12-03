@@ -8,12 +8,24 @@
  * auto-fix, auto-merge and auto-archive on somebody else's work.
  */
 
-import { findPullRequestUrls, isPrNumber, parsePullRequestTarget, type PrRef, type PrState } from './pullRequest';
+import type { AgentState } from './agentState';
+import {
+  findPullRequestUrls,
+  isFinishedState,
+  isPrNumber,
+  parsePullRequestTarget,
+  type PrRef,
+  type PrState,
+} from './pullRequest';
 
-/** How a child was linked to the PR it reviews, strongest first. */
+/**
+ * How a child was linked to the PR it reviews, strongest first: a review it posted; a PR its title
+ * or task outcome names beside the word "review" (`title`); a PR it read while that text said
+ * "review" but named none (`read`). See hasReviewIntent.
+ */
 export type ReviewLinkSource = 'posted' | 'read' | 'title';
 
-export const REVIEW_LINK_RANK: Readonly<Record<ReviewLinkSource, number>> = { posted: 3, read: 2, title: 1 };
+export const REVIEW_LINK_RANK: Readonly<Record<ReviewLinkSource, number>> = { posted: 3, title: 2, read: 1 };
 
 export interface ReviewTarget extends PrRef {
   /** The child session's createdAt (ISO): only a review submitted since counts as this agent's. */
@@ -63,7 +75,11 @@ interface ReviewStatusBase {
 /** What the seal, quest note and sidebar chip draw for a review child. */
 export type ReviewStatus =
   | (ReviewStatusBase & { kind: 'reviewing' })
-  | (ReviewStatusBase & { kind: 'unposted' })
+  | (ReviewStatusBase & {
+      kind: 'unposted';
+      /** The PR was merged or closed: nothing is owed on it any more. */
+      closed?: true;
+    })
   | (ReviewStatusBase & {
       kind: PostedReviewState;
       submittedAt: string;
@@ -113,13 +129,25 @@ export function deriveReviewStatus(record: ReviewRecord, active: boolean): Revie
   }
   if (record.failure) return { pr, kind: 'failed', reason: record.failure.reason };
   if (record.parked) return { pr, kind: 'failed', reason: 'The review is waiting for your permission to post.' };
-  return { pr, kind: active ? 'reviewing' : 'unposted' };
+  if (active) return { pr, kind: 'reviewing' };
+  return isFinishedState(record.github?.prState) ? { pr, kind: 'unposted', closed: true } : { pr, kind: 'unposted' };
 }
 
 /** Whether archiving the child should be questioned: it stopped with nothing on GitHub to show for it. */
 export function isReviewUnfinished(status: ReviewStatus | null | undefined): boolean {
-  return status?.kind === 'unposted' || status?.kind === 'failed';
+  return (status?.kind === 'unposted' && !status.closed) || status?.kind === 'failed';
 }
+
+/**
+ * Agent states in which a review child is still going, so no verdict is owed yet. The one
+ * definition for Agent View and the sidebar (renderer reviewRecords).
+ */
+export const REVIEW_ACTIVE_STATES: ReadonlySet<AgentState> = new Set<AgentState>([
+  'working',
+  'needs-you',
+  'waiting',
+  'paused',
+]);
 
 const PR_LABEL = (pr: PrRef) => `PR #${pr.number}`;
 
@@ -148,6 +176,7 @@ export function reviewStatusDetail(status: ReviewStatus): string {
     case 'reviewing':
       return `${PR_LABEL(status.pr)} - reviewing. Nothing posted on GitHub yet.`;
     case 'unposted':
+      if (status.closed) return `${PR_LABEL(status.pr)} - closed or merged with no review posted by this agent.`;
       return `${PR_LABEL(status.pr)} - verdict not posted. GitHub has no review from you on ${ref} since this agent started.`;
     case 'failed':
       return `${PR_LABEL(status.pr)} - posting the review failed: ${status.reason}`;
@@ -367,7 +396,31 @@ export function createdPullRequest(command: string, output: string): PrRef | nul
   return urls.length > 0 ? urls[urls.length - 1] : null;
 }
 
-/** `PR#123` / `PR #123` in a session title, the naming convention for review children. */
+/** Phrases about acting on review feedback, which name a fixer, not a reviewer. */
+const FIXING_FEEDBACK =
+  /\baddress(?:es|ed|ing)?[\s-]+(?:the\s+|all\s+)?(?:pr\s+)?review\b|\breview[\s-]+(?:comments?|feedback|threads?|findings|nits?|suggestions?)\b/gi;
+
+/**
+ * Whether a title or task outcome says the session reviews something: the word "review", outside
+ * phrases such as "address review" or "review comments" that mean fixing someone else's review.
+ */
+export function hasReviewIntent(text: string): boolean {
+  return /\breview\b/i.test(text.replace(FIXING_FEEDBACK, ' '));
+}
+
+/**
+ * The PR a review-intent text names: a PR URL, else `PR#n` resolved in `repo`. Null without the
+ * intent word, so `Fix PR #12 CI` or a `PR#n` naming convention alone never makes a reviewer.
+ */
+export function reviewIntentPr(text: string, repo: { owner: string; repo: string } | null): PrRef | null {
+  if (!hasReviewIntent(text)) return null;
+  const [url] = findPullRequestUrls(text);
+  if (url) return url;
+  const number = prNumberInTitle(text);
+  return number === null ? null : parsePullRequestTarget(String(number), repo);
+}
+
+/** `PR#123` / `PR #123` in a session title. Only meaningful beside review intent; see reviewIntentPr. */
 export function prNumberInTitle(title: string): number | null {
   const match = /\bPR\s*#\s*(\d+)\b/i.exec(title);
   const number = match ? Number(match[1]) : NaN;

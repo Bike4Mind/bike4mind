@@ -21,7 +21,12 @@ function shell(command: string, preview: string, status: ChatToolCall['status'] 
 
 const ok = (command: string) => shell(command, `$ ${command}\n(in /repo)\n\n[exit 0]\n[no output]`);
 
-function harness(sessions: Record<string, Partial<ReviewSessionInfo>>, path: string) {
+function harness(
+  sessions: Record<string, Partial<ReviewSessionInfo>>,
+  path: string,
+  options: { pausedUntil?: () => number } = {}
+) {
+  let clock = Date.parse('2026-12-01T12:00:00.000Z');
   const pending: (() => void)[] = [];
   const timers: PrTimers = {
     set: callback => {
@@ -49,7 +54,8 @@ function harness(sessions: Record<string, Partial<ReviewSessionInfo>>, path: str
         ? {
             sideChat: false,
             createdAt: STARTED,
-            title: 'agent',
+            // Review intent with no PR named, so a read links; tests about intent set their own.
+            title: 'Review the change',
             archived: false,
             workingDirectory: '/repo',
             ...info,
@@ -60,9 +66,14 @@ function harness(sessions: Record<string, Partial<ReviewSessionInfo>>, path: str
     emit: event => events.push(event),
     logger: { debug: vi.fn(), warn: vi.fn() },
     timers,
+    now: () => clock,
+    ...(options.pausedUntil && { pausedUntil: options.pausedUntil }),
   });
   return {
     tracker,
+    advance(ms: number) {
+      clock += ms;
+    },
     github,
     events,
     bindings,
@@ -131,12 +142,14 @@ describe('ReviewTracker', () => {
 
   it('marks a post parked at the approval gate, and clears it when the call ends', async () => {
     const h = harness({ child: { parentSessionId: 'root' } }, join(dir, 'r.json'));
-    h.tracker.observeToolStart('child', {
-      ...ok('gh pr review 42 -R acme/app --approve'),
-      status: 'awaiting-approval',
-    });
+    const parked = { ...ok('gh pr review 42 -R acme/app --approve'), status: 'awaiting-approval' as const };
+    h.tracker.observeToolStart('child', parked);
     await vi.waitFor(() => expect(h.last('child')?.parked).toBe(true));
-    h.tracker.observeToolEnd('child', shell('gh pr review 42 -R acme/app --approve', '', 'denied'));
+    // Another shell call ending meanwhile is not the parked one.
+    h.tracker.observeToolEnd('child', ok('ls'));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(h.last('child')?.parked).toBe(true);
+    h.tracker.observeToolEnd('child', { ...parked, status: 'denied', preview: '' });
     await vi.waitFor(() =>
       expect(h.last('child')).toMatchObject({ failure: { reason: 'The command that posts the review was denied.' } })
     );
@@ -150,6 +163,80 @@ describe('ReviewTracker', () => {
     h.tracker.observeToolEnd('child', ok('gh pr view 2'));
     h.tracker.observeToolEnd('child', ok('gh api repos/acme/app/pulls/3/reviews -f event=APPROVE'));
     await vi.waitFor(() => expect(h.last('child')?.target).toMatchObject({ number: 3, source: 'posted' }));
+  });
+
+  it('does not make a reviewer of a session that only reads a PR without review intent', async () => {
+    const h = harness(
+      {
+        fixer: { parentSessionId: 'root', title: '#88 | PR#4661 | realtime session lifetime' },
+        addresser: { parentSessionId: 'root', title: 'address review on PR#9' },
+        porter: { parentSessionId: 'root', title: 'Port PR#5', brief: 'Port the change in PR#5 to the new API' },
+      },
+      join(dir, 'r.json')
+    );
+    for (const id of ['fixer', 'addresser', 'porter']) {
+      h.tracker.observeToolEnd(id, ok('gh pr view 4661'));
+      h.tracker.turnSettled(id);
+    }
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(h.events.filter(event => event.record)).toEqual([]);
+  });
+
+  it('reads review intent and the PR from the task outcome too', async () => {
+    const h = harness(
+      { child: { parentSessionId: 'root', title: 'Worker 3', brief: 'Review https://github.com/acme/app/pull/77' } },
+      join(dir, 'r.json')
+    );
+    h.tracker.turnSettled('child');
+    await vi.waitFor(() => expect(h.last('child')?.target).toMatchObject({ number: 77, source: 'title' }));
+  });
+
+  it('keeps the PR the title names over a later read of another, but follows a post', async () => {
+    const h = harness({ child: { parentSessionId: 'root', title: 'Review PR#7' } }, join(dir, 'r.json'));
+    h.tracker.observeToolEnd('child', ok('gh pr diff 8'));
+    await vi.waitFor(() => expect(h.last('child')?.target).toMatchObject({ number: 7, source: 'title' }));
+    h.tracker.observeToolEnd('child', ok('gh pr view 9'));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(h.last('child')?.target.number).toBe(7);
+    h.tracker.observeToolEnd('child', ok('gh pr review 10 --comment -b ok'));
+    await vi.waitFor(() => expect(h.last('child')?.target).toMatchObject({ number: 10, source: 'posted' }));
+  });
+
+  it('drops the record once the session is bound to that PR as its author', async () => {
+    const h = harness({ child: { parentSessionId: 'root', title: 'Review PR#7' } }, join(dir, 'r.json'));
+    h.tracker.turnSettled('child');
+    await vi.waitFor(() => expect(h.last('child')?.target.number).toBe(7));
+    h.tracker.observeBinding('child', { ...REPO, number: 7, url: 'https://github.com/acme/app/pull/7' });
+    await vi.waitFor(() => expect(h.last('child')).toBeNull());
+    h.tracker.turnSettled('child');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(h.last('child')).toBeNull();
+  });
+
+  it('retries a repo lookup that found nothing after a minute', async () => {
+    const h = harness({ child: { parentSessionId: 'root', title: 'Review PR#7' } }, join(dir, 'r.json'));
+    h.github.repositoryAt.mockResolvedValueOnce(null as never);
+    h.tracker.turnSettled('child');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(h.last('child')).toBeUndefined();
+    h.tracker.turnSettled('child');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(h.github.repositoryAt).toHaveBeenCalledTimes(1);
+    h.advance(61_000);
+    h.tracker.turnSettled('child');
+    await vi.waitFor(() => expect(h.last('child')?.target.number).toBe(7));
+  });
+
+  it("waits out the PR monitor's rate-limit pause", async () => {
+    let pausedUntil = Infinity;
+    const h = harness({ child: { parentSessionId: 'root' } }, join(dir, 'r.json'), { pausedUntil: () => pausedUntil });
+    h.tracker.observeToolEnd('child', ok('gh pr view 42'));
+    await vi.waitFor(() => expect(h.last('child')).toBeDefined());
+    await h.fire();
+    expect(h.github.reviews).not.toHaveBeenCalled();
+    pausedUntil = 0;
+    h.tracker.turnSettled('child');
+    await h.tick();
   });
 
   it('never tracks a root session, a side chat, or a PR the session authored', async () => {

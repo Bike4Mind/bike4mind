@@ -6,7 +6,7 @@ import type { ChatSessionSummary } from '@shared/chat';
 import type { ReviewRecord, ReviewRecordEvent } from '@shared/reviewStatus';
 import { buildRoster } from './orchestrator/roster';
 import { renderSidebar } from './prRenderSupport';
-import { applyReviewEvents, reviewStatusForAgent, useReviewRecords } from './reviewRecords';
+import { applyReviewEvents, reviewStatusForAgent, reviewStatusForSession, useReviewRecords } from './reviewRecords';
 
 const RECORD: ReviewRecord = {
   target: {
@@ -33,6 +33,13 @@ describe('reviewStatusForAgent', () => {
     expect(reviewStatusForAgent(RECORD, 'needs-you')?.kind).toBe('reviewing');
     expect(reviewStatusForAgent(RECORD, 'done')?.kind).toBe('unposted');
     expect(reviewStatusForAgent(undefined, 'done')).toBeUndefined();
+  });
+
+  it('gives the sidebar the same answer for the same agent state', () => {
+    const session = { workerTask: undefined, lastOutcome: undefined };
+    expect(reviewStatusForSession(RECORD, session, 'processing')?.kind).toBe('reviewing');
+    expect(reviewStatusForSession(RECORD, session, 'needs-action')?.kind).toBe('reviewing');
+    expect(reviewStatusForSession(RECORD, session, undefined)?.kind).toBe('unposted');
   });
 });
 

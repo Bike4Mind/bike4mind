@@ -1265,7 +1265,7 @@ export function SessionList({
   const [query, setQuery] = useState('');
   const reviewRecords = useReviewRecords();
   const reviewOf = (session: ChatSessionSummary) =>
-    reviewStatusForSession(reviewRecords.get(session.id), statuses.get(session.id));
+    reviewStatusForSession(reviewRecords.get(session.id), session, statuses.get(session.id));
   const remoteMatches = useSessionSearch(query, searchSessions);
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const { results: historyResults, error: historyError } = useLocalHistory(query, sessions);

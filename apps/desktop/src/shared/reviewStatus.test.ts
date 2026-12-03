@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   createdPullRequest,
   deriveReviewStatus,
+  hasReviewIntent,
+  reviewIntentPr,
   isReviewUnfinished,
   needsRepository,
   prNumberInTitle,
@@ -184,5 +186,52 @@ describe('sameReviewRecord', () => {
     expect(sameReviewRecord(a, { ...a, parked: true })).toBe(false);
     expect(sameReviewRecord(a, null)).toBe(false);
     expect(sameReviewRecord(null, undefined)).toBe(true);
+  });
+});
+
+describe('review intent', () => {
+  const repo = { owner: 'acme', repo: 'app' };
+
+  it.each([
+    'Review PR#42',
+    'review | PR#42 | auth refactor',
+    'Code review of PR #42',
+    'reviewing? no: review PR#42 please',
+  ])('reads %s as a review of #42', title => {
+    expect(hasReviewIntent(title)).toBe(true);
+    expect(reviewIntentPr(title, repo)?.number).toBe(42);
+  });
+
+  it.each([
+    '#88 | PR#4661 | realtime session lifetime',
+    'Fix PR #12 CI',
+    'Port PR#5',
+    'address review on PR#9',
+    'Address-review PR#9',
+    'addressing review feedback on PR#9',
+    'Apply review comments to PR#9',
+    'Fix the review feedback on PR #9',
+    'Preview build for PR#9',
+  ])('does not read %s as a review', title => {
+    expect(reviewIntentPr(title, repo)).toBeNull();
+  });
+
+  it('takes a PR URL in the text over a bare number', () => {
+    expect(reviewIntentPr('Review https://github.com/other/thing/pull/7 (was PR#3)', repo)?.url).toBe(
+      'https://github.com/other/thing/pull/7'
+    );
+  });
+
+  it('has intent with no PR named', () => {
+    expect(hasReviewIntent('Review the open PR')).toBe(true);
+    expect(reviewIntentPr('Review the open PR', repo)).toBeNull();
+  });
+});
+
+describe('a review on a finished PR', () => {
+  it('is unposted but closed, and no longer unfinished', () => {
+    const status = deriveReviewStatus({ target: TARGET, github: { prState: 'MERGED', fetchedAt: 1 } }, false);
+    expect(status).toMatchObject({ kind: 'unposted', closed: true });
+    expect(isReviewUnfinished(status)).toBe(false);
   });
 });
