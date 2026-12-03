@@ -17,6 +17,7 @@ import {
   dataLakeRepository,
   dataLakeResearchConfigRepository,
   dataLakeAccessGrantRepository,
+  dataLakeGrantOfferRepository,
   userRepository,
   lakeConfigChangeEventRepository,
   lakeConfigSnapshotRepository,
@@ -294,7 +295,9 @@ describe('lake manage writes vs a concurrent grant revoke (replica set)', () => 
   });
 
   it('aborts a curator grant whose own grant was revoked mid-request, leaving no row for the grantee', async () => {
-    const { owner, curator, lake, s } = await seed('active');
+    // Same-org lake and reader, so the grant is written directly rather than sent as an offer.
+    const orgId = new mongoose.Types.ObjectId().toString();
+    const { owner, curator, lake, s } = await seed('active', orgId);
     const reader = await createUser('reader', s);
     const { repo, atGate, release } = pausingGrants();
     let attempts = 0;
@@ -315,6 +318,8 @@ describe('lake manage writes vs a concurrent grant revoke (replica set)', () => 
             dataLakes: dataLakeRepository,
             dataLakeAccessGrants: dataLakeAccessGrantRepository,
             users: userRepository,
+            organizations: { findMembershipOrgIds: async () => [orgId] },
+            grantOffers: dataLakeGrantOfferRepository,
             lakeConfigChangeEvents: lakeConfigChangeEventRepository,
           },
         }
