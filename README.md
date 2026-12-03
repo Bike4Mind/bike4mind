@@ -26,6 +26,8 @@ Bike4Mind is an AI-powered knowledge platform that wires a superset of AI techno
 - **Knowledge Engine** — RAG over your documents: smart chunking, vector search, collections, and tagging so agents can reason about what you know.
 - **Artifacts** — reusable snippets, documents, and visualizations produced by agents, with a built-in publish-and-share layer.
 
+Try the hosted service at **[app.bike4mind.com](https://app.bike4mind.com)**, or self-host the open core on your own infrastructure (below).
+
 ## Open core
 
 Bike4Mind is **open core**. The engine is public and self-hostable; the multi-tenant hosted service is our business.
