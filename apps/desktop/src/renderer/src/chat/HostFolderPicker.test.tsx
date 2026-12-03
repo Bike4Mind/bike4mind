@@ -36,6 +36,17 @@ const listings: Record<string, FolderListing> = {
 const byTestId = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const allByTestId = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
 const flush = () => act(async () => undefined);
+const pathInput = () => byTestId('host-folder-picker-path-input') as HTMLInputElement;
+const typePath = (value: string) =>
+  act(async () => {
+    const input = pathInput();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+const pressEnter = () =>
+  act(async () => {
+    pathInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
 
 let root: Root | null = null;
 
@@ -55,7 +66,11 @@ async function mount(source: FolderSource) {
 }
 
 const fakeSource = (overrides: Partial<FolderSource> = {}): FolderSource => ({
-  browse: vi.fn(async (_hostId: string, path?: string) => listings[path ?? '/home/me']),
+  browse: vi.fn(async (_hostId: string, path?: string) => {
+    const listing = listings[path ?? '/home/me'];
+    if (!listing) throw new Error(`No such folder: ${path}`);
+    return listing;
+  }),
   recent: vi.fn(async () => [{ path: '/srv/api', name: 'api' }]),
   ...overrides,
 });
@@ -72,7 +87,7 @@ describe('HostFolderPicker', () => {
     await mount(source);
     expect(source.browse).toHaveBeenCalledWith('devbox', undefined);
     expect(source.recent).toHaveBeenCalledWith('devbox');
-    expect(byTestId('host-folder-picker-path')?.textContent).toBe('/home/me');
+    expect(pathInput().value).toBe('/home/me');
     expect(allByTestId('host-folder-picker-entry').map(entry => entry.textContent)).toEqual(['appgit']);
     expect(allByTestId('host-folder-picker-recent-item').map(item => item.textContent)).toEqual(['api']);
   });
@@ -80,13 +95,51 @@ describe('HostFolderPicker', () => {
   it('walks into a folder, back up, and picks the folder it is in', async () => {
     const { onPick } = await mount(fakeSource());
     await act(async () => allByTestId('host-folder-picker-entry')[0].click());
-    expect(byTestId('host-folder-picker-path')?.textContent).toBe('/home/me/app');
+    expect(pathInput().value).toBe('/home/me/app');
     expect(byTestId('host-folder-picker-empty')).not.toBeNull();
     expect(byTestId('host-folder-picker-truncated')).not.toBeNull();
     await act(async () => byTestId('host-folder-picker-up-btn')?.click());
-    expect(byTestId('host-folder-picker-path')?.textContent).toBe('/home/me');
+    expect(pathInput().value).toBe('/home/me');
     await act(async () => byTestId('host-folder-picker-choose-btn')?.click());
     expect(onPick).toHaveBeenCalledWith('/home/me');
+  });
+
+  it('browses a typed path on Enter and keeps the listing when the host refuses one', async () => {
+    const source = fakeSource();
+    await mount(source);
+    await typePath('/home/me/app');
+    await pressEnter();
+    expect(source.browse).toHaveBeenLastCalledWith('devbox', '/home/me/app');
+    expect(pathInput().value).toBe('/home/me/app');
+    expect(byTestId('host-folder-picker-empty')).not.toBeNull();
+
+    await typePath('/nope');
+    await act(async () => byTestId('host-folder-picker-go-btn')?.click());
+    expect(byTestId('host-folder-picker-error')?.textContent).toContain('No such folder: /nope');
+    expect(pathInput().value).toBe('/nope');
+    expect(byTestId('host-folder-picker-truncated')).not.toBeNull();
+  });
+
+  it('browses the host home for an empty path', async () => {
+    const source = fakeSource();
+    await mount(source);
+    await act(async () => allByTestId('host-folder-picker-entry')[0].click());
+    await typePath('   ');
+    await pressEnter();
+    expect(source.browse).toHaveBeenLastCalledWith('devbox', undefined);
+    expect(pathInput().value).toBe('/home/me');
+  });
+
+  it('opens a typed path only once the host resolves it', async () => {
+    const { onPick } = await mount(fakeSource());
+    await typePath('/nope');
+    await act(async () => byTestId('host-folder-picker-choose-btn')?.click());
+    expect(onPick).not.toHaveBeenCalled();
+    expect(byTestId('host-folder-picker-error')).not.toBeNull();
+
+    await typePath(' /home/me/app ');
+    await act(async () => byTestId('host-folder-picker-choose-btn')?.click());
+    expect(onPick).toHaveBeenCalledWith('/home/me/app');
   });
 
   it('picks a recent folder in one click', async () => {

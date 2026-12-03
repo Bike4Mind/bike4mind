@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Alert from '@mui/joy/Alert';
+import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Chip from '@mui/joy/Chip';
 import DialogActions from '@mui/joy/DialogActions';
 import DialogContent from '@mui/joy/DialogContent';
 import DialogTitle from '@mui/joy/DialogTitle';
 import IconButton from '@mui/joy/IconButton';
+import Input from '@mui/joy/Input';
 import List from '@mui/joy/List';
 import ListItem from '@mui/joy/ListItem';
 import ListItemButton from '@mui/joy/ListItemButton';
@@ -35,7 +37,8 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
 /**
  * Picks a project folder on a host Desktop does not run on, where the native dialog cannot look.
  * Browses with `fs/browse` (directories only, starting at the host's home) and offers the host's
- * `project/recent` list first. The local host keeps the native dialog; see ProjectChip.
+ * `project/recent` list first; the path field also takes a typed path. The local host keeps the
+ * native dialog; see ProjectChip.
  */
 export function HostFolderPicker({
   hostId,
@@ -55,26 +58,50 @@ export function HostFolderPicker({
   const [recent, setRecent] = useState<readonly RecentFolder[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  // What the path field shows: the current folder until the user types over it.
+  const [draft, setDraft] = useState('');
   // Only the latest browse may apply: a slow answer for a folder the user already left must not
   // replace the one they are in.
   const latest = useRef(0);
 
+  /** Browses `path` (the host's home when omitted); resolves to the listing it applied, or null. */
   const browse = useCallback(
-    async (path?: string) => {
+    async (path?: string): Promise<FolderListing | null> => {
       const ticket = ++latest.current;
       setLoading(true);
       setError(null);
       try {
         const next = await source.browse(hostId, path);
-        if (ticket === latest.current) setListing(next);
+        if (ticket !== latest.current) return null;
+        setListing(next);
+        return next;
       } catch (cause) {
         if (ticket === latest.current) setError(message(cause));
+        return null;
       } finally {
         if (ticket === latest.current) setLoading(false);
       }
     },
     [hostId, source]
   );
+
+  useEffect(() => {
+    if (listing) setDraft(listing.path);
+  }, [listing]);
+
+  // The host expands `~` and relative paths; an empty field means its home.
+  const typedPath = () => draft.trim() || undefined;
+  const dirty = !!listing && draft.trim() !== listing.path;
+
+  const choose = async () => {
+    if (!listing) return;
+    if (!dirty) {
+      onPick(listing.path);
+      return;
+    }
+    const resolved = await browse(typedPath());
+    if (resolved) onPick(resolved.path);
+  };
 
   useEffect(() => {
     void browse();
@@ -96,7 +123,7 @@ export function HostFolderPicker({
       <ModalDialog data-testid="host-folder-picker" sx={{ width: 520, maxWidth: 'calc(100vw - 32px)' }}>
         <DialogTitle>Open folder on {hostLabel}</DialogTitle>
         <DialogContent sx={{ gap: 1 }}>
-          <Typography level="body-xs" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
             <IconButton
               size="sm"
               variant="plain"
@@ -107,10 +134,32 @@ export function HostFolderPicker({
             >
               <ArrowUpIcon />
             </IconButton>
-            <Typography component="span" level="body-xs" noWrap data-testid="host-folder-picker-path">
-              {listing?.path ?? ''}
-            </Typography>
-          </Typography>
+            <Input
+              size="sm"
+              value={draft}
+              disabled={loading}
+              placeholder="~"
+              onChange={event => setDraft(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void browse(typedPath());
+                }
+              }}
+              sx={{ flex: 1, minWidth: 0 }}
+              slotProps={{ input: { 'aria-label': 'Folder path', 'data-testid': 'host-folder-picker-path-input' } }}
+            />
+            <Button
+              size="sm"
+              variant="outlined"
+              color="neutral"
+              disabled={loading}
+              onClick={() => void browse(typedPath())}
+              data-testid="host-folder-picker-go-btn"
+            >
+              Go
+            </Button>
+          </Box>
           {error && (
             <Alert color="danger" size="sm" data-testid="host-folder-picker-error">
               {error}
@@ -181,7 +230,7 @@ export function HostFolderPicker({
         <DialogActions>
           <Button
             disabled={!listing || loading}
-            onClick={() => listing && onPick(listing.path)}
+            onClick={() => void choose()}
             data-testid="host-folder-picker-choose-btn"
           >
             Open this folder
