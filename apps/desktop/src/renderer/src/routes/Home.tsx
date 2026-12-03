@@ -51,19 +51,21 @@ export function Home({ launch = {} }: { launch?: LaunchRequest } = {}) {
   const launchScope = useRef<string | null>(null);
   if (state && state.status !== 'initializing' && !state.reauthRequired) {
     chatScope.current = `${state.environment.url}:${state.user?.id ?? 'device-local'}`;
+    // Latched once auth resolves: a local session mounts the shell earlier, under a placeholder
+    // scope that the resolved one replaces without changing whose window it is.
+    launchScope.current ??= chatScope.current;
   }
 
   // Signed in, the window belongs to the conversation; identity moves to the rail's avatar. A
   // session that expired under the user keeps it too, mounted in the same place so nothing in it
   // (the composer's draft above all) is torn down while they sign in again.
   if (showsShell(state, localChat)) {
-    launchScope.current ??= chatScope.current;
     return (
       <>
         <ChatShell
           key={chatScope.current}
           auth={state}
-          launch={launchScope.current === chatScope.current ? launchRequest : undefined}
+          launch={launchScope.current === null || launchScope.current === chatScope.current ? launchRequest : undefined}
           updateNotice={<AppUpdateNotice controller={update} contained />}
           onOpenModelServers={() =>
             void navigate({ to: '/settings', search: { section: 'models', setting: 'model-servers' } })

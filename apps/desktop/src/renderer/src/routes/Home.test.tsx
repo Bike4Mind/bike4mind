@@ -271,6 +271,21 @@ describe("Home opened with a launch request (Settings' rail)", () => {
     expect(shellLaunches.at(-1)).toBeUndefined();
   });
 
+  it('keeps the request for a local session whose auth resolves after the shell mounts', async () => {
+    let resolveState: (state: AuthState) => void = () => {};
+    (window as unknown as { b4m: { auth: { getState: () => Promise<AuthState> } } }).b4m.auth.getState = () =>
+      new Promise(resolve => {
+        resolveState = resolve;
+      });
+    setLocalChatActive(true);
+    await mount({ place: 'artifacts' });
+    expect(shellLaunches.at(-1)).toEqual({ place: 'artifacts' });
+
+    await act(async () => resolveState({ ...base, status: 'signed-out', user: null }));
+
+    expect(shellLaunches.at(-1)).toEqual({ place: 'artifacts' });
+  });
+
   it('leaves the URL alone without one', async () => {
     await mount();
 
