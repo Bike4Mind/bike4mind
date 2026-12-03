@@ -261,17 +261,17 @@ export const AccountCard = ({ name, typeLabel, credits, selected, onSelect, bare
   </Box>
 );
 
+const MORE_CHEVRON_ROTATION = {
+  phone: { open: 'rotate(90deg)', closed: 'rotate(-90deg)' },
+  side: { open: 'rotate(0deg)', closed: 'rotate(180deg)' },
+} as const;
+
 /**
  * Bottom-of-sidebar profile control: an always-visible card (avatar + name + account type) that
  * expands upward into the account switcher and account menu (Profile, Teams, Invite, Billing,
  * Help Center, Theme toggle, a "More" flyout, and Log Out). Replaces the old
  * footer icon row + the top AccountSelector dropdown.
  */
-const MORE_CHEVRON_ROTATION = {
-  phone: { open: 'rotate(90deg)', closed: 'rotate(-90deg)' },
-  side: { open: 'rotate(0deg)', closed: 'rotate(180deg)' },
-} as const;
-
 const ProfileMenu = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
