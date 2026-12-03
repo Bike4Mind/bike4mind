@@ -84,7 +84,6 @@ import {
   type SendBlockedReason,
 } from './sendBlockedReason';
 import { useOthersRunningTurn } from './othersRunningTurn';
-import OthersTurnNotice from './OthersTurnNotice';
 import { sendPromptViaComposer } from './sendPromptViaComposer';
 import { useModerationScanFallback } from './useModerationScanFallback';
 import { useRollDice } from './useRollDice';
@@ -634,7 +633,6 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
             onDismiss={affordableOffer.onDismiss}
           />
         )}
-        {othersTurnBy && <OthersTurnNotice userId={othersTurnBy} />}
         <LowCreditsWarning
           show={creditUi.lowCreditsNotice}
           currentCredits={effectiveCredits}
