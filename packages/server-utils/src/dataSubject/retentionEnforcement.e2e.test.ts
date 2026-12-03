@@ -6,7 +6,7 @@ import {
   settleAutoIndexBuilds,
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../packages/database/src/__test__/createMongoServer';
-import { DELETED_USER_NAME, DELETED_USER_OBJECT_ID } from './placeholder';
+import { DELETED_USER_NAME, DELETED_USER_OBJECT_ID, deletedUserValue } from './placeholder';
 import { enforceRetention } from './retentionEnforcement';
 import type { DataHolderRegistry } from './types';
 
@@ -18,6 +18,7 @@ const Ledger = mongoose.model(
       ownerType: { type: String, required: true },
       actor: { userId: String, name: { type: String, required: true } },
       campaign: String,
+      invoice: { type: String, required: true, unique: true },
     },
     { timestamps: true }
   )
@@ -35,6 +36,7 @@ const registry: DataHolderRegistry = {
         reason: 'Bookkeeping law',
         retention: { expiresBy: 'policy', years: 10, from: 'the financial year end', countsFrom: 'financialYearEnd' },
         alsoRedact: ['campaign'],
+        identifies: ['invoice'],
       },
       {
         path: 'actor.userId',
@@ -59,9 +61,16 @@ const LIVING = new mongoose.Types.ObjectId();
 // A numeric argument sets the id's timestamp; the rest stays unique.
 const idAt = (date: Date) => new mongoose.Types.ObjectId(Math.floor(date.getTime() / 1000));
 
-async function insertLedger(date: Date, fields: Record<string, unknown>) {
+async function insertLedger(date: Date, fields: Record<string, unknown>, updatedAt: Date = date) {
   const _id = idAt(date);
-  await Ledger.collection.insertOne({ _id, createdAt: date, updatedAt: date, ownerType: 'User', ...fields });
+  await Ledger.collection.insertOne({
+    _id,
+    createdAt: date,
+    updatedAt,
+    ownerType: 'User',
+    invoice: `invoice-${String(_id)}`,
+    ...fields,
+  });
   return _id;
 }
 
@@ -176,5 +185,53 @@ describe('enforceRetention', () => {
 
     expect(result.incomplete).toBe(true);
     expect((await Ledger.collection.findOne({}))?.ownerId).toEqual(ERASED);
+  });
+
+  it('counts from the anchor date, not from when the row was created', async () => {
+    // Created twelve years ago, last changed eight years ago: the 10-year financial period is still running.
+    const id = await insertLedger(TWELVE_YEARS_AGO, { ownerId: ERASED, actor: { name: 'Erased' } }, EIGHT_YEARS_AGO);
+
+    await run('enforce');
+
+    expect((await Ledger.collection.findOne({ _id: id }))?.ownerId).toEqual(ERASED);
+  });
+
+  it('gives each row its own value for a unique required field it redacts', async () => {
+    const first = await insertLedger(TWELVE_YEARS_AGO, { ownerId: ERASED, actor: { name: 'Erased' } });
+    const second = await insertLedger(TWELVE_YEARS_AGO, { ownerId: ERASED, actor: { name: 'Erased' } });
+
+    const result = await run('enforce');
+
+    expect(result.failures).toEqual([]);
+    expect(result.targets.find(target => target.path === 'ownerId')?.anonymized).toBe(2);
+    const invoices = [first, second].map(async id => (await Ledger.collection.findOne({ _id: id }))?.invoice);
+    const [firstInvoice, secondInvoice] = await Promise.all(invoices);
+    expect(firstInvoice).toMatch(/^redacted-/);
+    expect(firstInvoice).not.toBe(secondInvoice);
+  });
+
+  it('does not count a per-row placeholder as an erased person', async () => {
+    const rowId = new mongoose.Types.ObjectId();
+    await insertLedger(TWELVE_YEARS_AGO, {
+      ownerId: deletedUserValue(new mongoose.Types.ObjectId(), 'userId', rowId),
+      actor: { name: 'Erased' },
+    });
+
+    const result = await run('shadow');
+
+    expect(result.targets.find(target => target.path === 'ownerId')?.expired).toBe(0);
+  });
+
+  it('looks accounts up in the User collection by default', async () => {
+    const User = mongoose.models.User ?? mongoose.model('User', new Schema({}, { strict: false }));
+    await User.collection.insertOne({ _id: LIVING });
+    const living = await insertLedger(TWELVE_YEARS_AGO, { ownerId: LIVING, actor: { name: 'Living' } });
+    const erased = await insertLedger(TWELVE_YEARS_AGO, { ownerId: ERASED, actor: { name: 'Erased' } });
+
+    const result = await enforceRetention({ mode: 'enforce', now: NOW, registry, anchorFields });
+
+    expect(result.targets.find(target => target.path === 'ownerId')?.heldByLivingAccount).toBe(1);
+    expect((await Ledger.collection.findOne({ _id: living }))?.ownerId).toEqual(LIVING);
+    expect((await Ledger.collection.findOne({ _id: erased }))?.ownerId).toEqual(DELETED_USER_OBJECT_ID);
   });
 });

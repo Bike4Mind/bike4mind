@@ -2830,8 +2830,8 @@ export const API_SERVICE_GROUPS = {
     settings: [
       { key: 'EnableUserDeletionEmailNotification', order: 1 },
       { key: 'EnableUserDeletionSlackNotification', order: 2 },
-      { key: 'dataRetentionEnforcementMode', order: 4 },
       { key: 'CSMandCTAFlag', order: 3 },
+      { key: 'dataRetentionEnforcementMode', order: 4 },
       { key: 'defaultTags', order: 5 },
     ],
   },

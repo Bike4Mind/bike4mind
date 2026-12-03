@@ -57,7 +57,8 @@ export const aiHolders = {
   },
   CuratedCatalogVersion: {
     kind: 'holder',
-    // Published versions are append-only: the model rejects every update.
+    // Published versions are append-only: the model rejects every update. The retention job writes
+    // `publishedBy` through the raw collection once the period ends; it is not part of the signed manifest.
     references: [
       {
         path: 'publishedBy',

@@ -79,15 +79,15 @@ export type ErasureAction =
   | { action: 'retain'; reason: string; retention: RetentionPeriod; alsoRedact?: readonly string[] };
 
 /**
- * How long a retained record outlives the erasure request. `registry/retention.ts` holds the shared
- * periods, so a policy change is one edit.
- */
-/**
  * How a policy period's `from` maps onto the record's date field: the date itself, or the end of the
  * financial year that contains it.
  */
 export type RetentionCountsFrom = 'recordDate' | 'financialYearEnd';
 
+/**
+ * How long a retained record outlives the erasure request. `registry/retention.ts` holds the shared
+ * periods, so a policy change is one edit.
+ */
 export type RetentionPeriod =
   /**
    * A TTL index on `field` deletes the record `days` after that date. `dataHolderCoverage.test.ts`

@@ -123,7 +123,8 @@ export const infraHolders = {
     kind: 'holder',
     references: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
   },
-  // Append-only: the model rejects every update, so the entry cannot be anonymized in place. Free-text `summary`,
+  // Append-only: the model rejects every update, so erasure cannot anonymize the entry in place. The retention
+  // job (retentionEnforcement.ts) does, through the raw collection, once the period ends. Free-text `summary`,
   // `changes` and `details` are not scanned for the person.
   AdminAuditLog: {
     kind: 'holder',

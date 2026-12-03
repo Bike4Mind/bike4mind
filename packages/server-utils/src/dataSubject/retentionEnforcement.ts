@@ -27,7 +27,8 @@ export const RETENTION_ANCHOR_FIELDS: Readonly<Record<string, string>> = {
   AdminApproval: 'decidedAt',
   AdminAuditLog: 'occurredAt',
   AdminUserNote: 'updatedAt',
-  AdminUserNoteRevision: 'createdAt',
+  // A revision copies the note's createdAt; updatedAt is when its editor acted.
+  AdminUserNoteRevision: 'updatedAt',
   BillingEvent: 'updatedAt',
   CreditLot: 'updatedAt',
   CreditTransaction: 'updatedAt',
@@ -188,6 +189,15 @@ async function defaultExistingUserIds(ids: readonly mongoose.Types.ObjectId[]): 
   return new Set(users.map(user => String(user._id)));
 }
 
+/**
+ * A required field in a unique index (`ReferralSubscriptionReward.invoiceId`) cannot share one
+ * redacted value across rows, so it keeps the row id: the second write would otherwise hit E11000.
+ */
+function uniqueRedactedValue(path: string, instance: string, rowId: unknown): unknown {
+  if (instance === 'ObjectId') return deletedUserValue(DELETED_USER_OBJECT_ID, 'userId', rowId);
+  return `${String(redactedValue(path, instance))}-${String(rowId)}`;
+}
+
 /** The erased person's reference becomes the placeholder; the fields that describe them are cleared. */
 function anonymizeUpdate(
   target: RetentionTarget,
@@ -196,15 +206,16 @@ function anonymizeUpdate(
 ): mongoose.mongo.UpdateFilter<StoredDocument> {
   const schema = mongoose.model(target.model).schema;
   const { reference } = target;
-  const unique = uniqueIndexPaths(schema).has(reference.path);
+  const unique = uniqueIndexPaths(schema);
   const $set: Record<string, unknown> = {
-    [reference.path]: deletedUserValue(value, 'userId', unique ? document._id : undefined),
+    [reference.path]: deletedUserValue(value, 'userId', unique.has(reference.path) ? document._id : undefined),
   };
   const $unset: Record<string, ''> = {};
   for (const path of [...alsoRedactOf(reference), ...(reference.identifies ?? [])]) {
     const type = schema.path(path);
-    if (type?.isRequired) $set[path] = redactedValue(path, type.instance);
-    else $unset[path] = '';
+    if (!type?.isRequired) $unset[path] = '';
+    else if (unique.has(path)) $set[path] = uniqueRedactedValue(path, type.instance, document._id);
+    else $set[path] = redactedValue(path, type.instance);
   }
   return Object.keys($unset).length ? { $set, $unset } : { $set };
 }
@@ -221,7 +232,8 @@ async function enforceTarget(
     heldByLivingAccount: 0,
     anonymized: 0,
   };
-  // The ObjectId bound keeps the scan on the _id index: a record cannot be dated before it was created.
+  // The ObjectId bound keeps the scan on the _id index. It only ever delays: a row backfilled with an
+  // older date than its _id (an audit backfill) is enforced once its _id passes the cutoff too.
   const baseFilter = {
     ...whereFilter(reference),
     [anchorField]: { $lt: cutoff },
