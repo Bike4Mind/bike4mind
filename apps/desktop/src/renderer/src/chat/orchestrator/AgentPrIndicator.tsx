@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import Box from '@mui/joy/Box';
 import Tooltip from '@mui/joy/Tooltip';
 import type { PrIconStatus } from '@shared/prAttention';
@@ -7,7 +7,7 @@ import type { ViewAgent } from '@shared/viewSnapshot';
 import { openInSystemBrowser } from '../prLinks';
 import { prHeadline, prPageUrl } from '../prPlainWords';
 import { prIconLabel, PrStateIcon } from '../prStateStyle';
-import { AgentPrCard } from './AgentPrCard';
+import { AgentPrDetails, AgentPrLinkContext } from './AgentPrDetails';
 
 function displayState(state: string): PrDisplayState | undefined {
   const normalized = state.toLowerCase();
@@ -45,7 +45,7 @@ async function openPrPage(sessionId: string, pr: NonNullable<ViewAgent['pr']>): 
 
 /**
  * An agent's PR badge. A click opens the in-app details (`onOpen`), or the PR on GitHub where there are
- * none; hover or keyboard focus shows AgentPrCard, which spells the state out. Every event stops here so
+ * none; hover or keyboard focus shows the same AgentPrDetails the dialog does. Every event stops here so
  * the sprite or row under it does not also select or peek the agent.
  */
 export function AgentPrIndicator({
@@ -65,14 +65,15 @@ export function AgentPrIndicator({
 }) {
   const [cardOpen, setCardOpen] = useState(false);
   // Joy's Tooltip popper drops its own hover listeners, so the card keeps itself open while pointed at.
+  // React counts the CI menu's portal as inside the card, so pointing at the menu keeps it open too.
   const overCard = useRef(false);
+  const openLink = useContext(AgentPrLinkContext);
   if (!pr) return null;
   const status = iconStatus(pr);
   const label = status ? prIconLabel(pr.number, status) : `PR #${pr.number} - ${pr.state || 'Unknown'}`;
-  const openPage = () => {
+  const closeCard = () => {
     overCard.current = false;
     setCardOpen(false);
-    void openPrPage(agentId, pr).catch(() => undefined);
   };
   return (
     <Tooltip
@@ -97,24 +98,15 @@ export function AgentPrIndicator({
           onMouseEnter={() => {
             overCard.current = true;
           }}
-          onMouseLeave={() => {
-            overCard.current = false;
-            setCardOpen(false);
-          }}
+          onMouseLeave={closeCard}
+          data-testid="orchestrator-pr-card"
+          data-session-id={agentId}
+          sx={{ width: 440, maxWidth: 'calc(100vw - 32px)', display: 'flex', flexDirection: 'column', gap: 1 }}
         >
-          <AgentPrCard
+          <AgentPrDetails
             sessionId={agentId}
-            number={pr.number}
-            status={status ?? { state: 'draft' }}
-            onOpenDetails={
-              onOpen
-                ? () => {
-                    overCard.current = false;
-                    setCardOpen(false);
-                    onOpen();
-                  }
-                : undefined
-            }
+            onDismissed={closeCard}
+            onOpenLink={openLink && (url => openLink(agentId, url))}
           />
         </Box>
       }
@@ -125,13 +117,9 @@ export function AgentPrIndicator({
         onPointerDown={event => event.stopPropagation()}
         onClick={event => {
           event.stopPropagation();
-          if (onOpen) {
-            overCard.current = false;
-            setCardOpen(false);
-            onOpen();
-            return;
-          }
-          openPage();
+          closeCard();
+          if (onOpen) onOpen();
+          else void openPrPage(agentId, pr).catch(() => undefined);
         }}
         onKeyDown={event => {
           event.stopPropagation();

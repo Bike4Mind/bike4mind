@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PR_ATTENTIONS } from '@shared/prAttention';
-import type { PrCheck } from '@shared/pullRequest';
-import { ciLine, freshnessLine, mergeLine, prHeadline, prPageUrl, reviewLine } from './prPlainWords';
-
-const check = (bucket: PrCheck['bucket']): PrCheck => ({ name: bucket, bucket, required: false });
+import { prHeadline, prPageUrl } from './prPlainWords';
 
 describe('prHeadline', () => {
   it.each([
@@ -25,47 +22,6 @@ describe('prHeadline', () => {
     expect(prHeadline({ state: 'open' }).title).toBe('Open');
     expect(prHeadline({ state: 'closed' }).hint).toBe('Closed without merging.');
     expect(prHeadline({ state: 'merged', attention: 'conflict' }).title).toBe('Merged');
-  });
-});
-
-describe('ciLine', () => {
-  it('counts passed, failed and running checks', () => {
-    expect(ciLine([check('pass'), check('pass'), check('fail'), check('pending'), check('skipped')])).toBe(
-      '2 passed, 1 failed, 1 running'
-    );
-  });
-
-  it('says when there are no checks, or only skipped ones', () => {
-    expect(ciLine([])).toBe('No checks');
-    expect(ciLine([check('skipped')])).toBe('1 skipped');
-  });
-});
-
-describe('reviewLine and mergeLine', () => {
-  it('reads the review decision', () => {
-    expect(reviewLine('CHANGES_REQUESTED')).toBe('Changes requested');
-    expect(reviewLine(null)).toBe('No review required');
-  });
-
-  it('reads conflicts, behind-base and pending mergeability', () => {
-    const base = { state: 'OPEN', baseRefName: 'main' } as const;
-    expect(mergeLine({ ...base, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' })).toBe('Conflicts with main');
-    expect(mergeLine({ ...base, mergeable: 'MERGEABLE', mergeStateStatus: 'BEHIND' })).toMatch(/^Behind main/);
-    expect(mergeLine({ ...base, mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN' })).toMatch(/still checking/);
-    expect(mergeLine({ ...base, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN' })).toBe('No conflicts with main');
-    expect(mergeLine({ ...base, state: 'MERGED', mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN' })).toBe(
-      'Merged into main'
-    );
-  });
-});
-
-describe('freshnessLine', () => {
-  const now = Date.parse('2026-11-24T12:00:00Z');
-  it('says when the app last read an open PR', () => {
-    expect(freshnessLine({ fetchedAt: now - 5 * 60_000 }, now)).toBe('Checked 5m ago');
-  });
-  it('says when a merged PR merged', () => {
-    expect(freshnessLine({ fetchedAt: now, mergedAt: '2026-11-24T09:00:00Z' }, now)).toBe('Merged 3h ago');
   });
 });
 

@@ -11,6 +11,7 @@ import { keyframes } from '@mui/system';
 import { useCallback, useEffect, useMemo, useRef, type ReactNode, useState } from 'react';
 import { CaretDownIcon } from '../icons';
 import { AgentPeekDrawer } from './AgentPeekDrawer';
+import { AgentPrLinkContext } from './AgentPrDetails';
 import { AgentPrDialog } from './AgentPrDialog';
 import { playSoundEvent } from './chime';
 import { useAgentSoundEvents } from './soundEvents';
@@ -555,7 +556,7 @@ export function OrchestratorStage({
     />
   );
 
-  return (
+  const stage = (
     <Box
       data-testid="orchestrator-stage"
       data-agent-details-open={hasSelection && !settled ? 'true' : undefined}
@@ -810,6 +811,7 @@ export function OrchestratorStage({
       )}
     </Box>
   );
+  return <AgentPrLinkContext.Provider value={onOpenPrLink}>{stage}</AgentPrLinkContext.Provider>;
 }
 
 function PresentingBadge() {
