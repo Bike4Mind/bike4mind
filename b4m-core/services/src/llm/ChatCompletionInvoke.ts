@@ -176,6 +176,12 @@ export class ChatCompletionInvoke {
       timezone,
     } = ChatCompletionInvokeParamsSchema.parse(body);
 
+    // Settle this before any write: the retry branch below overwrites an existing quest's prompt and
+    // replies in place, and QuestStartBodySchema only rejects a blank message after that has run.
+    if (!message.trim()) {
+      throw new BadRequestError('Message cannot be empty');
+    }
+
     const admittedFileInputs = admitsPrivateFileInputs({ authOrigin, apiKeyId, fileInputsAllowed });
     const messageFileIds = admittedFileInputs ? requestedMessageFileIds : [];
     const fabFileIds = admittedFileInputs ? requestedFabFileIds : [];

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { NotFoundError } from '@bike4mind/utils';
+import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 
 // Only the two collaborators that reach out of process need mocking; the error classes and
 // helpers from @bike4mind/utils stay real so the code under test behaves normally.
@@ -83,6 +83,23 @@ describe('ChatCompletionInvoke retry path session binding', () => {
       invoke.invoke({ body: body as never, userId: 'user-A', authOrigin: 'session' })
     ).rejects.toBeInstanceOf(NotFoundError);
     expect(questsUpdate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['empty', ''],
+    ['whitespace-only', '  \n\t '],
+  ])('rejects an edited prompt that is %s before touching the quest', async (_label, message) => {
+    const { invoke, questsUpdate, invokeLambda } = makeHarness({
+      id: 'quest-1',
+      sessionId: SESSION,
+      prompt: 'original',
+    });
+
+    await expect(
+      invoke.invoke({ body: { ...body, message } as never, userId: 'user-A', authOrigin: 'session' })
+    ).rejects.toBeInstanceOf(BadRequestError);
+    expect(questsUpdate).not.toHaveBeenCalled();
+    expect(invokeLambda).not.toHaveBeenCalled();
   });
 
   it('proceeds with a legitimate same-session retry', async () => {
