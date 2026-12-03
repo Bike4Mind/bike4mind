@@ -11040,6 +11040,11 @@ const SCREEN_GUIDANCE: readonly string[] = [
   'see. To check a desktop app - an Electron dev build you started with bash_background, say -',
   'wait for its window to open, then capture it by title instead of guessing how it looks. A',
   'whole-screen capture asks the user first. For web pages use the browser tools.',
+  'To use an Electron app rather than only look at it, start it with app_launch instead of',
+  'bash_background (in a session with a folder), then app_snapshot and click and type by ref with',
+  'app_click and app_type, and check the result with app_screenshot. Drive the flow yourself instead',
+  'of asking the user to click through it. Only apps started that way can be driven; the user fills',
+  "password and one-time-code fields and decides the app's own permission prompts.",
 ];
 
 const SIMULATOR_GUIDANCE: readonly string[] = [
