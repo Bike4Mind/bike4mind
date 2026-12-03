@@ -7,6 +7,7 @@ import {
 } from '@bike4mind/common';
 import {
   createPlatformAttribution,
+  platformEnvironmentForStage,
   pricePlatformUsage,
   PlatformAccounting,
   PlatformAccountingPendingError,
@@ -272,5 +273,19 @@ describe('bounded platform recovery', () => {
       failed: [{ providerCallId: attempt.providerCallId, code: 'persistence_pending' }],
     });
     expect(markUnresolved).toHaveBeenCalledExactlyOnceWith(attempt.providerCallId, 'expired_intent', at);
+  });
+});
+
+describe('platform deployment environment', () => {
+  it.each([
+    ['production', 'production'],
+    ['prod', 'production'],
+    ['dev', 'staging'],
+    ['staging', 'staging'],
+    ['test', 'test'],
+    ['preview-example', 'development'],
+    ['local', 'development'],
+  ])('maps %s to %s', (stage, environment) => {
+    expect(platformEnvironmentForStage(stage)).toBe(environment);
   });
 });
