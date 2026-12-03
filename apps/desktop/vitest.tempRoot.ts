@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
-import { mkdtemp, readdir, rm, stat, utimes } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat, utimes } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { join, sep } from 'node:path';
 
@@ -71,18 +71,38 @@ export function sandboxedHome(): string {
 // Must stay in sync with the fixed temp folders shellHome() lists in src/main/chat/tools/shellScan.ts.
 const SHARED_TEMP_FOLDERS = ['/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp'];
 
+const isUnderSharedTemp = (path: string): boolean =>
+  SHARED_TEMP_FOLDERS.some(folder => physicalPath(path).startsWith(folder + sep));
+
+/**
+ * The account's cache folder, from the real account home (os.homedir() is redirected per test file).
+ * Not inside the checkout: fixtures there would inherit its git repo and its .claude settings.
+ */
+export function accountCacheFixtureRoot(): string {
+  const home = userInfo().homedir;
+  const cache =
+    process.platform === 'darwin'
+      ? join(home, 'Library', 'Caches')
+      : process.env.XDG_CACHE_HOME || join(home, '.cache');
+  return join(cache, 'b4m-desktop-test');
+}
+
 /**
  * A fresh folder for fixtures a shell scan must not read as a shared temp folder. It sits beside the
- * per-file temp roots, never in the account's home. Where the run root is itself under a fixed temp
- * folder (Linux's /tmp), it falls back to /dev/shm.
+ * per-file temp roots. Where the run root is itself under a fixed temp folder (Linux's /tmp, or a
+ * sandboxed macOS shell's TMPDIR under /private/tmp), it falls back to /dev/shm, then to a dedicated
+ * folder in the account's cache folder; never into the account's home itself.
  */
 export async function mkdtempOutsideTemp(prefix: string): Promise<string> {
   const runRoot = process.env[RUN_ROOT_ENV];
   if (!runRoot) throw new Error(`${RUN_ROOT_ENV} is not set: this helper only runs under the desktop vitest config.`);
-  const physical = realpathSync(runRoot);
-  const shared = SHARED_TEMP_FOLDERS.some(folder => physical.startsWith(folder + sep));
-  if (!shared) return mkdtemp(join(runRoot, prefix));
+  if (!isUnderSharedTemp(runRoot)) return mkdtemp(join(runRoot, prefix));
   if (existsSync('/dev/shm')) return mkdtemp(join('/dev/shm', `${RUN_ROOT_PREFIX}${prefix}`));
+  const cacheRoot = accountCacheFixtureRoot();
+  if (!isUnderSharedTemp(cacheRoot)) {
+    await mkdir(cacheRoot, { recursive: true });
+    return mkdtemp(join(cacheRoot, prefix));
+  }
   throw new Error(`No folder outside ${SHARED_TEMP_FOLDERS.join(', ')} to hold test fixtures: set TMPDIR to one.`);
 }
 

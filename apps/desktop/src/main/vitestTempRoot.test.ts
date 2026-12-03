@@ -5,9 +5,11 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  accountCacheFixtureRoot,
   RUN_ROOT_ENV,
   RUN_ROOT_PREFIX,
   STALE_ROOT_AGE_MS,
+  mkdtempOutsideTemp,
   removeDeadRunRoots,
   removeRoot,
   startRootHeartbeat,
@@ -34,6 +36,26 @@ describe('test temp root', () => {
     const child = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8' });
     expect(child.stdout.trim().split('\n')).toEqual([tmpdir(), homedir()]);
   });
+});
+
+describe('mkdtempOutsideTemp', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.runIf(process.platform === 'darwin' && !existsSync('/dev/shm'))(
+    'falls back to the account cache folder when the run root is under /private/tmp',
+    async () => {
+      vi.stubEnv(RUN_ROOT_ENV, '/private/tmp/b4m-desktop-run-0-unused');
+      const dir = await mkdtempOutsideTemp('b4m-outside-');
+      try {
+        expect(dirname(dir)).toBe(accountCacheFixtureRoot());
+        expect(dir.startsWith('/tmp/') || dir.startsWith('/private/tmp/')).toBe(false);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  );
 });
 
 describe('removeDeadRunRoots', () => {
