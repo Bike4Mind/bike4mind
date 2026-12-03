@@ -1,4 +1,4 @@
-import { ApiKeyScope, NotFoundError, assertFullAdmin } from '@bike4mind/common';
+import { ApiKeyScope, NotFoundError } from '@bike4mind/common';
 import { imageModerationIncidentRepository, userRepository } from '@bike4mind/database';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { adminApi } from '@server/middlewares/adminApi';
@@ -26,8 +26,7 @@ const handler = adminApi({
   const incidentId = req.query.id;
   const incident = isValidObjectId(incidentId) ? await imageModerationIncidentRepository.findById(incidentId) : null;
   if (!incident) throw new NotFoundError('Incident not found');
-  if (isValidObjectId(incident.userId)) await assertDelegateCanReadOwner(req.user, incident.userId);
-  else assertFullAdmin(req.user, 'open a moderation incident whose flagged user cannot be resolved');
+  await assertDelegateCanReadOwner(req.user, String(incident.userId));
 
   await recordAdminActionFromRequest(req, {
     action: 'moderation.incident.viewed',

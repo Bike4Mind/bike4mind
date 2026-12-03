@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import {
   AdminSupportAccessAction,
   assertCanActOnAdminTarget,
+  assertFullAdmin,
   isFullAdmin,
   ISessionDocument,
   type AdminPermissionRequirement,
@@ -145,6 +146,7 @@ export async function assertDelegateCanReadOwner(
   ownerUserId: string
 ): Promise<void> {
   if (isFullAdmin(actor)) return;
+  if (!isValidObjectId(ownerUserId)) assertFullAdmin(actor, 'read content whose owner cannot be resolved');
   await assertSupportReadableOwner(actor, ownerUserId);
 }
 
