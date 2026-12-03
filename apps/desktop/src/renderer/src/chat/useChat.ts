@@ -1291,12 +1291,16 @@ export function useConversation(
           }
         : null
     );
-    // A question left open by switching away keeps its text for when that chat is reopened.
+    // A question left open by switching away keeps its text and files for when that chat is reopened.
     const unanswered = localCopyRef.current;
-    if (unanswered?.prompt && unanswered.sessionId !== sessionId) {
+    const unansweredFiles = unanswered?.attachments ?? [];
+    if (unanswered && (unanswered.prompt || unansweredFiles.length > 0) && unanswered.sessionId !== sessionId) {
       backgroundReturned.set(unanswered.sessionId, [
         ...(backgroundReturned.get(unanswered.sessionId) ?? []),
-        refusedPrompt(unanswered.sessionId, unanswered.prompt),
+        {
+          ...refusedPrompt(unanswered.sessionId, unanswered.prompt ?? ''),
+          ...(unansweredFiles.length > 0 ? { attachments: [...unansweredFiles] } : {}),
+        },
       ]);
     }
     setLocalCopy(null);

@@ -67,9 +67,25 @@ describe('uploadWebFile', () => {
     expect(String(fetchImpl.mock.calls[0][0])).toBe('https://app.example.com/api/files/put/f1?token=t');
   });
 
-  it('refuses a plain-http upload URL off the API origin without sending the bytes', async () => {
+  it('refuses a plain-http upload URL when the API is on https, without sending the bytes', async () => {
     const { axios, post, fetchImpl, opts } = setup();
     post.mockResolvedValue({ data: { id: 'f1', upload_url: 'http://127.0.0.1:9000/put?sig=1' } });
+    expect(await uploadWebFile(axios, FILE, opts())).toMatchObject({ ok: false, refusal: 'failed' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('allows a plain-http object store on another port when the API is on http (self-host)', async () => {
+    const { axios, post, fetchImpl, opts } = setup();
+    axios.defaults.baseURL = 'http://localhost:3000';
+    post.mockResolvedValue({ data: { id: 'f1', upload_url: 'http://localhost:9000/bucket/f1?sig=1' } });
+    expect(await uploadWebFile(axios, FILE, opts())).toEqual({ ok: true, id: 'f1' });
+    expect(String(fetchImpl.mock.calls[0][0])).toBe('http://localhost:9000/bucket/f1?sig=1');
+  });
+
+  it('refuses a non-http upload URL scheme', async () => {
+    const { axios, post, fetchImpl, opts } = setup();
+    axios.defaults.baseURL = 'http://localhost:3000';
+    post.mockResolvedValue({ data: { id: 'f1', upload_url: 'file:///etc/passwd' } });
     expect(await uploadWebFile(axios, FILE, opts())).toMatchObject({ ok: false, refusal: 'failed' });
     expect(fetchImpl).not.toHaveBeenCalled();
   });

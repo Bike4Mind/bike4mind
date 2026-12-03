@@ -140,9 +140,12 @@ export async function uploadWebFile(
     // No Authorization: the presigned URL is the credential. A self-hosted server returns a
     // same-origin path, resolved against the API base the same way SharePublisher does.
     const target = new URL(upload_url, axios.defaults.baseURL ?? undefined);
-    // The bytes go only over https, or to the API's own origin (a self-hosted server on http).
-    const apiOrigin = axios.defaults.baseURL ? new URL(axios.defaults.baseURL).origin : null;
-    if (target.protocol !== 'https:' && target.origin !== apiOrigin) return refuse('failed');
+    // Never a downgrade: plain http only when the API itself is on http, as a self-hosted server with
+    // its object store on another http port is (S3_PRESIGN_ENDPOINT in SELF_HOST.md).
+    const apiProtocol = axios.defaults.baseURL ? new URL(axios.defaults.baseURL).protocol : 'https:';
+    if (target.protocol !== 'https:' && !(target.protocol === 'http:' && apiProtocol === 'http:')) {
+      return refuse('failed');
+    }
     let put: Response;
     try {
       put = await fetchImpl(target, {
