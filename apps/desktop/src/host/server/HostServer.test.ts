@@ -10,12 +10,18 @@ import {
   type HostResponse,
   type HostResult,
 } from '@shared/hostProtocol';
+import type { SkillsScope, SkillsState } from '@shared/skills';
 import { SessionEventLog } from '../../main/chat/SessionEventLog';
 import { LocalUsageService, type LocalUsageServiceDeps } from '../../main/usage/LocalUsageService';
 import { HostEventRelay } from './HostEventRelay';
 import { HostServer, pendingHostMethods, type HostServerRuntime } from './HostServer';
 
 const summary = (id: string): ChatSessionSummary => ({ id, title: id }) as ChatSessionSummary;
+const skillsState: SkillsState = {
+  skills: [{ name: 'lint', description: 'Lint.', source: 'global', filePath: '/home/.claude/skills/lint/SKILL.md' }],
+  projectDirectory: '/repo',
+  untrustedProject: null,
+};
 const status = (sessionId: string): ChatSessionStatusEvent => ({ sessionId, status: 'processing' });
 const token = (sessionId: string, text: string): ChatStreamEvent => ({
   type: 'delta',
@@ -104,6 +110,8 @@ function fakeRuntime(eventLog = new SessionEventLog({ epoch: 'epoch-1' })) {
     sendQueuedNow: vi.fn(),
     forgetRecentFolder: vi.fn(async () => []),
     inspectProject: vi.fn(async (directory: string) => ({ directory, isRepository: false, branches: [] })),
+    listSkills: vi.fn(async (_scope: SkillsScope) => skillsState),
+    setProjectSkillsTrusted: vi.fn(async (_scope: SkillsScope, _trusted: boolean, _expected: string) => skillsState),
     contextNotices: vi.fn((sessionId: string) =>
       sessionId === 's1' ? [{ kind: 'run-budget' as const, message: 'At 80%' }] : []
     ),
@@ -205,6 +213,10 @@ describe('HostServer', () => {
     ['client/focus', { extra: 1 }],
     ['session/turnCursor', { sessionId: '' }],
     ['usage/local', { window: 'last-year' }],
+    ['skills/list', { scope: { sessionId: 's1', draftDirectory: '/repo' } }],
+    ['skills/list', { scope: {} }],
+    ['skills/setProjectTrusted', { scope: { sessionId: 's1' }, trusted: 'yes', expectedProjectDirectory: '/repo' }],
+    ['skills/setProjectTrusted', { scope: { sessionId: 's1' }, trusted: true, expectedProjectDirectory: '' }],
     ['attachment/uploadBegin', { sessionId: 's1', name: 'a.txt' }],
     ['attachment/uploadBeginTruncated', { sessionId: 's1', name: 'a.txt', byteSize: 1 }],
     ['attachment/uploadChunk', { uploadId: 'u1', index: -1, data: 'aGk=' }],
@@ -233,6 +245,23 @@ describe('HostServer', () => {
         patch: { approvalMode: 'auto' },
       });
     expect(errorOf(response).code).toBe(HOST_ERROR_CODES.sessionNotFound);
+  });
+
+  describe('skills', () => {
+    it('lists through the runtime and wraps the state', async () => {
+      const { client, runtime } = serve();
+      expect(resultOf(await client().call('skills/list', { scope: { draftDirectory: '/repo' } }))).toEqual({
+        state: skillsState,
+      });
+      expect(runtime.listSkills).toHaveBeenCalledExactlyOnceWith({ draftDirectory: '/repo' });
+    });
+
+    it('trusts a project through the runtime with the folder the picker showed', async () => {
+      const { client, runtime } = serve();
+      const params = { scope: { sessionId: 's1' }, trusted: true, expectedProjectDirectory: '/repo' };
+      expect(resultOf(await client().call('skills/setProjectTrusted', params))).toEqual({ state: skillsState });
+      expect(runtime.setProjectSkillsTrusted).toHaveBeenCalledExactlyOnceWith({ sessionId: 's1' }, true, '/repo');
+    });
   });
 
   describe('session actions', () => {
