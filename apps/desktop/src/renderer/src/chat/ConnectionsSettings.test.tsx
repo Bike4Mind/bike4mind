@@ -191,6 +191,27 @@ describe('Connections page', () => {
     expect(bridge.management.added).toEqual(['gpu']);
   });
 
+  it('lists an alias added to the SSH config while the page was open once the window regains focus', async () => {
+    const bridge = await mountWith(null, {
+      aliases: [{ alias: 'gpu', hostId: null }],
+      descriptions: {
+        gpu: { alias: 'gpu', hostname: 'gpu.example.com', user: 'sam', port: 22 },
+        'qa-refresh-test': { alias: 'qa-refresh-test', hostname: '127.0.0.1', user: 'sam', port: 22 },
+      },
+    });
+    const aliasesShown = () => allByTestId('connections-alias').map(row => row.dataset.alias);
+    expect(aliasesShown()).toEqual(['gpu']);
+
+    vi.spyOn(bridge, 'sshAliases').mockResolvedValue([
+      { alias: 'gpu', hostId: null },
+      { alias: 'qa-refresh-test', hostId: null },
+    ]);
+    await act(async () => void window.dispatchEvent(new Event('focus')));
+    await settle();
+
+    expect(aliasesShown()).toEqual(['gpu', 'qa-refresh-test']);
+  });
+
   it('resolves every alias in one call to main', async () => {
     const bridge = chatBackedHostBridge({
       aliases: [
