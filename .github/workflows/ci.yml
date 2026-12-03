@@ -823,11 +823,13 @@ jobs:
         run: echo "SHARD_START_SECONDS=$(date +%s)" >> "$GITHUB_ENV"
 
       # The unit `test` script; the real-Mongo `test:integration` lanes run in their own step
-      # below. `matrix.shard.args` is set only on the client and data unit legs, where it carries
-      # `--shard=i/N`. It reaches vitest through turbo's own `--` (turbo then runs
-      # `pnpm run test --shard=i/N`, with no separator), never through a pnpm `--`: see the
-      # matrix entries above for why that is load-bearing. Turbo hashes the args, so each shard
-      # index has its own cache entry, and the file set it covers is a function of the hashed inputs.
+      # below. `matrix.shard.args` is set only on the sharded legs (client, data, services,
+      # server-utils, desktop), where it carries `--shard=i/N`; the server-utils legs also set
+      # `integration-args` for the step below. It reaches vitest through turbo's own `--`
+      # (turbo then runs `pnpm run test --shard=i/N`, with no separator), never through a
+      # pnpm `--`: see the matrix entries above for why that is load-bearing. Turbo hashes the
+      # args, so each shard index has its own cache entry, and the file set it covers is a
+      # function of the hashed inputs.
       #
       # `--only`: the full graph would also run every dependency's `build`, which core-build's
       # artifact already covers; the context file carries the dependency hashes --only drops.
