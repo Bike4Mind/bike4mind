@@ -5,7 +5,14 @@ import { failureForExit, type ProcessSpec } from '../processTransport';
 import type { HostArtifact } from './hostArtifact';
 import type { HostInstallDriver, InstallStepProgress } from './hostInstallDriver';
 import { installBlocker, parseHostProbe, type HostProbe } from './hostProbe';
-import { activateScript, INSTALL_PREFIX, installScript, PROBE_SCRIPT, STOP_DAEMON_SCRIPT } from './remoteScripts';
+import {
+  activateScript,
+  INSTALL_PREFIX,
+  installScript,
+  PROBE_SCRIPT,
+  pruneScript,
+  STOP_DAEMON_SCRIPT,
+} from './remoteScripts';
 import { runRemoteScript, type RemoteScriptResult } from './remoteShell';
 
 /** Thrown by HostInstaller; `failure` says what went wrong in terms the user can act on. */
@@ -146,6 +153,21 @@ export class HostInstaller implements HostInstallDriver {
       lockWaitSeconds: this.options.lockWaitSeconds,
     });
     await this.runInstallStep(alias, script, onProgress, false);
+  }
+
+  /**
+   * Removes every version but `keep` and the running daemon's. Does nothing on a machine whose
+   * probe found no Node.js the script could use to read the daemon's lock.
+   */
+  async pruneVersions(alias: string, keep: string, probe: HostProbe): Promise<void> {
+    if (installBlocker(probe, alias)) return;
+    const script = pruneScript({
+      version: keep,
+      nodePath: this.nodePathFor(probe, alias),
+      token: this.newToken(),
+      lockWaitSeconds: this.options.lockWaitSeconds,
+    });
+    await this.runInstallStep(alias, script, () => undefined, false);
   }
 
   /** The remote rule: the machine's system, a missing tar, and the Node.js its login shell finds. */

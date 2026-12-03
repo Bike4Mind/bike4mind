@@ -38,6 +38,7 @@ function setup(probe: HostProbe, options: { consent?: boolean; work?: HostRunnin
     install: vi.fn(async () => undefined),
     activate: vi.fn(async () => undefined),
     stopDaemon: vi.fn(async () => undefined),
+    pruneVersions: vi.fn(async () => undefined),
   };
   const consent = { value: options.consent ?? false };
   const progress: HostInstallProgressEvent[] = [];
@@ -349,6 +350,36 @@ describe('HostProvisioner.install and update', () => {
     expect(order(installer.activate)[0]).toBeLessThan(order(installer.stopDaemon)[0]);
     expect(installer.activate).toHaveBeenCalledWith('box', VERSION, expect.anything(), expect.any(Function));
     expect(phases()).toEqual(['preparing', 'probing', 'restarting', 'done']);
+  });
+
+  it("prunes the old daemon's version once the restart has stopped it, before reconnecting", async () => {
+    const { provisioner, installer, reconnect } = setup(machine({ daemon: { state: 'running', version: '1.0.0' } }));
+    await provisioner.update('h1', { force: false });
+    expect(installer.pruneVersions).toHaveBeenCalledWith('box', VERSION, expect.anything());
+    const order = (mock: { mock: { invocationCallOrder: number[] } }) => mock.mock.invocationCallOrder[0];
+    expect(order(installer.stopDaemon)).toBeLessThan(order(installer.pruneVersions));
+    expect(order(installer.pruneVersions)).toBeLessThan(order(reconnect));
+  });
+
+  it('still reports the update installed when pruning fails', async () => {
+    const { provisioner, installer, reconnect, phases } = setup(
+      machine({ daemon: { state: 'running', version: '1.0.0' } })
+    );
+    installer.pruneVersions.mockRejectedValueOnce(new Error('ssh dropped'));
+    await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
+      status: 'installed',
+      version: VERSION,
+      restarted: true,
+    });
+    expect(phases()).toEqual(['preparing', 'probing', 'restarting', 'done']);
+    expect(reconnect).toHaveBeenCalledWith('h1');
+  });
+
+  it('does not prune separately when no restart was needed', async () => {
+    const { provisioner, installer } = setup(machine(), { consent: true });
+    await provisioner.install('h1');
+    expect(installer.install).toHaveBeenCalled();
+    expect(installer.pruneVersions).not.toHaveBeenCalled();
   });
 
   it('interrupts running work only with force, without asking again', async () => {

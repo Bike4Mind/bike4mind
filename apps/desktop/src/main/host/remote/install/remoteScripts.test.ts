@@ -4,6 +4,7 @@ import {
   installScript,
   isUsableNodePath,
   launcherScript,
+  pruneScript,
   type InstallScriptInput,
 } from './remoteScripts';
 
@@ -62,6 +63,25 @@ describe('activateScript', () => {
 
   it('refuses a version that is not one', () => {
     expect(() => activateScript({ ...locked, version: '1.2.3.tmp' })).toThrow();
+  });
+});
+
+describe('pruneScript', () => {
+  const locked = { version: '1.2.3', nodePath: '/usr/local/bin/node', token: '0123456789abcdef' };
+
+  it("keeps the named version and the running daemon's, without switching the launcher", () => {
+    const script = pruneScript(locked);
+    expect(script).toContain("V='1.2.3'");
+    expect(script).toContain('if [ "$name" = "$V" ] || [ "$name" = "$running" ]; then continue; fi');
+    expect(script).not.toContain('phase activating');
+    expect(script).not.toContain('B4M_PAYLOAD_END');
+  });
+
+  it.each<[string, Partial<typeof locked>]>([
+    ['a version that is not one', { version: '1.2.3.tmp' }],
+    ['a short token', { token: 'abc' }],
+  ])('refuses %s', (_name, overrides) => {
+    expect(() => pruneScript({ ...locked, ...overrides })).toThrow();
   });
 });
 

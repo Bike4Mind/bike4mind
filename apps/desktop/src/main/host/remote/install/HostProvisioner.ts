@@ -281,6 +281,7 @@ export class HostProvisioner {
         if (!launcherOk) await installer.activate(alias, version, probe, emit);
         emit({ phase: 'restarting' });
         await installer.stopDaemon(alias);
+        await this.pruneQuietly(hostId, alias, kept, probe);
       }
       this.ready.add(hostId);
       emit({ phase: 'done', version: kept });
@@ -292,6 +293,16 @@ export class HostProvisioner {
       emit({ phase: 'failed', failure });
       this.options.log(`HOST ${hostId}: installing on ${alias} failed: ${failure.detail}`);
       return { status: 'failed', failure };
+    }
+  }
+
+  /** The update already succeeded; a version left behind only costs disk, so a failure is logged. */
+  private async pruneQuietly(hostId: string, alias: string, keep: string, probe: HostProbe): Promise<void> {
+    if (!this.options.installer.pruneVersions) return;
+    try {
+      await this.options.installer.pruneVersions(alias, keep, probe);
+    } catch (error) {
+      this.options.log(`HOST ${hostId}: could not remove old host versions on ${alias}: ${failureOf(error).detail}`);
     }
   }
 

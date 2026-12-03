@@ -313,6 +313,54 @@ describe('HostInstaller.install', () => {
     expect(installedVersions()).toEqual(['2.0.0']);
   });
 
+  it('leaves only the new version once an update has restarted the daemon and pruned', async () => {
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+    const hostLock = join(hostDirectory(), 'host.lock');
+    writeFileSync(hostLock, JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 }));
+
+    let previous = '1.0.0';
+    for (const version of ['2.0.0', '3.0.0']) {
+      const probe = await target.probe('test-host');
+      await target.install('test-host', artifact(version), probe, undefined, { activate: false });
+      await target.activate('test-host', version, probe);
+      expect(installedVersions()).toEqual([previous, version]);
+      // What stopDaemon leaves behind: the daemon gone, its lock with it.
+      rmSync(hostLock, { force: true });
+      await target.pruneVersions('test-host', version, probe);
+      expect(installedVersions()).toEqual([version]);
+      writeFileSync(hostLock, JSON.stringify({ pid: process.pid, version, startedAt: 0 }));
+      previous = version;
+    }
+    expect(runLauncher('version').stdout.trim()).toBe('3.0.0');
+    expect(lockHeld()).toBe(false);
+  });
+
+  it('pruneVersions keeps a version a live daemon still runs', async () => {
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+    writeFileSync(
+      join(hostDirectory(), 'host.lock'),
+      JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 })
+    );
+    const probe = await target.probe('test-host');
+    await target.install('test-host', artifact('2.0.0'), probe);
+
+    await target.pruneVersions('test-host', '2.0.0', probe);
+
+    expect(installedVersions()).toEqual(['1.0.0', '2.0.0']);
+  });
+
+  it('pruneVersions removes nothing when the version to keep is not installed', async () => {
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+
+    await target.pruneVersions('test-host', '2.0.0', await target.probe('test-host'));
+
+    expect(installedVersions()).toEqual(['1.0.0']);
+    expect(runLauncher('version').stdout.trim()).toBe('1.0.0');
+  });
+
   it('serializes concurrent installs to one machine through the remote lock', async () => {
     const first = installer();
     const second = installer();
