@@ -12,6 +12,8 @@ vi.mock('../hooks/useElevenLabsUsage', () => ({
   useElevenLabsUsage: (...args: unknown[]) => mockUseElevenLabsUsage(...args),
 }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mockNavigate }));
+const user = vi.hoisted(() => ({ current: { id: 'a1', isAdmin: true } as Record<string, unknown> }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: user.current }) }));
 vi.mock('recharts', async importOriginal => ({
   ...(await importOriginal<typeof import('recharts')>()),
   ResponsiveContainer: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -114,6 +116,17 @@ describe('ElevenLabsDashboard', () => {
     const { to, search } = mockNavigate.mock.calls[0][0];
     expect(to).toBe('/admin');
     expect(search({})).toMatchObject({ section: 'aiConfiguration', q: 'elevenLabsPlan' });
+  });
+
+  it('disables Edit plan settings for a support reader, who cannot open Admin Settings', () => {
+    user.current = { id: 'd1', isAdmin: false, adminPermissions: ['support:read'] };
+    try {
+      renderDashboard();
+      expect(screen.getByTestId('elevenlabs-plan-settings-btn')).toBeDisabled();
+      expect(screen.getByTestId('elevenlabs-plan-settings-blocked')).toBeInTheDocument();
+    } finally {
+      user.current = { id: 'a1', isAdmin: true };
+    }
   });
 });
 

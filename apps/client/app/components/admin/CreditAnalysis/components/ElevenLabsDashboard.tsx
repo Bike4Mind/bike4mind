@@ -37,6 +37,8 @@ import {
 import { useElevenLabsUsage } from '../hooks/useElevenLabsUsage';
 import { formatCredits } from '../utils/format';
 import { DailyAreaChart } from './DailyAreaChart';
+import { AdminTab } from '../../adminSidebarConfig';
+import { AdminTabAction } from '../../Models/AdminTabAction';
 
 export const PRODUCT_LABELS: Record<ElevenLabsProduct, string> = {
   text_to_speech: 'Text to speech',
@@ -160,14 +162,19 @@ export function ElevenLabsDashboard() {
         description="Estimated ElevenLabs plan credits and agent minutes used in a billing cycle on the platform key, by product, model, user and day."
         actions={
           <Stack direction="row" gap={1}>
-            <Button
-              variant="plain"
-              startDecorator={<SettingsIcon />}
-              onClick={() => void openPlanSettings()}
-              data-testid="elevenlabs-plan-settings-btn"
-            >
-              Edit plan settings
-            </Button>
+            <AdminTabAction tab={AdminTab.AdminSettings} testId="elevenlabs-plan-settings-blocked">
+              {disabled => (
+                <Button
+                  variant="plain"
+                  startDecorator={<SettingsIcon />}
+                  disabled={disabled}
+                  onClick={() => void openPlanSettings()}
+                  data-testid="elevenlabs-plan-settings-btn"
+                >
+                  Edit plan settings
+                </Button>
+              )}
+            </AdminTabAction>
             <Button
               variant="plain"
               startDecorator={<RefreshIcon />}

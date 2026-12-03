@@ -10,7 +10,7 @@ import { useSignupTimeseries } from './useSignupTimeseries';
  * Overview tile for the last 30 days of signups. The headline is the likely-legit count, so a bot
  * farm cannot inflate the number marketing reads; suspected signups are reported beside it.
  */
-export function NewSignupsTile({ onReview }: { onReview: () => void }) {
+export function NewSignupsTile({ onNavigate }: { onNavigate: (tab: AdminTab) => void }) {
   const query = useSignupTimeseries('30d');
   const totals = query.data?.totals;
 
@@ -41,7 +41,6 @@ export function NewSignupsTile({ onReview }: { onReview: () => void }) {
               {totals.unclassified > 0 && `, ${totals.unclassified.toLocaleString()} not classified`}
             </Typography>
           )}
-          {/* onReview opens the Users tab. */}
           <AdminTabAction tab={AdminTab.Users} testId="admin-dashboard-signups-review-blocked">
             {disabled => (
               <Button
@@ -49,7 +48,7 @@ export function NewSignupsTile({ onReview }: { onReview: () => void }) {
                 size="sm"
                 endDecorator={<ArrowForwardIcon />}
                 disabled={disabled}
-                onClick={onReview}
+                onClick={() => onNavigate(AdminTab.Users)}
                 sx={{ mt: 1, px: 0 }}
                 data-testid="admin-dashboard-signups-review-btn"
               >

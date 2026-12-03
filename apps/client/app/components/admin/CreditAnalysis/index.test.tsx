@@ -165,6 +165,24 @@ describe('CreditAnalyticsTab', () => {
     }
   });
 
+  it.each(['org-usage', 'ledger'])('hides the %s sub-tab from a delegate and lands its deep link on Economy', tab => {
+    user.current = { id: 'd1', isAdmin: false, adminPermissions: ['support:read'] };
+    search.creditTab = tab;
+    try {
+      render(
+        <CssVarsProvider theme={appTheme}>
+          <CreditAnalyticsTab />
+        </CssVarsProvider>
+      );
+      expect(screen.queryByTestId(`credit-analysis-${tab}-tab`)).toBeNull();
+      expect(screen.queryByTestId(`stub-${tab}`)).toBeNull();
+      expect(screen.getByTestId('stub-economy')).toBeInTheDocument();
+    } finally {
+      search.creditTab = undefined;
+      user.current = { id: 'a1', isAdmin: true };
+    }
+  });
+
   it('lands a delegate on Economy when a deep link names no known sub-tab', () => {
     user.current = { id: 'd1', isAdmin: false, adminPermissions: ['support:read'] };
     search.creditTab = 'users';

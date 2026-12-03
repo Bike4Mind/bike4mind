@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
-import { AdminTab } from './adminSidebarConfig';
 
 const { useAnalyticsOverview, useAnalyticsByCountry, useSpend, useSpendFeatures, useAdminRevenueTrend, pulseSpy } =
   vi.hoisted(() => {
@@ -32,8 +31,8 @@ vi.mock('./Revenue/useAdminRevenue', () => ({ useAdminRevenueTrend }));
 vi.mock('./AiAdvisory/AiAdvisoryStrip', () => ({ AiAdvisoryStrip: () => null }));
 vi.mock('./MorningBriefCard', () => ({ MorningBriefCard: () => <div data-testid="admin-morning-brief" /> }));
 vi.mock('./Signups/NewSignupsTile', () => ({
-  NewSignupsTile: ({ onReview }: { onReview: () => void }) => (
-    <button data-testid="admin-dashboard-signups-tile" onClick={onReview} />
+  NewSignupsTile: ({ onNavigate }: { onNavigate: (tab: number) => void }) => (
+    <button data-testid="admin-dashboard-signups-tile" onClick={() => onNavigate(-1)} />
   ),
 }));
 vi.mock('./Analytics/ActiveUsersSection', () => ({
@@ -139,10 +138,11 @@ describe('AdminDashboardTab', () => {
     expect(featureRange.to.toISOString()).toBe(spendWindow.dateTo);
   });
 
-  it('sends signup review to the Users tab', () => {
+  // The tile picks the tab itself (SignupActivityPanel.test.tsx); the dashboard only hands its navigator through.
+  it('hands its navigator to the signups tile', () => {
     const onNavigate = vi.fn();
     renderTab(onNavigate);
     fireEvent.click(screen.getByTestId('admin-dashboard-signups-tile'));
-    expect(onNavigate).toHaveBeenCalledWith(AdminTab.Users);
+    expect(onNavigate).toHaveBeenCalledWith(-1);
   });
 });

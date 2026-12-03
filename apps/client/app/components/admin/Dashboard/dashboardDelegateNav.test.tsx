@@ -35,7 +35,7 @@ function renderCards(onNavigate = vi.fn()) {
     <Wrapper>
       <PlatformHealthCard range="7d" spend={pending} onNavigate={onNavigate} />
       <RevenueMovementCard range="7d" revenue={pending} onNavigate={onNavigate} />
-      <NewSignupsTile onReview={() => onNavigate(AdminTab.Users)} />
+      <NewSignupsTile onNavigate={onNavigate} />
     </Wrapper>
   );
   return onNavigate;

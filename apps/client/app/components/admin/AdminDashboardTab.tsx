@@ -155,7 +155,7 @@ export default function AdminDashboardTab({ onNavigate }: AdminDashboardTabProps
         title="Signups"
         help="New accounts, in your local time. Likely legit excludes accounts the suspected-signup signals flag: one strong signal, such as a burst of accounts on one domain, machine-regular signup cadence or bot traffic, or two weaker ones, such as signing up during a signup spike and never coming back. Suspected accounts are counted separately and can be reviewed on the Users tab."
       >
-        <NewSignupsTile onReview={() => onNavigate(AdminTab.Users)} />
+        <NewSignupsTile onNavigate={onNavigate} />
       </Region>
     </Stack>
   );

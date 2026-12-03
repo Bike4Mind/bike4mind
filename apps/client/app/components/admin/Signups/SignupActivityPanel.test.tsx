@@ -17,6 +17,7 @@ vi.mock('./SignupChart', () => ({
 
 import { SignupActivityPanel } from './SignupActivityPanel';
 import { NewSignupsTile } from './NewSignupsTile';
+import { AdminTab } from '../adminSidebarConfig';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const wrap = (node: React.ReactNode) => render(<CssVarsProvider theme={appTheme}>{node}</CssVarsProvider>);
@@ -105,18 +106,18 @@ describe('SignupActivityPanel load failure', () => {
 describe('NewSignupsTile', () => {
   it('shows an alert and a placeholder headline when the load fails', () => {
     mocks.useSignupTimeseries.mockReturnValue({ data: undefined, isLoading: false, isError: true, refetch: vi.fn() });
-    wrap(<NewSignupsTile onReview={vi.fn()} />);
+    wrap(<NewSignupsTile onNavigate={vi.fn()} />);
     expect(screen.getByText('Signups could not be loaded. Open Users to retry.')).toBeTruthy();
     expect(screen.getByTestId('admin-dashboard-signups-legit').textContent).toBe('-');
   });
 
   it('headlines the likely-legit count, not the raw total', () => {
-    const onReview = vi.fn();
-    wrap(<NewSignupsTile onReview={onReview} />);
+    const onNavigate = vi.fn();
+    wrap(<NewSignupsTile onNavigate={onNavigate} />);
     expect(mocks.useSignupTimeseries).toHaveBeenCalledWith('30d');
     expect(screen.getByTestId('admin-dashboard-signups-legit').textContent).toBe('4');
     expect(screen.getByTestId('admin-dashboard-signups-suspected').textContent).toContain('26 suspected');
     fireEvent.click(screen.getByTestId('admin-dashboard-signups-review-btn'));
-    expect(onReview).toHaveBeenCalled();
+    expect(onNavigate).toHaveBeenCalledWith(AdminTab.Users);
   });
 });

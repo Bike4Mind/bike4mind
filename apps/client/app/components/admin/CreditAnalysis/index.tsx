@@ -18,6 +18,10 @@ import { useNavigate, useSearch } from '@tanstack/react-router';
 import { CreditEconomy } from './components/CreditEconomy';
 import { creditTabSearchValue, parseCreditTab } from './creditTabSearch';
 
+// User credits reads /api/users and Org usage and Ledger pick an org through /api/organizations; both scope a
+// delegate to their own reach, and the User credits adjust dialog is the full-admin path. Delegates land on Economy.
+const FULL_ADMIN_CREDIT_TABS: ReadonlySet<CreditAnalysisTab> = new Set(['users', 'org-usage', 'ledger']);
+
 export const CreditAnalyticsTab: React.FC = () => {
   const activeTab = useCreditAnalysisStore(state => state.activeTab);
   const setActiveTab = useCreditAnalysisStore(state => state.setActiveTab);
@@ -25,11 +29,9 @@ export const CreditAnalyticsTab: React.FC = () => {
   const navigate = useNavigate();
   const linkedTab = parseCreditTab(search.creditTab);
   const { currentUser } = useUser();
-  // User credits reads /api/users, which scopes a delegate to their own reach, and its adjust
-  // dialog is the full-admin path; delegates land on Economy instead.
-  const canManageUserCredits = isFullAdmin(currentUser);
+  const showFullAdminTabs = isFullAdmin(currentUser);
   const requestedTab = search.creditView === 'economy' ? 'economy' : (linkedTab ?? activeTab);
-  const selectedTab = requestedTab === 'users' && !canManageUserCredits ? 'economy' : requestedTab;
+  const selectedTab = !showFullAdminTabs && FULL_ADMIN_CREDIT_TABS.has(requestedTab) ? 'economy' : requestedTab;
 
   useEffect(() => {
     if (linkedTab) setActiveTab(linkedTab);
@@ -62,7 +64,7 @@ export const CreditAnalyticsTab: React.FC = () => {
           <Tab value="economy" data-testid="credit-analysis-economy-tab">
             Economy
           </Tab>
-          {canManageUserCredits && (
+          {showFullAdminTabs && (
             <Tab value="users" data-testid="credit-analysis-users-tab">
               User credits
             </Tab>
@@ -71,9 +73,11 @@ export const CreditAnalyticsTab: React.FC = () => {
           <Tab value="margins" data-testid="credit-analysis-margins-tab">
             Margins
           </Tab>
-          <Tab value="org-usage" data-testid="credit-analysis-org-usage-tab">
-            Org usage
-          </Tab>
+          {showFullAdminTabs && (
+            <Tab value="org-usage" data-testid="credit-analysis-org-usage-tab">
+              Org usage
+            </Tab>
+          )}
           <Tab value="api-usage" data-testid="credit-analysis-api-usage-tab">
             API usage
           </Tab>
@@ -83,9 +87,11 @@ export const CreditAnalyticsTab: React.FC = () => {
           <Tab value="elevenlabs" data-testid="credit-analysis-elevenlabs-tab">
             ElevenLabs
           </Tab>
-          <Tab value="ledger" data-testid="credit-analysis-ledger-tab">
-            Ledger
-          </Tab>
+          {showFullAdminTabs && (
+            <Tab value="ledger" data-testid="credit-analysis-ledger-tab">
+              Ledger
+            </Tab>
+          )}
           <Tab value="adjustments" data-testid="credit-analysis-adjustments-tab">
             Adjustments
           </Tab>
@@ -94,7 +100,7 @@ export const CreditAnalyticsTab: React.FC = () => {
         <TabPanel value="economy" sx={{ p: 0 }}>
           <CreditEconomy />
         </TabPanel>
-        {canManageUserCredits && (
+        {showFullAdminTabs && (
           <TabPanel value="users" sx={{ p: 0 }}>
             <UserCreditsManager />
           </TabPanel>
@@ -104,9 +110,11 @@ export const CreditAnalyticsTab: React.FC = () => {
           <MarginDashboard />
         </TabPanel>
 
-        <TabPanel value="org-usage" sx={{ p: 0 }}>
-          <UsageDashboard ownerType={CreditHolderType.Organization} />
-        </TabPanel>
+        {showFullAdminTabs && (
+          <TabPanel value="org-usage" sx={{ p: 0 }}>
+            <UsageDashboard ownerType={CreditHolderType.Organization} />
+          </TabPanel>
+        )}
 
         <TabPanel value="api-usage" sx={{ p: 0 }}>
           <PlatformUsageDashboard />
@@ -120,9 +128,11 @@ export const CreditAnalyticsTab: React.FC = () => {
           <ElevenLabsDashboard />
         </TabPanel>
 
-        <TabPanel value="ledger" sx={{ p: 0 }}>
-          <TransactionLedger />
-        </TabPanel>
+        {showFullAdminTabs && (
+          <TabPanel value="ledger" sx={{ p: 0 }}>
+            <TransactionLedger />
+          </TabPanel>
+        )}
 
         <TabPanel value="adjustments" sx={{ p: 0 }}>
           <CreditAdjustmentsAuditLink />
