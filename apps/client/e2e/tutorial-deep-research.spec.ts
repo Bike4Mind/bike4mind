@@ -94,8 +94,9 @@ test.describe('deep research tutorial', () => {
       .poll(() =>
         row.evaluate(el => {
           const box = el.getBoundingClientRect();
+          const target = el.closest('[data-tool-disabled]') ?? el;
           const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-          return top !== null && el.contains(top);
+          return top !== null && target.contains(top);
         })
       )
       .toBe(true);
