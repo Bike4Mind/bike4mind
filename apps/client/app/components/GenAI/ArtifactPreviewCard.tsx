@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Button, Card, Typography, Chip, Stack, IconButton, Tooltip } from '@mui/joy';
-import ShowMoreButton from '@client/app/components/common/ShowMoreButton';
+import ShowMoreButton, { showMoreLinesLabel } from '@client/app/components/common/ShowMoreButton';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import ExpandIcon from '@mui/icons-material/OpenInFullOutlined';
 import CopyIcon from '@mui/icons-material/ContentCopyOutlined';
@@ -481,7 +481,7 @@ const ArtifactPreviewCard: React.FC<ArtifactPreviewCardProps> = ({
             onToggle={() => setShowFullSource(v => !v)}
             // A one-line source that wraps (a serialised model) hides no LINES, so the
             // count would read "0 more lines"; that case keeps the bare label.
-            collapsedLabel={hiddenLineCount > 0 ? `Show ${hiddenLineCount} more lines` : undefined}
+            collapsedLabel={hiddenLineCount > 0 ? showMoreLinesLabel(hiddenLineCount) : undefined}
             testId={`${testIdPrefix}-artifact-show-more-btn`}
           />
         )}
