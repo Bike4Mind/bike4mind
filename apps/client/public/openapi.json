@@ -30247,6 +30247,7 @@
           "name": {
             "type": "string",
             "minLength": 1,
+            "pattern": "\\S",
             "description": "Unique among your live projects."
           },
           "description": {
@@ -32161,6 +32162,7 @@
           "name": {
             "type": "string",
             "minLength": 1,
+            "pattern": "\\S",
             "description": "Unique among your live projects."
           },
           "description": {

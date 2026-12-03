@@ -40,13 +40,21 @@ export const ProjectIdParamSchema = z.object({
   id: z.string().min(1),
 });
 
+export const PROJECT_NAME_REQUIRED_MESSAGE = 'Project name is required.';
+
+/** Rejects empty and whitespace-only names. Does not trim, so a padded name passes through unchanged. */
+export const ProjectNameSchema = z
+  .string()
+  .min(1, PROJECT_NAME_REQUIRED_MESSAGE)
+  .regex(/\S/, PROJECT_NAME_REQUIRED_MESSAGE);
+
 /**
  * Strict, so a camelCase `sessionIds`/`fileIds` (the SPA route's spelling) is a 422 rather than
  * silently dropped, which would create a project without the content the caller meant to attach.
  */
 export const CreateProjectRequestSchema = z
   .object({
-    name: z.string().min(1).describe('Unique among your live projects.'),
+    name: ProjectNameSchema.describe('Unique among your live projects.'),
     description: z.string().min(1),
     organization_id: z
       .string()
@@ -70,7 +78,7 @@ export type CreateProjectRequest = z.infer<typeof CreateProjectRequestSchema>;
 /** Strict for the same reason as the create body. Omitted fields are left unchanged. */
 export const UpdateProjectRequestSchema = z
   .object({
-    name: z.string().min(1).optional().describe('Unique among your live projects.'),
+    name: ProjectNameSchema.optional().describe('Unique among your live projects.'),
     description: z.string().min(1).optional(),
   })
   .strict();
