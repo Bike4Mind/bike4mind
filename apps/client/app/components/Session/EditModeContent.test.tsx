@@ -14,7 +14,7 @@ const renderEditor = (content: string) => {
       <EditModeContent content={content} onCancel={vi.fn()} onEdit={onEdit} />
     </CssVarsProvider>
   );
-  return { onEdit, textarea: screen.getByRole('textbox'), send: screen.getByTestId('edit-prompt-send-btn') };
+  return { onEdit, textarea: screen.getByRole('textbox'), send: screen.getByTestId('edit-mode-send-btn') };
 };
 
 describe('EditModeContent', () => {

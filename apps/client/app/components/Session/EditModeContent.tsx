@@ -9,7 +9,7 @@ export interface EditModeContentProps {
 
 const EditModeContent: FC<EditModeContentProps> = ({ content, onCancel, onEdit }) => {
   const [newContent, setNewContent] = useState(content);
-  // A whitespace-only edit would overwrite the turn with a prompt the server rejects.
+  // Shared by the prompt and reply editors: a blank prompt edit would overwrite the whole turn.
   const canSend = newContent.trim().length > 0;
 
   const buttonConfigs = [
@@ -35,12 +35,10 @@ const EditModeContent: FC<EditModeContentProps> = ({ content, onCancel, onEdit }
     },
     {
       label: 'Send',
-      onClick: () => {
-        if (canSend) onEdit(newContent);
-      },
+      onClick: () => onEdit(newContent),
       variant: 'solid' as const,
       disabled: !canSend,
-      testId: 'edit-prompt-send-btn',
+      testId: 'edit-mode-send-btn',
     },
   ];
 
