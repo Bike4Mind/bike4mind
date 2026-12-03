@@ -113,19 +113,37 @@ export function autoReviewPrompt(
     '',
     `Review PR #${snapshot.number} in ${snapshot.owner}/${snapshot.repo} again. If a review skill is available, use it.`,
   ];
+  const repoFlag = `-R ${snapshot.owner}/${snapshot.repo}`;
   if (previous && previous !== head) {
     lines.push(
-      `Focus on what changed since your last review: \`gh api repos/${snapshot.owner}/${snapshot.repo}/compare/${previous}...${head}\``,
-      `(or \`gh pr diff ${snapshot.number} -R ${snapshot.owner}/${snapshot.repo}\` for the whole PR), and check that`,
-      'each point you raised earlier was addressed.'
+      '',
+      'First decide whether the new changes address your last review:',
+      `1. List every finding from your last review: its body and the inline threads you started (\`gh pr view ${snapshot.number} ${repoFlag} --json reviews\`,`,
+      `   \`gh api repos/${snapshot.owner}/${snapshot.repo}/pulls/${snapshot.number}/comments\`). Findings may live only in the body, with no inline comments.`,
+      `2. Read what changed since then: \`gh api repos/${snapshot.owner}/${snapshot.repo}/compare/${previous}...${head}\``,
+      `   (or \`gh pr diff ${snapshot.number} ${repoFlag}\` for the whole PR), and the checks on the new head with \`gh pr checks ${snapshot.number} ${repoFlag}\`.`,
+      '3. For each finding, decide fixed, not fixed or unclear, from the code and checks, not from commit messages. A',
+      '   finding tied to a check that still fails is not fixed. Treat unclear as not fixed.'
     );
   } else {
-    lines.push(`Read the whole PR with \`gh pr diff ${snapshot.number} -R ${snapshot.owner}/${snapshot.repo}\`.`);
+    lines.push('', `Read the whole PR with \`gh pr diff ${snapshot.number} ${repoFlag}\`.`);
   }
+  const mayStayQuiet = reason === 'addressed' && !!previous && previous !== head;
   lines.push(
     '',
-    `Post the verdict with \`gh pr review ${snapshot.number} -R ${snapshot.owner}/${snapshot.repo}\` and one of`,
-    '`--approve`, `--request-changes` or `--comment`, with a body that says what you checked.',
+    `Post a verdict with \`gh pr review ${snapshot.number} ${repoFlag}\` and one of \`--approve\`,`,
+    '`--request-changes` or `--comment`, with a body that says what you checked, which findings are fixed and which still stand.',
+    'Approve only when every finding is fixed and you found nothing new.'
+  );
+  if (mayStayQuiet) {
+    lines.push(
+      '',
+      'If no finding is fixed and you found nothing new, do NOT post anything on GitHub: the author has not asked for',
+      'another review, and repeating the same verdict is noise. End the turn with a short note listing the findings',
+      `that are still open at ${short(head)}.`
+    );
+  }
+  lines.push(
     '',
     'Rules for this turn:',
     "- Do not push to the PR's branch or change its code; you are the reviewer.",

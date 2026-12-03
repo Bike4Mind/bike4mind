@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { PrBinding, PrSnapshot, PrViewerReview } from '@shared/pullRequest';
-import { AUTO_REVIEW_SETTLE_MS, autoReviewToolRefusal, autoReviewTrigger, planAutoReview } from './autoReview';
+import {
+  AUTO_REVIEW_SETTLE_MS,
+  autoReviewPrompt,
+  autoReviewToolRefusal,
+  autoReviewTrigger,
+  planAutoReview,
+} from './autoReview';
 import { REF, snapshot } from './prTestSupport';
 
 function review(overrides: Partial<PrViewerReview> = {}): PrViewerReview {
@@ -111,6 +117,23 @@ describe('planAutoReview', () => {
     expect(plan.prompt).toContain('compare/sha-1...sha-2');
     expect(plan.prompt).toContain('Attempt 1 of 3');
     expect(plan.prompt).toContain('gh pr review 611');
+  });
+
+  it('has the turn judge each finding and stay quiet when nothing was fixed after new commits', () => {
+    const prompt = autoReviewPrompt(reviewed({ headSha: 'sha-2' }), 'addressed', 1, 3);
+    expect(prompt).toContain('First decide whether the new changes address your last review');
+    expect(prompt).toContain('Findings may live only in the body');
+    expect(prompt).toContain('gh pr checks 611');
+    expect(prompt).toContain('not from commit messages');
+    expect(prompt).toContain('do NOT post anything on GitHub');
+    expect(prompt).toContain('still open at sha-2');
+  });
+
+  it('always posts when the author asked again or the review was dismissed', () => {
+    const moved = reviewed({ headSha: 'sha-2' });
+    expect(autoReviewPrompt(moved, 'rerequested', 1, 3)).not.toContain('do NOT post anything');
+    expect(autoReviewPrompt(moved, 'dismissed', 1, 3)).not.toContain('do NOT post anything');
+    expect(autoReviewPrompt(reviewed({ headSha: 'sha-2' }), 'rerequested', 1, 3)).toContain('gh pr review 611');
   });
 
   it('does nothing while off, or on an author binding', () => {
