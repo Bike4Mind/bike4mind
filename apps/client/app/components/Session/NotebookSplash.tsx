@@ -28,6 +28,10 @@ const SKY_LINE_FONT_SIZE = '13px';
 const SKY_LINE_GAP = 0.5;
 // On narrow screens the moon line's full-moon suffix wraps, so the box reserves one extra line there.
 const SKY_LINES_RESERVED = { desktop: 2, mobile: 3 };
+// The column's top offset follows the viewport only, not its content or the pane height, so a block arriving late
+// or the composer below resizing never moves what is already on screen. vh, not dvh, so a mobile toolbar
+// collapsing does not move it either.
+const SPLASH_TOP_OFFSET = 'calc(16px + 8vh)';
 
 // Shake animation for the magic 8-ball logo
 const shakeAnimation = keyframes`
@@ -739,6 +743,7 @@ const NotebookSplash: React.FC = () => {
 
   return (
     <Box
+      data-testid="notebook-splash-column"
       sx={{
         height: '100%',
         width: '100%',
@@ -747,9 +752,10 @@ const NotebookSplash: React.FC = () => {
         overflow: 'auto',
         display: 'flex',
         flexDirection: 'column',
-        justifyContent: 'center',
+        justifyContent: 'flex-start',
         alignItems: 'center',
-        py: { xs: 3, sm: 4 },
+        pt: SPLASH_TOP_OFFSET,
+        pb: { xs: 3, sm: 4 },
         px: { xs: 2, sm: 4 },
         gap: { xs: 3, sm: 3 },
       }}
@@ -830,8 +836,8 @@ const NotebookSplash: React.FC = () => {
             aria-hidden={skyGreeting ? undefined : true}
             sx={theme => ({
               mt: 1.5,
-              // Reserved from first paint: the splash column is centred, so a block arriving late would move
-              // the welcome card below it. Must match the lines' size, line height and gap.
+              // Reserved from first paint: a block arriving late would push the welcome card below it down.
+              // Must match the lines' size, line height and gap.
               minHeight: `calc(${isMobile ? SKY_LINES_RESERVED.mobile : SKY_LINES_RESERVED.desktop} * ${SKY_LINE_FONT_SIZE} * ${theme.typography['body-md'].lineHeight} + ${theme.spacing(SKY_LINE_GAP)})`,
             })}
           >
