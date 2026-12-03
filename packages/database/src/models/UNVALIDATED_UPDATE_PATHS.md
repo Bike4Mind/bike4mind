@@ -266,6 +266,7 @@ The table below remains the literal-update inventory, not proof that all databas
 | McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#claim` | schema | `runValidators` | writes "executing" |
 | McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#decline` | schema | `runValidators` | writes "declined" |
 | McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#expireIfDue` | schema | `runValidators` | writes "expired" |
+| McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#failIfStuck` | schema | `runValidators` | writes "failed" |
 | McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#withdraw` | schema | `runValidators` | writes "withdrawn" |
 | McpConnection | `auth.apiKey.scheme` | enum | `ai/McpConnectionModel.ts#McpConnectionRepository.setApiKey` | schema | `runValidators` | update call passes runValidators |
 | McpConnection | `authChallenge.resourceMetadataUrl` | maxlength | `ai/McpConnectionModel.ts#McpConnectionRepository.setPendingAuth` | schema | `runValidators` | update call passes runValidators |

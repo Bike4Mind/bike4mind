@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { randomUUID } from 'node:crypto';
 import mongoose, { Schema } from 'mongoose';
 
