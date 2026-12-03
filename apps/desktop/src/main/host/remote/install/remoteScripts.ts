@@ -402,7 +402,8 @@ if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
   # BusyBox ps has no -p; /proc names the process there.
   args=$(ps -p "$pid" -o args= 2>/dev/null || tr '\\000' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)
   case $args in
-    '') fail running "could not tell whether pid $pid in host.lock is the host daemon" ;;
+    # Empty also when the pid exited after kill -0; only a process still alive is a refusal.
+    '') if kill -0 "$pid" 2>/dev/null; then fail running "could not tell whether pid $pid in host.lock is the host daemon"; fi ;;
     *b4m-host*)
       kill -TERM "$pid" 2>/dev/null || true
       waited=0

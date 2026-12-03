@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HeadlessHostAuth } from '../auth/HeadlessHostAuth';
+import { type HeadlessHostAuth, VAULT_FILE_NAME } from '../auth/HeadlessHostAuth';
 import { HOST_EXIT_CODES } from './exitCodes';
 import { runSignOut } from './signOut';
 
@@ -37,13 +37,15 @@ describe('runSignOut', () => {
     expect(auth.dispose).toHaveBeenCalledTimes(1);
   });
 
-  it('gives up with failure when signing out does not finish in time', async () => {
+  it('gives up with failure and deletes the stored sign-in when signing out does not finish in time', async () => {
     const { auth, createAuth } = fakeAuth(() => new Promise(() => undefined));
     const log = logger();
+    writeFileSync(join(directory, VAULT_FILE_NAME), '{}');
     await expect(
       runSignOut({ dataDirectory: directory, version: '1.0.0', logger: log, createAuth, timeoutMs: 10 })
     ).resolves.toBe(HOST_EXIT_CODES.failure);
-    expect(log.warn).toHaveBeenCalledWith('signing out did not finish in time');
+    expect(log.warn).toHaveBeenCalledWith('signing out did not finish in time; deleting the stored sign-in');
+    expect(existsSync(join(directory, VAULT_FILE_NAME))).toBe(false);
     expect(auth.dispose).toHaveBeenCalledTimes(1);
   });
 });

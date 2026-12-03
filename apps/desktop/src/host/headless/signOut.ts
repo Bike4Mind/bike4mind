@@ -1,4 +1,6 @@
-import { createHeadlessHostAuth, type HeadlessHostAuthOptions } from '../auth/HeadlessHostAuth';
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createHeadlessHostAuth, type HeadlessHostAuthOptions, VAULT_FILE_NAME } from '../auth/HeadlessHostAuth';
 import { HOST_EXIT_CODES, type HostExitCode } from './exitCodes';
 import type { HostLogger } from './logging';
 
@@ -41,7 +43,10 @@ export async function runSignOut(options: SignOutOptions): Promise<HostExitCode>
       timeout,
     ]);
     if (outcome === 'timeout') {
-      logger.warn('signing out did not finish in time');
+      // AuthService clears the vault only after the logout request, and bin.ts exits right after
+      // this returns, so the request still pending would otherwise leave the sign-in stored.
+      logger.warn('signing out did not finish in time; deleting the stored sign-in');
+      await rm(join(dataDirectory, VAULT_FILE_NAME), { force: true });
       return HOST_EXIT_CODES.failure;
     }
     return HOST_EXIT_CODES.ok;

@@ -20,7 +20,8 @@ import { readSealedKeyIds } from './sealedKeyIds';
 import { createSecretServiceKeyStore } from './secretService/secretServiceKeyStore';
 import type { WrappingKeyStore } from './wrappingKeyStore';
 
-const VAULT_FILE_NAME = 'auth-vault.json';
+/** The stored sign-in, under the data directory. */
+export const VAULT_FILE_NAME = 'auth-vault.json';
 const OWNER_ONLY_FILE = 0o600;
 
 export type HostSignInStart = HostResult<'host/auth/start'>;
