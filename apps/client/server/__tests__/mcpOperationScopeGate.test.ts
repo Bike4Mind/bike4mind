@@ -70,8 +70,7 @@ vi.mock('@bike4mind/database', async orig => {
 });
 
 import { ApiKeyScope, CONTRACTS, MCP_API_KEY_SCOPES, type ApiKeyScopeValue } from '@bike4mind/common';
-// Source import: apps/client does not depend on the package, and the map is plain data.
-import { OPERATIONS } from '../../../../b4m-core/mcp-server/src/transport/operations';
+import { OPERATIONS } from '@bike4mind/mcp-server';
 import { MCP_KEY_REFUSED, PENDING_ROUTES, PUBLIC_OPERATIONS } from './mcpOperationScopeGateLedger';
 
 const PAGES_API = path.resolve(__dirname, '../../pages');
