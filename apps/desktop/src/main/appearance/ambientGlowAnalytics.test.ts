@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
+import { IPC_CHANNELS } from '@shared/ipc';
 
-vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() } }));
-vi.mock('../windows', () => ({ appWindows: () => [] }));
+const mocks = vi.hoisted(() => ({ handle: vi.fn(), appWindows: vi.fn((): unknown[] => []) }));
 
-import { recordAmbientGlowChoice } from './ambientGlowAnalytics';
+vi.mock('electron', () => ({ ipcMain: { handle: mocks.handle } }));
+vi.mock('../windows', () => ({ appWindows: mocks.appWindows }));
+vi.mock('../logger', () => ({ createMainLogger: () => ({ warn: vi.fn() }) }));
+
+import { recordAmbientGlowChoice, registerAmbientGlowAnalytics } from './ambientGlowAnalytics';
 
 const signedIn = (preset: 'hosted' | 'local' | 'custom', status = 'signed-in') =>
   ({ status, environment: { preset } }) as unknown as ReturnType<
@@ -27,7 +31,7 @@ describe('recordAmbientGlowChoice', () => {
   });
 
   it.each([
-    ['a self-hosted server', signedIn('local')],
+    ['the Local Dev server', signedIn('local')],
     ['a custom server', signedIn('custom')],
     ['a signed-out window', signedIn('hosted', 'signed-out')],
   ])('records nothing on %s', async (_label, state) => {
@@ -56,5 +60,34 @@ describe('recordAmbientGlowChoice', () => {
     );
     await expect(recordAmbientGlowChoice(deps, { enabled: true, source: 'prompt_dismissed' })).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('offline'));
+  });
+});
+
+describe('registerAmbientGlowAnalytics', () => {
+  it('records a choice only when it comes from one of the app windows', async () => {
+    const post = vi.fn(async () => ({}));
+    const auth = {
+      getState: () => signedIn('hosted'),
+      getApiClient: () => ({ post }),
+    };
+    registerAmbientGlowAnalytics(auth as never);
+    const [channel, handler] = mocks.handle.mock.calls[0] as [
+      string,
+      (event: { sender: object }, choice: unknown) => Promise<void> | undefined,
+    ];
+    expect(channel).toBe(IPC_CHANNELS.appearanceRecordAmbientGlowChoice);
+    const choice = { enabled: false, source: 'prompt' };
+    const sender = {};
+
+    mocks.appWindows.mockReturnValue([]);
+    await handler({ sender }, choice);
+    expect(post).not.toHaveBeenCalled();
+
+    mocks.appWindows.mockReturnValue([{ webContents: sender }]);
+    await handler({ sender }, choice);
+    expect(post).toHaveBeenCalledWith('/api/analytics/log-event', {
+      type: 'desktop_ambient_glow_choice',
+      metadata: { enabled: false, source: 'prompt' },
+    });
   });
 });
