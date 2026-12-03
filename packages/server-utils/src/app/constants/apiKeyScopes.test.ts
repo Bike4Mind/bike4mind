@@ -62,9 +62,13 @@ describe('apiKeyScopes catalog', () => {
       ApiKeyScope.FUNCTIONS_AUTHOR,
     ];
     for (const scope of mcpScopes) {
-      const endpoints = USER_API_KEY_SCOPES.find(s => s.value === scope)!.endpoints;
-      expect(endpoints, scope).toContain('POST /api/mcp (MCP keys only)');
-      expect(endpoints, scope).not.toContain('POST /api/mcp');
+      const row = USER_API_KEY_SCOPES.find(s => s.value === scope);
+      expect(row, scope).toBeDefined();
+      expect(row?.endpoints, scope).toContain('POST /api/mcp (MCP keys only)');
+    }
+    // Catches a scope added to the route later: the ledger regen lists it bare until it gets the hand entry.
+    for (const row of [...USER_API_KEY_SCOPES, ...ADMIN_ONLY_API_KEY_SCOPES]) {
+      expect(row.endpoints, row.value).not.toContain('POST /api/mcp');
     }
   });
 

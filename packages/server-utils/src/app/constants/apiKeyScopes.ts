@@ -19,6 +19,10 @@ export interface ApiKeyScopeOption {
   requiredEntitlement?: string;
 }
 
+// The hosted MCP route admits these scopes on MCP keys only (screenKey in
+// apps/client/server/mcp/hosted/credential.ts); the qualifier replaces the generated bare entry.
+const MCP_ENDPOINT = 'POST /api/mcp (MCP keys only)';
+
 /**
  * Single source of truth for the API key scopes a user can self-select when
  * creating a key (profile + admin modals + the Scopes documentation tab).
@@ -37,10 +41,6 @@ export interface ApiKeyScopeOption {
  * Built-in rows only; USER_API_KEY_SCOPES adds the rows premium overlays contribute. Each row's
  * `endpoints` here are hand-written supplements only; see withDerivedEndpoints for the rest.
  */
-// The hosted MCP route admits these scopes on MCP keys only (screenKey in
-// apps/client/server/mcp/hosted/credential.ts); the qualifier replaces the generated bare entry.
-const MCP_ENDPOINT = 'POST /api/mcp (MCP keys only)';
-
 const HAND_WRITTEN_USER_API_KEY_SCOPES: ApiKeyScopeOption[] = [
   {
     value: ApiKeyScope.READ_NOTEBOOKS,
