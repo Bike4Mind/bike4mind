@@ -18,6 +18,7 @@ import ModalDialog from '@mui/joy/ModalDialog';
 import Typography from '@mui/joy/Typography';
 import type { RecentFolder } from '@shared/chat';
 import { hostChat, type FolderListing } from '../host/hostChat';
+import { hostServes, useHostEntries } from '../host/hostRegistry';
 import { ArrowUpIcon, FolderIcon } from './icons';
 import { thinScrollbarSx } from './layout';
 
@@ -25,12 +26,17 @@ import { thinScrollbarSx } from './layout';
 export type FolderSource = {
   browse(hostId: string, path?: string): Promise<FolderListing>;
   recent(hostId: string): Promise<RecentFolder[]>;
+  createFolder(hostId: string, parent: string, name: string): Promise<{ path: string }>;
 };
 
 const hostFolderSource: FolderSource = {
   browse: (hostId, path) => hostChat.browseFolder(hostId, path),
   recent: hostId => hostChat.listRecentFolders(hostId),
+  createFolder: (hostId, parent, name) => hostChat.createFolder(hostId, parent, name),
 };
+
+// Mirrors the host's own check (host/fs/createDirectory.ts), so an obvious mistake costs no call.
+const isValidFolderName = (name: string) => name !== '' && name !== '.' && name !== '..' && !/[/\\\0]/.test(name);
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -46,6 +52,7 @@ export function HostFolderPicker({
   onPick,
   onClose,
   source = hostFolderSource,
+  canCreateFolder,
 }: {
   hostId: string;
   /** The host's name as the user knows it, for the title. */
@@ -53,13 +60,20 @@ export function HostFolderPicker({
   onPick: (path: string) => void;
   onClose: () => void;
   source?: FolderSource;
+  /** Whether to offer New folder; by default, whether the host serves fs/createDirectory. */
+  canCreateFolder?: boolean;
 }) {
+  const hostEntries = useHostEntries();
+  const offerNewFolder = canCreateFolder ?? hostServes(hostId, 'fs/createDirectory', hostEntries);
   const [listing, setListing] = useState<FolderListing | null>(null);
   const [recent, setRecent] = useState<readonly RecentFolder[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   // What the path field shows: the current folder until the user types over it.
   const [draft, setDraft] = useState('');
+  // The name being typed for a new folder; null while that field is closed.
+  const [newFolderName, setNewFolderName] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   // Only the latest browse may apply: a slow answer for a folder the user already left must not
   // replace the one they are in.
   const latest = useRef(0);
@@ -92,6 +106,26 @@ export function HostFolderPicker({
   // The host expands `~` and relative paths; an empty field means its home.
   const typedPath = () => draft.trim() || undefined;
   const dirty = !!listing && draft.trim() !== listing.path;
+
+  const createFolder = async () => {
+    if (!listing || newFolderName === null || creating) return;
+    const name = newFolderName.trim();
+    if (!isValidFolderName(name)) {
+      setError('A folder name cannot be empty, "." or "..", or contain / or \\.');
+      return;
+    }
+    setCreating(true);
+    setError(null);
+    try {
+      const created = await source.createFolder(hostId, listing.path, name);
+      setNewFolderName(null);
+      await browse(created.path);
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setCreating(false);
+    }
+  };
 
   const choose = async () => {
     if (!listing) return;
@@ -159,7 +193,68 @@ export function HostFolderPicker({
             >
               Go
             </Button>
+            {offerNewFolder && (
+              <Button
+                size="sm"
+                variant="plain"
+                color="neutral"
+                disabled={!listing || loading || newFolderName !== null}
+                onClick={() => {
+                  setError(null);
+                  setNewFolderName('');
+                }}
+                data-testid="host-folder-picker-new-folder-btn"
+              >
+                New folder
+              </Button>
+            )}
           </Box>
+          {newFolderName !== null && (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+              <Input
+                size="sm"
+                autoFocus
+                value={newFolderName}
+                disabled={creating}
+                placeholder="Folder name"
+                onChange={event => setNewFolderName(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    void createFolder();
+                  } else if (event.key === 'Escape') {
+                    // Closes this field, not the picker around it.
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setNewFolderName(null);
+                  }
+                }}
+                sx={{ flex: 1, minWidth: 0 }}
+                slotProps={{
+                  input: { 'aria-label': 'New folder name', 'data-testid': 'host-folder-picker-new-folder-input' },
+                }}
+              />
+              <Button
+                size="sm"
+                loading={creating}
+                disabled={loading}
+                onClick={() => void createFolder()}
+                data-testid="host-folder-picker-new-folder-create-btn"
+              >
+                Create
+              </Button>
+              <Button
+                size="sm"
+                variant="plain"
+                color="neutral"
+                disabled={creating}
+                onClick={() => setNewFolderName(null)}
+                data-testid="host-folder-picker-new-folder-cancel-btn"
+              >
+                Cancel
+              </Button>
+            </Box>
+          )}
           {error && (
             <Alert color="danger" size="sm" data-testid="host-folder-picker-error">
               {error}
