@@ -27,7 +27,7 @@ import { useAppVersion } from '@client/app/hooks/useAppVersion';
 import { useDesktopPromoEnabled } from '@client/app/hooks/useDesktopPromoEnabled';
 import { usePreferenceArenaEnabled } from '@client/app/hooks/usePreferenceArenaEnabled';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
-import { useIsTablet } from '@client/app/hooks/useIsMobile';
+import { useIsMobile, useIsTablet } from '@client/app/hooks/useIsMobile';
 import { useEntitlements } from '@client/app/hooks/data/entitlements';
 import { filterVisiblePremiumNavItems } from '@client/app/utils/premiumNav';
 import { premiumNavItems } from '@client/app/premium-generated/premiumNavItems.generated';
@@ -271,6 +271,7 @@ const ProfileMenu = () => {
   const navigate = useNavigate();
   const pathname = useLocation({ select: location => location.pathname });
   const isOverlay = useIsTablet();
+  const isPhone = useIsMobile();
   const setOpenSideNav = useNotebookLayout(s => s.setOpenSideNav);
   const theme = useTheme();
   const { setMode } = useColorScheme();
@@ -459,6 +460,8 @@ const ProfileMenu = () => {
             left: 0,
             right: 0,
             zIndex: 10001,
+            // The inline More list can add seven rows; scroll rather than push the top off a short screen.
+            ...(isPhone && { maxHeight: 'calc(100dvh - 96px)', overflowY: 'auto' }),
           })}
         >
           <Stack sx={{ gap: 1, p: 0.5 }}>
@@ -711,8 +714,14 @@ const ProfileMenu = () => {
                     fontSize: '18px',
                     color: 'text.tertiary',
                     transition: 'transform 0.2s ease',
-                    // Points right when closed; rotates to the open (left) state on expand.
-                    transform: moreOpen ? 'rotate(0deg)' : 'rotate(180deg)',
+                    // Desktop: points right, turning left on expand. Phone: the list expands inline, so down/up.
+                    transform: isPhone
+                      ? moreOpen
+                        ? 'rotate(90deg)'
+                        : 'rotate(-90deg)'
+                      : moreOpen
+                        ? 'rotate(0deg)'
+                        : 'rotate(180deg)',
                   }}
                 />
               }
@@ -730,11 +739,10 @@ const ProfileMenu = () => {
                   // 12px, one step softer than the main panel's 8px: the flyout floats clear of
                   // the panel rather than reading as part of it.
                   ...menuSurfaceSx(theme2, '12px'),
-                  position: 'absolute',
-                  left: 'calc(100% + 16px)',
-                  bottom: 0,
-                  minWidth: 220,
-                  zIndex: 10002,
+                  // Beside the panel it needs ~580px, so on a phone it expands inline under More instead.
+                  ...(isPhone
+                    ? { position: 'static', mt: 0.5 }
+                    : { position: 'absolute', left: 'calc(100% + 16px)', bottom: 0, minWidth: 220, zIndex: 10002 }),
                 })}
               >
                 <MenuRow
