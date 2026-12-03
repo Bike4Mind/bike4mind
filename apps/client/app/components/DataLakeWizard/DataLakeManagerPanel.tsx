@@ -18,6 +18,7 @@ import { toEditableLake } from './lakePage/toEditableLake';
 import type { DataLakeSettingsTab, EditableLake } from './DataLakeSettingsModal';
 import { DataLakeAccessModal } from './DataLakeAccessModal';
 import LakeOwnershipOffersBanner from './LakeOwnershipOffersBanner';
+import LakeGrantOffersBanner from './LakeGrantOffersBanner';
 import { FallbackLakeSettingsModal } from './FallbackLakeSettingsModal';
 import type { EditableFallbackLake } from './FallbackLakeSettingsModal';
 import TaxonomyReviewPanel from './TaxonomyReviewPanel';
@@ -188,6 +189,7 @@ export default function DataLakeManagerPanel() {
       sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, overflow: 'hidden', p: '12px' }}
     >
       <LakeOwnershipOffersBanner />
+      <LakeGrantOffersBanner />
       <Box
         sx={{
           display: 'flex',

@@ -15,6 +15,8 @@ import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessConte
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
 import { firstQueryValue } from '@bike4mind/server-utils/dataLakes/firstQueryValue';
+import { lakeGrantOfferDb } from '@server/dataLakes/lakeGrantOfferDb';
+import { sendLakeGrantOfferEmail } from '@server/utils/dataLakeGrantOfferNotifier';
 
 const GrantInput = z.object({
   principalType: z.enum(DATA_LAKE_PRINCIPAL_TYPES),
@@ -78,11 +80,29 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_SHARE_SCOPES })
           dataLakes: dataLakeRepository,
           dataLakeAccessGrants: dataLakeAccessGrantRepository,
           users: userRepository,
+          organizations: lakeGrantOfferDb.organizations,
+          grantOffers: lakeGrantOfferDb.grantOffers,
           ...lakeConfigAuditDb,
         },
         logger: req.logger,
       });
     });
+
+    // After commit: a recipient outside the lake's organization was sent an offer, not a grant.
+    if (data.pendingOffer && data.role !== 'owner') {
+      const offererName = req.user?.name || req.user?.username;
+      await sendLakeGrantOfferEmail(
+        {
+          kind: 'offered',
+          toUserId: data.principalId,
+          dataLakeId: id,
+          role: data.role,
+          expiresAt: data.pendingOffer.expiresAt,
+          ...(offererName ? { counterpartName: offererName } : {}),
+        },
+        { logger: req.logger }
+      );
+    }
 
     return res.json({ data });
   })
@@ -107,6 +127,8 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_SHARE_SCOPES })
           dataLakes: dataLakeRepository,
           dataLakeAccessGrants: dataLakeAccessGrantRepository,
           users: userRepository,
+          organizations: lakeGrantOfferDb.organizations,
+          grantOffers: lakeGrantOfferDb.grantOffers,
           ...lakeConfigAuditDb,
         },
         logger: req.logger,

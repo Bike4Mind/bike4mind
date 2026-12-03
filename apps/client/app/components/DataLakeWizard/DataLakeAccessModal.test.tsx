@@ -37,6 +37,8 @@ vi.mock('@client/app/hooks/data/dataLakes', () => ({
   useLakeOwnershipCandidates: () => mockState.candidates,
   useTransferLakeOwnership: () => ({ mutateAsync: transferMutate, isPending: false }),
   useCancelLakeOwnershipOffer: () => ({ mutateAsync: cancelOfferMutate, isPending: false }),
+  useLakePendingGrantOffers: () => ({ data: [] }),
+  useCancelLakeGrantOffer: () => ({ mutate: vi.fn(), isPending: false }),
   useGrantLakeAccess: () => ({ mutateAsync: grantMutate, isPending: false }),
   useRevokeLakeAccess: () => ({
     mutateAsync: revokeMutate,

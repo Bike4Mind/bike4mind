@@ -27,6 +27,8 @@ const makeAdapters = (
     usersByEmail?: { id: string }[];
     removed?: boolean;
     stampError?: Error;
+    /** The recipient's org memberships; defaults to the lake's org, so grants land instantly. */
+    recipientOrgIds?: string[];
   } = {}
 ) => {
   const matchingUsers =
@@ -34,6 +36,7 @@ const makeAdapters = (
   const upsertGrant = vi.fn(async (input: never) => grantRow(input));
   const removeGrant = vi.fn(async () => over.removed !== false);
   const record = vi.fn(async () => undefined);
+  const createOffer = vi.fn(async (input: Record<string, unknown>) => ({ id: 'offer1', ...input }));
   const updateLake = vi.fn(async () => {
     if (over.stampError) throw over.stampError;
     return lake();
@@ -43,6 +46,7 @@ const makeAdapters = (
     removeGrant,
     record,
     updateLake,
+    createOffer,
     // The resolved (lake, grants) pair the API route reads from its access gate and hands to the
     // door, spread into each call below so the real argument order stays visible at the call site.
     lakeArgs: [
@@ -59,6 +63,13 @@ const makeAdapters = (
         users: { findAllByEmailsOrUsernames: vi.fn(async () => matchingUsers) },
         lakeConfigChangeEvents: { record },
         dataLakes: { update: updateLake },
+        organizations: { findMembershipOrgIds: vi.fn(async () => over.recipientOrgIds ?? ['org1']) },
+        grantOffers: {
+          create: createOffer,
+          findPendingFor: vi.fn(async () => null),
+          expirePendingFor: vi.fn(async () => 0),
+          resolve: vi.fn(async () => null),
+        },
       },
     } as never,
   };
@@ -452,6 +463,87 @@ describe('grantLakeAccess', () => {
       without.adapters
     );
     expect(without.upsertGrant.mock.calls[0]![0]).not.toHaveProperty('expiresAt');
+  });
+});
+
+describe('grantLakeAccess - recipients outside the lake organization', () => {
+  it('sends an offer instead of writing a grant, and records no audit row', async () => {
+    const { adapters, lakeArgs, upsertGrant, record, createOffer, updateLake } = makeAdapters({
+      recipientOrgIds: ['otherOrg'],
+    });
+    const result = await grantLakeAccess(
+      owner,
+      ...lakeArgs,
+      { principalType: 'user', principalEmail: 'u1@b.c', role: 'curator' },
+      adapters
+    );
+    expect(upsertGrant).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+    expect(updateLake).not.toHaveBeenCalled();
+    expect(createOffer).toHaveBeenCalledWith(
+      expect.objectContaining({ recipientUserId: 'u1', role: 'curator', offeredByUserId: 'creator', status: 'pending' })
+    );
+    expect(result.pendingOffer?.id).toBe('offer1');
+  });
+
+  it('offers on a personal lake too, which has no organization to be inside', async () => {
+    const { adapters, lakeArgs, upsertGrant, createOffer } = makeAdapters({
+      lakeDoc: lake({ organizationId: undefined }),
+    });
+    await grantLakeAccess(
+      owner,
+      ...lakeArgs,
+      { principalType: 'user', principalEmail: 'u1@b.c', role: 'reader' },
+      adapters
+    );
+    expect(upsertGrant).not.toHaveBeenCalled();
+    expect(createOffer).toHaveBeenCalled();
+  });
+
+  it('applies a downgrade of an existing cross-org grant at once: it confers nothing new', async () => {
+    const { adapters, lakeArgs, upsertGrant, createOffer } = makeAdapters({
+      recipientOrgIds: [],
+      existing: grantRow({ principalId: 'u1', role: 'curator' }),
+    });
+    await grantLakeAccess(
+      owner,
+      ...lakeArgs,
+      { principalType: 'user', principalEmail: 'u1@b.c', role: 'reader' },
+      adapters
+    );
+    expect(createOffer).not.toHaveBeenCalled();
+    expect(upsertGrant).toHaveBeenCalled();
+  });
+
+  it('offers an upgrade of an existing cross-org reader to curator', async () => {
+    const { adapters, lakeArgs, upsertGrant, createOffer } = makeAdapters({
+      recipientOrgIds: [],
+      existing: grantRow({ principalId: 'u1', role: 'reader' }),
+    });
+    await grantLakeAccess(
+      owner,
+      ...lakeArgs,
+      { principalType: 'user', principalEmail: 'u1@b.c', role: 'curator' },
+      adapters
+    );
+    expect(upsertGrant).not.toHaveBeenCalled();
+    expect(createOffer).toHaveBeenCalled();
+  });
+
+  it('applies a self-grant at once and marks it acknowledged', async () => {
+    const { adapters, lakeArgs, upsertGrant, createOffer } = makeAdapters({
+      userByEmail: { id: 'creator' },
+      recipientOrgIds: [],
+      lakeDoc: lake({ createdByUserId: 'someoneElse' }),
+    });
+    await grantLakeAccess(
+      { userId: 'creator', isAdmin: true },
+      ...lakeArgs,
+      { principalType: 'user', principalEmail: 'me@b.c', role: 'reader' },
+      adapters
+    );
+    expect(createOffer).not.toHaveBeenCalled();
+    expect(upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ recipientAcknowledgedAt: expect.any(Date) }));
   });
 });
 

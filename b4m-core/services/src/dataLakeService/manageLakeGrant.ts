@@ -3,7 +3,9 @@ import type {
   DataLakePrincipalType,
   IDataLakeAccessGrantRepository,
   IDataLakeDocument,
+  IDataLakeGrantOfferRepository,
   IDataLakeRepository,
+  IOrganizationRepository,
   IUserRepository,
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError } from '@bike4mind/utils';
@@ -13,6 +15,7 @@ import { grantChange } from './diffLakeConfig';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
 import { refuseGrantWrite, refuseOwnerGrantChange } from './lakeGrantWriteRule';
 import { recordLakeConfigChange, type LakeConfigAuditAdapters } from './recordLakeConfigChange';
+import { createLakeGrantOffer, grantNeedsRecipientConsent } from './lakeGrantOffer';
 import { Logger } from '@bike4mind/observability';
 
 /**
@@ -27,6 +30,8 @@ interface ManageLakeGrantAdapters extends LakeConfigAuditAdapters {
     dataLakes: Pick<IDataLakeRepository, 'update'>;
     dataLakeAccessGrants: Pick<IDataLakeAccessGrantRepository, 'findGrant' | 'upsertGrant' | 'removeGrant'>;
     users: Pick<IUserRepository, 'findAllByEmailsOrUsernames'>;
+    organizations: Pick<IOrganizationRepository, 'findMembershipOrgIds'>;
+    grantOffers: Pick<IDataLakeGrantOfferRepository, 'create' | 'findPendingFor' | 'expirePendingFor' | 'resolve'>;
   };
 }
 
@@ -59,6 +64,11 @@ export interface GrantLakeAccessResult {
   role: DataLakeAccessRole;
   /** The role the principal held before, absent if this created the grant. */
   previousRole?: DataLakeAccessRole;
+  /**
+   * Set when nothing was granted yet: the recipient is outside the lake's organization, so they were
+   * sent an offer to accept or decline instead.
+   */
+  pendingOffer?: { id: string; expiresAt: Date };
 }
 
 export interface RevokeLakeAccessResult {
@@ -180,6 +190,32 @@ export async function grantLakeAccess(
   const previousRole = lapsed ? undefined : existing?.role;
   const expiresAt = input.expiresAt !== undefined ? input.expiresAt : lapsed ? null : undefined;
 
+  // A user outside the lake's organization gets an offer, not a grant: nothing is written until they
+  // accept (see lakeGrantOffer.ts). Nothing changed on the lake yet, so no stamp and no audit row.
+  if (
+    input.principalType === 'user' &&
+    input.role !== 'owner' &&
+    (await grantNeedsRecipientConsent(lake, actor.userId, principalId, input.role, previousRole, db))
+  ) {
+    const offer = await createLakeGrantOffer(
+      actor,
+      lake,
+      {
+        recipientUserId: principalId,
+        role: input.role,
+        grantExpiresAt: expiresAt !== undefined ? expiresAt : (existing?.expiresAt ?? null),
+      },
+      db
+    );
+    return {
+      principalType: input.principalType,
+      principalId,
+      role: input.role,
+      previousRole,
+      pendingOffer: { id: offer.id, expiresAt: offer.expiresAt },
+    };
+  }
+
   // The audited before/after terms. `expiresAt` above is the WRITE's intent, where `undefined` means
   // "leave whatever is there alone" - which is not the resulting state, so the audit resolves it
   // against the row rather than recording an omission as a clear.
@@ -202,6 +238,7 @@ export async function grantLakeAccess(
     role: input.role,
     grantedByUserId: actor.userId,
     ...(expiresAt !== undefined ? { expiresAt } : {}),
+    ...(input.principalType === 'user' && principalId === actor.userId ? { recipientAcknowledgedAt: new Date() } : {}),
   });
   // A no-op re-grant changed nothing, so it needs no serialization and should not move the last-editor.
   if (change) await stampLake(lake, actor, adapters);
