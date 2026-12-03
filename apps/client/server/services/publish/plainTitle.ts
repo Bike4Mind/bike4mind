@@ -43,34 +43,131 @@ export function truncateAtWord(text: string, max: number): string {
   return `${base.replace(/[\s.,;:!?-]+$/, '')}...`;
 }
 
-/** The first non-empty line of a reply once embedded `<artifact>` blocks are removed. */
-export function replyFirstLine(markdown: string): string | undefined {
-  return parseArtifactsWithFallback(markdown)
-    .cleanedContent.split('\n')
-    .map(l => l.trim())
-    .find(Boolean);
+const REPLY_FALLBACK_TITLE = 'Shared reply';
+
+/** A prose line's title form: heading, quote and list markers plus inline markdown removed, capped. */
+function titleFromLine(line: string): string {
+  return truncateAtWord(
+    stripInlineMarkdown(line.slice(0, REPLY_TITLE_MAX * 4).replace(/^#+\s*/, '')).replace(/^[*_>-]+\s*/, ''),
+    REPLY_TITLE_MAX
+  );
+}
+
+const FENCE_OPEN = /^(`{3,}|~{3,})/;
+// A GFM delimiter row ("|---|:--:|"); the caller also requires a pipe so a bare "---" rule is not one.
+const TABLE_DELIMITER = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/;
+const isTableDelimiter = (line: string | undefined): boolean =>
+  !!line && line.includes('|') && TABLE_DELIMITER.test(line);
+
+function tableHeaderTitle(row: string): string {
+  const cells = row
+    .slice(0, REPLY_TITLE_MAX * 4)
+    .split('|')
+    .map(cell => stripInlineMarkdown(cell.trim()))
+    .filter(Boolean);
+  return truncateAtWord(cells.join(', '), REPLY_TITLE_MAX);
 }
 
 /**
- * The display form of a stored reply title. Strips only a title cut from the reply's first line the
- * way deriveTitle (publish/reply.ts) did before it stripped markers, so pre-fix rows render clean. A
- * caller-supplied title (POST /api/publish/reply `title`, an owner rename via PATCH
- * /api/publish/artifacts/[id]) or an embedded artifact's name is shown verbatim, unless it happens
- * to equal that cut.
+ * Title candidates from a reply's trimmed lines. `prose` is the first line outside code fences and
+ * tables; `content` is the first table's header cells or the first code line, for a reply that has
+ * no prose. Table rows and fences would otherwise show as raw syntax ("| a | b |", "```bash").
  */
-export function displayReplyTitle(storedTitle: string, markdown: string): string {
-  return displayReplyTitleFromLine(storedTitle, replyFirstLine(markdown));
+function scanReplyLines(lines: string[]): { prose?: string; content?: string } {
+  let fence: string | undefined;
+  let inTable = false;
+  let content: string | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (fence) {
+      if (line.length >= fence.length && [...line].every(c => c === fence?.[0])) fence = undefined;
+      else if (line && !content) content = truncateAtWord(line, REPLY_TITLE_MAX);
+      continue;
+    }
+    const open = FENCE_OPEN.exec(line);
+    if (open) {
+      fence = open[1];
+      inTable = false;
+      continue;
+    }
+    if (!line) {
+      inTable = false;
+      continue;
+    }
+    const tableRow =
+      isTableDelimiter(line) || (line.includes('|') && (inTable || isTableDelimiter(lines[i + 1])));
+    if (tableRow) {
+      if (!inTable && !content && !isTableDelimiter(line)) content = tableHeaderTitle(line) || undefined;
+      inTable = true;
+      continue;
+    }
+    inTable = false;
+    const prose = titleFromLine(line);
+    if (prose) return { prose, content };
+  }
+  return { content };
 }
 
-/** displayReplyTitle for a caller that already holds `replyFirstLine(markdown)`, so the body is parsed once. */
-export function displayReplyTitleFromLine(storedTitle: string, line: string | undefined): string {
-  if (!line) return storedTitle;
+/**
+ * What a reply's title is judged against, from one parse of its body: the raw first line (after
+ * embedded `<artifact>` blocks are removed), whether that line is a code fence or table row, and the
+ * title deriveReplyTitle gives it today.
+ */
+export interface ReplyTitleBasis {
+  firstLine?: string;
+  firstLineIsSyntax: boolean;
+  derived: string;
+}
+
+export function replyTitleBasis(markdown: string): ReplyTitleBasis {
+  const { cleanedContent, artifacts } = parseArtifactsWithFallback(markdown);
+  const lines = cleanedContent.split('\n').map(l => l.trim());
+  const { prose, content } = scanReplyLines(lines);
+  const named = artifacts.find(a => a.title && a.title !== 'Untitled Artifact');
+  const firstIndex = lines.findIndex(Boolean);
+  const firstLine = firstIndex === -1 ? undefined : lines[firstIndex];
+  return {
+    firstLine,
+    firstLineIsSyntax:
+      !!firstLine &&
+      (FENCE_OPEN.test(firstLine) || (firstLine.includes('|') && isTableDelimiter(lines[firstIndex + 1]))),
+    derived: prose || (named?.title && truncateAtWord(named.title, REPLY_TITLE_MAX)) || content || REPLY_FALLBACK_TITLE,
+  };
+}
+
+/**
+ * A plain-text title for a reply: its first prose line, else an embedded artifact's name, else the
+ * first table's header cells or first code line, else REPLY_FALLBACK_TITLE. Embedded `<artifact>`
+ * blocks are removed first so their wrapper tag never becomes the title (#708).
+ */
+export function deriveReplyTitle(markdown: string): string {
+  return replyTitleBasis(markdown).derived;
+}
+
+/**
+ * The display form of a stored reply title. A title an earlier deriveReplyTitle cut from the first
+ * line is re-derived: one cut before markers were stripped renders without them, and one cut from a
+ * table row or code fence takes today's title. A caller-supplied title (POST /api/publish/reply
+ * `title`, an owner rename via PATCH /api/publish/artifacts/[id]) or an embedded artifact's name is
+ * shown verbatim, unless it happens to equal such a cut.
+ */
+export function displayReplyTitle(storedTitle: string, markdown: string): string {
+  return displayReplyTitleFromBasis(storedTitle, replyTitleBasis(markdown));
+}
+
+/** displayReplyTitle for a caller that already holds `replyTitleBasis(markdown)`, so the body is parsed once. */
+export function displayReplyTitleFromBasis(
+  storedTitle: string,
+  { firstLine, firstLineIsSyntax, derived }: ReplyTitleBasis
+): string {
+  if (!firstLine) return storedTitle;
   const legacyDerived = truncateAtWord(
-    line
+    firstLine
       .slice(0, REPLY_TITLE_MAX * 4)
       .replace(/^#+\s*/, '')
       .replace(/^[*_>-]+\s*/, ''),
     REPLY_TITLE_MAX
   );
+  if (firstLineIsSyntax && (storedTitle === legacyDerived || storedTitle === titleFromLine(firstLine))) return derived;
   return storedTitle === legacyDerived ? stripInlineMarkdown(storedTitle) : storedTitle;
 }
