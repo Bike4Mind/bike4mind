@@ -50,6 +50,7 @@ export const AGENT_FIELD_REDACTION = {
   credits: 'drop',
   plan: 'drop',
   pr: 'drop',
+  review: 'drop',
   branch: 'drop',
   background: 'drop',
   redacted: 'replace',

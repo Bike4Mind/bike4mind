@@ -1,3 +1,4 @@
+import { ApiKeyScope } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import {
   assertPublicationPublicLink,
@@ -228,7 +229,10 @@ function revokeStages(target: Record<string, unknown>, now: Date): Record<string
   ];
 }
 
-const handler = baseApi()
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ARTIFACTS_PUBLISH, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+})
   .get(async (req: Request, res: Response) => {
     // The body carries the capability tokens themselves, so it must never sit in a shared
     // cache. Set before the gate so the 400/401/403/404 bodies are covered too (same

@@ -1,5 +1,6 @@
+import { ApiKeyScope } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
-import { optionalAuth } from '@server/middlewares/optionalAuth';
+import { createOptionalAuth } from '@server/middlewares/optionalAuth';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import type { Request } from 'express';
 import { Annotation, PublishedArtifact } from '@bike4mind/database';
@@ -81,7 +82,7 @@ function gateContext(req: Request, artifact: ArtifactGateLean) {
 const isOpenPublic = (a: ArtifactGateLean) => a.visibility === 'public' && !a.accessGate;
 
 const handler = baseApi({ auth: false })
-  .use(optionalAuth)
+  .use(createOptionalAuth([ApiKeyScope.ARTIFACTS_PUBLISH, ApiKeyScope.ADMIN], { grandfatherLegacyKeys: true }))
   .use((req, res, next) => {
     if (req.method !== 'GET') return next();
     res.setHeader('Cache-Control', 'private, no-store');

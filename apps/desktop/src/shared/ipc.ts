@@ -86,6 +86,7 @@ import type { ModelLoadOffer, ModelSettings, UnsupportedModelSetting } from './m
 import type { DevLogErrorReport, DevLogRecord, DevLogSnapshot } from './devLog';
 import type { ShareDirectoryResult } from './directoryRequest';
 import type { PrActionResult, PrBarState, PrOption, PrSummaryEvent } from './pullRequest';
+import type { ReviewRecordEvent } from './reviewStatus';
 import type { LocalContextFit, LocalContextSetting } from './localContextSetting';
 import type { SpawnLocation } from './spawnLocation';
 import type { SidebarSectionsState } from './sidebarSections';
@@ -582,6 +583,8 @@ export const IPC_CHANNELS = {
   prGetSummaries: 'pr:get-summaries',
   /** main -> renderer push; one conversation's sidebar PR icon changed. */
   prSummaryChanged: 'pr:summary-changed',
+  prGetReviews: 'pr:get-reviews',
+  prReviewChanged: 'pr:review-changed',
   /** The user's sidebar sections. Every change answers with the whole state. */
   sidebarGetSections: 'sidebar:get-sections',
   sidebarCreateSection: 'sidebar:create-section',
@@ -1482,6 +1485,9 @@ export interface DesktopApi {
     /** Every conversation's PR icon for the sidebar, from what main already knows. */
     getSummaries(): Promise<PrSummaryEvent[]>;
     onSummaryChanged(listener: (event: PrSummaryEvent) => void): () => void;
+    /** Every review sub-session's record (see shared/reviewStatus), from what main already knows. */
+    getReviews(): Promise<ReviewRecordEvent[]>;
+    onReviewChanged(listener: (event: ReviewRecordEvent) => void): () => void;
   };
   /**
    * The user's own terminals. Reached from the terminal panel and from nowhere else; the agent

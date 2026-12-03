@@ -20,10 +20,12 @@ vi.mock('@bike4mind/database', () => ({
   dataLakeRepository: { findAccessible: mocks.findAccessible, findIdsCreatedBy: mocks.findIdsCreatedBy },
   dataLakeAccessGrantRepository: { listActiveByLakes: mocks.listActiveByLakes, listByPrincipal: mocks.listByPrincipal },
   adminSettingsRepository: { getSettingsValue: mocks.getSettingsValue },
-  organizationRepository: { findMembershipOrgIds: mocks.membership, findIdsWithAdminRights: mocks.administered },
   fabFileRepository: {},
   projectRepository: {},
   userRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findMembershipOrgIds: mocks.membership, findIdsWithAdminRights: mocks.administered },
 }));
 vi.mock('@bike4mind/server-utils/entitlements/index', () => ({
   getRequestEntitlements: mocks.entitlements,

@@ -68,24 +68,37 @@ function officialUrl(version, key) {
   return `https://nodejs.org/dist/v${version}/node-v${version}-${dist}.${archive}`;
 }
 
-/** Parses and checks node-runtime.json's contents. */
+/**
+ * Parses and checks node-runtime.json's contents. `targets` are the builds Desktop packages;
+ * `remoteOnlyTargets` are builds only the remote-host installer downloads (src/main/host/remote/runtime).
+ * Packaging reads `targets` alone, so a remote-only pin never ships in an installer and never makes
+ * an unpinned installer target packageable. Both sections are checked here so a bad hash fails
+ * this suite whichever section it is in.
+ */
 function parsePins(raw) {
   const fail = reason => {
     throw new Error(`node-runtime.json: ${reason}`);
   };
   if (typeof raw !== 'object' || raw === null) fail('not an object');
-  const { version, targets } = raw;
+  const { version, targets, remoteOnlyTargets = {} } = raw;
   const major = typeof version === 'string' ? NODE_VERSION_PATTERN.exec(version) : null;
   if (!major) fail(`version ${JSON.stringify(version)} is not x.y.z`);
   if (Number(major[1]) < MIN_NODE_MAJOR) fail(`version ${version} is older than Node ${MIN_NODE_MAJOR}`);
   if (typeof targets !== 'object' || targets === null || Object.keys(targets).length === 0) fail('no targets');
-  for (const [key, pin] of Object.entries(targets)) {
+  if (typeof remoteOnlyTargets !== 'object' || remoteOnlyTargets === null) fail('remoteOnlyTargets is not an object');
+  const checkPin = (key, pin) => {
     if (!Object.hasOwn(TARGETS, key)) fail(`unknown target ${JSON.stringify(key)}`);
     if (typeof pin !== 'object' || pin === null) fail(`${key} is not an object`);
     if (pin.url !== officialUrl(version, key)) fail(`${key} url must be ${officialUrl(version, key)}`);
     if (typeof pin.sha256 !== 'string' || !SHA256_PATTERN.test(pin.sha256)) fail(`${key} sha256 is not a hex SHA-256`);
+  };
+  for (const [key, pin] of Object.entries(targets)) checkPin(key, pin);
+  for (const [key, pin] of Object.entries(remoteOnlyTargets)) {
+    checkPin(key, pin);
+    if (Object.hasOwn(targets, key)) fail(`${key} is in both targets and remoteOnlyTargets`);
+    if (TARGETS[key].archive !== 'tar.gz') fail(`${key} is remote-only, so it must be a tar.gz build`);
   }
-  return { version, targets };
+  return { version, targets, remoteOnlyTargets };
 }
 
 function loadPins(file = PINS_FILE) {
