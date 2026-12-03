@@ -61,6 +61,7 @@ const isTableDelimiter = (line: string | undefined): boolean =>
 
 function tableHeaderTitle(row: string): string {
   const cells = row
+    .slice(0, REPLY_TITLE_MAX * 4)
     .split('|')
     .map(cell => stripInlineMarkdown(cell.trim()))
     .filter(Boolean);
@@ -94,9 +95,7 @@ function scanReplyLines(lines: string[]): { prose?: string; content?: string } {
       continue;
     }
     const tableRow =
-      line.startsWith('|') ||
-      isTableDelimiter(line) ||
-      (line.includes('|') && (inTable || isTableDelimiter(lines[i + 1])));
+      isTableDelimiter(line) || (line.includes('|') && (inTable || isTableDelimiter(lines[i + 1])));
     if (tableRow) {
       if (!inTable && !content && !isTableDelimiter(line)) content = tableHeaderTitle(line) || undefined;
       inTable = true;
@@ -131,9 +130,7 @@ export function replyTitleBasis(markdown: string): ReplyTitleBasis {
     firstLine,
     firstLineIsSyntax:
       !!firstLine &&
-      (FENCE_OPEN.test(firstLine) ||
-        firstLine.startsWith('|') ||
-        (firstLine.includes('|') && isTableDelimiter(lines[firstIndex + 1]))),
+      (FENCE_OPEN.test(firstLine) || (firstLine.includes('|') && isTableDelimiter(lines[firstIndex + 1]))),
     derived: prose || (named?.title && truncateAtWord(named.title, REPLY_TITLE_MAX)) || content || REPLY_FALLBACK_TITLE,
   };
 }

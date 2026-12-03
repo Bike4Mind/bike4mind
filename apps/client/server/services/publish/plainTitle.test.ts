@@ -3,6 +3,7 @@ import {
   deriveReplyTitle,
   displayReplyTitle,
   displayReplyTitleFromBasis,
+  REPLY_TITLE_MAX,
   replyTitleBasis,
   stripInlineMarkdown,
 } from './plainTitle';
@@ -117,6 +118,15 @@ describe('deriveReplyTitle', () => {
   it('skips a leading table, including one without outer pipes, for the prose after it', () => {
     expect(deriveReplyTitle('| name | value |\n| :--- | ---: |\n| a | 1 |\n\nTwo rows.')).toBe('Two rows.');
     expect(deriveReplyTitle('name | value\n--- | ---\na | 1\nSummary line')).toBe('Summary line');
+  });
+
+  it('keeps a pipe-led prose line that is not followed by a delimiter row', () => {
+    expect(deriveReplyTitle('|x| is the absolute value of x.')).toBe('|x| is the absolute value of x.');
+  });
+
+  it('bounds the work for a very long table header cell', () => {
+    const title = deriveReplyTitle(`| ${'['.repeat(80000)} | b |\n|---|---|\n| 1 | 2 |`);
+    expect(title.length).toBeLessThanOrEqual(REPLY_TITLE_MAX + 3);
   });
 
   it('does not take a heading inside a code block as prose', () => {
