@@ -49,6 +49,8 @@ vi.mock('@bike4mind/server-utils/utils/sqs', () => ({
 vi.mock('@bike4mind/database', () => ({
   dlqFailureRepository: { findForMessages: h.findForMessages },
   dlqReplayLogRepository: { countAttemptsByMessage: h.countAttempts },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   userRepository: { findAllByEmailsOrUsernames: h.findUsersByEmail },
 }));
 vi.mock('@aws-sdk/client-eventbridge', () => ({

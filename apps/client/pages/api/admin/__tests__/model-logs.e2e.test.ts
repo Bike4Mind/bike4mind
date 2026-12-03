@@ -490,7 +490,7 @@ describe('GET /api/admin/model-logs', () => {
     });
   });
 
-  describe('search scope for a support:read delegate', () => {
+  describe('search scope for a delegate', () => {
     const TERM = 'scoped search term';
     let customerId: string;
     let adminOwnerIds: string[];
@@ -536,7 +536,7 @@ describe('GET /api/admin/model-logs', () => {
     });
 
     it('leaves logs owned by accounts with admin access, and owner-less logs, out of the page and the total', async () => {
-      const { req, res } = runAs({ id: 'delegate1', isAdmin: false, adminPermissions: ['support:read'] });
+      const { req, res } = runAs({ id: 'delegate1', isAdmin: false, adminPermissions: ['logs:read_restricted'] });
       await handler(req, res);
       const body = res._getJSONData();
       expect(body.total).toBe(1);

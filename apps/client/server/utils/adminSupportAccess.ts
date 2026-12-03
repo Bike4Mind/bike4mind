@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import {
   AdminSupportAccessAction,
   assertCanActOnAdminTarget,
+  isFullAdmin,
   ISessionDocument,
   type AdminPermissionRequirement,
 } from '@bike4mind/common';
@@ -133,6 +134,18 @@ export async function assertSupportReadableOwner(
     throw new ForbiddenError('This account is scheduled for deletion');
   }
   assertCanActOnAdminTarget(actor, owner, 'read the content of');
+}
+
+/**
+ * assertSupportReadableOwner for a delegated reader only: a full admin may read any owner's content,
+ * including during the deletion grace period (moderation reporting does not pause for it).
+ */
+export async function assertDelegateCanReadOwner(
+  actor: SupportReadRequest['user'],
+  ownerUserId: string
+): Promise<void> {
+  if (isFullAdmin(actor)) return;
+  await assertSupportReadableOwner(actor, ownerUserId);
 }
 
 /**

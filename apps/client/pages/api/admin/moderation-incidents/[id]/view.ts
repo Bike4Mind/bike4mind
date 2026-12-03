@@ -1,11 +1,11 @@
-import { ApiKeyScope, isFullAdmin, NotFoundError } from '@bike4mind/common';
+import { ApiKeyScope, NotFoundError } from '@bike4mind/common';
 import { imageModerationIncidentRepository, userRepository } from '@bike4mind/database';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { adminApi } from '@server/middlewares/adminApi';
 import { requireStepUp } from '@server/auth/stepUp';
 import { signIncidentImage } from '@server/moderation/incidentImageLink';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
-import { assertSupportReadableOwner } from '@server/utils/adminSupportAccess';
+import { assertDelegateCanReadOwner } from '@server/utils/adminSupportAccess';
 
 /**
  * One reviewer view of an image moderation incident: who and what was flagged (the user, the
@@ -26,10 +26,7 @@ const handler = adminApi({
   const incidentId = req.query.id;
   const incident = isValidObjectId(incidentId) ? await imageModerationIncidentRepository.findById(incidentId) : null;
   if (!incident) throw new NotFoundError('Incident not found');
-  // Full admins keep every incident reviewable: reporting obligations do not pause for a pending deletion.
-  if (!isFullAdmin(req.user) && isValidObjectId(incident.userId)) {
-    await assertSupportReadableOwner(req.user, incident.userId);
-  }
+  if (isValidObjectId(incident.userId)) await assertDelegateCanReadOwner(req.user, incident.userId);
 
   await recordAdminActionFromRequest(req, {
     action: 'moderation.incident.viewed',

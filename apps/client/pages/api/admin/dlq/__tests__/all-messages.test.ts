@@ -79,7 +79,7 @@ vi.mock('@bike4mind/server-utils/utils/dlqMessageRow', async importOriginal => (
   ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/dlqMessageRow')>()),
   resolveDlqScheduleFacts: h.scheduleFacts,
 }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   userRepository: { findAllByEmailsOrUsernames: h.findUsersByEmail },
 }));
 vi.mock('@bike4mind/observability', () => ({ Logger: { info: vi.fn(), warn: vi.fn() } }));

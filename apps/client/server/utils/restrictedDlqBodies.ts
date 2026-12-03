@@ -1,5 +1,5 @@
 import { canAccessAdmin, hasAdminPermission, isFullAdmin, type AdminIdentity } from '@bike4mind/common';
-import { userRepository } from '@bike4mind/database';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { Logger } from '@bike4mind/observability';
 
 interface DlqMessageLike {
