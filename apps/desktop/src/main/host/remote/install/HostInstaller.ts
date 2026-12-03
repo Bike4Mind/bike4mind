@@ -77,6 +77,10 @@ function sshFailure(result: RemoteScriptResult, label: string): HostInstallFailu
   return failureForExit(result.code, result.signal, result.stderrTail, label);
 }
 
+/** The commands that remove an install by hand, for a failure the user may finish themselves. */
+const manualUninstall = (alias: string): string =>
+  `To remove it by hand, run: ssh ${alias} '~/.b4m/host/bin/b4m-host stop; rm -rf ~/.b4m/host'`;
+
 /**
  * Probes, installs and stops the host program on a remote machine, each step one fixed script
  * over ssh (see remoteScripts.ts). Holds no state between calls and decides nothing about
@@ -260,8 +264,8 @@ export class HostInstaller implements HostInstallDriver {
         : reported.errorCode === 'shared'
           ? `${alias} reaches the host program a Bike4Mind Desktop on that machine runs; uninstall it there instead.`
           : reported.errorCode === 'running'
-            ? `Could not stop the host on ${alias}, so nothing was removed.`
-            : `Uninstalling the host program from ${alias} failed (the uninstall ${describeEnd(result)})`;
+            ? `Could not stop the host on ${alias}, so nothing was removed. ${manualUninstall(alias)}`
+            : `Uninstalling the host program from ${alias} failed (the uninstall ${describeEnd(result)}). ${manualUninstall(alias)}`;
     throw new HostInstallError(
       failure(reported.errorCode === 'busy' ? 'installBusy' : 'installFailed', detail, result.stderrTail)
     );

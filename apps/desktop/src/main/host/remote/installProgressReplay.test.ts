@@ -40,6 +40,12 @@ describe('install progress replay', () => {
     expect(installProgressReplay()).toEqual([]);
   });
 
+  it('forgets a finished uninstall', () => {
+    broadcastInstallProgress({ ...step('devbox', 6, { phase: 'stopping' }), kind: 'uninstall' });
+    broadcastInstallProgress({ ...step('devbox', 6, { phase: 'removed' }), kind: 'uninstall' });
+    expect(installProgressReplay()).toEqual([]);
+  });
+
   describe('a failure', () => {
     const failed = (hostId: string, attempt: number) =>
       step(hostId, attempt, { phase: 'failed', failure: { kind: 'hashMismatch', detail: 'x', stderrTail: '' } });

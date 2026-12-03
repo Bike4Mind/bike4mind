@@ -10,6 +10,7 @@ import type {
 import { hostRegistry, useHostEntries } from './hostRegistry';
 
 type StartedBy = HostInstallProgressEvent['startedBy'];
+type OperationKind = HostInstallProgressEvent['kind'];
 
 /**
  * Where one host's install or update stands in this window. The host's connection state stays
@@ -19,9 +20,9 @@ type StartedBy = HostInstallProgressEvent['startedBy'];
  */
 export type HostOperation =
   | { status: 'idle' }
-  | { status: 'running'; kind: 'install' | 'update'; startedBy: StartedBy; progress: HostInstallProgress | null }
+  | { status: 'running'; kind: OperationKind; startedBy: StartedBy; progress: HostInstallProgress | null }
   | { status: 'needsConfirmation'; work: HostRunningWork }
-  | { status: 'failed'; kind: 'install' | 'update'; startedBy: StartedBy; failure: HostInstallFailure };
+  | { status: 'failed'; kind: OperationKind; startedBy: StartedBy; failure: HostInstallFailure };
 
 /**
  * Whether main installs and updates this host on its own, before connecting, rather than only

@@ -5,6 +5,7 @@ import type {
   HostInstallProgressEvent,
   HostInstallResult,
   HostRunningWork,
+  HostUninstallResult,
 } from '@shared/hostConnection';
 import {
   HOST_CONNECT_FAILURE_KINDS,
@@ -39,6 +40,13 @@ export type HostProvisionerOptions = {
   };
   /** Starts connecting to the host now (ConnectionManager.connect). */
   reconnect(hostId: string): void;
+  /**
+   * Takes the host offline (ConnectionManager.disconnect), so no connection respawns its daemon.
+   * This and `forget` are omitted for the local host, which is never uninstalled.
+   */
+  disconnect?(hostId: string): void;
+  /** Removes the host from this Desktop, its saved host key included (ConnectionManager.remove). */
+  forget?(hostId: string): Promise<void>;
   /** What the daemon `alias` reaches is doing; see queryRunningWork. */
   runningWork(alias: string): Promise<HostRunningWork>;
   onProgress(event: HostInstallProgressEvent): void;
@@ -153,6 +161,56 @@ export class HostProvisioner {
     return this.serialized(hostId, () =>
       this.bringUpToDate(hostId, options.force, options.startedBy ?? 'user', 'update')
     );
+  }
+
+  /**
+   * Removes the host program from the machine and then the host from this Desktop. A daemon with
+   * work running (or none it can list) is left alone unless `force`. The host is disconnected
+   * before the daemon is stopped, as a live connection would start it again, and forgotten only
+   * once the machine is clean, since forgetting drops the host key ssh still needs. Never rejects
+   * for a failure on the machine: that is `failed`, and the host stays, disconnected.
+   */
+  uninstall(hostId: string, options: { force: boolean }): Promise<HostUninstallResult> {
+    return this.serialized(hostId, () => this.removeInstall(hostId, options.force));
+  }
+
+  private async removeInstall(hostId: string, force: boolean): Promise<HostUninstallResult> {
+    const target = this.options.hosts.installTarget(hostId);
+    if (!target) throw new Error(`Host ${hostId} has no SSH alias to uninstall through`);
+    const { alias } = target;
+    const { installer, disconnect, forget } = this.options;
+    if (!installer.uninstall || !disconnect || !forget) {
+      throw new Error(`Host ${hostId} cannot be uninstalled from Desktop`);
+    }
+    const emit = this.emitter(hostId, 'user', 'uninstall');
+    try {
+      emit({ phase: 'probing' });
+      const probe = await installer.probe(alias);
+      if (!force && probe.daemon.state !== 'none') {
+        const work = await this.options.runningWork(alias);
+        if (work.kind === 'unknown' || work.sessions.length > 0) {
+          emit({ phase: 'confirmationRequired' });
+          return { status: 'confirmationRequired', work };
+        }
+      }
+      this.ready.delete(hostId);
+      disconnect(hostId);
+      emit({ phase: 'stopping' });
+      await installer.uninstall(alias);
+    } catch (error) {
+      const failure = failureOf(error);
+      emit({ phase: 'failed', failure });
+      this.options.log(`HOST ${hostId}: uninstalling from ${alias} failed: ${failure.detail}`);
+      return { status: 'failed', failure };
+    }
+    emit({ phase: 'removed' });
+    this.options.log(`HOST ${hostId}: uninstalled the host program from ${alias}`);
+    try {
+      await forget(hostId);
+    } catch (error) {
+      this.options.log(`HOST ${hostId}: uninstalled, but could not remove the host: ${messageOf(error)}`);
+    }
+    return { status: 'uninstalled' };
   }
 
   private async check(hostId: string, alias: string): Promise<void> {

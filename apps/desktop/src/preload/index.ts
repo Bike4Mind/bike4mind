@@ -110,6 +110,7 @@ const api: DesktopApi = {
     },
     install: hostId => ipcRenderer.invoke(IPC_CHANNELS.hostInstall, hostId),
     update: (hostId, options) => ipcRenderer.invoke(IPC_CHANNELS.hostUpdate, hostId, options),
+    uninstall: (hostId, options) => ipcRenderer.invoke(IPC_CHANNELS.hostUninstall, hostId, options),
     onInstallProgress: (listener, onSnapshot) => {
       const handler = (_event: unknown, progress: HostInstallProgressEvent) => listener(progress);
       let live = true;

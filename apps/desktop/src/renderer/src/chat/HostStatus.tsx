@@ -82,7 +82,7 @@ export function HostErrorDetail({
 }
 
 const PHASE_LABEL: Record<
-  Exclude<HostInstallProgress['phase'], 'uploading' | 'done' | 'failed' | 'confirmationRequired'>,
+  Exclude<HostInstallProgress['phase'], 'uploading' | 'done' | 'failed' | 'confirmationRequired' | 'removed'>,
   string
 > = {
   preparing: 'Preparing',
@@ -90,6 +90,7 @@ const PHASE_LABEL: Record<
   verifying: 'Verifying the upload',
   activating: 'Switching to the new version',
   restarting: 'Restarting the host',
+  stopping: 'Stopping and removing the host',
 };
 
 function progressView(progress: HostInstallProgress | null): { text: string; value?: number } {
@@ -98,7 +99,12 @@ function progressView(progress: HostInstallProgress | null): { text: string; val
     const value = progress.totalBytes > 0 ? Math.round((progress.sentBytes / progress.totalBytes) * 100) : undefined;
     return { text: 'Uploading', ...(value === undefined ? {} : { value }) };
   }
-  if (progress.phase === 'done' || progress.phase === 'failed' || progress.phase === 'confirmationRequired') {
+  if (
+    progress.phase === 'done' ||
+    progress.phase === 'failed' ||
+    progress.phase === 'confirmationRequired' ||
+    progress.phase === 'removed'
+  ) {
     return { text: 'Finishing' };
   }
   return { text: PHASE_LABEL[progress.phase] };
