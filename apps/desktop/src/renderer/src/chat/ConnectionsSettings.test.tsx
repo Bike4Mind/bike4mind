@@ -50,6 +50,11 @@ async function mountWith(state: HostConnectionState | null, extra: Parameters<ty
   return bridge;
 }
 
+const primaryShown = () =>
+  allByTestId('connections-host')
+    .flatMap(row => Array.from(row.querySelectorAll<HTMLElement>('[data-testid^="connections-action-"][data-primary]')))
+    .map(button => button.dataset.testid);
+
 const actionsShown = () =>
   allByTestId('connections-host')
     .flatMap(row => Array.from(row.querySelectorAll<HTMLElement>('[data-testid^="connections-action-"]')))
@@ -198,6 +203,13 @@ describe('Connections page', () => {
     expect(textOf('connections-host-status')).toBe('Connected');
     expect(textOf('connections-host-detail')).toContain(DESKTOP_VERSION);
     expect(actionsShown()[0]).toBe('update');
+    expect(primaryShown()).toEqual(['connections-action-update-btn']);
+  });
+
+  it('draws no filled action for a connected host with nothing to update', async () => {
+    await mountWith(current);
+    expect(actionsShown()).toEqual(['reconnect', 'disconnect']);
+    expect(primaryShown()).toEqual([]);
   });
 
   it('shows endpoint, host version and account for a connected host', async () => {

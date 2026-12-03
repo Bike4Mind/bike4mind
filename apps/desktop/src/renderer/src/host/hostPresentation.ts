@@ -207,6 +207,21 @@ export function hostStatusView(
   }
 }
 
+/** Actions that stop something are never the highlighted one. */
+const QUIET: ReadonlySet<HostAction> = new Set(['disconnect', 'remove']);
+
+/**
+ * The one action drawn filled, or null for none: the first offered, unless it stops something. A
+ * connected host already works, so only Update is pressed for it; Reconnect and the opt-in
+ * installDesktopBuild (which can interrupt another Desktop's host) stay outlined.
+ */
+export function primaryHostAction(state: HostConnectionState, actions: readonly HostAction[]): HostAction | null {
+  const first = actions[0];
+  if (first === undefined || QUIET.has(first)) return null;
+  if (state.status === 'connected' && first !== 'update') return null;
+  return first;
+}
+
 const OFFLINE_RECOVERY: Record<HostOfflineReason, HostAction> = {
   disconnected: 'connect',
   signedOut: 'signInApp',

@@ -13,6 +13,7 @@ import {
   hostBuildNote,
   hostBuildRelation,
   hostStatusView,
+  primaryHostAction,
   sendBlockAction,
   sendBlockedReason,
   updateAvailable,
@@ -132,6 +133,26 @@ describe('hostBuildNote', () => {
   it('says nothing for the same or an unreadable build', () => {
     expect(hostBuildNote(connected('2.0.0'), '2.0.0')).toBeNull();
     expect(hostBuildNote(connected('not-a-version'), '2.0.0')).toBeNull();
+  });
+});
+
+describe('primaryHostAction', () => {
+  const local = (state: HostConnectionState): HostEntry => ({ ...remote(state), kind: 'local' });
+  it.each<[string, HostEntry, string, HostAction | null]>([
+    ['a current connected host', remote(connected('2.0.0')), '2.0.0', null],
+    ['an older connected host', remote(connected('1.0.0')), '2.0.0', 'update'],
+    ['a different build', remote(connected(DEV)), CANARY, null],
+    [
+      'an unreachable host',
+      remote({ status: 'offline', reason: 'unreachable', lastSeenAt: null }),
+      '2.0.0',
+      'reconnect',
+    ],
+    ['a connecting host', remote({ status: 'connecting' }), '2.0.0', null],
+    ['a host without the program', remote({ status: 'needsInstall' }), '2.0.0', 'install'],
+    ['an older local daemon', local(connected('1.0.0')), '2.0.0', 'update'],
+  ])('highlights the right action for %s', (_name, entry, desktopVersion, expected) => {
+    expect(primaryHostAction(entry.state, hostActions(entry, desktopVersion))).toBe(expected);
   });
 });
 
