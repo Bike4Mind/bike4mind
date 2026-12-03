@@ -51,7 +51,7 @@ const PERMISSION_CHECKED_IN_HANDLER = new Map<string, string>([
   ['admin/session-usage.ts', 'org owner reads own org; otherwise requireAdminPermission support:read'],
   [
     'admin/transactions.ts',
-    'viewUsage holder reads own ledger; verifyOrgPermission takes hasAdminPermission support:read',
+    'viewUsage holder reads own ledger; verifyOrgPermission takes hasAdminPermission support:read or analytics:read',
   ],
   ['admin/modal-tool.ts', 'CASL manage Modal, which settings:manage grants'],
   ['admin/llm-models/configurations.ts', 'GET serves every signed-in picker; PUT is assertFullAdmin on purpose'],
@@ -610,7 +610,7 @@ describe('no route gates on the raw isAdmin flag', () => {
   it('keeps the organization ledger permission-aware for its mixed audience', () => {
     const source = sourceOf('admin/transactions.ts');
     expect(source).toMatch(
-      /verifyOrgPermission\(\s*\{\s*id:\s*req\.user\.id,\s*isAdmin:\s*hasAdminPermission\(req\.user,\s*'support:read'\)\s*\},\s*organizationId,\s*'viewUsage'\s*\)/
+      /verifyOrgPermission\(\s*\{\s*id:\s*req\.user\.id,\s*isAdmin:\s*hasAdminPermission\(req\.user,\s*'support:read'\)\s*\|\|\s*hasAdminPermission\(req\.user,\s*'analytics:read'\)\s*\},\s*organizationId,\s*'viewUsage'\s*\)/
     );
     expect(usesRawIsAdminGate(source)).toBe(false);
   });
