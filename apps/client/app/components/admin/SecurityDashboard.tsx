@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Box, Button, Stack, Typography } from '@mui/joy';
 import { useNavigate } from '@tanstack/react-router';
+import { isAxiosError } from 'axios';
 import { SETTING_TABS } from '@bike4mind/common';
 import ContextHelpButton from '@client/app/components/help/ContextHelpButton';
 import {
@@ -104,7 +105,9 @@ function FindingResource({
 }
 
 const WebScanPanel = ({ runner }: PanelProps) => {
-  const { data: snapshot, isLoading, isFetching, isError, refetch } = useSecurityDashboardWeb();
+  const { data: snapshot, isLoading, isFetching, isError, error, refetch } = useSecurityDashboardWeb();
+  // The route answers 404 until the first scan is recorded, which is the empty state and not a failure.
+  const loadFailed = isError && !(isAxiosError(error) && error.response?.status === 404);
   const findings = snapshot?.findings ?? [];
 
   return (
@@ -140,7 +143,7 @@ const WebScanPanel = ({ runner }: PanelProps) => {
         </FindingsCard>
       ) : isLoading ? (
         <LoadingState label="Loading website scan" testId="security-scans-web-loading" />
-      ) : isError ? (
+      ) : loadFailed ? (
         <ErrorState message="Could not load the website security scan." onRetry={() => void refetch()} />
       ) : (
         <NoScanRecorded

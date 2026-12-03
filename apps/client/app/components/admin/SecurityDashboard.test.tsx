@@ -2,13 +2,21 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AxiosError } from 'axios';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { SecurityScan } from './securityDashboardSearch';
 
 vi.mock('@tanstack/react-router', async () => (await import('./__tests__/fakeAdminRouter')).fakeRouterModule);
 vi.mock('@client/app/components/help/ContextHelpButton', () => ({ default: () => null }));
 const mocks = vi.hoisted(() => ({
-  query: { data: undefined as unknown, isLoading: false, isFetching: false, isError: false, refetch: vi.fn() },
+  query: {
+    data: undefined as unknown,
+    isLoading: false,
+    isFetching: false,
+    isError: false,
+    error: null as unknown,
+    refetch: vi.fn(),
+  },
 }));
 vi.mock('@client/app/hooks/data/admin', () => {
   const query = mocks.query;
@@ -85,7 +93,7 @@ const renderPage = () =>
 
 describe('SecurityDashboard views', () => {
   beforeEach(() => {
-    Object.assign(mocks.query, { data: undefined, isLoading: false, isFetching: false, isError: false });
+    Object.assign(mocks.query, { data: undefined, isLoading: false, isFetching: false, isError: false, error: null });
     mocks.query.refetch.mockClear();
     fakeAdminRouter.reset({ tab: 'security-dashboard' });
     signIn({ isAdmin: true });
@@ -197,6 +205,17 @@ describe('SecurityDashboard views', () => {
     expect(screen.queryByText('No website scan recorded yet')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('admin-error-retry-btn'));
     expect(mocks.query.refetch).toHaveBeenCalled();
+  });
+
+  it('shows the empty message when no website scan has been recorded', () => {
+    fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans' });
+    mocks.query.isError = true;
+    mocks.query.error = new AxiosError('Not found', undefined, undefined, undefined, {
+      status: 404,
+    } as AxiosError['response']);
+    renderPage();
+    expect(screen.getByText('No website scan recorded yet')).toBeInTheDocument();
+    expect(screen.queryByTestId('admin-error-state')).not.toBeInTheDocument();
   });
 
   it('shows the empty message when the website scan loaded with no data', () => {
