@@ -20,7 +20,6 @@ import {
   generationCallbackQueue,
   generationJobQueue,
   riskEvidenceQueue,
-  contributedQueues,
   overwatchAnalyticsEmitDLQ,
 } from './queues';
 import { lambdaVpc } from './vpc';
@@ -54,7 +53,6 @@ import { secrets } from './secrets';
 import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
 import { dlqTriageEvidencePermissions, dlqTriagePermissions, dlqTriageRoleNames } from './dlqTriagePermissions';
-import { cloudSecurityScanDeadLetter } from './cloudScanDeadLetter';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
 
 if (runsScheduledJobs && dlqTriageSweepDeadLetter) {
@@ -847,66 +845,13 @@ if (integrationHealthCheckCron && integrationHealthCheckDeadLetter) {
   integrationHealthCheckDeadLetter.allowRules([$util.output(integrationHealthCheckCron)]);
 }
 
-// Present only when a package contributes the pair; the worker skips the publish without it.
-const scanFindingsQueue = contributedQueues['secopsTriageQueue']?.queue;
-
-// Manual invokes also need this worker in stages without scheduled jobs.
-const cloudSecurityScanFunction = new sst.aws.Function('cloudSecurityScanFunction', {
-  vpc: lambdaVpc,
-  handler: 'apps/workers/src/security/cloudScan.handler',
-  runtime: 'nodejs24.x',
-  timeout: '5 minutes',
-  link: [...allSecrets, ...(scanFindingsQueue ? [scanFindingsQueue] : [])],
-  environment: {
-    ...DEFAULT_LAMBDA_ENVIRONMENT,
-  },
-  transform: cloudSecurityScanDeadLetter.functionTarget,
-  permissions: [
-    cloudSecurityScanDeadLetter.sendPermission,
-    {
-      actions: ['iam:GetAccountSummary'],
-      resources: ['*'],
-    },
-    {
-      actions: ['s3:ListAllMyBuckets', 's3:GetBucketPublicAccessBlock', 's3:GetEncryptionConfiguration'],
-      resources: ['*'],
-    },
-    {
-      actions: ['cloudtrail:DescribeTrails', 'cloudtrail:GetTrailStatus'],
-      resources: ['*'],
-    },
-    {
-      actions: ['ec2:DescribeSecurityGroups'],
-      resources: ['*'],
-    },
-    {
-      actions: ['iam:GenerateCredentialReport', 'iam:GetCredentialReport', 'iam:ListPolicies', 'iam:GetPolicyVersion'],
-      resources: ['*'],
-    },
-    {
-      actions: ['secretsmanager:ListSecrets'],
-      resources: ['*'],
-    },
-  ],
-});
-
-const cloudSecurityScanCron = runsScheduledJobs
-  ? new sst.aws.Cron('CloudSecurityScan', {
-      schedule: 'rate(1 day)',
-      job: cloudSecurityScanFunction.arn,
-      transform: { target: cloudSecurityScanDeadLetter.ruleTarget.target },
-    })
-  : undefined;
-
-if (cloudSecurityScanCron) cloudSecurityScanDeadLetter.allowRules([$util.output(cloudSecurityScanCron)]);
-
 /**
  * Security Scan Scheduler
  * Checks for scheduled security scans and triggers them via GitHub Actions.
  *
  * Schedule: Every hour
  * Scans are configured to run every Sunday at 2AM UTC by default.
- * Supports web, code, packages, secrets, and cloud security scans.
+ * Supports website security scans.
  *
  * Enabled for production and dev environments only.
  */
@@ -1837,8 +1782,6 @@ export {
   abuseAssessmentSweep,
   agentProactiveMessageCron,
   emailCampaignSchedulerCron,
-  cloudSecurityScanCron,
-  cloudSecurityScanFunction,
   integrationHealthCheckCron,
   securityScanSchedulerCron,
   deepAgentWakeCron,

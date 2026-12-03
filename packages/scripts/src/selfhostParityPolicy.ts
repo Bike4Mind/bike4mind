@@ -964,10 +964,6 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     '77189040e671528984cff4b4757e28ca0d661a8e8215c70eb12d14eb021fc69f'
   ),
   broker(
-    'queue:infra/cloudScanDeadLetter.ts:cloudSecurityScanDlq',
-    'ebb4d665a7729e8eeb32f3e0230f05cdc2ed1a459808e761e14f28e85502fa83'
-  ),
-  broker(
     'queue:infra/apiProbeDetectorDeadLetter.ts:apiProbeDetectorDlq',
     '140899e5b0b073d0e57b8353215bab0e047fd5458b964a2a5d759174d3383008'
   ),
@@ -1041,11 +1037,6 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   hostedOnly(
     'schedule:infra/cron.ts:attackSimulationCron',
     '71d4faa97adf27b88847a5b1ef48769b3414cf0b6a500e596839a8aef4fb6661',
-    'Inspects the hosted cloud account or dispatches hosted CI; not applicable to a portable deployment.'
-  ),
-  hostedOnly(
-    'schedule:infra/cron.ts:CloudSecurityScan',
-    '65df1174757bfcf9cc0c3d915c91997199c6d68252aa1f5f56c474af6c8cbf19',
     'Inspects the hosted cloud account or dispatches hosted CI; not applicable to a portable deployment.'
   ),
   gap(
