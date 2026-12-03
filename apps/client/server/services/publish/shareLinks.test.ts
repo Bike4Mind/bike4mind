@@ -7,9 +7,14 @@ const mockUpdateOne = vi.fn();
 const mockRefund = vi.fn(async () => undefined);
 const mockConsume = vi.fn(async (_actor: unknown) => ({ refund: mockRefund }));
 const mockPolicy = vi.fn(async (_context: unknown) => undefined);
+const mockCreateConfirmation = vi.fn(async (_input: Record<string, unknown>) => ({
+  _id: 'conf-1',
+  expiresAt: new Date('2026-01-01T01:00:00Z'),
+}));
 
 vi.mock('@bike4mind/database', () => ({
   liveShareTokenMatch: () => ({ revokedAt: null }),
+  mcpConfirmationRepository: { create: (input: Record<string, unknown>) => mockCreateConfirmation(input) },
   PublishedArtifact: {
     findOne: () => ({
       select: () => ({ lean: () => Promise.resolve(mockCurrent()) }),
@@ -162,6 +167,52 @@ describe('createShareLink', () => {
     mockFindOneAndUpdate.mockResolvedValue(null);
     mockCurrent.mockResolvedValue(artifact());
     expect((await refusal(createShareLink(base))).errorCode).toBe('SHARE_LINK_RACED');
+  });
+});
+
+describe('createShareLink exposure ceiling', () => {
+  const key = (exposureCeiling: string, extra: Record<string, unknown> = {}) =>
+    ({ billingOrganizationId: null, keyId: 'k1', exposureCeiling, ...extra }) as never;
+
+  beforeEach(() => {
+    vi.stubEnv('APP_URL', 'https://app.test');
+    mockLoad.mockResolvedValue(artifact([], { visibility: 'private', title: 'Page' }));
+    mockFindOneAndUpdate.mockResolvedValue(artifact([entry('a', 'TESTTOKEN')]));
+  });
+
+  it('holds a mint below a public ceiling, since a link opens the page to anyone holding it', async () => {
+    await expect(createShareLink({ ...base, credential: key('organization') })).rejects.toMatchObject({
+      statusCode: 202,
+      additionalInfo: { status: 'needs_confirmation', confirmation_id: 'conf-1' },
+    });
+    expect(mockCreateConfirmation).toHaveBeenCalledTimes(1);
+    expect(mockCreateConfirmation).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'createShareLink', credentialKeyId: 'k1', publicId: 'pub1' })
+    );
+    expect(mockConsume).not.toHaveBeenCalled();
+    expect(mockFindOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('mints within a public ceiling without asking', async () => {
+    await createShareLink({ ...base, credential: key('public') });
+    expect(mockCreateConfirmation).not.toHaveBeenCalled();
+    expect(mockFindOneAndUpdate).toHaveBeenCalled();
+  });
+
+  it('refuses a replay once the page gained a link since it was approved', async () => {
+    await expect(createShareLink({ ...base, credential: key('private') })).rejects.toMatchObject({ statusCode: 202 });
+    const { operation, frozen } = mockCreateConfirmation.mock.calls[0][0];
+    const confirmation = { id: 'conf-1', operation, frozen };
+
+    await createShareLink({ ...base, credential: key('private', { confirmation }) });
+    expect(mockFindOneAndUpdate).toHaveBeenCalledTimes(1);
+
+    mockLoad.mockResolvedValue(artifact([entry('a', 'T1')], { visibility: 'private', title: 'Page' }));
+    await expect(createShareLink({ ...base, credential: key('private', { confirmation }) })).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { errorCode: 'confirmation_stale' },
+    });
+    expect(mockCreateConfirmation).toHaveBeenCalledTimes(1);
   });
 });
 

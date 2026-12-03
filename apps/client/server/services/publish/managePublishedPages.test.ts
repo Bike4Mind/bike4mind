@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   assertPublicationPublicLink: vi.fn(async () => undefined),
   refund: vi.fn(async () => undefined),
   consume: vi.fn(),
+  createConfirmation: vi.fn(async () => ({ _id: 'conf-1', expiresAt: new Date('2026-01-01T01:00:00Z') })),
 }));
 mocks.consume.mockImplementation(async () => ({ refund: mocks.refund }));
 
@@ -32,6 +33,7 @@ vi.mock('@bike4mind/database', () => ({
     // The owner is a member of every org here, so org-tier pages stay theirs (publicationControl).
     findById: () => ({ select: () => ({ lean: async () => ({ userId: 'owner-1', users: [] }) }) }),
   },
+  mcpConfirmationRepository: { create: mocks.createConfirmation },
   liveShareTokens: (artifact: { shareTokens?: { token?: string }[] }) =>
     (artifact.shareTokens ?? []).filter(t => t.token),
 }));
@@ -347,5 +349,91 @@ describe('deletePublishedPage', () => {
     const denied = await errorOf(deletePublishedPage({ user: OTHER, logger, publicId: 'pub-1' }));
     expect(denied).toMatchObject({ statusCode: 403, message: 'Not authorized to delete this artifact' });
     expect(denied.additionalInfo.errorCode).toBe('forbidden');
+  });
+});
+
+describe('exposure ceiling', () => {
+  const key = (exposureCeiling: string, extra: Record<string, unknown> = {}) =>
+    ({ billingOrganizationId: null, keyId: 'k1', exposureCeiling, ...extra }) as never;
+  const update = (
+    patch: Parameters<typeof updatePublishedPage>[0]['patch'],
+    credential: never,
+    artifact = makeArtifact({ visibility: 'private' })
+  ) => {
+    mocks.findOne.mockResolvedValue(artifact);
+    return updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch, credential });
+  };
+
+  beforeEach(() => {
+    vi.stubEnv('APP_URL', 'https://app.test');
+  });
+
+  // Opening comments is judged against who can already see the page: an organization page here.
+  it.each([
+    ['public', { visibility: 'public' }, 'private'],
+    ['organization', { visibility: 'organization' }, 'private'],
+    ['comment opening', { commentPolicy: 'open' }, 'organization'],
+  ] as const)(
+    'holds a %s change above a private ceiling with nothing saved or counted',
+    async (_, patch, visibility) => {
+      const artifact = makeArtifact({ visibility });
+      await expect(update(patch, key('private'), artifact)).rejects.toMatchObject({
+        statusCode: 202,
+        additionalInfo: { status: 'needs_confirmation', confirmation_id: 'conf-1' },
+      });
+      expect(mocks.createConfirmation).toHaveBeenCalledTimes(1);
+      expect(mocks.createConfirmation).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'owner-1', credentialKeyId: 'k1', operation: 'updateSettings' })
+      );
+      expect(artifact.save).not.toHaveBeenCalled();
+      expect(mocks.consume).not.toHaveBeenCalled();
+    }
+  );
+
+  it('lets a change within the ceiling through, and a narrowing or a session without asking', async () => {
+    const artifact = makeArtifact({ visibility: 'private' });
+    await update({ visibility: 'public' }, key('public'), artifact);
+    expect(artifact.save).toHaveBeenCalled();
+    await update({ visibility: 'private' }, key('private'), makeArtifact());
+    await run({ visibility: 'public' });
+    expect(mocks.createConfirmation).not.toHaveBeenCalled();
+
+    async function run(patch: Parameters<typeof updatePublishedPage>[0]['patch']) {
+      mocks.findOne.mockResolvedValue(makeArtifact({ visibility: 'private' }));
+      return updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch });
+    }
+  });
+
+  it('runs a replay only on the frozen state it was approved with', async () => {
+    await expect(update({ visibility: 'public' }, key('private'))).rejects.toMatchObject({ statusCode: 202 });
+    const { operation, frozen } = (mocks.createConfirmation.mock.calls[0] as unknown as [Record<string, never>])[0];
+    const confirmation = { id: 'conf-1', operation, frozen };
+
+    const artifact = makeArtifact({ visibility: 'private' });
+    await update({ visibility: 'public' }, key('private', { confirmation }), artifact);
+    expect(artifact.save).toHaveBeenCalled();
+
+    const moved = makeArtifact({ visibility: 'organization' });
+    await expect(update({ visibility: 'public' }, key('private', { confirmation }), moved)).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { errorCode: 'confirmation_stale' },
+    });
+    expect(moved.save).not.toHaveBeenCalled();
+    expect(mocks.createConfirmation).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not hold opening comments on a page only the owner can see', async () => {
+    await update({ commentPolicy: 'open' }, key('private'));
+    expect(mocks.createConfirmation).not.toHaveBeenCalled();
+  });
+
+  it('always holds an unpublish for a key with a ceiling', async () => {
+    const artifact = makeArtifact();
+    mocks.findOne.mockResolvedValue(artifact);
+    await expect(
+      deletePublishedPage({ user: OWNER, logger, publicId: 'pub-1', credential: key('public') })
+    ).rejects.toMatchObject({ statusCode: 202 });
+    expect(mocks.createConfirmation).toHaveBeenCalledWith(expect.objectContaining({ operation: 'unpublish' }));
+    expect(artifact.softDelete).not.toHaveBeenCalled();
   });
 });

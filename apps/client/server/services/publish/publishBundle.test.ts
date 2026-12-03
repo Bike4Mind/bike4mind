@@ -20,6 +20,7 @@ const m = vi.hoisted(() => ({
   refund: vi.fn(),
   policy: vi.fn(),
   liveTokens: vi.fn(),
+  createConfirmation: vi.fn(),
 }));
 
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
@@ -35,6 +36,7 @@ vi.mock('@bike4mind/database', () => ({
     findOneAndUpdate: (...a: unknown[]) => Promise.resolve(m.findOneAndUpdate(...a)),
   },
   liveShareTokens: (...a: unknown[]) => m.liveTokens(...a),
+  mcpConfirmationRepository: { create: (...a: unknown[]) => m.createConfirmation(...a) },
 }));
 vi.mock('@server/services/publish/organizationPolicy', () => ({
   assertPublicationPublicLink: (...a: unknown[]) => m.policy(...a),
@@ -346,6 +348,56 @@ describe('finalizeBundle', () => {
     setDraft(manifest({ visibility: 'public' }));
     await run();
     expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ credential: undefined }));
+  });
+
+  describe('under an exposure ceiling', () => {
+    const key = (exposureCeiling: string, extra: Record<string, unknown> = {}) =>
+      ({ billingOrganizationId: null, keyId: 'k1', exposureCeiling, ...extra }) as never;
+
+    beforeEach(() => {
+      vi.stubEnv('APP_URL', 'https://app.test');
+      m.createConfirmation.mockResolvedValue({ _id: 'conf-1', expiresAt: new Date('2026-01-01T01:00:00Z') });
+      setDraft(manifest({ visibility: 'public', allowanceActionId: 'act-1' }));
+    });
+
+    it('holds a publish above the ceiling, freezing the file hashes and the upload allowance', async () => {
+      const err = await failure(run({ credential: key('organization') }));
+      expect(err).toMatchObject({
+        statusCode: 202,
+        additionalInfo: { status: 'needs_confirmation', confirmation_id: 'conf-1' },
+      });
+      expect(m.createConfirmation).toHaveBeenCalledTimes(1);
+      const [pending] = m.createConfirmation.mock.calls[0] as [Record<string, Record<string, unknown>>];
+      expect(pending).toMatchObject({ operation: 'finalize', credentialKeyId: 'k1', allowanceActionId: 'act-1' });
+      expect(pending.frozen).toMatchObject({
+        params: { draftId: DRAFT_ID },
+        visibility: 'public',
+        files: [{ path: 'index.html', sha256: sha(page) }],
+      });
+      expect(m.upload).not.toHaveBeenCalled();
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('publishes within the ceiling without asking', async () => {
+      await run({ credential: key('public') });
+      expect(m.createConfirmation).not.toHaveBeenCalled();
+      expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a replay once a draft file changed', async () => {
+      await failure(run({ credential: key('private') }));
+      const { operation, frozen } = m.createConfirmation.mock.calls[0][0] as Record<string, never>;
+      const credential = key('private', { confirmation: { id: 'conf-1', operation, frozen } });
+
+      setDraft(manifest({ visibility: 'public', allowanceActionId: 'act-1' }), page.replace('Hi', 'Bye'));
+      const err = await failure(run({ credential }));
+      expect(err).toMatchObject({ statusCode: 409, additionalInfo: { errorCode: 'confirmation_stale' } });
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+
+      setDraft(manifest({ visibility: 'public', allowanceActionId: 'act-1' }));
+      await run({ credential });
+      expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('promotes nothing when the policy refuses a key publish', async () => {

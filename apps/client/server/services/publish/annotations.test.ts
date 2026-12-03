@@ -24,6 +24,7 @@ const db = vi.hoisted(() => ({
   create: vi.fn(),
   loadLiveOwner: vi.fn(),
   checkVisibility: vi.fn(),
+  createConfirmation: vi.fn(),
 }));
 vi.mock('@bike4mind/database', () => ({
   Organization: {
@@ -44,6 +45,8 @@ vi.mock('@bike4mind/database', () => ({
     countDocuments: db.count,
     create: db.create,
   },
+  liveShareTokens: (a: { shareTokens?: { token?: string }[] }) => (a.shareTokens ?? []).filter(t => t.token),
+  mcpConfirmationRepository: { create: db.createConfirmation },
 }));
 vi.mock('@server/services/publish', () => ({
   checkVisibility: db.checkVisibility,
@@ -407,6 +410,58 @@ describe('annotation services', () => {
       await deleteAnnotation({ user: expressUser(viewer), publicId: 'pub1', id, logger });
       expect(ann.softDelete).toHaveBeenCalledWith('u-viewer');
       expect(logger.info).toHaveBeenCalledWith(`[ANNOTATE] delete publicId=pub1 id=${id} by=u-viewer`);
+    });
+  });
+
+  describe('create under an exposure ceiling', () => {
+    const key = (exposureCeiling: string, extra: Record<string, unknown> = {}) =>
+      ({ billingOrganizationId: null, keyId: 'k1', exposureCeiling, ...extra }) as never;
+    const input = { body: 'hi' };
+    const created = {
+      id: 'a1',
+      toObject: () => ({ _id: 'a1', publicId: 'pub1', kind: 'comment', createdAt: new Date(0) }),
+    };
+
+    beforeEach(() => {
+      vi.stubEnv('APP_URL', 'https://app.test');
+      db.createConfirmation.mockResolvedValue({ _id: 'conf-1', expiresAt: new Date('2026-01-01T01:00:00Z') });
+      db.create.mockResolvedValue(created);
+    });
+
+    it('holds a comment on a page seen more widely than the ceiling and posts nothing', async () => {
+      expect(
+        await rejection(
+          createAnnotation({ user: expressUser(owner), publicId: 'pub1', input, logger, credential: key('private') })
+        )
+      ).toMatchObject({ statusCode: 202, additionalInfo: { status: 'needs_confirmation', confirmation_id: 'conf-1' } });
+      expect(db.createConfirmation).toHaveBeenCalledWith(
+        expect.objectContaining({ operation: 'createComment', credentialKeyId: 'k1', publicId: 'pub1' })
+      );
+      expect(db.create).not.toHaveBeenCalled();
+    });
+
+    it('posts within the ceiling without asking', async () => {
+      await createAnnotation({ user: expressUser(owner), publicId: 'pub1', input, logger, credential: key('public') });
+      expect(db.createConfirmation).not.toHaveBeenCalled();
+      expect(db.create).toHaveBeenCalled();
+    });
+
+    it('refuses a replay whose body differs from the approved one', async () => {
+      await rejection(
+        createAnnotation({ user: expressUser(owner), publicId: 'pub1', input, logger, credential: key('private') })
+      );
+      const { operation, frozen } = db.createConfirmation.mock.calls[0][0];
+      const credential = key('private', { confirmation: { id: 'conf-1', operation, frozen } });
+
+      await createAnnotation({ user: expressUser(owner), publicId: 'pub1', input, logger, credential });
+      expect(db.create).toHaveBeenCalledTimes(1);
+
+      expect(
+        await rejection(
+          createAnnotation({ user: expressUser(owner), publicId: 'pub1', input: { body: 'other' }, logger, credential })
+        )
+      ).toMatchObject({ statusCode: 409, additionalInfo: { errorCode: 'confirmation_stale' } });
+      expect(db.create).toHaveBeenCalledTimes(1);
     });
   });
 });
