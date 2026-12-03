@@ -4,6 +4,7 @@ import { StandardUnit } from '@aws-sdk/client-cloudwatch';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
 import { emitModalGenerationMetrics } from '@bike4mind/server-utils/utils/cloudwatch';
 import { WhatsNewQueueMessageSchema } from '@bike4mind/server-utils/whatsNew/whatsNewJob.types';
+import { Config } from '@bike4mind/server-utils/utils/config';
 import { runReleaseNotesJob } from './releaseNotes';
 import { runHighlightsJob } from './whatsNewHighlights';
 
@@ -33,7 +34,10 @@ export const dispatch = dispatchWithLogger(async (event, _context, logger) => {
 
     switch (message.kind) {
       case 'release-notes':
-        await runReleaseNotesJob(message, logger);
+        await runReleaseNotesJob(message, logger, {
+          stage: Config.STAGE,
+          deadlineAt: Date.now() + _context.getRemainingTimeInMillis(),
+        });
         break;
       case 'highlights':
         await runHighlightsJob(message, logger);

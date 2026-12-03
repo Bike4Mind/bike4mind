@@ -30,12 +30,16 @@ const USAGE_BOUNDARIES = new Set([
   'settleCompletion',
 ]);
 const PLATFORM_BOUNDARIES: Record<string, string> = {
+  'apps/workers/src/queueHandlers/releaseNotes/accounting.ts#ReleaseNotesRun/completeCall':
+    'new PlatformCompletionMeter',
   'apps/client/server/utils/resolveImagePrompt.ts#resolveImagePrompt': 'new PlatformCompletionMeter',
   'b4m-core/services/src/sreAgentService/index.ts#SreAgentService/diagnose': 'new SreCompletionMeter',
   'b4m-core/services/src/billing/platformCompletionMeter.ts#PlatformCompletionMeter/complete':
     'this.context.accounting.settle',
 };
 const OWNED_METER_WRAPPERS: Record<string, string> = {
+  'apps/workers/src/queueHandlers/releaseNotes/accounting.ts#ReleaseNotesRun/completeCall/complete':
+    'apps/workers/src/queueHandlers/releaseNotes/accounting.ts#ReleaseNotesRun/completeCall::new PlatformCompletionMeter',
   'apps/client/server/utils/resolveImagePrompt.ts#resolveImagePrompt/completeWithErrorUsage':
     'apps/client/server/utils/resolveImagePrompt.ts#resolveImagePrompt::new PlatformCompletionMeter',
 };

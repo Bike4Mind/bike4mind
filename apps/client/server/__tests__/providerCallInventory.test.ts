@@ -29,6 +29,32 @@ const platformEntries = () =>
     readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
   ).filter(entry => platformFiles.some(file => entry.id.startsWith(`${file}#`)));
 
+describe('release-note provider accounting boundary', () => {
+  const paths = [
+    'apps/workers/src/queueHandlers/releaseNotes/generate.ts',
+    'apps/workers/src/queueHandlers/releaseNotes/accounting.ts',
+  ];
+  const sources = () =>
+    Object.fromEntries(paths.map(path => [path, readFileSync(new URL(path, repositoryRoot), 'utf8')]));
+  const entries = () =>
+    parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => paths.some(path => entry.id.startsWith(path + '#')));
+  it('certifies both the factory handoff and the owned raw completion wrapper', () => {
+    expect(entries()).toHaveLength(2);
+    expect(validateProviderCatalog(scanProviderSources(sources()), entries(), [])).toEqual([]);
+  });
+  it.each([
+    [paths[0], 'run.completeCall', 'run.unmetered'],
+    [paths[1], 'new PlatformCompletionMeter', 'undefined'],
+    [paths[1], 'await meter.complete(', 'await backend.complete('],
+  ])('rejects a removed release-note boundary %s %s', (path, before, after) => {
+    const changed = sources();
+    changed[path] = changed[path].replace(before, after);
+    expect(validateProviderCatalog(scanProviderSources(changed), entries(), [])).not.toEqual([]);
+  });
+});
+
 describe('reviewed platform provider boundaries', () => {
   it('requires the image resolver platform meter instead of trusting a factory witness', () => {
     const path = 'apps/client/server/utils/resolveImagePrompt.ts';

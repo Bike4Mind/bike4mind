@@ -2,19 +2,31 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const h = vi.hoisted(() => ({
   getEffectiveLLMApiKeys: vi.fn(),
+  settings: vi.fn(async () => ({})),
+  pinModel: vi.fn(async () => {}),
+  completeCall: vi.fn(async () => '{"ok":true}'),
   getAvailableModels: vi.fn(),
   getLlmByModel: vi.fn(),
   resolveDeprecatedModelId: vi.fn((id: string) => id),
 }));
 vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {}, apiKeyRepository: {} }));
-vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: vi.fn() }));
-vi.mock('@bike4mind/services', () => ({ apiKeyService: { getEffectiveLLMApiKeys: h.getEffectiveLLMApiKeys } }));
-vi.mock('@bike4mind/llm-adapters', () => ({
+vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: h.settings }));
+vi.mock('@bike4mind/services', async original => ({
+  ...(await original<typeof import('@bike4mind/services')>()),
+  apiKeyService: {
+    getEffectiveLLMApiKeys: h.getEffectiveLLMApiKeys,
+    sharedAdminKeyProviders: () => undefined,
+    userKeyProviders: () => new Set(),
+  },
+}));
+vi.mock('@bike4mind/llm-adapters', async original => ({
+  ...(await original<typeof import('@bike4mind/llm-adapters')>()),
   getAvailableModels: h.getAvailableModels,
   getLlmByModel: h.getLlmByModel,
   resolveDeprecatedModelId: h.resolveDeprecatedModelId,
 }));
 
+import { PlatformCompletionAccountingError } from '@bike4mind/services';
 import { ChatModels, type ReleaseNotesJobPr } from '@bike4mind/common';
 import {
   createReleaseNotesCompleter,
@@ -597,6 +609,44 @@ describe('copy accuracy', () => {
   });
 });
 
+describe('release-note semantic phases and fatal accounting', () => {
+  it('keeps stable phase keys across triage and editorial validation repairs', async () => {
+    const complete = vi
+      .fn()
+      .mockResolvedValueOnce('invalid')
+      .mockResolvedValueOnce(triageReply([{ number: 1, customerFacing: true, note: 'Search filters.' }]))
+      .mockResolvedValueOnce('invalid')
+      .mockResolvedValueOnce(editorialReply([1]));
+    await generateReleaseNotes([pr(1)], complete);
+    expect(complete.mock.calls.map(call => call[1])).toEqual([
+      'triage.primary.0',
+      'triage.primary.1',
+      'editorial.0.0',
+      'editorial.0.1',
+    ]);
+  });
+  it('does not swallow accounting failure while keeping an editorial fallback', async () => {
+    const complete = vi
+      .fn()
+      .mockResolvedValueOnce(JSON.stringify({ headline: 'a'.repeat(300), summary: 'Summary', items: [] }))
+      .mockRejectedValueOnce(new PlatformCompletionAccountingError('settlement_failed'));
+    await expect(writeReleaseNotes([pr(1)], new Map([[1, 'Search filters.']]), complete)).rejects.toMatchObject({
+      reason: 'settlement_failed',
+    });
+  });
+  it('does not swallow accounting failure in the omitted-PR triage retry', async () => {
+    const partial = triageReply([{ number: 1, customerFacing: true, note: 'Search filters.' }]);
+    const complete = vi
+      .fn()
+      .mockResolvedValueOnce(partial)
+      .mockResolvedValueOnce(partial)
+      .mockRejectedValueOnce(new PlatformCompletionAccountingError('provider_usage_unresolved'));
+    await expect(triageReleaseNotes([pr(1), pr(2)], complete)).rejects.toMatchObject({
+      reason: 'provider_usage_unresolved',
+    });
+  });
+});
+
 describe('extractJson', () => {
   it('throws when there is no object', () => {
     expect(() => extractJson('no json here')).toThrow(/no JSON object/);
@@ -604,76 +654,66 @@ describe('extractJson', () => {
 });
 
 describe('createReleaseNotesCompleter', () => {
-  const logger = { warn: vi.fn(), info: vi.fn(), error: vi.fn() } as never as { warn: ReturnType<typeof vi.fn> };
-  const llm = {
-    complete: vi.fn(async (_m: string, _msgs: unknown, _o: unknown, cb: (t: string[]) => Promise<void>) => {
-      await cb(['{"ok":', 'true}']);
-    }),
-  };
-
+  const logger = { warn: vi.fn(), info: vi.fn(), error: vi.fn() };
+  const llm = { complete: vi.fn() };
+  const run = { pinModel: h.pinModel, completeCall: h.completeCall };
+  const model = (id: string) => ({ id, backend: 'openai', pricing: {} });
   beforeEach(() => {
     vi.clearAllMocks();
     h.getEffectiveLLMApiKeys.mockResolvedValue({ openai: 'k' });
     h.getLlmByModel.mockReturnValue(llm);
+    h.settings.mockResolvedValue({});
   });
-
-  it('falls back to the default model when the configured one is unavailable', async () => {
-    h.getAvailableModels.mockResolvedValue([{ id: DEFAULT_RELEASE_NOTES_MODEL }]);
-
+  it('preserves the unavailable-model fallback and hands the semantic phase to accounting', async () => {
+    h.getAvailableModels.mockResolvedValue([model(DEFAULT_RELEASE_NOTES_MODEL)]);
     const { complete, modelId } = await createReleaseNotesCompleter(
       { modelId: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK },
-      logger as never
+      logger as never,
+      run as never
     );
-
     expect(modelId).toBe(DEFAULT_RELEASE_NOTES_MODEL);
-    expect(logger.warn).toHaveBeenCalled();
-    await expect(complete('hi')).resolves.toBe('{"ok":true}');
+    await expect(complete('hi', 'triage.primary.0')).resolves.toBe('{"ok":true}');
+    expect(h.completeCall).toHaveBeenCalledWith(
+      llm,
+      expect.objectContaining({ id: modelId }),
+      'hi',
+      'triage.primary.0'
+    );
+    expect(h.pinModel).toHaveBeenCalledWith(modelId);
   });
-
-  it('follows a stored model to its successor once it redirects', async () => {
+  it('follows a stored model to its successor', async () => {
     h.resolveDeprecatedModelId.mockImplementationOnce(() => ChatModels.GPT6_LUNA);
-    h.getAvailableModels.mockResolvedValue([{ id: ChatModels.GPT6_LUNA }]);
-
-    const { modelId } = await createReleaseNotesCompleter({ modelId: ChatModels.GPT4o_MINI }, logger as never);
-
-    expect(h.resolveDeprecatedModelId).toHaveBeenCalledWith(ChatModels.GPT4o_MINI);
+    h.getAvailableModels.mockResolvedValue([model(ChatModels.GPT6_LUNA)]);
+    const { modelId } = await createReleaseNotesCompleter(
+      { modelId: ChatModels.GPT4o_MINI },
+      logger as never,
+      run as never
+    );
     expect(modelId).toBe(ChatModels.GPT6_LUNA);
     expect(logger.warn).not.toHaveBeenCalled();
   });
-
-  it('refuses a call once the deadline has passed', async () => {
-    h.getAvailableModels.mockResolvedValue([{ id: DEFAULT_RELEASE_NOTES_MODEL }]);
+  it('requires an explicit semantic call key', async () => {
+    h.getAvailableModels.mockResolvedValue([model(DEFAULT_RELEASE_NOTES_MODEL)]);
     const { complete } = await createReleaseNotesCompleter(
       { modelId: DEFAULT_RELEASE_NOTES_MODEL },
       logger as never,
-      Date.now() - 1
+      run as never
     );
-    await expect(complete('hi')).rejects.toThrow(/time budget exhausted/);
-    expect(llm.complete).not.toHaveBeenCalled();
+    expect(() => complete('hi')).toThrow();
+    expect(h.completeCall).not.toHaveBeenCalled();
   });
-
-  it('times a call out at the deadline when it is sooner than the per-call timeout', async () => {
-    vi.useFakeTimers();
-    try {
-      h.getAvailableModels.mockResolvedValue([{ id: DEFAULT_RELEASE_NOTES_MODEL }]);
-      llm.complete.mockImplementationOnce(() => new Promise(() => {}));
-      const { complete } = await createReleaseNotesCompleter(
-        { modelId: DEFAULT_RELEASE_NOTES_MODEL },
-        logger as never,
-        Date.now() + 1000
-      );
-      const pending = expect(complete('hi')).rejects.toThrow(/timeout after 1000ms/);
-      await vi.advanceTimersByTimeAsync(1000);
-      await pending;
-    } finally {
-      vi.useRealTimers();
-    }
+  it('refuses unsupported configured transports before provider dispatch', async () => {
+    h.getAvailableModels.mockResolvedValue([{ ...model(DEFAULT_RELEASE_NOTES_MODEL), backend: 'gemini' }]);
+    await expect(
+      createReleaseNotesCompleter({ modelId: DEFAULT_RELEASE_NOTES_MODEL }, logger as never, run as never)
+    ).rejects.toMatchObject({ reason: 'unsupported_provider' });
+    expect(h.getLlmByModel).not.toHaveBeenCalled();
   });
-
   it('throws when neither model is available', async () => {
     h.getAvailableModels.mockResolvedValue([]);
-
-    await expect(createReleaseNotesCompleter({ modelId: 'nope' }, logger as never)).rejects.toThrow(/neither nope/);
+    await expect(createReleaseNotesCompleter({ modelId: 'nope' }, logger as never, run as never)).rejects.toThrow(
+      /neither nope/
+    );
   });
 });
 

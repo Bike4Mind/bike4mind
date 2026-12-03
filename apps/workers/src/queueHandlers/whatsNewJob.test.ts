@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
 vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({
   emitModalGenerationMetrics: h.emitModalGenerationMetrics,
 }));
+vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { STAGE: 'test' } }));
 vi.mock('./releaseNotes', () => ({ runReleaseNotesJob: h.runReleaseNotesJob }));
 vi.mock('./whatsNewHighlights', () => ({ runHighlightsJob: h.runHighlightsJob }));
 
@@ -19,7 +20,11 @@ import { dispatch } from './whatsNewJob';
 
 const logger = { warn: vi.fn(), updateMetadata: vi.fn() };
 const run = (...bodies: string[]) =>
-  dispatch({ Records: bodies.map((body, i) => ({ body, messageId: `m${i}` })) } as never, {} as never, logger as never);
+  dispatch(
+    { Records: bodies.map((body, i) => ({ body, messageId: `m${i}` })) } as never,
+    { getRemainingTimeInMillis: () => 300_000 } as never,
+    logger as never
+  );
 
 const releaseNotes = {
   kind: 'release-notes',
@@ -41,7 +46,8 @@ describe('whatsNewJob dispatch', () => {
     expect(h.runReleaseNotesJob).toHaveBeenCalledTimes(1);
     expect(h.runReleaseNotesJob).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'release-notes', releaseTag: 'v1.2.3.4' }),
-      logger
+      logger,
+      expect.objectContaining({ stage: 'test', deadlineAt: expect.any(Number) })
     );
     expect(h.runReleaseNotesJob.mock.calls[0][1]).toBe(logger);
     expect(h.runHighlightsJob).not.toHaveBeenCalled();
