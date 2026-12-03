@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAppFileStorage } from './appFileStorage';
 
 function storageDouble(uploadError?: unknown) {
@@ -23,13 +23,57 @@ describe('createAppFileStorage', () => {
     });
   });
 
-  it.each([
-    ['PreconditionFailed', { name: 'PreconditionFailed', $metadata: { httpStatusCode: 412 } }],
-    ['ConditionalRequestConflict', { name: 'ConditionalRequestConflict', $metadata: { httpStatusCode: 409 } }],
-  ])('treats %s (the object already exists) as success', async (_name, error) => {
-    await expect(createAppFileStorage(storageDouble(error)).putIfAbsent('k', new Uint8Array(), 'x')).resolves.toBe(
-      undefined
+  const preconditionFailed = { name: 'PreconditionFailed', $metadata: { httpStatusCode: 412 } };
+  const conflict = { name: 'ConditionalRequestConflict', $metadata: { httpStatusCode: 409 } };
+
+  function sequencedStorage(outcomes: unknown[]) {
+    const storage = storageDouble();
+    const queue = [...outcomes];
+    storage.upload.mockImplementation(async (_input: string | Buffer, destination: string) => {
+      const next = queue.shift();
+      if (next) throw next;
+      return destination;
+    });
+    return storage;
+  }
+
+  async function putWithTimers(storage: ReturnType<typeof storageDouble>) {
+    const settled = createAppFileStorage(storage).putIfAbsent('k', new Uint8Array(), 'x');
+    const assertion = settled.then(
+      () => 'resolved',
+      error => error
     );
+    await vi.advanceTimersByTimeAsync(250);
+    return assertion;
+  }
+
+  describe('racing writes', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('treats 412 (the object already exists) as success without retrying', async () => {
+      const storage = storageDouble(preconditionFailed);
+      await expect(putWithTimers(storage)).resolves.toBe('resolved');
+      expect(storage.upload).toHaveBeenCalledTimes(1);
+    });
+
+    it('retries once after a 409 and resolves when the retry lands', async () => {
+      const storage = sequencedStorage([conflict]);
+      await expect(putWithTimers(storage)).resolves.toBe('resolved');
+      expect(storage.upload).toHaveBeenCalledTimes(2);
+    });
+
+    it('resolves when the retry after a 409 finds the object present', async () => {
+      const storage = sequencedStorage([conflict, preconditionFailed]);
+      await expect(putWithTimers(storage)).resolves.toBe('resolved');
+      expect(storage.upload).toHaveBeenCalledTimes(2);
+    });
+
+    it('throws when the retry conflicts again', async () => {
+      const storage = sequencedStorage([conflict, conflict]);
+      await expect(putWithTimers(storage)).resolves.toBe(conflict);
+      expect(storage.upload).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('rethrows any other storage failure', async () => {

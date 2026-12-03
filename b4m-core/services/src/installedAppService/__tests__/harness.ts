@@ -237,6 +237,11 @@ export function createHarness() {
     makeAdmin(userId: string, organizationId: string) {
       admins.set(organizationId, [...(admins.get(organizationId) ?? []), userId]);
     },
+    setArtifactsEnabled(value: boolean) {
+      platform.EnableArtifacts = String(value);
+      invalidateSettingsCache();
+      invalidateScopedSettingsCache();
+    },
     setPlatformSetting(value: boolean) {
       platform.EnableInstalledApps = String(value);
       invalidateSettingsCache();
