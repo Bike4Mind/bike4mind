@@ -129,6 +129,10 @@ describe('planAutoReview', () => {
     expect(prompt).toContain('still open at sha-2');
   });
 
+  it('reads every page of inline threads', () => {
+    expect(autoReviewPrompt(reviewed({ headSha: 'sha-2' }), 'addressed', 1, 3)).toContain('gh api --paginate repos/');
+  });
+
   it('always posts when the author asked again or the review was dismissed', () => {
     const moved = reviewed({ headSha: 'sha-2' });
     expect(autoReviewPrompt(moved, 'rerequested', 1, 3)).not.toContain('do NOT post anything');

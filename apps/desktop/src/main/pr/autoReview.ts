@@ -119,7 +119,7 @@ export function autoReviewPrompt(
       '',
       'First decide whether the new changes address your last review:',
       `1. List every finding from your last review: its body and the inline threads you started (\`gh pr view ${snapshot.number} ${repoFlag} --json reviews\`,`,
-      `   \`gh api repos/${snapshot.owner}/${snapshot.repo}/pulls/${snapshot.number}/comments\`). Findings may live only in the body, with no inline comments.`,
+      `   \`gh api --paginate repos/${snapshot.owner}/${snapshot.repo}/pulls/${snapshot.number}/comments\`). Findings may live only in the body, with no inline comments.`,
       `2. Read what changed since then: \`gh api repos/${snapshot.owner}/${snapshot.repo}/compare/${previous}...${head}\``,
       `   (or \`gh pr diff ${snapshot.number} ${repoFlag}\` for the whole PR), and the checks on the new head with \`gh pr checks ${snapshot.number} ${repoFlag}\`.`,
       '3. For each finding, decide fixed, not fixed or unclear, from the code and checks, not from commit messages. A',
