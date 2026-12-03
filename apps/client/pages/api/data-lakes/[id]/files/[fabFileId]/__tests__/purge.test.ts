@@ -76,6 +76,19 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   withTransaction: (fn: (session: unknown) => unknown) => fn({}),
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    lakeConfigChangeEventRepository: root.lakeConfigChangeEventRepository,
+  };
+});
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { incrementCurrentStorage: h.incrementCurrentStorage },
 }));

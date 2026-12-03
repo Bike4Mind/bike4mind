@@ -1,27 +1,16 @@
 import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
 import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
-import {
-  ChatCompletionFeature,
-  ChatCompletionInvoke,
-  ChatCompletionProcess,
-  featureNames,
-} from '@bike4mind/services/llm';
-import {
-  BadRequestError,
-  getSettingsMap,
-  getSettingsValue,
-  NotFoundError,
-  SQSService,
-  UnprocessableEntityError,
-} from '@bike4mind/utils';
-import { sessionService } from '@bike4mind/services';
-import { PipelineTimer } from '@bike4mind/llm-adapters';
+import type { ChatCompletionFeature, featureNames } from '@bike4mind/services/llm';
+import { ChatCompletionInvoke } from '@bike4mind/services/llm/ChatCompletionInvoke';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
+import { SQSService } from '@bike4mind/utils/queue';
+import { createSession } from '@bike4mind/services/sessionService';
+import { PipelineTimer } from '@bike4mind/llm-adapters/PipelineTimer';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { fileInputsAllowedFor } from '@bike4mind/server-utils/files/fileScopes';
 import { adminRoleWithheldFor, requesterScopedUsers } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveUserRateLimitPerMin } from '@bike4mind/server-utils/utils/userRateTier';
 import { resolveCallableFunctionsEnabled } from '@bike4mind/server-utils/callableFunctions/access';
-import { buildAudioToolJobs } from '@bike4mind/server-utils/generationJobs/audioJobWiring';
 import { resolveCallerDefaultModel } from '@server/utils/callerModelList';
 import {
   getDefaultChatCompletionOptions,
@@ -29,21 +18,21 @@ import {
   isChatModelUsable,
   resolveDefaultChatModel,
 } from '@bike4mind/server-utils/utils/chatCompletionDefaults';
-import {
-  adminSettingsRepository,
-  agentRepository,
-  fabFileRepository,
-  projectRepository,
-  questRepository,
-  sessionRepository,
-  spendFreezeRepository,
-  usageEventRepository,
-  User,
-  Session,
-} from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { questRepository } from '@bike4mind/database/models/content/QuestModel';
+import { Session, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { spendFreezeRepository } from '@bike4mind/database/models/billing/SpendFreezeModel';
+import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 import {
   B4MLLMTools,
   BadGatewayError,
+  BadRequestError,
+  NotFoundError,
+  UnprocessableEntityError,
   chatContract,
   filterKnownTools,
   GatewayTimeoutError,
@@ -71,7 +60,6 @@ import { apiKeyBillingOrgId, resolveRequestBillingOrgId } from '@server/billing/
 import { apiKeyToolsDeniedFor } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { requestTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
 import { readVisitId } from '@server/analytics/visitSession';
-import { functionAndConnectorToolHost } from '@bike4mind/server-utils/callableFunctions/functionToolHost';
 import { admitApiKeyCompletion, NO_COMPLETION_QUOTA } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
@@ -265,12 +253,6 @@ async function handleChat(
   // Shared options for ChatCompletionInvoke and ChatCompletionProcess
   const chatCompletionOptions = {
     ...getDefaultChatCompletionOptions(),
-    // Not on the shared defaults (surfaces without a confirm card must not offer custom tools);
-    // the queued path registers it in questProcessor, so the inline wait=true path must too.
-    customMcp: functionAndConnectorToolHost('chat'),
-    ...(simplifiedRequest.wait ? { customMcpDeadline: requestStartedAt + WAIT_TURN_BUDGET_MS } : {}),
-    // As questProcessor: the inline wait=true path runs audio_generation itself.
-    audioToolJobs: buildAudioToolJobs(),
     queue: new SQSService(), // Create per-request to ensure fresh credentials
     tokenizer: getSharedTokenizer(req.logger),
     user: req.user,
@@ -342,7 +324,21 @@ async function handleChat(
     const currentEmbeddingModel = getSettingsValue('defaultEmbeddingModel', settings);
 
     apiTimer.phase('process');
-    const processService = new ChatCompletionProcess(chatCompletionOptions);
+    // Loaded here so the wait=false hand-off never pays for the completion pipeline and its tools.
+    const [{ ChatCompletionProcess }, { functionAndConnectorToolHost }, { buildAudioToolJobs }] = await Promise.all([
+      import('@bike4mind/services/llm'),
+      import('@bike4mind/server-utils/callableFunctions/functionToolHost'),
+      import('@bike4mind/server-utils/generationJobs/audioJobWiring'),
+    ]);
+    const processService = new ChatCompletionProcess({
+      ...chatCompletionOptions,
+      // Not on the shared defaults (surfaces without a confirm card must not offer custom tools);
+      // the queued path registers it in questProcessor, so the inline wait=true path must too.
+      customMcp: functionAndConnectorToolHost('chat'),
+      customMcpDeadline: requestStartedAt + WAIT_TURN_BUDGET_MS,
+      // As questProcessor: the inline wait=true path runs audio_generation itself.
+      audioToolJobs: buildAudioToolJobs(),
+    });
     const turn = await runWithDeadline(
       abortSignal =>
         runCompletion(() =>
@@ -605,7 +601,7 @@ async function resolveChatSessionId(
     // The generated name is also the auto-name placeholder: the auto-naming worker skips a session
     // renamed in the last 10s unless its name is a placeholder, and a fast async turn lands inside that window.
     const name = newNotebookName(req);
-    const session = await sessionService.createSession(
+    const session = await createSession(
       req.user,
       { name, autoNamePlaceholder: name },
       {

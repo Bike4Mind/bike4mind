@@ -1,10 +1,13 @@
 import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
-import { spendFreezeRepository, usageEventRepository, userRepository } from '@bike4mind/database';
+import { spendFreezeRepository } from '@bike4mind/database/models/billing/SpendFreezeModel';
+import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import {
   ApiKeyScope,
   LLMApiRequestBody,
   LLMApiRequestBodySchema,
   PROMPT_TEXT_MAX,
+  NotFoundError,
   UnprocessableEntityError,
   redactSessionForClient,
   chatMessageResponseSchema,
@@ -12,7 +15,7 @@ import {
   requestPublicLakeScope,
 } from '@bike4mind/common';
 import { ChatCompletionInvoke } from '@bike4mind/services/llm/ChatCompletionInvoke';
-import { NotFoundError, SQSService } from '@bike4mind/utils';
+import { SQSService } from '@bike4mind/utils/queue';
 import { getOrCreateSession } from '@bike4mind/server-utils/managers/sessionManager';
 import { fileInputsAllowedFor } from '@bike4mind/server-utils/files/fileScopes';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';

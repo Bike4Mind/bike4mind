@@ -179,17 +179,11 @@ vi.mock('@server/utils/callerModelList', () => ({
 // Only the data dependencies of the real apiKeyAuth middleware and the chat
 // invoke are controlled; header parsing, scope check, and error->status mapping
 // all run for real.
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    sessionService: {
-      ...(actual.sessionService as object),
-      // resolveChatSessionId creates a real notebook through this; the DB edge is stubbed here.
-      createSession: (...a: unknown[]) => mockCreateSession(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/sessionService', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  // resolveChatSessionId creates a real notebook through this; the DB edge is stubbed here.
+  createSession: (...a: unknown[]) => mockCreateSession(...a),
+}));
 vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
@@ -225,16 +219,15 @@ vi.mock('@bike4mind/services/llm', async orig => {
     ChatCompletionInvoke: MockChatCompletionInvoke,
   };
 });
+vi.mock('@bike4mind/services/llm/ChatCompletionInvoke', async () => ({
+  ChatCompletionInvoke: (await import('@bike4mind/services/llm')).ChatCompletionInvoke,
+}));
 
-vi.mock('@bike4mind/utils', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    getSettingsMap: (...a: unknown[]) => mockGetSettingsMap(...a),
-    SQSService: class {},
-  };
-});
-vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
+vi.mock('@bike4mind/utils/settings', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  getSettingsMap: (...a: unknown[]) => mockGetSettingsMap(...a),
+}));
+vi.mock('@bike4mind/utils/queue', () => ({ SQSService: class {} }));
 
 // connectDB must not hit Mongo; User.findById is stubbed so apiKeyAuth's user
 // lookup resolves; cacheRepository backs chat's in-memory rateLimit middleware.
@@ -267,13 +260,27 @@ vi.mock('@bike4mind/database', async orig => {
         findAccessibleById: (...a: unknown[]) => mockOrgFindAccessibleById(...a),
       },
     },
+  };
+});
+vi.mock('@bike4mind/database/models/auth/SessionModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
     // Removes a notebook this request opened when invoke rejects the turn; createSession itself is
     // stubbed (above), so this is the only session-repository edge the handler touches.
     sessionRepository: {
       ...(actual.sessionRepository as object),
       delete: (...a: unknown[]) => mockDeleteSession(...a),
     },
-    spendFreezeRepository: { findActiveForSubject: (...a: unknown[]) => mockFindActiveFreeze(...a) },
+  };
+});
+vi.mock('@bike4mind/database/models/billing/SpendFreezeModel', () => ({
+  spendFreezeRepository: { findActiveForSubject: (...a: unknown[]) => mockFindActiveFreeze(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/QuestModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
     questRepository: {
       ...(actual.questRepository as object),
       findById: (...a: unknown[]) => mockQuestFindById(...a),

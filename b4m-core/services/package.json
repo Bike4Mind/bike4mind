@@ -849,6 +849,36 @@
         "types": "./dist/dataLakeService/prefixArmMembership.d.cts",
         "default": "./dist/dataLakeService/prefixArmMembership.cjs"
       }
+    },
+    "./thinkingVisibility": {
+      "import": {
+        "types": "./dist/thinkingVisibility.d.mts",
+        "default": "./dist/thinkingVisibility.mjs"
+      },
+      "require": {
+        "types": "./dist/thinkingVisibility.d.cts",
+        "default": "./dist/thinkingVisibility.cjs"
+      }
+    },
+    "./mementoService/embedMementoQuery": {
+      "import": {
+        "types": "./dist/mementoService/embedMementoQuery.d.mts",
+        "default": "./dist/mementoService/embedMementoQuery.mjs"
+      },
+      "require": {
+        "types": "./dist/mementoService/embedMementoQuery.d.cts",
+        "default": "./dist/mementoService/embedMementoQuery.cjs"
+      }
+    },
+    "./dataLakeService/lakeMembership": {
+      "import": {
+        "types": "./dist/dataLakeService/lakeMembership.d.mts",
+        "default": "./dist/dataLakeService/lakeMembership.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/lakeMembership.d.cts",
+        "default": "./dist/dataLakeService/lakeMembership.cjs"
+      }
     }
   },
   "files": [
