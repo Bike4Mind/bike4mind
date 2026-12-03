@@ -14,12 +14,13 @@ function recordingWindow() {
     on: vi.fn(record(contentsListeners)),
     setWindowOpenHandler: vi.fn(),
     setWebRTCIPHandlingPolicy: vi.fn(),
+    getURL: vi.fn(() => 'b4m-app://app-one/app.html'),
   };
   const fake = {
     webContents: contents,
     on: vi.fn(record(windowListeners)),
     setTitle: vi.fn(),
-    loadURL: vi.fn(async () => undefined),
+    loadURL: vi.fn<(url: string) => Promise<void>>(async () => undefined),
     isMinimized: vi.fn(() => false),
     restore: vi.fn(),
     show: vi.fn(),
@@ -94,6 +95,23 @@ describe('appWindowPort', () => {
     const update = preventable();
     fireWindow('page-title-updated', update, 'Sign in to your bank');
     expect(update.preventDefault).toHaveBeenCalled();
+  });
+
+  it('reports an aborted load as superseded with the committed URL, and rethrows other failures', async () => {
+    const { window, fake } = recordingWindow();
+    const port = appWindowPort(window);
+    expect(await port.loadURL('b4m-app://app-one/index.html')).toEqual({ status: 'loaded' });
+
+    fake.loadURL.mockRejectedValueOnce(
+      Object.assign(new Error('ERR_ABORTED (-3)'), { code: 'ERR_ABORTED', errno: -3 })
+    );
+    expect(await port.loadURL('b4m-app://app-one/index.html')).toEqual({
+      status: 'superseded',
+      currentUrl: 'b4m-app://app-one/app.html',
+    });
+
+    fake.loadURL.mockRejectedValueOnce(Object.assign(new Error('ERR_FAILED (-2)'), { code: 'ERR_FAILED', errno: -2 }));
+    await expect(port.loadURL('b4m-app://app-one/index.html')).rejects.toThrow('ERR_FAILED');
   });
 
   it('destroys rather than closes, once', () => {

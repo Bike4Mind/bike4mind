@@ -48,6 +48,13 @@ export function appWindowTitle(name: string): string {
 }
 
 /**
+ * How loading the entry ended. `superseded`: the page started another main-frame navigation
+ * before the entry finished (an inline `location.replace`, a link clicked mid-load), which Electron
+ * reports as an aborted load. `currentUrl` is the page the window last committed.
+ */
+export type AppWindowLoad = { status: 'loaded' } | { status: 'superseded'; currentUrl: string };
+
+/**
  * What the host needs from a BrowserWindow, as policy. The production adapter (appWindowPolicy.ts)
  * builds the window with appWindowWebPreferences and maps each method onto it.
  */
@@ -59,7 +66,7 @@ export type AppWindowPort = {
   guardNavigation(allow: (url: string) => boolean): void;
   /** Keep the window titled with the app's name, whatever the page sets. */
   lockTitle(title: string): void;
-  loadURL(url: string): Promise<void>;
+  loadURL(url: string): Promise<AppWindowLoad>;
   focus(): void;
   /** Close now. The page gets no say: no unload handler can keep the window open. */
   destroy(): void;
@@ -110,8 +117,14 @@ export class AppWindowHost<S> {
     window.lockTitle(appWindowTitle(spec.title));
 
     try {
-      await window.loadURL(appUrl(appId, entry));
-      return { status: 'opened' };
+      const load = await window.loadURL(appUrl(appId, entry));
+      if (load.status === 'loaded') return { status: 'opened' };
+      // The guard only lets the page navigate within its own origin, so a superseded load that left
+      // the window on an app URL is the app running. Anything else (a blocked redirect before the
+      // entry committed, a window closed meanwhile) did not open it.
+      if (this.windows.get(appId) === window && isOwnAppUrl(appId, load.currentUrl)) return { status: 'opened' };
+      this.destroy(appId);
+      return { status: 'failed', message: 'The app navigated away before its entry loaded' };
     } catch (error) {
       this.destroy(appId);
       return { status: 'failed', message: error instanceof Error ? error.message : String(error) };

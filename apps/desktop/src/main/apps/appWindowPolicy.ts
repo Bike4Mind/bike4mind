@@ -1,10 +1,10 @@
 import type { BrowserWindow } from 'electron';
 import { APP_WEBRTC_IP_HANDLING_POLICY } from './appSessionPolicy';
-import type { AppWindowPort } from './windowHost';
+import type { AppWindowLoad, AppWindowPort } from './windowHost';
 
 type PolicyWebContents = Pick<
   BrowserWindow['webContents'],
-  'id' | 'on' | 'setWindowOpenHandler' | 'setWebRTCIPHandlingPolicy'
+  'id' | 'on' | 'setWindowOpenHandler' | 'setWebRTCIPHandlingPolicy' | 'getURL'
 >;
 
 /** The parts of a BrowserWindow the policy uses; tests pass a recording fake. */
@@ -44,7 +44,15 @@ export function appWindowPort(window: AppPolicyWindow): AppWindowPort {
       window.on('page-title-updated', event => event.preventDefault());
       window.setTitle(title);
     },
-    loadURL: url => window.loadURL(url),
+    loadURL: async (url): Promise<AppWindowLoad> => {
+      try {
+        await window.loadURL(url);
+        return { status: 'loaded' };
+      } catch (error) {
+        if (!isAbortedLoad(error) || window.isDestroyed()) throw error;
+        return { status: 'superseded', currentUrl: contents.getURL() };
+      }
+    },
     focus: () => {
       if (window.isMinimized()) window.restore();
       window.show();
@@ -55,4 +63,10 @@ export function appWindowPort(window: AppPolicyWindow): AppWindowPort {
     },
     onClosed: listener => window.on('closed', listener),
   };
+}
+
+/** Electron rejects loadURL with ERR_ABORTED (-3) when another main-frame navigation replaces it. */
+function isAbortedLoad(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  return ('code' in error && error.code === 'ERR_ABORTED') || ('errno' in error && error.errno === -3);
 }

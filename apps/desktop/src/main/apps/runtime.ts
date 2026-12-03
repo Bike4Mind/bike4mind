@@ -265,18 +265,22 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
 
     const records: unknown[] = [];
     let cursor: string | null = null;
+    let listEnded = false;
     try {
-      for (let page = 0; page < MAX_LIST_PAGES; page++) {
+      for (let pageIndex = 0; pageIndex < MAX_LIST_PAGES && !listEnded; pageIndex++) {
         const page = await this.deps.server.listInstalledApps(cursor);
         // The contract's reader checks the envelope; the cache keeps the records raw and reads
         // each one itself (installCache.ts).
         cursor = readInstalledAppListForClient(page).next_cursor;
         records.push(...RawPageSchema.parse(page).data);
-        if (cursor === null) break;
+        listEnded = cursor === null;
       }
     } catch (error) {
       return { status: 'failed', refusal: refusalForListFailure(error) };
     }
+    // A truncated list is not the full set: replacing the cache with it would treat every app past
+    // the page cap as uninstalled and wipe its local data.
+    if (!listEnded) return { status: 'failed', refusal: { reason: 'unavailable', detail: 'List did not end' } };
 
     if (this.deps.signedInScope() !== scope) return { status: 'failed', refusal: { reason: 'signed_out' } };
     const toRemove = await this.deps.cache.replace(scope, records);

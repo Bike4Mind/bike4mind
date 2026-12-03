@@ -99,6 +99,7 @@ async function harness(options: {
         lockTitle: vi.fn(),
         loadURL: vi.fn(async () => {
           if (failLoads) throw new Error('ERR_FAILED');
+          return { status: 'loaded' as const };
         }),
         focus: vi.fn(),
         // The page has a beforeunload handler: a plain close() would leave it open.
@@ -337,6 +338,24 @@ describe('InstalledAppRuntime.open', () => {
       refusal: { reason: 'unavailable', detail: 'ERR_FAILED' },
     });
     expect(h.runtime.activeBundle('app-one' as AppId)).toBeNull();
+  });
+
+  it('keeps every installed app when the server list never ends, rather than reading it as uninstalls', async () => {
+    const h = await oneApp();
+    await h.runtime.open('app-one');
+    h.server.listInstalledApps.mockClear();
+    h.server.listInstalledApps.mockImplementation(async () => ({ data: [], next_cursor: 'more' }));
+
+    await h.runtime.refresh();
+
+    expect(h.server.listInstalledApps).toHaveBeenCalledTimes(50);
+    expect(h.windowsByApp.get('app-one')?.destroy).not.toHaveBeenCalled();
+    expect(h.sessions.get(partitionOf('app-one'))?.clearData).not.toHaveBeenCalled();
+    expect(h.partitions.schedule).not.toHaveBeenCalled();
+    expect(await h.runtime.open('app-one')).toEqual({
+      status: 'refused',
+      refusal: { reason: 'unavailable', detail: 'List did not end' },
+    });
   });
 
   it('closes a running app once its record is no longer runnable', async () => {

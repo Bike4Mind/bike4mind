@@ -5,6 +5,7 @@ import {
   AppWindowHost,
   appWindowTitle,
   isOwnAppUrl,
+  type AppWindowLoad,
   type AppWindowPort,
   type AppWindowSpec,
 } from './windowHost';
@@ -19,7 +20,7 @@ type FakeWindow = AppWindowPort & {
   fireClosed(): void;
 };
 
-function fakeWindowFactory(onLoad: (window: FakeWindow) => Promise<void> = async () => undefined) {
+function fakeWindowFactory(onLoad: (window: FakeWindow) => Promise<AppWindowLoad | void> = async () => undefined) {
   let nextId = 100;
   const created: FakeWindow[] = [];
   const createWindow = (_spec: AppWindowSpec<string>): AppWindowPort => {
@@ -32,7 +33,7 @@ function fakeWindowFactory(onLoad: (window: FakeWindow) => Promise<void> = async
         window.navigationGuard = allow;
       }),
       lockTitle: vi.fn(),
-      loadURL: vi.fn(() => onLoad(window)),
+      loadURL: vi.fn(async () => (await onLoad(window)) ?? { status: 'loaded' as const }),
       focus: vi.fn(),
       // Electron reports a destroyed window closed asynchronously.
       destroy: vi.fn(() => queueMicrotask(() => window.fireClosed())),
@@ -114,6 +115,27 @@ describe('AppWindowHost', () => {
     expect(await host.open(spec(), 'index.html')).toEqual({ status: 'failed', message: 'ERR_FAILED (-2) loading' });
     expect(created[0].destroy).toHaveBeenCalled();
     expect(identity.appOf(created[0].webContentsId)).toBeNull();
+    expect(host.isOpen(APP_ONE)).toBe(false);
+  });
+
+  it('counts the app open when the page itself supersedes the entry load within its origin', async () => {
+    const { createWindow, created } = fakeWindowFactory(async () => ({
+      status: 'superseded',
+      currentUrl: 'b4m-app://app-one/app.html',
+    }));
+    const host = new AppWindowHost({ createWindow, identity: new AppIdentityRegistry(), onClosed: vi.fn() });
+
+    expect(await host.open(spec(), 'index.html')).toEqual({ status: 'opened' });
+    expect(created[0].destroy).not.toHaveBeenCalled();
+    expect(host.isOpen(APP_ONE)).toBe(true);
+  });
+
+  it('fails a superseded load that did not leave the window on the app', async () => {
+    const { createWindow, created } = fakeWindowFactory(async () => ({ status: 'superseded', currentUrl: '' }));
+    const host = new AppWindowHost({ createWindow, identity: new AppIdentityRegistry(), onClosed: vi.fn() });
+
+    expect((await host.open(spec(), 'index.html')).status).toBe('failed');
+    expect(created[0].destroy).toHaveBeenCalled();
     expect(host.isOpen(APP_ONE)).toBe(false);
   });
 
