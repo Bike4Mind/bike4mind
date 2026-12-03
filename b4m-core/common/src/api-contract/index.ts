@@ -111,6 +111,7 @@ export {
   revokePublishedPageShareLinkContract,
   restorePublishedPageVersionContract,
   listPublishedPageCommentsContract,
+  listPublishedPageCommentInboxContract,
   createPublishedPageCommentContract,
   updatePublishedPageCommentContract,
   deletePublishedPageCommentContract,

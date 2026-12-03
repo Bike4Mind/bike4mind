@@ -171,6 +171,13 @@ export const PublishedPageResourceSchema = z.object({
 });
 export type PublishedPageResource = z.infer<typeof PublishedPageResourceSchema>;
 
+const OpenCommentCountSchema = z.int().nonnegative().describe('Comments on the page that are not resolved.');
+
+/** The single-page GET only: the count costs a query, so list and write responses leave it out. */
+export const PublishedPageDetailSchema = PublishedPageResourceSchema.extend({
+  open_comment_count: OpenCommentCountSchema,
+});
+
 export const ListPublishedPagesQuerySchema = PaginationQuerySchema.extend({
   q: z.string().min(1).max(200).optional().describe('Search title and description.'),
   visibility: VisibilitySchema.optional(),
@@ -246,8 +253,32 @@ export const PublishedPageCommentSchema = z.object({
   artifact_version_sha: z.string().nullable(),
   resolved_at: z.string().nullable(),
   created_at: z.string(),
+  updated_at: z.string().describe('ISO 8601 timestamp of the last edit, resolve or reopen.'),
 });
 export const ListPublishedPageCommentsResponseSchema = paginatedResponseSchema(PublishedPageCommentSchema);
+
+export const ListPublishedPageCommentInboxQuerySchema = PaginationQuerySchema.extend({
+  status: z
+    .enum(['open', 'all'])
+    .default('open')
+    .describe('`open` (default) returns unresolved comments only; `all` includes resolved ones.'),
+  since: z.iso
+    .datetime()
+    .optional()
+    .describe('Only comments created or changed at or after this ISO 8601 time. Dedupe by `id`.'),
+});
+
+export const PublishedPageCommentInboxItemSchema = PublishedPageCommentSchema.extend({
+  page: z
+    .object({
+      public_id: z.string(),
+      title: z.string(),
+      url: z.string().describe('The absolute URL of the page.'),
+      open_comment_count: OpenCommentCountSchema,
+    })
+    .describe('The page the comment is on.'),
+});
+export const ListPublishedPageCommentInboxResponseSchema = paginatedResponseSchema(PublishedPageCommentInboxItemSchema);
 
 export const CreatePublishedPageCommentRequestSchema = z
   .object({

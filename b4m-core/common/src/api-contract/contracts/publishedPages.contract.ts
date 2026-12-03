@@ -6,12 +6,15 @@ import {
   CreatePublishedPageUploadRequestSchema,
   CreatedPublishedPageShareLinkSchema,
   DownloadPublishedPageFileQuerySchema,
+  ListPublishedPageCommentInboxQuerySchema,
+  ListPublishedPageCommentInboxResponseSchema,
   ListPublishedPageCommentsResponseSchema,
   ListPublishedPageShareLinksResponseSchema,
   ListPublishedPagesQuerySchema,
   ListPublishedPagesResponseSchema,
   PublishedPageCommentParamSchema,
   PublishedPageCommentSchema,
+  PublishedPageDetailSchema,
   PublishedPageDraftParamSchema,
   PublishedPageIdParamSchema,
   PublishedPageResourceSchema,
@@ -126,6 +129,7 @@ const COMMENT_EXAMPLE = {
   artifact_version_sha: null,
   resolved_at: null,
   created_at: '2026-10-02T09:30:00.000Z',
+  updated_at: '2026-10-02T09:30:00.000Z',
 };
 
 const TAGS = ['Published pages'];
@@ -276,14 +280,18 @@ export const getPublishedPageContract = defineEndpoint({
   path: '/api/v1/published-pages/{public_id}',
   operationId: 'getPublishedPage',
   summary: 'Get a published page',
-  description: 'Returns the management metadata of a page you own.',
+  description: 'Returns the management metadata of a page you own, with its count of open comments.',
   tags: TAGS,
   auth: 'apiKeyOrJwt',
   scopes: SCOPES,
   pathParams: PublishedPageIdParamSchema,
   emitsRateLimitHeaders: true,
   responses: {
-    200: { description: 'The page.', schema: PublishedPageResourceSchema, example: PAGE_EXAMPLE },
+    200: {
+      description: 'The page.',
+      schema: PublishedPageDetailSchema,
+      example: { ...PAGE_EXAMPLE, open_comment_count: 2 },
+    },
     403: FORBIDDEN,
     404: NOT_YOURS,
     429: RATE_LIMITED,
@@ -486,6 +494,48 @@ export const listPublishedPageCommentsContract = defineEndpoint({
     403: FORBIDDEN,
     404: NOT_YOURS,
     422: { description: '`limit` is out of range, or `cursor` is malformed.', schema: ApiErrorSchema },
+    429: RATE_LIMITED,
+  },
+});
+
+export const listPublishedPageCommentInboxContract = defineEndpoint({
+  method: 'get',
+  path: '/api/v1/published-pages/comments',
+  operationId: 'listPublishedPageCommentInbox',
+  summary: 'List comments across your pages',
+  description:
+    'Lists the comments on every page you own, least recently changed first, each with the page it is on and ' +
+    "that page's open-comment count. Pass the time of your last call as `since` to catch up on new comments and " +
+    'on edits, resolves and reopens. Cursor-paginated: pass `next_cursor` back as `cursor` until it is `null`.',
+  tags: TAGS,
+  auth: 'apiKeyOrJwt',
+  scopes: SCOPES,
+  queryParams: ListPublishedPageCommentInboxQuerySchema,
+  emitsRateLimitHeaders: true,
+  responses: {
+    200: {
+      description: 'One page of comments.',
+      schema: ListPublishedPageCommentInboxResponseSchema,
+      example: {
+        data: [
+          {
+            ...COMMENT_EXAMPLE,
+            page: {
+              public_id: PAGE_EXAMPLE.public_id,
+              title: PAGE_EXAMPLE.title,
+              url: PAGE_EXAMPLE.url,
+              open_comment_count: 1,
+            },
+          },
+        ],
+        next_cursor: null,
+      },
+    },
+    403: FORBIDDEN,
+    422: {
+      description: '`status`, `since` or `limit` is invalid, or `cursor` is malformed.',
+      schema: ApiErrorSchema,
+    },
     429: RATE_LIMITED,
   },
 });
