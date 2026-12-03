@@ -10,8 +10,9 @@ import {
   SPACE_LIMIT_REACHED_CODE,
   SPACE_NAME_MAX,
   hasOrgPermission,
+  NotFoundError,
+  secureParameters,
 } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 
 const createSchema = z.object({

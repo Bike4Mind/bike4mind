@@ -43,7 +43,7 @@ import {
   importedTurnAsText,
   isImportedToolTurn,
 } from './continuation';
-import { isImportedMessageId, normalizeImportOrigin } from '@shared/claudeImport';
+import { isImportedMessageId, normalizeImportOrigin, webQuestMessageId } from '@shared/claudeImport';
 import { mapQuests, readNotebook } from './webSessionMapper';
 import { DEFAULT_SETTINGS, ImportStateStore, type FileCursor } from './ImportStateStore';
 import { Readable } from 'node:stream';
@@ -165,6 +165,18 @@ async function writeWatchedExport(path: string, data: string | Buffer): Promise<
   await utimes(path, arrived, arrived);
 }
 
+/**
+ * Tracks the service's watched-folder passes. A poll that fires while one still runs is skipped and
+ * the next is a minute away, so a test settles the passes before it moves the clock to retry.
+ */
+function watchedFolderPasses(service: ClaudeImportService) {
+  const pass = vi.spyOn(service as unknown as { checkWatchedFolder(): Promise<void> }, 'checkWatchedFolder');
+  return {
+    started: () => waitFor(() => expect(pass).toHaveBeenCalled()),
+    settled: () => Promise.all(pass.mock.results.map(result => result.value)),
+  };
+}
+
 describe('ClaudeImportService', () => {
   it('syncs the default folder, counts what it found, and tells the sidebar once', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -279,15 +291,20 @@ describe('ClaudeImportService', () => {
     await store.putImported(copy('cca-agent', worktree, { parentSourceId: 'cc-in' }));
 
     service.onScopeChanged();
-    await vi.waitUntil(async () => (await store.get('cc-out')) === null, { timeout: 3000 });
-    expect((await store.list()).map(session => session.id).sort()).toEqual(['cc-in', 'cc-kept']);
-    expect((await store.get('cc-in'))!.project).toMatchObject({
-      directory: repository,
-      name: 'repo',
-      workspace: true,
-      workspaceBranch: 'b',
-      workingDirectory: worktree,
-    });
+    // The tidy deletes and re-files one copy at a time, so wait for its whole outcome, not its first step.
+    await waitFor(
+      async () => {
+        expect((await store.list()).map(session => session.id).sort()).toEqual(['cc-in', 'cc-kept']);
+        expect((await store.get('cc-in'))!.project).toMatchObject({
+          directory: repository,
+          name: 'repo',
+          workspace: true,
+          workspaceBranch: 'b',
+          workingDirectory: worktree,
+        });
+      },
+      { timeout: 3000 }
+    );
     expect((await service.state()).code.settings.enabled).toBe(false);
   });
 
@@ -387,9 +404,11 @@ describe('ClaudeImportService', () => {
       ])
     );
     const write = vi.spyOn(store, 'putImported').mockRejectedValueOnce(new Error('EIO'));
+    const passes = watchedFolderPasses(service);
     service.start();
     await vi.advanceTimersByTimeAsync(5000);
     await waitFor(async () => expect((await service.state()).chat.lastImport?.counts.failed).toBe(1));
+    await passes.settled();
     const original = await stat(path);
     await vi.advanceTimersByTimeAsync(60_000);
     await waitFor(async () => expect((await service.state()).chat.lastImport?.counts.imported).toBe(1));
@@ -432,8 +451,11 @@ describe('ClaudeImportService', () => {
     const path = join(folder, 'export.zip');
     await writeWatchedExport(path, 'not a complete zip archive yet');
     const original = await stat(path);
+    const passes = watchedFolderPasses(service);
     service.start();
     await vi.advanceTimersByTimeAsync(5000);
+    await passes.started();
+    await passes.settled();
     expect((await service.state()).chat.lastImport).toBeNull();
     const fixture = JSON.parse(await readFile(join(FIXTURES, 'conversations.json'), 'utf8')) as unknown[];
     await writeFile(
@@ -795,6 +817,33 @@ describe('web session sync', () => {
       const session = await store.get(id);
       expect(session?.messages).toHaveLength(4);
       expect(session?.model).toBe('claude-sonnet-4-5');
+    });
+
+    it('keeps the files of a prompt sent from here when a re-sync brings it back without them', async () => {
+      const notebooks = oneNotebook();
+      const web = fakeWeb(notebooks);
+      const { service, store } = await setup(new Map([['account-a', web.api]]));
+      await service.setWebSettings({ enabled: true });
+      await service.syncWeb();
+      const id = idFor(ACCOUNT_A, 'nb1');
+      const attachments: ChatMessage['attachments'] = [
+        { id: 'a1', kind: 'pdf', name: 'plan.pdf', mediaType: 'application/pdf', byteSize: 10, sourceBytes: 10 },
+      ];
+      await store.putLinkedMessage(id, {
+        id: webQuestMessageId('q2', 'p'),
+        role: 'user',
+        content: 'And then?',
+        createdAt: '2026-01-01T12:00:00.000Z',
+        attachments,
+      });
+
+      notebooks.nb1.updatedAt = '2026-01-02T00:00:00.000Z';
+      notebooks.nb1.quests.push({ id: 'q2', prompt: 'And then?', reply: 'Porto' });
+      await service.syncWeb();
+      const messages = (await store.get(id))?.messages ?? [];
+      expect(messages.map(message => message.content)).toEqual(['Where to?', 'Lisbon', 'And then?', 'Porto']);
+      expect(messages.find(message => message.id === webQuestMessageId('q2', 'p'))?.attachments).toEqual(attachments);
+      expect(messages.find(message => message.id === webQuestMessageId('q1', 'p'))?.attachments).toBeUndefined();
     });
 
     it.each([
@@ -2577,8 +2626,10 @@ describe('continuation', () => {
       });
       expect(importedHistoryNeedsCompaction(session([big('cc-1')]))).toBe(false);
       expect(importedHistoryNeedsCompaction(session([big('cc-1'), big('cc-2')]))).toBe(true);
-      // Not an import, or already compacted past the imported part: nothing to do.
-      expect(importedHistoryNeedsCompaction(session([big('cc-1'), big('cc-2')], false))).toBe(false);
+      // A local copy of an import has no origin but still carries the unmeasured imported text.
+      expect(importedHistoryNeedsCompaction(session([big('cc-1'), big('cc-2')], false))).toBe(true);
+      // Not imported, or already compacted past the imported part: nothing to do.
+      expect(importedHistoryNeedsCompaction(session([big('own-1'), big('own-2')], false))).toBe(false);
       const boundary: ChatMessage = {
         id: 'own',
         role: 'user',

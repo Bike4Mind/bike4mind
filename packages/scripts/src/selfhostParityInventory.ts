@@ -109,7 +109,6 @@ const DECLARATION_KINDS: Partial<Record<ResourceType, ParityKind>> = {
 /**
  * Hosted shapes deliberately outside the inventory. A `sst.aws.*` / `aws.<ns>.*` constructor that
  * is neither tracked above nor listed here fails discovery, so a new shape cannot slip past silently.
- * Keep in sync with the "Not covered" list in SELF_HOST.md.
  */
 export const NOT_COVERED: readonly { shape: string; reason: string }[] = [
   { shape: 'sst.aws.Function with a url option', reason: 'HTTP API surface, not a background trigger.' },

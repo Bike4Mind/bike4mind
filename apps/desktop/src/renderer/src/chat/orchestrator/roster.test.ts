@@ -22,6 +22,7 @@ import {
   formatRosterCost,
   spawnerName,
   summarizeRoster,
+  withBranchLine,
   type AgentState,
   type AgentView,
 } from './roster';
@@ -883,5 +884,14 @@ describe('activity', () => {
         agentNowText({ state: 'needs-you', activity: { kind: 'phase', phase: 'waiting' }, lastSnippet: 'older' })
       ).toBe('older');
     });
+  });
+});
+
+describe('withBranchLine', () => {
+  it('puts the branch on its own line, and leaves text alone without one', () => {
+    expect(withBranchLine('Aldwin: review', { branch: 'agent/review-1' })).toBe(
+      'Aldwin: review\nBranch: agent/review-1'
+    );
+    expect(withBranchLine('Aldwin: review', {})).toBe('Aldwin: review');
   });
 });

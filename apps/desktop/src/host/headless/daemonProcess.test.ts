@@ -62,6 +62,7 @@ async function dataDirectory(): Promise<string> {
 const standInHost = () => ({
   hostId: 'host-1',
   server: { connect: () => ({ handle: () => new Promise(() => undefined), close: () => undefined }) },
+  auth: { secretProtection: () => ({ kind: 'file-permissions' }) },
   dispose: vi.fn(),
 });
 

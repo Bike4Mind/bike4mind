@@ -86,7 +86,6 @@ function Harness({ activeId, mode }: { activeId: string | null; mode: ChatSessio
       onToggleCollapsed={() => {}}
       onSelect={onSelect}
       onCreate={() => {}}
-      onOpenArtifacts={() => {}}
       onCreateInProject={() => {}}
       onCreateInSection={() => {}}
       onDelete={id => void remove(id)}

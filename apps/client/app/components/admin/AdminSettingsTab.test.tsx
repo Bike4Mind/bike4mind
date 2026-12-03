@@ -631,3 +631,21 @@ describe('AdminSettingsTab stage-hidden settings', () => {
     for (const key of stageGated) expect(screen.queryByTestId(`generic-setting-${key}`), key).toBeNull();
   });
 });
+
+describe('AdminSettingsTab abuse controls', () => {
+  it('lists a setting tagged abuseControl in its usual section', () => {
+    renderTab(usersTab);
+
+    expect(settingsMap.turnstileEnabled.abuseControl).toBe('signup');
+    expect(screen.getByTestId('generic-setting-turnstileEnabled')).toBeTruthy();
+  });
+
+  it('matches a search for "abuse control" to the tagged settings only', () => {
+    router.search = { tab: 'admin-settings', section: usersTab!.id, q: 'abuse control' };
+    renderSettings();
+
+    expect(screen.getByTestId('generic-setting-turnstileEnabled')).toBeTruthy();
+    expect(screen.getByTestId('generic-setting-blockDisposableEmails')).toBeTruthy();
+    expect(screen.queryByTestId('generic-setting-enforceMFA')).toBeNull();
+  });
+});

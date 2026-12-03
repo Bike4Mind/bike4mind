@@ -7,8 +7,10 @@ import {
   IUserRepository,
   IUserShare,
   RepositoryUpdate,
+  ForbiddenError,
+  NotFoundError,
+  secureParameters,
 } from '@bike4mind/common';
-import { ForbiddenError, NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 import { grantWrite } from './grantWrite';
 import type { SharedItem } from './projectGrantor';

@@ -1,6 +1,6 @@
 import type { AccessContext, IDataLakeDocument } from '@bike4mind/common';
 import { lakeMatchesAccess, normalizeEntitlementKey } from '@bike4mind/common';
-import { normalizeId } from '@bike4mind/utils';
+import { normalizeId } from '@bike4mind/utils/normalizeId';
 import { canManageLake, type LakeGrant } from './manageRule';
 
 /**

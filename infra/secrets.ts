@@ -1,4 +1,5 @@
 import {
+  assertContractLevels,
   describeDroppedContributions,
   evaluateTier1Secrets,
   formatTier1DeployFailure,
@@ -6,11 +7,13 @@ import {
   type Tier1SecretStatus,
 } from '@bike4mind/infra';
 import {
+  contributedContractLevels,
   contributedInfraResources,
   coreEnvNames,
   coreResourceNames,
 } from './premium-generated/infraResources.generated';
 import { PRODUCTION_STAGES } from './constants';
+import { splitContributedForEcs } from './contributedSecretRouting';
 
 export const secrets = {
   MONGODB_URI: new sst.Secret('MONGODB_URI', 'my-secret-placeholder-value'),
@@ -107,6 +110,8 @@ export const secrets = {
   // Secret encryption key for encrypting secrets stored in database (AES-256-GCM)
   // Generate with: openssl rand -hex 32
   SECRET_ENCRYPTION_KEY: new sst.Secret('SECRET_ENCRYPTION_KEY', 'my-secret-placeholder-value'),
+  // KMS-wrapped per-stage data key (base64). Minted by packages/scripts/src/create-wrapped-stage-data-key.ts
+  SECRET_DATA_KEY_WRAPPED: new sst.Secret('SECRET_DATA_KEY_WRAPPED', 'not-configured'),
   // Wraps memory principal keys (openssl rand -hex 32). Rotate only by the procedure in
   // docs/security/credential-storage.md: a plain replacement makes every wrapped key unreadable.
   MEMORY_KEY_SECRET: new sst.Secret('MEMORY_KEY_SECRET', 'not-configured'),
@@ -179,17 +184,9 @@ export const secrets = {
   // End-to-end token refresh requires OAuth callback routes in #8079.
   LINKEDIN_CLIENT_ID: new sst.Secret('LINKEDIN_CLIENT_ID', 'not-configured'),
   LINKEDIN_CLIENT_SECRET: new sst.Secret('LINKEDIN_CLIENT_SECRET', 'not-configured'),
-  // OptiHashi external-compute integration
-  OPTIHASHI_API_URL: new sst.Secret('OPTIHASHI_API_URL', 'not-configured'),
-  OPTIHASHI_API_TOKEN: new sst.Secret('OPTIHASHI_API_TOKEN', 'not-configured'),
-  OPTIHASHI_WEBHOOK_SECRET: new sst.Secret('OPTIHASHI_WEBHOOK_SECRET', 'not-configured'),
-  // Previous webhook secret for zero-downtime key rotation; set to old value when rotating
-  OPTIHASHI_WEBHOOK_SECRET_PREVIOUS: new sst.Secret('OPTIHASHI_WEBHOOK_SECRET_PREVIOUS', 'not-configured'),
-  // External instance-service (internal Fargate) — URL + bearer token, subscriber-fanout
-  // pattern. 'not-configured' disables consumption (the consumer degrades gracefully).
-  OPTIHASHI_INSTANCE_SERVICE_URL: new sst.Secret('OPTIHASHI_INSTANCE_SERVICE_URL', 'not-configured'),
+  // Bearer token for an internal service, plus the previous one for zero-downtime rotation.
+  // 'not-configured' disables consumption.
   OPTIHASHI_INSTANCE_SERVICE_TOKEN: new sst.Secret('OPTIHASHI_INSTANCE_SERVICE_TOKEN', 'not-configured'),
-  // Previous token for zero-downtime rotation; set to old value when rotating.
   OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS: new sst.Secret(
     'OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS',
     'not-configured'
@@ -223,6 +220,8 @@ export const secrets = {
   QA_ALARM_SLACK_WEBHOOKS: new sst.Secret('QA_ALARM_SLACK_WEBHOOKS', 'not-configured'),
 };
 
+assertContractLevels(contributedContractLevels);
+
 // Without core names, nothing stops a contribution from shadowing a core resource or env var.
 if ((coreResourceNames === null || coreEnvNames === null) && contributedInfraResources.secrets.length > 0) {
   throw new Error(
@@ -249,11 +248,16 @@ export const contributedSecrets: Record<string, sst.Secret> = Object.fromEntries
   ])
 );
 
-/** Plain env vars for the contributed secrets that asked for one (linking alone only sets SST_RESOURCE_*). */
-export function contributedSecretEnvironment() {
+export const contributedSecretRouting = splitContributedForEcs(contributedSecretPartition.registered);
+
+/**
+ * Plain env vars for the contributed secrets that asked for one (linking alone only sets SST_RESOURCE_*).
+ * `except` omits names a consumer receives as task secrets instead, which must not also be plain environment.
+ */
+export function contributedSecretEnvironment(options: { except?: readonly string[] } = {}) {
   return Object.fromEntries(
     contributedSecretPartition.registered
-      .filter(spec => spec.env)
+      .filter(spec => spec.env && !options.except?.includes(spec.name))
       .map(spec => [spec.name, contributedSecrets[spec.name].value])
   );
 }

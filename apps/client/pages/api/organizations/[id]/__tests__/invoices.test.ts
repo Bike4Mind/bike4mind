@@ -43,11 +43,9 @@ vi.mock('@bike4mind/server-utils/integrations/stripe/stripe', () => ({
 
 // The gate (verifyOrgPermission, manageBilling) runs for real against a stubbed repository, so these tests pin who the
 // route admits rather than asserting a mocked helper.
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findById: (...args: unknown[]) => mockRefs.orgFindById(...args) },
 }));
-// orgAccess pulls in resolveActiveOrg, which imports the NON-/infra barrel.
-vi.mock('@bike4mind/database', () => ({ organizationRepository: {} }));
 
 import { ORG_INVOICES_RATE_LIMIT } from '../invoices';
 

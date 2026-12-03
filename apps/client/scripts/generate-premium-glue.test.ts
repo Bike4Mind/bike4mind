@@ -12,6 +12,7 @@ const SCRIPT_SOURCE = fs.readFileSync(SCRIPT, 'utf8');
 const GENERATED = 'apps/client/app/premium-generated';
 const LLM_TOOLS = 'packages/server-utils/src/premium-generated/premiumLlmTools.generated.ts';
 const NAVIGABLE_VIEWS = 'packages/server-utils/src/premium-generated/premiumNavigableViews.generated.ts';
+const TOOL_SIDE_EFFECTS = 'packages/server-utils/src/premium-generated/premiumToolSideEffects.generated.ts';
 const SLACK_ACTIONS = 'packages/server-utils/src/premium-generated/premiumSlackInteractiveActions.generated.ts';
 const LS_KEYS = `${GENERATED}/premiumLocalStorageKeys.generated.ts`;
 const ROUTES = `${GENERATED}/premiumRoutes.generated.ts`;
@@ -73,6 +74,7 @@ describe('generate-premium-glue.mjs', () => {
       expect(read(root, LLM_TOOLS)).toContain('premiumLlmTools: Record<string, ToolDefinition> = {};');
       expect(read(root, NAVIGABLE_VIEWS)).toContain('premiumNavigableViews: NavigableView[] = [];');
       expect(read(root, SLACK_ACTIONS)).toContain('readonly SlackInteractiveActionHandler[] = [];');
+      expect(read(root, TOOL_SIDE_EFFECTS)).toMatch(/premiumToolSideEffects: .* = \[\];/);
       expect(read(root, LS_KEYS)).toContain('[]');
       expect(exists(root, 'apps/client/pages/api')).toBe(false);
     });
@@ -192,6 +194,28 @@ describe('generate-premium-glue.mjs', () => {
       expect(result.stderr).toContain('expected an array of key prefixes');
     });
 
+    it('imports a contributed tool side-effects module relative to the generated file', () => {
+      const root = makeTree({
+        premiumDir: true,
+        packages: [{ name: '@fixture/fx', dir: 'fx', contributions: { toolSideEffectsExport: '@fixture/fx/tools' } }],
+      });
+      expect(run(root).status).toBe(0);
+      const out = read(root, TOOL_SIDE_EFFECTS);
+      expect(out).toContain("import { toolSideEffects as sideEffects0 } from '../../../premium/fx/src/tools'");
+      expect(out).toContain('  sideEffects0');
+      // The typed declaration is what makes a bad contributed value a typecheck error.
+      expect(out).toContain("import type { ToolSideEffects } from '@bike4mind/common';");
+      expect(out).toContain('premiumToolSideEffects: readonly Readonly<Record<string, ToolSideEffects>>[] = [');
+    });
+
+    it('rejects a malformed tool side-effects specifier', () => {
+      const root = makeTree({
+        premiumDir: true,
+        packages: [{ name: '@fixture/fx', dir: 'fx', contributions: { toolSideEffectsExport: 42 } }],
+      });
+      expect(run(root).status).not.toBe(0);
+    });
+
     it('removes stale generated stubs once the overlay is gone', () => {
       const root = makeTree({ premiumDir: true, packages: [{ name: '@fixture/fx', dir: 'fx', contributions }] });
       expect(run(root).status).toBe(0);
@@ -204,6 +228,78 @@ describe('generate-premium-glue.mjs', () => {
       expect(read(root, LLM_TOOLS)).not.toContain('premium/fx/src/tools');
       expect(read(root, LS_KEYS)).not.toContain("'fx:'");
       expect(read(root, ROUTES)).toContain('PremiumRouteDescriptor[] = [];');
+    });
+  });
+
+  describe('contract level', () => {
+    const INFRA_RESOURCES = 'infra/premium-generated/infraResources.generated.ts';
+    const withLevel = (contractLevel?: unknown, extra: Record<string, unknown> = {}) =>
+      makeTree({
+        premiumDir: true,
+        packages: [
+          {
+            name: '@fixture/fx',
+            dir: 'fx',
+            contributions: {
+              infraResources: { secrets: [{ name: 'EXAMPLE_TOKEN', env: true }] },
+              ...(contractLevel === undefined ? {} : { contractLevel }),
+              ...extra,
+            },
+          },
+        ],
+      });
+
+    it.each([
+      ['absent', undefined, 1],
+      ['3', 3, 3],
+    ])('records level %s as %s', (_label, input, expected) => {
+      const root = withLevel(input);
+      const result = run(root);
+
+      expect(result.status).toBe(0);
+      const out = read(root, INFRA_RESOURCES);
+      expect(out).toContain(`contributedContractLevels: readonly number[] = [${expected}];`);
+      expect(out).toContain('EXAMPLE_TOKEN');
+      expect(out).not.toContain('@fixture/fx');
+      expect(read(root, 'packages/server-utils/src/premium-generated/infraResources.generated.ts')).toBe(out);
+    });
+
+    it.each([0, 1.5, '2', -1, null])('rejects %j', bad => {
+      const result = run(withLevel(bad));
+
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('contractLevel');
+    });
+
+    it('records level 1 for a package that declares only infra', () => {
+      const root = makeTree({
+        premiumDir: true,
+        packages: [{ name: '@fixture/fx', dir: 'fx', contributions: { infra: './src/infra' } }],
+      });
+
+      expect(run(root).status).toBe(0);
+      expect(read(root, INFRA_RESOURCES)).toContain('contributedContractLevels: readonly number[] = [1];');
+    });
+
+    it('lists levels in ascending order and skips packages that contribute no infra', () => {
+      const root = makeTree({
+        premiumDir: true,
+        packages: [
+          { name: '@fixture/a', dir: 'a', contributions: { infra: './src/infra', contractLevel: 4 } },
+          { name: '@fixture/b', dir: 'b', contributions: { infra: './src/infra', contractLevel: 2 } },
+          { name: '@fixture/c', dir: 'c', contributions: {} },
+        ],
+      });
+
+      expect(run(root).status).toBe(0);
+      expect(read(root, INFRA_RESOURCES)).toContain('contributedContractLevels: readonly number[] = [2, 4];');
+    });
+
+    it('emits an empty map when no package contributes', () => {
+      const root = makeTree({ premiumDir: true });
+      run(root);
+
+      expect(read(root, INFRA_RESOURCES)).toContain('contributedContractLevels: readonly number[] = [];');
     });
   });
 

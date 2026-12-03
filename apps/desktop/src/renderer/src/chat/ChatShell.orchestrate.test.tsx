@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createPortal } from 'react-dom';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type {
+  ChatHeldRelay,
+  ChatSpawnSuggestion,
   ChatMessage,
   ChatModelOption,
   ChatSession,
@@ -16,6 +18,7 @@ import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
 import { ChatShell } from './ChatShell';
+import { isMac } from './platform';
 import { TAVERN_SCENE } from './orchestrator/tavern/tavernScene';
 
 const DOOR_POINT = TAVERN_SCENE.map.door;
@@ -342,6 +345,7 @@ describe('orchestrate mode in the chat shell', () => {
       gh: 'ok',
       refreshing: false,
       autoFix: { status: 'off', attempts: 0, max: 5 },
+      autoReview: { status: 'off', attempts: 0, max: 5 },
       autoMerge: { mode: null },
     };
     const watch = vi.fn().mockResolvedValue(null);
@@ -509,6 +513,23 @@ describe('orchestrate mode in the chat shell', () => {
     await clickSessionRow(PARENT_B.title);
     expect(el('chat-session-title').textContent).toBe(PARENT_B.title);
     expect(query('orchestrator-stage')).toBeNull();
+  });
+
+  it("reopens a descendant in its root's remembered scene when selected from another root", async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem(`b4m.orchestrator.view.${PARENT.id}`, 'tavern');
+    await openParent();
+    await enterOrchestrate();
+    await clickSessionRow(PARENT_B.title);
+    expect(el('chat-session-title').textContent).toBe(PARENT_B.title);
+    expect(query('orchestrator-stage')).toBeNull();
+
+    await clickSessionRow(CHILD.title);
+    expect(el('chat-session-title').textContent).toBe(PARENT.title);
+    expect(query(`orchestrator-tavern-agent-${CHILD.id}`)).not.toBeNull();
+    expect(el('orchestrator-peek-drawer').textContent).toContain(CHILD.title);
+    expect(highlightedTitle()).toBe(CHILD.title);
+    expect(window.localStorage.getItem(`b4m.orchestrator.view.${PARENT.id}`)).toBe('tavern');
   });
 
   it('navigates to descendants normally after Show agents is closed, and from another screen', async () => {
@@ -679,6 +700,291 @@ describe('orchestrate mode in the chat shell', () => {
     await act(async () => sessionPlace.click());
     expect(query('orchestrator-fill-exit-btn')).toBeNull();
     expect(hidden('chat-shell-navigation')).toBe(false);
+  });
+
+  it('drops the running-agent chips in Agent View, where the stage shows each agent', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    await openParent();
+    expect(query('children-strip')).not.toBeNull();
+    await enterOrchestrate();
+    expect(query('children-strip')).toBeNull();
+    expect(query('orchestrator-stage')).not.toBeNull();
+    act(() => el('chat-surface-toggle-chat').click());
+    expect(query('children-strip')).not.toBeNull();
+  });
+
+  it('hides the composer in Agent View when asked, and brings it back with Message or /', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    await openParent();
+    await enterOrchestrate();
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    const press = (key: string, target: EventTarget = document.body) =>
+      act(() => {
+        target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      });
+    // Off by default.
+    expect(hidden()).toBe(false);
+    expect(query('orchestrator-show-composer-btn')).toBeNull();
+
+    act(() => el('orchestrator-view-menu-btn').click());
+    act(() => el('orchestrator-hide-composer-toggle').click());
+    expect(window.localStorage.getItem('b4m.orchestrator.hideComposer')).toBe('1');
+    expect(hidden()).toBe(true);
+    // Hidden, not unmounted, so a draft survives.
+    expect(query('chat-composer-input')).not.toBeNull();
+
+    act(() => el('orchestrator-show-composer-btn').click());
+    expect(hidden()).toBe(false);
+    expect(query('orchestrator-show-composer-btn')).toBeNull();
+    expect(document.activeElement).toBe(el('chat-composer-input'));
+
+    // Esc in an empty composer tucks it again; / brings it back, but not while typing elsewhere.
+    press('Escape', el('chat-composer-input'));
+    expect(hidden()).toBe(true);
+    press('/');
+    expect(hidden()).toBe(false);
+    press('Escape', el('chat-composer-input'));
+    expect(hidden()).toBe(true);
+
+    // The chat surface always shows its composer.
+    act(() => el('chat-surface-toggle-chat').click());
+    expect(hidden()).toBe(false);
+  });
+
+  it('hides and shows the composer in one step with the header toggle or Mod+Shift+M', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    await openParent();
+    await enterOrchestrate();
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    const pressToggle = (target: EventTarget) =>
+      act(() => {
+        target.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            code: 'KeyM',
+            key: 'M',
+            shiftKey: true,
+            metaKey: isMac,
+            ctrlKey: !isMac,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      });
+    expect(hidden()).toBe(false);
+
+    // One click hides it and turns the preference on, so it stays out of the way.
+    act(() => el('orchestrator-composer-toggle-btn').click());
+    expect(hidden()).toBe(true);
+    expect(window.localStorage.getItem('b4m.orchestrator.hideComposer')).toBe('1');
+    act(() => el('orchestrator-composer-toggle-btn').click());
+    expect(hidden()).toBe(false);
+    expect(document.activeElement).toBe(el('chat-composer-input'));
+
+    // The chord works from inside the composer it hides, and brings it back from the stage.
+    pressToggle(el('chat-composer-input'));
+    expect(hidden()).toBe(true);
+    pressToggle(document.body);
+    expect(hidden()).toBe(false);
+  });
+
+  it('keeps a revealed composer open on Esc while it holds a draft', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    await openParent();
+    await enterOrchestrate();
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    expect(hidden()).toBe(true);
+    act(() => el('orchestrator-show-composer-btn').click());
+    const input = el('chat-composer-input') as HTMLTextAreaElement;
+    const type = (text: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, text);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    type('half a thought');
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(hidden()).toBe(false);
+    // Drafts outlive the shell, so leave none behind for the next test.
+    type('');
+  });
+
+  it('keeps the composer shown while a relay is held for the parent, even with Hide composer on', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    const held: ChatHeldRelay = {
+      id: 'held-1',
+      sessionId: PARENT.id,
+      text: 'from another chat',
+      relay: { fromSessionId: 'other', fromTitle: 'Other chat', hops: 1 },
+      heldAt: '2026-01-01T00:00:00.000Z',
+      reason: 'other-project',
+    };
+    Object.assign(window.b4m.chat, { getHeldRelays: async (id: string) => (id === PARENT.id ? [held] : []) });
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    expect(query('held-relay-card')).not.toBeNull();
+    expect(getComputedStyle(el('chat-composer-region')).display).not.toBe('none');
+  });
+
+  it.each([
+    ['pending', false],
+    ['dismissed', true],
+  ] as const)('with Hide composer on, a %s spawn suggestion leaves the composer hidden: %s', async (status, tucked) => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    const suggestion: ChatSpawnSuggestion = {
+      id: 'suggestion-1',
+      title: 'Check the README',
+      prompt: 'Check the README',
+      base: 'main',
+      branch: 'agent/check-readme',
+      status,
+      revision: 1,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    // The test bridge serves sessions from chat (see beforeEach); the typed bridge has no getSession.
+    const chatBridge = window.b4m.chat as unknown as { getSession: (id: string) => Promise<ChatSession> };
+    const { getSession } = chatBridge;
+    Object.assign(chatBridge, {
+      getSession: async (id: string) => ({ ...(await getSession(id)), spawnSuggestions: [suggestion] }),
+    });
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    // Its card lives in the composer region, so only a suggestion still waiting on Start keeps that shown.
+    expect(query('spawn-suggestion-tray') !== null).toBe(!tucked);
+    expect(getComputedStyle(el('chat-composer-region')).display === 'none').toBe(tucked);
+  });
+
+  const streamHandler = () => {
+    const calls = onStreamEvent.mock.calls as unknown as unknown[][];
+    return calls[calls.length - 1]?.at(-1) as (event: Record<string, unknown>) => void;
+  };
+
+  it.each([
+    ['a notice', { type: 'context-trimmed', sessionId: PARENT.id, dropped: 2 }],
+    ['compaction progress', { type: 'auto-compact', sessionId: PARENT.id, running: true }],
+  ] as const)(
+    'keeps the composer shown while the region holds %s, even with Hide composer on',
+    async (_name, event) => {
+      window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+      window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+      await openParent();
+      await enterOrchestrate();
+      await act(async () => undefined);
+      const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+      expect(hidden()).toBe(true);
+      act(() => streamHandler()(event));
+      expect(hidden()).toBe(false);
+    }
+  );
+
+  it('leaves the preference alone when the toggle is disabled by a notice in the composer region', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    act(() => streamHandler()({ type: 'context-trimmed', sessionId: PARENT.id, dropped: 2 }));
+    expect(el('orchestrator-composer-toggle-btn')).toHaveProperty('disabled', true);
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          code: 'KeyM',
+          key: 'm',
+          metaKey: true,
+          ctrlKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(window.localStorage.getItem('b4m.orchestrator.hideComposer')).toBeNull();
+  });
+
+  it('keeps the composer shown for an unbound Code session, whose chips live in the region', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    codeMessages = [{ id: 'm1', role: 'user', content: 'Earlier question', createdAt: '2026-10-01T00:00:00.000Z' }];
+    const unbound = { ...CODE, orchestrate: true, project: undefined } as unknown as ChatSessionSummary;
+    const agent = { ...CHILD, id: 'code-child', origin: { parentSessionId: CODE.id, seedPrompt: 'x' } };
+    listed = [...SESSIONS, unbound, agent as ChatSessionSummary];
+    await openParent(CODE.title, 'code');
+    await enterOrchestrate();
+    await act(async () => undefined);
+    expect(query('orchestrator-stage')).not.toBeNull();
+    expect(getComputedStyle(el('chat-composer-region')).display).not.toBe('none');
+  });
+
+  it('keeps a revealed composer open on Esc while an attachment is staged, even with no text', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    const picked = {
+      id: 'att-1',
+      kind: 'text',
+      name: 'notes.txt',
+      mediaType: 'text/plain',
+      byteSize: 4,
+      sourceBytes: 4,
+    };
+    Object.assign(window.b4m.chat, { pickAttachments: async () => ({ attachments: [picked], rejected: [] }) });
+    await openParent();
+    await enterOrchestrate();
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    act(() => el('orchestrator-show-composer-btn').click());
+    act(() => el('composer-plus-btn').click());
+    await act(async () => el('composer-attach-item').click());
+    await act(async () => undefined);
+    expect(el('chat-composer-input').closest('[data-testid="chat-composer-region"]')?.textContent).toContain(
+      'notes.txt'
+    );
+    act(() => {
+      el('chat-composer-input').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(hidden()).toBe(false);
+  });
+
+  it('does not reveal the tucked composer for / typed in an input or a scene dialogue', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
+    await openParent();
+    await enterOrchestrate();
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    expect(hidden()).toBe(true);
+    const slashIn = (target: HTMLElement) => {
+      const event = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true });
+      act(() => {
+        target.dispatchEvent(event);
+      });
+      return event;
+    };
+    const input = document.createElement('input');
+    const dialogue = document.createElement('div');
+    dialogue.setAttribute('data-scene-dialogue', '');
+    const inner = document.createElement('span');
+    dialogue.appendChild(inner);
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    document.body.append(input, dialogue, menu);
+    try {
+      expect(slashIn(input).defaultPrevented).toBe(false);
+      expect(hidden()).toBe(true);
+      slashIn(inner);
+      expect(hidden()).toBe(true);
+      slashIn(menu);
+      expect(hidden()).toBe(true);
+      expect(slashIn(document.body).defaultPrevented).toBe(true);
+      expect(hidden()).toBe(false);
+    } finally {
+      input.remove();
+      dialogue.remove();
+      menu.remove();
+    }
   });
 
   it('keeps the ambient settle off while the window is filled', async () => {

@@ -5,6 +5,7 @@ import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatApprovalMode, ChatArtifact, ChatAttachment, ChatModelOption, ChatStreamEvent } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { ClientRequestRouter } from '../../host/server/ClientRequestRouter';
 import { AttachmentStore } from './AttachmentStore';
 import { ChatService } from './ChatService';
 import { makePdf } from './pdfFixtures';
@@ -357,6 +358,7 @@ describe('images', () => {
     let media: MediaStore;
     let mediaRoot: string;
     let capture: ReturnType<typeof vi.fn<ScreenCapturer['capture']>>;
+    let appWindow: ClientRequestRouter;
 
     beforeEach(async () => {
       root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-images-')));
@@ -371,13 +373,19 @@ describe('images', () => {
         return Promise.resolve({ data: stream, status: 200 });
       });
       const boundPost = post;
+      // An app window is attached unless a test says otherwise.
+      appWindow = new ClientRequestRouter();
+      appWindow.attach(() => undefined).declare(['screenCapture']);
       capture = vi.fn<ScreenCapturer['capture']>(async () => PNG);
       const screen: ScreenCapturer = {
-        access: () => ({ state: 'granted' }),
-        list: async () => [
-          { id: 'window:7:0', kind: 'window', name: 'My App - Dev' },
-          { id: 'screen:1:0', kind: 'screen', name: 'Built-in Display' },
-        ],
+        inspect: async () => ({
+          access: { state: 'granted' },
+          sources: [
+            { id: 'window:7:0', kind: 'window', name: 'My App - Dev' },
+            { id: 'screen:1:0', kind: 'screen', name: 'Built-in Display' },
+          ],
+        }),
+        requestAccess: async () => undefined,
         capture,
       };
       store = new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-images-sessions-')), 'test-model');
@@ -393,6 +401,7 @@ describe('images', () => {
           cached: () => [],
         } as unknown as ModelCatalog,
         screen,
+        clientTools: { availability: wanted => appWindow.availability(wanted) },
         prepareImage: (bytes, mediaType) => ({
           bytes,
           mediaType,
@@ -556,10 +565,32 @@ describe('images', () => {
       expect(request.messages[0].content).toContain('PNG, JPEG, GIF or WebP file as an image');
     });
 
+    it('leaves screen_capture out with a notice when no app window offers it, and says so once', async () => {
+      appWindow = new ClientRequestRouter();
+      const id = await codeSession();
+      await service.send(id, 'hi');
+      await vi.waitUntil(() => streams.length === 1, { timeout: 3000, interval: 5 });
+      const request = post.mock.calls[0][1];
+      const names = request.options.tools.map((entry: { toolSchema: { name: string } }) => entry.toolSchema.name);
+      expect(names).not.toContain('screen_capture');
+      expect(request.messages[0].content).not.toContain('screen_capture looks at other apps');
+      const notices = () => events.filter(event => event.type === 'context-notice');
+      expect(notices()).toEqual([
+        expect.objectContaining({ message: expect.stringMatching(/screen capture are off for this turn/) }),
+      ]);
+
+      streams[0].write(frame({ type: 'content', text: 'ok' }));
+      streams[0].write(frame('[DONE]'));
+      await vi.waitUntil(() => events.some(event => event.type === 'done'), { timeout: 3000, interval: 5 });
+      await service.send(id, 'again');
+      await vi.waitUntil(() => streams.length === 2, { timeout: 3000, interval: 5 });
+      expect(notices()).toHaveLength(1);
+    });
+
     it('captures unasked in full access, and shows the capture to both the model and the user', async () => {
       const id = await codeSession('full');
       const messages = await toolRound(id, 'screen_capture', { target: 'My App' });
-      expect(capture).toHaveBeenCalledWith('window:7:0', 1568);
+      expect(capture).toHaveBeenCalledWith('window:7:0');
       expect(JSON.stringify(messages.at(-1))).toContain('Image from the screen_capture call above.');
       const end = events.find(event => event.type === 'tool-end');
       expect(end && 'call' in end ? end.call.media?.[0] : undefined).toMatchObject({ kind: 'image' });
@@ -568,7 +599,7 @@ describe('images', () => {
     it('captures a single window in auto mode without asking', async () => {
       const id = await codeSession('auto');
       const messages = await toolRound(id, 'screen_capture', { target: 'My App' });
-      expect(capture).toHaveBeenCalledWith('window:7:0', 1568);
+      expect(capture).toHaveBeenCalledWith('window:7:0');
       expect(JSON.stringify(messages.at(-1))).toContain('Image from the screen_capture call above.');
     });
 

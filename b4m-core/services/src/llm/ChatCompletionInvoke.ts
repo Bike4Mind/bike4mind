@@ -1,6 +1,12 @@
 import {
   assertAuthOriginMatchesApiKey,
+  BadRequestError,
+  ForbiddenError,
+  InternalServerError,
+  isZodError,
+  NotFoundError,
   type AuthOrigin,
+  type PublicLakeScope,
   type ApiKeyBillingOwnerType,
   canUpdateShareable,
   ChatCompletionInvokeParamsSchema,
@@ -20,20 +26,15 @@ import {
   PromptMetaZodSchema,
   readOrgModelPolicy,
 } from '@bike4mind/common';
-import {
-  BadRequestError,
-  ForbiddenError,
-  InternalServerError,
-  NotFoundError,
-  isZodError,
-  getSettingsByNames,
-} from '@bike4mind/utils';
-import { getAvailableModels, resolveSuccessorChain } from '@bike4mind/llm-adapters';
+import { getSettingsByNames } from '@bike4mind/utils/settings';
+import { getAvailableModels } from '@bike4mind/llm-adapters';
+import { resolveSuccessorChain } from '@bike4mind/llm-adapters/resolveDeprecatedModel';
 import { Logger } from '@bike4mind/observability';
 import { z } from 'zod';
 import { admitsPrivateFileInputs } from './questStartBody';
 import { getEffectiveLLMApiKeys } from '../apiKeyService';
-import { IChatCompletionServiceOptions, QuestStartBodySchema } from './ChatCompletionFeatures';
+import type { IChatCompletionServiceOptions } from './ChatCompletionFeatures';
+import { QuestStartBodySchema } from './questStartBody';
 import {
   createModelAdmission,
   isModelRequiresSubscriptionError,
@@ -111,6 +112,7 @@ export class ChatCompletionInvoke {
     adminRoleWithheld,
     fileInputsAllowed,
     visitId,
+    publicLakeScope,
     contributedToolNames,
   }: {
     body: z.infer<typeof ChatCompletionInvokeParamsSchema>;
@@ -129,6 +131,8 @@ export class ChatCompletionInvoke {
     fileInputsAllowed?: boolean;
     /** Read by the door from the request's visit cookie - never from `body` (see QuestStartBodySchema.visitId). */
     visitId?: string;
+    /** Server-set from the caller's credential and `public_lakes` (see QuestStartBodySchema.publicLakeScope). */
+    publicLakeScope?: PublicLakeScope;
     /** Premium tool map keys, governed by the org tool policy beyond the built-in enum. */
     contributedToolNames: ReadonlySet<string>;
   }) {
@@ -175,6 +179,12 @@ export class ChatCompletionInvoke {
       toolMode,
       timezone,
     } = ChatCompletionInvokeParamsSchema.parse(body);
+
+    // Settle this before any write: the retry branch below overwrites an existing quest's prompt and
+    // replies in place, and QuestStartBodySchema only rejects an empty message, after that has run.
+    if (!message.trim()) {
+      throw new BadRequestError('Message cannot be empty');
+    }
 
     const admittedFileInputs = admitsPrivateFileInputs({ authOrigin, apiKeyId, fileInputsAllowed });
     const messageFileIds = admittedFileInputs ? requestedMessageFileIds : [];
@@ -608,6 +618,7 @@ export class ChatCompletionInvoke {
         ...(apiKeyBillingOwnerType ? { apiKeyBillingOwnerType } : {}),
         ...(adminRoleWithheld ? { adminRoleWithheld } : {}),
         ...(visitId ? { visitId } : {}),
+        ...(publicLakeScope ? { publicLakeScope } : {}),
         systemPrompt,
         promptMeta: PromptMetaZodSchema.parse(quest.promptMeta),
         sessionId: session.id,

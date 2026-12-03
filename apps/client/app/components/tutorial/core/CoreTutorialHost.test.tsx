@@ -13,7 +13,7 @@ const runData = vi.hoisted(() => ({
   path: '/notebooks/s1',
 }));
 const launcher = vi.hoisted(() => ({ start: vi.fn(), resume: vi.fn() }));
-const toast = vi.hoisted(() => vi.fn());
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { info: vi.fn() }));
 const questsFor = vi.hoisted(() => vi.fn());
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post, get: vi.fn(), put: vi.fn() } }));
@@ -129,6 +129,14 @@ describe('CoreTutorialHost', () => {
     expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active?.stepId).toBe('a');
   });
 
+  it('carries the quests the last resume settled into the walk it picks up', () => {
+    enabled.current = true;
+    runData.modules = [firstSteps];
+    runData.progress = { 'first-steps': { ...inProgressOnS1, settledQuestIds: ['refused'] } };
+    renderHost();
+    expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active?.settledQuestIds).toEqual(['refused']);
+  });
+
   it('does not restart a walk the user just left on the same notebook', () => {
     enabled.current = true;
     runData.modules = [firstSteps];
@@ -190,7 +198,7 @@ describe('CoreTutorialHost', () => {
     );
 
     expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active).toBeNull();
-    expect(toast).toHaveBeenCalledWith('off');
+    expect(toast.info).toHaveBeenCalledWith('off', { position: 'bottom-left' });
   });
 
   it("picks up this notebook's saved walk once a walk on another notebook ends", () => {

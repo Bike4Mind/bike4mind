@@ -23,10 +23,8 @@ vi.mock('@bike4mind/server-utils/entitlements/index', () => ({
   toEntitlementUser: (user: { id: string }) => ({ id: user.id }),
   getUserEntitlements: async () => ['base', 'plan:paid'],
 }));
-vi.mock('@bike4mind/services', () => ({
-  userApiKeyService: {
-    hasPaidStanding: async (_user: unknown, hasActivePlan: () => Promise<boolean>) => hasActivePlan(),
-  },
+vi.mock('@bike4mind/services/userApiKeyService', () => ({
+  hasPaidStanding: async (_user: unknown, hasActivePlan: () => Promise<boolean>) => hasActivePlan(),
 }));
 
 import { ADMIN_ASSISTANT_USER_FIELDS, getUserTool } from './getUser';

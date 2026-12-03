@@ -200,25 +200,30 @@ describe('PUT /api/admin/users/[userId]/subscriptions/[subscriptionId]/credits',
         });
       });
 
-      it('403s when raising the override', async () => {
+      it('403s when raising the override while impersonated', async () => {
         await expect(
-          call({ body: { creditsPerCycle: 9000, reason: 'Billing correction' } }).run()
+          call({ impersonatedBy: 'admin-2', body: { creditsPerCycle: 9000, reason: 'Billing correction' } }).run()
         ).rejects.toMatchObject({
           statusCode: 403,
         });
         expect(mockUpdateByStripeSubId).not.toHaveBeenCalled();
       });
 
-      it('403s when clearing the override', async () => {
-        await expect(call({ body: { creditsPerCycle: null, reason: 'Undo the edit' } }).run()).rejects.toMatchObject({
-          statusCode: 403,
-        });
+      it('403s when clearing the override while impersonated', async () => {
+        await expect(
+          call({ impersonatedBy: 'admin-2', body: { creditsPerCycle: null, reason: 'Undo the edit' } }).run()
+        ).rejects.toMatchObject({ statusCode: 403 });
         expect(mockClearCustomCredits).not.toHaveBeenCalled();
       });
 
       it('allows lowering an existing override', async () => {
         await call({ body: { creditsPerCycle: 5000, reason: 'Billing correction' } }).run();
         expect(mockUpdateByStripeSubId).toHaveBeenCalledWith('sub_123', { customCreditsPerCycle: 5000 });
+      });
+
+      it('allows a Super Admin to raise the override, since they hold credits:self_grant', async () => {
+        await call({ body: { creditsPerCycle: 9000, reason: 'Billing correction' } }).run();
+        expect(mockUpdateByStripeSubId).toHaveBeenCalledWith('sub_123', { customCreditsPerCycle: 9000 });
       });
 
       it('allows raising the override when the admin holds credits:self_grant', async () => {

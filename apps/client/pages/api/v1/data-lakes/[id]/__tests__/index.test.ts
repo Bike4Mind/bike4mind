@@ -7,15 +7,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import { DATA_LAKES, DataLakeResourceSchema, NotFoundError } from '@bike4mind/common';
 
-const { mockAssertLakeAccess, mockListGrants, mockComputeStats, mockFeatureEnabled, mockRateLimitOptions } = vi.hoisted(
-  () => ({
-    mockAssertLakeAccess: vi.fn(),
-    mockListGrants: vi.fn(),
-    mockComputeStats: vi.fn(),
-    mockFeatureEnabled: { value: true },
-    mockRateLimitOptions: vi.fn(),
-  })
-);
+const {
+  mockAssertLakeAccess,
+  mockListGrants,
+  mockComputeStats,
+  mockFeatureEnabled,
+  mockRateLimitOptions,
+  mockResolveCaller,
+} = vi.hoisted(() => ({
+  mockResolveCaller: vi.fn(),
+  mockAssertLakeAccess: vi.fn(),
+  mockListGrants: vi.fn(),
+  mockComputeStats: vi.fn(),
+  mockFeatureEnabled: { value: true },
+  mockRateLimitOptions: vi.fn(),
+}));
 
 // Keeps next-connect's registrar shape and runs `.use()` middleware ahead of each handler, so the
 // feature-flag gate is exercised alongside the contract prelude.
@@ -71,6 +77,9 @@ vi.mock('@bike4mind/database', () => ({
   dataLakeRepository: {},
   fabFileRepository: { computeDataLakeStats: mockComputeStats },
 }));
+vi.mock('@server/dataLakes/resolveLakeAccessReasonCaller', () => ({
+  resolveLakeAccessReasonCaller: mockResolveCaller,
+}));
 vi.mock('@bike4mind/services', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/services')>();
   // Stands in for the gate and its one grants read: `mockAssertLakeAccess` yields the lake and
@@ -103,6 +112,18 @@ const LAKE = {
   requiredUserTag: 'vip',
 };
 
+const callerFollowing = (followedLakeIds: string[] | undefined) => ({
+  caller: {
+    organizationIds: [],
+    userTags: [],
+    entitlementKeys: [],
+    grantedLakeIds: [],
+    orgGrantedLakes: {},
+    followedLakeIds: new Set(followedLakeIds ?? []),
+  },
+  followedLakeIds,
+});
+
 async function run(id: string) {
   const { req, res } = createMocks({ method: 'GET', query: { id } });
   Object.assign(req, { user: { id: 'u1' }, logger });
@@ -117,6 +138,7 @@ beforeEach(() => {
   mockAssertLakeAccess.mockResolvedValue(LAKE);
   mockListGrants.mockResolvedValue([]);
   mockComputeStats.mockResolvedValue({ fileCount: 9, totalSizeBytes: 90, totalChunkedChars: 0 });
+  mockResolveCaller.mockResolvedValue(callerFollowing(undefined));
 });
 
 describe('GET /api/v1/data-lakes/{id}', () => {
@@ -136,6 +158,40 @@ describe('GET /api/v1/data-lakes/{id}', () => {
     expect(mockAssertLakeAccess).toHaveBeenCalledWith('handbook', expect.anything(), expect.anything());
     expect(mockComputeStats).not.toHaveBeenCalled();
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  describe('access_reason and is_followed', () => {
+    const read = async () => (await run('handbook'))._getJSONData();
+
+    it('labels the creator owner', async () => {
+      mockAssertLakeAccess.mockResolvedValue({ ...LAKE, createdByUserId: 'u1' });
+      expect(await read()).toMatchObject({ access_reason: 'owner' });
+    });
+
+    it('labels a followed public lake followed and sets is_followed', async () => {
+      mockAssertLakeAccess.mockResolvedValue({
+        ...LAKE,
+        createdByUserId: 'u2',
+        isPublic: true,
+        requiredUserTag: undefined,
+      });
+      mockResolveCaller.mockResolvedValue(callerFollowing([LAKE.id]));
+      const body = await read();
+      expect(DataLakeResourceSchema.safeParse(body).success).toBe(true);
+      expect(body).toMatchObject({ access_reason: 'followed', is_followed: true });
+    });
+
+    it('omits is_followed and labels public while EnableLakeFollow is off', async () => {
+      mockAssertLakeAccess.mockResolvedValue({
+        ...LAKE,
+        createdByUserId: 'u2',
+        isPublic: true,
+        requiredUserTag: undefined,
+      });
+      const body = await read();
+      expect(body.access_reason).toBe('public');
+      expect(body).not.toHaveProperty('is_followed');
+    });
   });
 
   describe('can_manage', () => {

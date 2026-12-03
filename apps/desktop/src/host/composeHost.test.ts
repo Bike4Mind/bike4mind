@@ -139,10 +139,16 @@ describe('composeHost with headless dependencies', () => {
       'attachments',
       'sessionSettings',
       'turnRevision',
+      'sessionActions',
       'clientRequests',
+      'localUsage',
+      'turnCursor',
+      'skills',
     ]);
     const options = lastRuntimeOptions();
-    expect(options.machine).toBeUndefined();
+    // Only the screen, which is reached through a connected app window.
+    expect(keys(options.machine)).toEqual(['clientTools', 'screen']);
+    expect(options.machine?.clientTools).toBe(host.server.clientRequests);
     expect(keys(options.collaborators)).toEqual([
       'attachments',
       'models',
@@ -207,7 +213,7 @@ describe('composeHost feature detection', () => {
 
   it('off a Mac, starts without the simulator tools and changes nothing else', async () => {
     const { host } = await compose({ platform: 'linux' });
-    expect(lastRuntimeOptions().machine).toBeUndefined();
+    expect(keys(lastRuntimeOptions().machine)).toEqual(['clientTools', 'screen']);
     expect(host.history).toBe(fakeHistory);
     expect((await info(host.server)).capabilities).toEqual([...KNOWN_HOST_CAPABILITIES]);
   });
@@ -217,9 +223,9 @@ describe('composeHost wiring', () => {
   it('hands the runtime and the shared collaborators exactly what the shell passed in', async () => {
     const shrinkImage = vi.fn(() => null);
     const changed = vi.fn();
-    const machine = { browser: {}, screen: {} } as unknown as ComposeHostOptions['machine'];
+    const machine = { browser: {} } as unknown as ComposeHostOptions['machine'];
     const collaborators = { media: {}, mcp: {} } as unknown as ComposeHostOptions['collaborators'];
-    const hooks = { sessionClosed: vi.fn(), observeStream: vi.fn() };
+    const hooks = { sessionClosed: vi.fn() };
     const { host } = await compose({
       shrinkImage,
       models: { local: { models: async () => [] }, changed },
@@ -232,7 +238,6 @@ describe('composeHost wiring', () => {
       collaborators: Record<string, unknown>;
     };
     expect(options.machine.browser).toBe(machine?.browser);
-    expect(options.machine.screen).toBe(machine?.screen);
     expect(options.collaborators.media).toBe(collaborators?.media);
     expect(options.collaborators.mcp).toBe(collaborators?.mcp);
     expect(options.collaborators.attachments).toBe(host.attachments);

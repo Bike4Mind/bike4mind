@@ -8,13 +8,15 @@ import {
   ADMIN_USERS_BULK_MAX_CREDIT_TOTAL,
   type AdminUsersBulkAction,
   type AdminUsersBulkActionType,
+  type AdminUsersBulkDetectionGrade,
   type AdminUsersBulkEmailDomains,
+  type AdminUsersBulkResult,
   type AdminUsersBulkPreview,
   type AdminUsersBulkTarget,
 } from '@bike4mind/server-utils/app/utils/adminUsersBulk';
 import { getErrorMessage } from '@client/app/utils/error';
 import { ActionDialog } from '../../shared/ActionDialog';
-import { ADMIN_REASON_PRESETS } from '../../shared/adminReason';
+import { ADMIN_REASON_PRESETS, type AdminReasonDraft } from '../../shared/adminReason';
 import { SegmentedControl } from '../../shared/SegmentedControl';
 import { useUsersBulkResult } from './useUsersBulkResult';
 import { APPROVAL_SUBMITTED_MESSAGE, isApprovalPending } from '@client/app/hooks/data/adminApprovals';
@@ -185,6 +187,16 @@ function DryRunSummary({ preview, type }: { preview: AdminUsersBulkPreview; type
 }
 
 /**
+ * What a confirmed bulk write did: `pending` when it went to a second admin for approval instead.
+ * `detectionGrade` is the server's report on the detections the request graded, when it ran.
+ */
+export type UsersBulkActionOutcome = {
+  reason: string;
+  pending: boolean;
+  detectionGrade?: AdminUsersBulkResult['detectionGrade'];
+};
+
+/**
  * One audited bulk write over the selected users. The dry run re-runs as the inputs change; the
  * confirmed `eligible` count travels to execute, which refuses with 409 if the cohort moved.
  */
@@ -193,17 +205,24 @@ export function UsersBulkActionDialog({
   target,
   onClose,
   onDone,
+  initialBlockDomains = false,
+  initialReason,
+  detectionGrade,
 }: {
   type: AdminUsersBulkActionType;
   target: AdminUsersBulkTarget;
   onClose: () => void;
-  onDone: () => void;
+  onDone: (outcome: UsersBulkActionOutcome) => void;
+  initialBlockDomains?: boolean;
+  initialReason?: AdminReasonDraft;
+  /** Detections the batch grades confirmed_abuse once it runs (suspend and contain only); its undo removes the grades. */
+  detectionGrade?: AdminUsersBulkDetectionGrade;
 }) {
   const copy = USERS_BULK_ACTION_COPY[type];
   const [creditMode, setCreditMode] = useState<CreditMode>('set');
   const [amount, setAmount] = useState(type === 'adjustCredits' ? '0' : '');
   const [tag, setTag] = useState('');
-  const [blockDomains, setBlockDomains] = useState(false);
+  const [blockDomains, setBlockDomains] = useState(initialBlockDomains);
   // One key per dialog: a double submit or a retried request replays instead of acting twice.
   const [idempotencyKey] = useState(() => randomUuid());
   const showBulkResult = useUsersBulkResult();
@@ -250,11 +269,15 @@ export function UsersBulkActionDialog({
         idempotencyKey,
         expectedCount: eligible,
         cohortHash: current.cohortHash,
+        ...(detectionGrade ? { detectionGrade } : {}),
       });
-      onDone();
+      const pending = isApprovalPending(result);
+      onDone(pending ? { reason, pending } : { reason, pending, detectionGrade: result.detectionGrade });
       onClose();
-      if (isApprovalPending(result)) {
-        toast.info(`${APPROVAL_SUBMITTED_MESSAGE} No users were changed yet.`);
+      if (pending) {
+        toast.info(
+          `${APPROVAL_SUBMITTED_MESSAGE} No users were changed yet.${detectionGrade ? ' The detections are graded confirmed abuse when it is approved.' : ''}`
+        );
         return;
       }
       showBulkResult(result, copy.done);
@@ -275,6 +298,7 @@ export function UsersBulkActionDialog({
       title={`${copy.label} ${current ? plural(eligible) : 'users'}`}
       description={copy.description}
       reasonPresets={copy.reasonPresets}
+      initialReason={initialReason}
       confirmLabel={copy.confirmLabel(current ? plural(eligible) : 'users')}
       onConfirm={onConfirm}
       tone={copy.tone}

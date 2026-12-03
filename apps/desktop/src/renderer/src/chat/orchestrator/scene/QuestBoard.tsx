@@ -6,12 +6,13 @@ import Menu from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
 import { keyframes } from '@mui/system';
-import type { AgentView } from '../roster';
+import { withBranchLine, type AgentView } from '../roster';
 import { AgentPrIndicator } from '../AgentPrIndicator';
+import { ReviewSeal } from '../ReviewSeal';
 import { QUEST_DONE_LINGER_MS, questTitle, type QuestNote } from './quests';
 import { noteCapacity, pinNotes } from './boardFit';
 import type { SceneDefinition } from './sceneDefinition';
-import { stateLampColor } from '../statePalette';
+import { REVIEW_SEAL, stateLampColor } from '../statePalette';
 
 const NO_MOTION = '@media (prefers-reduced-motion: reduce)';
 /** The last stretch (ms) of a finished note's linger, over which it fades before it is taken down. */
@@ -22,6 +23,8 @@ const INK = '#2a1d10';
 const NOTE_EDGE = `0 -1px 0 #8a6a3c, 0 1px 0 #8a6a3c, -1px 0 0 #8a6a3c, 1px 0 0 #8a6a3c, 0 2px 0 rgba(0, 0, 0, 0.4)`;
 const NOTE_FONT = 'clamp(7px, 1.5cqh, 10px)';
 const SELECTED_GLOW = '0 0 0 2px #f5c542';
+/** A held review's note (quests.isHeldQuest): a thin outline in the seal's amber. */
+const HELD_OUTLINE = `0 0 0 1px ${REVIEW_SEAL.unposted.color}`;
 
 const fadeAway = keyframes`
   from { opacity: 0.6; }
@@ -72,17 +75,19 @@ function Note({
   onSelect(id: string): void;
   onOpenPr?(id: string): void;
 }) {
-  const { agent, done } = note;
+  const { agent, done, held } = note;
   const title = questTitle(agent);
+  const edge = held ? `${NOTE_EDGE}, ${HELD_OUTLINE}` : NOTE_EDGE;
   return (
     <Box
       role="button"
       tabIndex={0}
       data-testid={`${testId}-${agent.id}`}
       data-done={done || undefined}
+      data-held={held || undefined}
       aria-label={noteLabel(name, note)}
       aria-pressed={selected}
-      title={`${name}: ${title}`}
+      title={withBranchLine(`${name}: ${title}`, agent)}
       onClick={() => onSelect(agent.id)}
       onKeyDown={event => {
         if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -101,17 +106,18 @@ function Note({
         textAlign: 'left',
         bgcolor: PARCHMENT,
         color: INK,
-        boxShadow: selected ? `${NOTE_EDGE}, ${SELECTED_GLOW}` : NOTE_EDGE,
+        boxShadow: selected ? `${edge}, ${SELECTED_GLOW}` : edge,
         fontFamily: 'inherit',
         fontSize: NOTE_FONT,
         lineHeight: 1.2,
         cursor: 'pointer',
         transition: 'opacity 0.4s ease-out',
-        ...(done && {
-          opacity: 0.6,
-          // Delay measured from finishedAt (negative once past), so a note that mounts late still fades on time.
-          animation: `${fadeAway} ${TAKE_DOWN_MS}ms ease-in ${fadeDelay(note.finishedAt)}ms forwards`,
-        }),
+        ...(done &&
+          !held && {
+            opacity: 0.6,
+            // Delay measured from finishedAt (negative once past), so a note that mounts late still fades on time.
+            animation: `${fadeAway} ${TAKE_DOWN_MS}ms ease-in ${fadeDelay(note.finishedAt)}ms forwards`,
+          }),
         [NO_MOTION]: { transition: 'none', animation: 'none' },
         '&:hover': { filter: 'brightness(1.06)' },
         '&:focus-visible': { outline: '2px solid #f5c542', outlineOffset: 1 },
@@ -119,24 +125,32 @@ function Note({
     >
       <Pin />
       <Box component="span" sx={{ ...ellipsis, display: 'flex', alignItems: 'center', gap: '0.5em', fontWeight: 700 }}>
-        <Box
-          component="span"
-          aria-hidden
-          data-quest-mark
-          sx={{
-            flex: '0 0 auto',
-            width: '0.8em',
-            textAlign: 'center',
-            color: stateLampColor(done ? 'done' : agent.state),
-          }}
-        >
-          {done ? '\u2713' : '\u25A0'}
-        </Box>
+        {/* A review sub-session's seal takes the mark's place, as it takes the lamp's on its nameplate. */}
+        {agent.review ? (
+          <ReviewSeal review={agent.review} testId={`orchestrator-quest-review-seal-${agent.id}`} size="1.2em" />
+        ) : (
+          <Box
+            component="span"
+            aria-hidden
+            data-quest-mark
+            sx={{
+              flex: '0 0 auto',
+              width: '0.8em',
+              textAlign: 'center',
+              color: stateLampColor(done ? 'done' : agent.state),
+            }}
+          >
+            {done ? '\u2713' : '\u25A0'}
+          </Box>
+        )}
         <Box component="span" sx={ellipsis}>
           {name}
         </Box>
       </Box>
-      <Box component="span" sx={{ ...ellipsis, display: 'block', textDecoration: done ? 'line-through' : 'none' }}>
+      <Box
+        component="span"
+        sx={{ ...ellipsis, display: 'block', textDecoration: done && !held ? 'line-through' : 'none' }}
+      >
         {title}
       </Box>
       <AgentPrIndicator agentId={agent.id} pr={agent.pr} onOpen={() => onOpenPr?.(agent.id)} compact scene />
@@ -203,17 +217,26 @@ function MoreNotes({
             aria-label={noteLabel(name(note.agent), note)}
           >
             <ListItemDecorator>
-              <Box
-                aria-hidden
-                sx={{
-                  width: 8,
-                  height: 8,
-                  bgcolor: stateLampColor(note.done ? 'done' : note.agent.state),
-                  boxShadow: `0 0 4px ${stateLampColor(note.done ? 'done' : note.agent.state)}`,
-                }}
-              />
+              {/* The same seal a review child's note carries, in place of the state square. */}
+              {note.agent.review ? (
+                <ReviewSeal
+                  review={note.agent.review}
+                  testId={`orchestrator-quest-more-review-seal-${note.agent.id}`}
+                  size="12px"
+                />
+              ) : (
+                <Box
+                  aria-hidden
+                  sx={{
+                    width: 8,
+                    height: 8,
+                    bgcolor: stateLampColor(note.done ? 'done' : note.agent.state),
+                    boxShadow: `0 0 4px ${stateLampColor(note.done ? 'done' : note.agent.state)}`,
+                  }}
+                />
+              )}
             </ListItemDecorator>
-            <Box sx={{ ...ellipsis, maxWidth: 280, textDecoration: note.done ? 'line-through' : 'none' }}>
+            <Box sx={{ ...ellipsis, maxWidth: 280, textDecoration: note.done && !note.held ? 'line-through' : 'none' }}>
               {`${name(note.agent)}: ${questTitle(note.agent)}`}
             </Box>
             <AgentPrIndicator

@@ -10,9 +10,10 @@ import {
   toPersistedSummaryTrigger,
   MAX_TOOL_CALLS_CEILING,
   type WorkspaceSessionSettingsTable,
+  NotFoundError,
+  secureParameters,
   assertSessionNotTemporary,
 } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 import { copyOrganizationId } from './copyOrganizationId';
 import { createSession, CreateSessionAdapters } from './create';

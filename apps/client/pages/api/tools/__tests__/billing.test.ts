@@ -111,6 +111,17 @@ vi.mock('@bike4mind/database', async orig => {
     },
   };
 });
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    newAccountSpendCapAdapters: {
+      adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
+      personalSpendSince: async () => [],
+    },
+  };
+});
 vi.mock('@bike4mind/database/connect', () => ({
   connectDB: vi.fn().mockResolvedValue(undefined),
 }));

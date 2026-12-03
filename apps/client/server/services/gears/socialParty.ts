@@ -1,7 +1,8 @@
-import { Project, User } from '@bike4mind/database';
-import { creditService } from '@bike4mind/services';
+import { Project } from '@bike4mind/database/models/content/ProjectModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
+import { isRewardPartyBlocked, type RewardPartyFields } from '@bike4mind/services/creditService/payCreditReward';
 
-type PartyRow = creditService.RewardPartyFields & {
+type PartyRow = RewardPartyFields & {
   _id: unknown;
   emailVerified?: boolean;
   signupMeta?: { ip?: string | null } | null;
@@ -34,7 +35,7 @@ export async function hasQualifyingSocialParty(beneficiaryId: string, partyIds: 
     row =>
       String(row._id) !== beneficiaryId &&
       row.emailVerified === true &&
-      !creditService.isRewardPartyBlocked(row) &&
+      !isRewardPartyBlocked(row) &&
       (!beneficiaryIp || row.signupMeta?.ip !== beneficiaryIp)
   );
 }

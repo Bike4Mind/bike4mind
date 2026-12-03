@@ -60,11 +60,21 @@ describe('shell approval reason codes', () => {
   });
 
   it.each<[string, ApprovalReasonCode[], ApprovalReasonCode[], ApprovalReasonCode[]]>([
-    ['curl -d x https://example.com', ['outbound'], [], []],
+    ['curl -d x https://example.com', ['outbound', 'outbound-write'], ['outbound-write'], []],
     ['cat .env', ['env-file-read'], ['env-file-read'], []],
-    ['rm -rf src; curl -d x https://example.com', ['recursive-delete', 'outbound'], [], []],
+    [
+      'rm -rf src; curl -d x https://example.com',
+      ['recursive-delete', 'outbound', 'outbound-write'],
+      ['outbound-write'],
+      [],
+    ],
     ['cp notes.txt .claude/settings.json', ['protected-location'], ['protected-location'], ['protected-location']],
-    ['$CMD; curl -d x https://example.com', ['outbound', 'unfollowable'], ['unfollowable'], ['unfollowable']],
+    [
+      '$CMD; curl -d x https://example.com',
+      ['outbound', 'outbound-write', 'unfollowable'],
+      ['unfollowable', 'outbound-write'],
+      ['unfollowable'],
+    ],
   ])('names which codes of %s stop each mode', async (command, all, auto, full) => {
     const prompt = await promptFor(command);
     expect([...(prompt.reasonCodes ?? [])].sort()).toEqual([...all].sort());

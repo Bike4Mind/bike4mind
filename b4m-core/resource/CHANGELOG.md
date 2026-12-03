@@ -1,5 +1,11 @@
 # @bike4mind/resource
 
+## 3.7.1
+
+### Patch Changes
+
+- [#9124](https://github.com/Bike4Mind/bike4mind/pull/9124) [`c2c575d`](https://github.com/Bike4Mind/bike4mind/commit/c2c575d2e472c1dd7b28b3e549d9bd2f9868b0a4) Thanks [@poysama](https://github.com/poysama)! - remove SecOps triage
+
 ## 3.7.0
 
 ### Minor Changes

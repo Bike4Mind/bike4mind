@@ -5,7 +5,8 @@ import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { HostEntry, HostInstallFailure, HostInstallProgress } from '@shared/hostConnection';
 import type { HostConnectFailure } from '@shared/hostProtocol';
-import { failureMessage, failureTitle, sshCommand, type HostTone } from '../host/hostPresentation';
+import { sshRouteCommand, type SshHostRoute } from '@shared/sshTarget';
+import { failureMessage, failureNextStep, failureTitle, type HostTone } from '../host/hostPresentation';
 import type { HostOperation } from '../host/hostOperations';
 import { CopyMessageButton } from './CopyMessageButton';
 
@@ -31,21 +32,24 @@ export function HostStatusDot({ tone, label, testId }: { tone: HostTone; label: 
 }
 
 /**
- * What went wrong, in the host's own words, with the command that reproduces it. The text is
- * rendered as text (never as markup): it comes from a remote machine.
+ * What went wrong, in the host's own words, the one step that fixes it when Desktop recognises
+ * the failure, and the command that reproduces it. The text is rendered as text (never as
+ * markup): it comes from a remote machine.
  */
 export function HostErrorDetail({
   failure,
   hostKind = 'remote',
-  alias,
+  route,
   testId,
 }: {
   failure: HostConnectFailure | HostInstallFailure;
   hostKind?: HostEntry['kind'];
-  alias: string | null;
+  /** How the machine is reached; its ssh command is offered to reproduce the failure. */
+  route: SshHostRoute | null;
   testId: string;
 }) {
-  const command = alias ? sshCommand(alias) : null;
+  const command = route ? sshRouteCommand(route) : null;
+  const nextStep = failureNextStep(failure);
   return (
     <Sheet variant="soft" color="danger" sx={{ borderRadius: 'sm', p: 1.25 }} data-testid={testId}>
       <Typography level="title-sm" data-testid={`${testId}-title`}>
@@ -59,6 +63,11 @@ export function HostErrorDetail({
       >
         {failureMessage(failure, hostKind)}
       </Typography>
+      {nextStep && (
+        <Typography level="body-sm" sx={{ mt: 0.75 }} data-testid={`${testId}-next-step`}>
+          {nextStep}
+        </Typography>
+      )}
       {command && (
         <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', mt: 1 }}>
           <Typography level="body-xs">Try it yourself:</Typography>
@@ -98,12 +107,12 @@ function progressView(progress: HostInstallProgress | null): { text: string; val
 /** An install or update in flight, or the failure it ended in. Nothing for an idle host. */
 export function HostOperationNotice({
   operation,
-  alias,
+  route,
   testId,
   hostKind = 'remote',
 }: {
   operation: HostOperation;
-  alias: string | null;
+  route: SshHostRoute | null;
   testId: string;
   hostKind?: HostEntry['kind'];
 }) {
@@ -124,6 +133,6 @@ export function HostOperationNotice({
     );
   }
   if (operation.status === 'failed')
-    return <HostErrorDetail failure={operation.failure} hostKind={hostKind} alias={alias} testId={testId} />;
+    return <HostErrorDetail failure={operation.failure} hostKind={hostKind} route={route} testId={testId} />;
   return null;
 }

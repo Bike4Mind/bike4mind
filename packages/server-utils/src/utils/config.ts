@@ -120,17 +120,6 @@ const Config = {
     'SECRET_ENCRYPTION_KEY_PREVIOUS',
     () => Resource.SECRET_ENCRYPTION_KEY_PREVIOUS.value
   ),
-  // OptiHashi external-compute integration
-  OPTIHASHI_API_URL: readOptionalSecret('OPTIHASHI_API_URL', () => Resource.OPTIHASHI_API_URL.value),
-  OPTIHASHI_API_TOKEN: readOptionalSecret('OPTIHASHI_API_TOKEN', () => Resource.OPTIHASHI_API_TOKEN.value),
-  OPTIHASHI_WEBHOOK_SECRET: readOptionalSecret(
-    'OPTIHASHI_WEBHOOK_SECRET',
-    () => Resource.OPTIHASHI_WEBHOOK_SECRET.value
-  ),
-  OPTIHASHI_WEBHOOK_SECRET_PREVIOUS: readOptionalSecret(
-    'OPTIHASHI_WEBHOOK_SECRET_PREVIOUS',
-    () => Resource.OPTIHASHI_WEBHOOK_SECRET_PREVIOUS.value
-  ),
   // Overwatch analytics integration
   OVERWATCH_INGEST_ENABLED: readOptionalSecret(
     'OVERWATCH_INGEST_ENABLED',

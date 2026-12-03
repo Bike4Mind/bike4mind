@@ -452,6 +452,20 @@ describe('POST /api/v1/turns', () => {
     expect(body).not.toHaveProperty('deniedTools');
   });
 
+  it.each([
+    ['defaults an API key to all', true, undefined, 'all'],
+    ['carries an API key followed', true, 'followed', 'followed'],
+    ['leaves a signed-in caller unset', false, 'all', undefined],
+  ] as const)('public lake scope: %s', async (_, viaKey, requested, expected) => {
+    db.findUser.mockResolvedValue({ id: USER.id });
+    if (viaKey) resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+
+    const res = await post({ ...VALID_BODY, ...(requested ? { public_lakes: requested } : {}) });
+    await res.text();
+
+    expect(invoke.fn.mock.calls[0][0].publicLakeScope).toBe(expected);
+  });
+
   it('answers a body over the 25 MB limit with a JSON 413 before the handler runs', async () => {
     const res = await post({ ...VALID_BODY, message: 'x'.repeat(26 * 1024 * 1024) });
 

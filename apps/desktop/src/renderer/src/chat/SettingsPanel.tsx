@@ -34,7 +34,15 @@ import { ConnectionsSettings, connectionsAttention, connectionsSummary } from '.
 import { ModelServersSettings, modelServersSummary, useModelServers } from './ModelServersSettings';
 import { WorktreesSettings } from './WorktreesSettings';
 import { AutoFixAttemptsSettings, autoFixAttemptsSummary, useAutoFixAttempts } from './AutoFixAttemptsSettings';
+import {
+  PrAutomationDefaultsSettings,
+  prAutomationDefaultsSummary,
+  usePrAutomationDefaults,
+} from './PrAutomationDefaultsSettings';
+import type { PrAutomationDefaults, PrDefaultOption } from '@shared/prAutomationDefaults';
 import { TurnExtensionsSettings, turnExtensionsSummary, useTurnExtensions } from './TurnExtensionsSettings';
+import { shellSandboxSummary, useShellSandbox } from './ShellSandboxSetting';
+import type { ShellSandboxSetting } from '@shared/chat';
 import type { CuratedListSettings as CuratedListSettingsState } from '@shared/models';
 import { CuratedListSettings, curatedListSummary, useCuratedListSettings } from './CuratedListSettings';
 import { SettingsRow, entryAttentionChip, settingHighlightSx, type ConfigEntry } from './ConfigEntry';
@@ -228,6 +236,22 @@ function worktreeEntry(enabled: boolean, toggle: () => void): ConfigEntry {
         }}
       />
     ),
+  };
+}
+
+function prAutomationDefaultsEntry(
+  defaults: PrAutomationDefaults | null,
+  onChange: (option: PrDefaultOption, enabled: boolean) => void,
+  error: string | null
+): ConfigEntry {
+  return {
+    id: 'pr-automation-defaults',
+    icon: <PullRequestIcon />,
+    label: 'Pull request automations',
+    summary: prAutomationDefaultsSummary(defaults),
+    description:
+      'Which boxes on the pull request bar start ticked when a conversation gets a new pull request. You can still change them for each one.',
+    control: <PrAutomationDefaultsSettings defaults={defaults} onChange={onChange} error={error} />,
   };
 }
 
@@ -642,6 +666,39 @@ function permissionsEntry(
   };
 }
 
+function shellSandboxEntry(
+  setting: ShellSandboxSetting | null,
+  onChange: (enabled: boolean) => void,
+  error: string | null
+): ConfigEntry {
+  return {
+    id: 'shell-sandbox',
+    icon: null,
+    label: 'Run commands in a sandbox',
+    summary: shellSandboxSummary(setting),
+    description:
+      'Agent shell commands that do not need the network run in a macOS sandbox: they write only inside your shared folders and temp, cannot reach other computers directly or read credential folders, and Approve for me runs them without asking. Servers on this computer, such as a dev server or a local proxy, stay reachable, so a local proxy can still pass traffic on. A command that needs more asks you first.',
+    control: (
+      <Box>
+        <Switch
+          size="sm"
+          checked={setting?.enabled ?? false}
+          disabled={!setting?.available}
+          onChange={event => onChange(event.target.checked)}
+          slotProps={{
+            input: { 'aria-label': 'Run commands in a sandbox', 'data-testid': 'settings-shell-sandbox-switch' },
+          }}
+        />
+        {error ? (
+          <Typography level="body-xs" color="danger" sx={{ mt: 1 }}>
+            {error}
+          </Typography>
+        ) : null}
+      </Box>
+    ),
+  };
+}
+
 function claudeImportEntry(
   state: ClaudeImportState | null,
   setState: (state: ClaudeImportState) => void,
@@ -788,7 +845,9 @@ function useSettingsEntries(
   const setSortByAttention = usePrAttentionSort(state => state.setSortByAttention);
   const [orchestratorSound, toggleOrchestratorSound] = useOrchestratorSound();
   const [autoFixAttempts, setAutoFixAttempts, autoFixAttemptsError] = useAutoFixAttempts();
+  const [prDefaults, setPrDefault, prDefaultsError] = usePrAutomationDefaults();
   const [turnExtensions, setTurnExtensions, turnExtensionsError] = useTurnExtensions();
+  const [shellSandbox, setShellSandbox, shellSandboxError] = useShellSandbox();
   const [menuBar, toggleMenuBar] = useMenuBarSetting();
   const [notifyScope, setNotifyScope] = useNotifyScope();
   const [spawnLocation, setSpawnLocation] = useSpawnLocation();
@@ -809,6 +868,7 @@ function useSettingsEntries(
     orchestratorSoundMixEntry(),
     spawnLocationEntry(spawnLocation, setSpawnLocation),
     worktreeEntry(worktreeDefault, toggleWorktreeDefault),
+    prAutomationDefaultsEntry(prDefaults, (option, enabled) => void setPrDefault(option, enabled), prDefaultsError),
     autoFixAttemptsEntry(autoFixAttempts, next => void setAutoFixAttempts(next), autoFixAttemptsError),
     turnExtensionsEntry(turnExtensions, next => void setTurnExtensions(next), turnExtensionsError),
     {
@@ -845,6 +905,7 @@ function useSettingsEntries(
     modelServersEntry(modelServers, setModelServers, modelServersError),
     connectionsEntry(hosts),
     permissionsEntry(permissions, setPermissions, permissionsError, retryPermissions),
+    shellSandboxEntry(shellSandbox, next => void setShellSandbox(next), shellSandboxError),
     localHistoryEntry(),
     localDataExportEntry(),
     claudeImportEntry(claudeImport, setClaudeImport, importError, retryImport, importFocus),
@@ -910,7 +971,10 @@ function SectionPage({
   // Keyed on the page's design, not on what rendered: Advanced can be down to one row (Worktrees)
   // while auth loads, and that row still needs its label.
   const single = rows.length === 1 && PAGE_ENTRIES[section].length === 1 ? rows[0] : undefined;
-  const intro = section === 'permissions' ? (rows[0]?.summary ?? '') : SECTION_INTRO[section];
+  const intro =
+    section === 'permissions'
+      ? (rows.find(entry => entry.id === 'permissions')?.summary ?? '')
+      : SECTION_INTRO[section];
   return (
     <Stack spacing={single ? 2 : 3}>
       <PageHeading title={SECTION_LABEL[section]} intro={intro} />

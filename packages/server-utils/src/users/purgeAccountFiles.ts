@@ -28,6 +28,7 @@ import { z } from 'zod';
 import { OrganizationAuditEventModel } from '@bike4mind/database/infra';
 import { claimAccountFilePurgeLease, type AccountFilePurgeLease } from './accountFilePurgeLease';
 import { purgeCallableFunctionDataForUser } from '../callableFunctions/dataPins';
+import { erasableStoragePrefixes } from '../dataSubject/storagePrefixes';
 import {
   legacyOrganizationExportKey,
   legacyOrganizationExportLocator,
@@ -352,6 +353,10 @@ async function purgeAccountFilesWithLease(userId: string, options: PurgeOptions)
   await purgeLegacyEditBackups(owner, options);
   await options.assertLease();
   await new S3Storage(Resource.historyImportBucket.name).deletePrefixPermanently(`notebooks/${owner}/`);
+  for (const prefix of erasableStoragePrefixes(userId)) {
+    await options.assertLease();
+    await getAppFilesStorage().deletePrefixPermanently(prefix);
+  }
   await options.assertLease();
   await purgeCallableFunctionDataForUser(userId);
 }

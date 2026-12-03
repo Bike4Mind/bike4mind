@@ -3,12 +3,17 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useDeleteSpace, useLeaveSpace, useSpaces, type SpaceSummary } from './spaces';
+import { useDeleteSpace, useJoinSpaceViaDomain, useLeaveSpace, useSpaces, type SpaceSummary } from './spaces';
 
-const h = vi.hoisted(() => ({ get: vi.fn(), delete: vi.fn(), post: vi.fn() }));
+const h = vi.hoisted(() => ({
+  get: vi.fn(),
+  delete: vi.fn(),
+  post: vi.fn(),
+  toast: { error: vi.fn(), success: vi.fn() },
+}));
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: h.get, delete: h.delete, post: h.post } }));
-vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: h.toast }));
 
 const summary = (id: string): SpaceSummary => ({
   id,
@@ -101,5 +106,41 @@ describe('useLeaveSpace', () => {
     });
 
     expect(queryClient.getQueryData<SpaceSummary[]>(['spaces', 'mine'])?.map(s => s.id)).toEqual(['a', 'c']);
+  });
+});
+
+describe('useDeleteSpace toast', () => {
+  it('confirms the delete with a toast', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    h.delete.mockResolvedValue({ status: 204 });
+    h.get.mockReturnValue(new Promise(() => {}));
+    const { result } = renderHook(() => useDeleteSpace('a'), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync();
+    });
+
+    expect(h.toast.success).toHaveBeenCalledWith('Space deleted');
+  });
+});
+
+describe('useJoinSpaceViaDomain', () => {
+  it('refetches the domain suggestions when the join fails', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    h.post.mockRejectedValue(new Error('gone'));
+    const { result } = renderHook(() => useJoinSpaceViaDomain(), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync('s1').catch(() => undefined);
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['spaces', 'domain-suggestions'] });
   });
 });

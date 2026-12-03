@@ -51,6 +51,26 @@ describe('ChipListInput', () => {
     expect(input).toHaveValue('');
   });
 
+  it('tells the user which entry was rejected and clears the message on the next keystroke', () => {
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <ChipListInput
+          testId="chips"
+          values={[]}
+          onChange={() => {}}
+          normalize={raw => normalizeDomainEntry(raw) || null}
+          rejectedMessage="Enter a site name."
+        />
+      </CssVarsProvider>
+    );
+    const input = screen.getByTestId('chips-input');
+    fireEvent.change(input, { target: { value: 'hello world' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.getByTestId('chips-rejected')).toHaveTextContent('Enter a site name. Not added: hello world');
+    fireEvent.change(input, { target: { value: 'a' } });
+    expect(screen.queryByTestId('chips-rejected')).toBeNull();
+  });
+
   it('puts ariaLabel on the input', () => {
     render(
       <CssVarsProvider theme={appTheme}>

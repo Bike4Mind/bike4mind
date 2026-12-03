@@ -7,10 +7,8 @@ const { findById, resolveApiKeyBillingOrg, findUserById, resolveActiveOrg } = vi
   findUserById: vi.fn(),
   resolveActiveOrg: vi.fn(),
 }));
-vi.mock('@bike4mind/database', () => ({
-  completionRunRepository: { findById },
-  userRepository: { findById: findUserById },
-}));
+vi.mock('@bike4mind/database/models/billing/CompletionRunModel', () => ({ completionRunRepository: { findById } }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: findUserById } }));
 vi.mock('@server/billing/apiKeyBillingOrg', async importOriginal => ({
   ...(await importOriginal<typeof import('@server/billing/apiKeyBillingOrg')>()),
   resolveApiKeyBillingOrg,

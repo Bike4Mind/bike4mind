@@ -133,7 +133,7 @@ describe('B4mApiError', () => {
   it('maps the error envelope and Retry-After', async () => {
     const { client } = setup(
       json(
-        { error: 'Slow down', errorCode: 'rate_limited', request_id: 'req-body', name: 'Deprecated' },
+        { error: 'Slow down', errorCode: 'rate_limited', request_id: 'req-body' },
         { status: 429, headers: { 'retry-after': '7', 'x-request-id': 'req-header' } }
       )
     );

@@ -6,11 +6,13 @@ const h = vi.hoisted(() => ({
   organizationAudit: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/AdminAuditLogModel', () => ({
   adminAuditLogRepository: { append: h.append },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { findAll: async () => [], findBySettingNames: async () => [] },
 }));
-vi.mock('@bike4mind/database/auth', () => ({ userRepository: { findById: h.findById } }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: h.findById } }));
 vi.mock('./organizationAudit', async importOriginal => ({
   ...(await importOriginal<typeof import('./organizationAudit')>()),
   recordOrganizationAuditEvent: h.organizationAudit,
@@ -154,6 +156,28 @@ describe('recordAdminActionFromRequest', () => {
       });
     }
   );
+
+  describe('when the organization audit event fails', () => {
+    const input = {
+      action: 'org.admins.updated' as const,
+      actorScope: 'organization' as const,
+      target: { kind: 'organization' as const, id: 'org', displayName: 'Team' },
+      summary: 'Updated managers',
+    };
+
+    it('swallows the failure by default', async () => {
+      h.organizationAudit.mockRejectedValueOnce(new Error('event write failed'));
+      await expect(recordAdminActionFromRequest(buildRequest(), input)).resolves.toBeDefined();
+    });
+
+    it('rethrows it with strictOrganizationEvent', async () => {
+      const failure = new Error('event write failed');
+      h.organizationAudit.mockRejectedValueOnce(failure);
+      await expect(recordAdminActionFromRequest(buildRequest(), input, { strictOrganizationEvent: true })).rejects.toBe(
+        failure
+      );
+    });
+  });
 
   it('mirrors a member role change into the team audit trail as member.role_changed', async () => {
     await recordAdminActionFromRequest(buildRequest(), {

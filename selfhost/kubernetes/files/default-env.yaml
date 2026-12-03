@@ -58,6 +58,7 @@ MONGODB_URI: mongodb://{{ .Release.Name }}-mongo-0.{{ .Release.Name }}-mongo:270
 AWS_ENDPOINT_URL_S3: http://{{ .Release.Name }}-minio:9000
 AWS_ENDPOINT_URL_SQS: http://{{ .Release.Name }}-sqs:9324
 WEBSOCKET_MANAGEMENT_ENDPOINT: http://{{ .Release.Name }}-ws-management:3002
+APP_INTERNAL_URL: http://{{ .Release.Name }}-app:3000
 CHAT_COMPLETION: http://{{ .Release.Name }}-chatcompletion:8080
 MAIL_HOST: '{{ .Release.Name }}-mail'
 MAIL_PORT: '1025'

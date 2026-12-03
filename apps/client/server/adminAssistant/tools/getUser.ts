@@ -1,6 +1,6 @@
 import type { IUserDocument } from '@bike4mind/common';
 import { organizationRepository } from '@bike4mind/database';
-import { userApiKeyService } from '@bike4mind/services';
+import * as userApiKeyService from '@bike4mind/services/userApiKeyService';
 import { toEntitlementUser, getUserEntitlements } from '@bike4mind/server-utils/entitlements/index';
 import { getActiveSubscriptionsForUser } from '@bike4mind/server-utils/entitlements/activeSubscriptions';
 import { SubscriptionOwnerType } from '@bike4mind/server-utils/lib/subscriptions/types';

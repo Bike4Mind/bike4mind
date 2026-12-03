@@ -6,8 +6,9 @@ import {
   IUserDocument,
   InviteType,
   isSpaceOwner,
+  NotFoundError,
+  secureParameters,
 } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 import { loadForMember } from './loadForMember';
 
