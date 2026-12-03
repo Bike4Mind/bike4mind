@@ -21,16 +21,27 @@ export interface PrRef {
 /**
  * How a binding was made. 'manual' is the user's /pr or pasted URL, 'agent' the agent at the
  * user's word; both are explicit, and a later automatic detection never overrides them by
- * surprise. See isExplicitBinding.
+ * surprise. See isExplicitBinding. 'review' is a review this conversation posted on someone
+ * else's PR (`gh pr review`); it binds that PR as a reviewer's, never over one the session authored.
  */
-export type PrBindingSource = 'shell' | 'branch' | 'manual' | 'agent';
+export type PrBindingSource = 'shell' | 'branch' | 'manual' | 'agent' | 'review';
 
 export function isExplicitBinding(source: PrBindingSource): boolean {
   return source === 'manual' || source === 'agent';
 }
 
 /** The automations the CI popover offers, each opt-in for this one PR. */
-export type PrOption = 'autoFix' | 'autoMerge' | 'autoArchive';
+export type PrOption = 'autoFix' | 'autoMerge' | 'autoArchive' | 'autoReview';
+
+/**
+ * Whose PR this is to the conversation. 'reviewer': the viewer reviews someone else's PR, so the
+ * bar offers auto review instead of auto-fix. Unset on bindings saved before roles, which are 'author'.
+ */
+export type PrRole = 'author' | 'reviewer';
+
+export function isReviewerBinding(binding: Pick<PrBinding, 'role'> | null | undefined): boolean {
+  return binding?.role === 'reviewer';
+}
 
 /**
  * What is stored per conversation, in main's pull-requests.json. See PrBindingStore.
@@ -62,6 +73,16 @@ export interface PrBinding extends PrRef {
   autoFixMax?: number;
   /** Fingerprints of failures, conflicts and comments auto-fix has already acted on. See autoFix.ts. */
   autoFixHandled?: string[];
+  /** Set from the first read; see PrRole. */
+  role?: PrRole;
+  /** Re-review when the author acts on the viewer's review. Reviewer bindings only; see autoReview.ts. */
+  autoReview?: boolean;
+  /** Auto review turns started for this PR, persisted like autoFixAttempts. */
+  autoReviewAttempts?: number;
+  /** The budget granted when the auto review box was last ticked. */
+  autoReviewMax?: number;
+  /** Triggers auto review has already acted on. */
+  autoReviewHandled?: string[];
   /** The state at the last successful read; what an auto-archive transition is measured from. */
   lastState?: PrState;
   /** Whether that read found a draft, so the sidebar can tell draft from open without a read. */
@@ -138,6 +159,17 @@ export interface PrChangeRequest {
   url: string;
 }
 
+export type PrViewerReviewState = 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED' | 'DISMISSED';
+
+/** The viewer's own latest submitted review. Only read for a reviewer binding. */
+export interface PrViewerReview {
+  state: PrViewerReviewState;
+  /** The head commit the review was made on. */
+  commitSha: string;
+  submittedAt: string;
+  url: string;
+}
+
 /** One read of a pull request. Main holds the latest in memory; only a finished one is stored (see PrBinding.finalSnapshot). */
 export interface PrSnapshot extends PrRef {
   title: string;
@@ -169,6 +201,10 @@ export interface PrSnapshot extends PrRef {
   threads?: PrReviewThread[];
   /** Read with the threads, for the same reason. */
   changeRequests?: PrChangeRequest[];
+  /** Present only when the read asked for the viewer's reviews, which it does only for a reviewer binding. */
+  viewerReview?: PrViewerReview | null;
+  /** The author asked the viewer to review (again); read with viewerReview. */
+  reviewRequestedFromViewer?: boolean;
   fetchedAt: number;
 }
 
@@ -223,6 +259,10 @@ export function samePrSummary(a: PrSummary | null | undefined, b: PrSummary | nu
 export type PrGhStatus = 'ok' | 'missing' | 'unauthenticated';
 
 export type PrAutoFixStatus = 'off' | 'watching' | 'waiting' | 'started' | 'exhausted';
+export type PrAutoReviewStatus = PrAutoFixStatus;
+
+/** The auto review checkbox's label; the auto review prompt quotes it. */
+export const AUTO_REVIEW_LABEL = 'Auto review';
 
 /** The auto-fix checkbox's label; the auto-fix prompt quotes it so the agent knows what the user turned on. */
 export const AUTO_FIX_LABEL = 'Auto-fix CI, conflicts & comments';
@@ -256,6 +296,12 @@ export interface PrBarState {
     note?: string;
     /** The turn in flight was started for a merge conflict. */
     conflicts?: boolean;
+  };
+  autoReview: {
+    status: PrAutoReviewStatus;
+    attempts: number;
+    max: number;
+    note?: string;
   };
 }
 
