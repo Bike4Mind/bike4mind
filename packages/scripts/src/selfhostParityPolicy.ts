@@ -126,6 +126,27 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     '9c9d15db0d1a77cad149404e4e8b4f14f9566f24930ee9ad8a525017025a1b97',
     'Hosted operator alerting on connected-app traffic; not applicable to a portable deployment.'
   ),
+  broker('queue:infra/statusPage.ts:statusTickDLQ', 'c74a0dcd0be7dfe4a366a2e86e577b0b9befb3f32abbb673372252414f5fd379'),
+  wired(
+    'schedule:infra/statusPage.ts:statusTick',
+    'af062d2a03952b4109f519e3d4620bfd9030b9737e421e294e0ba52360510e98',
+    {
+      source: 'apps/workers/src/selfhost/statusTick.ts',
+      symbol: 'registerStatusTick',
+      fingerprint: '96da568c0d03549f99d36bc619511f090e205e61af2e8fd7f4d4f6aeb4225665',
+    },
+    [
+      'bedrock:*',
+      'cloudwatch:PutMetricData',
+      'cloudwatch:namespace',
+      'events:PutEvents',
+      'execute-api:ManageConnections',
+    ]
+  ),
+  broker(
+    'queue:infra/integrationHealthCheckDeadLetter.ts:integrationHealthCheckDlq',
+    '7c784c75a8cb2fb98a89a5e007fcab2d8531ef312c1da8dcb61d2422a5105cef'
+  ),
   wired(
     'event:infra/eventBus.ts:brief-compose',
     '0f16644c119df424cd402aacc1d5d2555431124b9a76de5b27333ae4486498b5',
@@ -1078,7 +1099,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   wired(
     'schedule:infra/cron.ts:integrationHealthCheck',
-    '2ca91985e869509b5d021cabe3ee159585d7e0eb93e77b93c0b8f654189bc77d',
+    '079dd8fe0ee8d7210c22ae4175a6e71481cd992b64957d687d7e3cde72d4b633',
     {
       source: 'apps/workers/src/selfhost/integrationHealthCheck.ts',
       symbol: 'registerIntegrationHealthCheck',

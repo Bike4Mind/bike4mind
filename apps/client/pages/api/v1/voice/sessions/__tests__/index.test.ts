@@ -111,6 +111,14 @@ describe('POST /api/v1/voice/sessions - admin role in the session token', () => 
     expect(h.signToken.mock.calls[0][0]).toEqual(expect.objectContaining({ fileInputsAllowed: true }));
   });
 
+  it('signs the all public-lake scope for a key and none for a browser session', async () => {
+    await run({ keyId: 'key-1', scopes: [ApiKeyScope.AI_GENERATE] });
+    expect(h.signToken.mock.calls[0][0]).toMatchObject({ publicLakeScope: 'all' });
+    h.signToken.mockClear();
+    await run();
+    expect(h.signToken.mock.calls[0][0]).not.toHaveProperty('publicLakeScope');
+  });
+
   it('marks the role withheld for a key without the admin scope', async () => {
     await run({ keyId: 'key-1', scopes: [ApiKeyScope.AI_GENERATE] });
     expect(mintedClaims().adminRoleWithheld).toBe(true);

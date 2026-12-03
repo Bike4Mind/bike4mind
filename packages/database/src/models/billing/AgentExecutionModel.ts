@@ -17,6 +17,8 @@ import {
   type PromptMeta,
   CONFIDENCE_GATE_MODES,
   type ConfidenceGateMode,
+  PUBLIC_LAKE_SCOPES,
+  type PublicLakeScope,
 } from '@bike4mind/common';
 export { AGENT_EXECUTION_STATUSES, ACTIVE_AGENT_EXECUTION_STATUSES, type AgentExecutionStatus };
 
@@ -412,6 +414,12 @@ export interface IAgentExecution {
    * Absent means not withheld, matching QuestStartBodySchema.adminRoleWithheld.
    */
   adminRoleWithheld?: boolean;
+  /**
+   * Resolved at creation from the credential and `public_lakes` (requestPublicLakeScope): `all` turns
+   * off the follow filter on unscoped lake reach. Inherited by child and DAG-node runs; absent on a
+   * web-app run, which keeps the follow filter.
+   */
+  publicLakeScope?: PublicLakeScope;
   /** IDs of mementos injected into the first-iteration prompt. Written once at iteration 0;
    * read by persistRunAsQuest so all terminal paths (continuation, gate-stop, abort) get the badge. */
   usedMementoIds?: string[];
@@ -819,6 +827,7 @@ const AgentExecutionSchema = new mongoose.Schema(
     enableMementos: { type: Boolean },
     enableLattice: { type: Boolean },
     enableArtifacts: { type: Boolean },
+    publicLakeScope: { type: String, enum: PUBLIC_LAKE_SCOPES },
     // `default: undefined` so an absent field stays absent (a bare [String] would
     // materialize [] on every doc, indistinguishable from "profile denies nothing").
     profileDeniedTools: { type: [String], default: undefined },

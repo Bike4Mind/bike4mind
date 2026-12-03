@@ -592,6 +592,15 @@ describe('POST /api/ai/llm (integration - ai:chat scope enforcement)', () => {
     });
 
     it.each([
+      ['defaults an API key to all', VALID_KEY, 'all'],
+      ['leaves a browser caller unset', null, undefined],
+    ] as const)('%s public lake scope', async (_, apiKey, expected) => {
+      const { req, res } = fire({ apiKey });
+      await handler(req, res);
+      expect((mockInvoke.mock.calls[0][0] as { publicLakeScope?: string }).publicLakeScope).toBe(expected);
+    });
+
+    it.each([
       ['withholds', [ApiKeyScope.AI_CHAT], true],
       ['keeps', [ApiKeyScope.AI_CHAT, ApiKeyScope.ADMIN], false],
     ] as const)('%s the admin role on the queued quest for a key with scopes %j', async (_, scopes, withheld) => {

@@ -503,6 +503,37 @@ describe('POST /api/data-lakes/semantic-search lake scoping', () => {
       await handler(makeReq({ query: 'onboarding', tags: ['datalake:pub'] }), makeRes());
       expect(searchParams().dataLakeTags).toContain('datalake:pub');
     });
+    describe('API-key caller', () => {
+      const KEY = { keyId: 'key-1', scopes: ['datalake:query'] };
+
+      it('keeps an unfollowed public lake by default', async () => {
+        mockResolveScope.mockResolvedValue(WITH_PUBLIC);
+        mockFollowedLakeIds.mockResolvedValue([]);
+        await handler(makeReq({ query: 'onboarding' }, undefined, KEY), makeRes());
+        expect(searchParams().dataLakeTags).toContain('datalake:pub');
+      });
+
+      it("drops it with public_lakes: 'followed'", async () => {
+        mockResolveScope.mockResolvedValue(WITH_PUBLIC);
+        mockFollowedLakeIds.mockResolvedValue([]);
+        await handler(makeReq({ query: 'onboarding', public_lakes: 'followed' }, undefined, KEY), makeRes());
+        expect(searchParams().dataLakeTags).toEqual(['datalake:acme-handbook']);
+      });
+
+      it("ignores public_lakes: 'all' from a browser caller", async () => {
+        mockResolveScope.mockResolvedValue(WITH_PUBLIC);
+        mockFollowedLakeIds.mockResolvedValue([]);
+        await handler(makeReq({ query: 'onboarding', public_lakes: 'all' }), makeRes());
+        expect(searchParams().dataLakeTags).toEqual(['datalake:acme-handbook']);
+      });
+
+      it('rejects an unknown value', async () => {
+        const res = makeRes();
+        await handler(makeReq({ query: 'onboarding', public_lakes: 'some' }, undefined, KEY), res);
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(mockSemanticSearch).not.toHaveBeenCalled();
+      });
+    });
   });
 
   it('hands the live request to the scope resolver, preserving its entitlement memo', async () => {

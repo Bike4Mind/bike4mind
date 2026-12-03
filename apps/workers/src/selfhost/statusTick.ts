@@ -1,7 +1,7 @@
 import { runStatusTickCron } from '@workers/cron/statusTick';
 import type { SelfHostWorker } from './selfHostWorker';
 
-/** The hosted schedule (not wired in infra/cron.ts yet) should use the same rate(1 minute). */
+/** Matches the hosted rate(1 minute) schedule in infra/statusPage.ts. */
 export const STATUS_TICK_INTERVAL_MS = 60_000;
 
 export function registerStatusTick(worker: Pick<SelfHostWorker, 'registerScheduledTask'>): void {

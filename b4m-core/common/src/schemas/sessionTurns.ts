@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ModelIdSchema } from './modelId';
+import { PUBLIC_LAKES_RETRIEVAL_DESCRIPTION, PublicLakeScopeSchema } from './publicLakes';
 import { CompletionSseErrorEventSchema } from './cliCompletions';
 import { MAX_THINKING_BUDGET_TOKENS } from '../constants/llmLimits';
 import { CLIENT_UNLIMITED_HISTORY_VALUE } from '../llm';
@@ -71,6 +72,7 @@ export const SessionTurnRequestSchema = z.object({
     .number()
     .optional()
     .describe('Epoch ms when the client submitted the message, for the turn timing log.'),
+  public_lakes: PublicLakeScopeSchema.optional().describe(PUBLIC_LAKES_RETRIEVAL_DESCRIPTION),
 });
 export type SessionTurnRequest = z.infer<typeof SessionTurnRequestSchema>;
 

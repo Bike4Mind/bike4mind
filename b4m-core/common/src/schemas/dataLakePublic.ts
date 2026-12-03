@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { DATA_LAKE_STATUSES } from '../types/entities/DataLakeTypes';
 import { LAKE_ACCESS_REASONS, MAX_LAKE_FILE_TAG_NAME_LENGTH, MAX_TAXONOMY_TAGS } from '../constants/dataLakes';
 import { PaginationQuerySchema, paginatedResponseSchema } from './pagination';
+import { PUBLIC_LAKES_LIST_DESCRIPTION, PublicLakeScopeSchema } from './publicLakes';
 
 /**
  * Wire schemas for the public `/api/v1/data-lakes/*` contracts
@@ -49,6 +50,11 @@ export const DataLakeResourceSchema = z.object({
     .describe('Whether the caller follows this lake. Present only on deployments where following is enabled.'),
 });
 export type DataLakeResource = z.infer<typeof DataLakeResourceSchema>;
+
+export const ListDataLakesQuerySchema = PaginationQuerySchema.extend({
+  public_lakes: PublicLakeScopeSchema.default('all').describe(PUBLIC_LAKES_LIST_DESCRIPTION),
+});
+export type ListDataLakesQuery = z.infer<typeof ListDataLakesQuerySchema>;
 
 export const ListDataLakesResponseSchema = paginatedResponseSchema(DataLakeResourceSchema);
 export type ListDataLakesResponse = z.infer<typeof ListDataLakesResponseSchema>;
