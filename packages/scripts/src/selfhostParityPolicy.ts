@@ -126,6 +126,27 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     '9c9d15db0d1a77cad149404e4e8b4f14f9566f24930ee9ad8a525017025a1b97',
     'Hosted operator alerting on connected-app traffic; not applicable to a portable deployment.'
   ),
+  broker('queue:infra/statusPage.ts:statusTickDLQ', 'c74a0dcd0be7dfe4a366a2e86e577b0b9befb3f32abbb673372252414f5fd379'),
+  wired(
+    'schedule:infra/statusPage.ts:statusTick',
+    'af062d2a03952b4109f519e3d4620bfd9030b9737e421e294e0ba52360510e98',
+    {
+      source: 'apps/workers/src/selfhost/statusTick.ts',
+      symbol: 'registerStatusTick',
+      fingerprint: '96da568c0d03549f99d36bc619511f090e205e61af2e8fd7f4d4f6aeb4225665',
+    },
+    [
+      'bedrock:*',
+      'cloudwatch:PutMetricData',
+      'cloudwatch:namespace',
+      'events:PutEvents',
+      'execute-api:ManageConnections',
+    ]
+  ),
+  broker(
+    'queue:infra/integrationHealthCheckDeadLetter.ts:integrationHealthCheckDlq',
+    '7c784c75a8cb2fb98a89a5e007fcab2d8531ef312c1da8dcb61d2422a5105cef'
+  ),
   wired(
     'event:infra/eventBus.ts:brief-compose',
     '0f16644c119df424cd402aacc1d5d2555431124b9a76de5b27333ae4486498b5',
@@ -230,7 +251,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   gap('event:infra/eventBus.ts:SreFixDispatch', 'fa1122e45e2de82ee4a61c73ce860a679f2f5ce735bc628dd56a35c82977a648'),
   wired(
     'event:infra/eventBus.ts:stripe-customer-subscription-updated',
-    '44bf45830bf653949d90bdbd9bbfb5f5a81a5c0ad65542caeecf34292af61904',
+    '5ec97961a5cf18f3f33e81c99fa7864a1935a0a553a6f7a848816cefb654d0bd',
     {
       source: 'apps/workers/src/selfhost/eventDispatch.ts',
       symbol: 'event:stripe.cus.sub.updated',
@@ -240,7 +261,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   wired(
     'event:infra/eventBus.ts:stripe-invoice-payment-succeeded',
-    'ccfae9478ec73f70417a3dcca9ebcbf8a313e901c7602efccb06a87447aad16c',
+    '8fefaf99cf7d47b70bc4a83a91f6e28f44da11da25dba79b1eea688c5b3088e3',
     {
       source: 'apps/workers/src/selfhost/eventDispatch.ts',
       symbol: 'event:stripe.invoice.payment_succeeded',
@@ -310,6 +331,16 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'a8d4ca3aacaa82b9fc18b4b0b1c246a6d09000acc10144e1a7031c5880fd9043',
     'Records access to the provider admin key store, which exists only on hosted stages that run scheduled jobs; self-host reads the keys from its own configuration.',
     ['cloudwatch:PutMetricData']
+  ),
+  hostedOnly(
+    'eventRule:infra/secretsAtRestKeyAccess.ts:createMonitoring()',
+    '3bd6eca39f72a0dccd39945c826fe89c883382f1e6189725397e66b75a60d853',
+    'Records refused Decrypts and changes of the hosted KMS key that wraps the stage data key; self-host has no KMS key.'
+  ),
+  hostedOnly(
+    'function:infra/secretsAtRestKeyAccess.ts:SecretsAtRestUnwrapProbe',
+    'dcaf3449efdf5f42c022e2691e87bdd4448411cb7ced16daa0ae6615a506145a',
+    'Manual check that a VPC function reaches KMS; self-host has no KMS key or VPC.'
   ),
   gap(
     'function:infra/agentExecutor.ts:AgentExecutor',
@@ -731,6 +762,10 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'queue:infra/queues.ts:optihashiRunCompletionQueueDLQ',
     '37a2dc491c730c2bc828b7b2d5b578d986d6bd4d6f8ae22f14115fa2d7795402'
   ),
+  broker(
+    'queue:infra/queues.ts:overwatchAnalyticsEmitDLQ',
+    '5120b954b3a825127cd58bafc1ac1061b4f74244cdfdcc9ba03151bc60a59cd6'
+  ),
   gap(
     'queue:infra/queues.ts:overwatchAnalyticsQueue',
     '44b3f4dcc91fde174f748003a4b99826ef8d83588e7f061de6b119fc0fc627e1',
@@ -787,7 +822,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   // The erasure also deletes callable function data: the data bucket when hosted, the files bucket on self-host.
   wired(
     'queue:infra/queues.ts:accountErasureQueue',
-    '6592ca979ba828be45ab32a65f80719b001971c31f416d43c2f2d19e7f7f1c5e',
+    '5530bbf74df029a5a6885064ac889e83be76dd01fce79b0e717a62f495363b6e',
     {
       source: 'apps/workers/src/selfhost/accountErasureQueue.ts',
       symbol: 'registerAccountErasureQueue',
@@ -1078,7 +1113,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   wired(
     'schedule:infra/cron.ts:integrationHealthCheck',
-    '2ca91985e869509b5d021cabe3ee159585d7e0eb93e77b93c0b8f654189bc77d',
+    '079dd8fe0ee8d7210c22ae4175a6e71481cd992b64957d687d7e3cde72d4b633',
     {
       source: 'apps/workers/src/selfhost/integrationHealthCheck.ts',
       symbol: 'registerIntegrationHealthCheck',
@@ -1282,7 +1317,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   // The sweep also deletes callable function data: the data bucket when hosted, the files bucket on self-host.
   wired(
     'schedule:infra/cron.ts:accountDeletionSweep',
-    '60041a506a3635faff73c64ca1d3182a92f9cf61ebf8c3bac1fad2427e1d9ea1',
+    '18a752bc6029ff78241932b13edc0cd1fde29e633432aa0c6d71ade4149abb53',
     {
       source: 'apps/workers/src/selfhost/accountDeletionSweep.ts',
       symbol: 'registerAccountDeletionSweep',
@@ -1342,7 +1377,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'service:infra/chatCompletion.ts:ChatCompletion',
-    'd470f5a1a8252e8f8e52d1c4aaa25913019ceb915bb2bff8c3889a717d489f10',
+    '4e1bc0ef36b12493c84694f80cdfec347ed89649db67849267122b07be4b8372',
     [
       'bedrock:*',
       'cloudwatch:PutMetricData',

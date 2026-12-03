@@ -79,6 +79,25 @@ describe('executeApprovedUsersBulk', () => {
     );
   });
 
+  it('re-parses the approved params with their detection grade and runs it through the bulk execute', async () => {
+    mockFindById.mockResolvedValue({ id: 'req', isAdmin: true });
+    const detectionGrade = { items: [{ id: 'd'.repeat(24), expectedRevision: 4 }] };
+    await executeApprovedUsersBulk({ ...suspend, detectionGrade }, { req: approverReq(true), approval });
+    expect(mockExecute).toHaveBeenCalledWith(
+      expect.objectContaining({ detectionGrade }),
+      expect.objectContaining({ id: 'apr' }),
+      expect.anything()
+    );
+  });
+
+  it('refuses approved params that grade detections from an action that does not suspend', async () => {
+    const detectionGrade = { items: [{ id: 'd'.repeat(24), expectedRevision: 4 }] };
+    await expect(
+      executeApprovedUsersBulk({ ...addDeveloperTag, detectionGrade }, { req: approverReq(true), approval })
+    ).rejects.toThrow();
+    expect(mockExecute).not.toHaveBeenCalled();
+  });
+
   it('throws Forbidden for a domain-blocking action without admin settings update ability', async () => {
     await expect(executeApprovedUsersBulk(contain, { req: approverReq(true, false), approval })).rejects.toBeInstanceOf(
       ForbiddenError

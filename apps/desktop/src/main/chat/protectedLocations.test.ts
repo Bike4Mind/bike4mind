@@ -28,8 +28,27 @@ function denyUnder(prefix: string) {
 describe('protected locations', () => {
   it('lists the permission roots under their real paths as well as their given ones', async () => {
     const { base, userData, real } = await linked();
+    vi.stubEnv('CLAUDE_CONFIG_DIR', '');
     const roots = permissionProtectedLocations(userData, join(base, 'home'), join(base, 'managed'), logger()).paths();
+    vi.unstubAllEnvs();
     expect(roots).toEqual([userData, real, join(base, 'home', '.claude'), join(base, 'managed')]);
+  });
+
+  it('also protects the Claude folder CLAUDE_CONFIG_DIR names', async () => {
+    const { base, userData, real } = await linked();
+    vi.stubEnv('CLAUDE_CONFIG_DIR', join(base, 'claude-config'));
+    try {
+      const roots = permissionProtectedLocations(userData, join(base, 'home'), join(base, 'managed'), logger()).paths();
+      expect(roots).toEqual([
+        userData,
+        real,
+        join(base, 'home', '.claude'),
+        join(base, 'claude-config'),
+        join(base, 'managed'),
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('lists the tool-protected path under its real path as well as its given one', async () => {

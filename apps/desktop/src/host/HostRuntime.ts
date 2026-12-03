@@ -28,6 +28,7 @@ import { ModelPreference } from '../main/chat/ModelPreference';
 import { ApprovalLog } from '../main/chat/permissions/ApprovalLog';
 import { DependencyInstaller } from '../main/chat/project/dependencyInstall';
 import { inspectProject } from '../main/chat/project/inspectProject';
+import { parseSkillsScope, skillsTrustTargetSchema } from '../main/chat/skills/scope';
 import { RecentFolderStore } from '../main/chat/project/RecentFolderStore';
 import { folderToRemember } from '../main/chat/project/recentFolderToRecord';
 import { PromptCacheTtlPreference } from '../main/chat/PromptCacheTtlPreference';
@@ -59,6 +60,7 @@ import {
   type StoredAttachmentContent,
 } from './attachments/storedAttachmentContent';
 import type { SessionPageRequest } from '@shared/sessionPage';
+import { NO_SKILLS, type SkillsScope, type SkillsState } from '@shared/skills';
 import type {
   HostAuth,
   HostCollaborators,
@@ -373,6 +375,25 @@ export class HostRuntime {
     return inspectProject(directory);
   }
 
+  /**
+   * This host's skills for a session or draft here; see ChatService.listSkills. Folders are held
+   * to the rules the local IPC applies (parseSkillsScope): absolute, resolved, or nothing listed.
+   */
+  async listSkills(raw: SkillsScope): Promise<SkillsState> {
+    const scope = parseSkillsScope(raw);
+    return scope ? this.service.listSkills(scope) : NO_SKILLS;
+  }
+
+  async setProjectSkillsTrusted(
+    raw: SkillsScope,
+    trusted: boolean,
+    expectedProjectDirectory: string
+  ): Promise<SkillsState> {
+    const scope = parseSkillsScope(raw);
+    const target = skillsTrustTargetSchema.safeParse(expectedProjectDirectory);
+    return scope && target.success ? this.service.setProjectSkillsTrusted(scope, trusted, target.data) : NO_SKILLS;
+  }
+
   listRecentFolders(): Promise<RecentFolder[]> {
     return this.recentFolders.list();
   }
@@ -415,7 +436,15 @@ export class HostRuntime {
 
   /** Archiving a parent with sub-sessions needs `decision.confirmed`; without it the result carries the question. */
   setSessionArchived(sessionId: string, archived: boolean, decision?: ArchiveDecision): Promise<SessionArchiveResult> {
-    return archiveFromSidebar(this.service, this.store, sessionId, archived, decision);
+    const reviews = this.pullRequests?.().reviews;
+    return archiveFromSidebar(
+      this.service,
+      this.store,
+      sessionId,
+      archived,
+      decision,
+      reviews && (id => reviews.recordOf(id))
+    );
   }
 
   /** `allowDiscard` only from a client that showed what cleanup discards; see ChatService.deleteSession. */

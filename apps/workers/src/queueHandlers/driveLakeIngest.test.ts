@@ -183,6 +183,22 @@ vi.mock('@bike4mind/fab-pipeline', async importOriginal => ({
   FabFileChunkSearchIndex: {},
   acceptDocumentDate: (await importOriginal<typeof import('@bike4mind/fab-pipeline')>()).acceptDocumentDate,
 }));
+// storageCharge reads these through their model subpaths; it gets the same stand-ins.
+// lakeMembershipAuditDb imports these by subpath, so the root mock above does not cover them.
+vi.mock('@bike4mind/database/models/ai/LakeMembershipChangeEventModel', () => ({
+  lakeMembershipChangeEventRepository: { create: vi.fn() },
+}));
+vi.mock('@bike4mind/database/models/ai/MemoryLedgerEventModel', async () => ({
+  memoryLedgerRepository: (await import('@bike4mind/database')).memoryLedgerRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async () => {
+  const db = await import('@bike4mind/database');
+  return { User: db.User, changeStorageSize: db.changeStorageSize };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async () => ({
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ FabFile: {} }));
 vi.mock('@bike4mind/db-core', () => ({ selfHostOpenSearchEnabled: () => false }));
 vi.mock('@bike4mind/server-utils/managers/fabFileManager', () => ({ createFabFile: h.createFabFile }));
 vi.mock('@bike4mind/server-utils/auth/ability', () => ({

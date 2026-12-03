@@ -1,0 +1,68 @@
+import { STATUS_PAGE_NAMESPACE, STATUS_SITE_STAGES } from '@bike4mind/infra';
+
+type DeployEnv = Record<string, string | undefined>;
+
+const BUCKET_AND_REGION_KEYS = ['STATUS_SNAPSHOT_BUCKET', 'STATUS_PRIVATE_BUCKET', 'STATUS_SNAPSHOT_REGION'] as const;
+
+// Read one by one so the deploy contract check sees each name.
+const deployEnv: DeployEnv = {
+  STATUS_PAGE_URL: process.env.STATUS_PAGE_URL,
+  STATUS_SNAPSHOT_BUCKET: process.env.STATUS_SNAPSHOT_BUCKET,
+  STATUS_PRIVATE_BUCKET: process.env.STATUS_PRIVATE_BUCKET,
+  STATUS_SNAPSHOT_REGION: process.env.STATUS_SNAPSHOT_REGION,
+};
+
+/** The app treats any other shape as no status site, which would leave alarms on for a site it does not use. */
+function isBareHttpsOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    const bare = url.pathname === '/' && !url.search && !url.hash && !url.username && !url.password;
+    return url.protocol === 'https:' && bare;
+  } catch {
+    return false;
+  }
+}
+
+/** Fails the deploy on a status-site setup that would point a stage at another stage's site or buckets. */
+export function assertStatusSiteEnv(env: DeployEnv = deployEnv, stage: string = $app.stage): void {
+  const url = env.STATUS_PAGE_URL?.trim();
+  const set = BUCKET_AND_REGION_KEYS.filter(key => env[key]?.trim());
+  if (!url) {
+    if (set.length > 0) {
+      throw new Error(
+        `${set.join(', ')} require STATUS_PAGE_URL: the status site inputs are set together or not at all`
+      );
+    }
+    return;
+  }
+  if (!isBareHttpsOrigin(url)) {
+    throw new Error('STATUS_PAGE_URL must be a bare https origin, with no path, query or credentials');
+  }
+  const missing = BUCKET_AND_REGION_KEYS.filter(key => !env[key]?.trim());
+  if (missing.length > 0) {
+    throw new Error(`STATUS_PAGE_URL requires ${missing.join(', ')}`);
+  }
+  if (!STATUS_SITE_STAGES.includes(stage)) {
+    throw new Error(`STATUS_PAGE_URL is set on stage ${stage}, which is not one of: ${STATUS_SITE_STAGES.join(', ')}`);
+  }
+}
+
+assertStatusSiteEnv();
+
+/** Empty when no status site is configured, so the tick then runs with its database publisher only. */
+const environment: Record<string, string> = {};
+for (const [key, raw] of Object.entries(deployEnv)) {
+  const value = raw?.trim();
+  if (value) environment[key] = value;
+}
+
+export const statusSnapshotAccess = {
+  environment,
+  tick: [
+    {
+      actions: ['cloudwatch:PutMetricData'],
+      resources: ['*'],
+      conditions: [{ test: 'StringEquals', variable: 'cloudwatch:namespace', values: [STATUS_PAGE_NAMESPACE] }],
+    },
+  ],
+};

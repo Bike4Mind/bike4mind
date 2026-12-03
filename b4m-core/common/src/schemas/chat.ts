@@ -28,6 +28,7 @@ import { FallbackInfoSchema } from './llm';
 import { SystemPromptDetailSchema } from './contextTelemetry';
 import { ASSISTANT_PREFILL_UNSUPPORTED_ERROR_CODE, COMPLETION_TOOL_ERROR_CODES } from './cliCompletions';
 import { ChatToolModeSchema } from './promptMeta';
+import { PUBLIC_LAKES_RETRIEVAL_DESCRIPTION, PublicLakeScopeSchema } from './publicLakes';
 
 /**
  * OpenAI's minimum output budget (it rejects `max_output_tokens` below 16 with a 400), the
@@ -167,6 +168,7 @@ export const SimplifiedChatRequestSchema = z.object({
         'defer to organization, session and data-lake guidance. Over the cap is a 422, never ' +
         'truncated.'
     ),
+  public_lakes: PublicLakeScopeSchema.optional().describe(PUBLIC_LAKES_RETRIEVAL_DESCRIPTION),
 });
 
 export type SimplifiedChatRequest = z.infer<typeof SimplifiedChatRequestSchema>;

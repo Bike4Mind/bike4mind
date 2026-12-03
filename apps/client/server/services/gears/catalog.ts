@@ -5,32 +5,29 @@ import {
   type GearKind,
   type GearPendingReason,
 } from '@client/lib/gears/keys';
-import {
-  Project,
-  FabFile,
-  PublishedArtifact,
-  Artifact,
-  ApiKey,
-  UsageEvent,
-  User,
-  Session,
-  Agent,
-  Memento,
-  QuestMasterPlan,
-  McpServer,
-  agentRepository,
-  dataLakeRepository,
-  adminSettingsRepository,
-  creditTransactionRepository,
-  heldCreditRewardRepository,
-  gearStampRepository,
-  gearOverrideRepository,
-  hearthRepository,
-  importHistoryJobRepository,
-  rapidReplyAuditLogRepository,
-  researchDataRepository,
-} from '@bike4mind/database';
-import { creditService } from '@bike4mind/services';
+import { Project } from '@bike4mind/database/models/content/ProjectModel';
+import { FabFile } from '@bike4mind/database/models/content/FabFileModel';
+import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
+import { Artifact } from '@bike4mind/database/models/content/ArtifactModel';
+import { ApiKey } from '@bike4mind/database/models/auth/ApiKeyModel';
+import { UsageEvent } from '@bike4mind/database/models/billing/UsageEventModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
+import { Session } from '@bike4mind/database/models/auth/SessionModel';
+import { Agent, agentRepository } from '@bike4mind/database/models/ai/AgentModel';
+import { Memento } from '@bike4mind/database/models/content/MementoModel';
+import { QuestMasterPlan } from '@bike4mind/database/models/content/QuestMasterPlanModel';
+import { McpServer } from '@bike4mind/database/models/ai/McpServerModel';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { creditTransactionRepository } from '@bike4mind/database/models/billing/CreditTransactionModel';
+import { heldCreditRewardRepository } from '@bike4mind/database/models/billing/HeldCreditRewardModel';
+import { gearStampRepository } from '@bike4mind/database/models/content/GearStampModel';
+import { gearOverrideRepository } from '@bike4mind/database/models/content/GearOverrideModel';
+import { hearthRepository } from '@bike4mind/database/models/hearth/MongoHearthStore';
+import { importHistoryJobRepository } from '@bike4mind/database/models/content/ImportHistoryJobModel';
+import { rapidReplyAuditLogRepository } from '@bike4mind/database/models/ai/RapidReplyAuditLogModel';
+import { researchDataRepository } from '@bike4mind/database/models/content/ResearchDataModel';
+import { isRewardRecipientBlocked, type RewardPartyFields } from '@bike4mind/services/creditService/payCreditReward';
 import { hasQualifyingProjectCollaborator } from './socialParty';
 
 /**
@@ -95,7 +92,7 @@ async function gatherFacts(userId: string): Promise<GearFacts> {
       isSynthetic: 1,
       'signupGrant.blocked': 1,
       'signupGrant.unlockForfeited': 1,
-    }).lean() as Promise<({ createdAt?: Date; emailVerified?: boolean } & creditService.RewardPartyFields) | null>,
+    }).lean() as Promise<({ createdAt?: Date; emailVerified?: boolean } & RewardPartyFields) | null>,
   ]);
   // Mirrors accountCreatedMs in userApiKeyService/trust.ts.
   const createdAtMs = user?.createdAt ? new Date(user.createdAt).getTime() : NaN;
@@ -112,7 +109,7 @@ async function gatherFacts(userId: string): Promise<GearFacts> {
     stamps,
     accountAgeInDays,
     emailVerified: user?.emailVerified ?? false,
-    rewardBlocked: !user || creditService.isRewardRecipientBlocked(user),
+    rewardBlocked: !user || isRewardRecipientBlocked(user),
   };
 }
 

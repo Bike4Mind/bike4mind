@@ -18,10 +18,12 @@ import { localCopyExplanation, type LocalCopyReason } from '@shared/webLinkedCha
  */
 export function LocalCopyDialog({
   reason,
+  explanation,
   onCancel,
   onContinue,
 }: {
   reason: LocalCopyReason;
+  explanation?: string;
   onCancel: () => void;
   onContinue: () => Promise<string | null>;
 }) {
@@ -45,7 +47,9 @@ export function LocalCopyDialog({
     <Modal open onClose={working ? undefined : onCancel}>
       <ModalDialog role="alertdialog" data-testid="local-copy-dialog" sx={{ width: 'min(440px, 90vw)' }}>
         <DialogTitle>Continue as a local copy?</DialogTitle>
-        <DialogContent data-testid="local-copy-dialog-explanation">{localCopyExplanation(reason)}</DialogContent>
+        <DialogContent data-testid="local-copy-dialog-explanation">
+          {explanation ?? localCopyExplanation(reason)}
+        </DialogContent>
         {error && (
           <Alert size="sm" color="danger" variant="soft" data-testid="local-copy-dialog-error">
             {error}

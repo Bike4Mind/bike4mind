@@ -1,5 +1,5 @@
-import { wsConnectTicketRepository } from '@bike4mind/database';
-import { BadRequestError } from '@bike4mind/utils';
+import { wsConnectTicketRepository } from '@bike4mind/database/models/auth/WsConnectTicketModel';
+import { BadRequestError } from '@bike4mind/common';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';

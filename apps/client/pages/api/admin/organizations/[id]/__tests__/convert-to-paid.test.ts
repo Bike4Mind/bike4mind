@@ -31,6 +31,9 @@ vi.mock('@bike4mind/database', () => ({
   Organization: { findOneAndUpdate: (...args: unknown[]) => mockOrgFindOneAndUpdate(...args) },
   adminSettingsRepository: { getSettingsValue: (...args: unknown[]) => mockGetSettingsValue(...args) },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: { getSettingsValue: (...args: unknown[]) => mockGetSettingsValue(...args) },
+}));
 
 const mockFindActiveByOwner = vi.fn();
 vi.mock('@bike4mind/server-utils/models/Subscription', () => ({

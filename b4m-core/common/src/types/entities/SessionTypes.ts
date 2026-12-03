@@ -435,6 +435,7 @@ export interface IChatHistoryItem {
     }>;
     sources: Array<{
       url: string;
+      type: string;
       title: string;
       description: string;
       status: 'found' | 'analyzing' | 'complete' | 'error';

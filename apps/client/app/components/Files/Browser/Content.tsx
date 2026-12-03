@@ -815,7 +815,6 @@ const FileBrowserContent = () => {
               selectedIds={selectedIds}
               recentFiles={recentFiles}
               isLoadingRecent={isLoadingRecent}
-              recentTotal={recentData?.total}
               onNavigateToNamespace={namespace => {
                 if (namespace) {
                   setTagViewInitialNamespace(namespace);

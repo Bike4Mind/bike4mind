@@ -13,11 +13,11 @@ import {
   DataLakeResourceSchema,
   DataLakeSearchRequestSchema,
   DataLakeSearchResponseSchema,
+  ListDataLakesQuerySchema,
   ListDataLakesResponseSchema,
   ListPublicDataLakesQuerySchema,
   ListPublicDataLakesResponseSchema,
 } from '../../schemas/dataLakePublic';
-import { PaginationQuerySchema } from '../../schemas/pagination';
 import {
   ApiErrorSchema,
   InsufficientCreditsErrorSchema,
@@ -51,15 +51,16 @@ export const listDataLakesContract = defineEndpoint({
   description:
     'Lists the data lakes the caller can reach as a member: lakes they own, lakes shared with them ' +
     'through an organization or an access grant, public lakes, and the built-in lakes their plan ' +
-    'entitles them to. Each lake carries `access_reason`, which says why it is listed. Following does not ' +
-    'change which lakes are listed here. Platform-administrator reach is deliberately NOT applied here, so an admin key ' +
+    'entitles them to. Each lake carries `access_reason`, which says why it is listed. By default every ' +
+    'public lake is listed, followed or not; pass `public_lakes=followed` to drop public lakes you do not follow. ' +
+    'Platform-administrator reach is deliberately NOT applied here, so an admin key ' +
     "lists its owner's own lakes rather than every lake on the platform. Only `draft` and `active` " +
     'lakes are listed. Cursor-paginated (see the pagination convention): pass `next_cursor` back as ' +
     '`cursor` until it is `null`.',
   tags: ['Data Lakes'],
   auth: 'apiKeyOrJwt',
   scopes: DATA_LAKE_READ_API_KEY_SCOPES,
-  queryParams: PaginationQuerySchema,
+  queryParams: ListDataLakesQuerySchema,
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'One page of lakes, ordered by `id`.', schema: ListDataLakesResponseSchema },
@@ -69,8 +70,8 @@ export const listDataLakesContract = defineEndpoint({
     },
     422: {
       description:
-        '`limit` is out of range, or `cursor` is malformed or was issued by a different endpoint. A ' +
-        'cursor is opaque: pass back exactly the `next_cursor` you were given.',
+        '`limit` is out of range, `public_lakes` is not `all` or `followed`, or `cursor` is malformed or was ' +
+        'issued by a different endpoint. A cursor is opaque: pass back exactly the `next_cursor` you were given.',
       schema: ApiErrorSchema,
     },
     429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },

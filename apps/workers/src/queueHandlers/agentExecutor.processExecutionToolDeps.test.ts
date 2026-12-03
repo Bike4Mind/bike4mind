@@ -391,6 +391,26 @@ describe('processExecution tool deps', () => {
     }
   });
 
+  it.each([
+    ['all', { publicLakeScope: 'all' }, undefined],
+    ['followed', { publicLakeScope: 'followed', apiKeyId: 'key-1', authOrigin: 'apiKey' }, ['lake-1']],
+    ['a key-started run with no persisted scope', { apiKeyId: 'key-1', authOrigin: 'apiKey' }, undefined],
+  ] as const)('applies the run public lake scope (%s) to the follow set', async (_, fields, expected) => {
+    const { adminSettingsRepository, agentExecutionRepository, lakeFollowRepository } =
+      await import('@bike4mind/database');
+    const listFollows = vi.spyOn(lakeFollowRepository, 'listLakeIdsForUser').mockResolvedValue(['lake-1']);
+    vi.mocked(adminSettingsRepository.getSettingsValue).mockImplementation(
+      (async (name: string) => name === 'EnableLakeFollow') as never
+    );
+    vi.mocked(agentExecutionRepository.findById).mockResolvedValueOnce({ ...execDoc, ...fields } as never);
+    try {
+      expect((await runWithSession(baseSession)).followedLakeIds).toEqual(expected);
+    } finally {
+      vi.mocked(adminSettingsRepository.getSettingsValue).mockResolvedValue(false as never);
+      listFollows.mockRestore();
+    }
+  });
+
   it('passes every attached file and the resolved library opt-out to the tools', async () => {
     const deps = await runWithSession({ ...baseSession, knowledgeIds: ['file-k'], includeLibraryFiles: false });
 

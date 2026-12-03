@@ -12,7 +12,7 @@ import { KnowledgeType } from '@bike4mind/common';
 import { createFabFileOnServerWithUpload } from '@client/app/utils/filesAPICalls';
 import { toast } from 'sonner';
 import { brand } from '@client/app/utils/themes/colors';
-import ShowMoreButton from '@client/app/components/common/ShowMoreButton';
+import ShowMoreButton, { showMoreLinesLabel } from '@client/app/components/common/ShowMoreButton';
 import { actionButtonSx } from '@client/app/components/common/actionButtonSx';
 import { artifactFileName } from '@client/app/utils/artifactFileName';
 import { getCodeFileType } from './codeArtifactFileType';
@@ -298,7 +298,7 @@ const CodeArtifactPreviewCard: React.FC<CodeArtifactPreviewCardProps> = ({ data,
               <ShowMoreButton
                 expanded={showFullBody}
                 onToggle={() => setShowFullBody(v => !v)}
-                collapsedLabel={`Show ${codeLines.length - settings.maxVisibleLines} more lines`}
+                collapsedLabel={showMoreLinesLabel(codeLines.length - settings.maxVisibleLines)}
                 testId="code-artifact-show-more-btn"
               />
             )}

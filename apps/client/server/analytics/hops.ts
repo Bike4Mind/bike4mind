@@ -8,7 +8,7 @@ import {
   type IUserVerifiedTouch,
   type OverwatchAnalyticsEvent,
 } from '@bike4mind/common';
-import { analyticsHopRepository, type IAnalyticsHopDoc } from '@bike4mind/database';
+import { analyticsHopRepository, type IAnalyticsHopDoc } from '@bike4mind/database/models/analytics/AnalyticsHopModel';
 import { emitProductEvent, HOST_PRODUCT_ID } from '@bike4mind/server-utils/analytics/emitActiveEvent';
 import { HOP_COOKIE, HOP_EVENT, HOP_MINTED_EVENT, HOP_PARAM } from '@bike4mind/server-utils/lib/hopNames';
 import { parseCookies } from '@bike4mind/server-utils/analytics/cookies';

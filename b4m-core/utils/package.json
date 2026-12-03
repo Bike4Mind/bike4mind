@@ -409,6 +409,26 @@
         "types": "./dist/cachedSignedUrl.d.cts",
         "default": "./dist/cachedSignedUrl.cjs"
       }
+    },
+    "./queue": {
+      "import": {
+        "types": "./dist/queue/index.d.mts",
+        "default": "./dist/queue/index.mjs"
+      },
+      "require": {
+        "types": "./dist/queue/index.d.cts",
+        "default": "./dist/queue/index.cjs"
+      }
+    },
+    "./tokenCounting": {
+      "import": {
+        "types": "./dist/tokenCounting.d.mts",
+        "default": "./dist/tokenCounting.mjs"
+      },
+      "require": {
+        "types": "./dist/tokenCounting.d.cts",
+        "default": "./dist/tokenCounting.cjs"
+      }
     }
   },
   "files": [
