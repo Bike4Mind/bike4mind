@@ -3,7 +3,7 @@
  * same createAgentFromContext. A notebook the caller cannot create agents in is the 404 an unknown id
  * gets, and a model failure is a 502 rather than the SPA route's 500 body.
  */
-import { createAgentFromContextContract, isTerminalCreditRefusal } from '@bike4mind/common';
+import { assertSessionNotTemporary, createAgentFromContextContract, isTerminalCreditRefusal } from '@bike4mind/common';
 import { sessionRepository } from '@bike4mind/database';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
@@ -28,6 +28,8 @@ const handler = nextRouteForContract(createAgentFromContextContract, {
     // A malformed id, a missing notebook and one the caller cannot create agents in are one answer.
     const session = isValidObjectId(sessionId) ? await sessionRepository.findById(sessionId) : null;
     if (!session || !canCreateAgentInSession(session, req.user.id)) throw new NotFoundError('Session not found');
+    // The agent's prompt is built from the chat, and the agent outlives the temporary-session cleanup.
+    assertSessionNotTemporary(session, 'export');
 
     // Ahead of the model call, so a caller at the cap pays for nothing.
     await assertAgentLimit(req.user);

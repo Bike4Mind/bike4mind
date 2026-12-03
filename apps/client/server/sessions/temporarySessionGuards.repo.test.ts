@@ -83,6 +83,8 @@ const FIXED_DOORS: Record<string, Guard> = {
   'b4m-core/services/src/llm/ChatCompletionProcess.ts': 'mementoRequestForSession',
   'apps/workers/src/events/spider.ts': 'isTemporarySession',
   'apps/workers/src/events/notebookCuration.ts': 'isTemporarySession',
+  'apps/client/pages/api/agents/create-from-context.ts': 'assertSessionNotTemporary',
+  'apps/client/pages/api/v1/agents/from-context.ts': 'assertSessionNotTemporary',
 };
 
 const FIX_HINT =
