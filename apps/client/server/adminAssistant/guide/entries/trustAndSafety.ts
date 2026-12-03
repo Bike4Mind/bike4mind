@@ -241,7 +241,7 @@ export const TRUST_AND_SAFETY_GUIDE: readonly AdminGuideEntry[] = [
       'Incident (default): pick a range (last hour, 24 hours, 7 days). Key numbers sit on top; the Queues card has Open buttons to Risk review, Held grants (budget) and Signup domain holds. Alarms and Payments cards sit below.',
       'A banner may offer Review cluster, which opens the Users list filtered to the last hour and grouped by email domain.',
       'Firewall: live traffic, top rules, logs insights and recently blocked requests, with preset or custom time ranges. It loads only while open.',
-      'Scans: a table of Website, Cloud baseline, Prowler and Active defense scans with findings by severity. Select a row to open its panel below. The Run button in the last column starts the scan; during its cooldown the cell says when it is available again.',
+      'Scans: a table of Website, Cloud baseline, Prowler and Active defense scans with findings by severity. Select a row to open its panel below. The last column starts a scan: a Run button for Cloud baseline and Active defense, a Start on GitHub link for Website and Prowler.',
       'Abuse controls: every abuse-limiting setting by group (Signup, Spend, Payments, Traffic), editable in place with one Save bar. Levers set outside the admin are listed with where to change them. Read-only for support:read.',
       'When issue filing is installed, a status line above the scans table says whether it is on and what the last run did, and a Filed column shows what each scan filed.',
       'Security settings, top right, opens Admin settings on the Security section.',

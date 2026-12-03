@@ -13,7 +13,6 @@ import ActiveDefenseTab from './SecurityDashboard/ActiveDefenseTab';
 import { AbuseControlsView } from './SecurityDashboard/AbuseControlsView';
 import { CloudScanRequestProvider } from './SecurityDashboard/CloudScanRequest';
 import { IncidentView } from './SecurityDashboard/IncidentView';
-import { ProwlerScanRequestProvider } from './SecurityDashboard/ProwlerScanRequest';
 import { LastRunFact, ScanFact, ScanPanelHeader, WeeklyScheduleToggle } from './SecurityDashboard/ScanPanelHeader';
 import { RunScanControl, useScanRunners, type ScanRunner } from './SecurityDashboard/scanRunners';
 import { ScanSummaryTable } from './SecurityDashboard/ScanSummaryTable';
@@ -236,11 +235,7 @@ const ProwlerPanel = ({ runner }: PanelProps) => {
             <LastRunFact at={snapshot.checkedAt} testId="prowler-last-run" />
           </>
         )}
-        {runner.queued ? (
-          <ScanFact data-testid="prowler-queued">Queued. Results arrive in about 10 minutes.</ScanFact>
-        ) : (
-          <ScanFact>Runs when started from this page.</ScanFact>
-        )}
+        <ScanFact>Results arrive about 10 minutes after a run starts.</ScanFact>
       </ScanPanelHeader>
       {isLoading ? (
         <LoadingState label="Loading Prowler audit" testId="security-scans-prowler-loading" />
@@ -386,11 +381,9 @@ const SecurityDashboardContent: React.FC = () => {
 };
 
 const SecurityDashboard: React.FC = () => (
-  <ProwlerScanRequestProvider>
-    <CloudScanRequestProvider>
-      <SecurityDashboardContent />
-    </CloudScanRequestProvider>
-  </ProwlerScanRequestProvider>
+  <CloudScanRequestProvider>
+    <SecurityDashboardContent />
+  </CloudScanRequestProvider>
 );
 
 export default SecurityDashboard;

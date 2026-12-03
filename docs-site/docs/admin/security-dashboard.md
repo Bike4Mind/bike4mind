@@ -11,7 +11,7 @@ The Security Dashboard is the first place to look when something seems wrong wit
 
 You open it from **Security** in the admin sidebar. A help button in the page header opens this article.
 
-A delegated admin with `support:read` can open the page and read every view. Running a scan, changing a scan schedule, running the probes and the **Security settings** button need `settings:manage`; without it they show disabled. **Review cluster** and the held signup grants **Open** button also show disabled, with the reason on hover: the user list is for full administrators only, and held signup grants need `credits:adjust`. Without `settings:manage` the Abuse controls view is read-only and shows only the default values. See [Delegated admin permissions](./delegated-permissions.md).
+A delegated admin with `support:read` can open the page and read every view. Running the cloud baseline scan, changing a scan schedule, running the probes and the **Security settings** button need `settings:manage`; without it they show disabled. The website and Prowler scans start on GitHub, where starting a run needs write access to the repository. **Review cluster** and the held signup grants **Open** button also show disabled, with the reason on hover: the user list is for full administrators only, and held signup grants need `credits:adjust`. Without `settings:manage` the Abuse controls view is read-only and shows only the default values. See [Delegated admin permissions](./delegated-permissions.md).
 
 ## Views
 
@@ -87,26 +87,26 @@ A table at the top lists each scan type: **Website**, **Cloud baseline**, **Prow
 |--------|-------------|
 | **Last run** | How long ago the latest run happened, with the exact UTC time on hover. A **Stale** marker appears when the latest run is more than 30 days old, and a marker shows a run that is in progress or that failed |
 | **Findings** | One pill for each severity that has open findings, for example "2 high" and "5 medium". It reads "None" when nothing was found, and "Not run", "Disabled" or "Unavailable" when there is no result to show |
-| **Next run** | A **Run** button that starts the scan. During the cooldown it is replaced by the time until you can run the scan again, for example "Available in 21 hours". A scan on a weekly schedule also shows when its next scheduled run starts |
+| **Next run** | How you start the scan. **Cloud baseline** and **Active defense** have a **Run** button; during the cooldown it is replaced by the time until you can run the scan again, for example "Available in 21 hours". **Website** and **Prowler** have a **Start on GitHub** link, which opens the scan's workflow page in a new tab so you can start the run there. A scan on a weekly schedule also shows when its next scheduled run starts |
 
 Select a row to open that scan's panel below the table. The selected row is highlighted, and the open panel is kept in the page address.
 
-If a scan cannot be started, the reason stays under the table until you start that scan again.
+If the cloud baseline scan or the probes cannot be started, the reason stays under the table until you start them again.
 
 ### Scan panels
 
-Every panel opens the same way: the scan's name, a line with its finding counts and the UTC time of its last run, and its run button on the right. The findings are listed below. Select a finding to read its full description.
+Every panel opens the same way: the scan's name, a line with its finding counts and the UTC time of its last run, and its **Run** button or **Start on GitHub** link on the right. The findings are listed below. Select a finding to read its full description.
 
 | Panel | What it does |
 |-------|--------------|
-| **Website** | Results of the automated website vulnerability scan, with a button to run it and a weekly schedule switch |
+| **Website** | Results of the automated website vulnerability scan, with a link to start it on GitHub and a weekly schedule switch |
 | **Cloud baseline** | Baseline checks of the cloud account configuration, with a button to run them and a weekly schedule switch |
-| **Prowler** | Results of a deeper cloud account audit. Results arrive about ten minutes after you start a run |
+| **Prowler** | Results of a deeper cloud account audit, with a link to start it on GitHub. Results arrive about ten minutes after a run starts |
 | **Active defense** | Live probes against the platform, the findings they reproduce, and the history of runs |
 
 ### Scan cooldowns
 
-After a scan runs, its button is replaced by a message for a cooldown period. The message tells you how long remains before you can run the scan again. Turning a weekly schedule on or off takes effect right away.
+After the cloud baseline scan or the probes run, the **Run** button is replaced by a message for a cooldown period. The message tells you how long remains before you can run them again. Turning a weekly schedule on or off takes effect right away.
 
 ## Abuse controls view
 

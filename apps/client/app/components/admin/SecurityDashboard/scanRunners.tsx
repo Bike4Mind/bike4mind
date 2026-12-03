@@ -1,27 +1,22 @@
 import { useState } from 'react';
 import { Box, Button, Typography } from '@mui/joy';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import PlayArrowOutlinedIcon from '@mui/icons-material/PlayArrowOutlined';
-import type { UseMutateFunction } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import {
-  useAttackSimulationData,
-  useRunAttackSimulation,
-  useRunWebSecurityScan,
-  useSecurityDashboardOverview,
-  useSecurityDashboardProwler,
-} from '@client/app/hooks/data/admin';
+import { useAttackSimulationData, useRunAttackSimulation } from '@client/app/hooks/data/admin';
 import { useSecurityScanCooldown, type SecurityScanCooldown } from '@client/app/hooks/useSecurityScanCooldown';
 import { AdminPermissionAction } from '../shared';
 import type { SecurityScan } from '../securityDashboardSearch';
 import { useCloudScanRequest } from './CloudScanRequest';
-import { useProwlerScanRequest } from './ProwlerScanRequest';
 import { scanStartFailure } from './scanStartError';
+import { SCAN_WORKFLOW_URLS } from './scanWorkflows';
 
 export const ACTIVE_DEFENSE_COOLDOWN_MS = 30 * 60 * 1000;
 
-/** How an admin starts one scan; the summary row and the scan's panel render the same one. */
-export type ScanRunner = {
-  /** The control's accessible name, e.g. "Run website scan". */
+/** A scan an admin starts from this page with a request. */
+export type RequestScanRunner = {
+  kind: 'request';
+  /** The control's accessible name, e.g. "Run cloud baseline scan". */
   label: string;
   /** The button text in the scan's panel, e.g. "Run scan". */
   action: string;
@@ -37,6 +32,20 @@ export type ScanRunner = {
   start: () => void;
 };
 
+/** A scan started on its GitHub Actions workflow page, which the control links to. */
+export type WorkflowScanRunner = {
+  kind: 'workflow';
+  /** The link's accessible name, e.g. "Start the website scan on GitHub". */
+  label: string;
+  href: string;
+};
+
+/** How an admin starts one scan; the summary row and the scan's panel render the same one. */
+export type ScanRunner = RequestScanRunner | WorkflowScanRunner;
+
+/** Why the scan's last start from this page failed; a scan started on GitHub reports there. */
+export const scanStartError = (runner: ScanRunner): string | null => (runner.kind === 'request' ? runner.error : null);
+
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 
@@ -51,62 +60,38 @@ function cooldownText(cooldown: SecurityScanCooldown): string | null {
 
 const LAST_RUN_LOADING = 'Available once the last run has loaded';
 
-type LocalScan = 'web' | 'active-defense';
-
 /**
  * The four scans' run controls. Call it once per Scans view and hand the result to the summary
  * table and the open panel, so a start, its cooldown and its failure read the same in both.
  */
 export function useScanRunners(): Record<SecurityScan, ScanRunner> {
-  const overview = useSecurityDashboardOverview();
-  const prowler = useSecurityDashboardProwler();
   const attack = useAttackSimulationData();
-  const runWeb = useRunWebSecurityScan();
   const runCloud = useCloudScanRequest();
-  const runProwler = useProwlerScanRequest();
   const runProbes = useRunAttackSimulation();
-  const [startErrors, setStartErrors] = useState<Partial<Record<LocalScan, string>>>({});
+  const [probesError, setProbesError] = useState<string | null>(null);
 
-  const webCheck = overview.data?.checks?.find(check => check.id === 'web');
   const latestTerminalRun = attack.data?.runs?.find(run => run.status === 'completed' || run.status === 'failed');
-  const webCooldown = useSecurityScanCooldown(webCheck?.lastCheckedAt);
-  const prowlerCooldown = useSecurityScanCooldown(prowler.data?.checkedAt);
   const probesCooldown = useSecurityScanCooldown(
     latestTerminalRun?.finishedAt ?? latestTerminalRun?.startedAt,
     ACTIVE_DEFENSE_COOLDOWN_MS
   );
 
-  const startLocal =
-    <Data,>(scan: LocalScan, mutate: UseMutateFunction<Data, Error, void>, scanName: string, started: string) =>
-    () => {
-      setStartErrors(errors => ({ ...errors, [scan]: undefined }));
-      mutate(undefined, {
-        onSuccess: () => toast.success(started),
-        onError: error => {
-          const message = scanStartFailure(scanName, error);
-          setStartErrors(errors => ({ ...errors, [scan]: message }));
-          toast.error(message);
-        },
-      });
-    };
+  const startProbes = () => {
+    setProbesError(null);
+    runProbes.mutate(undefined, {
+      onSuccess: () => toast.success('Active defense probes started.'),
+      onError: error => {
+        const message = scanStartFailure('Active defense probes', error);
+        setProbesError(message);
+        toast.error(message);
+      },
+    });
+  };
 
   return {
-    web: {
-      label: 'Run website scan',
-      action: 'Run scan',
-      pending: runWeb.isPending,
-      queued: false,
-      cooldown: cooldownText(webCooldown),
-      blockedReason: !overview.data && !overview.isError ? LAST_RUN_LOADING : null,
-      error: startErrors.web ?? null,
-      start: startLocal(
-        'web',
-        runWeb.mutate,
-        'Website scan',
-        'Website scan queued. Results appear here when it finishes.'
-      ),
-    },
+    web: { kind: 'workflow', label: 'Start the website scan on GitHub', href: SCAN_WORKFLOW_URLS.web },
     cloud: {
+      kind: 'request',
       label: runCloud.queued ? 'Cloud baseline scan queued' : 'Run cloud baseline scan',
       action: 'Run scan',
       pending: runCloud.pending,
@@ -120,29 +105,17 @@ export function useScanRunners(): Record<SecurityScan, ScanRunner> {
       error: runCloud.error,
       start: runCloud.start,
     },
-    prowler: {
-      label: runProwler.queued ? 'Prowler scan queued' : 'Run Prowler scan',
-      action: 'Run scan',
-      pending: runProwler.pending,
-      queued: runProwler.queued,
-      cooldown: runProwler.queued || runProwler.pending ? null : cooldownText(prowlerCooldown),
-      blockedReason: runProwler.queued
-        ? 'Prowler scan queued; awaiting a new audit result'
-        : prowler.data === undefined && !prowler.isError
-          ? LAST_RUN_LOADING
-          : null,
-      error: runProwler.error,
-      start: runProwler.start,
-    },
+    prowler: { kind: 'workflow', label: 'Start the Prowler scan on GitHub', href: SCAN_WORKFLOW_URLS.prowler },
     'active-defense': {
+      kind: 'request',
       label: 'Run active defense probes',
       action: 'Run probes',
       pending: runProbes.isPending,
       queued: false,
       cooldown: cooldownText(probesCooldown),
       blockedReason: !attack.data && !attack.isError ? LAST_RUN_LOADING : null,
-      error: startErrors['active-defense'] ?? null,
-      start: startLocal('active-defense', runProbes.mutate, 'Active defense probes', 'Active defense probes started.'),
+      error: probesError,
+      start: startProbes,
     },
   };
 }
@@ -150,9 +123,10 @@ export function useScanRunners(): Record<SecurityScan, ScanRunner> {
 const stopRowClick = (event: { stopPropagation: () => void }) => event.stopPropagation();
 
 /**
- * A scan's run control: the cooldown in words while one is active, else a visible button. `row`
- * is the summary table cell, `panel` the scan's own header. `testId` is the stem: the button is
- * `<testId>-btn` and the cooldown text `<testId>-cooldown`.
+ * A scan's run control. A scan started here gets a visible button, or the cooldown in words while
+ * one is active; a scan started on GitHub gets a link to its workflow page. `row` is the summary
+ * table cell, `panel` the scan's own header. `testId` is the stem: the button is `<testId>-btn`,
+ * the cooldown text `<testId>-cooldown` and the link `<testId>-link`.
  */
 export function RunScanControl({
   runner,
@@ -163,6 +137,25 @@ export function RunScanControl({
   placement: 'row' | 'panel';
   testId: string;
 }) {
+  const size = placement === 'row' ? 'sm' : 'md';
+  if (runner.kind === 'workflow') {
+    return (
+      <Button
+        component="a"
+        href={runner.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        size={size}
+        variant="outlined"
+        color="neutral"
+        endDecorator={<OpenInNewIcon />}
+        aria-label={`${runner.label} (opens in a new tab)`}
+        data-testid={`${testId}-link`}
+      >
+        Start on GitHub
+      </Button>
+    );
+  }
   if (runner.cooldown) {
     return (
       <Typography
@@ -180,7 +173,7 @@ export function RunScanControl({
       <AdminPermissionAction requirement="settings:manage" blockedReason={runner.blockedReason}>
         {disabled => (
           <Button
-            size={placement === 'row' ? 'sm' : 'md'}
+            size={size}
             variant="outlined"
             color="neutral"
             startDecorator={<PlayArrowOutlinedIcon />}

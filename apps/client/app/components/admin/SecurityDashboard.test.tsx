@@ -17,13 +17,10 @@ vi.mock('@client/app/hooks/data/admin', () => {
     SECURITY_DASHBOARD_CLOUD_QUERY_KEY: ['admin', 'security-dashboard', 'cloud'],
     SECURITY_DASHBOARD_PROWLER_QUERY_KEY: ['admin', 'security-dashboard', 'cloud-prowler'],
     useSecurityDashboardWeb: () => query,
-    useRunWebSecurityScan: () => mutation,
     useSecurityDashboardCloud: () => query,
     useRunCloudSecurityScan: () => mutation,
     useSecurityDashboardProwler: () => query,
-    useRunProwlerScan: () => mutation,
-    // The run controls wait for these two before they enable, so they answer as loaded.
-    useSecurityDashboardOverview: () => ({ data: { checks: [] }, isError: false }),
+    // The probes' run control waits for the last run before it enables, so it answers as loaded.
     useAttackSimulationData: () => ({ data: { runs: [], findings: [] }, isError: false }),
     useRunAttackSimulation: () => mutation,
     useSecurityScanSchedule: () => ({ data: undefined }),
@@ -251,9 +248,24 @@ describe('SecurityDashboard scan panel headers', () => {
     { id: 'c', title: 'Third', severity: 'low', description: '' },
   ];
   const HEADERS = {
-    web: { title: 'Website', pills: 'web-security-findings-summary', lastRun: 'web-security-last-run' },
-    cloud: { title: 'Cloud baseline', pills: 'cloud-security-findings-summary', lastRun: 'cloud-security-last-run' },
-    prowler: { title: 'Prowler', pills: 'prowler-findings-summary', lastRun: 'prowler-last-run' },
+    web: {
+      title: 'Website',
+      pills: 'web-security-findings-summary',
+      lastRun: 'web-security-last-run',
+      control: 'web-security-run-scan-link',
+    },
+    cloud: {
+      title: 'Cloud baseline',
+      pills: 'cloud-security-findings-summary',
+      lastRun: 'cloud-security-last-run',
+      control: 'cloud-security-run-scan-btn',
+    },
+    prowler: {
+      title: 'Prowler',
+      pills: 'prowler-findings-summary',
+      lastRun: 'prowler-last-run',
+      control: 'prowler-run-scan-link',
+    },
   } as const;
 
   beforeEach(() => {
@@ -267,16 +279,36 @@ describe('SecurityDashboard scan panel headers', () => {
     scan => {
       fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: scan });
       renderPage();
-      const { title, pills, lastRun } = HEADERS[scan];
+      const { title, pills, lastRun, control } = HEADERS[scan];
       const header = within(screen.getByTestId(`security-scans-${scan}-header`));
       expect(header.getByRole('heading', { name: title })).toBeInTheDocument();
       expect(header.getByTestId(`${pills}-high`)).toHaveTextContent('2 high');
       expect(header.getByTestId(`${pills}-high`)).toHaveAttribute('data-tone', 'warn');
       expect(header.getByTestId(`${pills}-low`)).toHaveTextContent('1 low');
       expect(header.getByTestId(lastRun)).toHaveTextContent(/^Last run 2 Nov 2026, 10:00 UTC$/);
-      expect(header.getByRole('button', { name: /^Run .+ scan$/ })).toHaveTextContent('Run scan');
+      expect(header.getByTestId(control)).toBeInTheDocument();
     }
   );
+
+  it('runs the cloud baseline scan from its panel', () => {
+    fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: 'cloud' });
+    renderPage();
+    expect(screen.getByTestId('cloud-security-run-scan-btn')).toHaveTextContent('Run scan');
+  });
+
+  it.each([
+    ['web', 'web-security-run-scan-link', 'website-owasp-zap.yml'],
+    ['prowler', 'prowler-run-scan-link', 'prowler-only.yml'],
+  ] as const)('starts the %s scan from its workflow page, opened in a new tab', (scan, testId, workflow) => {
+    signIn({ isAdmin: false, adminPermissions: ['support:read'] });
+    fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: scan });
+    renderPage();
+    const link = screen.getByTestId(testId);
+    expect(link).toHaveTextContent('Start on GitHub');
+    expect(link).toHaveAttribute('href', `https://github.com/Bike4Mind/bike4mind/actions/workflows/${workflow}`);
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
 
   it('marks a last run older than the stale threshold in the panel header', () => {
     fakeAdminRouter.reset({ tab: 'security-dashboard', securityView: 'scans', securityScan: 'prowler' });
@@ -298,10 +330,10 @@ describe('SecurityDashboard scan panel headers', () => {
 });
 
 describe('SecurityDashboard write controls for a delegate', () => {
+  // The website and Prowler scans start on GitHub, so their panels hold no run control to gate.
   const SCAN_CONTROLS = {
-    web: ['web-security-run-scan-btn', 'web-security-schedule-toggle'],
+    web: ['web-security-schedule-toggle'],
     cloud: ['cloud-security-run-scan-btn', 'cloud-security-schedule-toggle'],
-    prowler: ['prowler-run-scan-btn'],
   } as const;
   const SNAPSHOT = { status: 'pass', findings: [], checkedAt: '2026-11-02T10:00:00.000Z' };
   // A Joy Switch carries its testid on the root and the disabled flag on its input.
@@ -338,7 +370,7 @@ describe('SecurityDashboard write controls for a delegate', () => {
     ['a loaded', SNAPSHOT],
   ] as const)('with %s scan', (_state, data) => {
     it.each(Object.keys(SCAN_CONTROLS) as (keyof typeof SCAN_CONTROLS)[])(
-      'disables the %s scan and schedule controls for a support reader',
+      'disables the %s write controls for a support reader',
       scan => {
         mocks.query.data = data;
         signIn({ isAdmin: false, adminPermissions: ['support:read'] });
@@ -355,7 +387,7 @@ describe('SecurityDashboard write controls for a delegate', () => {
     );
 
     it.each(Object.keys(SCAN_CONTROLS) as (keyof typeof SCAN_CONTROLS)[])(
-      'leaves the %s scan and schedule controls enabled for a settings manager',
+      'leaves the %s write controls enabled for a settings manager',
       scan => {
         mocks.query.data = data;
         signIn({ isAdmin: false, adminPermissions: ['support:read', 'settings:manage'] });

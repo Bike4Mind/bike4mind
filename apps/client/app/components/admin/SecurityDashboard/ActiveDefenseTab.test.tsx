@@ -7,11 +7,12 @@ const mocks = vi.hoisted(() => ({ data: vi.fn() }));
 vi.mock('@client/app/hooks/data/admin', () => ({ useAttackSimulationData: mocks.data }));
 
 import ActiveDefenseTab from './ActiveDefenseTab';
-import type { ScanRunner } from './scanRunners';
+import type { RequestScanRunner } from './scanRunners';
 import { useUser } from '@client/app/contexts/UserContext';
 
 const theme = extendTheme({ ...getThemeConfig() });
-const runner = (overrides: Partial<ScanRunner> = {}): ScanRunner => ({
+const runner = (overrides: Partial<RequestScanRunner> = {}): RequestScanRunner => ({
+  kind: 'request',
   label: 'Run active defense probes',
   action: 'Run probes',
   pending: false,

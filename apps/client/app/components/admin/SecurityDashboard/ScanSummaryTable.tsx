@@ -21,7 +21,7 @@ import {
 import { hasIssueFilingPage } from './issueFilingPresence';
 import { IssueFilingStatusLine } from './IssueFilingStatusLine';
 import { StaleChip } from './ScanPanelHeader';
-import { RunScanControl, type ScanRunner } from './scanRunners';
+import { RunScanControl, scanStartError, type ScanRunner } from './scanRunners';
 import { countSeverities, PRIORITY_LEVELS, SEVERITY_LEVELS, SeverityPills } from './SeverityPills';
 
 type ScanState = { tone: AdminStatusTone; label: string };
@@ -269,7 +269,10 @@ export function ScanSummaryTable({
     ? [overview, schedules, prowler, attack, filing]
     : [overview, schedules, prowler, attack];
   const refreshing = queries.some(query => query.isFetching && Boolean(query.data));
-  const failedStarts = rows.filter(row => runners[row.id].error);
+  const failedStarts = rows.flatMap(row => {
+    const error = scanStartError(runners[row.id]);
+    return error ? [{ id: row.id, error }] : [];
+  });
 
   return (
     <Stack gap={1}>
@@ -371,15 +374,9 @@ export function ScanSummaryTable({
           },
         ]}
       />
-      {failedStarts.map(row => (
-        <Alert
-          key={row.id}
-          size="sm"
-          color="danger"
-          role="alert"
-          data-testid={`security-scans-summary-${row.id}-start-error`}
-        >
-          {runners[row.id].error}
+      {failedStarts.map(({ id, error }) => (
+        <Alert key={id} size="sm" color="danger" role="alert" data-testid={`security-scans-summary-${id}-start-error`}>
+          {error}
         </Alert>
       ))}
     </Stack>

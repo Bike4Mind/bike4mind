@@ -20,9 +20,7 @@ const mocks = vi.hoisted(() => ({
   prowler: vi.fn(),
   attack: vi.fn(),
   filing: vi.fn(),
-  runWeb: { mutate: vi.fn(), isPending: false },
   runCloud: { mutate: vi.fn(), isPending: false },
-  runProwler: { mutate: vi.fn(), isPending: false },
   runProbes: { mutate: vi.fn(), isPending: false },
   currentUser: { isAdmin: true } as Record<string, unknown>,
   routes: [] as { path: string }[],
@@ -36,15 +34,12 @@ vi.mock('@client/app/hooks/data/admin', () => ({
     },
     isLoading: false,
   }),
-  SECURITY_DASHBOARD_PROWLER_QUERY_KEY: ['admin', 'security-dashboard', 'cloud-prowler'],
   useSecurityDashboardOverview: mocks.overview,
   useSecurityScanSchedules: mocks.schedules,
   useSecurityDashboardProwler: mocks.prowler,
   useAttackSimulationData: mocks.attack,
   useIssueFilingStatus: mocks.filing,
-  useRunWebSecurityScan: () => mocks.runWeb,
   useRunCloudSecurityScan: () => mocks.runCloud,
-  useRunProwlerScan: () => mocks.runProwler,
   useRunAttackSimulation: () => mocks.runProbes,
 }));
 vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: mocks.currentUser }) }));
@@ -53,11 +48,9 @@ vi.mock('@client/app/premium-generated/premiumRoutes.generated', () => ({ premiu
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mocks.navigate }));
 
 import { ScanSummaryTable } from './ScanSummaryTable';
-import { ProwlerScanRequestProvider } from './ProwlerScanRequest';
 import { useScanRunners } from './scanRunners';
 import { SCAN_STALE_AFTER_MS } from './scanTimes';
 import type { SecurityScan } from '../securityDashboardSearch';
-import { SECURITY_DASHBOARD_PROWLER_QUERY_KEY } from '@client/app/hooks/data/admin';
 
 const theme = extendTheme({ ...getThemeConfig() });
 const NOW = new Date('2026-11-02T12:00:00.000Z');
@@ -148,17 +141,13 @@ const Harness = ({ activeScan, onSelect }: { activeScan: SecurityScan; onSelect:
 );
 
 const renderTable = (onSelect = vi.fn(), activeScan: SecurityScan = 'web') => {
-  const client = new QueryClient();
-  client.setQueryData(SECURITY_DASHBOARD_PROWLER_QUERY_KEY, mocks.prowler().data);
   render(
-    <QueryClientProvider client={client}>
-      <ProwlerScanRequestProvider>
-        <CloudScanRequestProvider>
-          <CssVarsProvider theme={theme}>
-            <Harness activeScan={activeScan} onSelect={onSelect} />
-          </CssVarsProvider>
-        </CloudScanRequestProvider>
-      </ProwlerScanRequestProvider>
+    <QueryClientProvider client={new QueryClient()}>
+      <CloudScanRequestProvider>
+        <CssVarsProvider theme={theme}>
+          <Harness activeScan={activeScan} onSelect={onSelect} />
+        </CssVarsProvider>
+      </CloudScanRequestProvider>
     </QueryClientProvider>
   );
   return onSelect;
@@ -176,7 +165,7 @@ describe('ScanSummaryTable', () => {
     mocks.prowler.mockReturnValue({ data: prowler, isLoading: false, isError: false, refetch: vi.fn() });
     mocks.attack.mockReturnValue({ data: attack, isLoading: false, isError: false, refetch: vi.fn() });
     mocks.filing.mockReturnValue({ data: filing, isError: false, refetch: vi.fn() });
-    for (const runner of [mocks.runWeb, mocks.runCloud, mocks.runProwler, mocks.runProbes]) {
+    for (const runner of [mocks.runCloud, mocks.runProbes]) {
       runner.mutate.mockReset();
       runner.isPending = false;
     }
@@ -321,8 +310,9 @@ describe('ScanSummaryTable', () => {
     renderTable();
     for (const id of ['web', 'cloud']) {
       expect(screen.queryByTestId(`security-scans-summary-${id}-next`)).not.toBeInTheDocument();
-      expect(screen.getByTestId(`security-scans-summary-${id}-run-btn`)).toBeInTheDocument();
     }
+    expect(screen.getByTestId('security-scans-summary-web-run-link')).toBeInTheDocument();
+    expect(screen.getByTestId('security-scans-summary-cloud-run-btn')).toBeInTheDocument();
     expect(screen.queryByTestId('security-scans-summary-updating')).not.toBeInTheDocument();
   });
 
@@ -433,23 +423,53 @@ describe('ScanSummaryTable', () => {
 
   describe('run control', () => {
     const runButton = (id: string) => screen.getByTestId(`security-scans-summary-${id}-run-btn`);
+    const runLink = (id: string) => screen.getByTestId(`security-scans-summary-${id}-run-link`);
 
-    it('gives every scan row a visible Run button named for its scan', () => {
+    it('gives the scans started here a visible Run button named for its scan', () => {
       renderTable();
-      expect(runButton('web')).toHaveAccessibleName('Run website scan');
       expect(runButton('cloud')).toHaveAccessibleName('Run cloud baseline scan');
-      expect(runButton('prowler')).toHaveAccessibleName('Run Prowler scan');
       expect(runButton('active-defense')).toHaveAccessibleName('Run active defense probes');
-      for (const id of ['web', 'cloud', 'prowler', 'active-defense']) {
+      for (const id of ['cloud', 'active-defense']) {
         expect(runButton(id)).toHaveTextContent('Run');
         expect(runButton(id).closest('[data-row-actions]')).toBeNull();
       }
     });
 
     it.each([
-      ['web', mocks.runWeb, 'Website scan queued. Results appear here when it finishes.'],
+      ['web', 'Start the website scan on GitHub', 'website-owasp-zap.yml'],
+      ['prowler', 'Start the Prowler scan on GitHub', 'prowler-only.yml'],
+    ] as const)('links the %s scan to the workflow page it starts from, in a new tab', (id, name, workflow) => {
+      const onSelect = renderTable();
+      const link = runLink(id);
+      expect(link.tagName).toBe('A');
+      expect(link).toHaveTextContent('Start on GitHub');
+      expect(link).toHaveAccessibleName(`${name} (opens in a new tab)`);
+      expect(link).toHaveAttribute('href', `https://github.com/Bike4Mind/bike4mind/actions/workflows/${workflow}`);
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      expect(screen.queryByTestId(`security-scans-summary-${id}-run-btn`)).not.toBeInTheDocument();
+
+      fireEvent.click(link);
+      expect(onSelect).not.toHaveBeenCalled();
+    });
+
+    it('keeps the workflow links open to an admin without settings:manage and during a cooldown', () => {
+      mocks.currentUser = { isAdmin: false, adminPermissions: ['support:read'] };
+      const recent = { ...overview.checks[0], lastCheckedAt: '2026-11-02T11:00:00.000Z' };
+      mocks.overview.mockReturnValue({
+        data: { ...overview, checks: [recent, overview.checks[1]] },
+        isError: false,
+        refetch: vi.fn(),
+      });
+      renderTable();
+      for (const id of ['web', 'prowler']) {
+        expect(runLink(id)).not.toHaveAttribute('aria-disabled', 'true');
+        expect(screen.queryByTestId(`security-scans-summary-${id}-run-cooldown`)).not.toBeInTheDocument();
+      }
+    });
+
+    it.each([
       ['cloud', mocks.runCloud, 'Cloud baseline scan queued. Results appear here when it finishes.'],
-      ['prowler', mocks.runProwler, 'Prowler scan queued. Results arrive in about 10 minutes.'],
       ['active-defense', mocks.runProbes, 'Active defense probes started.'],
     ] as const)('starts the %s scan with its own request without selecting the row', (id, runner, message) => {
       const onSelect = renderTable();
@@ -459,16 +479,13 @@ describe('ScanSummaryTable', () => {
       expect(onSelect).not.toHaveBeenCalled();
       act(() => {
         if (id === 'cloud') runner.mutate.mock.calls[0][1].onSuccess({ canRun: true, queued: true });
-        else if (id === 'prowler') runner.mutate.mock.calls[0][1].onSuccess({ queued: true, environment: 'fixture' });
         else runner.mutate.mock.calls[0][1].onSuccess();
       });
       expect(toast.success).toHaveBeenCalledWith(message);
     });
 
     it.each([
-      ['web', mocks.runWeb, 'Website scan could not be started: Scan already running'],
       ['cloud', mocks.runCloud, 'Cloud baseline scan could not be started: Scan already running'],
-      ['prowler', mocks.runProwler, 'Prowler scan could not be started: Scan already running'],
       ['active-defense', mocks.runProbes, 'Active defense probes could not be started: Scan already running'],
     ] as const)("keeps a failed %s start under the table with the server's message", (id, runner, message) => {
       renderTable();
@@ -486,33 +503,32 @@ describe('ScanSummaryTable', () => {
 
     it('clears a failed start on the next attempt', () => {
       renderTable();
-      fireEvent.click(runButton('web'));
+      fireEvent.click(runButton('active-defense'));
       act(() => {
-        mocks.runWeb.mutate.mock.calls[0][1].onError(new Error('Network Error'));
+        mocks.runProbes.mutate.mock.calls[0][1].onError(new Error('Network Error'));
       });
-      expect(screen.getByTestId('security-scans-summary-web-start-error')).toHaveTextContent(
-        'Website scan could not be started: Network Error'
+      expect(screen.getByTestId('security-scans-summary-active-defense-start-error')).toHaveTextContent(
+        'Active defense probes could not be started: Network Error'
       );
 
-      fireEvent.click(runButton('web'));
-      expect(screen.queryByTestId('security-scans-summary-web-start-error')).not.toBeInTheDocument();
+      fireEvent.click(runButton('active-defense'));
+      expect(screen.queryByTestId('security-scans-summary-active-defense-start-error')).not.toBeInTheDocument();
     });
 
     it('says when the scan is available again in place of the button during the cooldown', () => {
-      const recent = { ...overview.checks[0], lastCheckedAt: '2026-11-02T10:00:00.000Z' };
+      const recent = { ...overview.checks[1], status: 'pass' as const, lastCheckedAt: '2026-11-02T10:00:00.000Z' };
       mocks.overview.mockReturnValue({
-        data: { ...overview, checks: [recent, overview.checks[1]] },
+        data: { ...overview, checks: [overview.checks[0], recent] },
         isError: false,
         refetch: vi.fn(),
       });
       renderTable();
 
-      expect(screen.getByTestId('security-scans-summary-web-run-cooldown')).toHaveTextContent(
+      expect(screen.getByTestId('security-scans-summary-cloud-run-cooldown')).toHaveTextContent(
         /^Available in 22 hours$/
       );
-      expect(screen.queryByTestId('security-scans-summary-web-run-btn')).not.toBeInTheDocument();
-      expect(screen.getByTestId('security-scans-summary-web-next')).toHaveTextContent('Scheduled in 3 days');
-      expect(runButton('cloud')).not.toBeDisabled();
+      expect(screen.queryByTestId('security-scans-summary-cloud-run-btn')).not.toBeInTheDocument();
+      expect(runButton('active-defense')).not.toBeDisabled();
     });
 
     it('uses the 30 minute active defense cooldown from the last finished run', () => {
@@ -541,30 +557,30 @@ describe('ScanSummaryTable', () => {
     });
 
     it('waits for the last run before allowing a start, without selecting the row', () => {
-      mocks.overview.mockReturnValue({ data: undefined, isError: false, refetch: vi.fn() });
+      mocks.attack.mockReturnValue({ data: undefined, isLoading: true, isError: false, refetch: vi.fn() });
       const onSelect = renderTable();
 
-      expect(runButton('web')).toBeDisabled();
-      const blocked = within(screen.getByTestId('security-scans-summary-web-row')).getByTestId(
+      expect(runButton('active-defense')).toBeDisabled();
+      const blocked = within(screen.getByTestId('security-scans-summary-active-defense-row')).getByTestId(
         'admin-missing-permission-action'
       );
       expect(blocked).toHaveAttribute('aria-label', 'Available once the last run has loaded');
       fireEvent.click(blocked);
-      expect(mocks.runWeb.mutate).not.toHaveBeenCalled();
+      expect(mocks.runProbes.mutate).not.toHaveBeenCalled();
       expect(onSelect).not.toHaveBeenCalled();
     });
 
     it('disables the button while its scan is starting', () => {
-      mocks.runProwler.isPending = true;
+      mocks.runProbes.isPending = true;
       renderTable();
-      expect(runButton('prowler')).toBeDisabled();
-      expect(runButton('web')).not.toBeDisabled();
+      expect(runButton('active-defense')).toBeDisabled();
+      expect(runButton('cloud')).not.toBeDisabled();
     });
 
     it('disables every Run button for an admin without settings:manage', () => {
       mocks.currentUser = { isAdmin: false, adminPermissions: ['support:read'] };
       renderTable();
-      for (const id of ['web', 'cloud', 'prowler', 'active-defense']) {
+      for (const id of ['cloud', 'active-defense']) {
         expect(runButton(id)).toBeDisabled();
       }
     });
