@@ -69,7 +69,6 @@ vi.mock('@bike4mind/server-utils/mcpConnections/customMcpAccess', async importOr
   };
 });
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ isFeatureEnabled: vi.fn(async () => true) }));
-vi.mock('@bike4mind/services', () => ({ scopedSettingsService: {} }));
 vi.mock('sst', () => ({ Resource: {} }));
 vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({
   recordCircuitBreakerRejection: vi.fn(async () => undefined),
@@ -130,7 +129,7 @@ const repo = vi.hoisted(() => ({
   clearOAuthTokens: vi.fn(),
   deleteForOwner: vi.fn(),
 }));
-vi.mock('@bike4mind/database', () => ({ mcpConnectionRepository: repo, cacheRepository: {} }));
+vi.mock('@bike4mind/database', () => ({ mcpConnectionRepository: repo }));
 vi.mock('@bike4mind/database/models/ai/McpConnectionModel', () => ({ mcpConnectionRepository: repo }));
 
 function installRepo(): void {
