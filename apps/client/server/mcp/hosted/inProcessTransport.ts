@@ -78,6 +78,8 @@ export function createInProcessTransport({
       abort.addEventListener('abort', onAbort, { once: true });
       try {
         const handler = (await load()).default as (req: unknown, res: unknown) => unknown;
+        // Aborted while the module loaded: the caller already sees a failure, so a mutating route must not run.
+        if (abort.aborted) throw abortError(abort);
         // The route's promise can settle before its response does; `done` is the answer unless the route throws.
         const handled = Promise.resolve(handler(req, res)).then(
           () => done,

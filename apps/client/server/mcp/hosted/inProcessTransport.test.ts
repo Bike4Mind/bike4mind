@@ -202,6 +202,17 @@ describe('createInProcessTransport dispatch mechanics', () => {
     expect(closed).toHaveBeenCalled();
   });
 
+  it('never runs the route when the abort lands while its module loads', async () => {
+    const handler = vi.fn();
+    const controller = new AbortController();
+    const load = async () => {
+      controller.abort(new Error('budget spent'));
+      return { default: handler };
+    };
+    await expect(transport({ getMe: load }, controller.signal).call('getMe')).rejects.toThrow('budget spent');
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it('honours the per-call signal as well as the transport one', async () => {
     const controller = new AbortController();
     controller.abort(new Error('tool gave up'));
