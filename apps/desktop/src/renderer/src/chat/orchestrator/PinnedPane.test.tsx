@@ -36,30 +36,27 @@ it.each([
   ['transit', 'example/app'],
   ['table', undefined],
   ['transit', undefined],
-] as const)(
-  'opens a pinned agent PR in the system browser from the %s view with repo %s',
-  async (view, repo) => {
-    await themed.render(
-      <PinnedPane
-        rootId="other"
-        view={view}
-        label="Other run"
-        source={{
-          sessions: [sessionFixture('other'), sessionFixture('worker', 'other')],
-          statuses: new Map(),
-          prSummaries: new Map([['worker', { state: 'open', number: 42, repo }]]),
-        }}
-        renderView={renderOrchestratorView}
-        onOpenSession={openSession}
-        presenting={false}
-        settled={false}
-      />
-    );
-    await act(async () => el('orchestrator-pr-indicator').click());
-    expect(openExternal).toHaveBeenCalledWith(url);
-    if (repo) expect(getState).not.toHaveBeenCalled();
-    else expect(getState).toHaveBeenCalledWith('worker');
-    expect(openSession).not.toHaveBeenCalled();
-    expect(query('orchestrator-pr-dialog')).toBeNull();
-  }
-);
+] as const)('opens a pinned agent PR in the system browser from the %s view with repo %s', async (view, repo) => {
+  await themed.render(
+    <PinnedPane
+      rootId="other"
+      view={view}
+      label="Other run"
+      source={{
+        sessions: [sessionFixture('other'), sessionFixture('worker', 'other')],
+        statuses: new Map(),
+        prSummaries: new Map([['worker', { state: 'open', number: 42, repo }]]),
+      }}
+      renderView={renderOrchestratorView}
+      onOpenSession={openSession}
+      presenting={false}
+      settled={false}
+    />
+  );
+  await act(async () => el('orchestrator-pr-indicator').click());
+  expect(openExternal).toHaveBeenCalledWith(url);
+  if (repo) expect(getState).not.toHaveBeenCalled();
+  else expect(getState).toHaveBeenCalledWith('worker');
+  expect(openSession).not.toHaveBeenCalled();
+  expect(query('orchestrator-pr-dialog')).toBeNull();
+});
