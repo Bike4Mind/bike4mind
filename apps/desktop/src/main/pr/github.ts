@@ -10,6 +10,8 @@ import type {
   PrReviewThread,
   PrSnapshot,
   PrState,
+  PrViewerReview,
+  PrViewerReviewState,
 } from '@shared/pullRequest';
 import type { PostedReview, PostedReviewState } from '@shared/reviewStatus';
 import { isRepositoryPart } from '../fleet/activityContract';
@@ -27,7 +29,7 @@ const ENQUEUE_MUTATION = `mutation($id: ID!, $sha: GitObjectID!) {
   enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $sha }) { mergeQueueEntry { position } }
 }`;
 
-function pullRequestFields(number: string, threads: string, queue: string): string {
+function pullRequestFields(number: string, threads: string, queue: string, reviews: string): string {
   return `id number title url state isDraft mergedAt
       author { login }
       headRefName headRefOid baseRefName baseRefOid additions deletions
@@ -45,7 +47,9 @@ function pullRequestFields(number: string, threads: string, queue: string): stri
       reviewThreads(first: 50) @include(if: ${threads}) { nodes { id isResolved isOutdated path line
         comments(last: 1) { nodes { databaseId author { login } authorAssociation body url } } } }
       latestReviews(first: 20) @include(if: ${threads}) { nodes { databaseId state author { login }
-        authorAssociation body url } }`;
+        authorAssociation body url } }
+      reviews(last: 50) @include(if: ${reviews}) { nodes { author { login } state submittedAt url commit { oid } } }
+      reviewRequests(first: 20) @include(if: ${reviews}) { nodes { requestedReviewer { ... on User { login } } } }`;
 }
 
 /**
@@ -53,18 +57,19 @@ function pullRequestFields(number: string, threads: string, queue: string): stri
  * settings, the PR, its head commit's checks with whether each is required, and the viewer once.
  * Review threads and change requests ride along per PR only while its auto-fix is on, because
  * they are the expensive part and nothing else reads them; the last merge-queue removal rides
- * along only while the app has the PR queued.
+ * along only while the app has the PR queued. The viewer's own reviews and the open review
+ * requests ride along only for a PR the conversation reviews (`$r`); see PrRole.
  */
 export function batchQuery(count: number): string {
   const indexes = Array.from({ length: count }, (_, index) => index);
   const variables = indexes
-    .map(i => `$o${i}: String!, $n${i}: String!, $p${i}: Int!, $t${i}: Boolean!, $q${i}: Boolean!`)
+    .map(i => `$o${i}: String!, $n${i}: String!, $p${i}: Int!, $t${i}: Boolean!, $q${i}: Boolean!, $r${i}: Boolean!`)
     .join(', ');
   const parts = indexes.map(
     i => `  p${i}: repository(owner: $o${i}, name: $n${i}) {
     ${REPO_FIELDS}
     pullRequest(number: $p${i}) {
-      ${pullRequestFields(`$p${i}`, `$t${i}`, `$q${i}`)}
+      ${pullRequestFields(`$p${i}`, `$t${i}`, `$q${i}`, `$r${i}`)}
     }
   }`
   );
@@ -136,6 +141,8 @@ export interface SnapshotRequest {
   threads: boolean;
   /** Read why the merge queue last removed the PR. */
   queue?: boolean;
+  /** Read the viewer's own reviews and the open review requests. */
+  reviews?: boolean;
 }
 
 type Json = Record<string, unknown>;
@@ -276,10 +283,43 @@ function parseReviewDecision(value: unknown): PrReviewDecision {
   return value === 'APPROVED' || value === 'CHANGES_REQUESTED' || value === 'REVIEW_REQUIRED' ? value : null;
 }
 
+const VIEWER_REVIEW_STATES = new Set<string>(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED']);
+
+/** The viewer's latest submitted review among `reviews`; PENDING drafts were never posted. */
+export function latestViewerReview(reviews: readonly Json[], viewer: string): PrViewerReview | null {
+  if (!viewer) return null;
+  let latest: PrViewerReview | null = null;
+  for (const node of reviews) {
+    const state = str(node.state);
+    const submittedAt = str(node.submittedAt);
+    if (!VIEWER_REVIEW_STATES.has(state) || !submittedAt) continue;
+    if (str(obj(node.author).login).toLowerCase() !== viewer.toLowerCase()) continue;
+    if (latest && latest.submittedAt > submittedAt) continue;
+    latest = {
+      state: state as PrViewerReviewState,
+      commitSha: str(obj(node.commit).oid),
+      submittedAt,
+      url: str(node.url),
+    };
+  }
+  return latest;
+}
+
+function requestedFrom(requests: readonly Json[], viewer: string): boolean {
+  if (!viewer) return false;
+  return requests.some(node => str(obj(node.requestedReviewer).login).toLowerCase() === viewer.toLowerCase());
+}
+
 /** A single-PR response (`data.repository`), as a snapshot. Exported for tests, which feed it recorded shapes. */
-export function parseSnapshot(ref: PrRef, raw: unknown, now: number, withThreads: boolean): PrSnapshot {
+export function parseSnapshot(
+  ref: PrRef,
+  raw: unknown,
+  now: number,
+  withThreads: boolean,
+  withReviews = false
+): PrSnapshot {
   const data = obj(obj(raw).data);
-  return parseRepository(ref, data.repository, str(obj(data.viewer).login), now, withThreads);
+  return parseRepository(ref, data.repository, str(obj(data.viewer).login), now, withThreads, withReviews);
 }
 
 function parseRepository(
@@ -287,7 +327,8 @@ function parseRepository(
   repositoryNode: unknown,
   viewer: string,
   now: number,
-  withThreads: boolean
+  withThreads: boolean,
+  withReviews = false
 ): PrSnapshot {
   const repository = obj(repositoryNode);
   const pr = obj(repository.pullRequest);
@@ -332,6 +373,12 @@ function parseRepository(
       ? {
           threads: nodes(pr.reviewThreads).flatMap(node => toThread(node) ?? []),
           changeRequests: nodes(pr.latestReviews).flatMap(node => toChangeRequest(node) ?? []),
+        }
+      : {}),
+    ...(withReviews
+      ? {
+          viewerReview: latestViewerReview(nodes(pr.reviews), viewer),
+          reviewRequestedFromViewer: requestedFrom(nodes(pr.reviewRequests), viewer),
         }
       : {}),
     fetchedAt: now,
@@ -403,8 +450,10 @@ export class PrGithub {
     private readonly sshHost: (directory: string, alias: string) => Promise<string | null> = sshHostName
   ) {}
 
-  async snapshot(ref: PrRef, options: { threads: boolean; queue?: boolean }): Promise<PrSnapshot> {
-    const [result] = await this.snapshots([{ ref, threads: options.threads, queue: options.queue }]);
+  async snapshot(ref: PrRef, options: { threads: boolean; queue?: boolean; reviews?: boolean }): Promise<PrSnapshot> {
+    const [result] = await this.snapshots([
+      { ref, threads: options.threads, queue: options.queue, reviews: options.reviews },
+    ]);
     if (result instanceof GhError) throw result;
     return result;
   }
@@ -418,7 +467,7 @@ export class PrGithub {
     if (requests.length === 0) return [];
     if (requests.length > MAX_BATCH) throw new Error(`At most ${MAX_BATCH} pull requests per query`);
     const args = ['api', 'graphql', '-f', `query=${batchQuery(requests.length)}`];
-    requests.forEach(({ ref, threads, queue }, i) => {
+    requests.forEach(({ ref, threads, queue, reviews }, i) => {
       // -f, not -F, for the names: -F would turn a repo called "123" into a number.
       args.push(
         '-f',
@@ -430,7 +479,9 @@ export class PrGithub {
         '-F',
         `t${i}=${threads}`,
         '-F',
-        `q${i}=${queue === true}`
+        `q${i}=${queue === true}`,
+        '-F',
+        `r${i}=${reviews === true}`
       );
     });
 
@@ -456,10 +507,10 @@ export class PrGithub {
     }
     const viewer = str(obj(obj(data).viewer).login);
     const now = this.now();
-    return requests.map(({ ref, threads }, i) => {
+    return requests.map(({ ref, threads, reviews }, i) => {
       const failure = graphqlError(raw, `p${i}`);
       try {
-        return parseRepository(ref, obj(data)[`p${i}`], viewer, now, threads);
+        return parseRepository(ref, obj(data)[`p${i}`], viewer, now, threads, reviews === true);
       } catch (err) {
         if (failure) return new GhError(/not_found/i.test(failure.type) ? 'not-found' : 'failed', failure.message);
         return err instanceof GhError ? err : new GhError('failed', String(err));

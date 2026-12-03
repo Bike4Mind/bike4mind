@@ -15,6 +15,7 @@ export function displayText(message: Pick<ChatMessage, 'content' | 'display'>): 
 
 const AUTOMATIC_HEADS: Record<ChatAutomaticOrigin['kind'], string> = {
   'auto-fix': 'Started by auto-fix',
+  'auto-review': 'Started by auto review',
   'background-exit': 'Background command finished',
   'agents-settled': 'Agents finished',
 };
@@ -22,6 +23,7 @@ const AUTOMATIC_HEADS: Record<ChatAutomaticOrigin['kind'], string> = {
 /** Short labels for the queue, keyed like AUTOMATIC_HEADS. */
 export const AUTOMATIC_TAGS: Record<ChatAutomaticOrigin['kind'], string> = {
   'auto-fix': 'Auto-fix',
+  'auto-review': 'Auto review',
   'background-exit': 'Background',
   'agents-settled': 'Agents',
 };
