@@ -58,18 +58,9 @@ it('runs every migration on an empty database before any schema index exists', E
   }
   expect(failures, 'these migrations fail on a fresh database').toEqual([]);
 
-  // mongod rejects these specs everywhere; packages/database/src/modelStorageSync.test.ts keeps the same list.
-  const knownInvalid = [
-    'modals.generation_date_environment_unique',
-    'modals.source_modal_id_unique',
-    'modals.sync_query_index',
-    'orggithubconnections.org_github_connection_org_id',
-  ];
   const { failed } = await createModelIndexes(mongoose, logger);
   expect(
-    failed
-      .filter(({ collection, index }) => !knownInvalid.includes(`${collection}.${index}`))
-      .map(({ model, index, code, message }) => `${model}.${index} (${code}): ${message}`),
-    'schema indexes that conflict with what the migrations built'
+    failed.map(({ model, index, code, codeName, message }) => `${model}.${index} (${code} ${codeName}): ${message}`),
+    'schema indexes the server rejected on a fresh database'
   ).toEqual([]);
 });

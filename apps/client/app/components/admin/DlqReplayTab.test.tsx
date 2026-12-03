@@ -453,6 +453,22 @@ describe('DlqReplayTab all-clear and stage', () => {
     );
   });
 
+  it('keeps the queue count help out of the tile and behind a help control', async () => {
+    const help = 'Queues this stage creates.';
+    state.queues = [BILLING_QUEUE, FILES_QUEUE];
+    state.messages = [message('billing', 'b1', 1)];
+    renderTab();
+    const tile = screen.getAllByTestId('admin-stat-tile')[0];
+    expect(tile).toHaveTextContent('Dead-letter queues');
+    expect(tile).not.toHaveTextContent(help);
+    const control = within(tile).getByTestId('dlq-stats-total-help-btn');
+    expect(control).toHaveAccessibleName('About Dead-letter queues');
+    await userEvent.click(control);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'Queues this stage creates. The rest of the registry are stage-gated queues (for example scheduled jobs) that this stage does not create.'
+    );
+  });
+
   it('explains a deep link to a queue this stage does not create', () => {
     state.queues = [BILLING_QUEUE, { ...CRON_QUEUE, deployed: false, approximateMessageCount: -1 }];
     h.search = { dlqQueue: 'cron' };

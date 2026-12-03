@@ -29,6 +29,17 @@ describe('topModalDialog', () => {
     expect(topModalDialog()?.getAttribute('data-testid')).toBe('open');
   });
 
+  it.each(['MuiDrawer-hidden', 'MuiModal-hidden'])(
+    'skips a dialog inside a closed root that has no aria-hidden (%s), though it comes later in the page',
+    hiddenClass => {
+      mount(`
+        <div><div role="dialog" aria-modal="true" data-testid="open"></div></div>
+        <div class="${hiddenClass}"><div role="dialog" aria-modal="true" data-testid="closed"></div></div>
+      `);
+      expect(topModalDialog()?.getAttribute('data-testid')).toBe('open');
+    }
+  );
+
   it('ignores the coach card, a non-modal dialog, and a page with neither', () => {
     mount(`
       <div role="dialog" aria-modal="true" data-testid="tutorial-coach-card"></div>

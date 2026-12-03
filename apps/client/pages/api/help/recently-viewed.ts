@@ -1,7 +1,7 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
-import { HelpEventModel } from '@bike4mind/database';
-import { BadRequestError } from '@bike4mind/utils';
+import { HelpEventModel } from '@bike4mind/database/models/infra/ops/HelpEventModel';
+import { BadRequestError } from '@bike4mind/common';
 import { buildRecentlyViewedPipeline, type RecentlyViewedArticle } from '@server/help/recentlyViewed';
 
 /**

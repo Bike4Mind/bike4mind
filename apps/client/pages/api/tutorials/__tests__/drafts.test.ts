@@ -65,11 +65,26 @@ vi.mock('@bike4mind/server-utils/tutorials/models', async importOriginal => {
     }),
   };
 });
-vi.mock('@bike4mind/database', async importOriginal => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  withTransaction: async (fn: (session: unknown) => unknown) => fn({}),
+const { sessionRepository, questRepository } = vi.hoisted(() => ({
   sessionRepository: { findByIdAndUserId: async () => state.session },
   questRepository: { findAllBySessionId: async () => state.quests },
+}));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
+  withTransaction: async (fn: (session: unknown) => unknown) => fn({}),
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/SessionModel')>()),
+  sessionRepository,
+}));
+vi.mock('@bike4mind/database/models/content/QuestModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/content/QuestModel')>()),
+  questRepository,
+}));
+vi.mock('@bike4mind/database', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  sessionRepository,
+  questRepository,
 }));
 
 import drafts from '../drafts';

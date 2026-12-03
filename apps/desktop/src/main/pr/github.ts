@@ -11,6 +11,7 @@ import type {
   PrSnapshot,
   PrState,
 } from '@shared/pullRequest';
+import type { PostedReview, PostedReviewState } from '@shared/reviewStatus';
 import { isRepositoryPart } from '../fleet/activityContract';
 import { gitRemoteSettings, parseRemoteLocation, sshHostName, type RemoteLocation } from '../fleet/repository';
 import { wslLocation } from '../wsl/wslPath';
@@ -68,6 +69,66 @@ export function batchQuery(count: number): string {
   }`
   );
   return `query(${variables}) {\n  viewer { login }\n${parts.join('\n')}\n}`;
+}
+
+/**
+ * The viewer's own reviews on several PRs at once, for review children (ReviewTracker): each PR's
+ * head and state, and its last 50 reviews filtered to the viewer here, which is cheaper than a
+ * second round trip to learn the login first.
+ */
+export function reviewBatchQuery(count: number): string {
+  const indexes = Array.from({ length: count }, (_, index) => index);
+  const variables = indexes.map(i => `$o${i}: String!, $n${i}: String!, $p${i}: Int!`).join(', ');
+  const parts = indexes.map(
+    i => `  r${i}: repository(owner: $o${i}, name: $n${i}) {
+    pullRequest(number: $p${i}) { number state headRefOid
+      reviews(last: 50) { nodes { author { login } state submittedAt url commit { oid } } } }
+  }`
+  );
+  return `query(${variables}) {\n  viewer { login }\n${parts.join('\n')}\n}`;
+}
+
+/** One PR as a review child's status needs it. */
+export interface ReviewRead {
+  headSha: string;
+  prState: PrState;
+  /** The viewer's latest submitted review since `since`, if any. */
+  review?: PostedReview;
+}
+
+const POSTED_STATES: Readonly<Record<string, PostedReviewState>> = {
+  APPROVED: 'approved',
+  CHANGES_REQUESTED: 'changes_requested',
+  COMMENTED: 'commented',
+  // A dismissed review was posted; GitHub no longer says what it was, so it reads as a comment.
+  DISMISSED: 'commented',
+};
+
+/** The viewer's latest submitted review at or after `since` (ISO); PENDING drafts were never posted. */
+export function viewerReviewSince(nodesIn: readonly Json[], viewer: string, since: string): PostedReview | undefined {
+  let latest: PostedReview | undefined;
+  for (const node of nodesIn) {
+    const state = POSTED_STATES[str(node.state)];
+    const submittedAt = str(node.submittedAt);
+    if (!state || !submittedAt || submittedAt < since) continue;
+    if (str(obj(node.author).login).toLowerCase() !== viewer.toLowerCase()) continue;
+    if (latest && latest.submittedAt > submittedAt) continue;
+    const url = str(node.url);
+    const commit = str(obj(node.commit).oid);
+    latest = {
+      state,
+      submittedAt,
+      ...(url && { url }),
+      ...(commit && { commit }),
+      ...(node.state === 'DISMISSED' && { dismissed: true as const }),
+    };
+  }
+  return latest;
+}
+
+export interface ReviewReadRequest {
+  ref: PrRef;
+  since: string;
 }
 
 export interface SnapshotRequest {
@@ -404,6 +465,64 @@ export class PrGithub {
         return err instanceof GhError ? err : new GhError('failed', String(err));
       }
     });
+  }
+
+  /**
+   * The viewer's reviews on up to MAX_BATCH PRs in one query, per PR in request order; see
+   * snapshots for how a partial failure is answered.
+   */
+  async reviews(requests: readonly ReviewReadRequest[]): Promise<(ReviewRead | GhError)[]> {
+    if (requests.length === 0) return [];
+    if (requests.length > MAX_BATCH) throw new Error(`At most ${MAX_BATCH} pull requests per query`);
+    const args = ['api', 'graphql', '-f', `query=${reviewBatchQuery(requests.length)}`];
+    requests.forEach(({ ref }, i) => {
+      args.push('-f', `o${i}=${ref.owner}`, '-f', `n${i}=${ref.repo}`, '-F', `p${i}=${ref.number}`);
+    });
+    const { raw, data } = await this.graphql(args);
+    const viewer = str(obj(data.viewer).login);
+    return requests.map(({ ref, since }, i) => {
+      const pr = obj(obj(data[`r${i}`]).pullRequest);
+      if (!pr.number) {
+        const failure = graphqlError(raw, `r${i}`);
+        return new GhError(
+          !failure || /not_found/i.test(failure.type) ? 'not-found' : 'failed',
+          failure?.message || `#${ref.number} was not found in ${ref.owner}/${ref.repo}`
+        );
+      }
+      const review = viewer ? viewerReviewSince(nodes(pr.reviews), viewer, since) : undefined;
+      return { headSha: str(pr.headRefOid), prState: parseState(pr.state), ...(review && { review }) };
+    });
+  }
+
+  /** The GitHub repository gh would aim a PR command at from `cwd`, or null. */
+  async repositoryAt(cwd: string): Promise<{ owner: string; repo: string } | null> {
+    const settings = await this.remoteSettings(cwd).catch(() => null);
+    const base = settings ? await this.baseRepository(cwd, settings) : null;
+    const [host, owner, repo] = base?.split('/') ?? [];
+    return host === 'github.com' && owner && repo ? { owner, repo } : null;
+  }
+
+  /** Runs a GraphQL query; a partial answer (exit 1 with a body) is still returned. */
+  private async graphql(args: string[]): Promise<{ raw: Json; data: Json }> {
+    let stdout: string;
+    try {
+      stdout = await this.gh(args);
+    } catch (err) {
+      if (!(err instanceof GhError) || err.kind === 'rate-limited' || err.kind === 'unauthenticated' || !err.stdout) {
+        throw err;
+      }
+      stdout = err.stdout;
+    }
+    let raw: Json;
+    try {
+      raw = obj(JSON.parse(stdout));
+    } catch {
+      throw new GhError('failed', 'GitHub returned something that is not JSON');
+    }
+    if (!raw.data || typeof raw.data !== 'object') {
+      throw new GhError('failed', graphqlError(raw)?.message || 'GitHub returned no data');
+    }
+    return { raw, data: obj(raw.data) };
   }
 
   /** The host gh can use for a remote on `host`: github.com, one gh is signed in to, or the one an SSH alias names. */

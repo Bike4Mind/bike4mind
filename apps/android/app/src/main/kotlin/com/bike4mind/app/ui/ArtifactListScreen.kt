@@ -20,7 +20,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -76,7 +75,7 @@ fun ArtifactListScreen(graph: AppGraph, onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.artifacts_title)) },
-                navigationIcon = { TextButton(onClick = onBack, modifier = Modifier.testTag("artifacts-back-btn")) { Text(stringResource(R.string.action_back)) } },
+                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("artifacts-back-btn")) },
             )
         },
     ) { padding ->

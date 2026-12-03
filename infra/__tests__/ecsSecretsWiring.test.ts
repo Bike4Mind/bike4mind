@@ -30,6 +30,7 @@ const RESOURCE_NAMES = [
   'SESSION_SECRET',
   'SECRET_ENCRYPTION_KEY',
   'SECRET_ENCRYPTION_KEY_PREVIOUS',
+  'SECRET_DATA_KEY_WRAPPED',
   'HMAC_SIGNING_SECRET',
   'HMAC_SIGNING_SECRET_PREVIOUS',
   'MEMORY_KEY_SECRET',
@@ -71,9 +72,6 @@ const RESOURCE_NAMES = [
   'GA_SERVICE_ACCOUNT_KEY',
   'YOUTUBE_API_KEY',
   'LINKEDIN_CLIENT_SECRET',
-  'OPTIHASHI_API_TOKEN',
-  'OPTIHASHI_WEBHOOK_SECRET',
-  'OPTIHASHI_WEBHOOK_SECRET_PREVIOUS',
   'OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS',
   'OVERWATCH_INGEST_KEY',
   'SLACK_WEBHOOK_URL',
@@ -114,10 +112,8 @@ describe('ChatCompletion ECS secrets', () => {
     expect(link).toMatch(/^\s+\.\.\.linkedSecrets,$/m);
     expect(link).not.toContain('allSecrets');
     expect(service).toMatch(/^\s+ssm: ecsSecretParameters,$/m);
-    expect(chatCompletion).toContain(
-      "ecsResourceSecrets('ChatCompletion', Object.fromEntries(ecsSecretNames.map(n => [n, secrets[n]])), {"
-    );
-    expect(chatCompletion).toContain('advanced: ecsAdvancedSecretNames,');
+    expect(chatCompletion).toContain('...Object.fromEntries(ecsSecretNames.map(n => [n, secrets[n]])),');
+    expect(chatCompletion).toContain('{ advanced: ecsAdvancedSecretNames }');
     const advanced = cut(chatCompletion, 'const ecsAdvancedSecretNames = [', '];');
     const advancedNames = [...advanced.matchAll(/'([A-Z0-9_]+)'/g)].map(m => m[1]);
     expect([...advancedNames].sort()).toEqual([...ADVANCED_NAMES].sort());
@@ -171,6 +167,74 @@ describe('ChatCompletion ECS secrets', () => {
         `\\.\\.\\.\\(originVerifyEnabled\\s*\\?\\s*\\[ecsEnvSecret\\('ChatCompletion', '${ORIGIN_ENV_NAME}', originVerifySecret\\.result\\)\\]\\s*:\\s*\\[\\]\\)`
       )
     );
+  });
+});
+
+describe('ChatCompletion contributed ECS secrets', () => {
+  const env = cut(service, '\n  environment: {', '\n  },');
+
+  it('delivers plain contributed secrets through the same resource-secret group as the moved names', () => {
+    expect(chatCompletion).toContain(
+      '...Object.fromEntries(contributedSecretRouting.plain.map(n => [n, contributedSecrets[n]])),'
+    );
+  });
+
+  it('delivers env contributed secrets only as raw env secrets, never also as resource secrets', () => {
+    expect(chatCompletion).toMatch(
+      /\.\.\.contributedSecretRouting\.env\.map\(\(?n\)? =>\s*ecsEnvSecret\(\s*'ChatCompletion',\s*n,\s*contributedSecrets\[n\]\.value\.apply\(v => v \|\| 'not-configured'\)/
+    );
+    expect(chatCompletion).not.toMatch(/contributedSecretRouting\.env\.map\(n => \[n, contributedSecrets/);
+  });
+
+  it('never hands the env-routed names to ecsResourceSecrets under any spelling', () => {
+    const resourceCall = cut(chatCompletion, "ecsResourceSecrets(\n        'ChatCompletion'", '{ advanced:');
+    expect(resourceCall.match(/contributedSecrets/g)).toHaveLength(1);
+    expect(resourceCall).toContain('contributedSecretRouting.plain.map(n => [n, contributedSecrets[n]])');
+    expect(resourceCall).not.toContain('contributedSecretRouting.env');
+    expect(resourceCall).not.toMatch(/Object\.(values|entries)\(contributedSecrets\)/);
+  });
+
+  it('drops the env-routed names from plain environment outside sst dev', () => {
+    expect(env).toContain('...contributedSecretEnvironment({ except: $dev ? [] : contributedSecretRouting.env }),');
+  });
+
+  it('excludes every contributed secret from link outside sst dev', () => {
+    expect(chatCompletion).toMatch(
+      /ecsSecretResources: sst\.Secret\[\] = \[[\s\S]*?\.\.\.Object\.values\(contributedSecrets\),\s*\];/
+    );
+  });
+
+  it('checks contract levels before contributed secrets are registered', () => {
+    const secretsSrc = readFileSync(path.join(REPO_ROOT, 'infra', 'secrets.ts'), 'utf8');
+    const gate = secretsSrc.indexOf('assertContractLevels(contributedContractLevels);');
+    expect(gate).toBeGreaterThanOrEqual(0);
+    expect(gate).toBeLessThan(secretsSrc.indexOf('contributedSecrets', gate + 1));
+  });
+
+  it('feeds every group, contributed ones included, into the version fingerprint', () => {
+    expect(service).toContain(
+      '...(ecsSecretGroups ? { ECS_SECRETS_VERSION: ecsSecretsVersion(...ecsSecretGroups) } : {}),'
+    );
+    expect(cut(chatCompletion, 'const ecsSecretGroups = $dev', 'const ecsSecretParameters')).toContain(
+      'contributedSecretRouting.env.map'
+    );
+  });
+});
+
+describe('contributed secret delivery', () => {
+  const sstConfig = readFileSync(path.join(REPO_ROOT, 'sst.config.ts'), 'utf8');
+  const generic = readInfra('contributedSecretRouting.ts');
+
+  it('hands every contributeInfra context that receives allSecrets the by-name map', () => {
+    const withAll = [...sstConfig.matchAll(/^\s+allSecrets,$/gm)].length;
+    const withNamed = [...sstConfig.matchAll(/^\s+allSecrets,\n\s+contributedSecrets,$/gm)].length;
+    expect(withAll).toBeGreaterThan(1);
+    expect(withNamed).toBe(withAll);
+  });
+
+  it('routes through generic registries with no package or product names', () => {
+    expect(chatCompletion).toContain('contributedSecretRouting');
+    expect(generic).not.toMatch(/premium|optihashi|overwatch|tavern|sentinel/i);
   });
 });
 

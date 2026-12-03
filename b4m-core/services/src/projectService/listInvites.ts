@@ -1,5 +1,12 @@
-import { IInviteModelAdapter, IProjectRepository, IUserDocument, InviteType } from '@bike4mind/common';
-import { BadRequestError, NotFoundError, secureParameters } from '@bike4mind/utils';
+import {
+  IInviteModelAdapter,
+  IProjectRepository,
+  IUserDocument,
+  InviteType,
+  BadRequestError,
+  NotFoundError,
+  secureParameters,
+} from '@bike4mind/common';
 import { z } from 'zod';
 
 export const listProjectInvitesParamsSchema = z.object({

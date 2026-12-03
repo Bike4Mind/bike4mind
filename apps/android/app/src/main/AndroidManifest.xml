@@ -49,6 +49,10 @@
             </intent-filter>
         </service>
 
+        <receiver
+            android:name=".push.NotificationActionReceiver"
+            android:exported="false" />
+
         <!-- dataSync: it fetches a run's state from the server for as long as the run lasts (an hour at most). -->
         <service
             android:name=".push.AgentRunKeepAlive"

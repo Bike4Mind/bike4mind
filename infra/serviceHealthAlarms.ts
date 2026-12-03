@@ -136,7 +136,8 @@ if (isMonitoredStage) {
   // same-account CloudWatch alarms publish. So both publishers are granted here:
   // EventBridge (signal 1) and CloudWatch alarms (signal 2, plus the alarm-relay DLQ
   // alarms in infra/dlqAlarms.ts). Without the cloudwatch statement an alarm's action
-  // fails silently, visible only in its history.
+  // fails silently, visible only in its history. SNS rejects a policy whose
+  // statements do not each carry a unique Sid, so every statement names one.
   new aws.sns.TopicPolicy('ServiceHealthAlarmTopicPolicy', {
     arn: serviceHealthAlarmTopic!.arn,
     policy: $util
@@ -151,12 +152,14 @@ if (isMonitoredStage) {
           Version: '2012-10-17',
           Statement: [
             {
+              Sid: 'AllowEventBridgePublish',
               Effect: 'Allow',
               Principal: { Service: 'events.amazonaws.com' },
               Action: 'sns:Publish',
               Resource: topicArn,
             },
             {
+              Sid: 'AllowCloudWatchAlarmPublish',
               Effect: 'Allow',
               Principal: { Service: 'cloudwatch.amazonaws.com' },
               Action: 'sns:Publish',

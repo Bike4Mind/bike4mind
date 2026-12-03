@@ -17,8 +17,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +26,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -34,11 +36,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -50,6 +58,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bike4mind.app.AppGraph
 import com.bike4mind.app.R
+import com.bike4mind.app.capture.PickedFile
 import com.bike4mind.app.media.MediaImageLoader
 import com.bike4mind.kit.media.LineageController
 import com.bike4mind.kit.media.MediaDetailController
@@ -58,13 +67,97 @@ import com.bike4mind.kit.media.MediaExportController
 import com.bike4mind.kit.media.MediaGalleryState
 import com.bike4mind.kit.media.MediaItem
 import com.bike4mind.kit.media.MediaKind
+import com.bike4mind.kit.studio.GenerationKind
+import com.bike4mind.kit.studio.PhotoUploadException
+import com.bike4mind.kit.studio.RegionEditController
+import com.bike4mind.kit.studio.StudioInput
+import com.bike4mind.kit.studio.StudioSeed
+import com.bike4mind.kit.studio.TrackedGeneration
+import com.bike4mind.kit.studio.VideoInputRole
+import java.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 class MediaGalleryViewModel(private val graph: AppGraph) : ViewModel() {
     val controller = graph.mediaGallery(viewModelScope).also { it.load() }
+
+    /** The create bar; what it starts is followed by [generations], which outlives this screen. */
+    val create = graph.studioCreate(viewModelScope).also { it.loadModels() }
+    val generations = graph.generations.also { it.resume() }
+
+    /** True while a photo uploads for "Start from a photo". */
+    val photoUploading = MutableStateFlow(false)
+
+    /** One-shot problem with a photo, shown once and cleared by the screen. */
+    val photoProblem = MutableStateFlow<Int?>(null)
+
+    /** Uploads [picked] and starts a video from it: the photo becomes the start frame. */
+    fun usePhoto(picked: PickedFile) {
+        viewModelScope.launch {
+            photoUploading.value = true
+            try {
+                val item = graph.photos.upload(picked.file, picked.name, picked.mimeType)
+                create.apply(StudioSeed(GenerationKind.VIDEO, "", listOf(StudioInput(VideoInputRole.FIRST_FRAME, item))))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failed: PhotoUploadException) {
+                photoProblem.value = photoProblem(failed.failure)
+            } finally {
+                photoUploading.value = false
+                picked.file.delete()
+            }
+        }
+    }
+
+    /** "Turn into..." from an open file: hands the seed to the create bar and returns to it. */
+    fun turnInto(seed: StudioSeed) {
+        create.apply(seed)
+        closeAll()
+    }
+
+    /** The generation whose last cancel was refused; the error shows only while that one is still running. */
+    val cancelFailedId = MutableStateFlow<String?>(null)
+
+    fun cancel(generation: TrackedGeneration) {
+        viewModelScope.launch {
+            cancelFailedId.value = try {
+                generations.cancel(generation.id)
+                null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (refused: Exception) {
+                generation.id
+            }
+        }
+    }
+
+    /**
+     * A finished generation opens like a gallery file: the gallery's own entry when the refresh has it (the job's
+     * URL names the storage key, not the file), else one built from the job. A lapsed URL is re-signed by the detail.
+     */
+    fun openResult(generation: TrackedGeneration) {
+        val fileId = generation.resultFileId ?: return
+        val url = generation.resultUrl ?: return
+        controller.state.value.items.firstOrNull { it.id == fileId }?.let {
+            open(it)
+            return
+        }
+        open(
+            MediaItem(
+                id = fileId,
+                kind = generation.handle.kind.mediaKind,
+                fileName = url.substringBefore('?').substringAfterLast('/'),
+                mimeType = "",
+                createdAt = Instant.ofEpochMilli(generation.handle.startedAt),
+                url = url,
+                prompt = generation.handle.prompt,
+            ),
+        )
+    }
 
     /**
      * The files open full screen, the last on top: a lineage chip opens another file over the current one, and back
@@ -103,7 +196,30 @@ class MediaGalleryViewModel(private val graph: AppGraph) : ViewModel() {
         openDetail.value.forEach { it.job.cancel() }
         openDetail.value = emptyList()
     }
+
+    /** The region edit open over the files, if any; [imageUrl] is the one the detail already loaded. */
+    val regionEdit = MutableStateFlow<RegionEditSession?>(null)
+
+    fun editRegions(item: MediaItem, imageUrl: String) {
+        closeRegionEdit()
+        val job = SupervisorJob(viewModelScope.coroutineContext[Job])
+        val scope = CoroutineScope(viewModelScope.coroutineContext + job)
+        regionEdit.value = RegionEditSession(graph.regionEdit(item, scope), imageUrl, job)
+    }
+
+    fun closeRegionEdit() {
+        regionEdit.value?.job?.cancel()
+        regionEdit.value = null
+    }
+
+    /** The edit started: back to the grid, where its tile shows the progress. */
+    fun regionEditStarted() {
+        closeRegionEdit()
+        closeAll()
+    }
 }
+
+class RegionEditSession(val controller: RegionEditController, val imageUrl: String, val job: Job)
 
 /** One open file's controllers, sharing [job]. */
 class MediaDetailSession(
@@ -115,8 +231,8 @@ class MediaDetailSession(
 
 /**
  * The Studio gallery (code name: media): a grid of the user's generated images, video and audio, filterable by
- * kind, newest first, drawn stale-first from the last page seen. Viewer only; creating media is a separate
- * feature. Twin of apps/ios Features/Media/MediaGalleryView.swift.
+ * kind, newest first, drawn stale-first from the last page seen, with the create bar at the bottom and what is being
+ * made above the grid. Twin of apps/ios Features/Media/MediaGalleryView.swift and Features/Studio.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,14 +242,67 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
     val controller = model.controller
     val state by controller.state.collectAsStateWithLifecycle()
     val openDetail by model.openDetail.collectAsStateWithLifecycle()
+    val regionEdit by model.regionEdit.collectAsStateWithLifecycle()
+    val create by model.create.state.collectAsStateWithLifecycle()
+    val generations by model.generations.generations.collectAsStateWithLifecycle()
+    val succeeded by model.generations.succeededCount.collectAsStateWithLifecycle()
+    val cancelFailedId by model.cancelFailedId.collectAsStateWithLifecycle()
+    val cancelFailed = generations.any { it.id == cancelFailedId && !it.phase.isTerminal }
+    var showsSettings by rememberSaveable { mutableStateOf(false) }
+    val photoUploading by model.photoUploading.collectAsStateWithLifecycle()
+    val photoProblem by model.photoProblem.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    val resources = LocalResources.current
+    LaunchedEffect(photoProblem) {
+        val problem = photoProblem ?: return@LaunchedEffect
+        model.photoProblem.value = null
+        snackbar.showSnackbar(resources.getString(problem))
+    }
+    // Something new landed: show it. Saved so a rotation does not refresh again.
+    var seenSucceeded by rememberSaveable { mutableIntStateOf(succeeded) }
+    LaunchedEffect(succeeded) {
+        if (succeeded != seenSucceeded) {
+            seenSucceeded = succeeded
+            controller.refresh()
+        }
+    }
     // Hoisted above the detail branch so closing a file returns to the same scroll position.
     val gridState = rememberLazyGridState()
+
+    regionEdit?.let { edit ->
+        BackHandler(onBack = model::closeRegionEdit)
+        key(edit) {
+            RegionEditScreen(
+                graph = graph,
+                controller = edit.controller,
+                imageUrl = edit.imageUrl,
+                onClose = model::closeRegionEdit,
+                onStarted = model::regionEditStarted,
+            )
+        }
+        return
+    }
 
     openDetail.lastOrNull()?.let { session ->
         BackHandler(onBack = model::close)
         // Keyed so a file opened over another starts with fresh screen state.
         key(session) {
-            MediaDetailScreen(graph = graph, session = session, onBack = model::close, onOpen = model::push)
+            MediaDetailScreen(
+                graph = graph,
+                session = session,
+                onBack = model::close,
+                onOpen = model::push,
+                onEditRegions = { url -> model.editRegions(session.detail.state.value.item, url) },
+                turnInto = { item ->
+                    TurnIntoMenu(
+                        item = item,
+                        current = create.inputs,
+                        images = state.items,
+                        onSeed = model::turnInto,
+                        thumbnail = graph.mediaImages::thumbnail,
+                    )
+                },
+            )
         }
         return
     }
@@ -142,12 +311,46 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.media_title)) },
-                navigationIcon = { TextButton(onClick = onBack, modifier = Modifier.testTag("media-back-btn")) { Text(stringResource(R.string.action_back)) } },
+                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("media-back-btn")) },
             )
         },
+        bottomBar = {
+            StudioCreateBar(
+                state = create,
+                onKind = model.create::selectKind,
+                onModel = model.create::selectModel,
+                onPrompt = model.create::setPrompt,
+                onSubmit = model.create::submit,
+                onSettings = { showsSettings = true },
+                onRemoveInput = model.create::removeInput,
+                photo = {
+                    StudioPhotoButton(
+                        busy = photoUploading,
+                        onPicked = model::usePhoto,
+                        onProblem = { model.photoProblem.value = R.string.studio_photo_read_failed },
+                    )
+                },
+                inputThumbnail = graph.mediaImages::thumbnail,
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
+        if (showsSettings) {
+            StudioSettingsSheet(create, onSet = model.create::setParam, onReset = model.create::resetParams, onDismiss = { showsSettings = false })
+        }
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             KindFilter(selected = state.kind, onSelect = controller::select)
+            if (generations.isNotEmpty()) {
+                GenerationTiles(
+                    generations = generations,
+                    onOpen = model::openResult,
+                    onUseSettings = model.create::useSettings,
+                    onCancel = model::cancel,
+                    onDismiss = { model.generations.dismiss(it.id) },
+                    cancelFailed = cancelFailed,
+                    thumbnail = { generation -> resultThumbnail(graph.mediaImages, generation) },
+                )
+            }
             Box(modifier = Modifier.fillMaxSize()) {
                 when {
                     state.items.isEmpty() && (state.loading || state.loadingMore) -> Centered(tag = "media-loading") {
@@ -313,3 +516,18 @@ internal fun errorMessage(error: MediaError): String = when (error) {
 // iOS lays tiles out adaptively from a 110pt minimum with hairline gaps; these are the nearest spacing steps.
 private val TILE_MIN_SIZE = Spacing.xxl * 2 + Spacing.m
 private val TILE_GAP = Spacing.xs / 2
+
+/** A finished image's preview, loaded like a gallery tile; null for anything else. */
+private suspend fun resultThumbnail(images: MediaImageLoader, generation: TrackedGeneration): Bitmap? {
+    val url = generation.resultUrl ?: return null
+    val item = MediaItem(
+        id = generation.resultFileId ?: generation.id,
+        kind = generation.handle.kind.mediaKind,
+        fileName = "",
+        mimeType = "",
+        createdAt = Instant.ofEpochMilli(generation.handle.startedAt),
+        url = url,
+    )
+    return images.thumbnail(item)
+}
+

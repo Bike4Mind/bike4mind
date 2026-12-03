@@ -1,6 +1,10 @@
-import { secureParameters } from '@bike4mind/utils';
-import { IUserDocument, IFavoriteRepository, FavoriteDocumentType } from '@bike4mind/common';
-import { NotFoundError } from '@bike4mind/utils';
+import {
+  secureParameters,
+  IUserDocument,
+  IFavoriteRepository,
+  FavoriteDocumentType,
+  NotFoundError,
+} from '@bike4mind/common';
 import { z } from 'zod';
 
 const deleteFavoriteParametersSchema = z.object({

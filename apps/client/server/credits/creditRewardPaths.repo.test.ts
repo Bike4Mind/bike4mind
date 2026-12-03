@@ -23,6 +23,7 @@ const REWARD_PATHS: Record<string, string> = {
 const DIRECT_CREDIT_ALLOWLIST: Record<string, string> = {
   'b4m-core/services/src/creditService/addCredits.ts': 'definition',
   'b4m-core/services/src/creditService/index.ts': 'barrel re-export',
+  'b4m-core/services/tsdown.config.ts': 'build entry for the addCredits subpath',
   'b4m-core/services/src/creditService/payCreditReward.ts': 'the metered reward seam itself',
   'b4m-core/services/src/userService/freeCredits.ts': 'freeCredits pool, own budget',
   'b4m-core/services/src/userService/inviteBonus.ts': 'invite bonus, own budget',

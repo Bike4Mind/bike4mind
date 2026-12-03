@@ -140,6 +140,7 @@ describe('the Settings screen', () => {
     expect(agents).toContain('data-testid="orchestration-settings"');
     expect(agents).toContain('data-testid="settings-worktree-default-switch"');
     expect(agents).toContain('data-testid="settings-autofix-attempts-select"');
+    expect(agents).toContain('data-testid="settings-pr-default-automerge-switch"');
   });
 
   it('offers appearance as a three-way choice, and the suggestion switch', () => {

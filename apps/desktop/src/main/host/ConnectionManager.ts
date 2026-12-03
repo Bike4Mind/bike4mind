@@ -33,6 +33,11 @@ export type HostClientEndpoint = {
   onClosed(listener: () => void): void;
   /** True once the window is destroyed; onClosed never fires for a window already gone. */
   isClosed(): boolean;
+  /**
+   * Default true. False for a client with no window (main's own, see main/localHost), which must
+   * never be offered client/* requests: the host would route one to it when no window reported focus.
+   */
+  offersClientRequests?: boolean;
 };
 
 /** Wake and network signals; in Desktop, powerMonitor and `net` (see systemSignals.ts). */
@@ -272,7 +277,7 @@ export class ConnectionManager {
     if (client.isClosed()) return failure(HOST_ERROR_CODES.internalError, 'The window is gone');
     const { state } = host.link;
     if (this.hosts.get(hostId) !== host || !servesMethod(state, method)) {
-      return failure(HOST_ERROR_CODES.capabilityUnavailable, `Host ${hostId} is not connected (${state.status})`, {
+      return failure(HOST_ERROR_CODES.capabilityUnavailable, `${host.label} is not connected (${state.status})`, {
         state: state.status,
       });
     }
@@ -344,10 +349,11 @@ export class ConnectionManager {
     }
     const log = this.options.log ?? (() => undefined);
     // Focus only matters to a host this app serves requests for, so an app offering nothing sends none.
-    const offersClientRequests = (this.clientRequests.capabilitiesFor(hostId) ?? []).length > 0;
+    const offersClientRequests =
+      client.offersClientRequests !== false && (this.clientRequests.capabilitiesFor(hostId) ?? []).length > 0;
     const created = new WindowConnection({
       hostId,
-      open: () => host.link.openClient(client.id),
+      open: () => host.link.openClient(client.id, { offerClientRequests: client.offersClientRequests !== false }),
       deliver: delivery => client.deliver(delivery),
       reportBroken: detail => host.link.reportBroken(detail),
       ...(offersClientRequests

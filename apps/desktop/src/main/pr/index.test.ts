@@ -36,7 +36,9 @@ function register(
 ): PrChatHooks {
   registerPullRequests({
     path: '/unused',
+    reviewsPath: '/unused-reviews',
     autoFixAttemptsPath: '/unused-attempts',
+    automationDefaultsPath: '/unused-defaults',
     chat: chat as never,
     store: { get: async () => session } as never,
     logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } as never,

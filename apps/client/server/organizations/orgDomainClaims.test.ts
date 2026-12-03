@@ -22,14 +22,17 @@ const orgs = vi.hoisted(() => ({ findById: vi.fn() }));
 const txOrder = vi.hoisted(() => ({ events: [] as string[] }));
 const notifyEmail = vi.hoisted(() => vi.fn());
 
-vi.mock('@bike4mind/database', () => ({
-  orgDomainClaimRepository: claims,
+vi.mock('@bike4mind/database/models/infra/admin/OrgDomainClaimModel', () => ({ orgDomainClaimRepository: claims }));
+vi.mock('@bike4mind/database/models/auth/PartnerSignupRuleModel', () => ({
   partnerSignupRuleRepository: partnerRules,
-  disposableDomainRepository: disposable,
-  inboxRepository: inbox,
-  spaceRepository: spaces,
-  userRepository: users,
-  organizationRepository: orgs,
+}));
+vi.mock('@bike4mind/database/models/auth/DisposableDomainModel', () => ({ disposableDomainRepository: disposable }));
+vi.mock('@bike4mind/database/models/social/InboxModel', () => ({ inboxRepository: inbox }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: spaces }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: users }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ organizationRepository: orgs }));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   withTransaction: async (fn: () => Promise<unknown>) => {
     txOrder.events.push('begin');
     const result = await fn();

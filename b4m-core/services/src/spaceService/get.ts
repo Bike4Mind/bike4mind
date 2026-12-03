@@ -1,5 +1,4 @@
-import { ISpaceDocument, ISpaceRepository, IUserDocument, IUserRepository } from '@bike4mind/common';
-import { secureParameters } from '@bike4mind/utils';
+import { ISpaceDocument, ISpaceRepository, IUserDocument, IUserRepository, secureParameters } from '@bike4mind/common';
 import { z } from 'zod';
 import { loadForMember } from './loadForMember';
 

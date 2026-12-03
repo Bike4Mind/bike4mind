@@ -25,7 +25,11 @@ vi.mock('@server/middlewares/baseApi', () => {
 
 const createProject = vi.hoisted(() => vi.fn(async () => ({ id: 'p1', name: 'n', description: 'd' })));
 vi.mock('@bike4mind/services', () => ({ projectService: { createProject } }));
+vi.mock('@bike4mind/services/projectService', () => ({ createProject }));
 vi.mock('@bike4mind/database', () => ({ projectRepository: {}, fabFileRepository: {}, sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: {} }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn(async () => {}) }));
 
 import '@pages/api/projects/index';
@@ -62,6 +66,21 @@ describe('POST /api/projects -- Zod validation', () => {
     const { req, res } = makeReq({ description: 'A project' });
     await expect(mockRefs.postHandler!(req, res)).rejects.toThrow(ZodError);
     expect(createProject).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['spaces', '  '],
+    ['tab and newline', '\t\n'],
+  ])('rejects a whitespace-only name (%s) before reaching the service', async (_label, name) => {
+    const { req, res } = makeReq({ name, description: 'A project' });
+    await expect(mockRefs.postHandler!(req, res)).rejects.toThrow(ZodError);
+    expect(createProject).not.toHaveBeenCalled();
+  });
+
+  it('passes a padded name through untrimmed', async () => {
+    const { req, res } = makeReq({ name: ' Foo ', description: 'A project' });
+    await mockRefs.postHandler!(req, res);
+    expect(createProject.mock.calls[0][1]).toMatchObject({ name: ' Foo ' });
   });
 
   it('accepts a project with no description', async () => {

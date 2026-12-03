@@ -2,7 +2,13 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MiniTavernApi } from '@shared/ipc';
-import { EMPTY_WATCH_SNAPSHOT, type WatchOrchestration, type WatchPending, type WatchSnapshot } from '@shared/watch';
+import {
+  EMPTY_WATCH_SNAPSHOT,
+  UNAVAILABLE_WATCH_SNAPSHOT,
+  type WatchOrchestration,
+  type WatchPending,
+  type WatchSnapshot,
+} from '@shared/watch';
 import { createThemedMount, el, query } from '../chat/orchestrator/testUtils';
 import { MiniTavern } from './MiniTavern';
 
@@ -81,6 +87,14 @@ describe('MiniTavern', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     });
     expect(api.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('says it is connecting, not that there is nothing, while the host is unavailable', async () => {
+    const { api, push } = fakeApi(UNAVAILABLE_WATCH_SNAPSHOT);
+    await themed.render(<MiniTavern api={api} />);
+    expect(el('mini-tavern-title').textContent).toBe("Connecting to this computer's sessions\u2026");
+    await push(EMPTY_WATCH_SNAPSHOT);
+    expect(el('mini-tavern-title').textContent).toBe('No orchestrations yet');
   });
 
   it('collapses to a strip of state dots when tiny', async () => {

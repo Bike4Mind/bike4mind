@@ -6,11 +6,12 @@ import { resolveDefaultEmbeddingModel } from '@server/utils/resolveDefaultEmbedd
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { dataLakeService } from '@bike4mind/services';
-import { isSupportedEmbeddingModel } from '@bike4mind/common';
+import { isSupportedEmbeddingModel, PublicLakeScopeSchema, requestPublicLakeScope } from '@bike4mind/common';
 import { resolveRetrievalLakeScope } from '@bike4mind/server-utils/dataLakes/resolveRetrievalLakeScope';
 import { runLakeSemanticSearch } from '@server/dataLakes/runLakeSemanticSearch';
 import { SEMANTIC_SEARCH_RATE_LIMIT } from '@server/dataLakes/semanticSearchRateLimit';
 import { resolveCallerFollowedLakeIds } from '@server/dataLakes/resolveCallerFollowedLakeIds';
+import { isApiKeyAuth } from '@server/middlewares/apiKeyAuth';
 
 /**
  * POST /api/data-lakes/semantic-search
@@ -57,6 +58,8 @@ import { resolveCallerFollowedLakeIds } from '@server/dataLakes/resolveCallerFol
  *   - embedding_model?: string      - override embedding model (defaults to the admin's
  *                                     `defaultEmbeddingModel`, which is what the corpus was
  *                                     vectorized with; must be a known SupportedEmbeddingModel)
+ *   - public_lakes?: 'all'|'followed' - API key only: with no lake named in `tags`, `all` (default)
+ *                                     keeps unfollowed public lakes, `followed` drops them
  *
  * Returns:
  *   - results: Array<{ chunk_id, file_id, file_name, file_tags, chunk_text, score }>
@@ -190,6 +193,8 @@ const SemanticSearchInput = z.object({
     .string()
     .refine(isSupportedEmbeddingModel, { message: 'embedding_model must be a known SupportedEmbeddingModel' })
     .optional(),
+  // See PUBLIC_LAKES_RETRIEVAL_DESCRIPTION: honoured for an API key only; a browser caller keeps the follow filter.
+  public_lakes: PublicLakeScopeSchema.optional(),
 });
 
 const handler = baseApi({ requiredScopes: DATA_LAKE_QUERY_SCOPES })
@@ -227,14 +232,17 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_QUERY_SCOPES })
       const isAborted = () => clientAborted;
 
       // --- Resolve accessible data lakes (this IS the access gate) ---
-      // Body `tags` naming a lake keep it, followed or not; otherwise unfollowed public lakes drop out.
+      // Body `tags` naming a lake keep it, followed or not; otherwise unfollowed public lakes drop out,
+      // except for an API key that did not ask for `public_lakes: 'followed'`.
       const resolvedScope = await resolveRetrievalLakeScope(req);
-      const scope = dataLakeService.sessionNamesALake(resolvedScope, tags)
-        ? resolvedScope
-        : dataLakeService.dropUnfollowedPublic(
-            resolvedScope,
-            await resolveCallerFollowedLakeIds(req.user!.id, req.logger)
-          );
+      const publicLakeScope = requestPublicLakeScope(isApiKeyAuth(req), parsed.data.public_lakes);
+      const scope =
+        dataLakeService.sessionNamesALake(resolvedScope, tags) || publicLakeScope === 'all'
+          ? resolvedScope
+          : dataLakeService.dropUnfollowedPublic(
+              resolvedScope,
+              await resolveCallerFollowedLakeIds(req.user!.id, req.logger)
+            );
 
       const outcome = await runLakeSemanticSearch(req, {
         query,

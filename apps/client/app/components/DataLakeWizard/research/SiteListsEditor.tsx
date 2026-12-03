@@ -28,6 +28,8 @@ const LIST_HELP: Record<SiteListKey, string> = {
   blocked: 'Subdomains included. Wins over every other setting.',
 };
 
+const REJECTED_SITE_MESSAGE = 'Enter a site name like example.com.';
+
 const normalizeSite = (raw: string): string | null => normalizeDomainEntry(raw) || null;
 
 export const SiteListsEditor: React.FC<SiteListsEditorProps> = ({
@@ -65,6 +67,7 @@ export const SiteListsEditor: React.FC<SiteListsEditorProps> = ({
                 values={lists[key]}
                 onChange={values => onListChange(key, values)}
                 normalize={normalizeSite}
+                rejectedMessage={REJECTED_SITE_MESSAGE}
                 color={color}
                 readOnly={readOnly}
                 helper={LIST_HELP[key]}

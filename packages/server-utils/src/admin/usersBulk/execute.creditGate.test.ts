@@ -72,6 +72,7 @@ describe('bulk set approval allowance', () => {
         openFilterPages: vi.fn(),
         auditSummary: vi.fn(async () => undefined),
         blockEmailDomains: vi.fn(),
+        gradeDetections: vi.fn(),
       }
     );
     expect(result.applied).toBe(0);

@@ -5,8 +5,8 @@ vi.mock('sst', () => ({ Resource: new Proxy({}, { get: () => ({ value: 'test', n
 import { createMocks } from 'node-mocks-http';
 import { makeChain } from './chain';
 
-vi.mock('@bike4mind/database', async importOriginal => ({
-  ...(await importOriginal<Record<string, unknown>>()),
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   withTransaction: async (fn: (session: unknown) => unknown) => fn({}),
 }));
 

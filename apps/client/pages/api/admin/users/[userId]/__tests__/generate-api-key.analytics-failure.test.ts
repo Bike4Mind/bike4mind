@@ -48,9 +48,9 @@ vi.mock('@bike4mind/database', () => ({
 const createUserApiKey = vi.hoisted(() => vi.fn());
 const incrementUserCounter = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@bike4mind/services', () => ({
-  userApiKeyService: { createUserApiKey },
   dataLakeService: {},
 }));
+vi.mock('@bike4mind/services/userApiKeyService', () => ({ createUserApiKey }));
 vi.mock('@bike4mind/services/countersService/incrementUserCounter', () => ({ incrementUserCounter }));
 
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({

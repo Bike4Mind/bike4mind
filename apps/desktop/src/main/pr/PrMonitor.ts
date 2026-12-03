@@ -27,9 +27,11 @@ import {
 } from '@shared/pullRequest';
 import { GhError } from './gh';
 import type { PrBindingStore } from './PrBindingStore';
+import type { ReviewTracker } from './ReviewTracker';
 import type { PrGithub } from './github';
 import { shouldAutoArchive } from './autoArchive';
 import { DEFAULT_AUTO_FIX_ATTEMPTS, parseAutoFixAttempts } from '@shared/autoFixSetting';
+import { PR_AUTOMATION_OPTIONS, type PrAutomationDefaults } from '@shared/prAutomationDefaults';
 import { SHELL_TOOLS, autoFixBudget, planAutoFix } from './autoFix';
 import { desktopMergeReadiness } from './autoMerge';
 import { MAX_BATCH, mergeMethodFor } from './github';
@@ -121,6 +123,10 @@ export interface PrMonitorDeps {
   batchWindowMs?: number;
   /** The Settings attempt budget, read at start and on each tick of the box; the default without it. */
   autoFixAttempts?: () => Promise<number>;
+  /** The Settings defaults a newly bound PR's automations start from; all off without it. */
+  automationDefaults?: () => Promise<PrAutomationDefaults>;
+  /** Review sub-sessions' GitHub outcome, fed the same tool and turn events; see ReviewTracker. */
+  reviews?: ReviewTracker;
 }
 
 /** Reads that land within this long of each other go to GitHub as one query; see readTogether. */
@@ -278,6 +284,7 @@ export class PrMonitor {
    * one can bind; see pullRequestFromShell.
    */
   observeToolEnd(sessionId: string, call: ChatToolCall): void {
+    this.deps.reviews?.observeToolEnd(sessionId, call);
     if (!SHELL_TOOLS.has(call.name) || call.status !== 'done') return;
     const command = typeof call.input.command === 'string' ? call.input.command : '';
     const ref = pullRequestFromShell(command, call.preview ?? '');
@@ -289,6 +296,20 @@ export class PrMonitor {
     if (isBindingCommand(command) && EXITED_CLEANLY.test(call.preview ?? '')) {
       void this.lookUpAfterShell(sessionId).catch(err => this.deps.logger.warn(`PR: branch lookup failed: ${err}`));
     }
+  }
+
+  /** A tool call started, or parked at the approval gate. Only review tracking cares. */
+  observeToolStart(sessionId: string, call: ChatToolCall): void {
+    this.deps.reviews?.observeToolStart(sessionId, call);
+  }
+
+  get reviews(): ReviewTracker | undefined {
+    return this.deps.reviews;
+  }
+
+  /** When the pause GitHub's rate limit set ends (ms since epoch); 0 when none. */
+  readsPausedUntil(): number {
+    return this.pausedUntil;
   }
 
   /** The user pasted a URL. Always replaces what was there, unless auto-merge is armed on it. */
@@ -342,6 +363,8 @@ export class PrMonitor {
    * or agent chose, until that one is merged or closed.
    */
   protected async bind(sessionId: string, ref: PrRef, source: PrBindingSource): Promise<void> {
+    // Any bind, kept or not, says this session works on `ref` as its author, not as a reviewer.
+    this.deps.reviews?.observeBinding(sessionId, ref);
     const current = await this.deps.store.get(sessionId);
     const explicit = isExplicitBinding(source);
     if (current && samePullRequest(current, ref)) {
@@ -366,7 +389,10 @@ export class PrMonitor {
     if (contested && this.pinned(sessionId, current) && !this.live.get(sessionId)?.snapshot) {
       await this.read(sessionId);
     }
-    if (current && !explicit && !current.dismissed && (this.armed(current) || this.pinned(sessionId, current))) {
+    // A finished PR has nothing left to automate, so its options no longer hold the binding.
+    const holding =
+      current && (this.armed(current) ? !this.finished(sessionId, current) : this.pinned(sessionId, current));
+    if (current && !explicit && !current.dismissed && holding) {
       this.deps.logger.debug(`PR: kept #${current.number} on ${sessionId}; it has automation armed or was chosen`);
       return;
     }
@@ -377,6 +403,36 @@ export class PrMonitor {
     this.deps.logger.debug(`PR: bound ${sessionId} to ${ref.url} (${source})`);
     await this.publish(sessionId);
     void this.read(sessionId);
+    void this.applyAutomationDefaults(sessionId, binding).catch(err =>
+      this.deps.logger.warn(`PR: could not apply automation defaults: ${err}`)
+    );
+  }
+
+  /**
+   * Switch on what Settings says a new PR starts with, through setOption as if each box were
+   * ticked. Waits for the first read so a PR already merged or closed gets nothing, and skips a
+   * binding replaced meanwhile. A refused auto-merge shows its reason under the unchecked box.
+   */
+  protected async applyAutomationDefaults(sessionId: string, bound: PrBinding): Promise<void> {
+    const read = this.deps.automationDefaults;
+    if (!read) return;
+    const defaults = await read();
+    const wanted = PR_AUTOMATION_OPTIONS.filter(option => defaults[option]);
+    if (wanted.length === 0) return;
+    await this.read(sessionId);
+    for (const option of wanted) {
+      const current = await this.deps.store.get(sessionId);
+      if (!current || current.dismissed || current.boundAt !== bound.boundAt || !samePullRequest(current, bound)) {
+        return;
+      }
+      if (this.finished(sessionId, current)) return;
+      if (current[option] === true) continue;
+      const result = await this.setOption(sessionId, option, true);
+      if (!result.ok && option === 'autoMerge') {
+        this.entry(sessionId).mergeError = `Auto-merge was not turned on: ${result.error}`;
+        await this.publish(sessionId);
+      }
+    }
   }
 
   /** A PR the user or agent chose, and not known to be finished; a follow-up PR may replace a merged one. */
@@ -659,6 +715,7 @@ export class PrMonitor {
    * read already in hand; and since the turn may have pushed, the next read comes soon.
    */
   turnSettled(sessionId: string): void {
+    this.deps.reviews?.turnSettled(sessionId);
     const live = this.live.get(sessionId);
     if (!live) return;
     if (live.autoFix?.status === 'waiting' && live.snapshot) {
@@ -675,6 +732,7 @@ export class PrMonitor {
 
   /** The conversation was deleted. */
   async forget(sessionId: string): Promise<void> {
+    await this.deps.reviews?.forget(sessionId);
     this.disarm(sessionId);
     this.live.delete(sessionId);
     this.branchLookups.delete(sessionId);
@@ -684,6 +742,7 @@ export class PrMonitor {
 
   dispose(): void {
     this.disposed = true;
+    this.deps.reviews?.dispose();
     for (const sessionId of this.live.keys()) this.disarm(sessionId);
     if (this.batchTimer) clearTimeout(this.batchTimer);
     this.batchTimer = undefined;

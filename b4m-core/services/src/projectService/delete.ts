@@ -1,5 +1,11 @@
-import { IFabFileRepository, IProjectRepository, ISessionRepository, IUserRepository } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
+import {
+  IFabFileRepository,
+  IProjectRepository,
+  ISessionRepository,
+  IUserRepository,
+  NotFoundError,
+  secureParameters,
+} from '@bike4mind/common';
 import { z } from 'zod';
 import { revokeFromProject } from '../sharingService';
 import { projectAccessRecipients } from '../sharingService/projectGrantor';

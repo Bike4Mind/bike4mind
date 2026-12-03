@@ -177,7 +177,11 @@ afterEach(() => {
   host = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  window.localStorage.removeItem(BROWSER_OPEN_KEY);
 });
+
+/** agentBrowser.ts's per-conversation open list. */
+const BROWSER_OPEN_KEY = 'b4m.browserPane.openSessions';
 
 const el = (testId: string) => {
   const found = document.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
@@ -254,6 +258,8 @@ describe('local model and history reachability', () => {
   });
 
   it('opens a Code history result from Chat mode, hiding the previous consent switch until it has loaded', async () => {
+    // The pane is per conversation, so it is already open in the one the result opens.
+    window.localStorage.setItem(BROWSER_OPEN_KEY, JSON.stringify(['second']));
     await renderShell();
     expect(el('chat-session-title').textContent).toBe('First');
     // Web conversations stay out of the primary Chat and Code navigation.

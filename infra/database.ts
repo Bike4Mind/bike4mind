@@ -11,7 +11,7 @@ const migrator = new sst.aws.Function('DatabaseMigrator', {
   handler: 'apps/workers/src/database/manageDatabase.updateDatabase',
   runtime: 'nodejs24.x',
   timeout: '15 minutes',
-  memory: '512 MB',
+  memory: '1024 MB',
   link: [...allSecrets, fabFileBucket, generatedImagesBucket, appFilesBucket],
   environment: {
     ...DEFAULT_LAMBDA_ENVIRONMENT,

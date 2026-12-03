@@ -101,7 +101,7 @@ async function fetchEventMetrics(filters: EventMetricsFilters): Promise<EventMet
         userTags: log.userTags,
       },
       counterValue: log.counterValue,
-      metadata: log.metadata,
+      ...(log.metadata != null && { metadata: log.metadata }),
     };
   });
 
@@ -111,6 +111,14 @@ async function fetchEventMetrics(filters: EventMetricsFilters): Promise<EventMet
   }
 
   return metrics;
+}
+
+// The cache round-trip stores an absent metadata as null, so payloads cached before the key was
+// omitted at fetch time still hold null. Dropping it here keeps fresh and cached reads the same shape.
+function withoutNullMetadata(metric: EventMetricResponse): EventMetricResponse {
+  if (metric.metadata != null) return metric;
+  const { metadata: _metadata, ...rest } = metric;
+  return rest;
 }
 
 /**
@@ -149,7 +157,7 @@ const handler = adminApi({ adminPermissions: { GET: 'support:read' }, requiredSc
         logger: req.logger,
       });
 
-      return res.json(metrics.map(withoutPromptText));
+      return res.json(metrics.map(withoutNullMetadata).map(withoutPromptText));
     } catch (error) {
       req.logger.error('Error fetching event metrics', { error });
       return res.status(500).json({

@@ -29,7 +29,7 @@ import {
   featureAdoptionResponseSchema,
 } from '@client/app/utils/featureAdoption';
 import {
-  ADOPTION_GROUP_LIMIT,
+  ADOPTION_USER_LIMIT,
   adoptionPipeline,
   adoptionWindow,
   getAdoptionReceipts,
@@ -204,14 +204,35 @@ describe('feature adoption ledger aggregation', () => {
   });
 
   it('fails explicitly rather than returning truncated cohorts and keeps query budgets', () => {
-    expect(adoptionPipeline(query, window).at(-1)).toEqual({ $limit: ADOPTION_GROUP_LIMIT + 1 });
-    const groups = Array.from({ length: ADOPTION_GROUP_LIMIT + 1 }, () => ({
-      _id: { userId: 'u', feature: 'chat' as const, previous: false },
+    expect(adoptionPipeline(query, window).at(-1)).toEqual({ $limit: ADOPTION_USER_LIMIT + 1 });
+    const groups = Array.from({ length: ADOPTION_USER_LIMIT + 1 }, (_, i) => ({
+      _id: { userId: `u${i}`, feature: 'chat' as const, previous: false },
       operations: 1,
     }));
     expect(() => summarizeAdoption(query, window, groups, new Map(), { staffRegex: null, testDomains: [] })).toThrow(
-      'Too many user groups'
+      'Too many users'
     );
+  });
+
+  it('caps distinct users, not user-feature-period groups', async () => {
+    // Every user in both periods for every feature: more groups than users, which the cap must not count.
+    const users = Array.from({ length: 3 }, () => String(new mongoose.Types.ObjectId()));
+    for (const userId of users) {
+      for (const feature of ['chat', 'image_generation']) {
+        await seed(`${userId}-${feature}-previous`, '2026-06-03', { userId, feature });
+        await seed(`${userId}-${feature}-current`, '2026-06-10', { userId, feature });
+      }
+    }
+    const rows = await UsageEvent.aggregate(adoptionPipeline(query, window));
+    expect(rows).toHaveLength(users.length);
+    expect(rows.flatMap(row => row.groups)).toHaveLength(users.length * 4);
+    const groups = Array.from({ length: ADOPTION_USER_LIMIT + 1 }, (_, i) => ({
+      _id: { userId: 'u', feature: 'chat' as const, previous: i % 2 === 0 },
+      operations: 1,
+    }));
+    expect(() =>
+      summarizeAdoption(query, window, groups, new Map(), { staffRegex: null, testDomains: [] })
+    ).not.toThrow();
   });
 });
 
@@ -438,18 +459,20 @@ describe('feature operation telemetry', () => {
   });
 
   it('bounds the outcome aggregation like the ledger one', () => {
-    expect(outcomesPipeline(query, window).at(-1)).toEqual({ $limit: ADOPTION_GROUP_LIMIT + 1 });
+    expect(outcomesPipeline(query, window).at(-1)).toEqual({ $limit: ADOPTION_USER_LIMIT + 1 });
     expect(outcomesPipeline({ ...query, client: 'desktop' }, window)[0]).toMatchObject({
       $match: { client: 'desktop' },
     });
   });
 
-  it('groups outcomes per user, feature and period so mixed outcomes do not outnumber the ledger groups', async () => {
+  it('returns one outcome document per user whatever the mix of outcomes', async () => {
     await operation('ok', '2026-06-10', { outcome: 'succeeded' });
     await operation('stopped', '2026-06-10', { outcome: 'stopped' });
     await operation('failed', '2026-06-10', { outcome: 'failed', outcomeReason: 'timeout' });
     await operation('pending', '2026-06-11');
-    expect(await FeatureOperation.aggregate(outcomesPipeline(query, window))).toHaveLength(1);
+    const rows = await FeatureOperation.aggregate(outcomesPipeline(query, window));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].groups).toHaveLength(1);
   });
 
   it('settles a jobs-backed request attempt whose job finished before the attempt row existed', async () => {

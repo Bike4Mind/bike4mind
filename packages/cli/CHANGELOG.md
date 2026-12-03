@@ -1,5 +1,15 @@
 # @bike4mind/cli
 
+## 5.2.0
+
+### Minor Changes
+
+- [#9235](https://github.com/Bike4Mind/bike4mind/pull/9235) [`a9105f0`](https://github.com/Bike4Mind/bike4mind/commit/a9105f055407c3ea042eada90eb22f526c7270d6) Thanks [@ken-b4m](https://github.com/ken-b4m)! - server-advertised tool manifest for overlay MCP tools
+
+### Patch Changes
+
+- [#9243](https://github.com/Bike4Mind/bike4mind/pull/9243) [`24a7a20`](https://github.com/Bike4Mind/bike4mind/commit/24a7a20713dead6d56d63e5c9e8d593f6ea157eb) Thanks [@bike4mind-release-bot](https://github.com/apps/bike4mind-release-bot)! - raise overrides past new high/critical advisories
+
 ## 5.1.0
 
 ### Minor Changes

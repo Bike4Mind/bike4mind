@@ -54,6 +54,14 @@ function toViewAgent(agent: AgentView): ViewAgent {
         ...(agent.pr.stale && { stale: true }),
       },
     }),
+    ...(agent.review && {
+      review: {
+        kind: agent.review.kind,
+        number: agent.review.pr.number,
+        repo: `${agent.review.pr.owner}/${agent.review.pr.repo}`,
+        ...('stale' in agent.review && agent.review.stale && { stale: true }),
+      },
+    }),
     ...(agent.usdCost !== undefined && { usdCost: agent.usdCost }),
     ...(agent.credits !== undefined && { credits: agent.credits }),
     ...(agent.plan && { plan: agent.plan }),

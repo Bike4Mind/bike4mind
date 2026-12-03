@@ -57,6 +57,20 @@ vi.mock('@bike4mind/utils', async importOriginal => {
     getSettingsValue: (name: string) => (name === 'enforceCredits' ? m.enforce : undefined),
   };
 });
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
+  getSettingsMap: async () => ({}),
+  getSettingsValue: (name: string) => (name === 'enforceCredits' ? m.enforce : undefined),
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
+  organizationRepository: { findById: m.findOrg, incrementCredits: m.orgIncrement },
+}));
+vi.mock('@bike4mind/services/organizationService/orgAuthority', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/services/organizationService/orgAuthority')>()),
+  isCurrentOrgMember: m.isMember,
+}));
 vi.mock('@bike4mind/services', async () => ({
   apiKeyService: { getEffectiveApiKey: async () => 'sk-test' },
   creditService: {

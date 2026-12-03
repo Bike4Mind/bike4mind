@@ -8,7 +8,6 @@ import {
   type RateLimitCounter,
 } from '@bike4mind/server-utils/utils/apiKeyRateLimitCheck';
 import { emitMetric } from '@bike4mind/server-utils/utils/cloudwatch';
-import { StandardUnit } from '@aws-sdk/client-cloudwatch';
 import { ApiKeyScope, API_KEY_RATE_LIMIT_HEADER_NAMES, isShadowTier, TooManyRequestsError } from '@bike4mind/common';
 import { persistedIsAdmin } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveRouteTemplate } from '@bike4mind/server-utils/utils/resolveRouteTemplate';
@@ -101,7 +100,7 @@ export const apiKeyRateLimit =
             'RateLimitHit',
             1,
             { productId: req.apiKeyInfo.productId },
-            StandardUnit.Count
+            'Count'
           );
         }
         throw new TooManyRequestsError(result.error || 'Rate limit exceeded', rateLimitRefusalInfo(result));

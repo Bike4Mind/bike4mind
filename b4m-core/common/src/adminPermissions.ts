@@ -23,30 +23,30 @@ export const AdminPermissionsSchema = z
 export type AdminPermissionId = z.infer<typeof AdminPermissionSchema>;
 
 /**
- * Permissions the full-admin flag does not imply; only a holder can grant or revoke one
- * (assertCanChangeExplicitOnlyPermissions), and holding one alone grants no admin access.
+ * Permissions only a holder can grant or revoke (assertCanChangeHolderGrantedPermissions), so a delegated admin
+ * without one cannot hand it out. Holding one alone grants no admin access. Full admins hold them like any other.
  */
-export const EXPLICIT_ONLY_ADMIN_PERMISSIONS = [
+export const HOLDER_GRANTED_ADMIN_PERMISSIONS = [
   'credits:self_grant',
   'credits:approve_self_grant',
 ] as const satisfies readonly AdminPermissionId[];
 
-export const isExplicitOnlyAdminPermission = (permission: string): boolean =>
-  (EXPLICIT_ONLY_ADMIN_PERMISSIONS as readonly string[]).includes(permission);
+export const isHolderGrantedAdminPermission = (permission: string): boolean =>
+  (HOLDER_GRANTED_ADMIN_PERMISSIONS as readonly string[]).includes(permission);
 
-const ADMIN_ACCESS_PERMISSIONS = ADMIN_PERMISSIONS.filter(permission => !isExplicitOnlyAdminPermission(permission));
+const ADMIN_ACCESS_PERMISSIONS = ADMIN_PERMISSIONS.filter(permission => !isHolderGrantedAdminPermission(permission));
 
 /**
- * Refuses a change that adds or removes an explicit-only permission the actor does not hold themselves, so a
+ * Refuses a change that adds or removes a holder-granted permission the actor does not hold themselves, so a
  * second account of the same person cannot hand one out. `before` and `after` are effective permission sets
  * (direct grants plus role permissions).
  */
-export function assertCanChangeExplicitOnlyPermissions(
+export function assertCanChangeHolderGrantedPermissions(
   actor: AdminIdentity | null | undefined,
   before: readonly string[],
   after: readonly string[]
 ): void {
-  const changed = EXPLICIT_ONLY_ADMIN_PERMISSIONS.filter(
+  const changed = HOLDER_GRANTED_ADMIN_PERMISSIONS.filter(
     permission => before.includes(permission) !== after.includes(permission)
   );
   const missing = changed.filter(permission => !hasAdminPermission(actor, permission));
@@ -145,11 +145,11 @@ export type AdminIdentity = {
 
 /**
  * Effective = direct grants UNION role permissions; a user whose roles were not resolved has only the former.
- * Full admins hold every permission except the EXPLICIT_ONLY_ADMIN_PERMISSIONS.
+ * Full admins hold every permission.
  */
 export function hasAdminPermission(user: AdminIdentity | null | undefined, permission: AdminPermissionId): boolean {
   return (
-    (user?.isAdmin === true && !isExplicitOnlyAdminPermission(permission)) ||
+    user?.isAdmin === true ||
     user?.adminPermissions?.includes(permission) === true ||
     user?.roleAdminPermissions?.includes(permission) === true
   );

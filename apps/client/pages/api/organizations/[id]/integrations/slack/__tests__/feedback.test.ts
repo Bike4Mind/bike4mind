@@ -36,7 +36,9 @@ vi.mock('@bike4mind/database/infra', () => ({
   SlackFeedbackChannel: { updateOne: m.update, find: () => ({ select: () => ({ lean: m.list }) }) },
   slackAuditLogRepository: { createLog: m.audit },
 }));
-vi.mock('@bike4mind/database', () => ({ organizationRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: (...a: unknown[]) => m.org(...a) },
+}));
 vi.mock('@bike4mind/server-utils/security/tokenEncryption', () => ({ decryptToken: (token: string) => token }));
 vi.mock('@server/integrations/slack/reactionFeedback', () => ({
   getFeedbackDestinations: () => [

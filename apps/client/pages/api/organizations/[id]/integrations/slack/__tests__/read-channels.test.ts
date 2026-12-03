@@ -54,7 +54,9 @@ vi.mock('@bike4mind/database/infra', () => ({
     disableAppReadByChannelId: (...a: unknown[]) => mockDisableAppRead(...a),
   },
 }));
-vi.mock('@bike4mind/database', () => ({ organizationRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: (...a: unknown[]) => mockOrgFindById(...a) },
+}));
 
 vi.mock('@bike4mind/server-utils/security/tokenEncryption', () => ({
   decryptToken: (value: string | null | undefined) => (value ? `decrypted:${value}` : null),
