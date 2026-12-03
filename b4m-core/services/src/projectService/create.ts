@@ -7,13 +7,14 @@ import {
   withoutOrgApiKeyReach,
   BadRequestError,
   secureParameters,
+  ProjectNameSchema,
 } from '@bike4mind/common';
 import { z } from 'zod';
 import { distinctIdCount } from '../utils/objectIds';
 import { AttachableItem, assertCanAttachToProject } from './attachGate';
 
 const createProjectSchema = z.object({
-  name: z.string().min(1),
+  name: ProjectNameSchema,
   description: z.string().optional(),
   organizationId: z.string().optional(),
   sessionIds: z.array(z.string()).optional(),

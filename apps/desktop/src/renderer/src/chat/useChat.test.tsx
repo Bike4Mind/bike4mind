@@ -3,6 +3,7 @@ import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
+  ChatAttachment,
   ChatSession,
   ChatSessionSummary,
   ChatStreamEvent,
@@ -2023,6 +2024,25 @@ describe('refused send', () => {
       expect(conversation.sendError).toBe('No local model is available.');
       expect(conversation.messages).toEqual([]);
       expect(conversation.returned?.messages.map(message => message.text)).toEqual(['keep this draft']);
+    });
+
+    it('keeps the files of a local-copy question left open by switching chats', async () => {
+      function Switchable({ id }: { id: string }) {
+        conversation = useConversation(id, () => {});
+        return null;
+      }
+      const file = { id: 'att-1', kind: 'text', name: 'a.txt', mediaType: 'text/plain', byteSize: 1 } as ChatAttachment;
+      sendMessage.mockResolvedValue({ ok: false, error: 'Too large.', localCopy: 'attachment' });
+      await act(async () => root.render(<Switchable id="s1" />));
+      await act(async () => {
+        await conversation.send('read this', [file]);
+      });
+      expect(conversation.localCopy?.attachments).toEqual([file]);
+
+      await act(async () => root.render(<Switchable id="s2" />));
+      await act(async () => root.render(<Switchable id="s1" />));
+      expect(conversation.returned?.attachments).toEqual([file]);
+      expect(conversation.returned?.messages.map(message => message.text)).toEqual(['read this']);
     });
 
     it('reports true when main accepts the turn', async () => {

@@ -237,7 +237,7 @@ function changedFilesSince(mergeBase) {
 export function readPackageDirs(filters = []) {
   let out;
   try {
-    out = execFileSync('pnpm', ['exec', 'turbo', 'ls', ...filters, '--output=json'], {
+    out = execFileSync('pnpm', ['--silent', 'exec', 'turbo', 'ls', ...filters, '--output=json'], {
       cwd: repoRoot,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -246,8 +246,24 @@ export function readPackageDirs(filters = []) {
     const reason = String(error.stderr ?? '').trim() || error.message;
     throw new Error(`\`turbo ls\` failed (is \`pnpm install\` done?)\n${reason}`);
   }
-  const { packages } = JSON.parse(out.slice(out.indexOf('{')));
+  return parseTurboLs(out);
+}
+
+// pnpm can print warnings to stdout ahead of the JSON (its engine warning even contains braces), so
+// parsing starts at the first line that opens an object.
+export function parseTurboLs(out) {
+  const start = out.search(/^\{\s*$/m);
+  if (start === -1) throw new Error(`\`turbo ls\` printed no JSON object:\n${out.trim()}`);
+  const { packages } = JSON.parse(out.slice(start));
   return Object.fromEntries(packages.items.map(({ name, path }) => [name, path]));
+}
+
+// Null when the running Node major meets .nvmrc, else a one-line notice.
+export function nodeVersionNotice(nvmrc, version = process.versions.node) {
+  const wanted = Number.parseInt(String(nvmrc).trim().replace(/^v/, ''), 10);
+  const current = Number.parseInt(version, 10);
+  if (!Number.isFinite(wanted) || current >= wanted) return null;
+  return `verify: running on Node ${version}, but .nvmrc pins ${wanted}; switch with \`nvm use\` if checks misbehave.`;
 }
 
 // Worktrees on one machine share a content-addressed turbo cache; a per-worktree one rebuilds every
@@ -281,6 +297,9 @@ function run(command, args, dry) {
 
 function main() {
   const options = parseArgs(process.argv.slice(2));
+  const nvmrc = join(repoRoot, '.nvmrc');
+  const notice = existsSync(nvmrc) ? nodeVersionNotice(readFileSync(nvmrc, 'utf8')) : null;
+  if (notice) console.warn(notice);
   const base = process.env.TURBO_SCM_BASE || 'origin/main';
 
   let mergeBase;
