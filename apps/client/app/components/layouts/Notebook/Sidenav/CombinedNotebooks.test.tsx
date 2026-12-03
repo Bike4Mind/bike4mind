@@ -71,8 +71,9 @@ vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: () => ({ currentUser: { id: 'user-1', createdAt: '2020-01-01T00:00:00Z' } }),
 }));
 
+let mockAgentsEnabled = false;
 vi.mock('@client/app/hooks/useFeatureEnabled', () => ({
-  useFeatureEnabled: () => ({ isFeatureEnabled: () => false }),
+  useFeatureEnabled: () => ({ isFeatureEnabled: () => mockAgentsEnabled }),
 }));
 
 vi.mock('@client/app/hooks/useIsMobile', () => ({
@@ -206,6 +207,7 @@ const emptyInfiniteQuery = {
 // Setup
 beforeEach(() => {
   vi.clearAllMocks();
+  mockAgentsEnabled = false;
   mockUseGetSharedSessions.mockReturnValue(emptyInfiniteQuery);
   mockUseGetFavoriteSessions.mockReturnValue({ data: undefined, isFetching: false });
   mockUseGetAgents.mockReturnValue({ data: undefined, isLoading: false });
@@ -313,6 +315,55 @@ describe('CombinedNotebooks - search empty state', () => {
     });
     renderComponent();
     search('Session');
+    expect(screen.queryByTestId('notebook-search-empty-state')).toBeNull();
+  });
+
+  it.each([
+    [
+      'a favorite',
+      () => mockUseGetFavoriteSessions.mockReturnValue({ data: [makeSession('fav-1')], isFetching: false }),
+    ],
+    [
+      'a project',
+      () =>
+        mockUseSearchProjects.mockReturnValue({
+          data: { pages: [{ data: [makeProject('project-1', [])], hasMore: false }] },
+          isLoading: false,
+        }),
+    ],
+    [
+      'an agent',
+      () => {
+        mockAgentsEnabled = true;
+        mockUseGetAgents.mockReturnValue({
+          data: [{ id: 'agent-1', name: 'Agent agent-1', triggerWords: [] }],
+          isLoading: false,
+        });
+      },
+    ],
+  ])('does not show it when only %s matches', (_label, arrange) => {
+    arrange();
+    renderComponent();
+    search('1');
+    expect(screen.queryByTestId('notebook-search-empty-state')).toBeNull();
+  });
+
+  it('shows it when the notebooks filter hides the only match, a project', async () => {
+    mockUseSearchProjects.mockReturnValue({
+      data: { pages: [{ data: [makeProject('project-1', [])], hasMore: false }] },
+      isLoading: false,
+    });
+    renderComponent();
+    await openFiltersPanel();
+    fireEvent.click(screen.getByTestId('sidenav-filter-notebooks'));
+    search('project');
+    expect(await screen.findByTestId('notebook-search-empty-state')).toBeInTheDocument();
+  });
+
+  it('does not show it when a session query failed', () => {
+    mockUseGetOwnSessions.mockReturnValue({ ...emptyInfiniteQuery, isError: true });
+    renderComponent();
+    search('zzqx');
     expect(screen.queryByTestId('notebook-search-empty-state')).toBeNull();
   });
 
