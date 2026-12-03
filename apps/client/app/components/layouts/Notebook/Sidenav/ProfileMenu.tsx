@@ -28,6 +28,7 @@ import { useDesktopPromoEnabled } from '@client/app/hooks/useDesktopPromoEnabled
 import { usePreferenceArenaEnabled } from '@client/app/hooks/usePreferenceArenaEnabled';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
 import { useIsMobile, useIsTablet } from '@client/app/hooks/useIsMobile';
+import { VIEWPORT_ABOVE_COOKIE_BANNER } from '@client/app/utils/cookieBannerSpace';
 import { useEntitlements } from '@client/app/hooks/data/entitlements';
 import { filterVisiblePremiumNavItems } from '@client/app/utils/premiumNav';
 import { premiumNavItems } from '@client/app/premium-generated/premiumNavItems.generated';
@@ -460,8 +461,9 @@ const ProfileMenu = () => {
             left: 0,
             right: 0,
             zIndex: 10001,
-            // The inline More list can add seven rows; scroll rather than push the top off a short screen.
-            ...(isPhone && { maxHeight: 'calc(100dvh - 96px)', overflowY: 'auto' }),
+            // The inline More list adds several rows; scroll rather than push the top off a short screen.
+            // 96px clears the 8px gap, the 56px account chip and the footer's bottom padding (24px in a PWA).
+            ...(isPhone && { maxHeight: `calc(${VIEWPORT_ABOVE_COOKIE_BANNER} - 96px)`, overflowY: 'auto' }),
           })}
         >
           <Stack sx={{ gap: 1, p: 0.5 }}>
@@ -736,8 +738,8 @@ const ProfileMenu = () => {
                 aria-label={t('common.more', 'More')}
                 onKeyDown={handleFlyoutKeyDown}
                 sx={theme2 => ({
-                  // 12px, one step softer than the main panel's 8px: the flyout floats clear of
-                  // the panel rather than reading as part of it.
+                  // 12px, one step softer than the main panel's 8px, so the flyout reads as its own
+                  // surface whether it floats beside the panel or sits inline inside it on a phone.
                   ...menuSurfaceSx(theme2, '12px'),
                   // Beside the panel it needs ~580px, so on a phone it expands inline under More instead.
                   ...(isPhone

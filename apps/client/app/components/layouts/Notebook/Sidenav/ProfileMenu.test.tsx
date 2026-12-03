@@ -615,6 +615,20 @@ describe.each([
     }
   });
 
+  it(phone ? 'caps the panel above the cookie bar and scrolls' : 'leaves the panel height uncapped', () => {
+    openMore();
+    const panel = screen.getByTestId('profile-menu-panel');
+    if (phone) {
+      expect(panel).toHaveStyle({
+        maxHeight: 'calc(calc(100dvh - var(--cookie-banner-height, 0px)) - 96px)',
+        overflowY: 'auto',
+      });
+    } else {
+      expect(getComputedStyle(panel).maxHeight).toBe('none');
+      expect(getComputedStyle(panel).overflowY).not.toBe('auto');
+    }
+  });
+
   it('opens with Enter or ArrowRight and closes with ArrowLeft or Escape back onto More', () => {
     const more = openMore();
     fireEvent.keyDown(more, { key: 'ArrowRight' });
