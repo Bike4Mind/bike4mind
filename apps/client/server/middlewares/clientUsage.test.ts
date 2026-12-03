@@ -7,7 +7,9 @@ const mocks = vi.hoisted(() => ({
   isApiKeyAuth: vi.fn(() => false),
 }));
 
-vi.mock('@bike4mind/database', () => ({ User: { updateOne: mocks.updateOne } }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { updateOne: mocks.updateOne },
+}));
 vi.mock('@server/middlewares/apiKeyAuth', () => ({ isApiKeyAuth: mocks.isApiKeyAuth }));
 
 import {

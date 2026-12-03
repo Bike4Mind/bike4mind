@@ -18,6 +18,7 @@ const m = vi.hoisted(() => ({
   getQueueAttributes: vi.fn(),
   getDlqRegistry: vi.fn(),
   loggerError: vi.fn(),
+  loadUnreviewedCaseBriefs: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -44,12 +45,17 @@ vi.mock('../utils/dlqRegistry', () => ({
   getDlqUrl: (label: string) => `https://sqs.test/${label}`,
 }));
 vi.mock('../utils/sqs', () => ({ getQueueAttributes: m.getQueueAttributes }));
+vi.mock('../security/detectionCaseBrief/unreviewedCaseBriefs', () => ({
+  loadUnreviewedCaseBriefs: m.loadUnreviewedCaseBriefs,
+  isLikelyAbuse: ({ brief }: { brief: { conclusion: string } }) => brief.conclusion === 'likely_abuse',
+}));
 
 import {
   ADMIN_ACTION_COUNTERS,
   computeAdminActionCounts,
   computeAdminActionOldest,
   resetDeadLetterCountCacheForTests,
+  resetLikelyAbuseCountCacheForTests,
 } from './actionCounts';
 
 const NOW = new Date('2026-11-09T12:00:00.000Z');
@@ -58,6 +64,7 @@ const fullAdmin = { id: 'admin', isAdmin: true };
 beforeEach(() => {
   vi.clearAllMocks();
   resetDeadLetterCountCacheForTests();
+  resetLikelyAbuseCountCacheForTests();
   for (const fn of [
     m.countWaiting,
     m.countPendingReview,
@@ -77,6 +84,7 @@ beforeEach(() => {
   m.countUnreviewed.mockResolvedValue(1);
   m.getDlqRegistry.mockReturnValue([{ label: 'a' }, { label: 'b' }, { label: 'c' }]);
   m.getQueueAttributes.mockResolvedValue({ approximateMessageCount: 1, approximateNotVisibleCount: 5 });
+  m.loadUnreviewedCaseBriefs.mockResolvedValue({ cases: [], accounts: new Map(), truncated: false });
 });
 
 describe('computeAdminActionCounts access gating', () => {
@@ -127,6 +135,7 @@ describe('computeAdminActionCounts access gating', () => {
     expect(Object.keys(counts).sort()).toEqual(
       [
         'heldSignupGrants',
+        'likelyAbuseDetections',
         'modelLifecycle',
         'publishedPages',
         'signupDomainHolds',
@@ -259,5 +268,101 @@ describe('dead letters count', () => {
 
     await computeAdminActionCounts(settingsManager, 's', new Date(NOW.getTime() + 60_000));
     expect(m.getQueueAttributes).toHaveBeenCalledTimes(6);
+  });
+});
+
+describe('likelyAbuseDetections count', () => {
+  const moderator = { id: 'r', isAdmin: false, adminPermissions: ['users:moderate'] };
+  const brief = (conclusion: string) => ({ brief: { conclusion } });
+  const briefs = (cases: unknown[], deviceBaselineFailed = false) => ({
+    cases,
+    accounts: new Map(),
+    truncated: false,
+    deviceBaselineFailed,
+  });
+
+  it('counts only ungraded detections whose brief concludes likely_abuse', async () => {
+    m.loadUnreviewedCaseBriefs.mockResolvedValue(
+      briefs([brief('likely_abuse'), brief('needs_review'), brief('likely_abuse'), brief('likely_legitimate')])
+    );
+
+    const counts = await computeAdminActionCounts(moderator, 'r', NOW);
+
+    expect(counts.likelyAbuseDetections).toBe(2);
+    expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledWith(expect.not.objectContaining({ since: expect.anything() }));
+  });
+
+  it('builds the briefs at most once a minute per instance and caps the count', async () => {
+    m.loadUnreviewedCaseBriefs.mockResolvedValue(
+      briefs(Array.from({ length: ADMIN_ACTION_COUNT_CAP + 5 }, () => brief('likely_abuse')))
+    );
+
+    const first = await computeAdminActionCounts(moderator, 'r', NOW);
+    const withinMinute = await computeAdminActionCounts(moderator, 'r', new Date(NOW.getTime() + 59_000));
+    expect(first.likelyAbuseDetections).toBe(ADMIN_ACTION_COUNT_CAP);
+    expect(withinMinute.likelyAbuseDetections).toBe(ADMIN_ACTION_COUNT_CAP);
+    expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledTimes(1);
+
+    await computeAdminActionCounts(moderator, 'r', new Date(NOW.getTime() + 60_000));
+    expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares one build between concurrent polls on a cold cache', async () => {
+    m.loadUnreviewedCaseBriefs.mockResolvedValue(briefs([brief('likely_abuse'), brief('needs_review')]));
+
+    const [first, second] = await Promise.all([
+      computeAdminActionCounts(moderator, 'r', NOW),
+      computeAdminActionCounts(moderator, 'r', NOW),
+    ]);
+
+    expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledTimes(1);
+    expect(first.likelyAbuseDetections).toBe(1);
+    expect(second.likelyAbuseDetections).toBe(1);
+  });
+
+  it('is unknown, not zero, when the device baseline could not be read', async () => {
+    m.loadUnreviewedCaseBriefs.mockResolvedValue(briefs([brief('needs_review')], true));
+
+    const counts = await computeAdminActionCounts(moderator, 'r', NOW);
+
+    expect(counts.likelyAbuseDetections).toBeNull();
+  });
+
+  it('is null when the briefs cannot be built, and holds that for a minute before retrying', async () => {
+    m.loadUnreviewedCaseBriefs.mockRejectedValueOnce(new Error('db down')).mockResolvedValue(briefs([]));
+
+    const failed = await computeAdminActionCounts(moderator, 'r', NOW);
+    const withinMinute = await computeAdminActionCounts(moderator, 'r', new Date(NOW.getTime() + 1_000));
+    const afterMinute = await computeAdminActionCounts(moderator, 'r', new Date(NOW.getTime() + 60_000));
+
+    expect(failed.likelyAbuseDetections).toBeNull();
+    expect(withinMinute.likelyAbuseDetections).toBeNull();
+    expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledTimes(2);
+    expect(afterMinute.likelyAbuseDetections).toBe(0);
+  });
+
+  it('gives up on a build slower than its budget instead of holding up the other badges', async () => {
+    vi.useFakeTimers();
+    try {
+      m.loadUnreviewedCaseBriefs.mockReturnValue(new Promise(() => {}));
+
+      const pending = computeAdminActionCounts(moderator, 'r', NOW);
+      await vi.advanceTimersByTimeAsync(8_000);
+
+      expect((await pending).likelyAbuseDetections).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is hidden from a delegate who cannot grade detections', async () => {
+    const counts = await computeAdminActionCounts(
+      { id: 'd', isAdmin: false, adminPermissions: ['support:read'] },
+      'd',
+      NOW
+    );
+
+    expect(counts).not.toHaveProperty('likelyAbuseDetections');
+    expect(m.loadUnreviewedCaseBriefs).not.toHaveBeenCalled();
   });
 });

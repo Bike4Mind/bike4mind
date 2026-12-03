@@ -1,4 +1,3 @@
-import axios from 'axios';
 import { Config } from '../../utils/config';
 import { Logger } from '@bike4mind/observability';
 import { classifyStage, isPlaceholderValue } from '@bike4mind/common';
@@ -7,8 +6,8 @@ import type {
   FeedbackDeliverySkipReason,
   FeedbackChannelDelivery,
 } from '@bike4mind/common';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
-import { adminSettingsRepository } from '@bike4mind/database';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { buildEmailMirrorMessage, type EmailMirrorPayload } from './emailMirror';
 import { buildFeedbackSlackMessage, type FeedbackPromptMetaInput } from './feedbackMessage';
 import type { FeedbackDeepLinks } from '../../utils/feedbackDeepLinks';
@@ -17,6 +16,9 @@ import {
   recordFeedbackDeliveryFailure,
   recordFeedbackDeliverySkipped,
 } from '../../utils/cloudwatch';
+
+// Loaded at the first post: checkBlockedIP's fraud alert puts this module on every API route's import path.
+const loadAxios = async () => (await import('axios')).default;
 
 /** Channel-specific Slack incoming-webhook settings (each maps to a dedicated Slack channel). */
 type SlackChannelSettingKey =
@@ -127,6 +129,7 @@ export async function postMessageToSlackWithOutcome(
       return 'unconfigured';
     }
 
+    const axios = await loadAxios();
     await axios.post(
       slackWebhookUrl,
       { text: message },
@@ -209,6 +212,7 @@ export async function postFeedbackToSlack(input: PostFeedbackToSlackInput): Prom
       links,
     });
 
+    const axios = await loadAxios();
     try {
       await axios.post(
         route.webhookUrl,
@@ -260,6 +264,7 @@ export async function postEmailMirrorToSlack(payload: EmailMirrorPayload): Promi
       return;
     }
 
+    const axios = await loadAxios();
     await axios.post(
       slackWebhookUrl,
       { text: buildEmailMirrorMessage(payload) },
@@ -292,6 +297,7 @@ export async function postLowCreditsNotificationToSlack(
 
     const message = `⚠️ *Low Credits Alert*\n*User:* ${username} (${email})\n*User ID:* ${userId}\n*Current Credits:* ${currentCredits}\n${organization ? `*Organization:* ${organization.name} (${organization.id})` : ''}`;
 
+    const axios = await loadAxios();
     await axios.post(
       slackWebhookUrl,
       { text: message },

@@ -92,6 +92,8 @@ export interface ClaudeImportServiceDeps {
   /** The signed-in account's session scope, or null while signed out. */
   scopeKey: () => string | null;
   pickModel: () => Promise<string | undefined>;
+  /** See WebSyncDeps.webChatModels. */
+  webChatModels?: () => Promise<readonly string[] | null>;
   listSessions: () => Promise<ChatSessionSummary[]>;
   deleteImported: (id: string, scopeKey: string) => Promise<'removed' | 'forked' | 'missing'>;
   /** A native dialog; the only way a path reaches the importer from the renderer side. */
@@ -244,6 +246,7 @@ export class ClaudeImportService {
           deleteImported: this.deps.deleteImported,
           scopeKey,
           pickModel: this.deps.pickModel,
+          webChatModels: this.deps.webChatModels,
           isReplying: this.deps.isReplying,
         })
       );
@@ -633,6 +636,7 @@ export class ClaudeImportService {
     const tag = importScopeTag(scopeKey);
     const queue = notebooks.filter(notebook => needsWebImport(notebook, scope.webNotebooks[notebook.id]));
     const pickModel = once(this.deps.pickModel);
+    const webChatModels = once(this.deps.webChatModels ?? (async () => null));
     let done = 0;
     let finished = true;
     this.webProgress = { done: 0, total: queue.length };
@@ -656,6 +660,7 @@ export class ClaudeImportService {
             deleteImported: this.deps.deleteImported,
             scopeKey,
             pickModel,
+            webChatModels,
             isReplying: this.deps.isReplying,
           })
         );

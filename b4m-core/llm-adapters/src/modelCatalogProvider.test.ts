@@ -12,6 +12,7 @@ import {
   setModelPriceRowsProvider,
 } from './index';
 import { replacedByOverlayEntries, resetReplacedByOverlay } from './resolveDeprecatedModel';
+import { onModelDataProviderChange } from './modelDataProviders';
 import { AnthropicBackend } from './anthropicBackend';
 import { directTwinId } from './routeTwinNames';
 
@@ -78,6 +79,18 @@ describe('getAvailableModels model catalog provider', () => {
 
     const after = await getAvailableModels(null);
     expect(after.find(m => m.id === TARGET)!.rank).toBe(4242);
+  });
+
+  it('still busts the model cache when another module also listens for provider changes', async () => {
+    const stopListening = onModelDataProviderChange(() => {});
+    const before = await getAvailableModels(null);
+    expect(before.find(m => m.id === TARGET)!.rank).not.toBe(4242);
+
+    setModelCatalogProvider(async () => [row]);
+
+    const after = await getAvailableModels(null);
+    expect(after.find(m => m.id === TARGET)!.rank).toBe(4242);
+    stopListening();
   });
 
   it('caches the merged list (provider is called once per rebuild, not per request)', async () => {

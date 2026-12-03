@@ -220,6 +220,29 @@ vi.mock('@bike4mind/database', async () => ({
     },
   },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
+  cacheRepository: {
+    tryIncrementWithinLimitFixedWindow: async (key: string, limit: number, windowMs: number) => {
+      const count = (h.buckets.get(key) ?? 0) + 1;
+      const expiresAt = new Date(Date.now() + windowMs);
+      if (count > limit) return { success: false, expiresAt };
+      h.buckets.set(key, count);
+      return { success: true, expiresAt };
+    },
+  },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  userRepository: {
+    find: async (filter: { _id: { $in: string[] } }) =>
+      filter._id.$in.filter(id => id === 'u2').map(id => ({ _id: id, name: 'Owner Two', email: OWNER_EMAIL })),
+  },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findMembershipOrgIds: async () => [] },
+}));
 
 const { default: listRoute } = await import('@pages/api/v1/functions/index');
 const { default: getRoute } = await import('@pages/api/v1/functions/[id]/index');

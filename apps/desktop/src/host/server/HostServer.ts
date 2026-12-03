@@ -1,4 +1,4 @@
-import type { ChatStreamEvent } from '@shared/chat';
+import type { ChatSessionSummary, ChatStreamEvent } from '@shared/chat';
 import {
   CLIENT_REQUESTS_SINCE_MINOR,
   HOST_ERROR_CODES,
@@ -41,6 +41,8 @@ export type HostServerRuntime = Pick<
   HostRuntime,
   | 'listSessions'
   | 'listSessionPage'
+  | 'localUsage'
+  | 'turnCursor'
   | 'getSession'
   | 'contextNotices'
   | 'createSession'
@@ -60,15 +62,22 @@ export type HostServerRuntime = Pick<
   | 'sessionStatuses'
   | 'draftDefaults'
   | 'listModels'
+  | 'listWebChatModels'
   | 'queuedMessages'
   | 'cancelQueued'
   | 'sendQueuedNow'
   | 'forgetRecentFolder'
   | 'inspectProject'
+  | 'listSkills'
+  | 'setProjectSkillsTrusted'
   | 'continueReply'
   | 'editMessage'
   | 'regenerateReply'
   | 'configureSession'
+  | 'clearContext'
+  | 'compactContext'
+  | 'setSessionPinned'
+  | 'actOnTask'
   | 'readAttachment'
   | 'discardAttachment'
   | 'copyDraftAttachments'
@@ -142,7 +151,7 @@ function notification<N extends HostNotificationName>(name: N, params: HostNotif
  */
 export class HostServer {
   /** Where the host's tools send the requests only a client app can serve. */
-  readonly clientRequests = new ClientRequestRouter();
+  readonly clientRequests: ClientRequestRouter;
   private readonly connections = new Set<Connection>();
   private readonly handlers: Handlers;
   private readonly unsubscribe: () => void;
@@ -153,8 +162,11 @@ export class HostServer {
     private readonly runtime: HostServerRuntime,
     events: HostEventSource,
     private readonly logger: HostServerLogger,
-    private readonly control?: HostControl
+    private readonly control?: HostControl,
+    /** Built by the host's composer when its tools need the router before the server exists. */
+    clientRequests: ClientRequestRouter = new ClientRequestRouter()
   ) {
+    this.clientRequests = clientRequests;
     this.handlers = this.createHandlers();
     this.unsubscribe = events.subscribe(this.eventSink());
     this.unwatchAccount = control
@@ -236,6 +248,8 @@ export class HostServer {
         connection.peer.focus();
         return {};
       },
+      'session/turnCursor': ({ sessionId }) => ({ turn: runtime.turnCursor(sessionId) }),
+      'usage/local': ({ window, force }) => runtime.localUsage.usage(window, force === true),
       'session/list': async () => ({ sessions: await runtime.listSessions() }),
       'session/page': request => runtime.listSessionPage(request),
       'session/get': async ({ sessionId, viewed }) => {
@@ -321,7 +335,16 @@ export class HostServer {
       },
       'project/forgetRecent': async ({ path }) => ({ folders: await runtime.forgetRecentFolder(path) }),
       'project/inspect': async ({ directory }) => ({ inspection: await runtime.inspectProject(directory) }),
-      'model/list': async ({ force }) => ({ models: await runtime.listModels(force ?? false) }),
+      'skills/list': async ({ scope }) => ({ state: await runtime.listSkills(scope) }),
+      'skills/setProjectTrusted': async ({ scope, trusted, expectedProjectDirectory }) => ({
+        state: await runtime.setProjectSkillsTrusted(scope, trusted, expectedProjectDirectory),
+      }),
+      'model/list': async ({ force, scope }) => ({
+        models:
+          scope === 'webChat'
+            ? await runtime.listWebChatModels(force === true)
+            : await runtime.listModels(force ?? false),
+      }),
       'draft/defaults': async () => ({ defaults: await runtime.draftDefaults() }),
       'taskDecision/list': async () => ({ decisions: await runtime.listTaskDecisions() }),
       'session/configure': async ({ sessionId, patch }) => {
@@ -330,6 +353,7 @@ export class HostServer {
         if (!summary) throw new HostMethodError(HOST_ERROR_CODES.sessionNotFound, `No session ${sessionId}`);
         return { summary };
       },
+      ...this.sessionActionHandlers(),
       'turn/continue': ({ sessionId }) => {
         requireIds(sessionId);
         return runtime.continueReply(sessionId);
@@ -343,6 +367,35 @@ export class HostServer {
         return runtime.regenerateReply(sessionId, messageId);
       },
       ...this.attachmentHandlers(),
+    };
+  }
+
+  private sessionActionHandlers(): Pick<
+    Handlers,
+    Extract<ServedHostMethod, 'session/clearContext' | 'session/compact' | 'session/setPinned' | 'task/action'>
+  > {
+    const runtime = this.runtime;
+    const summaryOrNotFound = (sessionId: string, summary: ChatSessionSummary | null) => {
+      if (!summary) throw new HostMethodError(HOST_ERROR_CODES.sessionNotFound, `No session ${sessionId}`);
+      return { summary };
+    };
+    return {
+      'session/clearContext': ({ sessionId }) => {
+        requireIds(sessionId);
+        return runtime.clearContext(sessionId);
+      },
+      'session/compact': ({ sessionId, focus }) => {
+        requireIds(sessionId);
+        return runtime.compactContext(sessionId, focus);
+      },
+      'session/setPinned': async ({ sessionId, pinned }) => {
+        requireIds(sessionId);
+        return summaryOrNotFound(sessionId, await runtime.setSessionPinned(sessionId, pinned));
+      },
+      'task/action': async ({ sessionId, action }) => {
+        requireIds(sessionId);
+        return summaryOrNotFound(sessionId, await runtime.actOnTask(sessionId, action));
+      },
     };
   }
 

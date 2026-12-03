@@ -1,0 +1,302 @@
+import { basename } from 'node:path';
+import { wslLocation } from '../../wsl/wslPath';
+import { sandboxAvailable } from './sandbox';
+import type { ShellScan } from './shellScan';
+import type { ToolContext } from './types';
+
+/**
+ * Which shell commands run under the macOS sandbox (sandbox.ts), decided once at approval and carried to the run.
+ *
+ * The sandbox has no network beyond this computer, so a command that plainly needs it runs outside, through the
+ * approval gate as before. Everything else runs inside: a program this table does not know is contained rather
+ * than trusted, and if it needed the network after all it fails, and the model may ask to run it unsandboxed.
+ */
+
+/** Programs whose ordinary use reaches another computer. */
+const NETWORK_PROGRAMS = new Set([
+  'aws',
+  'az',
+  'brew',
+  'bunx',
+  'curl',
+  'dig',
+  'docker',
+  'firebase',
+  'fly',
+  'flyctl',
+  'ftp',
+  'gcloud',
+  'gem',
+  'gh',
+  'gradle',
+  'gradlew',
+  'gsutil',
+  'helm',
+  'heroku',
+  'host',
+  'http',
+  'https',
+  'kubectl',
+  'mvn',
+  'nc',
+  'ncat',
+  'netcat',
+  'netlify',
+  'npx',
+  'nslookup',
+  'ping',
+  'ping6',
+  'pipx',
+  'pnpx',
+  'pod',
+  'podman',
+  'pulumi',
+  'rclone',
+  'scp',
+  'sftp',
+  'ssh',
+  'sst',
+  'telnet',
+  'terraform',
+  'tofu',
+  'traceroute',
+  'uvx',
+  'vercel',
+  'wget',
+  'whois',
+  'wrangler',
+  'xh',
+  'yt-dlp',
+]);
+
+const PACKAGE_NETWORK = new Set([
+  'add',
+  'audit',
+  'ci',
+  'create',
+  'dlx',
+  'i',
+  'info',
+  'install',
+  'login',
+  'outdated',
+  'publish',
+  'up',
+  'update',
+  'upgrade',
+  'view',
+  'whoami',
+  'x',
+]);
+
+/** Subcommands that reach another computer, per program. */
+const NETWORK_SUBCOMMANDS = new Map<string, ReadonlySet<string>>([
+  ['git', new Set(['clone', 'fetch', 'pull', 'push', 'ls-remote', 'submodule', 'remote', 'send-email', 'lfs'])],
+  ['npm', PACKAGE_NETWORK],
+  ['pnpm', PACKAGE_NETWORK],
+  ['yarn', PACKAGE_NETWORK],
+  ['bun', PACKAGE_NETWORK],
+  ['pip', new Set(['install', 'download'])],
+  ['pip3', new Set(['install', 'download'])],
+  ['uv', new Set(['add', 'sync', 'lock', 'pip', 'tool'])],
+  ['poetry', new Set(['add', 'install', 'lock', 'update'])],
+  ['cargo', new Set(['add', 'fetch', 'install', 'login', 'publish', 'search', 'update'])],
+  ['go', new Set(['get', 'install', 'mod'])],
+  ['swift', new Set(['package'])],
+  ['composer', new Set(['install', 'require', 'update'])],
+  ['bundle', new Set(['install', 'update'])],
+]);
+
+/** Leading words that run the next word as the program. */
+const WRAPPERS = new Set(['command', 'env', 'exec', 'nice', 'nohup', 'time']);
+
+/** Wrapper flags whose value is the next word (`env -u NAME`, `nice -n 10`). */
+const WRAPPER_VALUE_FLAGS = new Set(['-u', '--unset', '-C', '--chdir', '-P', '-n', '--adjustment', '-a']);
+
+/**
+ * Per program, the options before the subcommand whose value is the next word, so `git -C ../other push`
+ * reads `push` and `pnpm --filter web add zod` reads `add`. The `--flag=value` form is one word already.
+ */
+const VALUE_OPTIONS = new Map<string, ReadonlySet<string>>([
+  ['git', new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'])],
+  ['npm', new Set(['--prefix', '-w', '--workspace'])],
+  ['pnpm', new Set(['-C', '--dir', '-F', '--filter', '--workspace-dir'])],
+  ['yarn', new Set(['--cwd'])],
+  ['bun', new Set(['--cwd'])],
+  ['uv', new Set(['--directory', '--project'])],
+  ['poetry', new Set(['-C', '--directory', '-P', '--project'])],
+  ['cargo', new Set(['-C', '-Z', '--config', '--manifest-path'])],
+  ['go', new Set(['-C'])],
+  ['swift', new Set(['--package-path'])],
+  ['composer', new Set(['-d', '--working-dir'])],
+]);
+
+/** Programs whose bare form installs: `yarn` alone is `yarn install`. */
+const BARE_INSTALLS = new Set(['yarn']);
+
+/** Programs the scan names as sending data that the tables above leave to their arguments. */
+const SENDING_PROGRAMS = new Set(['rsync', 'socat']);
+
+/**
+ * Whether one of the scan's outbound reasons names a program that talks to another computer. The rest
+ * (`eval`, `bash -c`, `python -c`, a script read from stdin) are code the scan cannot read, which the
+ * sandbox contains rather than trusts.
+ */
+function sendsOverNetwork(reason: string): boolean {
+  const program = basename(reason.split(/\s+/)[0] ?? '');
+  return NETWORK_PROGRAMS.has(program) || NETWORK_SUBCOMMANDS.has(program) || SENDING_PROGRAMS.has(program);
+}
+
+/** Why `scan` needs the network, or null when nothing in it plainly does. */
+export function networkReason(scan: ShellScan): string | null {
+  const sending = scan.outbound.find(sendsOverNetwork);
+  if (sending) return sending;
+  if (scan.remoteTree) return 'a clone from another computer';
+  for (const entry of scan.commands) {
+    const reason = commandNetworkReason(entry.text);
+    if (reason) return reason;
+  }
+  return null;
+}
+
+/** The program a simple command runs and the words after it, past wrappers and `VAR=` assignments. */
+function programOf(text: string): { program: string; args: string[] } | null {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  let at = 0;
+  let wrapped = false;
+  while (at < words.length) {
+    const word = words[at] as string;
+    if (WRAPPERS.has(word)) {
+      wrapped = true;
+    } else if (wrapped && word.startsWith('-')) {
+      if (WRAPPER_VALUE_FLAGS.has(word)) at++;
+    } else if (!/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) {
+      break;
+    }
+    at++;
+  }
+  const raw = words[at];
+  return raw ? { program: basename(raw), args: words.slice(at + 1) } : null;
+}
+
+/** The first word after `args`' leading options, skipping the value of each option `program` reads one for. */
+function subcommandOf(program: string, args: readonly string[]): string | undefined {
+  const valued = VALUE_OPTIONS.get(program);
+  for (let at = 0; at < args.length; at++) {
+    const word = args[at] as string;
+    if (!word.startsWith('-')) return word;
+    if (valued?.has(word)) at++;
+  }
+  return undefined;
+}
+
+export function commandNetworkReason(text: string): string | null {
+  const parsed = programOf(text);
+  if (!parsed) return null;
+  const { program, args } = parsed;
+  if (NETWORK_PROGRAMS.has(program)) return program;
+  const subcommands = NETWORK_SUBCOMMANDS.get(program);
+  if (!subcommands) return null;
+  const sub = subcommandOf(program, args);
+  if (sub === undefined) return BARE_INSTALLS.has(program) ? program : null;
+  return subcommands.has(sub) ? `${program} ${sub}` : null;
+}
+
+/**
+ * Whether git is among the parts the scan could not read. The sandbox bounds where a command writes, but
+ * git's damage lands inside the folder it may write (`reset --hard`, `clean -fdx`), so that still asks.
+ */
+export function gitUnread(scan: ShellScan): boolean {
+  // An unread the scan pins on no part could be in any of them.
+  const unattributed =
+    scan.unreadScript === true || (scan.unread === true && !scan.commands.some(entry => entry.unread));
+  return scan.commands.some(
+    entry => (unattributed || entry.unread === true) && programOf(entry.text)?.program === 'git'
+  );
+}
+
+/** True when this session's commands may run under the sandbox at all: the setting is on and this machine has it. */
+export function sandboxOffered(context: Pick<ToolContext, 'shellSandbox'>, cwd: string): boolean {
+  return context.shellSandbox === true && sandboxAvailable() && wslLocation(cwd) === null;
+}
+
+/** The input flag a model sets to ask for a command to run outside the sandbox; asking for it always asks the user. */
+export const UNSANDBOXED_INPUT = 'unsandboxed';
+export const UNSANDBOXED_REASON_INPUT = 'unsandboxed_reason';
+
+export function requestsUnsandboxed(input: Record<string, unknown>): boolean {
+  return input[UNSANDBOXED_INPUT] === true;
+}
+
+/** Schema properties shared by bash_execute and bash_background. */
+export const UNSANDBOXED_PROPERTIES = {
+  [UNSANDBOXED_INPUT]: {
+    type: 'boolean',
+    description:
+      'Only when the sandbox is on and a command failed because of it: run it outside the sandbox. ' +
+      'The user is always asked first. Never set it on a first try.',
+  },
+  [UNSANDBOXED_REASON_INPUT]: {
+    type: 'string',
+    description: 'With `unsandboxed`: what the sandbox blocked and why the command needs it, shown to the user.',
+  },
+} as const;
+
+export const SANDBOX_DESCRIPTION =
+  'When the user has turned on the sandbox, a command that does not plainly need the network runs in a ' +
+  'macOS sandbox: it can write only inside the shared folders, their git folders and the temp folder, ' +
+  'reach nothing beyond this computer, read no credential folders, and not open apps. Such a command ' +
+  'is approved more readily. If one fails because of the sandbox, call again with `unsandboxed: true` ' +
+  'and an `unsandboxed_reason`; the user is asked first.';
+
+/**
+ * `callId` tells apart two identical commands approved in one batch, whose runs go concurrently; without it
+ * (outside the chat loop) the command text is the key.
+ */
+type PlanKey = { sessionId?: string; callId?: string; tool: string; cwd: string; command: string };
+
+const MAX_PLANS = 256;
+const plans = new Map<string, boolean>();
+
+function planKey({ sessionId, callId, tool, cwd, command }: PlanKey): string {
+  return [sessionId ?? '', callId ?? '', tool, cwd, command].join('\x00');
+}
+
+/** Records approval's routing for the run that follows; the run reads it with `takeSandboxPlan`. */
+export function rememberSandboxPlan(key: PlanKey, sandboxed: boolean): void {
+  const id = planKey(key);
+  plans.delete(id);
+  plans.set(id, sandboxed);
+  if (plans.size > MAX_PLANS) plans.delete(plans.keys().next().value as string);
+}
+
+/**
+ * Whether the approved call runs sandboxed. A call approval never routed (its record was dropped) runs
+ * sandboxed whenever the sandbox is offered, since that is the reading every approval of it allowed for.
+ */
+export function takeSandboxPlan(key: PlanKey, offered: boolean, unsandboxedRequested: boolean): boolean {
+  const id = planKey(key);
+  const planned = plans.get(id);
+  plans.delete(id);
+  if (!offered || unsandboxedRequested) return false;
+  return planned ?? true;
+}
+
+const SANDBOX_SIGNS =
+  /Operation not permitted|Could not resolve host|ENOTFOUND|EAI_AGAIN|getaddrinfo|nodename nor servname|Name or service not known|Temporary failure in name resolution|Read-only file system|sandbox/i;
+
+/** The note a sandboxed run's result carries when it failed in a way the sandbox may have caused, or null. */
+export function sandboxFailureNote(outcome: {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+}): string | null {
+  if (outcome.exitCode === 0) return null;
+  if (!SANDBOX_SIGNS.test(outcome.stderr) && !SANDBOX_SIGNS.test(outcome.stdout)) return null;
+  return [
+    'This command ran in the macOS sandbox, which may be what stopped it: it can write only inside the',
+    'shared folders, their git folders and the temp folder, has no network beyond this computer, and',
+    'cannot read credential folders. If that is the cause, run it again with `unsandboxed: true` and an',
+    '`unsandboxed_reason` saying what it needs; the user is asked first.',
+  ].join(' ');
+}

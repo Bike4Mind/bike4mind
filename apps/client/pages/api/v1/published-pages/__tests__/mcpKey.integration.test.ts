@@ -93,6 +93,34 @@ vi.mock('@bike4mind/services', async orig => {
     },
   };
 });
+// The request path imports these per file (baseApi, apiKeyAuth, rateLimit), so the barrel mocks below do not reach them.
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindUser(...a) }),
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    cacheRepository: {
+      ...(actual.cacheRepository as object),
+      tryIncrementWithinLimitFixedWindow: async (key: string, limit: number, windowMs: number) => {
+        const count = (counters.get(key) ?? 0) + 1;
+        counters.set(key, count);
+        return { success: count <= limit, expiresAt: new Date(Date.now() + windowMs) };
+      },
+    },
+  };
+});
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
   const RealUser = actual.User as Record<string, unknown>;

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AdminPermissionsDialog } from './AdminPermissionsDialog';
 import { ProfileTestWrapper, buildProfile } from '../profileTestUtils';
 import type { AdminUserProfile } from '../userProfileModel';
@@ -129,7 +129,8 @@ describe('AdminPermissionsDialog', () => {
     );
   });
 
-  it('disables unticking a held role whose explicit-only permission the acting admin does not hold', () => {
+  it('disables unticking a held role whose holder-granted permission the acting admin does not hold', () => {
+    mocks.currentUser = { id: 'delegate-1', adminPermissions: ['support:read', 'users:moderate'] };
     renderDialog(buildProfile({ adminRoleIds: [APPROVERS.id] }));
 
     expect(role(APPROVERS.id)).toBeChecked();
@@ -141,7 +142,7 @@ describe('AdminPermissionsDialog', () => {
   });
 
   it('allows unticking such a role for a holder, or while another source keeps the permission', () => {
-    mocks.currentUser = { id: 'admin-1', isAdmin: true, adminPermissions: ['credits:approve_self_grant'] };
+    mocks.currentUser = { id: 'delegate-1', adminPermissions: ['credits:approve_self_grant'] };
     const { unmount } = render(
       <AdminPermissionsDialog user={buildProfile({ adminRoleIds: [APPROVERS.id] })} onClose={vi.fn()} />,
       { wrapper: ProfileTestWrapper }
@@ -149,12 +150,13 @@ describe('AdminPermissionsDialog', () => {
     expect(role(APPROVERS.id)).not.toBeDisabled();
     unmount();
 
-    mocks.currentUser = { id: 'admin-1', isAdmin: true };
+    mocks.currentUser = { id: 'delegate-1', adminPermissions: ['support:read'] };
     renderDialog(buildProfile({ adminRoleIds: [APPROVERS.id], adminPermissions: ['credits:approve_self_grant'] }));
     expect(role(APPROVERS.id)).not.toBeDisabled();
   });
 
-  it('disables an explicit-only permission the acting admin does not hold, with a hint', () => {
+  it('disables a holder-granted permission the acting admin does not hold, with a hint', () => {
+    mocks.currentUser = { id: 'delegate-1', adminPermissions: ['support:read'] };
     renderDialog(buildProfile());
 
     expect(permission('credits:approve_self_grant')).toBeDisabled();
@@ -164,8 +166,13 @@ describe('AdminPermissionsDialog', () => {
     expect(permission('support:read')).not.toBeDisabled();
   });
 
-  it('enables an explicit-only permission for an admin who holds it', () => {
-    mocks.currentUser = { id: 'admin-1', isAdmin: true, adminPermissions: ['credits:approve_self_grant'] };
+  it('enables a holder-granted permission for a Super Admin or a delegate who holds it', () => {
+    renderDialog(buildProfile());
+    expect(permission('credits:approve_self_grant')).not.toBeDisabled();
+    expect(screen.queryByTestId(`${DIALOG}-credits-approve_self_grant-unheld`)).not.toBeInTheDocument();
+    cleanup();
+
+    mocks.currentUser = { id: 'delegate-1', adminPermissions: ['credits:approve_self_grant'] };
     renderDialog(buildProfile());
 
     expect(permission('credits:approve_self_grant')).not.toBeDisabled();
@@ -188,22 +195,6 @@ describe('AdminPermissionsDialog', () => {
     });
   });
 
-  it('sends the stored permissions a Super Admin still holds along with an explicit-only grant', async () => {
-    mocks.currentUser = { id: 'admin-1', isAdmin: true, adminPermissions: ['credits:self_grant'] };
-    const { onClose } = renderDialog(buildProfile({ isAdmin: true, adminPermissions: ['support:read'] }));
-
-    fireEvent.click(permission('credits:self_grant'));
-    pickReason();
-    fireEvent.click(confirmButton());
-
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(mocks.update).toHaveBeenCalledWith({
-      before: ['support:read'],
-      adminPermissions: ['support:read', 'credits:self_grant'],
-      reason: expect.any(String),
-    });
-  });
-
   it('refuses edits to the account of the signed-in admin', () => {
     renderDialog(buildProfile({ id: 'admin-1' }));
 
@@ -212,22 +203,13 @@ describe('AdminPermissionsDialog', () => {
     expect(screen.getByTestId(`${DIALOG}-hint`)).toHaveTextContent('You cannot change your own admin permissions.');
   });
 
-  it('offers a Super Admin only the permissions their role does not imply, and sends no roles', async () => {
-    const { onClose } = renderDialog(buildProfile({ isAdmin: true }));
+  it('offers a Super Admin no editable permissions or roles and cannot be saved', () => {
+    renderDialog(buildProfile({ isAdmin: true }));
 
-    expect(screen.queryByTestId(`${DIALOG}-support-read-checkbox`)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/holds every permission/).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId(`${DIALOG}-list`)).not.toBeInTheDocument();
     expect(screen.queryByTestId(`${DIALOG}-roles`)).not.toBeInTheDocument();
     pickReason();
-    expect(screen.getByTestId(`${DIALOG}-hint`)).toHaveTextContent('Change a permission first.');
-
-    fireEvent.click(permission('credits:self_grant'));
-    fireEvent.click(confirmButton());
-
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(mocks.update).toHaveBeenCalledWith({
-      before: [],
-      adminPermissions: ['credits:self_grant'],
-      reason: expect.any(String),
-    });
+    expect(screen.getByTestId(`${DIALOG}-hint`)).toHaveTextContent('A Super Admin already holds every permission.');
   });
 });

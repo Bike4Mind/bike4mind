@@ -1,5 +1,4 @@
-import { IInvite, InviteType } from '@bike4mind/common';
-import { secureParameters } from '@bike4mind/utils';
+import { IInvite, InviteType, secureParameters } from '@bike4mind/common';
 import { z } from 'zod';
 
 const listInviteByDocumentIdAndTypeSchema = z.object({

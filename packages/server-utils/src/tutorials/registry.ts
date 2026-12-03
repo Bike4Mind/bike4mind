@@ -1,12 +1,22 @@
-import type { CoreTutorialVisibility, SettingKey, TutorialTrack } from '@bike4mind/common';
+import type { CoreTutorialVisibility, SettingKey, StudioFeature, TutorialTrack } from '@bike4mind/common';
+
+/**
+ * A product surface a tutorial walks: an admin feature flag that is on for everyone, a Studio feature that is
+ * open to this user (its flags, audience and plan; see isStudioFeatureEnabled), or a kind of model this user can
+ * generate with right now. Checked by coreTutorialAvailable.
+ */
+export type CoreTutorialRequirement = SettingKey | { studioFeature: StudioFeature } | { usableModel: UsableModelKind };
+
+/** The model kinds a requirement can name; the route layer answers for them (see UsableModelCheck). */
+export type UsableModelKind = 'image';
 
 export interface CoreTutorial {
   id: string;
   title: string;
   visibility: CoreTutorialVisibility;
   enabled: boolean;
-  /** Admin feature flags that must all be on. Off, the tutorial is not listed and cannot be started, resumed or answered. */
-  requires?: readonly SettingKey[];
+  /** Surfaces that must all be available. Otherwise the tutorial is not listed and cannot be started, resumed or answered. */
+  requires?: readonly CoreTutorialRequirement[];
   /** The picker group the core host lists it under. Optional so a generated entry (tutorials:apply) still compiles. */
   track?: TutorialTrack;
   /** Position in the picker, lowest first; entries without one follow in registry order. */
@@ -55,6 +65,15 @@ export const CORE_TUTORIALS: readonly CoreTutorial[] = [
     enabled: true,
     track: 'different',
     order: 60,
+  },
+  {
+    id: 'deep-research',
+    title: 'Research a big question',
+    visibility: { public: true },
+    enabled: true,
+    requires: ['EnableDeepResearch'],
+    track: 'different',
+    order: 70,
   },
 ];
 

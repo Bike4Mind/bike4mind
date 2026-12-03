@@ -9,7 +9,7 @@ const { tryIncrementMock } = vi.hoisted(() => ({
     >(),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
   cacheRepository: { tryIncrementWithinLimitFixedWindow: tryIncrementMock },
 }));
 vi.mock('../utils/ip', () => ({ getClientIp: () => '203.0.113.7' }));

@@ -27,6 +27,11 @@ vi.mock('@bike4mind/server-utils/utils/publishThumbnails', () => ({
 vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: { findOne: mocks.findOne, aggregate: mocks.aggregate },
   Project: { find: mocks.projectFind },
+  Organization: {
+    find: () => ({ select: () => ({ lean: async () => [] }) }),
+    // The owner is a member of every org here, so org-tier pages stay theirs (publicationControl).
+    findById: () => ({ select: () => ({ lean: async () => ({ userId: 'owner-1', users: [] }) }) }),
+  },
   liveShareTokens: (artifact: { shareTokens?: { token?: string }[] }) =>
     (artifact.shareTokens ?? []).filter(t => t.token),
 }));
@@ -226,7 +231,7 @@ describe('updatePublishedPage', () => {
 
   it.each([
     ['user-bound', { tier: 'user', scopeId: 'owner-1' }],
-    ['tier-bound', { tier: 'organization', scopeId: 'org-1' }],
+    ['tier-bound', { tier: 'organization', scopeId: '65a0000000000000000000f1' }],
     ['source-bound', { tier: 'user', scopeId: 'owner-1', source: { artifactId: 'art-1' } }],
   ])('checks a %s page against the owner and the credential when a key widens it', async (_, binding) => {
     const credential = { billingOrganizationId: 'key-org' };

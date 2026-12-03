@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import type { B4MLLMTools } from '@bike4mind/common';
+import { getWorkspaceSurface, OPTI_SURFACE, type B4MLLMTools } from '@bike4mind/common';
 
 // Controllable LLM-store state. The hook reads it via `useLLM(useShallow(...))`;
 // the mock applies the (shallow-wrapped) selector to this object.
@@ -282,7 +282,9 @@ describe('useLLMSettingsAssembly › resolveTools', () => {
 });
 
 describe('useLLMSettingsAssembly - resolveTools with a hidden workspace', () => {
-  const OPTI_TOOL = 'optihashi_schedule' as B4MLLMTools;
+  const toolNamePrefix = getWorkspaceSurface(OPTI_SURFACE)?.toolNamePrefix;
+  if (!toolNamePrefix) throw new Error('OPTI_SURFACE has no registered toolNamePrefix');
+  const OPTI_TOOL = `${toolNamePrefix}schedule` as B4MLLMTools;
 
   beforeEach(() => {
     userState.currentUser.preferences.hiddenSurfaces = ['opti'];

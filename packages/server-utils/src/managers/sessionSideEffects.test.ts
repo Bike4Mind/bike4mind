@@ -10,17 +10,15 @@ const { sendToClient, createActivity, logEvent, summarizePublish, contextSummari
   contextSummarizePublish: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('@bike4mind/utils', () => ({
+vi.mock('@bike4mind/utils/ws/ClientMessageSender', () => ({
   // Regular function (not arrow) so it is usable with `new`.
   ClientMessageSender: vi.fn(function (this: Record<string, unknown>) {
     this.sendToClient = sendToClient;
   }),
 }));
 
-vi.mock('@bike4mind/database', () => ({
-  Connection: { __model: 'Connection' },
-  activityRepository: { createActivity },
-}));
+vi.mock('@bike4mind/database/models/social/ConnectionModel', () => ({ Connection: { __model: 'Connection' } }));
+vi.mock('@bike4mind/database/models/content/ActivityModel', () => ({ activityRepository: { createActivity } }));
 
 vi.mock('@bike4mind/common', () => ({
   SessionEvents: { CREATE_SESSION: 'session.create' },
@@ -59,7 +57,7 @@ import {
   publishSummarizeSession,
   publishContextSummarizeSession,
 } from './sessionSideEffects';
-import { ClientMessageSender } from '@bike4mind/utils';
+import { ClientMessageSender } from '@bike4mind/utils/ws/ClientMessageSender';
 import { ActivityType } from '../config/activityType';
 import type { ISessionDocument } from '@bike4mind/common';
 import type { Ability } from '../auth/ability';

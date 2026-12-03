@@ -481,16 +481,19 @@ export function findFolders(
 
 /**
  * The paths `find` over `folders` prints with `tests` (see findSelected), less `select`, that xargs would not pass
- * whole: those holding a blank, a quote or a backslash, or a part starting with `-`.
+ * whole: those holding a blank, a quote or a backslash, or a part starting with `-`; with `globs`, also those holding a
+ * character bash globs (globbedInShell).
  */
 export function findOddPaths(
   cwd: string,
   folders: readonly string[],
   tests: readonly string[],
   roots: readonly string[],
-  select: readonly string[] = []
+  select: readonly string[] = [],
+  globs = false
 ): Promise<string[] | null> {
-  const odd = ['*[[:space:]]*', "*'*", '*"*', '*\\\\*', '*/-*'].flatMap((pattern, index) => [
+  const globbed = globs ? ['*\\**', '*\\?*', '*\\[*'] : [];
+  const odd = ['*[[:space:]]*', "*'*", '*"*', '*\\\\*', ...globbed, '*/-*'].flatMap((pattern, index) => [
     ...(index > 0 ? ['-o'] : []),
     '-path',
     pattern,
@@ -503,6 +506,9 @@ export function findOddPaths(
  * printable ASCII, xargs splits at blanks and quotes, and a part starting with `-` may read as an option.
  */
 export const oddForXargs = (path: string): boolean => /[^\x21-\x7e]|['"\\]|(^|\/)-/.test(path);
+
+/** Whether bash may glob a path it splits out of an unquoted substitution, which xargs passes as it is. */
+export const globbedInShell = (path: string): boolean => /[*?[]/.test(path);
 
 /** The links `find` over `folders` prints with `tests` (see findSelected). */
 export function findLinks(
@@ -2020,6 +2026,8 @@ export interface IndexListed {
   links: string[];
   /** Whether a listed path is one xargs may not pass whole (oddForXargs). */
   odd: boolean;
+  /** Whether a listed path is one bash may glob (globbedInShell). */
+  globbed: boolean;
 }
 
 /**
@@ -2046,7 +2054,7 @@ export async function indexListed(
   }
   const paths = entries.map(({ path }) => path);
   const links = await workTreeLinks(top, paths, stopped);
-  return links === null ? null : { settings, links, odd: paths.some(oddForXargs) };
+  return links === null ? null : { settings, links, odd: paths.some(oddForXargs), globbed: paths.some(globbedInShell) };
 }
 
 /** git's looks_like_pathspec: an unescaped `*`, `?` or `[`, or long pathspec magic. */
@@ -2175,7 +2183,7 @@ export async function diffListed(
   worktree: boolean,
   written: readonly string[],
   stopped: () => boolean
-): Promise<{ settings: string[]; links: string[]; odd: boolean } | null> {
+): Promise<{ settings: string[]; links: string[]; odd: boolean; globbed: boolean } | null> {
   const pathspecs = withoutExcludes(written);
   if (pathspecs === null) return null;
   const listed = await gitQuery(top, ['ls-files', '-s', '-z', '--full-name', '--', ...pathspecs]);
@@ -2238,6 +2246,7 @@ export async function diffListed(
     links: [...links],
     // The work tree may differ from the index at any entry, which only settings and links are compared for.
     odd: [...printed, ...(worktree ? entries.map(({ path }) => path) : [])].some(oddForXargs),
+    globbed: [...printed, ...(worktree ? entries.map(({ path }) => path) : [])].some(globbedInShell),
   };
 }
 

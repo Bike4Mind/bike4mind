@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   THROTTLE_SOURCES,
   SUSPENSION_REASON_CATEGORIES,
@@ -13,7 +14,7 @@ import {
   type InterruptionFeedback,
   ConflictError,
 } from '@bike4mind/common';
-import { toProviderEndUserId } from '@bike4mind/llm-adapters';
+import { toProviderEndUserId } from '@bike4mind/llm-adapters/endUserId';
 import {
   ADMIN_PERMISSIONS,
   AuthStrategy,
@@ -55,7 +56,8 @@ import {
 } from '@bike4mind/common';
 import bcrypt from 'bcryptjs';
 import mongoose, { Document, Model, model, Schema, Query, type PipelineStage, type ClientSession } from 'mongoose';
-import { emailTokenStoredValues, NotFoundError } from '@bike4mind/utils';
+import { emailTokenStoredValues } from '@bike4mind/utils/emailToken';
+import { NotFoundError } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { decryptAtRest, encryptAtRest, isEncrypted } from '@bike4mind/utils/security';
 import { convertIds } from '../../utils/mongo';
@@ -2799,9 +2801,10 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
 
 // The permissions the user's admin roles carry, resolved per request into $locals by
 // packages/server-utils/src/auth/adminRoles.ts. A virtual so toJSON() carries it to the self view
-// while save() never persists it; undefined when roles were not resolved for this read.
+// while save() never persists it; undefined when roles were not resolved for this read. A
+// lean({ virtuals: true }) read runs this getter on a plain object, which has no $locals.
 UserSchema.virtual('roleAdminPermissions').get(function () {
-  return this.$locals.roleAdminPermissions;
+  return this.$locals?.roleAdminPermissions;
 });
 
 // Dedupe key for an authProviders entry: strategy and id joined by a U+0000 delimiter, a

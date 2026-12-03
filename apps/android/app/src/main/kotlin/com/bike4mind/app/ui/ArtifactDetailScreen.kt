@@ -15,7 +15,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,13 +57,16 @@ fun ArtifactDetailScreen(graph: AppGraph, id: String, onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text(loaded?.summary?.title ?: stringResource(R.string.artifacts_title), maxLines = 1) },
-                navigationIcon = { TextButton(onClick = onBack, modifier = Modifier.testTag("artifact-detail-back-btn")) { Text(stringResource(R.string.action_back)) } },
+                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("artifact-detail-back-btn")) },
                 actions = {
                     // The fallback screen carries its own button; every other type still offers the web app.
                     if (loaded != null && loaded.summary.type.presentation != ArtifactPresentation.FULL_VERSION_ONLY) {
-                        TextButton(onClick = openFullVersion, modifier = Modifier.testTag("artifact-detail-open-web-btn")) {
-                            Text(stringResource(R.string.artifacts_open_full_version))
-                        }
+                        TopBarIconButton(
+                            icon = R.drawable.ic_open_in_new,
+                            label = stringResource(R.string.artifacts_open_full_version),
+                            onClick = openFullVersion,
+                            modifier = Modifier.testTag("artifact-detail-open-web-btn"),
+                        )
                     }
                 },
             )

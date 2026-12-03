@@ -9,6 +9,7 @@ import {
   redactSessionForClient,
   chatMessageResponseSchema,
   setFreeTierDailyCreditHeaders,
+  requestPublicLakeScope,
 } from '@bike4mind/common';
 import { ChatCompletionInvoke } from '@bike4mind/services/llm/ChatCompletionInvoke';
 import { NotFoundError, SQSService } from '@bike4mind/utils';
@@ -169,6 +170,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
     const deniedTools = [...(isStringArray(requestedDenials) ? requestedDenials : []), ...apiKeyToolsDeniedFor(req)];
 
     const turnAuth = requestTurnAuth(req);
+    const publicLakeScope = requestPublicLakeScope(Boolean(req.apiKeyInfo), undefined);
     const quest = await chatCompletion.invoke({
       contributedToolNames: premiumLlmToolNames,
       body: {
@@ -182,6 +184,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
       userId: req.user.id,
       // The key (when one authenticated the turn) also attributes a lake write a tool drives.
       ...turnAuth,
+      ...(publicLakeScope ? { publicLakeScope } : {}),
       apiKeyBillingOwnerType: req.apiKeyInfo?.billingOwnerType,
       oauthClientId: req.apiKeyInfo?.oauthExchangeClientId,
       adminRoleWithheld: adminRoleWithheldFor(req.apiKeyInfo),

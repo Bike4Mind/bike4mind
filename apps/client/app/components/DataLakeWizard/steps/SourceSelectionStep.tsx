@@ -44,6 +44,7 @@ import DrivePendingConnectAction from './DrivePendingConnectAction';
 import DriveConnectUnavailableButton, { DRIVE_PERSONAL_OWNER_ONLY_REASON } from './DriveConnectUnavailableButton';
 import CreateSourceCards from './CreateSourceCards';
 import GitHubCreatePanel from './GitHubCreatePanel';
+import TopicSourcePanel from './TopicSourcePanel';
 
 const supportsWebkitDirectory =
   typeof HTMLInputElement !== 'undefined' && 'webkitdirectory' in HTMLInputElement.prototype;
@@ -254,6 +255,8 @@ export default function SourceSelectionStep() {
           )}
         </FormControl>
       )}
+
+      {!targetLake && createSource === 'topic' && <TopicSourcePanel />}
 
       {/* Drag-drop zone */}
       {wantsUpload && (

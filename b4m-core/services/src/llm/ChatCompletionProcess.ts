@@ -25,6 +25,7 @@ import {
   QueryComplexityType,
   getTextModelCost,
   getTurnsCost,
+  turnPricingInstants,
   PAID_PLAN_ENTITLEMENT_KEY,
   buildUsagePriceStamp,
   DEFAULT_PROMPT_CACHE_TTL,
@@ -50,7 +51,6 @@ import {
   generateAnonymousSessionId,
   CreditHolderType,
   ICreditHolder,
-  ICreditHolderMethods,
   isExperimentalFeatureEnabled,
   isImageAttachment,
   isImageServeable,
@@ -229,7 +229,6 @@ import {
 } from './chatCreditCap';
 import { buildChatRequestMeta } from './chatRequestMeta';
 import { capRoundOutput, gateEveryRound } from '../completionCreditBudget';
-import { notifyOrgEvent } from '../organizationService/orgEventObserver';
 import {
   executedModelFields,
   recordShadowTokenUsage,
@@ -323,24 +322,16 @@ import {
   type ResolvedLakeAccessSetWithAdmissions,
 } from '../dataLakeService/unionPreauthorizedLakeAccess';
 import {
-  narrowLakeAccessToSession,
+  scopeLakeAccessToSession,
   sessionGroundsOnNoLake,
   sessionNamesALake,
 } from '../dataLakeService/narrowLakeAccessToSession';
+import { resolveFollowedLakeIds } from '../dataLakeService/resolveFollowedLakeIds';
 import { renderCallerPromptMessages } from './renderCallerPromptBlock';
-import { buildInsufficientCreditsMessage, buildMemberCreditCapMessage } from './insufficientCreditsMessage';
+import { buildInsufficientCreditsMessage } from './insufficientCreditsMessage';
+import { resolveChatPayer, type ChatPayer } from './chatPayer';
 import { ResearchModeService, researchConfigMaxTokens, type ResearchModeResult } from './ResearchModeService';
-import {
-  deductCreditsWithOrgSupport,
-  type DeductCreditsParams,
-  subtractCredits,
-  getMemberUsedCredits,
-  getMemberCreditCap,
-  getMemberCreditPeriodEnd,
-  isMemberCreditCapExceeded,
-  checkNewAccountSpendCap,
-  assertInterventionSpendAllowed,
-} from '../creditService';
+import { assertInterventionSpendAllowed } from '../creditService';
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
 import { spendFreezeSubjectForHold } from '../spendFreezeService/spendFreezeSubjectForHold';
 import {
@@ -351,7 +342,12 @@ import {
   performanceFromPromptMeta,
   buildToolInvocationTelemetry,
 } from '../telemetry';
-import type { SystemPromptDetail, DataLakeGroundingMode, IAttachmentDelivery } from '@bike4mind/common';
+import type {
+  SystemPromptDetail,
+  DataLakeGroundingMode,
+  IAttachmentDelivery,
+  PublicLakeScope,
+} from '@bike4mind/common';
 import {
   buildAlwaysOnFloorDetails,
   buildInjectedBlockDetails,
@@ -1114,6 +1110,8 @@ export interface ReservationUsage {
   cacheCreationInputTokens?: number;
   /** The share of cacheCreationInputTokens written at the 1-hour TTL, which is priced higher. */
   cacheWrite1hInputTokens?: number;
+  /** When the usage ran, for a model with off-peak pricing; absent, it bills the list rate. */
+  pricedAt?: readonly Date[];
 }
 
 /**
@@ -1320,6 +1318,8 @@ export class ChatCompletionProcess {
    * disagree with the first about what this caller can reach.
    */
   private dataLakeAccessContextMemo: MeasurableDataLakeAccessContext | undefined;
+  /** Single-flight memo for `resolveFollowedLakeIds()`, so every surface in the turn sees one follow set. */
+  private followedLakeIdsPromise?: Promise<string[] | undefined>;
   /**
    * This turn's VETTED `session.preauthorizedLakeIds` (see vetPreauthorizedLakeIds), captured on a
    * field because `getAccessibleDataLakeAccess` is a session-less private method and its consumers
@@ -1377,21 +1377,22 @@ export class ChatCompletionProcess {
   private subagentTelemetryData: SubagentTelemetryData[] = [];
   // Credit reservation tracking (pre-reserve/reconcile pattern)
   private reservedCredits: number = 0;
-  private reservedCreditsOwnerId: string = '';
-  private reservedCreditsOwnerType: CreditHolderType = CreditHolderType.User;
+  // Who the reservation was held against; settlement, refund and ledger rows bill the same payer.
+  private reservedPayer: ChatPayer | null = null;
   private reservedCreditHolder: ICreditHolder | null = null;
   // Caps what the turn may spend at its hold plus the balance plus the overdraft allowance; null
   // while credits are not enforced and on Research mode turns (see chatCreditCap.ts).
   private turnCreditLimiter: TurnCreditLimiter | null = null;
   // The UserApiKey that authenticated the current turn (parsedBody.apiKeyId), stamped on its ledger rows.
   private turnApiKeyId: string | undefined;
+  /** The turn's QuestStartBodySchema.publicLakeScope, read by resolveFollowedLakeIds. */
+  private turnPublicLakeScope: PublicLakeScope | undefined;
   private turnProjectId: string | undefined;
   // What the reservation was priced on: a turn that ends on a thrown abort settles the tokens it
   // streamed against it (settleAbortedReservation) instead of refunding the whole hold.
   private reservationBasis: {
     modelInfo: ModelInfo;
     inputTokens: number;
-    organization: DeductCreditsParams['organization'];
     // The running attempt's provider-reported counts, when the adapter reported any before the abort.
     reported?: Pick<
       CompletionInfo,
@@ -1512,6 +1513,18 @@ export class ChatCompletionProcess {
       }
     })();
     return this.thinkingVisibilityPromise;
+  }
+
+  /**
+   * The caller's followed lake ids for this turn, or undefined while EnableLakeFollow is off (see
+   * resolveFollowedLakeIds). Read by every ambient lake surface: the knowledge tools, forced
+   * retrieval, the lake-memory card and the promptMeta lake-scope seed. Undefined too when the turn's
+   * `publicLakeScope` is `all` (an API-key caller that did not ask for `public_lakes: 'followed'`).
+   */
+  public resolveFollowedLakeIds(): Promise<string[] | undefined> {
+    if (this.turnPublicLakeScope === 'all') return Promise.resolve(undefined);
+    this.followedLakeIdsPromise ??= resolveFollowedLakeIds(this.db, this.user?.id, this.logger);
+    return this.followedLakeIdsPromise;
   }
 
   private entitlementResolution(): EntitlementResolution {
@@ -2167,6 +2180,13 @@ export class ChatCompletionProcess {
     return total;
   }
 
+  /** The holder the turn's reservation bills, for usage events and logs; the requester before any hold. */
+  private billedOwner(): { ownerId: string; ownerType: CreditHolderType } {
+    return this.reservedPayer
+      ? { ownerId: this.reservedPayer.ownerId, ownerType: this.reservedPayer.ownerType }
+      : { ownerId: this.user.id, ownerType: CreditHolderType.User };
+  }
+
   /**
    * Refunds the credit reservation this run still holds, if any. The amount is claimed
    * synchronously before the await, so a caller giving up on a stuck run and the run's own
@@ -2174,8 +2194,8 @@ export class ChatCompletionProcess {
    */
   public async releaseReservedCredits(questId: string, logger: Logger): Promise<void> {
     const amount = this.reservedCredits;
-    const ownerId = this.reservedCreditsOwnerId;
-    if (amount <= 0 || !ownerId) return;
+    const payer = this.reservedPayer;
+    if (amount <= 0 || !payer) return;
     this.reservedCredits = 0;
     // Bump the holder in the same synchronous step as the claim, before the refund awaits: a run
     // that later reaches settlement reads this snapshot, and on an org holder a stale one (still
@@ -2183,15 +2203,13 @@ export class ChatCompletionProcess {
     // settlement can charge against the restored balance.
     if (this.reservedCreditHolder) this.reservedCreditHolder.currentCredits += amount;
     try {
-      const rollbackMethod =
-        this.reservedCreditsOwnerType === CreditHolderType.Organization ? this.db.organizations : this.db.users;
-      await rollbackMethod.incrementCredits(ownerId, amount);
+      await payer.incrementCredits(amount);
       logger.info(`Rolled back ${amount} reserved credits for quest ${questId}`);
     } catch (rollbackError) {
       // The refund never landed, so a later settlement must not charge against it.
       if (this.reservedCreditHolder) this.reservedCreditHolder.currentCredits -= amount;
       logger.error(
-        `CRITICAL: Failed to rollback ${amount} reserved credits for quest ${questId} (ownerType=${this.reservedCreditsOwnerType}). Manual reconciliation required.`,
+        `CRITICAL: Failed to rollback ${amount} reserved credits for quest ${questId} (ownerType=${payer.ownerType}). Manual reconciliation required.`,
         rollbackError
       );
     }
@@ -2285,6 +2303,7 @@ export class ChatCompletionProcess {
     void this.resolveThinkingVisibility();
     const initContext = await this.initializeProcessContext(body, logger, processStartTime, prefetchedQuest);
     this.turnApiKeyId = initContext.parsedBody.apiKeyId;
+    this.turnPublicLakeScope = initContext.parsedBody.publicLakeScope;
     this.turnProjectId = undefined;
     const {
       parsedBody,
@@ -3154,12 +3173,14 @@ export class ChatCompletionProcess {
         }
       }
 
+      const payer = resolveChatPayer({ user: this.user, organization, db: this.db, logger });
+
       // Before any credit gate and whether or not credits are enforced: a frozen subject spends nothing new.
-      // The org is the loaded `organization` the reservation below holds against, so the two cannot diverge.
+      // The org is the payer's, the one the reservation below holds against, so the two cannot diverge.
       await assertSpendNotFrozen(
         spendFreezeSubjectForHold({
           userId: this.user.id,
-          organizationId: organization?.id ?? null,
+          organizationId: payer.organization?.id ?? null,
           apiKeyId: this.turnApiKeyId,
         }),
         { db: { spendFreezes: this.db.spendFreezes } }
@@ -3794,6 +3815,7 @@ export class ChatCompletionProcess {
         sessionLakeScopeExplicit: session.lakeScopeExplicit,
         sessionIncludeLibraryFiles: libraryFlagForScope(session),
         sessionPreauthorizedLakeIds: vetPreauthorizedLakeIds(session, this.user.id),
+        followedLakeIds: await this.resolveFollowedLakeIds(),
         logger: this.logger,
         storage: this.storage,
         imageGenerateStorage: this.imageGenerateStorage,
@@ -4131,7 +4153,9 @@ export class ChatCompletionProcess {
             ? undefined
             : await this.getAccessibleDataLakeAccess();
         const narrowedAccess =
-          accessForSeed === undefined ? undefined : narrowLakeAccessToSession(accessForSeed, session.retrievalTags);
+          accessForSeed === undefined
+            ? undefined
+            : scopeLakeAccessToSession(accessForSeed, session.retrievalTags, await this.resolveFollowedLakeIds());
         const lakeScope = narrowedAccess?.dataLakeTags ?? [];
         // Access-excluded count travels with the same resolution as lakeScope (#3055), but a REAL
         // narrowing (the session named a specific lake) cannot reuse the account-wide count
@@ -5138,62 +5162,25 @@ export class ChatCompletionProcess {
             );
         const requiredCredits = usdToCredits(usdCost);
 
-        // Determine credit holder (user or org)
-        let reservationOwnerId = this.user.id;
-        let reservationOwnerType = CreditHolderType.User;
-        let reservationMethods: ICreditHolderMethods = this.db.users;
-        const reservationUserCredits = organization ? organization.currentCredits : (this.user.currentCredits ?? 0);
+        const reservationUserCredits = payer.balance();
 
-        if (organization) {
-          reservationOwnerId = organization.id;
-          reservationOwnerType = CreditHolderType.Organization;
-          reservationMethods = this.db.organizations;
-
-          // Enforce the per-member cap here, at pre-flight, before debiting the org pool.
-          // Blocking must happen now: by settlement the reply has streamed and the balance
-          // has moved, so a cap throw there can only sabotage usage tracking (#1536).
-          // Priced on the unshrunk ceiling rather than the hold: this gate has no
-          // settlement counterpart (see memberCreditCap.ts), so an under-estimate lets a
-          // member blow past the cap in one turn with nothing left to catch it. Still not
-          // an upper bound on the turn - it prices one round at the uncached input rate on
-          // the primary model, so a tool loop, a cache-write turn, or a fallback hop onto
-          // pricier pricing can each settle above it.
-          const capCheckCredits = usdToCredits(
-            researchCosts
-              ? researchCosts.reduce((sum, cost) => sum + cost.ceiling, 0)
-              : getTextModelCost(chargedModelInfo, inputTokens, sentMaxTokens)
-          );
-          if (isMemberCreditCapExceeded(organization, this.user.id, capCheckCredits)) {
-            await this.recordLimitEvent(logger, 'insufficient_credits', chargedModelInfo.id, {
-              reason: 'member_cap',
-              requiredCredits: capCheckCredits,
-            });
-            await notifyOrgEvent({
-              type: 'member_cap_check',
-              organizationId: organization.id,
-              userId: this.user.id,
-              refused: true,
-            });
-            throw new InsufficientCreditsError(
-              buildMemberCreditCapMessage({
-                used: getMemberUsedCredits(organization, this.user.id),
-                // Non-null: isMemberCreditCapExceeded is false whenever no cap applies.
-                cap: getMemberCreditCap(organization, this.user.id)!,
-                resetsAt: getMemberCreditPeriodEnd(),
-                organizationName: organization.name,
-              }),
-              'insufficient_credits'
-            );
-          }
-        }
-
-        if (!organization) {
-          const spendCapMessage = await checkNewAccountSpendCap(
-            { user: this.user, requestedCredits: requiredCredits, billedToOrganization: false, logger },
-            this.db.newAccountSpendCap
-          );
-          if (spendCapMessage) throw new InsufficientCreditsError(spendCapMessage, 'insufficient_credits');
-        }
+        // The payer's own limits, before anything is held. The member cap is priced on the unshrunk
+        // ceiling rather than the hold: it has no settlement counterpart (see memberCreditCap.ts), so
+        // an under-estimate lets a member blow past the cap in one turn with nothing left to catch it.
+        // Still not an upper bound on the turn - it prices one round at the uncached input rate on the
+        // primary model, so a tool loop, a cache-write turn, or a fallback hop can each settle above it.
+        const refusal = await payer.checkCanAfford(
+          {
+            requiredCredits,
+            capCheckCredits: usdToCredits(
+              researchCosts
+                ? researchCosts.reduce((sum, cost) => sum + cost.ceiling, 0)
+                : getTextModelCost(chargedModelInfo, inputTokens, sentMaxTokens)
+            ),
+          },
+          details => this.recordLimitEvent(logger, 'insufficient_credits', chargedModelInfo.id, details)
+        );
+        if (refusal) throw new InsufficientCreditsError(refusal, 'insufficient_credits');
 
         // Preserve low-credits notification (checks current balance before reservation)
         if (reservationUserCredits < LOW_CREDIT_ALERT_THRESHOLD) {
@@ -5204,7 +5191,7 @@ export class ChatCompletionProcess {
               this.user.name || 'Unknown',
               this.user.email || 'No email',
               reservationUserCredits,
-              organization ? { id: organization.id, name: organization.name } : null,
+              payer.organization ? { id: payer.organization.id, name: payer.organization.name } : null,
               this.slackWebhookUrl
             )
             .catch((error: Error) => {
@@ -5216,24 +5203,24 @@ export class ChatCompletionProcess {
           projectId,
           user: this.user,
           projects: this.db.projects,
-          ownerId: reservationOwnerId,
-          ownerType: reservationOwnerType,
+          ownerId: payer.ownerId,
+          ownerType: payer.ownerType,
         }).catch(() => {
           logger.warn('Project usage attribution unavailable; recording as Unassigned');
           return undefined;
         });
-        const holderAfterReservation = await reservationMethods.incrementCredits(reservationOwnerId, -requiredCredits);
+        const holderAfterReservation = await payer.incrementCredits(-requiredCredits);
 
         if (!holderAfterReservation || holderAfterReservation.currentCredits < 0) {
           // Rollback immediately and reject
-          await reservationMethods.incrementCredits(reservationOwnerId, requiredCredits);
+          await payer.incrementCredits(requiredCredits);
           const actualBalance = (holderAfterReservation?.currentCredits ?? 0) + requiredCredits;
           const errorMessage = buildInsufficientCreditsMessage({
             // Only a balance that was already negative before this hold is debt; otherwise a
             // sibling hold still in flight is what pushed it below zero.
             available: reservationUserCredits < 0 ? actualBalance : Math.max(0, actualBalance),
             required: requiredCredits,
-            organizationName: organization?.name,
+            organizationName: payer.organization?.name,
           });
           await this.recordLimitEvent(logger, 'insufficient_credits', chargedModelInfo.id, {
             reason: 'balance',
@@ -5247,17 +5234,13 @@ export class ChatCompletionProcess {
             { userId: this.user.id, credits: requiredCredits },
             { users: this.db.users, window: this.db.newAccountSpendCap.interventionSpendWindow }
           );
-        } catch (refusal) {
-          await reservationMethods.incrementCredits(reservationOwnerId, requiredCredits);
-          throw refusal;
+        } catch (interventionRefusal) {
+          await payer.incrementCredits(requiredCredits);
+          throw interventionRefusal;
         }
 
         // Update in-memory balance so mid-stream tool validation sees the reduced balance
-        if (organization) {
-          organization.currentCredits = holderAfterReservation.currentCredits;
-        } else {
-          this.user.currentCredits = holderAfterReservation.currentCredits;
-        }
+        payer.syncBalance(holderAfterReservation.currentCredits);
 
         // Notify if balance will drop below the alert threshold after reservation
         if (holderAfterReservation.currentCredits < LOW_CREDIT_ALERT_THRESHOLD) {
@@ -5268,7 +5251,7 @@ export class ChatCompletionProcess {
               this.user.name || 'Unknown',
               this.user.email || 'No email',
               holderAfterReservation.currentCredits,
-              organization ? { id: organization.id, name: organization.name } : null,
+              payer.organization ? { id: payer.organization.id, name: payer.organization.name } : null,
               this.slackWebhookUrl
             )
             .catch((error: Error) => {
@@ -5278,10 +5261,9 @@ export class ChatCompletionProcess {
 
         // Store reservation details for post-completion reconciliation
         this.reservedCredits = requiredCredits;
-        this.reservedCreditsOwnerId = reservationOwnerId;
-        this.reservedCreditsOwnerType = reservationOwnerType;
+        this.reservedPayer = payer;
         this.reservedCreditHolder = holderAfterReservation;
-        this.reservationBasis = { modelInfo, inputTokens, organization };
+        this.reservationBasis = { modelInfo, inputTokens };
 
         // The hold is a realistic estimate, not a bound: cap the turn at what this payer can pay
         // (chatCreditCap.ts), and refuse it now if that cannot buy even a short answer. Research
@@ -5289,13 +5271,13 @@ export class ChatCompletionProcess {
         // The limit is priced off this hold-time snapshot, so it bounds one turn, not concurrent ones.
         if (!isResearchMode) {
           const hasPaidPlan =
-            !organization &&
+            payer.kind === 'user' &&
             (await this.resolveEntitlementKeys().then(
               ({ keys, resolved }) => resolved && keys.includes(PAID_PLAN_ENTITLEMENT_KEY),
               () => false
             ));
           const allowanceCredits = completionOverdraftAllowance({
-            billedToOrganization: !!organization,
+            billedToOrganization: payer.kind === 'organization',
             hasPaidPlan,
             allowanceCredits: Number(getSettingsValue('paidCompletionOverdraftCredits', defaultAdminSettings)),
           });
@@ -5319,7 +5301,7 @@ export class ChatCompletionProcess {
               buildInsufficientCreditsMessage({
                 available: balanceBeforeHold,
                 required: firstRound.minimumCredits,
-                organizationName: organization?.name,
+                organizationName: payer.organization?.name,
               }),
               'insufficient_credits'
             );
@@ -5665,7 +5647,7 @@ export class ChatCompletionProcess {
 
         // This branch returns before the normal settlement, so each configuration's usage settles
         // the hold here; one that streamed nothing (failed or cancelled up front) costs nothing.
-        if (adminSettingsEnforceCredits && this.reservedCreditsOwnerId) {
+        if (adminSettingsEnforceCredits && this.reservedPayer) {
           // The results already streamed, so a settlement failure is logged rather than failing the turn.
           await this.settleReservation(
             quest,
@@ -5775,8 +5757,7 @@ export class ChatCompletionProcess {
           ?.record({
             requestId: quest.id,
             userId: this.user.id,
-            ownerId: this.reservedCreditsOwnerId || this.user.id,
-            ownerType: this.reservedCreditsOwnerType,
+            ...this.billedOwner(),
             sessionId: quest.sessionId,
             projectId: this.turnProjectId,
             feature: 'chat',
@@ -5839,8 +5820,8 @@ export class ChatCompletionProcess {
       let transitionMode = 'replace';
       let rapidReplyContent = '';
 
+      const modelInferenceStartTime = Date.now();
       try {
-        const modelInferenceStartTime = Date.now();
         // The live array the backend mutates (recordToolResult stamps results in place), so it
         // still holds the final tool result at post_process when no callback followed it.
         let echoToolsUsed: ToolsUsedEntry[] = [];
@@ -6313,8 +6294,7 @@ export class ChatCompletionProcess {
                 ?.record({
                   requestId: quest.id,
                   userId: this.user.id,
-                  ownerId: this.reservedCreditsOwnerId || this.user.id,
-                  ownerType: this.reservedCreditsOwnerType,
+                  ...this.billedOwner(),
                   sessionId: quest.sessionId,
                   projectId: this.turnProjectId,
                   feature: 'chat',
@@ -7163,6 +7143,8 @@ export class ChatCompletionProcess {
                 actualTokenUsage.cacheWrite1hInputTokens,
                 cacheTtlForSettlement
               );
+        // Aggregate usage carries no turn timestamps, so it prices at both ends of the inference.
+        const inferenceSpan = [new Date(modelInferenceStartTime), new Date()];
         const turnCostOn = (pricedModel: ModelInfo): number =>
           hasProviderUsage
             ? actualTokenUsage.turnUsage?.length
@@ -7174,7 +7156,8 @@ export class ChatCompletionProcess {
                   cacheReadInputTokens,
                   cacheCreationInputTokens,
                   settledInputTokens + cacheReadInputTokens + cacheCreationInputTokens,
-                  cacheWrite1hInputTokens
+                  cacheWrite1hInputTokens,
+                  inferenceSpan
                 )
             : getTextModelCost(
                 pricedModel,
@@ -7183,7 +7166,9 @@ export class ChatCompletionProcess {
                 cacheReadInputTokens,
                 0,
                 // The local estimate is one whole prompt; the cache discount above must not lower its tier.
-                localInputTokens
+                localInputTokens,
+                0,
+                inferenceSpan
               );
         const estimatedCost = turnCostOn(currentModel);
         const chargedCost = turnCostOn(this.ledgerModel(currentModel));
@@ -7369,13 +7354,14 @@ export class ChatCompletionProcess {
           const reservedAtSettlement = this.reservedCredits;
           this.reservedCredits = 0;
           this.reservationBasis = null;
+          const billedOwner = this.billedOwner();
           const {
             delta: settlementDelta,
             writtenOffCredits,
             flooredCredits,
-          } = this.reservedCreditsOwnerId
+          } = this.reservedPayer
             ? this.holderSettlement(
-                this.reservedCreditsOwnerType,
+                this.reservedPayer.ownerType,
                 reservedAtSettlement,
                 textCreditsUsed,
                 toolCreditsUsed,
@@ -7386,14 +7372,13 @@ export class ChatCompletionProcess {
             const floorCredits = this.turnCreditLimiter?.settlementFloorCredits() ?? 0;
             logger.warn('[BILLING_SHORTFALL_CLAMP] Settlement exceeds balance; flooring at the settlement floor', {
               questId: quest.id,
-              ownerId: this.reservedCreditsOwnerId,
-              ownerType: this.reservedCreditsOwnerType,
+              ...billedOwner,
               shortfall: flooredCredits - reservedAtSettlement,
               floor: floorCredits,
               available: Math.max(0, (this.reservedCreditHolder?.currentCredits ?? 0) - floorCredits),
               writtenOff: writtenOffCredits,
             });
-            this.recordSettlementEvent(logger, this.reservedCreditsOwnerType, 'debt_written_off', currentModel.id, {
+            this.recordSettlementEvent(logger, billedOwner.ownerType, 'debt_written_off', currentModel.id, {
               writtenOffCredits,
             });
           }
@@ -7406,6 +7391,7 @@ export class ChatCompletionProcess {
               : localInputTokens,
             localEstimate: !hasProviderUsage,
             cacheWrite1hTokens: cacheWrite1hInputTokens,
+            at: inferenceSpan,
           });
 
           // Dual-write usage event: ties frozen COGS to credits debited
@@ -7416,8 +7402,7 @@ export class ChatCompletionProcess {
             ?.record({
               requestId: quest.id,
               userId: this.user.id,
-              ownerId: this.reservedCreditsOwnerId || this.user.id,
-              ownerType: this.reservedCreditsOwnerType,
+              ...billedOwner,
               sessionId: quest.sessionId,
               projectId: this.turnProjectId,
               feature: 'chat',
@@ -7475,30 +7460,21 @@ export class ChatCompletionProcess {
             const delta = settlementDelta;
             let reconciledHolder: ICreditHolder | null = this.reservedCreditHolder;
 
-            if (delta !== 0 && this.reservedCreditsOwnerId) {
+            if (delta !== 0 && this.reservedPayer) {
               // delta > 0: we over-reserved, refund the excess back
               // delta < 0: we under-reserved, charge the shortfall
-              const reconcileMethod =
-                this.reservedCreditsOwnerType === CreditHolderType.Organization ? this.db.organizations : this.db.users;
-              reconciledHolder = await reconcileMethod.incrementCredits(this.reservedCreditsOwnerId, delta);
+              reconciledHolder = await this.reservedPayer.incrementCredits(delta);
               logger.info(
                 `Credits reconciled for quest ${quest.id}: reserved=${reservedAtSettlement}, actual=${totalCreditsUsed}, delta=${delta}`
               );
               const debt = warnOnSettlementDebt(logger, reconciledHolder, {
                 questId: quest.id,
-                ownerId: this.reservedCreditsOwnerId,
-                ownerType: this.reservedCreditsOwnerType,
+                ...billedOwner,
                 reserved: reservedAtSettlement,
                 used: totalCreditsUsed,
               });
               if (debt) {
-                this.recordSettlementEvent(
-                  logger,
-                  this.reservedCreditsOwnerType,
-                  'balance_debt',
-                  currentModel.id,
-                  debt
-                );
+                this.recordSettlementEvent(logger, billedOwner.ownerType, 'balance_debt', currentModel.id, debt);
               }
             }
 
@@ -7512,38 +7488,21 @@ export class ChatCompletionProcess {
               // on. One aggregate row can only name it when a single model charged (see
               // resolveAggregateToolModel).
               const toolUsageModel = resolveAggregateToolModel(this.toolCreditModels);
-              await subtractCredits(
+              await payer.recordToolUsage(
                 {
-                  type: 'tool_usage',
                   model: toolUsageModel,
                   sessionId: quest.sessionId,
                   questId: quest.id,
-                  ownerId: this.reservedCreditsOwnerId || this.user.id,
-                  ownerType: this.reservedCreditsOwnerType,
                   credits: toolCreditsUsed,
                   description: `Tool usage: ${toolNames}`,
-                  source: 'web',
                   apiKeyId: this.turnApiKeyId,
                 },
-                {
-                  db: {
-                    creditTransactions: this.db.creditTransactions,
-                  },
-                  creditHolderMethods:
-                    this.reservedCreditsOwnerType === CreditHolderType.Organization
-                      ? this.db.organizations
-                      : this.db.users,
-                  skipBalanceUpdate: true,
-                  currentCreditHolder: reconciledHolder ?? undefined,
-                }
+                reconciledHolder
               );
             }
 
-            await deductCreditsWithOrgSupport(
+            await payer.recordTextUsage(
               {
-                type: 'text_generation_usage',
-                user: this.user,
-                organization,
                 credits: textCreditsUsed,
                 sessionId: quest.sessionId,
                 questId: quest.id,
@@ -7554,17 +7513,7 @@ export class ChatCompletionProcess {
                 cacheReadTokens: cacheReadInputTokens || undefined,
                 cacheWriteTokens: cacheCreationInputTokens || undefined,
               },
-              {
-                db: {
-                  creditTransactions: this.db.creditTransactions,
-                  users: this.db.users,
-                  organizations: this.db.organizations,
-                },
-              },
-              {
-                skipBalanceUpdate: true,
-                currentCreditHolder: reconciledHolder ?? undefined,
-              }
+              reconciledHolder
             );
 
             this.reservedCreditHolder = null;
@@ -7994,7 +7943,7 @@ export class ChatCompletionProcess {
       // hold the caller already released (a stuck turn) still bills the full actual.
       if (
         this.reservationBasis &&
-        this.reservedCreditsOwnerId &&
+        this.reservedPayer &&
         (isAbortError(err) ||
           resolveQuestErrorCode(err) === 'insufficient_credits' ||
           err instanceof AiAccessRefusedError)
@@ -8341,13 +8290,13 @@ export class ChatCompletionProcess {
     status: 'ok' | 'error' = 'ok',
     toolCredits = 0
   ): Promise<void> {
+    const payer = this.reservedPayer;
+    if (!payer) throw new Error(`No credit reservation to settle for quest ${quest.id}`);
+    const { ownerId, ownerType } = payer;
     const reserved = this.reservedCredits;
     const basis = this.reservationBasis;
     this.reservedCredits = 0;
     this.reservationBasis = null;
-    const ownerId = this.reservedCreditsOwnerId;
-    const ownerType = this.reservedCreditsOwnerType;
-    const organization = basis?.organization ?? null;
     const priced = usages.map(usage => {
       const costOn = (pricedModel: ModelInfo): number =>
         getTextModelCost(
@@ -8357,7 +8306,8 @@ export class ChatCompletionProcess {
           usage.cacheReadInputTokens ?? 0,
           usage.cacheCreationInputTokens ?? 0,
           undefined,
-          usage.cacheWrite1hInputTokens ?? 0
+          usage.cacheWrite1hInputTokens ?? 0,
+          usage.pricedAt
         );
       const costUsd = costOn(usage.modelInfo);
       const ledgerModelInfo = usage.ledgerModelInfo ?? this.ledgerModel(usage.modelInfo);
@@ -8373,11 +8323,10 @@ export class ChatCompletionProcess {
       toolCredits,
       this.reservedCreditHolder?.currentCredits ?? 0
     );
-    const holderMethods = ownerType === CreditHolderType.Organization ? this.db.organizations : this.db.users;
     let holder = this.reservedCreditHolder;
     if (delta !== 0) {
       try {
-        holder = await holderMethods.incrementCredits(ownerId, delta);
+        holder = await payer.incrementCredits(delta);
       } catch (error) {
         this.reservedCredits += reserved;
         this.reservationBasis ??= basis;
@@ -8433,6 +8382,7 @@ export class ChatCompletionProcess {
           ...buildUsagePriceStamp(usage.modelInfo, {
             tierBasisTokens: usage.inputTokens,
             cacheWrite1hTokens: usage.cacheWrite1hInputTokens,
+            at: usage.pricedAt,
           }),
           writtenOffCredits: writtenOffCredits > 0 && usage === priced[0] ? writtenOffCredits : undefined,
           status,
@@ -8440,11 +8390,8 @@ export class ChatCompletionProcess {
         })
         .catch((usageEventError: unknown) => logger.warn('Failed to record usage event', usageEventError));
       if (usage.credits <= 0 || !this.db.creditTransactions) continue;
-      await deductCreditsWithOrgSupport(
+      await payer.recordTextUsage(
         {
-          type: 'text_generation_usage',
-          user: this.user,
-          organization,
           credits: usage.credits,
           sessionId: quest.sessionId,
           questId: quest.id,
@@ -8455,39 +8402,23 @@ export class ChatCompletionProcess {
           cacheReadTokens: usage.cacheReadInputTokens,
           cacheWriteTokens: usage.cacheCreationInputTokens,
         },
-        {
-          db: {
-            creditTransactions: this.db.creditTransactions,
-            users: this.db.users,
-            organizations: this.db.organizations,
-          },
-        },
-        { skipBalanceUpdate: true, currentCreditHolder: holder ?? undefined }
+        holder
       );
     }
 
     // The same aggregate tool_usage row the main settlement writes; each tool's own usage event was
     // recorded when it ran (ToolBuilder).
     if (toolCredits > 0 && this.db.creditTransactions) {
-      await subtractCredits(
+      await payer.recordToolUsage(
         {
-          type: 'tool_usage',
           model: resolveAggregateToolModel(this.toolCreditModels),
           sessionId: quest.sessionId,
           questId: quest.id,
-          ownerId: ownerId || this.user.id,
-          ownerType,
           credits: toolCredits,
           description: `Tool usage: ${Array.from(this.toolCreditsMap.keys()).join(', ')}`,
-          source: 'web',
           apiKeyId: this.turnApiKeyId,
         },
-        {
-          db: { creditTransactions: this.db.creditTransactions },
-          creditHolderMethods: holderMethods,
-          skipBalanceUpdate: true,
-          currentCreditHolder: holder ?? undefined,
-        }
+        holder
       );
     }
   }
@@ -8538,6 +8469,13 @@ export class ChatCompletionProcess {
     );
     const toolCredits = this.chargedToolCredits();
     if (outputTokens === 0 && toolCredits === 0) return;
+    // Each reported turn ran at its own instants and output streamed past them ran until now; one
+    // untimed turn leaves the whole usage at the list rate.
+    const turnInstants = reported.turnUsage?.map(turn => turnPricingInstants(turn)) ?? [];
+    const pricedAt =
+      turnInstants.length > 0 && turnInstants.every(instants => instants.length > 0)
+        ? [...turnInstants.flat(), ...(outputTokens > (reported.outputTokens ?? 0) ? [new Date()] : [])]
+        : undefined;
     const usage: ReservationUsage =
       reportedInput > basis.inputTokens
         ? {
@@ -8553,8 +8491,14 @@ export class ChatCompletionProcess {
                   reported.cacheWrite1hInputTokens,
                   basis.cacheTtl ?? DEFAULT_PROMPT_CACHE_TTL
                 ),
+            ...(pricedAt ? { pricedAt } : {}),
           }
-        : { modelInfo: basis.modelInfo, inputTokens: basis.inputTokens, outputTokens };
+        : {
+            modelInfo: basis.modelInfo,
+            inputTokens: basis.inputTokens,
+            outputTokens,
+            ...(pricedAt ? { pricedAt } : {}),
+          };
     if (quest.promptMeta) {
       quest.promptMeta.functionCalls = settleToolCallCredits(
         this.withReservedToolCalls(quest.promptMeta.functionCalls ?? []),

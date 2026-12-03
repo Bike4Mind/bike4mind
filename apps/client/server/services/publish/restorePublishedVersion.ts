@@ -21,6 +21,7 @@ import {
 import { planPublishVersions, versionsPushUpdate } from '@server/services/publish/planPublishVersions';
 import type { MinimalLogger } from '@bike4mind/server-utils/services/publish/minimalLogger';
 import { PublishServiceError } from './publishServiceError';
+import { mayManagePublication } from './publicationControl';
 
 /**
  * Rolls a published bundle back to a prior version (the given known version, or the
@@ -89,8 +90,8 @@ export async function restorePublishedVersion(input: RestorePublishedVersionInpu
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null }).lean<RestoreArtifactLean>();
   if (!artifact) throw new PublishServiceError(404, 'Not found');
 
-  if (artifact.ownerId !== String(user.id) && !user.isAdmin) {
-    throw new PublishServiceError(403, 'Only the owner may restore this artifact');
+  if (!(await mayManagePublication(artifact, user))) {
+    throw new PublishServiceError(403, "You don't have permission to manage this page");
   }
   if (artifact.source.kind !== 'bundle') {
     throw new PublishServiceError(400, 'Only bundle artifacts can be restored');

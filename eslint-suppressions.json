@@ -3971,11 +3971,6 @@
       "count": 14
     }
   },
-  "b4m-core/services/src/llm/ResearchModeService.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 8
-    }
-  },
   "b4m-core/services/src/llm/features/AgentDetectionFeature.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 3

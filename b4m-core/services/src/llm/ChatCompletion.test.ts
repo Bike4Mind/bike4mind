@@ -28,6 +28,7 @@ import {
   OUTPUT_BUDGET_EXHAUSTED_SERVER_REPLY,
 } from './ChatCompletionProcess';
 import { outOfCreditsNotice } from './chatCreditCap';
+import { resolveChatPayer, type ChatPayer } from './chatPayer';
 import {
   buildAndSortMessages,
   calculateTotalTokenLength,
@@ -103,7 +104,7 @@ import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import { SYSTEM_PROMPT_PRIORITY, TURN_CONTEXT_END, TURN_CONTEXT_HEADER } from './systemPromptSources';
 import { SkillsFeature } from './features/SkillsFeature';
 import { LakeMemoryFeature, KnowledgeRetrievalFeature } from './ChatCompletionFeatures';
-import type { ISkill, IDataLakeDocument } from '@bike4mind/common';
+import type { ISkill, IDataLakeDocument, IUserDocument } from '@bike4mind/common';
 import { runWithFakeTimers } from './__tests__/helpers/fakeTimers';
 import { INCOMPLETE_ANSWER_NOTICE, TRUNCATED_ANSWER_NOTICE } from './earlyStopStamp';
 import { AiAccessRefusedError, EmptyConversationError, insufficientCreditsError } from '@bike4mind/common';
@@ -203,6 +204,7 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   }),
   getSettingsByNames: vi.fn().mockResolvedValue({}),
 }));
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 vi.mock('../apiKeyService', () => ({
   getEffectiveApiKey: vi.fn(),
   getEffectiveLLMApiKeys: vi.fn(),
@@ -1627,6 +1629,36 @@ describe('ChatCompletionProcess', () => {
           executedModel: 'cheap-model',
         });
         expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(0.00025, 9);
+      });
+
+      const offPeakStart = { startedAt: Date.parse('2026-12-05T12:00:00Z') };
+      // listUsd: 50 output tokens and the larger of the reported input and the 80-token estimate, at the list rate.
+      it.each([
+        ['at the off-peak instants its reported turn ran', 100, offPeakStart, 0.0025, 0.5],
+        ['at the list rate when its reported turn is untimed', 100, {}, 0.0025, 1],
+        ['off-peak when it reports no more input than the estimate', 40, offPeakStart, 0.0023, 0.5],
+      ])('prices an aborted turn %s', async (_label, reportedInput, timing, listUsd, multiplier) => {
+        const { body, usageEventsRecord } = await arrange(false);
+        const [requested] = (await mockedGetAvailableModels()) as unknown as ModelInfo[];
+        const offPeak = { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] };
+        mockedGetAvailableModels.mockResolvedValue([{ ...requested, offPeak }] as never);
+        mockedGetLlmByModel.mockReturnValue({
+          complete: vi.fn().mockImplementation(async (_model, _messages, _opts, cb) => {
+            const turnUsage = [{ inputTokens: reportedInput, outputTokens: 50, ...timing }];
+            await cb(['Hi!'], { inputTokens: reportedInput, outputTokens: 50, turnUsage });
+            const abort = new Error('The operation was aborted');
+            abort.name = 'AbortError';
+            throw abort;
+          }),
+          getModelInfo: vi.fn(),
+          currentModel: '',
+        } as never);
+
+        await service.process({ body, logger: mockLogger });
+
+        expect(usageEventsRecord).toHaveBeenCalledTimes(1);
+        expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(listUsd * multiplier, 9);
+        expect(usageEventsRecord.mock.calls[0][0].rates).toMatchObject({ offPeakMultiplier: multiplier });
       });
 
       it('holds credits at the same amount an unrestricted caller of the requested model is held', async () => {
@@ -3624,12 +3656,20 @@ describe('ChatCompletionProcess', () => {
     });
 
     describe('releaseReservedCredits', () => {
-      type ReservationFields = { reservedCredits: number; reservedCreditsOwnerId: string };
+      type ReservationFields = { reservedCredits: number; reservedPayer: ChatPayer | null };
+      // A user payer on the current mockDb.users, as the turn's reservation would leave it.
+      const holdAgainst = (fields: ReservationFields, ownerId: string) => {
+        fields.reservedPayer = resolveChatPayer({
+          user: { id: ownerId } as IUserDocument,
+          organization: null,
+          db: mockDb,
+          logger: mockLogger,
+        });
+      };
 
       it('refunds once under concurrent calls', async () => {
         const fields = service as unknown as ReservationFields;
         fields.reservedCredits = 50;
-        fields.reservedCreditsOwnerId = 'owner-id';
         let release: (value: unknown) => void = () => {};
         const incrementCredits = vi.fn().mockReturnValue(
           new Promise(resolve => {
@@ -3637,6 +3677,7 @@ describe('ChatCompletionProcess', () => {
           })
         );
         mockDb.users = { ...mockDb.users, incrementCredits };
+        holdAgainst(fields, 'owner-id');
 
         const first = service.releaseReservedCredits('q1', mockLogger);
         const second = service.releaseReservedCredits('q1', mockLogger);
@@ -3661,11 +3702,11 @@ describe('ChatCompletionProcess', () => {
           reservedCreditHolder: { currentCredits: number } | null;
         };
         fields.reservedCredits = 50;
-        fields.reservedCreditsOwnerId = 'owner-id';
         // The balance the reservation held it at: 50 had already come out of a 60 balance.
         fields.reservedCreditHolder = { currentCredits: 10 };
         const incrementCredits = vi.fn().mockResolvedValue({ id: 'owner-id', currentCredits: 60 });
         mockDb.users = { ...mockDb.users, incrementCredits };
+        holdAgainst(fields, 'owner-id');
 
         await service.releaseReservedCredits('q1', mockLogger);
 
@@ -3687,9 +3728,9 @@ describe('ChatCompletionProcess', () => {
       it('resolves and logs CRITICAL when the refund fails, without refunding twice', async () => {
         const fields = service as unknown as ReservationFields;
         fields.reservedCredits = 50;
-        fields.reservedCreditsOwnerId = 'owner-id';
         const incrementCredits = vi.fn().mockRejectedValue(new Error('db down'));
         mockDb.users = { ...mockDb.users, incrementCredits };
+        holdAgainst(fields, 'owner-id');
 
         await expect(service.releaseReservedCredits('q1', mockLogger)).resolves.toBeUndefined();
         // The claim zeroed the counter even though the write failed, so a retry cannot double-refund.
@@ -3704,9 +3745,9 @@ describe('ChatCompletionProcess', () => {
           reservedCreditHolder: { currentCredits: number } | null;
         };
         fields.reservedCredits = 50;
-        fields.reservedCreditsOwnerId = 'owner-id';
         fields.reservedCreditHolder = { currentCredits: 10 };
         mockDb.users = { ...mockDb.users, incrementCredits: vi.fn().mockRejectedValue(new Error('db down')) };
+        holdAgainst(fields, 'owner-id');
 
         await service.releaseReservedCredits('q1', mockLogger);
 
@@ -10377,6 +10418,10 @@ describe('ChatCompletionProcess', () => {
       // Lakes the draft-inclusive ATTACHMENT scope reaches. Unset leaves that memo unseeded, so it
       // resolves no lake beyond the retrieval scope and the offer gate never re-reads.
       attachmentLakes?: unknown[];
+      // Resolved lake entries for the access memo (empty by default).
+      lakes?: unknown[];
+      // Seeds the per-turn follow memo; unset leaves the resolver to run against mockDb.
+      followedLakeIds?: string[];
     }) => {
       mockSession.knowledgeIds = opts.knowledgeIds ?? [];
       mockSession.retrievalTags = opts.retrievalTags ?? [];
@@ -10408,7 +10453,7 @@ describe('ChatCompletionProcess', () => {
         dataLakeTags: opts.dataLakeTags ?? [],
         dataLakeTagPrefixes: [],
         scopedTagPrefixes: [],
-        lakes: [],
+        lakes: opts.lakes ?? [],
         admittedPreauthorizedTags: new Set(opts.admittedPreauthorizedTags ?? []),
         ...(opts.excludedByAccessCount !== undefined ? { excludedByAccessCount: opts.excludedByAccessCount } : {}),
       };
@@ -10421,6 +10466,8 @@ describe('ChatCompletionProcess', () => {
           admittedPreauthorizedTags: new Set(),
         };
       }
+      (service as unknown as { followedLakeIdsPromise?: Promise<string[] | undefined> }).followedLakeIdsPromise =
+        'followedLakeIds' in opts ? Promise.resolve(opts.followedLakeIds) : undefined;
       (service as any).getScopeFilter = vi.fn().mockReturnValue({});
 
       if (opts.fabPromptMessages || opts.fabFileNotices) {
@@ -10507,6 +10554,9 @@ describe('ChatCompletionProcess', () => {
       const attachedFileIds =
         (buildToolsSpy.mock.instances[0] as unknown as { deps: { attachedFileIds?: string[] } })?.deps
           .attachedFileIds ?? [];
+      const followedLakeIdsDep = (
+        buildToolsSpy.mock.instances[0] as unknown as { deps?: { followedLakeIds?: string[] } } | undefined
+      )?.deps?.followedLakeIds;
       const savedQuest = vi.mocked(mockDb.quests.update).mock.calls.at(-1)?.[0] as {
         promptMeta?: { retrieval?: unknown; offeredTools?: string[] };
       };
@@ -10516,6 +10566,7 @@ describe('ChatCompletionProcess', () => {
 
       return {
         attachedFileIds,
+        followedLakeIdsDep,
         enabledToolsArg,
         getAccessibleFiles,
         contextAndSystemMessages,
@@ -10945,6 +10996,52 @@ describe('ChatCompletionProcess', () => {
             retrievalTags: ['datalake:not-mine'],
           });
           expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: [] });
+        });
+
+        describe('unfollowed public lakes', () => {
+          const lakeEntry = (id: string, publicOnlyReach?: true) => ({
+            id,
+            name: id,
+            slug: id,
+            datalakeTag: `datalake:${id}`,
+            fileTagPrefix: `${id}:`,
+            membership: { kind: 'owned', datalakeTag: `datalake:${id}`, fileTagPrefix: `${id}:`, creatorUserId: 'x' },
+            source: 'dynamic',
+            ...(publicOnlyReach ? { publicOnlyReach } : {}),
+          });
+          const access = {
+            dataLakeTags: ['datalake:mine', 'datalake:pub'],
+            lakes: [lakeEntry('mine'), lakeEntry('pub', true)],
+          };
+
+          it('leaves an unfollowed public lake out of the seed when the session names no lake', async () => {
+            const { retrieval, followedLakeIdsDep } = await runKnowledgeGatingCase({
+              ...access,
+              retrievalTags: [],
+              followedLakeIds: [],
+            });
+            expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: ['datalake:mine'] });
+            expect(followedLakeIdsDep).toEqual([]);
+          });
+
+          it('keeps an unfollowed public lake the session names', async () => {
+            const { retrieval } = await runKnowledgeGatingCase({
+              ...access,
+              retrievalTags: ['datalake:pub'],
+              followedLakeIds: [],
+            });
+            expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: ['datalake:pub'] });
+          });
+
+          it('records every lake and hands the tools no follow set when the gate is off', async () => {
+            const { retrieval, followedLakeIdsDep } = await runKnowledgeGatingCase({
+              ...access,
+              retrievalTags: [],
+              followedLakeIds: undefined,
+            });
+            expect(retrieval).toMatchObject({ mode: 'optional', lakeScope: ['datalake:mine', 'datalake:pub'] });
+            expect(followedLakeIdsDep).toBeUndefined();
+          });
         });
 
         // #3055: excludedLakes travels with the same seed as lakeScope. These pin the presence
@@ -12481,7 +12578,23 @@ describe('ChatCompletionProcess', () => {
         const uiSideEffects = [{ type: 'example', payload: {} }];
         const structuredReplies = [{ type: 'text', text: 'Scripted answer' }];
         const toolResults = [{ toolName: 'example', result: 'ok' }];
-        respond.mockResolvedValue({ replies: ['Scripted ', 'answer'], uiSideEffects, structuredReplies, toolResults });
+        const deepResearchState = {
+          findings: [],
+          activities: [],
+          sources: [],
+          depth: 1,
+          completed: true,
+          nextSearchQueries: [],
+          completedSteps: 1,
+          totalExpectedSteps: 1,
+        };
+        respond.mockResolvedValue({
+          replies: ['Scripted ', 'answer'],
+          uiSideEffects,
+          structuredReplies,
+          toolResults,
+          deepResearchState,
+        });
 
         const turn = await runTurn({ surface: 'settings-surface' }, respondingTable);
 
@@ -12500,6 +12613,7 @@ describe('ChatCompletionProcess', () => {
           uiSideEffects,
           structuredReplies,
           toolResults,
+          deepResearchState,
         });
         expect(mockDb.quests.update.mock.calls.at(-1)?.[0].promptMeta?.model).toBeUndefined();
       });

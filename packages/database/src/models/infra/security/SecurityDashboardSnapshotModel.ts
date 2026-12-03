@@ -1,17 +1,10 @@
+import '../../../registerMongoosePlugins';
 import { IMongoDocument } from '@bike4mind/common';
 import mongoose, { Model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 
 export type SecurityDashboardScanType =
-  | 'web'
-  | 'web-owasp'
-  | 'code'
-  | 'code-semgrep'
-  | 'packages'
-  | 'secrets'
-  | 'cloud'
-  | 'cloud-prowler'
-  | 'waf';
+  'web' | 'web-owasp' | 'code' | 'code-semgrep' | 'packages' | 'secrets' | 'cloud' | 'cloud-prowler' | 'waf';
 
 export type SecurityDashboardStatus = 'pass' | 'warning' | 'fail';
 

@@ -1,6 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { normalizePublishTags, type PublishVisibility } from '@bike4mind/common';
-import { PublishedArtifact, Project, liveShareTokens } from '@bike4mind/database';
+import { Organization, PublishedArtifact, Project, liveShareTokens } from '@bike4mind/database';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { deletePublishThumbnails } from '@bike4mind/server-utils/utils/publishThumbnails';
 import {
@@ -26,6 +26,7 @@ import {
   type PublishUser,
 } from '@server/services/publish';
 import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
+import { mayManagePublication, type ControlledPublication } from './publicationControl';
 import { consumePublishAction } from './publishRateLimit';
 import { displayReplyTitle } from './plainTitle';
 import { signOwnerThumbnailUrl } from './thumbnailUrl';
@@ -90,8 +91,8 @@ function fail(
   throw new Error_(message, { errorCode, ...(legacyCode && { legacyCode }) });
 }
 
-export function canManage(artifact: { ownerId: string }, user: { id: string; isAdmin?: boolean }): boolean {
-  return artifact.ownerId === String(user.id) || !!user.isAdmin;
+export function canManage(artifact: ControlledPublication, user: { id: string; isAdmin?: boolean }): Promise<boolean> {
+  return mayManagePublication(artifact, user);
 }
 
 export type PublishedPageRecord = Record<string, unknown>;
@@ -154,15 +155,20 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
   const isAdmin = !!user.isAdmin;
 
   const scope: Record<string, unknown> = { deletedAt: null };
-  if (sourceArtifactId) {
+  if (sourceArtifactId || sourceMessageId || mine) {
     scope.ownerId = userId;
-    scope['source.artifactId'] = sourceArtifactId;
-  } else if (sourceMessageId) {
-    scope.ownerId = userId;
-    scope['source.kind'] = 'reply';
-    scope['source.messageId'] = sourceMessageId;
-  } else if (mine) {
-    scope.ownerId = userId;
+    if (sourceArtifactId) {
+      scope['source.artifactId'] = sourceArtifactId;
+    } else if (sourceMessageId) {
+      scope['source.kind'] = 'reply';
+      scope['source.messageId'] = sourceMessageId;
+    }
+    // Every owner-scoped lookup lists only pages the caller still holds: an org-tier page drops out
+    // once they leave its org (publicationControl.ownerHoldsPublication).
+    const orgs = await Organization.find({ $or: [{ userId }, { 'users.userId': userId }] })
+      .select('_id')
+      .lean<Array<{ _id: unknown }>>();
+    scope.$or = [{ tier: { $ne: 'organization' } }, { scopeId: { $in: orgs.map(org => String(org._id)) } }];
   } else {
     // Only the default visibility listing consults project visibility; membership rows store
     // userId (path is users.userId, not users.id).
@@ -366,9 +372,9 @@ export async function getPublishedPage(input: GetPublishedPageInput): Promise<Ge
   // (owner-only, signed link on the owner list) and content snapshots are projected out here.
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null })
     .select('-shareTokens.token -thumbnail -accessGate.passphraseHash -citables -renderedBody')
-    .lean<(PublishedPageRecord & { ownerId: string; visibility: string }) | null>();
+    .lean<(PublishedPageRecord & ControlledPublication & { visibility: string }) | null>();
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
-  const isManager = !!user && canManage(artifact, user);
+  const isManager = !!user && (await canManage(artifact, user));
   if (artifact.visibility !== 'public') {
     if (!user) fail(UnauthorizedError, 'authentication_required', 'Authentication required');
     if (!isManager) fail(ForbiddenError, 'forbidden', 'Not authorized to view this artifact');
@@ -426,7 +432,7 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   const { user, logger, publicId, patch, request, credential } = input;
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null });
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
-  if (!canManage(artifact, user)) fail(ForbiddenError, 'forbidden', 'Not authorized to update this artifact');
+  if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to update this artifact');
 
   // Both are rendered into the cached share page (header, title, link preview, markdown export).
   const displayChanged =
@@ -597,7 +603,7 @@ export async function deletePublishedPage(input: DeletePublishedPageInput): Prom
   const { user, logger, publicId } = input;
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null });
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
-  if (!canManage(artifact, user)) fail(ForbiddenError, 'forbidden', 'Not authorized to delete this artifact');
+  if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to delete this artifact');
   const wasPublic = artifact.visibility === 'public';
   await artifact.softDelete(String(user.id));
   // Best-effort and never blocks the delete: a deleted public page must stop serving from cache.

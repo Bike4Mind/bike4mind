@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   GRAPH_STATE_VALUES,
   IQuestGraphDocument,

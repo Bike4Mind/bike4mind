@@ -86,7 +86,7 @@ const userAgentOfKey = (key: string) => key.split('|').slice(2).join('|');
  * still truncated (or past MAX_SINGLE_AGENT_READS) is reported as unmeasured so the caller treats it
  * as common. Truncation can only cause a missed link, never a false one.
  */
-async function readBaseline(userAgents: string[], since: Date, deps: DeviceLinkReaders) {
+async function readBaseline(userAgents: string[], since: Date, deps: Pick<DeviceLinkReaders, 'findBaseline'>) {
   const rows: DeviceLinkRow[] = [];
   const unmeasured = new Set<string>();
   let singleReads = 0;
@@ -113,6 +113,39 @@ async function readBaseline(userAgents: string[], since: Date, deps: DeviceLinkR
 }
 
 /**
+ * Distinct signup networks per device key over the 30-day baseline, for the keys in `keys` that
+ * `devices` carry: the input to the common-device guard (userService.DeviceLinkPolicy
+ * commonDeviceMinNetworks). A key whose user agent the capped baseline could not measure is reported
+ * at `commonNetworks`, so it reads as common and never links. Also used by the Detections case brief
+ * (../detectionCaseBrief/loadCaseBriefs.ts).
+ */
+export async function measureDeviceNetworkSpread(
+  devices: readonly userService.DeviceRecord[],
+  keys: ReadonlySet<string>,
+  commonNetworks: number,
+  deps: Pick<DeviceLinkReaders, 'findBaseline' | 'now'>
+): Promise<Map<string, number>> {
+  const userAgents = [
+    ...new Set(
+      devices.flatMap(device => {
+        const key = userService.deviceKey(device);
+        return key && keys.has(key) && device.userAgent ? [device.userAgent.trim()] : [];
+      })
+    ),
+  ];
+  if (userAgents.length === 0) return new Map();
+  const since = new Date(deps.now().getTime() - BASELINE_DAYS * 24 * HOUR_MS);
+  const baseline = await readBaseline(userAgents, since, deps);
+  const networkSpread = userService.deviceNetworkSpread(baseline.rows.map(toDeviceLinkAccount));
+  for (const key of keys) {
+    if (baseline.unmeasured.has(userAgentOfKey(key))) {
+      networkSpread.set(key, Math.max(networkSpread.get(key) ?? 0, commonNetworks));
+    }
+  }
+  return networkSpread;
+}
+
+/**
  * Evaluates the rule for each account against the banned accounts sharing a user agent with any of
  * them. Read-only. Accounts with no usable device come back unlinked.
  */
@@ -135,27 +168,12 @@ export async function evaluateDeviceLinks(
   const sharedKeys = new Set(withDevice.flatMap(account => account.deviceKeys.filter(key => bannedKeys.has(key))));
 
   // The baseline is read only for user agents that matched a banned account, which is rare.
-  const matchedUserAgents = [
-    ...new Set(
-      candidateRows.flatMap(row =>
-        row.devices.flatMap(device => {
-          const key = userService.deviceKey(device);
-          return key && sharedKeys.has(key) && device.userAgent ? [device.userAgent.trim()] : [];
-        })
-      )
-    ),
-  ];
-  const since = new Date(deps.now().getTime() - BASELINE_DAYS * 24 * HOUR_MS);
-  const baseline =
-    matchedUserAgents.length > 0
-      ? await readBaseline(matchedUserAgents, since, deps)
-      : { rows: [], unmeasured: new Set<string>() };
-  const networkSpread = userService.deviceNetworkSpread(baseline.rows.map(toDeviceLinkAccount));
-  for (const key of sharedKeys) {
-    if (baseline.unmeasured.has(userAgentOfKey(key))) {
-      networkSpread.set(key, Math.max(networkSpread.get(key) ?? 0, config.commonNetworks));
-    }
-  }
+  const networkSpread = await measureDeviceNetworkSpread(
+    candidateRows.flatMap(row => row.devices),
+    sharedKeys,
+    config.commonNetworks,
+    deps
+  );
 
   const fingerprints = [
     ...new Set(

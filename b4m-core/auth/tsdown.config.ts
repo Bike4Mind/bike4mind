@@ -8,6 +8,8 @@ export default defineConfig({
     'src/mfaService/utils.ts',
     'src/mfaService/totp.ts',
     'src/crypto.ts',
+    // Token checks run on every authenticated request; the root also loads the passkey libraries.
+    'src/auth/AuthTokenGeneratorService.ts',
   ],
   format: ['esm', 'cjs'],
   dts: true,

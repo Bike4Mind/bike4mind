@@ -325,6 +325,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'GET /api/v1/data-lakes/:id/research/configs/:config_id',
     'GET /api/v1/data-lakes/:id/research/runs',
     'GET /api/v1/data-lakes/:id/research/runs/:run_id',
+    'GET /api/v1/public-data-lakes',
   ],
   [ApiKeyScope.DATALAKE_WRITE]: [
     'GET|POST /api/data-lakes',
@@ -385,12 +386,15 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'GET /api/v1/data-lakes/:id/config-history',
     'POST /api/v1/data-lakes/:id/config-history/:event_id/undo',
     'GET|POST|DELETE /api/v1/data-lakes/:id/files/:file_id',
+    'POST|DELETE /api/v1/data-lakes/:id/follow',
     'GET /api/v1/data-lakes/:id/proposals',
     'POST /api/v1/data-lakes/:id/proposals/:proposal_id',
     'GET|POST /api/v1/data-lakes/:id/research/configs',
     'GET|PATCH|DELETE /api/v1/data-lakes/:id/research/configs/:config_id',
+    'POST /api/v1/data-lakes/:id/research/configs/:config_id/sites',
     'GET|POST /api/v1/data-lakes/:id/research/runs',
     'GET /api/v1/data-lakes/:id/research/runs/:run_id',
+    'GET /api/v1/public-data-lakes',
   ],
   [ApiKeyScope.DATALAKE_SHARE]: [
     'POST|DELETE /api/data-lakes/:id/grants',
@@ -448,6 +452,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'GET /api/v1/data-lakes/:id/research/runs',
     'GET /api/v1/data-lakes/:id/research/runs/:run_id',
     'POST /api/v1/data-lakes/:id/search',
+    'GET /api/v1/public-data-lakes',
   ],
   [ApiKeyScope.QA_INGEST]: ['POST /api/qa/runs', 'POST /api/qa/uploads'],
   [ApiKeyScope.SKILLS_READ]: [

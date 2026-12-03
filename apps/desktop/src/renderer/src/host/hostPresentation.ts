@@ -6,6 +6,7 @@ import type {
   HostOfflineReason,
 } from '@shared/hostConnection';
 import type { HostConnectFailure } from '@shared/hostProtocol';
+import { classifySshFailure, SSH_FAILURE_TITLE, sshFailureNextStep, sshMessageForDisplay } from '@shared/sshFailure';
 import { compareVersions } from '@shared/update';
 
 /** Everything a user can do to a host from Connections or its panel. */
@@ -19,6 +20,8 @@ export type HostAction =
   | 'signIn'
   /** Signs this Desktop in to Bike4Mind, which every host connection needs. */
   | 'signInApp'
+  /** Shows the host key of a machine whose connection stopped at it, to check and trust in Desktop. */
+  | 'reviewHostKey'
   | 'remove';
 
 export type HostTone = 'success' | 'warning' | 'danger' | 'neutral' | 'primary';
@@ -99,12 +102,16 @@ export function failureTitle(
 ): string {
   if (isLocalRuntimeFailure(failure, hostKind))
     return 'The Node runtime that ships with this app is missing or could not start';
+  if (failure.kind === 'sshFailed') return SSH_FAILURE_TITLE[classifySshFailure(failure.stderrTail)];
   if (failure.kind in FAILURE_TITLE) return FAILURE_TITLE[failure.kind as HostConnectFailure['kind']];
   if (failure.kind === 'installBusy') return 'Another install is running on this machine';
   if (failure.kind === 'artifactUnavailable') return 'This app has no copy of the host program to install';
   if (failure.kind === 'runtimeMissing') return 'This app has no Node runtime for its local host';
   if (failure.kind === 'hashMismatch') return "The host program did not match this app's copy";
   if (failure.kind === 'diskFull') return 'The disk is full';
+  if (failure.kind === 'hostKeyUnavailable') return "Desktop could not show this machine's host key";
+  if (failure.kind === 'sshTooOldForHostKeys') return "This computer's ssh is too old for Desktop to check host keys";
+  if (failure.kind === 'hostKeyMismatch') return 'The machine presented a different host key';
   return 'Installing the host program failed';
 }
 
@@ -113,15 +120,28 @@ export function failureMessage(
   failure: HostConnectFailure | HostInstallFailure,
   hostKind: HostEntry['kind'] = 'remote'
 ): string {
-  const stderr = failure.stderrTail.trim();
+  // ssh's own words for a mismatch read as an ordinary unknown or changed key; main's say what happened.
+  const stderr = failure.kind === 'hostKeyMismatch' ? '' : sshMessageForDisplay(failure.stderrTail);
   const message = stderr === '' ? failure.detail : stderr;
   if (!isLocalRuntimeFailure(failure, hostKind)) return message;
   return `The runtime Bike4Mind ships for this computer's host is missing or could not start. Reinstalling or updating Bike4Mind fixes it.\n\n${message}`;
 }
 
-/** What a user can paste into a terminal to see the same failure; the alias is validated by main before it is listed. */
-export function sshCommand(alias: string): string {
-  return `ssh ${alias}`;
+/** Outside the app: Desktop has no key to show, so the user's own ssh is the only one that can ask. */
+export const HOST_KEY_OUTSIDE_STEP =
+  'Connect once with ssh in a terminal, check that the fingerprint it shows is the machine\'s, and answer "yes". Then try again.';
+
+/** The one step after an ssh or host key failure, for a host added by name or from ~/.ssh/config alike; null for any other failure. */
+export function failureNextStep(failure: HostConnectFailure | HostInstallFailure): string | null {
+  if (failure.kind === 'hostKeyUnavailable') return HOST_KEY_OUTSIDE_STEP;
+  if (failure.kind === 'sshTooOldForHostKeys') {
+    return 'Update OpenSSH on this computer to 7.6 or newer and try again. Or connect once with ssh in a terminal, check that the fingerprint it shows is the machine\'s, and answer "yes".';
+  }
+  if (failure.kind === 'hostKeyMismatch') {
+    return 'Another machine may be answering at this address. Check the fingerprint with whoever runs the machine, then try again: Desktop shows the key it presents now.';
+  }
+  if (failure.kind !== 'sshFailed') return null;
+  return sshFailureNextStep(classifySshFailure(failure.stderrTail));
 }
 
 export function hostStatusView(
@@ -203,8 +223,14 @@ export function hostActions(entry: HostEntry, desktopVersion: string): HostActio
     case 'accountMismatch':
       return ['disconnect', 'remove'];
     case 'failed':
-      return ['reconnect', 'remove'];
+      // Reconnecting would stop at the same unknown key; reviewing it is the way on.
+      return [awaitsHostKeyReview(state.failure) ? 'reviewHostKey' : 'reconnect', 'remove'];
   }
+}
+
+/** Whether a connection stopped because neither the user nor Desktop knows the machine's host key yet. */
+export function awaitsHostKeyReview(failure: HostConnectFailure): boolean {
+  return failure.kind === 'sshFailed' && classifySshFailure(failure.stderrTail) === 'hostKeyUnknown';
 }
 
 function localHostActions(state: HostConnectionState, desktopVersion: string): HostAction[] {

@@ -447,7 +447,13 @@ export type RetrievabilityLabeledDataLake = ManageableDataLakeConfig & DataLakeR
  * invariant that keeps the prompt text out of every actor-less projection (see
  * getAccessibleDataLakePrompts, which reads it off the raw documents for the same reason).
  */
+/** Why a lake is on the caller's list (GET /api/data-lakes), in precedence order. */
+export const LAKE_ACCESS_REASONS = ['owner', 'manager', 'organization', 'shared', 'tag', 'followed', 'public'] as const;
+export type LakeAccessReason = (typeof LAKE_ACCESS_REASONS)[number];
+
 export interface ManageableDataLakeConfig extends DataLakeConfig {
+  /** Why the caller sees this lake. Set by the non-admin list route only; absent on the admin list. */
+  accessReason?: LakeAccessReason;
   /**
    * Per-lake system prompt (see IDataLake.systemPrompt). EDITOR-ONLY: a user who can merely
    * read the lake must never receive the wording, only its effect on answers. Present only
@@ -652,6 +658,14 @@ export interface PublicDataLakeSummary {
   isOwn: boolean;
   /** True when the caller may manage the lake (admin or owner) - gates management affordances. */
   canManage: boolean;
+  /** When the lake's content last changed: its last stats sync, else its last write. */
+  lastUpdatedAt?: Date | string;
+  /** Up to 3 trusted sites from the lake's research configs; empty when it has none. */
+  trustedSites?: string[];
+  /** How many users follow the lake. Present only while EnableLakeFollow is on. */
+  followerCount?: number;
+  /** Whether the caller follows the lake. Present only while EnableLakeFollow is on. */
+  isFollowed?: boolean;
 }
 
 /** One page of public-lake browse results plus the unpaged total for "showing X of Y". */

@@ -106,6 +106,7 @@ export * from './decisions';
 export * from './voiceApi';
 export * from './generationCallback';
 export * from './authOrigin';
+export * from './publicLakes';
 export * from './networkMeta';
 export * from './modelHub';
 export * from './modelHost';

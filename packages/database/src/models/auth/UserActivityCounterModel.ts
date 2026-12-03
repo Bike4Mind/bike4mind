@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { IUserActivityCounter } from '@bike4mind/common';
 import mongoose, { type Model, Schema } from 'mongoose';
 

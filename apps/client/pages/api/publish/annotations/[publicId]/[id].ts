@@ -9,9 +9,9 @@ import { deleteAnnotation, updateAnnotation } from '@server/services/publish/ann
 /**
  * /api/publish/annotations/[publicId]/[id] - mutate a single annotation.
  *
- *   PATCH  -> edit body (author only) and/or toggle resolution (author, artifact
- *            owner, or admin)
- *   DELETE -> soft-delete (author, artifact owner, or admin)
+ *   PATCH  -> edit body (author only) and/or toggle resolution (author, or anyone
+ *            who may manage the artifact)
+ *   DELETE -> soft-delete (author, or anyone who may manage the artifact)
  *
  * All mutations require an authenticated caller. Annotations are never
  * hard-deleted so the collection stays an audit trail for the future

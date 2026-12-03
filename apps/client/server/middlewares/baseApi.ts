@@ -15,7 +15,7 @@ import { defaultWriteRateLimit } from '@server/middlewares/defaultWriteRateLimit
 import { analyticsMiddleware } from '@server/analytics/analyticsMiddleware';
 import { clientUsageMiddleware } from '@server/middlewares/clientUsage';
 import { userActivityMiddleware } from '@server/middlewares/userActivity';
-import { connectDB } from '@bike4mind/database';
+import { connectDB } from '@bike4mind/database/connect';
 import { ApiKeyScopeValue, MethodNotAllowedError } from '@bike4mind/common';
 import { Request, Response } from 'express';
 import nc from 'next-connect';

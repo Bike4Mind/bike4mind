@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/auth",
-  "version": "1.5.9",
+  "version": "1.5.10",
   "publishConfig": {
     "access": "restricted"
   },
@@ -72,6 +72,16 @@
       "require": {
         "types": "./dist/crypto.d.cts",
         "default": "./dist/crypto.cjs"
+      }
+    },
+    "./tokens": {
+      "import": {
+        "types": "./dist/auth/AuthTokenGeneratorService.d.mts",
+        "default": "./dist/auth/AuthTokenGeneratorService.mjs"
+      },
+      "require": {
+        "types": "./dist/auth/AuthTokenGeneratorService.d.cts",
+        "default": "./dist/auth/AuthTokenGeneratorService.cjs"
       }
     }
   },

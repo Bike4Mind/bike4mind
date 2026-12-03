@@ -27,6 +27,7 @@ const {
   const SessionModelMock: any = vi.fn(function (this: Record<string, unknown>, data: Record<string, unknown>) {
     Object.assign(this, data, { id: 'new-session-id', save: sessionSave });
   });
+  SessionModelMock.modelName = 'Session';
   SessionModelMock.findOne = vi.fn();
   SessionModelMock.find = vi.fn();
   SessionModelMock.findById = vi.fn();
@@ -69,22 +70,24 @@ const {
 // ---- Side-effect boundary: spy on composition, not real implementations ----
 vi.mock('./sessionSideEffects', () => sideEffects);
 
-vi.mock('@bike4mind/services', () => ({
-  sessionService: { createSession: createSessionService, updateSession: updateSessionService },
-  projectService: { get: projectGet },
+vi.mock('@bike4mind/services/sessionService', () => ({
+  createSession: createSessionService,
+  updateSession: updateSessionService,
 }));
+vi.mock('@bike4mind/services/projectService', () => ({ get: projectGet }));
 
-vi.mock('@bike4mind/database', () => ({
-  Session: SessionModelMock,
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: UserMock,
-  mongoose: { Types: { ObjectId: class {} } },
-  compareMongoIds: (a: unknown, b: unknown) => String(a) === String(b),
-  favoriteRepository: { find: favoriteRepoFind },
-  fabFileRepository: { findMetadataByIds: fabFileFindMetadataByIds },
-  projectRepository: {},
-  agentRepository: {},
-  cacheRepository: {},
   userRepository: { update: userRepoUpdate, findById: userRepoFindById },
+}));
+vi.mock('@bike4mind/database/models/content/FavoriteModel', () => ({ favoriteRepository: { find: favoriteRepoFind } }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
+  fabFileRepository: { findMetadataByIds: fabFileFindMetadataByIds },
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({ agentRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({ cacheRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
   adminRoleRepository: { findByIds: (ids: string[]) => findAdminRoles(ids) },
 }));
 
@@ -92,9 +95,8 @@ vi.mock('../auth/ability', () => ({
   default: defineAbilitiesForSpy,
 }));
 
-vi.mock('@bike4mind/database/auth', () => ({
-  // find is shared with SessionModelMock so tests can drive both bindings from one mock.
-  Session: { modelName: 'Session', find: SessionModelMock.find },
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
+  Session: SessionModelMock,
   sessionRepository: {
     findById: sessionRepoFindById,
     findByIdAndUserId: sessionRepoFindByIdAndUserId,

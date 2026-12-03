@@ -14,6 +14,7 @@ import { testCredentials } from './__fixtures__/fakes';
 import {
   DISCOVERY_CONTRIBUTOR,
   planCatalogWrites,
+  reportsSunset,
   SIBLING_CONTRIBUTOR_PREFIX,
   type CatalogWriteInput,
 } from './catalogWrite';
@@ -2872,5 +2873,19 @@ describe('apiSurface inheritance', () => {
     expect(row.contributors).toContainEqual({ group: 'apiSurface', source: 'anthropic' });
     expect(result.diff[0].changedKeys).toEqual(['contributors', 'toolChanges']);
     expect(servedSurface(persisted(result.rows), id)).toMatchObject({ toolSearch: false, toolChanges: false });
+  });
+});
+
+describe('reportsSunset', () => {
+  it.each([
+    [{ status: 'deprecated' }, true],
+    [{ deprecationDate: '2026-07-01' }, true],
+    [{ deprecationDate: '2026-07-02' }, false],
+    [{ retirementDate: '2026-01-01' }, false],
+    [{ status: 'active' }, false],
+    ['deprecated', false],
+    [null, false],
+  ])('%j -> %s on 2026-07-01', (lifecycle, expected) => {
+    expect(reportsSunset(lifecycle, '2026-07-01')).toBe(expected);
   });
 });

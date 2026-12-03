@@ -137,12 +137,16 @@ export {
   addDataLakeFileContract,
   removeDataLakeFileContract,
   searchDataLakeContract,
+  followDataLakeContract,
+  unfollowDataLakeContract,
+  listPublicDataLakesContract,
 } from './contracts/dataLakes.contract';
 export {
   listDataLakeResearchConfigsContract,
   createDataLakeResearchConfigContract,
   getDataLakeResearchConfigContract,
   updateDataLakeResearchConfigContract,
+  moveDataLakeResearchSiteContract,
   deleteDataLakeResearchConfigContract,
   startDataLakeResearchRunContract,
   listDataLakeResearchRunsContract,
@@ -262,4 +266,11 @@ export {
   findFunctionRecipientContract,
   getFunctionCallSummaryContract,
 } from './contracts/functionsAuthoring.contract';
+export {
+  installAppContract,
+  listInstalledAppsContract,
+  revokeInstalledAppContract,
+  getInstalledAppBundleContract,
+  INSTALLED_APP_CONTRACTS,
+} from './contracts/installedApps.contract';
 export { CONTRACTS } from './contracts';

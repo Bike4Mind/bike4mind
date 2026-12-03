@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, Document, Model } from 'mongoose';
 import { ANNOTATION_ANCHOR_TEXT_MAX, type Annotation as AnnotationData } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';

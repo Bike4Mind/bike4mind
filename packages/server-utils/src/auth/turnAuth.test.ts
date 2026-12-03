@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { executionTurnAuth, requestTurnAuth } from './turnAuth';
+import { executionPublicLakeScope, executionTurnAuth, requestTurnAuth } from './turnAuth';
 
 describe('requestTurnAuth', () => {
   it('marks a key-authenticated request as an apiKey turn with its key id', () => {
@@ -34,5 +34,23 @@ describe('executionTurnAuth', () => {
 
   it('fails a pre-field run without a key closed to internal, not a session', () => {
     expect(executionTurnAuth({})).toEqual({ authOrigin: 'internal' });
+  });
+});
+
+describe('executionPublicLakeScope', () => {
+  it('reads the persisted scope first', () => {
+    expect(executionPublicLakeScope({ publicLakeScope: 'followed', authOrigin: 'apiKey', apiKeyId: 'k' })).toBe(
+      'followed'
+    );
+    expect(executionPublicLakeScope({ publicLakeScope: 'all', authOrigin: 'session' })).toBe('all');
+  });
+
+  it('defaults a key-started run with no persisted scope to all', () => {
+    expect(executionPublicLakeScope({ apiKeyId: 'k' })).toBe('all');
+  });
+
+  it('leaves a web or internal run unset', () => {
+    expect(executionPublicLakeScope({ authOrigin: 'session' })).toBeUndefined();
+    expect(executionPublicLakeScope({})).toBeUndefined();
   });
 });

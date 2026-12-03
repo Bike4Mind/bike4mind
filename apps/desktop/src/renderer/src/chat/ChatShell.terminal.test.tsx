@@ -209,4 +209,20 @@ describe('the terminal toggle', () => {
     await act(async () => undefined);
     expect(panel()?.textContent).toBe('first');
   });
+
+  it('remembers the browser pane per conversation, so opening it in one does not open it in another', async () => {
+    await renderShell();
+    await pickPane('browser');
+    expect(find('chat-browser-pane')).not.toBeNull();
+
+    const rows = document.querySelectorAll<HTMLElement>('[data-testid="chat-session-item"]');
+    await act(async () => rows[1].click());
+    await act(async () => undefined);
+    expect(find('chat-browser-pane')).toBeNull();
+    expect(find('chat-toggle-browser-btn')).toBeNull();
+
+    await act(async () => rows[0].click());
+    await act(async () => undefined);
+    expect(find('chat-browser-pane')).not.toBeNull();
+  });
 });

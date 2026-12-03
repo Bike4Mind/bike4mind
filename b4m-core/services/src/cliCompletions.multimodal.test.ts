@@ -26,13 +26,24 @@ vi.mock('@bike4mind/llm-adapters', () => ({
     }),
   })),
 }));
+const settingsFns = vi.hoisted(() => ({
+  getSettingsMap: vi.fn().mockResolvedValue({}),
+  getSettingsValue: vi.fn(() => false), // enforceCredits off - this suite is about message shape
+  getSettingsByNames: vi.fn(),
+}));
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
   usdToCredits: vi.fn(() => 10),
   usdToCreditsStochastic: vi.fn(() => 10),
-  getSettingsMap: vi.fn().mockResolvedValue({}),
-  getSettingsValue: vi.fn(() => false), // enforceCredits off - this suite is about message shape
-  getSettingsByNames: vi.fn(),
+  getSettingsMap: settingsFns.getSettingsMap,
+  getSettingsValue: settingsFns.getSettingsValue,
+  getSettingsByNames: settingsFns.getSettingsByNames,
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
+  getSettingsMap: settingsFns.getSettingsMap,
+  getSettingsValue: settingsFns.getSettingsValue,
+  getSettingsByNames: settingsFns.getSettingsByNames,
 }));
 vi.mock('@bike4mind/common', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/common')>()),

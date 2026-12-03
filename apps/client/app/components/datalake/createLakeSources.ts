@@ -3,6 +3,7 @@ import type { DataLakeOrigin } from '@bike4mind/common';
 import CloudIcon from '@mui/icons-material/Cloud';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import GitHubIcon from '@mui/icons-material/GitHub';
+import TravelExploreIcon from '@mui/icons-material/TravelExplore';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
 import { useGetUserOrganizations } from '@client/app/hooks/data/organizations';
@@ -60,6 +61,15 @@ export type CreateLakeSource = {
   unavailableReason: (scope: CreateLakeScope) => string | undefined;
 };
 
+const topic: CreateLakeSource = {
+  kind: 'topic',
+  label: 'Keep up with a topic',
+  hint: 'Research the web on a schedule, no files needed',
+  Icon: TravelExploreIcon,
+  origin: createLakeOrigin('topic'),
+  unavailableReason: () => undefined,
+};
+
 const upload: CreateLakeSource = {
   kind: 'upload',
   label: 'Upload files',
@@ -95,9 +105,9 @@ const github: CreateLakeSource = {
 };
 
 /** Every source a new lake can be fed by, in display order. */
-export const CREATE_LAKE_SOURCES: readonly CreateLakeSource[] = [upload, googleDrive, github];
+export const CREATE_LAKE_SOURCES: readonly CreateLakeSource[] = [topic, upload, googleDrive, github];
 
-const BY_KIND: Record<CreateLakeSourceKind, CreateLakeSource> = { upload, googleDrive, github };
+const BY_KIND: Record<CreateLakeSourceKind, CreateLakeSource> = { topic, upload, googleDrive, github };
 
 export const getCreateLakeSource = (kind: CreateLakeSourceKind): CreateLakeSource => BY_KIND[kind];
 

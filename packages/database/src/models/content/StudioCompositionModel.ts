@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import {
   STUDIO_COMPOSITION_LIMITS,

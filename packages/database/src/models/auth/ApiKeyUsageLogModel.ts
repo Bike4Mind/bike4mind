@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   API_KEY_COMPLETION_SOURCES,
   API_COMPLETION_OUTCOMES,

@@ -80,6 +80,9 @@ vi.mock('@bike4mind/database', async orig => {
     },
   };
 });
+vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
+  userLimitEventRepository: { record: vi.fn() },
+}));
 
 import { executeToolWithLogging, toolResultStatus } from './toolsHandler.shared';
 import { buildWebToolExecutors } from './webToolExecutors';

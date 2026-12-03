@@ -11,15 +11,18 @@ The Security Dashboard is the first place to look when something seems wrong wit
 
 You open it from **Security** in the admin sidebar. A help button in the page header opens this article.
 
+A delegated admin with `support:read` can open the page and read every view. Running a scan, changing a scan schedule, running the probes and the **Security settings** button need `settings:manage`; without it they show disabled. **Review cluster** and the held signup grants **Open** button also show disabled, with the reason on hover: the user list is for full administrators only, and held signup grants need `credits:adjust`. Without `settings:manage` the Abuse controls view is read-only and shows only the default values. See [Delegated admin permissions](./delegated-permissions.md).
+
 ## Views
 
-The dashboard has three views. The one you pick is kept in the page address, so a link you share or bookmark opens the same view.
+The dashboard has four views. The one you pick is kept in the page address, so a link you share or bookmark opens the same view.
 
 | View | What it shows |
 |------|---------------|
 | **Incident** | The default view: key numbers, the defenses in force, the review queues, alarms, payments and signups |
 | **Firewall** | Live web application firewall traffic, rule activity and blocked requests |
 | **Scans** | The latest result of each security scan, with a panel for each scan type |
+| **Abuse controls** | Every admin setting that limits abuse, in one place, grouped by signup, spend, payments and traffic |
 
 ## Incident view
 
@@ -101,6 +104,24 @@ Select a row to open that scan's panel below the table. You can also switch pane
 ### Scan cooldowns
 
 After a scan runs, its button is disabled for a cooldown period. A message tells you how long remains before you can run it again. Turning a weekly schedule on or off takes effect right away.
+
+## Abuse controls view
+
+The Abuse controls view lists every admin setting that limits abuse, so you can review and change them on one page. The settings are in four groups:
+
+| Group | What it covers |
+|-------|----------------|
+| **Signup** | Who can register, and how new signups are screened, held and granted credits |
+| **Spend** | Caps and monitors on what new and free accounts, and each provider, can cost |
+| **Payments** | Card-testing and fraud checks on checkout and refunds |
+| **Traffic** | Rate limits, one-time-code limits, API key trust and automatic containment |
+
+- The view uses the same rules as the Settings tab. A setting the current stage hides is left out, and a setting that depends on a switch shows only while that switch is on.
+- A setting that is edited on **Invite Center** or **Growth and Pricing** shows read-only here, with its current value and a link to the page where you change it.
+- Change as many settings as you like, then save them together. If you leave the view with unsaved changes, you are asked first.
+- A card named **Set outside the admin** lists the controls that are set in deploy settings, such as firewall rules. It names them but never shows their values.
+
+Settings in this view also carry an **Abuse control** tag in the Settings tab, and searching the Settings tab for "abuse control" finds them.
 
 ## Best practices
 

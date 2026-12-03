@@ -188,12 +188,12 @@ vi.mock('@bike4mind/services', async orig => {
       // resolveChatSessionId creates a real notebook through this; the DB edge is stubbed here.
       createSession: (...a: unknown[]) => mockCreateSession(...a),
     },
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
   };
 });
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/services/llm', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -234,6 +234,7 @@ vi.mock('@bike4mind/utils', async orig => {
     SQSService: class {},
   };
 });
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 
 // connectDB must not hit Mongo; User.findById is stubbed so apiKeyAuth's user
 // lookup resolves; cacheRepository backs chat's in-memory rateLimit middleware.
@@ -277,6 +278,49 @@ vi.mock('@bike4mind/database', async orig => {
       ...(actual.questRepository as object),
       findById: (...a: unknown[]) => mockQuestFindById(...a),
       settleIfUnfinished: (...a: unknown[]) => mockSettleIfUnfinished(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), {
+      findById: (...a: unknown[]) => mockFindById(...a),
+      // The JWT most-recent fallback writes lastNotebookId; the API-key / newConversation paths
+      // must never reach it.
+      findByIdAndUpdate: (...a: unknown[]) => mockFindByIdAndUpdate(...a),
+    }),
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    cacheRepository: {
+      ...(actual.cacheRepository as object),
+      // Hoisted so tests can assert the per-user limiter actually ran, and drive
+      // the over-limit path.
+      tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockTryIncrement(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    organizationRepository: {
+      ...(actual.organizationRepository as object),
+      // apiKeyBillingOrg reads the key's billing org to check it still exists and holds the holder.
+      findById: (...a: unknown[]) => mockOrgFindById(...a),
+      shareable: {
+        ...((actual.organizationRepository as { shareable?: object })?.shareable ?? {}),
+        findAccessibleById: (...a: unknown[]) => mockOrgFindAccessibleById(...a),
+      },
     },
   };
 });
@@ -631,6 +675,37 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       await handler(req, res);
       expect(res._getStatusCode()).toBe(200);
       expect(res._getJSONData().model).toBe(answered);
+    });
+  });
+
+  describe('public lake scope on both chat paths', () => {
+    const scopes = () => ({
+      invoked: (mockInvoke.mock.calls[0][0] as { publicLakeScope?: string }).publicLakeScope,
+      processed: (mockProcess.mock.calls[0][0] as { body: { publicLakeScope?: string } }).body.publicLakeScope,
+    });
+
+    it.each([
+      ['defaults an API key to all', VALID_KEY, undefined, 'all'],
+      ['carries an API key followed', VALID_KEY, 'followed', 'followed'],
+      ['leaves a browser caller unset', null, undefined, undefined],
+      ['ignores public_lakes from a browser caller', null, 'all', undefined],
+    ] as const)('%s', async (_, apiKey, requested, expected) => {
+      validateWithScopes([ApiKeyScope.AI_CHAT]);
+      const { req, res } = fire({
+        apiKey,
+        body: { message: 'hello', sessionId: 'sess-1', wait: true, ...(requested ? { public_lakes: requested } : {}) },
+      });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(scopes()).toEqual({ invoked: expected, processed: expected });
+    });
+
+    it('rejects an unknown public_lakes value with 422', async () => {
+      validateWithScopes([ApiKeyScope.AI_CHAT]);
+      const { req, res } = fire({ body: { message: 'hello', sessionId: 'sess-1', public_lakes: 'some' } });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(422);
+      expect(mockInvoke).not.toHaveBeenCalled();
     });
   });
 
