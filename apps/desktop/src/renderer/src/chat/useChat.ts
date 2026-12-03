@@ -633,9 +633,8 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
     async (session: ChatSessionSummary) => {
       const updated = await hostChat.setSessionPinned(session.id, !session.pinned);
       if (!updated) return;
-      editHostSessions(summaryHostId(session), current =>
-        current.map(entry => (entry.id === updated.id ? updated : entry))
-      );
+      const row = stamped(updated);
+      editHostSessions(summaryHostId(row), current => current.map(entry => (entry.id === row.id ? row : entry)));
     },
     [editHostSessions]
   );
@@ -645,9 +644,8 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
     async (session: ChatSessionSummary, label: OrchestratorLabel) => {
       const updated = await window.b4m.chat.setSessionOrchestratorLabel(session.id, label);
       if (!updated) return;
-      editHostSessions(summaryHostId(session), current =>
-        current.map(entry => (entry.id === updated.id ? updated : entry))
-      );
+      const row = stamped(updated);
+      editHostSessions(summaryHostId(row), current => current.map(entry => (entry.id === row.id ? row : entry)));
     },
     [editHostSessions]
   );
