@@ -2,17 +2,11 @@ import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { createEditor, $getRoot, $createParagraphNode, $createTextNode } from 'lexical';
-import { $convertToMarkdownString } from '@lexical/markdown';
-import { CodeNode, CodeHighlightNode } from '@lexical/code-core';
+import { createEditor, $getRoot, $createParagraphNode, $createTextNode, $createLineBreakNode } from 'lexical';
+import { CodeNode, CodeHighlightNode, $createCodeNode } from '@lexical/code-core';
 import { ListNode, ListItemNode } from '@lexical/list';
 import { BeautifulMentionNode, $createBeautifulMentionNode } from 'lexical-beautiful-mentions';
-import {
-  LexicalChatInput,
-  LexicalChatInputRef,
-  CHAT_MARKDOWN_TRANSFORMERS,
-  $hasInlineFormatting,
-} from '../LexicalChatInput';
+import { LexicalChatInput, LexicalChatInputRef, $hasInlineFormatting, $serializeChatValue } from '../LexicalChatInput';
 
 // TODO: Fix tests - userEvent.keyboard() doesn't trigger Lexical onChange in CI
 // See: https://github.com/facebook/lexical/discussions/3948
@@ -221,12 +215,25 @@ describe('LexicalChatInput - markdown round-trip serialization', () => {
     $getRoot().clear().append(paragraph);
   };
 
-  // What the send path actually emits: markdown iff the message has inline
-  // formatting, otherwise plain text unchanged.
-  const serialize = () =>
-    $hasInlineFormatting($getRoot())
-      ? $convertToMarkdownString(CHAT_MARKDOWN_TRANSFORMERS)
-      : $getRoot().getTextContent();
+  const serialize = () => $serializeChatValue($getRoot());
+
+  const paragraphOf = (...texts: string[]) => {
+    const paragraph = $createParagraphNode();
+    texts.forEach((text, index) => {
+      if (index > 0) paragraph.append($createLineBreakNode());
+      paragraph.append($createTextNode(text));
+    });
+    return paragraph;
+  };
+
+  const codeBlockOf = (language: string | undefined, ...lines: string[]) => {
+    const code = $createCodeNode(language);
+    lines.forEach((line, index) => {
+      if (index > 0) code.append($createLineBreakNode());
+      code.append($createTextNode(line));
+    });
+    return code;
+  };
 
   it('reports no inline formatting for plain text', () => {
     const hasFormatting = withEditor(
@@ -310,5 +317,66 @@ describe('LexicalChatInput - markdown round-trip serialization', () => {
     }, serialize);
     expect(sent).toContain('@researcher');
     expect(sent).toContain('**world**');
+  });
+
+  describe('code blocks', () => {
+    it('keeps the fences and language of a code block in an otherwise plain message', () => {
+      const sent = withEditor(
+        () =>
+          $getRoot()
+            .clear()
+            .append(
+              paragraphOf('What language is this? Reply in one word.'),
+              codeBlockOf('python', 'def add(a, b):', '    return a + b')
+            ),
+        serialize
+      );
+      expect(sent).toBe(
+        'What language is this? Reply in one word.\n\n```python\ndef add(a, b):\n    return a + b\n```'
+      );
+    });
+
+    it('emits a bare fence for a code block with no language', () => {
+      const sent = withEditor(() => $getRoot().clear().append(codeBlockOf(undefined, 'x = 1')), serialize);
+      expect(sent).toBe('```\nx = 1\n```');
+    });
+
+    it('keeps literal markdown outside the code block unescaped', () => {
+      const sent = withEditor(
+        () =>
+          $getRoot()
+            .clear()
+            .append(
+              paragraphOf('*foo* and `bar`'),
+              codeBlockOf('js', 'const a = 1;'),
+              paragraphOf('after', 'line two')
+            ),
+        serialize
+      );
+      expect(sent).toBe('*foo* and `bar`\n\n```js\nconst a = 1;\n```\n\nafter\nline two');
+    });
+
+    it('keeps the fences when the message also has inline formatting', () => {
+      const sent = withEditor(() => {
+        const bold = $createTextNode('look');
+        bold.toggleFormat('bold');
+        const paragraph = $createParagraphNode().append(bold);
+        $getRoot().clear().append(paragraph, codeBlockOf('ts', 'let n = 2;'));
+      }, serialize);
+      expect(sent).toBe('**look**\n\n```ts\nlet n = 2;\n```');
+    });
+
+    it('lengthens the fence when the code itself contains a fence', () => {
+      const sent = withEditor(() => $getRoot().clear().append(codeBlockOf('md', 'a ``` b')), serialize);
+      expect(sent).toBe('````md\na ``` b\n````');
+    });
+
+    it('leaves a message without code blocks identical to its plain text', () => {
+      const { sent, plain } = withEditor(
+        () => $getRoot().clear().append(paragraphOf('one', 'two'), paragraphOf('three')),
+        () => ({ sent: serialize(), plain: $getRoot().getTextContent() })
+      );
+      expect(sent).toBe(plain);
+    });
   });
 });
