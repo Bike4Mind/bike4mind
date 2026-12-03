@@ -77,12 +77,12 @@ describe('CI SST installation', () => {
     expect(result.delays).toEqual([]);
   });
 
-  it.each([1, 2])('recovers after %i transient installation failures', failures => {
+  it.each([1, 2, 3])('recovers after %i transient installation failures', failures => {
     const result = runInstall(failures);
     expect(result.status).toBe(0);
     expect(result.attempts).toBe(failures + 1);
     expect(result.arguments).toEqual(Array.from({ length: failures + 1 }, () => 'sst install --print-logs'));
-    expect(result.delays).toEqual(failures === 1 ? ['5'] : ['5', '10']);
+    expect(result.delays).toEqual(['5', '10', '15'].slice(0, failures));
     expect(result.stderr).toContain('::warning::SST installation failed (exit 37)');
     expect(result.stderr).not.toContain('::error::');
   });
@@ -98,12 +98,12 @@ describe('CI SST installation', () => {
   );
 
   it('preserves failure after the retry limit without a final sleep', () => {
-    const result = runInstall(3);
+    const result = runInstall(4);
     expect(result.status).toBe(37);
-    expect(result.attempts).toBe(3);
-    expect(result.arguments).toEqual(Array.from({ length: 3 }, () => 'sst install --print-logs'));
-    expect(result.delays).toEqual(['5', '10']);
-    expect(result.stderr).toContain('::error::SST installation failed after 3 attempts (exit 37).');
+    expect(result.attempts).toBe(4);
+    expect(result.arguments).toEqual(Array.from({ length: 4 }, () => 'sst install --print-logs'));
+    expect(result.delays).toEqual(['5', '10', '15']);
+    expect(result.stderr).toContain('::error::SST installation failed after 4 attempts (exit 37).');
   });
 
   it('wires every SST type-generation job through the helper without weakening its gate', () => {
