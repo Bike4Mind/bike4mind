@@ -66,6 +66,7 @@ vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => 
 });
 vi.mock('@bike4mind/fab-pipeline', () => ({ FabFileChunkSearchIndex: {} }));
 vi.mock('@bike4mind/db-core', () => ({ selfHostOpenSearchEnabled: h.selfHostOpenSearchEnabled }));
+vi.mock('@server/dataLakes/resolveLakeAccessReasonCaller', () => ({ resolveLakeAccessReasonCaller: vi.fn() }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: h.toAccessContext }));
 vi.mock('@bike4mind/server-utils/integrations/google/drive/common', () => ({
   disableDriveConnectionForLake: h.disableDriveConnectionForLake,

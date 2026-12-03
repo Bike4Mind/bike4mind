@@ -36,6 +36,8 @@ import type {
   LakeConfigHistoryView,
   LakeConfigUndoResult,
   ManageableDataLakeConfig,
+  IDataLakeDocument,
+  DataLakeViewer,
   RetrievabilityLabeledDataLake,
   TaxonomyTag,
   TransitionalDataLakeSummary,
@@ -147,6 +149,24 @@ export function useGetDataLakes(
     },
     refetchOnWindowFocus: opts?.refetchOnWindowFocus ?? false,
     staleTime: opts?.staleTime ?? 1000 * 60 * 2,
+  });
+}
+
+/** One lake as GET /api/data-lakes/:id returns it: the (possibly redacted) document plus the caller's rights. */
+export type DataLakeWithViewer = IDataLakeDocument & { viewer: DataLakeViewer };
+
+/** One lake for the lake page. A lake the caller cannot read answers 404, which the page shows as not-found. */
+export function useGetDataLake(lakeId: string, enabled = true) {
+  const impersonating = useAccessToken(s => s.impersonating);
+  return useQuery({
+    queryKey: dataLakeKeys.one(lakeId),
+    enabled: enabled && !!lakeId && !impersonating,
+    retry: false,
+    queryFn: async () => {
+      const response = await api.get<DataLakeWithViewer>(`/api/data-lakes/${encodeURIComponent(lakeId)}`);
+      return response.data;
+    },
+    refetchOnWindowFocus: false,
   });
 }
 

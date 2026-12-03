@@ -28,17 +28,10 @@ import {
 import { toast } from 'sonner';
 import {
   useCreateDataLakeResearchConfig,
-  useDataLakeProposals,
-  useDataLakeResearchConfigs,
-  useDataLakeResearchRuns,
   useDataLakeSpend,
   useDeleteDataLakeResearchConfig,
   useLakeConfigHistory,
   useUndoLakeConfigChange,
-  useLakeProposalHostCounts,
-  useMoveResearchSite,
-  useReviewDataLakeProposal,
-  reviewProposalFailureMessage,
   serverRefusalMessage,
   type LakeVisibilityChoice,
   useSetLakeVisibility,
@@ -66,9 +59,12 @@ import { useStartChatWithLakes } from '@client/app/hooks/useStartChatWithLake';
 import { gateWriteWidensReadership } from '@bike4mind/services/lakeGateWideningRule';
 import { DataLakeSpendPanel } from './DataLakeSpendPanel';
 import { LakeConfigHistorySection } from './LakeConfigHistorySection';
-import { DataLakeProposalsPanel, type ProposalsView } from './DataLakeProposalsPanel';
+import { DataLakeProposalsPanel } from './DataLakeProposalsPanel';
+import { useLakeProposalsPanelProps } from './lakePage/useLakeProposalsPanelProps';
+import { useLakeResearchData } from './lakePage/useLakeResearchData';
 import { DataLakeResearchPanel } from './DataLakeResearchPanel';
 import { TestLakeScopeDialog } from './TestLakeScopeDialog';
+import OpenLakePageLink from './lakePage/OpenLakePageLink';
 
 /** The modal's tabs. Settings is always present; the other four are each permission-gated - see
  *  showSpendTab / showHistoryTab / showProposalsTab / showResearchTab. */
@@ -202,11 +198,14 @@ export function DataLakeSettingsModal({
   lake,
   onClose,
   initialTab,
+  showOpenPageLink = true,
 }: {
   lake: EditableLake | null;
   onClose: () => void;
   /** Tab to open on when the lake changes. A tab the user cannot see falls back to Settings. */
   initialTab?: DataLakeSettingsTab;
+  /** False where the modal already sits on the lake's own page. */
+  showOpenPageLink?: boolean;
 }) {
   // Save toasts per call so it can say when a visibility change made in this modal was refused.
   const updateLake = useUpdateDataLake({ notifySuccess: false });
@@ -225,43 +224,28 @@ export function DataLakeSettingsModal({
   const history = useLakeConfigHistory(lake?.id ?? null, !!lake?.canManage && tab === 'history');
   const undoChange = useUndoLakeConfigChange(lake?.id ?? null);
   const showHistoryTab = !!lake?.canManage && !history.isForbidden;
+  // The Proposals tab reads the research configs and runs too, to show which site list a card's
+  // host is on; Research is fetched only while one of those tabs is open, like spend and history.
+  const needsResearchData = tab === 'research' || tab === 'proposals';
+  const research = useLakeResearchData({
+    lakeId: lake?.id ?? null,
+    canManage: !!lake?.canManage,
+    active: needsResearchData,
+  });
+  const { researchConfigs, researchRuns } = research;
   // Fetched whenever a manager opens the modal, unlike spend (whose tab is decided by a field the
   // lake list already carries): there is no precomputed "has proposals" signal, and a queue tab
   // that only appears after you click it would never be found. One small read per modal open.
-  const proposals = useDataLakeProposals(lake?.id ?? null, 'pending', { enabled: !!lake?.canManage });
-  // Also fetched on open: a lake whose every proposal was declined still needs the tab, or its
-  // tombstones could never be seen or restored.
-  const declinedProposals = useDataLakeProposals(lake?.id ?? null, 'declined', { enabled: !!lake?.canManage });
-  // Keyed by lake, so switching lakes lands on the pending queue again rather than carrying over
-  // whichever view was open on the previous lake.
-  const [proposalsViewFor, setProposalsViewFor] = useState<{ lakeId: string; view: ProposalsView } | null>(null);
-  const proposalsView: ProposalsView =
-    proposalsViewFor && proposalsViewFor.lakeId === lake?.id ? proposalsViewFor.view : 'pending';
-  const shownProposals = proposalsView === 'declined' ? declinedProposals : proposals;
-  const reviewProposal = useReviewDataLakeProposal(lake?.id ?? '');
-  // Always derived from the pending fetch above (not gated on the declined tab being open), so a
-  // declined row superseded by a still-pending proposal for the same source reads as superseded the
-  // moment the declined tab is opened, rather than only after the pending tab has been visited once.
-  const pendingCanonicalSourceKeys = useMemo(
-    () => new Set((proposals.data ?? []).map(p => p.canonicalSourceKey)),
-    [proposals.data]
-  );
+  const { proposals, panelProps: proposalsPanelProps } = useLakeProposalsPanelProps({
+    lakeId: lake?.id ?? null,
+    canManage: !!lake?.canManage,
+    active: tab === 'proposals',
+    research,
+  });
   // Shown even while the queue is empty: the Research tab tells a curator its results land "in the
   // Proposals queue", so the queue has to be findable before the first proposal arrives. The empty
   // state explains how proposals get there.
   const showProposalsTab = !!lake?.canManage && !proposals.isForbidden;
-  // Research (#1682) is fetched only while its tab is open, like spend and history: unlike the
-  // Proposals queue there is nothing about it the tab label needs to count.
-  // The Proposals tab reads the same configs and runs, to show which site list a card's host is on.
-  const needsResearchData = tab === 'research' || tab === 'proposals';
-  const researchConfigs = useDataLakeResearchConfigs(lake?.id ?? null, {
-    enabled: !!lake?.canManage && needsResearchData,
-  });
-  const researchRuns = useDataLakeResearchRuns(lake?.id ?? null, { enabled: !!lake?.canManage && needsResearchData });
-  const proposalHostCounts = useLakeProposalHostCounts(lake?.id ?? null, {
-    enabled: !!lake?.canManage && tab === 'proposals',
-  });
-  const moveResearchSite = useMoveResearchSite(lake?.id ?? '');
   const createResearchConfig = useCreateDataLakeResearchConfig(lake?.id ?? '');
   const updateResearchConfig = useUpdateDataLakeResearchConfig(lake?.id ?? '');
   const deleteResearchConfig = useDeleteDataLakeResearchConfig(lake?.id ?? '');
@@ -911,7 +895,10 @@ export function DataLakeSettingsModal({
           }}
         >
           <ModalClose aria-label="Close data lake settings" data-testid="datalake-settings-close-btn" />
-          <DialogTitle>Data lake settings</DialogTitle>
+          <Stack direction="row" alignItems="center" gap={1} sx={{ pr: 4 }}>
+            <DialogTitle>Data lake settings</DialogTitle>
+            {lake && showOpenPageLink && <OpenLakePageLink lakeId={lake.id} testId="datalake-settings-open-page-btn" />}
+          </Stack>
           <DialogContent>
             {showTabs ? (
               <Tabs
@@ -984,37 +971,7 @@ export function DataLakeSettingsModal({
                     few seconds, and an unmount would send it early. */}
                 {showProposalsTab && (
                   <TabPanel value="proposals" sx={{ p: 0 }} keepMounted>
-                    <DataLakeProposalsPanel
-                      key={lake?.id}
-                      view={proposalsView}
-                      onViewChange={view => {
-                        if (lake?.id) setProposalsViewFor({ lakeId: lake.id, view });
-                      }}
-                      proposals={shownProposals.data}
-                      isLoading={shownProposals.isLoading}
-                      error={shownProposals.isForbidden ? null : shownProposals.error}
-                      pendingProposalId={reviewProposal.isPending ? reviewProposal.variables?.proposalId : undefined}
-                      // Survives the toast: which source failed, and why, stays on its own card until
-                      // the next attempt on it.
-                      failure={
-                        reviewProposal.isError && reviewProposal.variables?.proposalId
-                          ? {
-                              proposalId: reviewProposal.variables.proposalId,
-                              message: reviewProposalFailureMessage(reviewProposal.error),
-                            }
-                          : undefined
-                      }
-                      onApprove={proposalId => reviewProposal.mutate({ proposalId, decision: 'approve' })}
-                      onDecline={(proposalId, reason) =>
-                        reviewProposal.mutate({ proposalId, decision: 'decline', reason })
-                      }
-                      onRestore={proposalId => reviewProposal.mutate({ proposalId, decision: 'restore' })}
-                      pendingCanonicalSourceKeys={pendingCanonicalSourceKeys}
-                      configs={researchConfigs.data}
-                      runs={researchRuns.data}
-                      hostCounts={proposalHostCounts.data}
-                      onMoveSite={(move, options) => moveResearchSite.mutate(move, options)}
-                    />
+                    <DataLakeProposalsPanel key={lake?.id} {...proposalsPanelProps} />
                   </TabPanel>
                 )}
                 {/* keepMounted: a tab switch would otherwise unmount the panel, silently dropping the

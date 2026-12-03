@@ -1,0 +1,220 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import { getThemeConfig } from '@client/app/utils/themes';
+import LakePage from './LakePage';
+import type { LakePageTab } from './lakePageSearch';
+
+const h = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  del: vi.fn(),
+  flags: {} as Record<string, boolean>,
+}));
+
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: h.get, post: h.post, delete: h.del } }));
+vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
+  useAdminSettingsCache: () => ({
+    isLoading: false,
+    authedSettingsLoaded: true,
+    error: null,
+    isFeatureEnabled: (name: string) => !!h.flags[name],
+  }),
+  useFeatureFlags: (names: string[]) => Object.fromEntries(names.map(n => [n, !!h.flags[n]])),
+}));
+// NotFound pulls next/image and the logo hook; the page only needs to render it.
+vi.mock('@client/app/components/NotFound', () => ({ default: () => <div data-testid="notfound-page" /> }));
+// The file browser and chat button have their own suites; here only their mounting matters.
+vi.mock('../DataLakeViewer', () => ({
+  default: ({ canManage }: { canManage?: boolean }) => (
+    <div data-testid="lake-page-viewer" data-can-manage={String(!!canManage)} />
+  ),
+}));
+vi.mock('@client/app/components/datalake/StartLakeChatButton', () => ({
+  default: ({ testId }: { testId: string }) => <button data-testid={testId}>Start chat</button>,
+}));
+vi.mock('../DataLakeSettingsModal', () => ({
+  DataLakeSettingsModal: ({ lake }: { lake: { id: string } | null }) =>
+    lake ? <div data-testid="lake-page-settings-modal" /> : null,
+}));
+
+const appTheme = extendTheme({ ...getThemeConfig() });
+
+const LAKE = {
+  id: 'lake1',
+  slug: 'lake1',
+  name: 'Harbour notes',
+  description: 'Field notes from the harbour',
+  fileTagPrefix: 'hn:',
+  datalakeTag: 'datalake:lake1',
+  createdByUserId: 'owner',
+  status: 'active',
+  isPublic: true,
+};
+const managerViewer = { canManage: true, canManageSettings: true, canRebuild: true, isOwn: true };
+const readerViewer = { canManage: false, canManageSettings: false, canRebuild: false, isOwn: false };
+
+const proposal = {
+  id: 'prop-1',
+  dataLakeId: 'lake1',
+  status: 'pending',
+  sourceUrl: 'https://example.com/report',
+  canonicalSourceKey: 'https://example.com/report',
+  title: 'Quarterly report',
+  excerpt: 'a sample of the source text',
+  proposedTags: ['finance'],
+  provenance: { producer: 'research_run', query: 'quarterly filings', retrievedAt: '2026-08-01T00:00:00Z' },
+};
+
+let lakeResponse: () => unknown;
+
+const routeGet = (url: string) => {
+  if (url === '/api/data-lakes/lake1') return Promise.resolve({ data: lakeResponse() });
+  if (url === '/api/data-lakes')
+    return Promise.resolve({ data: { data: [{ ...LAKE, canManage: true, isOwn: true }] } });
+  if (url === '/api/data-lakes/lake1/proposals') return Promise.resolve({ data: { data: [proposal] } });
+  if (url === '/api/data-lakes/lake1/proposals/host-counts') return Promise.resolve({ data: { data: {} } });
+  if (url === '/api/data-lakes/lake1/research/configs')
+    return Promise.resolve({ data: { data: [], pendingProposals: 0 } });
+  if (url === '/api/data-lakes/lake1/research/runs') return Promise.resolve({ data: { data: [] } });
+  return Promise.reject(Object.assign(new Error('not found'), { isAxiosError: true, response: { status: 404 } }));
+};
+
+const renderPage = (tab?: LakePageTab, lakeId = 'lake1') => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onTabChange = vi.fn();
+  const tree = (t?: LakePageTab) => (
+    <QueryClientProvider client={client}>
+      <CssVarsProvider theme={appTheme}>
+        <LakePage lakeId={lakeId} tab={t} onTabChange={onTabChange} />
+      </CssVarsProvider>
+    </QueryClientProvider>
+  );
+  const view = render(tree(tab));
+  return { onTabChange, setTab: (t: LakePageTab) => view.rerender(tree(t)) };
+};
+
+const calledUrls = () => h.get.mock.calls.map(c => String(c[0]));
+
+describe('LakePage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.flags = { EnableDataLakes: true, EnableLakeFollow: true };
+    h.get.mockImplementation(routeGet);
+    lakeResponse = () => ({ ...LAKE, viewer: { ...managerViewer, pendingProposalCount: 1 } });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('renders a manager both tabs, Settings, and lands on Needs a decision while proposals wait', async () => {
+    renderPage();
+
+    expect(await screen.findByTestId('lake-page-title')).toHaveTextContent('Harbour notes');
+    expect(screen.getByTestId('lake-page-status')).toHaveTextContent('Live');
+    expect(screen.getByTestId('lake-page-visibility')).toHaveTextContent('Public');
+    expect(screen.getByTestId('lake-page-tab-decisions')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('lake-page-tab-knows')).toBeInTheDocument();
+    expect(await screen.findByTestId('lake-page-settings-btn')).toBeInTheDocument();
+    expect(screen.queryByTestId('lake-follow-btn-lake1')).toBeNull();
+    expect(await screen.findByTestId('datalake-proposal-row')).toBeInTheDocument();
+  });
+
+  it('lands a manager with nothing pending on What the lake knows', async () => {
+    lakeResponse = () => ({ ...LAKE, viewer: managerViewer });
+    renderPage();
+
+    expect(await screen.findByTestId('lake-page-tab-knows')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('lake-page-tab-decisions')).toBeInTheDocument();
+    expect(screen.getByTestId('lake-page-viewer')).toHaveAttribute('data-can-manage', 'true');
+  });
+
+  it('keeps the decisions tab after the last pending proposal is decided and the lake refetches', async () => {
+    let pending = 1;
+    lakeResponse = () => ({ ...LAKE, viewer: { ...managerViewer, pendingProposalCount: pending } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CssVarsProvider theme={appTheme}>
+          <LakePage lakeId="lake1" onTabChange={vi.fn()} />
+        </CssVarsProvider>
+      </QueryClientProvider>
+    );
+    expect(await screen.findByTestId('lake-page-tab-decisions')).toHaveAttribute('aria-selected', 'true');
+
+    pending = 0;
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+
+    await waitFor(() =>
+      expect(h.get.mock.calls.filter(c => c[0] === '/api/data-lakes/lake1').length).toBeGreaterThan(1)
+    );
+    expect(screen.getByTestId('lake-page-tab-decisions')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('selects the tab named in ?tab=', async () => {
+    renderPage('knows');
+    expect(await screen.findByTestId('lake-page-tab-knows')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('shows a reader What the lake knows, Follow and Start chat, with no decisions tab, no Settings and no manage reads', async () => {
+    lakeResponse = () => ({ ...LAKE, viewer: { ...readerViewer, accessReason: 'public', isFollowed: false } });
+    renderPage('decisions');
+
+    expect(await screen.findByTestId('lake-page-tab-knows')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByTestId('lake-page-tab-decisions')).toBeNull();
+    expect(screen.queryByTestId('lake-page-settings-btn')).toBeNull();
+    expect(screen.getByTestId('lake-follow-btn-lake1')).toBeInTheDocument();
+    expect(screen.getByTestId('lake-page-startchat-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('lake-page-viewer')).toHaveAttribute('data-can-manage', 'false');
+
+    await waitFor(() => expect(calledUrls()).toContain('/api/data-lakes/lake1'));
+    expect(calledUrls().filter(u => /proposals|research/.test(u))).toEqual([]);
+    expect(calledUrls()).not.toContain('/api/data-lakes');
+  });
+
+  it('refreshes the header after Follow without a reload', async () => {
+    let followed = false;
+    lakeResponse = () => ({
+      ...LAKE,
+      viewer: { ...readerViewer, accessReason: followed ? 'followed' : 'public', isFollowed: followed },
+    });
+    h.post.mockImplementation(async () => {
+      followed = true;
+      return { data: {} };
+    });
+    renderPage();
+
+    await userEvent.setup({ delay: null }).click(await screen.findByTestId('lake-follow-btn-lake1'));
+
+    expect(h.post).toHaveBeenCalledWith('/api/data-lakes/lake1/follow');
+    expect(await screen.findByTestId('lake-following-btn-lake1')).toBeInTheDocument();
+  });
+
+  it('shows not-found for a lake the caller cannot read', async () => {
+    renderPage(undefined, 'missing');
+    expect(await screen.findByTestId('notfound-page')).toBeInTheDocument();
+  });
+
+  it('shows not-found and reads no lake while EnableDataLakes is off', async () => {
+    h.flags = { EnableDataLakes: false };
+    renderPage();
+    expect(await screen.findByTestId('notfound-page')).toBeInTheDocument();
+    expect(h.get).not.toHaveBeenCalled();
+  });
+
+  it('does not send a skipped decline early when the tab changes', async () => {
+    const { setTab, onTabChange } = renderPage();
+    const user = userEvent.setup({ delay: null });
+    await user.click(await screen.findByTestId('datalake-proposal-decline-btn'));
+
+    await user.click(screen.getByTestId('lake-page-tab-knows'));
+    expect(onTabChange).toHaveBeenCalledWith('knows');
+    setTab('knows');
+    await act(async () => {});
+
+    expect(screen.getByTestId('lake-page-tab-knows')).toHaveAttribute('aria-selected', 'true');
+    expect(h.post).not.toHaveBeenCalled();
+  });
+});

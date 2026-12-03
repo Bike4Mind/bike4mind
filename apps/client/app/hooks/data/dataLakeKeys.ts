@@ -20,6 +20,11 @@ export const dataLakeKeys = {
   /** The lake list (GET /api/data-lakes). */
   list: ['data-lakes'] as const,
   /**
+   * One lake with the caller's rights on it (GET /api/data-lakes/:id), read by the lake page. Under
+   * the `data-lakes` prefix so a follow, update or proposal review refreshes the page header too.
+   */
+  one: (dataLakeId: string) => ['data-lakes', 'one', dataLakeId] as const,
+  /**
    * The lake list with the opt-in `retrievable` label, optionally for one session (GET
    * /api/data-lakes?includeRetrievability=true&sessionId=). Distinct from `list` so an unlabeled
    * response never answers a labeled read; under the `data-lakes` prefix so list invalidations reach it.
