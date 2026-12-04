@@ -2,6 +2,9 @@ package com.bike4mind.app.ui
 
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -255,5 +258,18 @@ class SessionListBodyTest {
     fun anInlineFailureIsAnnouncedAssertively() {
         show(SessionListState(sessions = sessions, loadFailed = true, failedOnFirstPage = true))
         compose.onNodeWithText(string(R.string.sessions_load_failed)).assert(liveRegion(LiveRegionMode.Assertive))
+    }
+
+    @Test
+    fun aFailedRefreshLandsOnTheLiveRegionAlreadyOnScreen() {
+        var state by mutableStateOf(SessionListState(sessions = sessions))
+        compose.setContent { SessionListBody(state = state, onOpen = {}, onLoadMore = {}, onRefresh = {}, leadingItems = {}) }
+        val before = compose.onNode(liveRegion(LiveRegionMode.Assertive)).fetchSemanticsNode()
+        compose.onNodeWithTag("sessions-error-inline").assertDoesNotExist()
+
+        state = SessionListState(sessions = sessions, loadFailed = true, failedOnFirstPage = true)
+
+        val after = compose.onNodeWithText(string(R.string.sessions_load_failed)).assert(liveRegion(LiveRegionMode.Assertive)).fetchSemanticsNode()
+        assertEquals(before.id, after.id)
     }
 }

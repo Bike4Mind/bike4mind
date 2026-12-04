@@ -35,7 +35,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -262,8 +261,11 @@ internal fun SessionListBody(
                         }
                     }
                 }
-                if (state.loadFailed && state.failedOnFirstPage && state.sessions.isNotEmpty()) {
-                    item(key = "error-inline") { InlineLoadError(retryable = state.loadError.retryable, onRetry = onRefresh) }
+                // Composed before any failure, so a failed refresh is a text change TalkBack announces.
+                if (state.sessions.isNotEmpty()) {
+                    item(key = "error-inline-top") {
+                        InlineLoadError(failed = state.loadFailed && state.failedOnFirstPage, retryable = state.loadError.retryable, onRetry = onRefresh)
+                    }
                 }
                 if (empty) {
                     item(key = "empty") {
@@ -305,8 +307,11 @@ internal fun SessionListBody(
                     }
                 }
                 // A failed next page leaves sessions.size unchanged, so the sentinel never refires; this retry is the way back.
-                if (state.loadFailed && !state.failedOnFirstPage && state.sessions.isNotEmpty()) {
-                    item(key = "error-inline") { InlineLoadError(retryable = state.loadError.retryable, onRetry = onLoadMore) }
+                val nextPageFailed = state.loadFailed && !state.failedOnFirstPage
+                if (state.sessions.isNotEmpty() && (state.nextCursor != null || nextPageFailed)) {
+                    item(key = "error-inline-bottom") {
+                        InlineLoadError(failed = nextPageFailed, retryable = state.loadError.retryable, onRetry = onLoadMore)
+                    }
                 }
             }
         }
@@ -326,16 +331,19 @@ private fun loadFailedBody(error: ArtifactError?): String? = when {
 }
 
 @Composable
-private fun InlineLoadError(retryable: Boolean, onRetry: () -> Unit) {
+private fun InlineLoadError(failed: Boolean, retryable: Boolean, onRetry: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.s).testTag("sessions-error-inline"),
+        modifier = Modifier.fillMaxWidth().then(
+            if (failed) Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s).testTag("sessions-error-inline") else Modifier,
+        ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            stringResource(R.string.sessions_load_failed),
+        LiveRegionText(
+            text = if (failed) stringResource(R.string.sessions_load_failed) else null,
+            mode = LiveRegionMode.Assertive,
+            modifier = Modifier.weight(1f),
             color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Assertive },
         )
-        if (retryable) TextButton(onClick = onRetry, modifier = Modifier.testTag("sessions-retry-btn")) { Text(stringResource(R.string.action_try_again)) }
+        if (failed && retryable) TextButton(onClick = onRetry, modifier = Modifier.testTag("sessions-retry-btn")) { Text(stringResource(R.string.action_try_again)) }
     }
 }

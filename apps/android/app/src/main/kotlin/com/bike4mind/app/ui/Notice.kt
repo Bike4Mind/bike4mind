@@ -28,8 +28,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 /**
- * A full-screen message (loading failed, nothing here yet) with an optional single action. Its title is a live region;
- * pass [LiveRegionMode.Assertive] for a failure.
+ * A full-screen message (loading failed, nothing here yet) with an optional single action. Its title is a live region
+ * ([LiveRegionMode.Assertive] for a failure), so a title change is announced; a Notice that is newly composed may not
+ * be announced, so a message that must be heard on arrival belongs in a [LiveRegionText] that is already on screen.
  */
 @Composable
 internal fun Notice(
