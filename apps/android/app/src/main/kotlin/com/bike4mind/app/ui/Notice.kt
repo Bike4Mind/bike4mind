@@ -31,7 +31,7 @@ internal fun Notice(
 ) {
     Centered(tag = tag) {
         Column(
-            modifier = Modifier.widthIn(max = CONTENT_MAX_WIDTH).padding(Spacing.l),
+            modifier = Modifier.padding(Spacing.l),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(Spacing.m),
         ) {
@@ -46,9 +46,12 @@ internal fun Notice(
     }
 }
 
+/** Centres [content], no wider than [CONTENT_MAX_WIDTH], so a notice or a loading line reads as a column on wide screens. */
 @Composable
 internal fun Centered(tag: String, content: @Composable () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize().testTag(tag), contentAlignment = Alignment.Center) { content() }
+    Box(modifier = Modifier.fillMaxSize().testTag(tag), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.widthIn(max = CONTENT_MAX_WIDTH), contentAlignment = Alignment.Center) { content() }
+    }
 }
 
 /**

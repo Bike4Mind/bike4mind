@@ -150,7 +150,8 @@ fun AppRoot(
         val twoPane = LocalWidthClass.current == WidthClass.Expanded
         val live = liveSlots(
             holding = upgrade != null || !restored,
-            otherScreenUp = !signedIn || deletion != null || openSettings != null || openBrief != null || openArtifacts || openStudio,
+            accountScreenUp = !signedIn || deletion != null,
+            overlayUp = openSettings != null || openBrief != null || openArtifacts || openStudio,
             twoPane = twoPane,
             chatOpen = openChat != null,
         )
@@ -230,9 +231,7 @@ fun AppRoot(
                 BackHandler { openStudio = false }
                 MediaGalleryScreen(graph = graph, onBack = { openStudio = false })
             }
-            twoPane -> ListDetailLayout(list = { Sessions() }, detail = shownChat?.let { chat -> { Chat(chat) } })
-            shownChat != null -> Chat(shownChat)
-            else -> Sessions()
+            else -> ListDetailLayout(twoPane = twoPane, list = { Sessions() }, detail = shownChat?.let { chat -> { Chat(chat) } })
         }
     }
 }

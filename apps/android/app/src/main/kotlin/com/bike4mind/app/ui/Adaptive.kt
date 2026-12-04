@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.DividerDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.Composable
@@ -50,16 +51,28 @@ internal fun Modifier.readableWidth(): Modifier =
 /** Width of the list pane when a list and its detail sit side by side. */
 internal val LIST_PANE_WIDTH = 360.dp
 
-/** The chats list beside the open chat, or beside a placeholder when [detail] is null. */
+/**
+ * The chats list beside the open chat (or a placeholder when [detail] is null) when [twoPane], else whichever of the
+ * two is shown. Both panes keep one place in the tree in every mode, so a width change keeps their saved state
+ * (composer text, scroll, search).
+ */
 @Composable
-internal fun ListDetailLayout(list: @Composable () -> Unit, detail: (@Composable () -> Unit)?, modifier: Modifier = Modifier) {
+internal fun ListDetailLayout(twoPane: Boolean, list: @Composable () -> Unit, detail: (@Composable () -> Unit)?, modifier: Modifier = Modifier) {
+    val showList = twoPane || detail == null
     Row(modifier = modifier.fillMaxSize()) {
-        Box(modifier = Modifier.width(LIST_PANE_WIDTH).fillMaxHeight().testTag("adaptive-list-pane")) { list() }
-        VerticalDivider()
-        Box(modifier = Modifier.weight(1f).fillMaxHeight().testTag("adaptive-detail-pane")) {
+        val listWidth = when {
+            twoPane -> Modifier.width(LIST_PANE_WIDTH)
+            showList -> Modifier.weight(1f)
+            else -> Modifier.width(0.dp)
+        }
+        Box(modifier = listWidth.fillMaxHeight().testTag("adaptive-list-pane")) {
+            if (showList) list()
+        }
+        VerticalDivider(thickness = if (twoPane) DividerDefaults.Thickness else 0.dp)
+        Box(modifier = (if (twoPane || detail != null) Modifier.weight(1f) else Modifier.width(0.dp)).fillMaxHeight().testTag("adaptive-detail-pane")) {
             if (detail != null) {
                 detail()
-            } else {
+            } else if (twoPane) {
                 Notice(title = stringResource(R.string.chat_pane_empty), body = null, tag = "adaptive-detail-placeholder")
             }
         }
@@ -68,12 +81,14 @@ internal fun ListDetailLayout(list: @Composable () -> Unit, detail: (@Composable
 
 /**
  * The panes AppRoot shows, whose view model stores [ScreenStores.retainOnly] keeps; null while a screen that leaves
- * every pane's view models alone (upgrade, restore still pending) is up. Must match AppRoot's `when`.
+ * every pane's view models alone (upgrade, restore still pending) is up. An overlay (settings, brief, artifacts,
+ * studio) keeps an open chat's store so the chat comes back as it was; an account screen (signed out, deletion
+ * pending) keeps nothing but its own. Must match AppRoot's `when`.
  */
-internal fun liveSlots(holding: Boolean, otherScreenUp: Boolean, twoPane: Boolean, chatOpen: Boolean): Set<PaneSlot>? = when {
+internal fun liveSlots(holding: Boolean, accountScreenUp: Boolean, overlayUp: Boolean, twoPane: Boolean, chatOpen: Boolean): Set<PaneSlot>? = when {
     holding -> null
-    otherScreenUp -> setOf(PaneSlot.Primary)
-    twoPane && chatOpen -> setOf(PaneSlot.Primary, PaneSlot.Detail)
+    accountScreenUp -> setOf(PaneSlot.Primary)
+    chatOpen && (twoPane || overlayUp) -> setOf(PaneSlot.Primary, PaneSlot.Detail)
     chatOpen -> setOf(PaneSlot.Detail)
     else -> setOf(PaneSlot.Primary)
 }

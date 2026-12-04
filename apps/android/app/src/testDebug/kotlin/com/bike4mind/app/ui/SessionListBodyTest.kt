@@ -1,5 +1,9 @@
 package com.bike4mind.app.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -85,8 +89,11 @@ class SessionListBodyTest {
     }
 
     @Test
-    fun noSelectionMarksNoRow() {
+    fun withoutASelectionRowsCarryNoSelectedState() {
+        // The phone list: a screen reader should not announce every row as not selected.
         show()
-        listOf("1", "2", "3").forEach { compose.onNodeWithTag("sessions-row-$it").assertIsNotSelected() }
+        listOf("1", "2", "3").forEach {
+            compose.onNodeWithTag("sessions-row-$it").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected)).assertHasClickAction()
+        }
     }
 }

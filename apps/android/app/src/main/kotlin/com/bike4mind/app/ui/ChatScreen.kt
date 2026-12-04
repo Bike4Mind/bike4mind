@@ -51,12 +51,21 @@ class ChatViewModel(graph: AppGraph, sessionId: String?) : ViewModel() {
     val controller = graph.chat(sessionId, viewModelScope).also { it.start() }
     val attachments = graph.composerAttachments(viewModelScope)
     val dictation = graph.dictation(viewModelScope)
+    internal val startedSession = StartedSessionLatch()
 
     override fun onCleared() {
         controller.stop()
         dictation.cancel()
         attachments.clear()
     }
+}
+
+/** Hands out the session a new chat's first message created once per chat, however often the screen re-enters composition. */
+internal class StartedSessionLatch {
+    private var reported: String? = null
+
+    fun take(requested: String?, created: String?): String? =
+        created?.takeIf { requested == null && it != reported }?.also { reported = it }
 }
 
 /**
@@ -98,8 +107,7 @@ fun ChatScreen(
 
     val started by rememberUpdatedState(onSessionStarted)
     LaunchedEffect(state.sessionId) {
-        val created = state.sessionId
-        if (sessionId == null && created != null) started(created)
+        model.startedSession.take(requested = sessionId, created = state.sessionId)?.let(started)
     }
 
     val rows = state.turns.size + state.failedSends.size

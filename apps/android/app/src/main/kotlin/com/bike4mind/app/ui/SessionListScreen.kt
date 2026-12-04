@@ -1,5 +1,6 @@
 package com.bike4mind.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -247,7 +248,10 @@ internal fun SessionListBody(
                         headlineContent = { Text(session.title, maxLines = 1) },
                         supportingContent = session.lastUsedModel?.let { usedModel -> { Text(usedModel, maxLines = 1) } },
                         colors = if (selected) ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.secondaryContainer) else ListItemDefaults.colors(),
-                        modifier = Modifier.fillMaxWidth().selectable(selected = selected, onClick = { onOpen(session.id) }).testTag("sessions-row-${session.id}"),
+                        modifier = Modifier.fillMaxWidth().then(
+                            // Selection semantics only where a row can be selected (beside the open chat); a phone list just opens.
+                            if (selectedId != null) Modifier.selectable(selected = selected, onClick = { onOpen(session.id) }) else Modifier.clickable { onOpen(session.id) },
+                        ).testTag("sessions-row-${session.id}"),
                     )
                     HorizontalDivider()
                 }

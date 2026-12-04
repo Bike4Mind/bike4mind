@@ -14,28 +14,38 @@ class AdaptiveTest {
         assertEquals(WidthClass.Expanded, widthClassOf(840.dp))
     }
 
+    private fun slots(holding: Boolean = false, accountScreenUp: Boolean = false, overlayUp: Boolean = false, twoPane: Boolean, chatOpen: Boolean) =
+        liveSlots(holding = holding, accountScreenUp = accountScreenUp, overlayUp = overlayUp, twoPane = twoPane, chatOpen = chatOpen)
+
     @Test
     fun upgradeOrPendingRestoreLeavesEveryStoreAlone() {
-        assertNull(liveSlots(holding = true, otherScreenUp = false, twoPane = true, chatOpen = true))
-        assertNull(liveSlots(holding = true, otherScreenUp = true, twoPane = false, chatOpen = false))
+        assertNull(slots(holding = true, twoPane = true, chatOpen = true))
+        assertNull(slots(holding = true, accountScreenUp = true, twoPane = false, chatOpen = false))
     }
 
     @Test
-    fun anotherScreenKeepsOnlyThePrimarySlot() {
-        // Signed out, settings, brief, studio and artifacts all land here, so an open chat's store is dropped.
-        assertEquals(setOf(PaneSlot.Primary), liveSlots(holding = false, otherScreenUp = true, twoPane = true, chatOpen = true))
-        assertEquals(setOf(PaneSlot.Primary), liveSlots(holding = false, otherScreenUp = true, twoPane = false, chatOpen = true))
+    fun anAccountScreenKeepsOnlyThePrimarySlot() {
+        // Signed out or deletion pending: an open chat's store is dropped so no account data survives.
+        assertEquals(setOf(PaneSlot.Primary), slots(accountScreenUp = true, overlayUp = true, twoPane = true, chatOpen = true))
+        assertEquals(setOf(PaneSlot.Primary), slots(accountScreenUp = true, twoPane = false, chatOpen = true))
+    }
+
+    @Test
+    fun anOverlayKeepsAnOpenChatsStore() {
+        assertEquals(setOf(PaneSlot.Primary, PaneSlot.Detail), slots(overlayUp = true, twoPane = true, chatOpen = true))
+        assertEquals(setOf(PaneSlot.Primary, PaneSlot.Detail), slots(overlayUp = true, twoPane = false, chatOpen = true))
+        assertEquals(setOf(PaneSlot.Primary), slots(overlayUp = true, twoPane = true, chatOpen = false))
     }
 
     @Test
     fun twoPaneKeepsTheListAndAnOpenChat() {
-        assertEquals(setOf(PaneSlot.Primary, PaneSlot.Detail), liveSlots(holding = false, otherScreenUp = false, twoPane = true, chatOpen = true))
-        assertEquals(setOf(PaneSlot.Primary), liveSlots(holding = false, otherScreenUp = false, twoPane = true, chatOpen = false))
+        assertEquals(setOf(PaneSlot.Primary, PaneSlot.Detail), slots(twoPane = true, chatOpen = true))
+        assertEquals(setOf(PaneSlot.Primary), slots(twoPane = true, chatOpen = false))
     }
 
     @Test
     fun singlePaneKeepsOnlyTheScreenShown() {
-        assertEquals(setOf(PaneSlot.Detail), liveSlots(holding = false, otherScreenUp = false, twoPane = false, chatOpen = true))
-        assertEquals(setOf(PaneSlot.Primary), liveSlots(holding = false, otherScreenUp = false, twoPane = false, chatOpen = false))
+        assertEquals(setOf(PaneSlot.Detail), slots(twoPane = false, chatOpen = true))
+        assertEquals(setOf(PaneSlot.Primary), slots(twoPane = false, chatOpen = false))
     }
 }
