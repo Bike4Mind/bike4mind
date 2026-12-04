@@ -1,5 +1,9 @@
 package com.bike4mind.app.ui
 
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -25,8 +29,12 @@ class SessionListBodyTest {
 
     private val sessions = listOf(session("1", "Trip planning"), session("2", "Quarterly metrics review"), session("3", "Recipe ideas"))
 
-    private fun show(state: SessionListState = SessionListState(sessions = sessions), opened: MutableList<String> = mutableListOf(), loadMore: () -> Unit = {}) =
-        compose.setContent { SessionListBody(state = state, onOpen = { opened += it }, onLoadMore = loadMore) }
+    private fun show(
+        state: SessionListState = SessionListState(sessions = sessions),
+        opened: MutableList<String> = mutableListOf(),
+        loadMore: () -> Unit = {},
+        leadingItems: LazyListScope.() -> Unit = {},
+    ) = compose.setContent { SessionListBody(state = state, onOpen = { opened += it }, onLoadMore = loadMore, leadingItems = leadingItems) }
 
     @Test
     fun typingNarrowsTheListAndClearingRestoresIt() {
@@ -72,5 +80,33 @@ class SessionListBodyTest {
         compose.waitForIdle()
         assertTrue("expected a page load while filtering", loads >= 1)
         compose.onNodeWithTag("sessions-no-matches").assertDoesNotExist()
+    }
+
+    @Test
+    fun aLoadedEmptyListShowsTheEmptyState() {
+        show(SessionListState(loaded = true))
+        compose.onNodeWithTag("sessions-empty").assertIsDisplayed()
+        compose.onNodeWithText("No chats yet").assertIsDisplayed()
+    }
+
+    @Test
+    fun theInitialStateShowsNoEmptyState() {
+        show(SessionListState())
+        compose.onNodeWithTag("sessions-empty").assertDoesNotExist()
+    }
+
+    @Test
+    fun theEmptyStateKeepsTheLeadingItems() {
+        show(SessionListState(loaded = true), leadingItems = { item { Text("Pending share", modifier = Modifier.testTag("leading-item")) } })
+        compose.onNodeWithTag("leading-item").assertIsDisplayed()
+        compose.onNodeWithTag("sessions-empty").assertExists()
+    }
+
+    @Test
+    fun searchingAnEmptyListKeepsTheEmptyState() {
+        show(SessionListState(loaded = true))
+        compose.onNodeWithTag("sessions-search-field").performTextInput("trip")
+        compose.onNodeWithTag("sessions-no-matches").assertDoesNotExist()
+        compose.onNodeWithTag("sessions-empty").assertIsDisplayed()
     }
 }

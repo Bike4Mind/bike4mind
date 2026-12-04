@@ -35,6 +35,8 @@
     <string name="sessions_load_failed">Could not load chats</string>
     <string name="sessions_search_hint">Search chats</string>
     <string name="sessions_search_clear">Clear</string>
+    <string name="sessions_empty_title">No chats yet</string>
+    <string name="sessions_empty_body">Tap New chat to start a conversation.</string>
     <string name="sessions_no_matches">No chats match \"%1$s\"</string>
 
     <!-- Chat -->

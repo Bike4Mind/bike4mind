@@ -1,6 +1,7 @@
 package com.bike4mind.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -55,6 +57,8 @@ data class SessionListState(
     /** The server message of a failed load, if it sent one; the screen shows a generic one otherwise. */
     val error: String? = null,
     val loadFailed: Boolean = false,
+    /** A page has loaded at least once, so an empty [sessions] means the account has none rather than not yet known. */
+    val loaded: Boolean = false,
     /** The user's default model from client-config; null until it loads (or when it could not). */
     val defaultModel: String? = null,
     /** `features.artifacts` from client-config; false until it loads, so the entry never shows for a disabled feature. */
@@ -112,6 +116,7 @@ class SessionListViewModel(private val graph: AppGraph) : ViewModel() {
                         nextCursor = page.nextCursor,
                         loading = false,
                         refreshing = false,
+                        loaded = true,
                     )
                 }
             } catch (upgrade: UpgradeRequiredException) {
@@ -217,7 +222,18 @@ internal fun SessionListBody(
                         Text(state.error ?: stringResource(R.string.sessions_load_failed), color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(Spacing.m))
                     }
                 }
-                if (searching && visibleSessions.isEmpty() && state.nextCursor == null && !state.loading) {
+                if (state.loaded && !state.loading && !state.loadFailed && state.sessions.isEmpty()) {
+                    item(key = "empty") {
+                        Box(modifier = Modifier.fillParentMaxSize()) {
+                            Notice(
+                                title = stringResource(R.string.sessions_empty_title),
+                                body = stringResource(R.string.sessions_empty_body),
+                                tag = "sessions-empty",
+                            )
+                        }
+                    }
+                }
+                if (searching && state.sessions.isNotEmpty() && visibleSessions.isEmpty() && state.nextCursor == null && !state.loading) {
                     item(key = "no-matches") {
                         Text(
                             text = stringResource(R.string.sessions_no_matches, SessionSearch.normalized(query)),
