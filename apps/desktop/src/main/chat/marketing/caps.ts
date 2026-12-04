@@ -15,6 +15,8 @@ export const BACKOFF_MAX_MS = 24 * HOUR_MS;
 export const RUN_FOLDER_RETENTION_MS = 14 * DAY_MS;
 
 // Per-run tool caps.
+/** A boot that failed may be retried once; each attempt runs the approved install, start and seed. */
+export const MAX_BOOTS_PER_RUN = 2;
 export const MAX_CAPTURES_PER_RUN = 48;
 export const MAX_VOICE_CALLS_PER_RUN = 4;
 export const MAX_TTS_CHARS = 1_500;

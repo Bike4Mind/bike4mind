@@ -1,0 +1,248 @@
+import { mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
+import type { PermissionList } from '@shared/permissions';
+import type { ChatStreamEvent, ChatToolCall } from '@shared/chat';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ChatService } from './ChatService';
+import type { MarketingGrant, MarketingGrants, MarketingServices } from './marketing/grant';
+import { testGrant } from './marketing/grantFixture.testHelper';
+import { MARKETING_TOOL_NAMES } from './marketing/grant';
+import type { Toolchain } from './marketing/toolchain';
+import { PermissionRuleSet, compileRule, parseRule, type CompiledRule } from './permissions/rules';
+import { SessionStore } from './SessionStore';
+import type { AccessStore } from './tools/AccessStore';
+import { ApprovalGate } from './tools/ApprovalGate';
+
+vi.mock('../git/hostGitArgs', async importOriginal =>
+  (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
+);
+
+function frame(payload: unknown): string {
+  return `data: ${typeof payload === 'string' ? payload : JSON.stringify(payload)}\n\n`;
+}
+
+function ruleSet(lists: Partial<Record<PermissionList, string[]>>): PermissionRuleSet {
+  const compiled: CompiledRule[] = [];
+  for (const [list, texts] of Object.entries(lists) as [PermissionList, string[]][]) {
+    for (const text of texts) {
+      const parsed = parseRule(text, { native: true });
+      if (!parsed.ok) throw new Error(parsed.reason);
+      const rule = compileRule(
+        parsed.rule,
+        list,
+        { id: 'cc-user', label: 'Claude Code user', path: '/x/settings.json' },
+        { home: '/nowhere', root: null, cwd: null }
+      );
+      if (rule) compiled.push(rule);
+    }
+  }
+  return new PermissionRuleSet(compiled);
+}
+
+/** A marketing run's session on 'ask', so anything the grant does not cover stops at a card. */
+describe('ChatService marketing runs', () => {
+  let root: string;
+  let runFolder: string;
+  let grant: MarketingGrant | undefined;
+  let rules: PermissionRuleSet;
+  let services: ServiceHarness[];
+
+  type ServiceHarness = {
+    service: ChatService;
+    events: ChatStreamEvent[];
+    streams: PassThrough[];
+    post: ReturnType<typeof vi.fn>;
+  };
+
+  const grants: MarketingGrants = {
+    grantFor: sessionId => (grant?.sessionId === sessionId ? grant : undefined),
+    services: () =>
+      ({
+        files: { upload: vi.fn() },
+        productions: { create: vi.fn(), update: vi.fn() },
+        media: { synthesizeSpeech: vi.fn() },
+        store: { appendDraft: vi.fn(), current: () => ({ experimentEnabled: true, products: {} }) },
+        toolchain: { preflight: vi.fn(), env: () => ({}) } as unknown as Toolchain,
+        exec: vi.fn(),
+        readEnv: vi.fn(),
+        sessionCredits: () => undefined,
+      }) as unknown as MarketingServices,
+  };
+
+  async function harness(withMarketing: boolean): Promise<ServiceHarness> {
+    const events: ChatStreamEvent[] = [];
+    const streams: PassThrough[] = [];
+    const post = vi.fn().mockImplementation(() => {
+      const stream = new PassThrough();
+      streams.push(stream);
+      return Promise.resolve({ data: stream, status: 200 });
+    });
+    const service = new ChatService({
+      store: new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-marketing-sessions-')), 'test-model'),
+      access: { list: async () => [root] } as unknown as AccessStore,
+      approvals: new ApprovalGate(),
+      permissions: { rulesFor: async () => rules, rememberAllows: vi.fn(), invalidate: vi.fn() },
+      logger: { debug: vi.fn(), warn: vi.fn() },
+      getApiClient: () =>
+        ({
+          get: vi.fn().mockResolvedValue({}),
+          getAxiosInstance: () => ({ post }),
+        }) as unknown as AuthenticatedApiClient,
+      getEnvironmentUrl: () => 'http://localhost:3000',
+      emit: event => events.push(event),
+      ...(withMarketing ? { marketing: grants } : {}),
+    });
+    const made = { service, events, streams, post };
+    services.push(made);
+    return made;
+  }
+
+  async function askingSession(made: ServiceHarness, withGrant: boolean): Promise<string> {
+    const session = await made.service.createSession();
+    await made.service.setApprovalMode(session.id, 'ask');
+    if (withGrant) grant = testGrant(root, runFolder, { sessionId: session.id });
+    return session.id;
+  }
+
+  async function toolTurn(made: ServiceHarness, sessionId: string, name: string, input: Record<string, unknown>) {
+    const before = made.streams.length;
+    await made.service.send(sessionId, 'go');
+    await vi.waitUntil(() => made.streams.length === before + 1, { timeout: 5000, interval: 5 });
+    const stream = made.streams[before];
+    stream?.write(frame({ type: 'tool_use', tools: [{ id: 'c1', name, arguments: JSON.stringify(input) }] }));
+    stream?.write(frame('[DONE]'));
+  }
+
+  const callsWith = (made: ServiceHarness, status: ChatToolCall['status']) =>
+    made.events
+      .map(event => (event.type === 'tool-start' || event.type === 'tool-end' ? event.call : null))
+      .filter((call): call is ChatToolCall => call !== null && call.status === status);
+
+  const declaredNames = (made: ServiceHarness, request = 0): string[] =>
+    made.post.mock.calls[request][1].options.tools.map(
+      (entry: { toolSchema: { name: string } }) => entry.toolSchema.name
+    );
+
+  beforeEach(async () => {
+    const base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-marketing-chat-')));
+    root = join(base, 'product');
+    runFolder = join(base, 'userData', 'marketing', 'a1b2c3d4e5f6', 'run-1');
+    await mkdir(root, { recursive: true });
+    await mkdir(runFolder, { recursive: true });
+    grant = undefined;
+    rules = ruleSet({});
+    services = [];
+  });
+
+  afterEach(() => {
+    for (const made of services) {
+      made.service.dispose();
+      for (const stream of made.streams) stream.end();
+    }
+  });
+
+  it('offers marketing tools only to a session with a grant, after every other tool', async () => {
+    const made = await harness(true);
+    const granted = await askingSession(made, true);
+    await made.service.send(granted, 'hi');
+    await vi.waitUntil(() => made.streams.length === 1, { timeout: 5000, interval: 5 });
+    const names = declaredNames(made);
+    expect(names.slice(-MARKETING_TOOL_NAMES.length)).toEqual([...MARKETING_TOOL_NAMES]);
+
+    const other = await made.service.createSession();
+    await made.service.send(other.id, 'hi');
+    await vi.waitUntil(() => made.streams.length === 2, { timeout: 5000, interval: 5 });
+    expect(declaredNames(made, 1).filter(name => name.startsWith('marketing_'))).toEqual([]);
+  });
+
+  it('a session without a grant behaves exactly as before', async () => {
+    const withDep = await harness(true);
+    const withoutDep = await harness(false);
+    const first = await withDep.service.createSession();
+    const second = await withoutDep.service.createSession();
+    await withDep.service.send(first.id, 'hi');
+    await withoutDep.service.send(second.id, 'hi');
+    await vi.waitUntil(() => withDep.streams.length === 1 && withoutDep.streams.length === 1, {
+      timeout: 5000,
+      interval: 5,
+    });
+    expect(withDep.post.mock.calls[0][1].options.tools).toEqual(withoutDep.post.mock.calls[0][1].options.tools);
+  });
+
+  it('auto-approves a covered call in a marketing run without a card', async () => {
+    const made = await harness(true);
+    const id = await askingSession(made, true);
+    const target = join(runFolder, 'comp', 'index.html');
+
+    await toolTurn(made, id, 'file_write', { path: target, content: '<html></html>\n' });
+
+    const done = await vi.waitUntil(() => callsWith(made, 'done')[0], { timeout: 5000, interval: 10 });
+    expect(done.approval?.decidedBy).toEqual({ kind: 'marketing-grant', runId: 'run-1' });
+    expect(callsWith(made, 'awaiting-approval')).toHaveLength(0);
+    expect(await readFile(target, 'utf8')).toBe('<html></html>\n');
+  });
+
+  it('runs a marketing tool under the grant without a card', async () => {
+    const made = await harness(true);
+    const id = await askingSession(made, true);
+
+    await toolTurn(made, id, 'marketing_finish_run', { skipped: [] });
+
+    const done = await vi.waitUntil(() => callsWith(made, 'done')[0], { timeout: 5000, interval: 10 });
+    expect(done.name).toBe('marketing_finish_run');
+    expect(callsWith(made, 'awaiting-approval')).toHaveLength(0);
+  });
+
+  it('stops at the card for an uncovered command, leaving the session waiting', async () => {
+    const made = await harness(true);
+    const id = await askingSession(made, true);
+
+    // The approved start command typed as a shell call is still a shell call: only marketing_boot_app runs it.
+    await toolTurn(made, id, 'bash_execute', { command: 'pnpm dev' });
+
+    await vi.waitUntil(() => callsWith(made, 'awaiting-approval')[0], { timeout: 5000, interval: 10 });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(made.post).toHaveBeenCalledTimes(1);
+    expect(callsWith(made, 'running')).toHaveLength(0);
+  });
+
+  it('stops at the card for a write outside the run folder', async () => {
+    const made = await harness(true);
+    const id = await askingSession(made, true);
+
+    await toolTurn(made, id, 'file_write', { path: join(root, 'src.ts'), content: 'x\n' });
+
+    await vi.waitUntil(() => callsWith(made, 'awaiting-approval')[0], { timeout: 5000, interval: 10 });
+    expect(callsWith(made, 'done')).toHaveLength(0);
+  });
+
+  it('a deny rule still refuses a covered call', async () => {
+    rules = ruleSet({ deny: [`Edit(/${runFolder}/**)`] });
+    const made = await harness(true);
+    const id = await askingSession(made, true);
+    const target = join(runFolder, 'comp', 'index.html');
+
+    await toolTurn(made, id, 'file_write', { path: target, content: 'x\n' });
+
+    const denied = await vi.waitUntil(() => callsWith(made, 'denied')[0], { timeout: 5000, interval: 10 });
+    expect(denied.error).toContain('deny rule');
+    await expect(readFile(target, 'utf8')).rejects.toThrow();
+  });
+
+  it('never lets a grant cover a call from another session', async () => {
+    const made = await harness(true);
+    await askingSession(made, true);
+    const other = await made.service.createSession();
+    await made.service.setApprovalMode(other.id, 'ask');
+
+    await toolTurn(made, other.id, 'marketing_finish_run', { skipped: [] });
+
+    // Not offered to that session, so the call is refused before any grant is consulted.
+    const refused = await vi.waitUntil(() => callsWith(made, 'error')[0], { timeout: 5000, interval: 10 });
+    expect(refused.name).toBe('marketing_finish_run');
+    expect(callsWith(made, 'done')).toHaveLength(0);
+  });
+});

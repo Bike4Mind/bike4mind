@@ -37,6 +37,7 @@ import type { CompletionStreamEvent } from '../streamEvents';
 
 import type { MemoryStore } from '../project/memory';
 import type { BranchReservation } from '../project/workspace';
+import type { MarketingToolContext } from '../marketing/grant';
 import type { MediaApiClient } from '../media/MediaApiClient';
 import type { MediaStore } from '../media/MediaStore';
 import type { VideoJobScheduler } from '../media/VideoJobScheduler';
@@ -504,6 +505,11 @@ export interface ToolContext {
   orchestratorLabel?: OrchestratorLabelContext;
   /** The calling session's /loop. Absent when no user is present; the `loop` tool then refuses. */
   loop?: LoopContext;
+  /**
+   * The session's product marketing run: its grant and the services its tools call. Absent in every
+   * other session, and then the marketing_* tools are not declared and refuse if called.
+   */
+  marketing?: MarketingToolContext;
   /** Absent outside the chat loop; every tool treats it as optional. */
   report?: ToolReporter;
   /**

@@ -305,6 +305,7 @@ import { buildExploreContext, shouldOfferExplore } from './explore';
 import { MediaApiClient, type MediaRun } from './media/MediaApiClient';
 import type { BillingPayer } from '@shared/account';
 import { currentBillingPayer } from '../account/billingPayer';
+import { marketingGrantCovers, recordGrantUse, type MarketingGrants } from './marketing/grant';
 import { type MediaStore, parseMediaUrl } from './media/MediaStore';
 import { fitToolImage, MAX_TOOL_IMAGE_INPUT_BYTES, sniffImageType } from './tools/toolImages';
 import { withLateDenialNotes } from './tools/sandboxDenialRecord';
@@ -844,6 +845,12 @@ export interface ChatServiceDeps {
   unresolvedProtectedPaths?: readonly string[];
   /** Folders no permission allow rule covers; a shell command reaching one asks in auto mode too. */
   uncoverablePaths?: readonly ProtectedRoot[];
+  /**
+   * Product marketing runs (the experiment, off by default). A session holding a grant is offered
+   * the marketing_* tools, may write to its run folder, and has the grant's narrow set of calls let
+   * through without a card; every other session behaves exactly as without this dep.
+   */
+  marketing?: MarketingGrants;
   /**
    * Where the user's own CLAUDE.md lives. Overridden only by tests, which must not read - or
    * depend on the contents of - the real ~/.claude of whoever runs them.
@@ -2250,6 +2257,13 @@ export class ChatService {
     });
   }
 
+  /** The marketing run's tool context for this session, or nothing: looked up per call, so a revoked grant stops at once. */
+  private marketingContextFor(sessionId: string): Pick<ToolContext, 'marketing'> {
+    const grant = this.deps.marketing?.grantFor(sessionId);
+    const services = grant ? this.deps.marketing?.services() : undefined;
+    return grant && services && grant.sessionId === sessionId ? { marketing: { ...services, grant } } : {};
+  }
+
   /**
    * The folders this session's tools may touch, and where they run.
    *
@@ -2282,9 +2296,12 @@ export class ChatService {
     if (session.mode === 'studio') return { roots: [], listedRoots: [], readOnlyRoots: [] };
     const project = await this.repairBareWorkingDirectory(session);
     const readOnlyRoots = await this.skillFolders(project?.workingDirectory ?? null);
+    // A marketing run writes its captures, voice and renders here, outside the product.
+    const runFolder = this.deps.marketing?.grantFor(session.id)?.runFolder;
+    const marketing = runFolder ? [runFolder] : [];
     if (!project) {
       const global = session.mode === 'code' ? [] : await this.deps.access.list();
-      const roots = union(global, own);
+      const roots = union(union(global, own), marketing);
       return { roots, listedRoots: roots, readOnlyRoots };
     }
 
@@ -2292,8 +2309,8 @@ export class ChatService {
     const owned = union([project.workingDirectory, ...project.contextDirectories], own);
     const agents = this.mayHaveAgentWorktrees(session) ? await this.agentWorktrees(session.id, project.directory) : [];
     const scratch = await ensureScratchDirectory(session.id);
-    const roots = union(union(union(owned, agents), granted), scratch ? [scratch] : []);
-    const listed = new Set(union(union(owned, granted), scratch ? [scratch] : []));
+    const roots = union(union(union(union(owned, agents), granted), scratch ? [scratch] : []), marketing);
+    const listed = new Set(union(union(union(owned, granted), scratch ? [scratch] : []), marketing));
     return {
       roots,
       listedRoots: roots.filter(root => listed.has(root)),
@@ -6023,6 +6040,7 @@ export class ChatService {
               mcpServers: !!this.deps.mcp,
               pullRequest: session.mode === 'code' && !!this.deps.pullRequests,
               production: !!production,
+              marketing: !!this.deps.marketing?.grantFor(sessionId),
             });
       const toolsFor = (granted: readonly string[]) =>
         modelOption?.supportsTools === false ? [] : filterEvaluationTools(offeredTools(granted));
@@ -7522,6 +7540,7 @@ export class ChatService {
           ...(skills ? { skills } : {}),
           ...(web ? { web } : {}),
           ...(this.deps.mcp ? { mcp: this.deps.mcp } : {}),
+          ...this.marketingContextFor(sessionId),
           // Not on the declaration alone: an undeclared tool still resolves by name, and in a turn
           // the user did not type nobody can have asked for the change.
           ...(pullRequests && attended
@@ -10020,6 +10039,31 @@ export class ChatService {
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
     const sandboxed = prompt.sandboxed;
     const sandboxRoute = prompt.sandboxRoute;
+    // A marketing run's grant, after the deny rules, the floor and a matching allow rule, and before any
+    // standing answer. It never answers past an ask rule, a floor stop or an irreversible call: those still get a card.
+    const allowedByRule = decision.verdict === 'allow' && verdict.decision === 'allow';
+    const marketingGrant = allowedByRule ? undefined : this.deps.marketing?.grantFor(sessionId);
+    if (marketingGrant && !askedByRule && !floorHeld && !prompt.irreversible) {
+      const covered = await marketingGrantCovers(marketingGrant, {
+        sessionId,
+        name: call.name,
+        input: call.input,
+        ...(context.workingDirectory ? { workingDirectory: context.workingDirectory } : {}),
+        ...activePageUrl(context),
+      });
+      if (covered) {
+        recordGrantUse(marketingGrant, call.name);
+        return {
+          input: applyOption(call.input, runnable[0]),
+          approval: approvalRecord('allowed', { kind: 'marketing-grant', runId: marketingGrant.runId }),
+          mode,
+          patterns,
+          reasonCodes,
+          sandboxed,
+          sandboxRoute,
+        };
+      }
+    }
     const intrinsicAllowOnce = prompt.allowOnce;
     // A script decided part by part shows a card for only the parts that are asked.
     const { perPart } = decided;
@@ -12724,6 +12768,12 @@ function frameRelay(message: ChatMessage, text: string): string {
   ].join('\n');
 }
 
+/** The session's active tab, which the browser tools act on; read without opening a page. */
+function activePageUrl(context: ToolContext): { currentPageUrl?: string } {
+  const url = context.browser?.tabs().find(tab => tab.active)?.url;
+  return url ? { currentPageUrl: url } : {};
+}
+
 /** The thread's line for a turn the app started; see ChatMessage.display. */
 function automaticDisplay(automatic: ChatAutomaticOrigin): string {
   switch (automatic.kind) {
@@ -12735,6 +12785,8 @@ function automaticDisplay(automatic: ChatAutomaticOrigin): string {
       return `Auto-fix: ${automatic.summary}`;
     case 'auto-review':
       return `Auto review: ${automatic.summary}`;
+    case 'marketing-run':
+      return `Product marketing: ${automatic.summary}`;
   }
 }
 

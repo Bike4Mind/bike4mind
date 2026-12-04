@@ -21,6 +21,8 @@ import { TITLE_INSTRUCTION } from './sessionTitle';
 import type { AccessStore } from './tools/AccessStore';
 import type { ChatStreamEvent } from '@shared/chat';
 import { WEB_SEARCH_TURN_BUDGET } from './tools/webSearchLimits';
+import { MARKETING_TOOL_NAMES } from './marketing/grant';
+import { toolsForRequest } from './tools/registry';
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
   (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
@@ -476,5 +478,46 @@ describe('orchestratorGuidance', () => {
       }
       expect(splitTaskPreamble('[a note]\n\ndo the thing')).toBeNull();
     });
+  });
+});
+
+describe('marketing tools in the tool prefix', () => {
+  const everyFamily = {
+    roots: ['/project'],
+    media: true,
+    host: true,
+    explore: true,
+    browser: true,
+    screen: true,
+    simulator: true,
+    model: true,
+    memory: true,
+    skills: true,
+    web: true,
+    ask: true,
+    delegates: true,
+    structuredTask: true,
+    mcpServers: true,
+    pullRequest: true,
+    mcp: [
+      { name: 'mcp__docs__search', description: 'Search', parameters: { type: 'object' as const, properties: {} } },
+    ],
+  };
+
+  it("marketing tools sort after every shared family; a non-marketing session's prefix bytes are unchanged", () => {
+    const before = JSON.stringify(toolsForRequest(everyFamily));
+    expect(JSON.stringify(toolsForRequest({ ...everyFamily, marketing: false }))).toBe(before);
+
+    const marketing = toolsForRequest({ ...everyFamily, marketing: true });
+    const shared = toolsForRequest(everyFamily);
+    expect(JSON.stringify(marketing.slice(0, shared.length))).toBe(before);
+    expect(marketing.slice(shared.length).map(entry => entry.toolSchema.name)).toEqual([...MARKETING_TOOL_NAMES]);
+  });
+
+  it('never offers marketing tools to a Studio session', () => {
+    const names = toolsForRequest({ ...everyFamily, studio: true, marketing: true }).map(
+      entry => entry.toolSchema.name
+    );
+    expect(names.filter(name => name.startsWith('marketing_'))).toEqual([]);
   });
 });
