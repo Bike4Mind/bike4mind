@@ -56,6 +56,8 @@ interface ConversationalVoiceState {
   connectedAt: number | null;
   /** A connected call was lost and the reconnect budget is spent. */
   dropped: boolean;
+  /** The notebook the dropped call was on; the composer clears the drop anywhere else. */
+  droppedSessionId: string | null;
   setMuted: (muted: boolean) => void;
   /** Types a message into the live call. Returns false when there is no connected call or nothing to send. */
   sendText: (text: string) => boolean;
@@ -315,7 +317,7 @@ async function establishConnection(
     settleDeferredHolds();
     set(
       isReconnect
-        ? { phase: 'error', errorMessage: null, dropped: true }
+        ? { phase: 'error', errorMessage: null, dropped: true, droppedSessionId: sid }
         : { phase: 'error', errorMessage: `Failed to create voice session: ${formatSessionsError(err)}` }
     );
     void queueSettle(sid);
@@ -396,7 +398,7 @@ async function establishConnection(
         set({
           phase: 'ended',
           mode: null,
-          ...(details.reason === 'error' ? { errorMessage: null, dropped: true } : {}),
+          ...(details.reason === 'error' ? { errorMessage: null, dropped: true, droppedSessionId: sid } : {}),
         });
         void queueSettle(sid);
       },
@@ -442,21 +444,12 @@ async function establishConnection(
     clearReconnectTimer();
     set(
       isReconnect
-        ? { phase: 'error', errorMessage: null, dropped: true }
+        ? { phase: 'error', errorMessage: null, dropped: true, droppedSessionId: sid }
         : { phase: 'error', errorMessage: formatConnectError(err) }
     );
     void queueSettle(sid);
   }
 }
-
-/**
- * Byte frequency data of the live call - the user's microphone or the agent's voice - for the
- * composer's equalizer. Read per frame, outside React; null while there is no connected call.
- */
-export const getCallFrequencyData = (source: 'input' | 'output'): Uint8Array | null => {
-  if (!conversation) return null;
-  return source === 'input' ? conversation.getInputByteFrequencyData() : conversation.getOutputByteFrequencyData();
-};
 
 export const useConversationalVoiceStore = create<ConversationalVoiceState>((set, get) => ({
   phase: 'idle',
@@ -467,6 +460,7 @@ export const useConversationalVoiceStore = create<ConversationalVoiceState>((set
   isMuted: false,
   connectedAt: null,
   dropped: false,
+  droppedSessionId: null,
 
   setMuted: muted => {
     conversation?.setMicMuted(muted);

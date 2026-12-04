@@ -850,6 +850,7 @@ describe('useConversationalVoice - call controls', () => {
     await exhaustReconnects();
     const s = useConversationalVoiceStore.getState();
     expect(s.dropped).toBe(true);
+    expect(s.droppedSessionId).toBe('s1');
     expect(s.errorMessage).toBeNull();
   });
 
@@ -860,6 +861,7 @@ describe('useConversationalVoice - call controls', () => {
     await vi.advanceTimersByTimeAsync(1000 + 2000 + 4000);
     const s = useConversationalVoiceStore.getState();
     expect(s.dropped).toBe(true);
+    expect(s.droppedSessionId).toBe('s1');
     expect(s.errorMessage).toBeNull();
   });
 

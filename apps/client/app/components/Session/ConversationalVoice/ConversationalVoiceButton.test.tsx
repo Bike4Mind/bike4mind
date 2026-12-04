@@ -21,7 +21,6 @@ vi.mock('./useConversationalVoice', () => ({
   useConversationalVoiceStore: (selector: (s: typeof storeState) => unknown) => selector(storeState),
   isCallActivePhase: (phase: string) =>
     ['requesting-session', 'connecting', 'connected', 'reconnecting'].includes(phase),
-  getCallFrequencyData: () => null,
 }));
 
 import ConversationalVoiceButton from './ConversationalVoiceButton';

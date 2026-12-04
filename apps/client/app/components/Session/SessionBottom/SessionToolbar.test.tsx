@@ -72,6 +72,9 @@ vi.mock('@client/app/components/Session/ConversationalVoice/ConversationalVoiceB
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock('sonner', () => ({ toast: { error: toastError, info: vi.fn(), success: vi.fn() } }));
 vi.mock('@client/app/hooks/data/useModelInfo', () => ({ useModelInfo: () => ({ data: [] }) }));
+vi.mock('@client/app/components/Session/ConversationalVoice/useStartVoiceCall', () => ({
+  useStartVoiceCall: () => ({ needsCredits: false, startCall: vi.fn(), creditsModal: null }),
+}));
 
 import { SessionToolbar, appendTranscript } from './SessionToolbar';
 import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
@@ -269,10 +272,56 @@ describe('SessionToolbar - voice call', () => {
     expect(toastError).toHaveBeenCalledExactlyOnceWith('Microphone blocked');
   });
 
-  it('keeps the bar up after a drop so the user can call again', () => {
-    useConversationalVoiceStore.setState({ phase: 'ended', dropped: true });
-    render(<SessionToolbar {...baseProps} chatInputValue="" />, { wrapper: Wrapper });
+  it('shows the drop as its own row above a normal action row, so the user can still send', () => {
+    useConversationalVoiceStore.setState({ phase: 'ended', dropped: true, droppedSessionId: 'session-1' });
+    render(<SessionToolbar {...baseProps} currentSessionId="session-1" chatInputValue="draft" />, {
+      wrapper: Wrapper,
+    });
     expect(screen.getByTestId('voice-call-bar')).toHaveAttribute('data-kind', 'dropped');
+    expect(screen.getByTestId('voice-call-dropped-row')).toContainElement(screen.getByTestId('voice-call-bar'));
+    expect(screen.getByTestId('session-bottom-actions')).not.toContainElement(screen.getByTestId('voice-call-bar'));
+    expect(screen.getByTestId('send-message-btn')).toBeEnabled();
+    expect(screen.getByTestId('rephrase-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-settings-row')).toBeVisible();
+  });
+
+  it('keeps Stop in the row after a drop while a reply is generating', () => {
+    useConversationalVoiceStore.setState({ phase: 'error', dropped: true, droppedSessionId: 'session-1' });
+    render(
+      <SessionToolbar
+        {...baseProps}
+        currentSessionId="session-1"
+        chatInputValue="draft"
+        sendBlockedReason="generating"
+        shouldShowStopButton
+      />,
+      { wrapper: Wrapper }
+    );
+    expect(screen.getByTestId('voice-call-bar')).toHaveAttribute('data-kind', 'dropped');
+    expect(screen.getByTestId('stop-generation-btn')).toBeInTheDocument();
+  });
+
+  it('offers dictation and a new call beside the drop when the composer is empty', () => {
+    useConversationalVoiceStore.setState({ phase: 'ended', dropped: true, droppedSessionId: 'session-1' });
+    render(<SessionToolbar {...baseProps} currentSessionId="session-1" chatInputValue="" />, { wrapper: Wrapper });
+    expect(screen.getByTestId('voice-record-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('conversational-voice-btn')).toBeInTheDocument();
+  });
+
+  it('clears the drop once the user switches notebooks', () => {
+    useConversationalVoiceStore.setState({ phase: 'ended', dropped: true, droppedSessionId: 'session-1' });
+    const { rerender } = render(<SessionToolbar {...baseProps} currentSessionId="session-1" />, { wrapper: Wrapper });
+    expect(screen.getByTestId('voice-call-bar')).toBeInTheDocument();
+    rerender(<SessionToolbar {...baseProps} currentSessionId="session-2" />);
+    expect(screen.queryByTestId('voice-call-bar')).toBeNull();
+    expect(useConversationalVoiceStore.getState().dropped).toBe(false);
+  });
+
+  it('clears a drop from another notebook when the toolbar mounts', () => {
+    useConversationalVoiceStore.setState({ phase: 'ended', dropped: true, droppedSessionId: 'session-1' });
+    render(<SessionToolbar {...baseProps} currentSessionId={null} />, { wrapper: Wrapper });
+    expect(screen.queryByTestId('voice-call-bar')).toBeNull();
+    expect(useConversationalVoiceStore.getState().dropped).toBe(false);
   });
 
   it('gives the row back once the call ends normally', () => {
