@@ -43,6 +43,8 @@ describe('ChatService approval modes', () => {
   let streams: PassThrough[];
   let post: ReturnType<typeof vi.fn>;
   let root: string;
+  let sessionsDir: string;
+  let recordMode: ReturnType<typeof vi.fn<(mode: ChatApprovalMode) => Promise<void>>>;
 
   const calls = (status: ChatToolCall['status']): ChatToolCall[] =>
     events
@@ -83,7 +85,12 @@ describe('ChatService approval modes', () => {
   beforeEach(async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-mode-')));
     await writeFile(join(root, 'notes.txt'), 'hello\n', 'utf8');
-    store = new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-mode-sessions-')), 'test-model');
+    sessionsDir = await mkdtemp(join(tmpdir(), 'b4m-mode-sessions-'));
+    recordMode = vi.fn<(mode: ChatApprovalMode) => Promise<void>>(async () => {});
+    store = new SessionStore(sessionsDir, 'test-model', 'this-launch', undefined, {
+      read: async () => 'auto',
+      record: recordMode,
+    });
     approvals = new ApprovalGate();
     // Bound to consts, not the reassigned lets, so a turn still winding down from the last
     // test cannot post into or emit into this one.
@@ -713,8 +720,8 @@ describe('ChatService approval modes', () => {
   });
 
   /**
-   * A spawned session runs with nobody watching it. It inherits its parent's mode and never
-   * widens it, and 'full' does not cross the boundary at all.
+   * A spawned session inherits its parent's mode and never widens it. 'full' crosses with the
+   * same launch stamp, so it still expires on relaunch.
    */
   describe('a spawned session', () => {
     async function spawnFrom(mode: ChatApprovalMode): Promise<ChatSessionSummary> {
@@ -744,8 +751,19 @@ describe('ChatService approval modes', () => {
       expect((await spawnFrom('auto')).approvalMode).toBe('auto');
     });
 
-    it('is clamped below a parent on full access rather than inheriting it', async () => {
-      expect((await spawnFrom('full')).approvalMode).toBe('auto');
+    it('inherits "Full access" from its parent', async () => {
+      expect((await spawnFrom('full')).approvalMode).toBe('full');
+    });
+
+    it("records nothing into the remembered mode beyond the parent's own pick", async () => {
+      await spawnFrom('full');
+      expect(recordMode.mock.calls).toEqual([['full']]);
+    });
+
+    it("reads a child's full access back as ask after a relaunch", async () => {
+      const child = await spawnFrom('full');
+      const relaunched = new SessionStore(sessionsDir, 'test-model', 'next-launch');
+      expect((await relaunched.get(child.id))?.approvalMode).toBe('ask');
     });
 
     // The depth cap and the concurrency cap bound the chain, not a card nobody watches.

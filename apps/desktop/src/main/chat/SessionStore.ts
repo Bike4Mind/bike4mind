@@ -724,8 +724,8 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     if (!directory) throw new Error('cannot start a conversation while no account is signed in');
 
     const { project, origin, mode = project ? 'code' : 'chat' } = options;
-    // A mode the caller named is a spawn inheriting its parent's, already clamped there. Only
-    // a conversation the user started themselves reads the preference.
+    // A mode the caller named is a child inheriting its parent's, and is neither read from nor
+    // recorded into the preference. Only a conversation the user started themselves reads it.
     const defaults = await this.defaultsForNewSession(model, options.approvalMode);
     const now = new Date().toISOString();
     const session: ChatSession = {

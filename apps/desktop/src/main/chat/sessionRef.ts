@@ -81,8 +81,8 @@ export function relayHoldReason(
   to: Pick<ChatSession, 'id' | 'project' | 'approvalMode'>
 ): ChatRelayHoldReason | null {
   if (from.project?.directory !== to.project?.directory) return 'other-project';
-  // A child is spawned at 'auto' even under a 'full' parent, so a full parent receives its
-  // children's session_send unheld by design; loosening the child later only adds to that.
+  // A child starts on its parent's mode, so its session_send to the parent is unheld by design;
+  // a later change to either mode does not hold it either.
   if (from.origin?.parentSessionId === to.id) return null;
   // `?? 'ask'` for a session stored before the mode existed, which is what it is relaunched at.
   if (MODE_RANK[to.approvalMode ?? 'ask'] > MODE_RANK[from.approvalMode ?? 'ask']) return 'looser-mode';
