@@ -123,6 +123,9 @@ const probeEnvironment = (): ReturnType<StatusEnvironment['probes']> => ({
   external: null,
   mail: null,
   generationJobs: null,
+  files: null,
+  agentQueue: null,
+  realtimeAlarms: null,
   latestIntegrationHealth: async () => null,
 });
 

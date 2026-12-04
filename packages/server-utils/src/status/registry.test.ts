@@ -20,6 +20,9 @@ const EMPTY: DeriveContext = {
   mediaConfigured: false,
   notificationsConfigured: false,
   mailProbed: false,
+  filesProbed: false,
+  agentQueueProbed: false,
+  realtimeAlarmsProbed: false,
 };
 
 const def = (overrides: Partial<ContributedComponentDefinition> = {}): ContributedComponentDefinition => ({

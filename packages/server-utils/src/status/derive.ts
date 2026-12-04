@@ -1,12 +1,15 @@
 import type { StatusGroupDef } from '@bike4mind/common/status';
 import { VENDOR_PROBE_PREFIX } from './componentState';
+import { agentQueueProbe } from './probes/agentQueue';
 import { appHealthProbe } from './probes/appHealth';
 import { completionsHealthProbe } from './probes/completionsHealth';
 import { externalReachabilityProbe } from './probes/externalInput';
+import { filesStorageProbe } from './probes/filesStorage';
 import { createIntegrationProbe } from './probes/integrations';
 import { generationJobsProbe } from './probes/generationJobs';
 import { mailTransportProbe } from './probes/mailTransport';
 import { createOauthDiscoveryProbe, hasDiscoveryDocument, oauthProbeKey } from './probes/oauthDiscovery';
+import { realtimeAlarmsProbe } from './probes/realtimeAlarms';
 import { selfhostWsProbe } from './probes/selfhostWs';
 import { serverStatusProbe } from './probes/serverStatus';
 import { createVendorFeedProbe } from './probes/vendorFeed';
@@ -109,6 +112,15 @@ function vendorRow(
   };
 }
 
+function probedOrManual(slot: CoreSlot, probeKeys: string[]): Definition {
+  return base(slot, {
+    group: 'platform',
+    visibility: 'public',
+    monitoring: probeKeys.length > 0 ? 'probed' : 'manual',
+    probeKeys,
+  });
+}
+
 function uniq(values: readonly string[]): string[] {
   return [...new Set(values)];
 }
@@ -142,15 +154,19 @@ export function deriveCoreComponents(ctx: DeriveContext): StatusComponentDefinit
           })
         );
         break;
-      case 'realtime':
-        rows.push(
-          base(slot, {
-            group: 'platform',
-            visibility: 'public',
-            monitoring: ctx.selfHost ? 'probed' : 'manual',
-            probeKeys: ctx.selfHost ? [selfhostWsProbe.key] : [],
-          })
-        );
+      case 'realtime': {
+        const probeKeys = [
+          ...(ctx.selfHost ? [selfhostWsProbe.key] : []),
+          ...(ctx.realtimeAlarmsProbed ? [realtimeAlarmsProbe.key] : []),
+        ];
+        rows.push(probedOrManual(slot, probeKeys));
+        break;
+      }
+      case 'files':
+        rows.push(probedOrManual(slot, ctx.filesProbed ? [filesStorageProbe.key] : []));
+        break;
+      case 'agents':
+        rows.push(probedOrManual(slot, ctx.agentQueueProbed ? [agentQueueProbe.key] : []));
         break;
       case 'sign-in':
         rows.push(
@@ -256,6 +272,9 @@ export function deriveCoreComponents(ctx: DeriveContext): StatusComponentDefinit
 export function deriveCoreProbes(ctx: DeriveContext): StatusProbe[] {
   const probes: StatusProbe[] = [appHealthProbe, serverStatusProbe, completionsHealthProbe, externalReachabilityProbe];
   if (ctx.selfHost) probes.push(selfhostWsProbe);
+  if (ctx.realtimeAlarmsProbed) probes.push(realtimeAlarmsProbe);
+  if (ctx.filesProbed) probes.push(filesStorageProbe);
+  if (ctx.agentQueueProbed) probes.push(agentQueueProbe);
   if (ctx.mediaConfigured) probes.push(generationJobsProbe);
   if (ctx.notificationsConfigured && ctx.mailProbed) probes.push(mailTransportProbe);
   for (const strategy of uniq(ctx.signInStrategies)) {

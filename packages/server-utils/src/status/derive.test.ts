@@ -17,6 +17,9 @@ const EMPTY: DeriveContext = {
   mediaConfigured: false,
   notificationsConfigured: false,
   mailProbed: false,
+  filesProbed: false,
+  agentQueueProbed: false,
+  realtimeAlarmsProbed: false,
 };
 
 const derive = (overrides: Partial<DeriveContext> = {}) => deriveCoreComponents({ ...EMPTY, ...overrides });
@@ -71,6 +74,41 @@ describe('self-host', () => {
     });
     expect(deriveCoreProbes({ ...EMPTY, selfHost: true }).map(p => p.key)).toContain('realtime.ws');
     expect(deriveCoreProbes(EMPTY).map(p => p.key)).not.toContain('realtime.ws');
+  });
+});
+
+describe('storage, queue and alarm probes', () => {
+  const ALL = { filesProbed: true, agentQueueProbed: true, realtimeAlarmsProbed: true };
+
+  it.each([
+    ['realtime', ['alarm.realtime']],
+    ['files', ['storage.files']],
+    ['agents', ['queue.agents']],
+  ])('%s is probed when the stage hands the tick its target', (key, probeKeys) => {
+    expect(byKey(ALL).get(key)).toMatchObject({ monitoring: 'probed', visibility: 'public', probeKeys });
+  });
+
+  it('registers each probe on its own row, only when its target is set', () => {
+    const probes = deriveCoreProbes({ ...EMPTY, ...ALL });
+    const find = (key: string) => probes.find(p => p.key === key);
+    expect(find('alarm.realtime')).toMatchObject({ componentKey: 'realtime', tier: 'public', failImpact: 'major' });
+    expect(find('storage.files')).toMatchObject({ componentKey: 'files', tier: 'public' });
+    expect(find('queue.agents')).toMatchObject({ componentKey: 'agents', tier: 'public' });
+    const none = deriveCoreProbes(EMPTY).map(p => p.key);
+    for (const key of ['alarm.realtime', 'storage.files', 'queue.agents']) expect(none).not.toContain(key);
+  });
+
+  it('self-host with realtime alarms lists both realtime probes', () => {
+    expect(byKey({ selfHost: true, realtimeAlarmsProbed: true }).get('realtime')).toMatchObject({
+      monitoring: 'probed',
+      probeKeys: ['realtime.ws', 'alarm.realtime'],
+    });
+  });
+
+  it('every probe key listed on a row exists', () => {
+    const ctx = { ...EMPTY, ...ALL, selfHost: true };
+    const keys = new Set(deriveCoreProbes(ctx).map(p => p.key));
+    for (const row of deriveCoreComponents(ctx)) for (const key of row.probeKeys) expect(keys.has(key)).toBe(true);
   });
 });
 

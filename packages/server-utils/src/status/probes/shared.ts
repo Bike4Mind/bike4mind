@@ -9,6 +9,12 @@ export function networkErrorClass(error: unknown): string {
   return name === 'AbortError' || name === 'TimeoutError' ? 'timeout' : 'network';
 }
 
+/** A role without the read grant says nothing about the service, so callers skip rather than fail. */
+export function isAccessDenied(error: unknown): boolean {
+  const { name, $metadata } = (error ?? {}) as { name?: unknown; $metadata?: { httpStatusCode?: number } };
+  return name === 'AccessDeniedException' || name === 'AccessDenied' || $metadata?.httpStatusCode === 403;
+}
+
 /** Error class and a bounded message; the message of a thrown error, never a response body. */
 export function describeError(error: unknown): { errorClass: string; errorDetail: string } {
   return {
