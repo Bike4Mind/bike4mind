@@ -69,7 +69,7 @@ export const PAGE_ENTRIES = {
   connections: ['connections'],
   permissions: ['shell-sandbox', 'sandbox-network', 'permissions'],
   privacy: ['local-history', 'local-data-export', 'claude-import'],
-  advanced: ['server', 'worktrees', 'dollar-costs'],
+  advanced: ['server', 'worktrees', 'product-marketing', 'dollar-costs'],
   about: ['updates'],
 } as const satisfies Record<SettingsSection, readonly string[]>;
 
@@ -118,6 +118,7 @@ export const SETTING_KEYWORDS: Record<SettingId, string> = {
   'claude-import': 'claude migrate import',
   server: 'environment staging url remote backend',
   worktrees: 'worktree branch cleanup disk folder git',
+  'product-marketing': 'marketing experimental product posts video',
   'dollar-costs': 'price money cost usage dollars',
   updates: 'version upgrade restart install release notes about',
 };
