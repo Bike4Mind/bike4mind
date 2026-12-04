@@ -63,6 +63,7 @@ import { organizationRetentionDeadLetter } from './organizationRetention';
 import { businessMetricAlertsDLQ } from './businessMetricAlerts';
 import { sideAppHealthAlertsDLQ } from './sideAppHealthAlerts';
 import { statusTickDLQ } from './statusPage';
+import { statusSiteWebEnvironment } from './statusSnapshotAccess';
 import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { dlqAlarmHandlerDlq } from './dlqAlarmHandlerDeadLetter';
 import { mcpHandler } from './mcp';
@@ -707,6 +708,7 @@ export const web = new sst.aws.Nextjs(
       // fallback (issue #9310). Empty == client renders without a product name / external links.
       NEXT_PUBLIC_APP_NAME: process.env.APP_NAME || '',
       NEXT_PUBLIC_WEBSITE_URL: process.env.WEBSITE_URL || '',
+      ...statusSiteWebEnvironment,
       // The origin THIS app is served at, read at build time by app/robots.ts and
       // app/sitemap.ts. Distinct from WEBSITE_URL (the marketing site) and from APP_URL
       // above, which resolves at deploy time and so cannot reach a force-static build.
