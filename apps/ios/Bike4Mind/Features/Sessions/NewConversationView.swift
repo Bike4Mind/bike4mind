@@ -7,13 +7,14 @@ import SwiftUI
 /// the user taps Send.
 struct NewConversationView: View {
   @Environment(AppServices.self) private var services
-  @State private var model: NewConversationViewModel
+  /// Owned by `AppShellView`, so the draft outlives a size-class change that rebuilds this view.
+  @Bindable var model: NewConversationViewModel
   private var profile: AccountProfile? { services.cachedAccountProfile }
   @State private var isRecordingVoice = false
   @FocusState private var focused: Bool
 
-  init(api: any B4MAPI, activities: any QuestActivityTracking) {
-    _model = State(initialValue: NewConversationViewModel(api: api, activities: activities))
+  init(model: NewConversationViewModel) {
+    self.model = model
   }
 
   var body: some View {
@@ -46,7 +47,10 @@ struct NewConversationView: View {
     }
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      ToolbarItem(placement: .topBarLeading) { menuButton }
+      // The sidebar replaces the drawer at regular width, and the drawer is not mounted there.
+      if !services.navigator.usesSidebarLayout {
+        ToolbarItem(placement: .topBarLeading) { menuButton }
+      }
       ToolbarItem(placement: .topBarTrailing) { CaptureMenu() }
       ToolbarItem(placement: .topBarTrailing) { profileButton }
     }
