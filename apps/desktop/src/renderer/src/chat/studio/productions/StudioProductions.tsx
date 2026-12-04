@@ -15,6 +15,7 @@ import Select from '@mui/joy/Select';
 import Stack from '@mui/joy/Stack';
 import Textarea from '@mui/joy/Textarea';
 import Typography from '@mui/joy/Typography';
+import type { MarketingApi, MarketingState } from '@shared/marketing';
 import {
   STUDIO_COMPOSITION_LIMITS,
   STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS,
@@ -43,6 +44,9 @@ import {
 } from './productionNavigation';
 import type { AutosaveStatus } from './useAutosave';
 import type { FieldSaveStatus } from './useFieldAutosave';
+import { NewProductionMenu } from './NewProductionMenu';
+import { ProductsStrip, type OpenBrandFile } from './ProductsStrip';
+import { useMarketing, type MarketingAct } from './useMarketing';
 
 const templateLabel = (template: ProductionSummary['template']) =>
   STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS[template]?.label ?? template;
@@ -455,30 +459,46 @@ function DeleteProductionDialog({
     </Modal>
   );
 }
+/** What the product-marketing experiment adds to the list: the Products strip, the New production menu and the Needs review filter. */
+type MarketingPanel = {
+  state: MarketingState;
+  act: MarketingAct;
+  /** The count of drafts awaiting review, from the server (one page's worth at most, so `+` when more). */
+  needsReview: { count: number; more: boolean };
+  filterOn: boolean;
+  onToggleFilter: () => void;
+  openBrandFile?: OpenBrandFile;
+  onOpenSession?: (sessionId: string) => void;
+};
 
 function ProductionsList({
   api,
   list,
   onOpen,
   onCreated,
+  marketing,
 }: {
   api: Pick<ProductionsApi, 'create' | 'remove' | 'poster'>;
   list: ReturnType<typeof useProductionList>;
   onOpen: (id: string) => void;
   onCreated: (detail: ProductionDetail) => void;
+  marketing?: MarketingPanel;
 }) {
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<ProductionSummary | null>(null);
-  if (list.error && list.items.length === 0) {
-    return <ErrorState error={list.error} onRetry={list.refresh} testIdPrefix="studio-productions" />;
-  }
-  if (list.loading && list.items.length === 0) {
-    return (
+  const errorState =
+    list.error && list.items.length === 0 ? (
+      <ErrorState error={list.error} onRetry={list.refresh} testIdPrefix="studio-productions" />
+    ) : null;
+  const loadingState =
+    list.loading && list.items.length === 0 ? (
       <Stack alignItems="center" sx={{ mt: 10 }} data-testid="studio-productions-loading">
         <CircularProgress size="sm" />
       </Stack>
-    );
-  }
+    ) : null;
+  // Without the experiment these replace the whole page, as they always have. With it they sit under the
+  // strip and the filter, so switching the filter does not tear the strip (and an open dialog) down.
+  if (!marketing && (errorState || loadingState)) return errorState ?? loadingState;
   return (
     <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto' }} data-testid="studio-productions-list">
       <Stack direction="row" alignItems="flex-start" spacing={2}>
@@ -503,27 +523,61 @@ function ProductionsList({
         )}
       </Stack>
       {creating && <CreateProductionForm api={api} onCreated={onCreated} onCancel={() => setCreating(false)} />}
-      {list.items.length === 0 ? (
-        !creating && (
-          <CenteredState
-            title="No productions yet"
-            body="Start one with New production, add its shots, and let the AI make the takes. Cut and export it here."
-            testId="studio-productions-empty"
+      {marketing && (
+        <>
+          <ProductsStrip
+            state={marketing.state}
+            act={marketing.act}
+            openBrandFile={marketing.openBrandFile}
+            onOpenSession={marketing.onOpenSession}
           />
-        )
-      ) : (
-        <Box sx={{ ...studioPanelSx, overflow: 'hidden' }}>
-          {list.items.map(item => (
-            <ProductionRow
-              key={item.id}
-              api={api}
-              item={item}
-              onOpen={() => onOpen(item.id)}
-              onDelete={() => setDeleting(item)}
-            />
-          ))}
-        </Box>
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <NewProductionMenu state={marketing.state} act={marketing.act} />
+            <Button
+              size="sm"
+              variant={marketing.filterOn ? 'soft' : 'outlined'}
+              color="neutral"
+              aria-pressed={marketing.filterOn}
+              onClick={marketing.onToggleFilter}
+              data-testid="studio-productions-needs-review-filter"
+            >
+              Needs review ({marketing.needsReview.count}
+              {marketing.needsReview.more ? '+' : ''})
+            </Button>
+          </Stack>
+        </>
       )}
+      {errorState ??
+        loadingState ??
+        (list.items.length === 0 ? (
+          marketing?.filterOn ? (
+            <CenteredState
+              title="Nothing to review"
+              body="Drafts waiting for your review show up here."
+              testId="studio-productions-review-empty"
+            />
+          ) : (
+            !creating && (
+              <CenteredState
+                title="No productions yet"
+                body="Start one with New production, add its shots, and let the AI make the takes. Cut and export it here."
+                testId="studio-productions-empty"
+              />
+            )
+          )
+        ) : (
+          <Box sx={{ ...studioPanelSx, overflow: 'hidden' }}>
+            {list.items.map(item => (
+              <ProductionRow
+                key={item.id}
+                api={api}
+                item={item}
+                onOpen={() => onOpen(item.id)}
+                onDelete={() => setDeleting(item)}
+              />
+            ))}
+          </Box>
+        ))}
       {deleting && (
         <DeleteProductionDialog
           api={api}
@@ -949,6 +1003,9 @@ export function StudioProductions({
   onOpenInChat,
   directingProductionIds,
   directedSessions,
+  marketing,
+  openBrandFile,
+  onOpenSession,
 }: {
   api?: ProductionsApi & ProductionsEditingApi;
   /** Sends a directed session's first turn; the editor shows its chat beside it. Without it there is no Direct. */
@@ -958,10 +1015,17 @@ export function StudioProductions({
   directingProductionIds?: ReadonlySet<string>;
   /** Each production's newest unarchived directed session id, from the session list. */
   directedSessions?: ReadonlyMap<string, string>;
+  /** Passed only while the product-marketing experiment is on; without it the tab is exactly as before. */
+  marketing?: MarketingApi;
+  openBrandFile?: OpenBrandFile;
+  onOpenSession?: (sessionId: string) => void;
 }) {
   const auth = useAuthState();
   const accountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
-  const list = useProductionList(api, accountKey);
+  const [needsReviewOnly, setNeedsReviewOnly] = useState(false);
+  const filterOn = !!marketing && needsReviewOnly;
+  const list = useProductionList(api, accountKey, filterOn ? { review: 'needs_review' } : {});
+  const needsReviewList = useProductionList(api, accountKey, { review: 'needs_review', enabled: !!marketing });
   const [openId, setOpenId] = useState<string | null>(null);
   const [exitError, setExitError] = useState<string | null>(null);
   useEffect(() => setOpenId(null), [accountKey]);
@@ -1002,7 +1066,10 @@ export function StudioProductions({
           api={api}
           id={openId}
           onBack={() => setOpenId(null)}
-          onSaved={list.update}
+          onSaved={summary => {
+            list.update(summary);
+            needsReviewList.update(summary);
+          }}
           onCopyCreated={copy => {
             list.add(toSummary(copy));
             setOpenId(copy.id);
@@ -1012,6 +1079,22 @@ export function StudioProductions({
           onOpenInChat={onOpenInChat}
           directorRunning={directingProductionIds?.has(openId) ?? false}
           initialDirectSessionId={directedSessions?.get(openId)}
+        />
+      ) : marketing ? (
+        <MarketingProductionsList
+          api={api}
+          marketing={marketing}
+          list={list}
+          needsReviewList={needsReviewList}
+          filterOn={filterOn}
+          onToggleFilter={() => setNeedsReviewOnly(on => !on)}
+          onOpen={setOpenId}
+          openBrandFile={openBrandFile}
+          onOpenSession={onOpenSession}
+          onCreated={detail => {
+            list.add(toSummary(detail));
+            setOpenId(detail.id);
+          }}
         />
       ) : (
         <ProductionsList
@@ -1025,5 +1108,58 @@ export function StudioProductions({
         />
       )}
     </Box>
+  );
+}
+
+/** Loads the marketing state (a hook, so only mounted while the experiment is on) and hands the list its panel. */
+function MarketingProductionsList({
+  api,
+  marketing,
+  list,
+  needsReviewList,
+  filterOn,
+  onToggleFilter,
+  onOpen,
+  openBrandFile,
+  onOpenSession,
+  onCreated,
+}: {
+  api: Pick<ProductionsApi, 'create' | 'remove' | 'poster'>;
+  marketing: MarketingApi;
+  list: ReturnType<typeof useProductionList>;
+  needsReviewList: ReturnType<typeof useProductionList>;
+  filterOn: boolean;
+  onToggleFilter: () => void;
+  onOpen: (id: string) => void;
+  openBrandFile?: OpenBrandFile;
+  onOpenSession?: (sessionId: string) => void;
+  onCreated: (detail: ProductionDetail) => void;
+}) {
+  const { state, error, act } = useMarketing(marketing);
+  // Until main answers there is nothing to show beyond the plain list.
+  const panel: MarketingPanel | undefined = state
+    ? {
+        state,
+        act,
+        needsReview: { count: needsReviewList.items.length, more: needsReviewList.hasMore },
+        filterOn,
+        onToggleFilter,
+        openBrandFile,
+        onOpenSession,
+      }
+    : undefined;
+  return (
+    <>
+      {error && (
+        <Typography
+          level="body-sm"
+          sx={{ color: studioColor('danger'), maxWidth: 960, mx: 'auto', mb: 1 }}
+          data-testid="studio-products-load-error"
+        >
+          {error}
+        </Typography>
+      )}
+      <ProductionsList api={api} list={list} onOpen={onOpen} onCreated={onCreated} marketing={panel} />
+    </>
   );
 }

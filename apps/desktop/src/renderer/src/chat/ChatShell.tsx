@@ -113,6 +113,7 @@ import { paneDocument, sessionArtifacts, type SessionArtifact } from './sessionA
 import { StudioPane } from './studio/StudioPane';
 import { StudioProductions } from './studio/productions/StudioProductions';
 import { onOpenProduction } from './studio/productions/productionNavigation';
+import { useMarketingExperiment } from './marketingSetting';
 import type { StudioController } from './studio/controller';
 import { useStudioController } from './studio/useStudioController';
 import { studioPaneLayout } from './studio/layout';
@@ -776,6 +777,7 @@ export function ChatShell({
   const toggleBrowser = useCallback(() => {
     if (activeId) setBrowserPaneOpen(activeId, !browserOpen);
   }, [activeId, browserOpen, setBrowserPaneOpen]);
+  const [productMarketingEnabled] = useMarketingExperiment();
 
   const selectSession = useCallback(
     (sessionId: string) => {
@@ -2597,6 +2599,11 @@ export function ChatShell({
               onOpenInChat={openDirectedInChat}
               directingProductionIds={directingProductionIds}
               directedSessions={directedSessions}
+              {...(productMarketingEnabled && {
+                marketing: window.b4m.marketing,
+                openBrandFile: activeId ? (path: string) => window.b4m.chat.openFilePath(activeId, path) : undefined,
+                onOpenSession: selectSession,
+              })}
             />
           }
           library={
