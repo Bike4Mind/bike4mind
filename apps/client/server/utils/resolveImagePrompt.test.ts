@@ -62,6 +62,7 @@ const resolveImagePrompt = (args: Omit<Parameters<typeof resolveImagePromptImpl>
 vi.mock('@bike4mind/database', () => ({ apiKeyRepository: {}, adminSettingsRepository: {} }));
 vi.mock('@bike4mind/services', async () => ({
   ...(await import('../../../../b4m-core/services/src/billing/platformCompletionMeter')),
+  ...(await import('../../../../b4m-core/services/src/billing/auditedProviderRoute')),
   apiKeyService: {
     getEffectiveLLMApiKeys: mockSystemKeys,
     sharedAdminKeyProviders: () => undefined,

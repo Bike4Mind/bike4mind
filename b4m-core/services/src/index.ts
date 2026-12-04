@@ -117,9 +117,9 @@ export * as spendFreezeService from './spendFreezeService';
 export {
   PlatformCompletionMeter,
   createPlatformProviderCallId,
-  DEFAULT_PLATFORM_PERSISTENCE_RESERVE_MS,
   platformPersistenceReserveMs,
   PlatformCompletionAccountingError,
   isPlatformCompletionAccountingError,
   type PlatformCompletionAccountingContext,
 } from './billing/platformCompletionMeter';
+export { isAuditedProviderRoute, type AuditedProviderBackend } from './billing/auditedProviderRoute';

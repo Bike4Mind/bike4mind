@@ -123,6 +123,7 @@ vi.mock('@bike4mind/utils', async original => ({
 vi.mock('@bike4mind/services', async () => ({
   ...(await import('../../../../b4m-core/services/src/billing/platformAccounting')),
   ...(await import('../../../../b4m-core/services/src/billing/platformCompletionMeter')),
+  ...(await import('../../../../b4m-core/services/src/billing/auditedProviderRoute')),
   apiKeyService: {
     getEffectiveLLMApiKeys: async () => h.keys,
     sharedAdminKeyProviders: () => h.federated,

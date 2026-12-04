@@ -9,8 +9,9 @@ const AUDITED_ADAPTER_FAMILIES: Record<AuditedProviderBackend, readonly AdapterF
 
 /**
  * True when a model dispatches straight to OpenAI or Anthropic through an adapter whose usage
- * reporting has been audited. Callers that meter or evaluate exact provider usage gate on this;
- * a model with no adapterFamily routes on its backend alone (see getLlmByModel).
+ * reporting has been audited. Callers that meter or evaluate exact provider usage gate on this
+ * (metered callers also refuse federated shared keys). A model with no adapterFamily routes on
+ * its backend alone (see getLlmByModel).
  */
 export function isAuditedProviderRoute<T extends Pick<ModelInfo, 'backend' | 'adapterFamily'>>(
   model: T | null | undefined
