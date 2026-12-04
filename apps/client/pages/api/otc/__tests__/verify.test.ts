@@ -274,6 +274,11 @@ vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
 const mockVerifyPendingOTC = vi.fn();
 const mockRegisterViaOTC = vi.fn();
 const mockAddCredits = vi.fn();
+/** A credit write that lands in full, answering as addCreditsWithLedgerRow does. */
+const landed =
+  (creditHolder: Record<string, unknown> = {}) =>
+  async ({ credits }: { credits: number }) => ({ creditHolder, creditsAdded: credits });
+
 const mockApplyPartnerRuleMembership = vi.fn();
 vi.mock('@bike4mind/services', () => ({
   userService: {
@@ -283,7 +288,7 @@ vi.mock('@bike4mind/services', () => ({
     releasePendingFreeCredits: (...a: unknown[]) => mockReleasePending(...a),
     refundBudgetOnFailure: <T>(fn: () => Promise<T>) => fn(),
   },
-  creditService: { addCredits: (...a: any[]) => mockAddCredits(...a) },
+  creditService: { addCreditsWithLedgerRow: (...a: any[]) => mockAddCredits(...a) },
   organizationService: { applyPartnerRuleMembership: (...a: unknown[]) => mockApplyPartnerRuleMembership(...a) },
   mfaService: { userHasMFAConfigured: () => false },
   authSessionService: {
@@ -618,7 +623,7 @@ describe('/api/otc/verify — domain-grant signup credits (Register now flow)', 
     mockVerifyPendingOTC.mockResolvedValue(true);
     mockFindByEmail.mockResolvedValue(null); // new user -> registration branch
     mockRegisterViaOTC.mockResolvedValue({ id: 'user-1', tokenVersion: 0, currentCredits: 1000 });
-    mockAddCredits.mockResolvedValue({ currentCredits: 1000 + EXPECTED_DOMAIN_CREDITS });
+    mockAddCredits.mockImplementation(landed({ currentCredits: 1000 + EXPECTED_DOMAIN_CREDITS }));
     mockPartnerGrant.mockResolvedValue({ matched: false, entitlements: new Set(), signupCredits: 0, tags: [] });
   });
 
@@ -1358,7 +1363,7 @@ describe('/api/otc/verify - existing user verification and pending free credits'
     mockVerifyPendingOTC.mockResolvedValue(true);
     mockUserUpdate.mockResolvedValue(undefined);
     mockPartnerGrant.mockResolvedValue({ matched: false, entitlements: new Set(), signupCredits: 0, tags: [] });
-    mockAddCredits.mockResolvedValue({ currentCredits: 15_000 });
+    mockAddCredits.mockImplementation(landed({ currentCredits: 15_000 }));
     mockApplyPartnerRuleMembership.mockResolvedValue({ added: true, reason: 'added' });
   });
 
@@ -2398,7 +2403,7 @@ describe('/api/otc/verify - role admin permissions on the session response', () 
   it('returns no role permissions, without a lookup, in the new-account registration response', async () => {
     mockFindByEmail.mockResolvedValue(null);
     mockRegisterViaOTC.mockResolvedValue({ id: 'user-1', tokenVersion: 0, currentCredits: 1000 });
-    mockAddCredits.mockResolvedValue({ currentCredits: 1000 });
+    mockAddCredits.mockImplementation(landed({ currentCredits: 1000 }));
 
     const body = await login();
 

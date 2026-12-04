@@ -81,6 +81,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
     .isSelfOrImpersonator,
   parseAdminActionReason: credit.parseAdminActionReason,
   recordAdminActionFromRequest: credit.recordAdminActionFromRequest,
+  auditBalanceCapRefusal: vi.fn(),
 }));
 vi.mock('@bike4mind/server-utils/entitlements/partnerRules', () => ({ invalidatePartnerRuleCache: vi.fn() }));
 vi.mock('@bike4mind/server-utils/models/Subscription', () => ({ subscriptionRepository: {} }));

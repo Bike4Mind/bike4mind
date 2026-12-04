@@ -272,8 +272,8 @@ export function readDocuments(
   const query = mongoose
     .model(model)
     .find(filter, projection ? projectionOf(projection) : undefined)
-    // includeTemporary: Session's temporarySessionPlugin hides temporary chats from reads; an export
-    // or erasure must still reach them. A no-op option on every other model.
+    // includeTemporary: Session and Artifact hide temporary-session rows from reads; an export or
+    // erasure must still reach them. A no-op option on every other model.
     .setOptions({ strictQuery: 'throw', includeDeleted: true, includeTemporary: true, ...(session ? { session } : {}) })
     .maxTimeMS(QUERY_MAX_TIME_MS);
   // Opt-in for the erasure plan only: `select: false` paths can still name the person, but the

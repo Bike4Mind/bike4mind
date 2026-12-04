@@ -501,7 +501,12 @@ export function LakeInfoPanel({
               >
                 More
               </MenuButton>
-              <Menu size="sm" placement="bottom-end" data-testid={`datalake-more-menu-${lake.id}`}>
+              <Menu
+                size="sm"
+                placement="bottom-end"
+                sx={{ zIndex: 1400 }}
+                data-testid={`datalake-more-menu-${lake.id}`}
+              >
                 {moreMenuGroups.flatMap((group, i) =>
                   i === 0 ? group : [<ListDivider key={`divider-${i}`} />, ...group]
                 )}

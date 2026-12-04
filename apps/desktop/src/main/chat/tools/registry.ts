@@ -35,6 +35,7 @@ import { memoryDelete, memoryRead, memoryWrite } from './memoryTools';
 import { orchestratorLabelTool } from './orchestratorLabelTool';
 import { setSessionPullRequest } from './pullRequestTool';
 import { requestDirectory } from './requestDirectoryTool';
+import { APP_TOOLS } from './appTools';
 import { screenCapture } from './screenTools';
 import { bashExecute } from './shellTools';
 import { MODEL_TOOLS } from './modelTools';
@@ -163,6 +164,7 @@ const BY_NAME = new Map(
     taskAssess,
     ...BROWSER_TOOLS,
     screenCapture,
+    ...APP_TOOLS,
     ...SIMULATOR_TOOLS,
     ...MODEL_TOOLS,
     ...MEMORY_TOOLS,
@@ -319,6 +321,8 @@ export function toolsForRequest(options: {
     ...(options.media && options.roots.length > 0 ? [saveGeneratedImageTool] : []),
     ...(options.browser ? BROWSER_TOOLS : []),
     ...(options.screen ? [screenCapture] : []),
+    // Launching runs a command in a granted folder, and driving shows its windows the way a capture does.
+    ...(options.screen && options.roots.length > 0 ? APP_TOOLS : []),
     ...(options.simulator ? SIMULATOR_TOOLS : []),
     ...(options.model && options.roots.length > 0 ? MODEL_TOOLS : []),
     ...(options.memory ? MEMORY_TOOLS : []),

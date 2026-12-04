@@ -125,6 +125,8 @@ export const GenericDeductReasons = [
   'credit_expiry',
   'abuse_clawback',
   'referral_reward_takeback',
+  // One-off lowering of balances above the credit balance cap (packages/scripts/src/balanceCapCleanup.ts).
+  'balance_cap_cleanup',
 ] as const;
 
 /**

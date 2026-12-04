@@ -48,7 +48,15 @@ describe('ChatService model selection', () => {
   let memory: ModelMemory & { record: ReturnType<typeof vi.fn<ModelMemory['record']>> };
   let directory: string;
 
-  afterEach(() => rm(directory, { recursive: true, force: true }));
+  const running = new Set<string>();
+
+  // A reply here never finishes on its own, so stop it and wait for it to settle before removing the store: a
+  // turn still writing (its in-flight marker, see turnMarkers) under the removal fails it with ENOTEMPTY.
+  afterEach(async () => {
+    service.dispose();
+    await vi.waitUntil(() => running.size === 0, { timeout: 5000, interval: 10 });
+    await rm(directory, { recursive: true, force: true });
+  });
 
   beforeEach(async () => {
     directory = await mkdtemp(join(tmpdir(), 'b4m-model-'));
@@ -82,8 +90,15 @@ describe('ChatService model selection', () => {
           getAxiosInstance: () => ({ post: boundPost }),
         }) as unknown as AuthenticatedApiClient,
       getEnvironmentUrl: () => 'http://localhost:3000',
-      emit: () => {},
+      emit: event => {
+        if (event.type === 'done' || event.type === 'error') running.delete(event.sessionId);
+      },
     });
+    const send = service.send.bind(service);
+    service.send = (sessionId, ...rest) => {
+      running.add(sessionId);
+      return send(sessionId, ...rest);
+    };
   });
 
   it('starts a conversation on the preferred model when the server offers it', async () => {

@@ -19,7 +19,8 @@ struct GenerationTilesView: View {
           HStack(spacing: Tokens.Spacing.s) {
             ForEach(tracker.generations) { generation in
               GenerationTile(
-                generation: generation, summary: settings?.summary(of: generation.handle), exporter: exporter,
+                generation: generation, summary: settings?.summary(of: generation.handle, spoken: true),
+                exporter: exporter,
                 onOpen: generation.resultFileID.flatMap { fileID in onOpen.map { open in { open(fileID) } } },
                 onUseSettings: settings.map { create in { Task { await create.use(settingsOf: generation.handle) } } }
               ) {
@@ -49,7 +50,8 @@ struct GenerationTilesView: View {
 
 private struct GenerationTile: View {
   let generation: TrackedGeneration
-  /// The values it was made with that differ from the model defaults.
+  /// The values it was made with that differ from the model defaults, units spelled out: it titles a context-menu
+  /// section, which UIKit builds from the string alone, so an accessibilityLabel on it would never reach VoiceOver.
   let summary: String?
   let exporter: MediaExportPresenter?
   /// Set once it succeeded with a saved file.
@@ -70,7 +72,8 @@ private struct GenerationTile: View {
       .accessibilityIdentifier("studio-generation-use-settings")
   }
 
-  private let side: CGFloat = 76
+  @ScaledMetric(relativeTo: .caption) private var scaledSide: CGFloat = 76
+  private var side: CGFloat { min(scaledSide, 152) }
   @State private var showsFailure = false
 
   var body: some View {

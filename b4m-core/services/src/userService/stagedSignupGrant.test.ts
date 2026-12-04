@@ -70,6 +70,7 @@ describe('unassessed signup grant clamp (risk policy off)', () => {
       return {
         creditHolder: { currentCredits: paid.reduce((sum, row) => sum + row.credits, 0) },
         creditTransactionId: `tx-${paid.length}`,
+        creditsAdded: input.credits,
       } as Awaited<ReturnType<typeof addCreditsWithLedgerRow>>;
     });
   });
@@ -85,6 +86,20 @@ describe('unassessed signup grant clamp (risk policy off)', () => {
     expect(user.signupGrantAssessment).toMatchObject({ status: 'disabled', credits: LIMIT });
     expect(adapters.db.users.markInviteBonusPaid).not.toHaveBeenCalled();
     expect(paid.some(row => row.transactionId.startsWith('invite-bonus:'))).toBe(false);
+  });
+
+  it('reports the credits that landed when the balance cap clamped a tranche, and counts the tranche released', async () => {
+    vi.mocked(addCreditsWithLedgerRow).mockResolvedValueOnce({
+      creditHolder: { currentCredits: 1_666_667 },
+      creditTransactionId: 'tx-capped',
+      creditsAdded: 40,
+    } as Awaited<ReturnType<typeof addCreditsWithLedgerRow>>);
+
+    const result = await releaseSignupTranche('user-1', buildAdapters());
+
+    expect(vi.mocked(addCreditsWithLedgerRow).mock.calls[0][1]).toMatchObject({ balanceCap: 'enforce' });
+    expect(result).toMatchObject({ creditsGranted: 40, currentCredits: 1_666_667 });
+    expect(user.signupGrant).toMatchObject({ creditsReleased: LIMIT });
   });
 
   it('pays the remainder on a later unlock without exceeding the full grant', async () => {

@@ -135,3 +135,21 @@ describe('ProjectAddFilesModal empty state', () => {
     await waitFor(() => expect(screen.queryByTestId('add-files-modal-upload-btn')).toBeNull());
   });
 });
+
+describe('ProjectAddFilesModal row checkboxes', () => {
+  it('names each row checkbox with its file name and toggles through it', () => {
+    filesState.files = [
+      { id: 'file-a', fileName: 'report.pdf' },
+      { id: 'file-b', fileName: 'notes.txt' },
+    ];
+    const onAdd = vi.fn();
+    renderModal(onAdd);
+
+    const report = screen.getByRole('checkbox', { name: 'report.pdf' }) as HTMLInputElement;
+    expect(screen.getByRole('checkbox', { name: 'notes.txt' })).toBeTruthy();
+    fireEvent.click(report);
+    expect(report.checked).toBe(true);
+    fireEvent.click(screen.getByTestId('generic-add-items-submit-btn'));
+    expect(onAdd).toHaveBeenCalledWith(['file-a']);
+  });
+});

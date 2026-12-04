@@ -147,6 +147,7 @@ const recordAdminActionFromRequest = vi.hoisted(() =>
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   parseAdminActionReason: (value: unknown) => String(value),
   recordAdminActionFromRequest,
+  auditBalanceCapRefusal: vi.fn(),
 }));
 vi.mock('@bike4mind/server-utils/lib/subscriptions/types', () => ({
   SubscriptionOwnerType: { Organization: 'organization' },

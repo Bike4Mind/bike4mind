@@ -8,6 +8,7 @@ import {
   meetsAdminPermissionRequirement,
   MODERATION_PAGE_READ,
   SETTINGS_PAGE_READ,
+  STATUS_PAGE_READ,
   type AdminPermissionRequirement,
 } from '@bike4mind/common';
 import { AdminTab, SIDEBAR_SECTIONS } from './adminSidebarConfig';
@@ -106,6 +107,18 @@ describe('canOpenAdminTab', () => {
     }
   });
 
+  it('opens Status page to a status manager and a support reader, and to no other delegate', () => {
+    expect(canOpenAdminTab(delegate('status:manage'), AdminTab.StatusPage)).toBe(true);
+    expect(canOpenAdminTab(delegate('support:read'), AdminTab.StatusPage)).toBe(true);
+    expect(canOpenAdminTab(delegate('settings:manage', 'users:moderate', 'credits:adjust'), AdminTab.StatusPage)).toBe(
+      false
+    );
+  });
+
+  it('refuses Status page to an org admin with no admin permissions', () => {
+    expect(canOpenAdminTab({ isAdmin: false, adminPermissions: [] }, AdminTab.StatusPage)).toBe(false);
+  });
+
   it('keeps Moderation review and Spaces full-admin, even for a moderator', () => {
     for (const tab of [AdminTab.ModerationIncidents, AdminTab.Spaces]) {
       expect(canOpenAdminTab(admin, tab)).toBe(true);
@@ -139,6 +152,7 @@ const NAMED_REQUIREMENTS: Record<string, AdminPermissionRequirement> = {
   CREDITS_PAGE_READ,
   ANALYTICS_PAGE_READ,
   CREDITS_ANALYTICS_READ,
+  STATUS_PAGE_READ,
 };
 
 const routeSource = (route: string) => readFileSync(path.join(PAGES_API, route), 'utf8');
@@ -303,6 +317,15 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
       'GET admin/usage-margin.ts',
       'GET admin/subscriptions/index.ts',
       'GET admin/subscriptions/usage.ts',
+    ],
+  ],
+  [
+    AdminTab.StatusPage,
+    [
+      'GET admin/status-page/overview.ts',
+      'GET admin/status-page/incidents/index.ts',
+      'GET admin/status-page/incidents/[id]/index.ts',
+      'GET admin/status-page/components/index.ts',
     ],
   ],
   [

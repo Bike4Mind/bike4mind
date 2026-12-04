@@ -228,6 +228,16 @@ describe('createCallableFunction', () => {
     expect(await CallableFunction.countDocuments({})).toBe(0);
   });
 
+  it('refuses an artifact from a temporary chat (temporary_artifact)', async () => {
+    await seedArtifact('temp');
+    await Artifact.collection.updateOne({ id: 'temp' }, { $set: { retentionMode: 'temporary' } });
+    await expect(save('temp')).rejects.toMatchObject({
+      statusCode: 400,
+      additionalInfo: { code: 'temporary_artifact' },
+    });
+    expect(await CallableFunction.countDocuments({})).toBe(0);
+  });
+
   it('refuses an artifact that is not Python (not_python)', async () => {
     await seedArtifact('page', { type: 'html' });
     await expect(save('page')).rejects.toMatchObject({ statusCode: 400, additionalInfo: { code: 'not_python' } });
