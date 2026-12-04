@@ -21,6 +21,7 @@ import {
  */
 
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
+import '@bike4mind/server-utils/lib/toolSideEffects/registerContributedToolSideEffects';
 import {
   connectDB,
   sessionRepository,
@@ -47,6 +48,7 @@ import {
   skillRepository,
   usageEventRepository,
   lakeAccessEventRepository,
+  lakeFollowRepository,
   mcpServerRepository,
   scopedSettingsRepository,
   cacheRepository,
@@ -92,7 +94,7 @@ import { lakeWriteToolDb } from '@bike4mind/server-utils/dataLakes/lakeWriteTool
 import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index';
 import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkingVisibility';
 import { runDecisionTool } from '@bike4mind/server-utils/decisions/runDecisionTool';
-import { executionTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
+import { executionPublicLakeScope, executionTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { ownerWithheldUsers, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import defineAbilitiesFor from '@bike4mind/server-utils/auth/ability';
@@ -137,7 +139,13 @@ import {
   recordToolUsageEvent,
   type SubagentUsageMeta,
 } from '@bike4mind/services/llm';
-import { creditService, apiKeyService, estimateGeneratedMediaUsd, sessionService } from '@bike4mind/services';
+import {
+  creditService,
+  apiKeyService,
+  dataLakeService,
+  estimateGeneratedMediaUsd,
+  sessionService,
+} from '@bike4mind/services';
 import { mergeRetrievalSummary, type RetrievalSummary } from '@bike4mind/services/llm';
 import { createAttachmentLakeAccess } from '@bike4mind/server-utils/dataLakes/attachmentLakeAccess';
 // Lattice launch-gate. `resolveLatticeTools` owns the `enableLattice` flag
@@ -386,6 +394,22 @@ const CONFIDENCE_GATE_FALLBACK = OrchestrationDefaultsSchema.parse({});
 // `persistRunAsQuest` lives in `@bike4mind/server-utils/utils/persistRunAsQuest` so the
 // WebSocket `gate_response: stop` handler can share the same chat-history
 // write contract - both code paths produce identical Quest docs.
+
+/**
+ * The run owner's followed lakes for ToolContext.followedLakeIds; undefined while EnableLakeFollow is
+ * off or when the run's public lake scope is `all` (executionPublicLakeScope).
+ */
+export function resolveRunFollowedLakeIds(
+  run: Parameters<typeof executionPublicLakeScope>[0] & { userId: string },
+  logger: Logger
+): Promise<string[] | undefined> {
+  if (executionPublicLakeScope(run) === 'all') return Promise.resolve(undefined);
+  return dataLakeService.resolveFollowedLakeIds(
+    { adminSettings: adminSettingsRepository, lakeFollows: lakeFollowRepository },
+    run.userId,
+    logger
+  );
+}
 
 /**
  * Convert a stored unified `IAgent` to the runtime `ServerAgentDefinition`
@@ -1887,6 +1911,7 @@ async function runExecution(
           ...(execution.scopeDeniedTools?.length && { scopeDeniedTools: execution.scopeDeniedTools }),
           ...(execution.adminRoleWithheld && { adminRoleWithheld: true }),
           ...(execution.oauthClientId && { oauthClientId: execution.oauthClientId }),
+          ...(execution.publicLakeScope && { publicLakeScope: execution.publicLakeScope }),
           query: info.task,
           model: visibleModelId(info.model),
           // Snapshot of the parent's lists: a Lambda-dispatched child rebuilds its tool gate
@@ -2171,6 +2196,7 @@ async function runExecution(
         scopeDeniedTools: execution.scopeDeniedTools,
         adminRoleWithheld: execution.adminRoleWithheld,
         oauthClientId: execution.oauthClientId,
+        publicLakeScope: execution.publicLakeScope,
         approvedTools: approvedToolsForDispatch,
         deniedTools,
         spawnedByExecutionId: executionId,
@@ -2253,6 +2279,7 @@ async function runExecution(
       // Manage-but-not-member admission, threaded unvetted: the ownership gate above already
       // confirmed the session belongs to this run before this ToolBuilderDeps is built.
       sessionPreauthorizedLakeIds: session.preauthorizedLakeIds,
+      followedLakeIds: await resolveRunFollowedLakeIds(execution, logger),
       // `suppressLakeArms` is deliberately NOT threaded, and the reason is worth stating because the
       // obvious one is wrong: it is not a session field. `personalCorpusOnly` is computed per TURN by
       // ChatCompletionProcess from an attachment read plus a lake-reachability probe, neither of which
@@ -4976,6 +5003,7 @@ async function processSubagentDispatch(
       // Manage-but-not-member admission, threaded unvetted: the ownership gate above already
       // confirmed the session belongs to this run before this ToolBuilderDeps is built.
       sessionPreauthorizedLakeIds: session.preauthorizedLakeIds,
+      followedLakeIds: await resolveRunFollowedLakeIds(child, logger),
       // `suppressLakeArms` is deliberately NOT threaded, and the reason is worth stating because the
       // obvious one is wrong: it is not a session field. `personalCorpusOnly` is computed per TURN by
       // ChatCompletionProcess from an attachment read plus a lake-reachability probe, neither of which

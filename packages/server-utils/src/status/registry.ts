@@ -48,6 +48,17 @@ export interface ExternalCheckFile {
   checkedAt?: string;
 }
 
+export interface SesAccountState {
+  sendingEnabled?: boolean;
+  /** SES account enforcement: HEALTHY, PROBATION or SHUTDOWN. */
+  enforcementStatus?: string;
+}
+
+/** The mail backend this process knows it sends through, as closures so no credential reaches a probe; null when unknown or incomplete. */
+export type MailProbeTarget =
+  | { kind: 'smtp'; verify: (signal?: AbortSignal) => Promise<void> }
+  | { kind: 'ses'; account: (signal?: AbortSignal) => Promise<SesAccountState> };
+
 /** Everything a probe needs from its environment; the tick fills it. */
 export interface ProbeContext {
   /** Aborts a hung probe; every fetch receives it. */
@@ -67,6 +78,7 @@ export interface ProbeContext {
     lastSeenRowId: (name: string) => string | null;
   };
   external: ExternalCheckFile | null;
+  mail: MailProbeTarget | null;
 }
 
 export interface StatusProbe<R extends ProbeResult = ProbeResult> {
@@ -91,6 +103,8 @@ export interface DeriveContext {
   billingConfigured: boolean;
   mediaConfigured: boolean;
   notificationsConfigured: boolean;
+  /** The mail probe will run, so the rows it feeds are probed. */
+  mailProbed: boolean;
 }
 
 export type StatusComponentDefinition = Omit<StatusComponentDoc, 'createdAt' | 'updatedAt' | 'retiredAt'>;
@@ -241,7 +255,17 @@ function validHysteresis(value: unknown): boolean {
   return typeof h === 'object' && h !== null && isIntInRange(h.fail, 1, 10) && isIntInRange(h.recover, 1, 20);
 }
 
-const CORE_PROBE_NAMESPACES = ['app.', 'completions.', 'server.', 'realtime.', 'integration.', 'vendor.', 'external.'];
+const CORE_PROBE_NAMESPACES = [
+  'app.',
+  'completions.',
+  'server.',
+  'realtime.',
+  'integration.',
+  'vendor.',
+  'external.',
+  'mail.',
+  'oauth.',
+];
 
 export function validateContributedProbe(probe: StatusProbe, ownComponentKeys: ReadonlySet<string>): string | null {
   if (typeof probe !== 'object' || probe === null) return 'invalid_probe';

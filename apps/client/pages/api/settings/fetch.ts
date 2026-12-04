@@ -1,4 +1,5 @@
-import { AdminSettings } from '@bike4mind/database/infra';
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
+import { AdminSettings } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import {
   ApiKeyScope,
   allSettingDefinitions,
@@ -12,7 +13,11 @@ import { redactStoredSetting } from '@server/utils/redactStoredSetting';
 import { baseApi } from '@server/middlewares/baseApi';
 import { ensurePublicSettingsArtifactOncePerInstance } from '@server/utils/publicSettingsArtifact';
 
-const handler = baseApi({ auth: true }).get(async (req, res) => {
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+}).get(async (req, res) => {
+  if (refuseExchangeKey(req, res)) return;
   // Bootstrap/self-heal the public CDN config artifact once per Lambda instance (M2.5).
   // Kick it off here and await before responding (below) - overlapping it with the settings
   // query. It MUST be awaited: in Lambda, un-awaited work is dropped when the handler
@@ -22,9 +27,9 @@ const handler = baseApi({ auth: true }).get(async (req, res) => {
 
   // Opt-IN for non-admins. The previous filter was opt-OUT on `isSensitive`, so every
   // setting nobody remembered to tag reached any authenticated caller (or API key) --
-  // sreAgentConfig, secopsTriageConfig, contextTelemetryAlerts and prReportIdentityMap
-  // among them: operational config and a staff-to-Slack identity map, none of it
-  // `isSensitive`, none of it the caller's business. See userReadableSettingKeys().
+  // sreAgentConfig, contextTelemetryAlerts and prReportIdentityMap among them: operational
+  // config and a staff-to-Slack identity map, none of it `isSensitive`, none of it the
+  // caller's business. See userReadableSettingKeys().
   const canReadFullCatalog =
     hasAdminPermission(req.user, 'settings:manage') &&
     (!req.apiKeyInfo || req.apiKeyInfo.scopes.includes(ApiKeyScope.ADMIN));

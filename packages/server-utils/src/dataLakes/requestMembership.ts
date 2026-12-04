@@ -1,5 +1,5 @@
 import { orgApiKeyReachOf, type IUserDocument } from '@bike4mind/common';
-import { organizationRepository } from '@bike4mind/database';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 
 /**
  * Minimal structural request shape for the membership memo - the same pattern (and the same

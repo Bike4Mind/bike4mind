@@ -92,9 +92,28 @@ describe('host badge', () => {
       <HostBadge hostId={HOST_ID} />
     );
     await click('host-badge');
+    expect(textOf('host-panel-state')).toBe('Connected');
     expect(byTestId('host-panel-action-update-btn')).not.toBeNull();
     expect(byTestId('host-panel-action-remove-btn')).toBeNull();
     expect(byTestId('host-panel-action-install-btn')).toBeNull();
+  });
+
+  it('hides the panel actions while an update runs', async () => {
+    await mountWith(
+      { ...connected, info: { ...connected.info, hostVersion: '1.0.0' } },
+      <HostBadge hostId={HOST_ID} />
+    );
+    let finish: (value: { status: 'installed'; version: string; restarted: boolean }) => void = () => undefined;
+    vi.spyOn(window.b4m.host, 'update').mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
+    await click('host-badge');
+    expect(textOf('host-panel-detail')).toContain(DESKTOP_VERSION);
+    await click('host-panel-action-update-btn');
+    expect(byTestId('host-panel-detail')).toBeNull();
+    expect(allByTestId('host-panel-action-reconnect-btn')).toHaveLength(0);
+    expect(allByTestId('host-panel-action-update-btn')).toHaveLength(0);
+    await act(async () => finish({ status: 'installed', version: DESKTOP_VERSION, restarted: true }));
+    await settle();
+    expect(allByTestId('host-panel-action-reconnect-btn')).toHaveLength(1);
   });
 
   it('offers no Update for a host newer than this Desktop, and says to update Desktop', async () => {
@@ -107,6 +126,19 @@ describe('host badge', () => {
     expect(textOf('host-panel-detail')).toContain('newer than this Desktop');
     expect(textOf('host-panel-detail')).toContain('Update Desktop');
     expect(textOf('host-panel-state')).toBe('Connected');
+  });
+
+  it("offers Install this Desktop's version in the panel for a different build of this release", async () => {
+    const hostVersion = `${DESKTOP_VERSION}-dev.g1a2b3c4.dirty`;
+    await mountWith({ ...connected, info: { ...connected.info, hostVersion } }, <HostBadge hostId={HOST_ID} />);
+    expect(byTestId('host-badge-text')).toBeNull();
+    await click('host-badge');
+    expect(textOf('host-panel-state')).toBe('Connected');
+    expect(textOf('host-panel-detail')).toBe(
+      `This machine has a different build of ${DESKTOP_VERSION} (${hostVersion}). This Desktop is ${DESKTOP_VERSION}.`
+    );
+    expect(byTestId('host-panel-action-installDesktopBuild-btn')).not.toBeNull();
+    expect(byTestId('host-panel-action-update-btn')).toBeNull();
   });
 
   it('offers Sign in, not Reconnect, for a host that is offline because this computer is signed out', async () => {

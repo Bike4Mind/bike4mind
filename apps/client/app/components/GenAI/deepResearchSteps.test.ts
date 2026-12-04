@@ -11,8 +11,22 @@ const act = (
 ): DeepResearchActivity => ({ type, status, message, timestamp: at(sec), depth: 1 });
 
 const sources = [
-  { url: 'https://example.com/a', title: 'A', description: 'about a', status: 'found' as const, timestamp: at(0) },
-  { url: 'https://example.org/b', title: 'B', description: 'about b', status: 'found' as const, timestamp: at(0) },
+  {
+    url: 'https://example.com/a',
+    type: 'web_url',
+    title: 'A',
+    description: 'about a',
+    status: 'found' as const,
+    timestamp: at(0),
+  },
+  {
+    url: 'https://example.org/b',
+    type: 'web_url',
+    title: 'B',
+    description: 'about b',
+    status: 'found' as const,
+    timestamp: at(0),
+  },
 ];
 
 describe('buildResearchSteps', () => {

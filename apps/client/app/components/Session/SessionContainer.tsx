@@ -24,6 +24,7 @@ import { useWebsocket } from '@client/app/contexts/WebsocketContext';
 import { useStreamingState } from '@client/app/hooks/useStreamingState';
 import { useQueryClient } from '@tanstack/react-query';
 import { useFileDropZone } from './hooks/useFileDropZone';
+import { SessionExportActionsDisabledProvider, useSessionExportActionsDisabled } from './SessionExportActionsContext';
 import { SessionReadOnlyProvider, useSessionReadOnly } from './SessionReadOnlyContext';
 import { applySessionCreated } from './hooks/applySessionCreated';
 import { useSessionCacheMigration } from './hooks/useSessionCacheMigration';
@@ -85,6 +86,8 @@ interface SessionLayoutProps {
   onSessionCreated?: (sessionId: string) => void;
   /** Show the conversation for reading only: no composer, no drop zone, no writing message actions. See SessionReadOnlyContext. */
   readOnly?: boolean;
+  /** Hide the actions that move the conversation out of the chat (share, publish, fork, save as file). See SessionExportActionsContext. */
+  disableExportActions?: boolean;
 }
 
 /**
@@ -198,7 +201,7 @@ const DropFilesOverlay: FC = () => (
   </Box>
 );
 
-const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
+const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly' | 'disableExportActions'>> = ({
   listClosed,
   currentSessionId,
   isLoading,
@@ -695,11 +698,14 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
 };
 
 // An enclosing SessionReadOnlyProvider also counts, so a host can set read-only once for a whole subtree.
-const SessionContainer: FC<SessionLayoutProps> = ({ readOnly = false, ...props }) => {
+const SessionContainer: FC<SessionLayoutProps> = ({ readOnly = false, disableExportActions = false, ...props }) => {
   const inheritedReadOnly = useSessionReadOnly();
+  const inheritedExportActionsDisabled = useSessionExportActionsDisabled();
   return (
     <SessionReadOnlyProvider readOnly={inheritedReadOnly || readOnly}>
-      <SessionContainerBody {...props} />
+      <SessionExportActionsDisabledProvider disabled={inheritedExportActionsDisabled || disableExportActions}>
+        <SessionContainerBody {...props} />
+      </SessionExportActionsDisabledProvider>
     </SessionReadOnlyProvider>
   );
 };

@@ -296,77 +296,45 @@ describe('SharePage', () => {
       isLinkOnly: true,
       documentId: 'space-1',
       username: 'owner',
+      spacePreview: { name: 'Guild', description: null, ownerName: 'Olive', memberCount: 3, viewerIsMember: false },
     } as never;
 
-    it('offers Accept but not Refuse', async () => {
+    it('renders the Space landing instead of the generic share modal', async () => {
       vi.mocked(fetchInvite).mockResolvedValue(spaceLink);
       renderPage();
 
-      expect(await screen.findByLabelText('Accept')).toBeTruthy();
-      expect(screen.queryByLabelText('Refuse')).toBeNull();
-      expect(screen.getByText(/invited you to join a space/)).toBeTruthy();
+      expect(await screen.findByTestId('space-join-btn')).toHaveTextContent('Join Space');
+      expect(screen.queryByLabelText('Accept')).toBeNull();
     });
 
-    it('accepts with the single-invite call and goes home', async () => {
-      vi.mocked(fetchInvite).mockResolvedValue(spaceLink);
+    it('offers Refuse on a single named Space invite and calls the refuse mutation', async () => {
+      vi.mocked(fetchInvite).mockResolvedValue({ ...(spaceLink as object), isLinkOnly: false } as never);
       renderPage();
 
-      fireEvent.click(await screen.findByLabelText('Accept'));
+      fireEvent.click(await screen.findByTestId('space-join-refuse-btn'));
 
-      await vi.waitFor(() => expect(inviteMutations.accept).toHaveBeenCalledWith('abc'));
+      await vi.waitFor(() => expect(inviteMutations.refuse).toHaveBeenCalledWith('abc'));
       await vi.waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: '/' }));
     });
 
-    it.each([
-      ['This space is full', 403, 'full'],
-      ['You cannot join this space', 403, 'removed'],
-      ['This invite is limited to verified email addresses at example.com', 403, 'domain'],
-      ['Space not found', 404, 'unavailable'],
-      ['The inviter can no longer grant access to this space', 403, 'unavailable'],
-      ['Feature not available', 403, 'unavailable'],
-      ['Invite has no remaining users', 422, 'used'],
-      ['Invite has been revoked', 422, 'revoked'],
-      ['Invite has expired', 422, 'expired'],
-    ])('explains a refused join (%s) instead of going home', async (message, status, kind) => {
+    it('offers no Refuse on a Space link', async () => {
       vi.mocked(fetchInvite).mockResolvedValue(spaceLink);
-      acceptRejects(message, status);
       renderPage();
 
-      fireEvent.click(await screen.findByLabelText('Accept'));
-
-      expect(await screen.findByTestId(`share-accept-${kind}-modal`)).toBeTruthy();
-      expect(navigateMock).not.toHaveBeenCalled();
+      await screen.findByTestId('space-join-btn');
+      expect(screen.queryByTestId('space-join-refuse-btn')).toBeNull();
     });
 
-    it('sends an existing member to the space', async () => {
+    it('joins with the single-invite call and opens the Space', async () => {
       vi.mocked(fetchInvite).mockResolvedValue(spaceLink);
-      acceptRejects('You are already a member of this space', 409);
       renderPage();
 
-      fireEvent.click(await screen.findByLabelText('Accept'));
-      const button = await screen.findByTestId('share-accept-member-btn');
-      expect(button).toHaveTextContent('Open space');
-      fireEvent.click(button);
+      fireEvent.click(await screen.findByTestId('space-join-btn'));
 
-      expect(navigateMock).toHaveBeenCalledWith({ to: '/spaces/$id', params: { id: 'space-1' } });
-    });
-
-    it('tells an existing member they already belong to the space, not the organization', async () => {
-      vi.mocked(fetchInvite).mockResolvedValue(spaceLink);
-      inviteMutations.accept.mockResolvedValue({
-        id: 'abc',
-        type: 'Space',
-        documentId: 'space-1',
-        acceptOutcome: 'already-member',
-      });
-      renderPage();
-
-      fireEvent.click(await screen.findByLabelText('Accept'));
-
-      const modal = await screen.findByTestId('share-accept-already-member-modal');
-      expect(modal.textContent).toContain('You already belong to this space.');
-      expect(modal.textContent).not.toContain('organization');
-      expect(navigateMock).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(inviteMutations.accept).toHaveBeenCalledWith('abc'));
+      await vi.waitFor(() =>
+        expect(navigateMock).toHaveBeenCalledWith({ to: '/spaces/$id', params: { id: 'space-1' } })
+      );
     });
   });
 

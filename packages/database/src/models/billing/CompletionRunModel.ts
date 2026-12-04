@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { createHash, randomUUID } from 'crypto';
 import mongoose, { Schema } from 'mongoose';
 import { BadRequestError, CompletionEvaluationStateSchema, CreditHolderType, HTTPError } from '@bike4mind/common';

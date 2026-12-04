@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import type {
   CreateDataLakeProposalInput,
@@ -95,6 +96,11 @@ DataLakeProposalSchema.index(
 DataLakeProposalSchema.index({ dataLakeId: 1, status: 1, createdAt: -1, _id: -1 });
 // The declined-text check a rule admission makes (hasDeclinedWithTextHash).
 DataLakeProposalSchema.index({ dataLakeId: 1, textHash: 1, status: 1 });
+// The lake feed's provenance join. Partial, not sparse: the field defaults to null, which sparse indexes.
+DataLakeProposalSchema.index(
+  { dataLakeId: 1, admittedFabFileId: 1 },
+  { partialFilterExpression: { admittedFabFileId: { $type: 'string' } } }
+);
 
 export const DataLakeProposalModel: IDataLakeProposalModel =
   (mongoose.models[ModelName] as IDataLakeProposalModel) ||

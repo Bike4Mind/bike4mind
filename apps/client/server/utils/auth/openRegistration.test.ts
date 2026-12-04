@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockFindSetting = vi.fn();
 const mockCount = vi.fn();
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { findBySettingName: (...a: unknown[]) => mockFindSetting(...a) },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   userRepository: { count: (...a: unknown[]) => mockCount(...a) },
 }));
 

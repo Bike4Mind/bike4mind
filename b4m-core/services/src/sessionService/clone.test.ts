@@ -734,4 +734,23 @@ describe('cloneSession - redaction at the copy boundary', () => {
       expect(createdSessions[0].organizationId).toBe('org-1');
     });
   });
+
+  it('refuses to clone a temporary session and writes nothing', async () => {
+    const { db } = makeAdapters('caller-1');
+    db.sessions.shareable.findAccessibleById.mockResolvedValueOnce({
+      id: 'session-1',
+      userId: 'caller-1',
+      name: 'Original',
+      knowledgeIds: [],
+      tags: [],
+      retentionMode: 'temporary',
+    });
+
+    await expect(
+      cloneSession('caller-1', { id: 'session-1' }, { db, workspaceSessionSettings: {} })
+    ).rejects.toMatchObject({ additionalInfo: { reason: 'temporary_session', action: 'copy' } });
+
+    expect(db.sessions.create).not.toHaveBeenCalled();
+    expect(db.chatHistories.create).not.toHaveBeenCalled();
+  });
 });

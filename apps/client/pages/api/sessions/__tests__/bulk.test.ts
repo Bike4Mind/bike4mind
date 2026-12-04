@@ -82,10 +82,6 @@ vi.mock('@bike4mind/services', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
     sessionService: {
       ...(actual.sessionService as object),
       deleteSession: (...a: unknown[]) => mockDeleteSession(...a),
@@ -95,6 +91,10 @@ vi.mock('@bike4mind/services', async orig => {
     },
   };
 });
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -116,6 +116,17 @@ vi.mock('@bike4mind/database', async orig => {
         },
       },
     },
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindById(...a) }),
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
     User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindById(...a) }),
   };
 });
@@ -338,13 +349,22 @@ describe('POST /api/sessions/bulk - favorite', () => {
     });
   });
 
-  it('keeps bulk favorites open to a key without notebooks:write', async () => {
-    withScopes([]);
+  it('keeps bulk favorites open to a notebooks:read key without notebooks:write', async () => {
+    withScopes(['notebooks:read']);
     const { req, res } = fireWith('POST', { action: 'favorite', add: [id(1)], remove: [] });
     await handler(req, res);
 
     expect(res._getStatusCode()).toBe(200);
     expect(mockFav.add).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses bulk favorites for a current key with no notebook scope', async () => {
+    withScopes(['files:read']);
+    const { req, res } = fireWith('POST', { action: 'favorite', add: [id(1)], remove: [] });
+    await handler(req, res);
+
+    expect(res._getStatusCode()).toBe(403);
+    expect(mockFav.add).not.toHaveBeenCalled();
   });
 
   it('fails an inaccessible or malformed id without failing the request', async () => {
@@ -515,7 +535,7 @@ describe('POST /api/sessions/bulk - tags', () => {
   });
 
   it.each(['addTags', 'generateTags'])('refuses %s for an API key without notebooks:write', async action => {
-    withScopes([]);
+    withScopes(['notebooks:read']);
     const { req, res } = fireWith('POST', { action, sessionIds: [id(1)], tags: ['t'] });
     await handler(req, res);
 

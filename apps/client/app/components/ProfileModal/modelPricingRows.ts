@@ -72,9 +72,12 @@ export function bedrockChipLabels(rows: readonly ModelInfo[]): Map<string, strin
 export const formatCreditsPer1M = (credits: number): string =>
   credits.toLocaleString(undefined, { maximumFractionDigits: 2 });
 
-/** Input and output credits per 1M tokens, formatted; 'N/A' when the model has no price. */
-export function textModelPriceCells(model: ModelInfo): { inputCost: string; outputCost: string } {
-  const rates = getTextModelCreditsPer1M(model);
+/** Input and output credits per 1M tokens in effect at `at`, formatted; 'N/A' when the model has no price. */
+export function textModelPriceCells(
+  model: ModelInfo,
+  at: Date = new Date()
+): { inputCost: string; outputCost: string } {
+  const rates = getTextModelCreditsPer1M(model, at);
   if (!rates) return { inputCost: 'N/A', outputCost: 'N/A' };
   return { inputCost: formatCreditsPer1M(rates.input), outputCost: formatCreditsPer1M(rates.output) };
 }

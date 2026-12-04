@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/auth",
-  "version": "1.5.9",
+  "version": "1.5.10",
   "publishConfig": {
     "access": "restricted"
   },
@@ -54,6 +54,16 @@
         "default": "./dist/mfaService/utils.cjs"
       }
     },
+    "./mfaService/status": {
+      "import": {
+        "types": "./dist/mfaService/status.d.mts",
+        "default": "./dist/mfaService/status.mjs"
+      },
+      "require": {
+        "types": "./dist/mfaService/status.d.cts",
+        "default": "./dist/mfaService/status.cjs"
+      }
+    },
     "./mfaService/totp": {
       "import": {
         "types": "./dist/mfaService/totp.d.mts",
@@ -72,6 +82,16 @@
       "require": {
         "types": "./dist/crypto.d.cts",
         "default": "./dist/crypto.cjs"
+      }
+    },
+    "./tokens": {
+      "import": {
+        "types": "./dist/auth/AuthTokenGeneratorService.d.mts",
+        "default": "./dist/auth/AuthTokenGeneratorService.mjs"
+      },
+      "require": {
+        "types": "./dist/auth/AuthTokenGeneratorService.d.cts",
+        "default": "./dist/auth/AuthTokenGeneratorService.cjs"
       }
     }
   },

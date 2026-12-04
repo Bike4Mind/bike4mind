@@ -6,20 +6,19 @@ import {
   type FeatureOutcomeSource,
   type IGenerationJobDocument,
 } from '@bike4mind/common';
+import { assertUniqueIndexes } from '@bike4mind/database/uniqueIndexes';
 import {
   FeatureOperation,
   FeatureOperationCoverage,
-  Quest,
-  generationJobRepository,
   markFeatureCoverage,
   recordFeatureAttempt,
   recordFeatureOutcome,
-} from '@bike4mind/database';
+} from '@bike4mind/database/models/analytics/FeatureOperationModel';
+import { Quest } from '@bike4mind/database/models/content/QuestModel';
+import { generationJobRepository } from '@bike4mind/database/models/ai/GenerationJobModel';
 import type { Logger } from '@bike4mind/observability';
 
-// The unique (operationId, feature) index must exist before the first upserts race, and coverage is written once
-// per feature per process.
-let ready: Promise<unknown> | undefined;
+// Coverage is written once per feature per process.
 const covered = new Set<FeatureOperationFeature>();
 
 /**
@@ -37,11 +36,11 @@ export async function recordFeatureOperationAttempt(
   logger: Logger
 ): Promise<void> {
   try {
-    ready ??= Promise.all([FeatureOperation.init(), FeatureOperationCoverage.init()]).catch((error: unknown) => {
-      ready = undefined;
-      throw error;
-    });
-    await ready;
+    // Racing first upserts rely on these unique indexes to leave one row per operation and per feature.
+    await Promise.all([
+      assertUniqueIndexes(FeatureOperation, [{ operationId: 1, feature: 1 }]),
+      assertUniqueIndexes(FeatureOperationCoverage, [{ feature: 1 }]),
+    ]);
     const at = new Date();
     await recordFeatureAttempt({ ...input, registryVersion: FEATURE_REGISTRY_VERSION, at });
     if (!covered.has(input.feature)) {

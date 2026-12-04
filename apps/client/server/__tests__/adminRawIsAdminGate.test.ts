@@ -48,6 +48,10 @@ const OUTSIDE_ADMIN_GATE = new Map<string, string>([
  * than the method. Each one still checks a permission (or a full admin) in its handler.
  */
 const PERMISSION_CHECKED_IN_HANDLER = new Map<string, string>([
+  [
+    'admin/assistant/session.ts',
+    'isAdminAssistantGateOpen: full admin owning the session, the gate the assistant tools and session create use',
+  ],
   ['admin/session-usage.ts', 'org owner reads own org; otherwise requireAdminPermission support:read'],
   [
     'admin/transactions.ts',
@@ -197,6 +201,10 @@ const OWNER_OR_ADMIN = new Map<string, string>([
     'organizations/[id]/integrations/slack/feedback.ts',
     'manageIntegrations holder manages the org; verifyOrgPermission lets an admin through',
   ],
+  [
+    'organizations/[id]/integrations/slack/read-channels.ts',
+    'manageIntegrations holder manages the org; verifyOrgPermission lets an admin through',
+  ],
   ['organizations/[id]/invoices.ts', 'manageBilling holder manages the org; verifyOrgPermission lets an admin through'],
   [
     'organizations/[id]/member-credit-budget.ts',
@@ -244,12 +252,10 @@ const OWNER_OR_ADMIN = new Map<string, string>([
     'owner or admin restores a published artifact; isAdmin also forwarded as actor flag',
   ],
   ['publish/[publicId]/revise.ts', 'owner or admin revises a published artifact'],
-  ['publish/[publicId]/share-token.ts', 'owner or admin manages an artifact share token'],
   ['publish/annotations/[publicId].ts', 'any user comments; admins skip the per-author rate limit'],
   ['publish/annotations/[publicId]/[id].ts', 'author, artifact owner or admin edits/deletes an annotation'],
   ['publish/artifact/finalize.ts', 'creator or admin finalizes an upload; isAdmin passed to visibility checks'],
   ['publish/artifact/upload-url.ts', 'isAdmin only forwarded as actor flag to the publish access check'],
-  ['publish/artifacts/[id].ts', 'owner or admin may manage a published artifact'],
   ['publish/artifacts/index.ts', 'admins see all artifacts in browse, users see own and live'],
   ['publish/fabfile.ts', 'file owner or admin may publish a file; isAdmin forwarded to access checks'],
   ['publish/gate/owner.ts', 'artifact owner or admin skips the passphrase; mints a proof cookie for that artifact'],

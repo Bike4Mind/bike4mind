@@ -1,5 +1,5 @@
 import { CURRENT_POLICY_VERSION } from '@bike4mind/common';
-import { adminSettingsRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import type Stripe from 'stripe';
 

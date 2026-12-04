@@ -2,7 +2,7 @@ import { accessibleBy } from '@casl/mongoose';
 import { Permission, userActivityCounterListResponseSchema } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import { Request } from 'express';
-import { UserActivityCounter } from '@bike4mind/database';
+import { UserActivityCounter } from '@bike4mind/database/models/auth/UserActivityCounterModel';
 import { respond } from '@server/utils/respond';
 
 const handler = baseApi().get<Request<{}, unknown, unknown, { id: string }>>(async (req, res) => {

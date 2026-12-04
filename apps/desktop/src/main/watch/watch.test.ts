@@ -93,17 +93,19 @@ describe('WatchService', () => {
   function setup(overrides: Partial<WatchSources> = {}) {
     let sessions = [session('root', null), session('a', 'root')];
     const messages = new Map<string, ChatMessage[]>();
-    const resolveApproval = vi.fn();
+    const respondToApproval = vi.fn(async () => undefined);
     const warn = vi.fn();
     const service = new WatchService({
+      available: () => true,
       listSessions: async () => sessions,
       sessionStatuses: () => [],
       sessionMessages: async id => messages.get(id) ?? [],
-      resolveApproval,
+      respondToApproval,
       warn,
       now: () => T0,
       ...overrides,
     });
+    service.start();
     const status = async (sessionId: string, value: ChatSessionStatusEvent['status']) => {
       service.observeStatus({ sessionId, status: value });
       await service.settled();
@@ -111,7 +113,7 @@ describe('WatchService', () => {
     return {
       service,
       messages,
-      resolveApproval,
+      respondToApproval,
       warn,
       status,
       setSessions: (next: ChatSessionSummary[]) => {
@@ -145,22 +147,22 @@ describe('WatchService', () => {
     });
 
     it('answers a quick approval through the approval gate, once only', async () => {
-      const { service, messages, status, resolveApproval } = setup();
+      const { service, messages, status, respondToApproval } = setup();
       messages.set('a', [waitingMessage('approval-1')]);
       await status('a', 'needs-action');
 
       await expect(service.respond('approval-1', 'once')).resolves.toBe(true);
-      expect(resolveApproval).toHaveBeenCalledWith('approval-1', { decision: 'once' });
+      expect(respondToApproval).toHaveBeenCalledWith('approval-1', { decision: 'once' });
     });
 
     it('refuses an id that is not pending, or one that needs the full card', async () => {
-      const { service, messages, status, resolveApproval } = setup();
+      const { service, messages, status, respondToApproval } = setup();
       messages.set('a', [waitingMessage('risky', { approvalIrreversible: true })]);
       await status('a', 'needs-action');
 
       await expect(service.respond('risky', 'once')).resolves.toBe(false);
       await expect(service.respond('answered-in-app', 'deny')).resolves.toBe(false);
-      expect(resolveApproval).not.toHaveBeenCalled();
+      expect(respondToApproval).not.toHaveBeenCalled();
     });
 
     it('drops an approval once its session stops waiting', async () => {

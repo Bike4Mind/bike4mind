@@ -7,7 +7,7 @@ import type {
   IDataLakeResearchRunDocument,
 } from '../types/entities/DataLakeResearchTypes';
 import type { IDataLakeOwnershipOfferDocument } from '../types/entities/DataLakeOwnershipOfferTypes';
-import type { RetrievabilityLabeledDataLake } from '../constants/dataLakes';
+import type { DataLakeViewer, RetrievabilityLabeledDataLake } from '../constants/dataLakes';
 import { fabFileResponseSchema } from './fabFileResponse';
 import { passthroughField, passthroughShape } from './responseShape';
 
@@ -64,6 +64,23 @@ const DATA_LAKE_RESPONSE_FIELDS = {
 /** A lake document as returned by the SPA data-lake routes (editor document or reader projection). */
 export const dataLakeResponseSchema = z.object(passthroughShape(DATA_LAKE_RESPONSE_FIELDS));
 
+// Held to DataLakeViewer. GET-only: the shared lake schema above also serves the write routes,
+// which have no reason to carry the caller's rights.
+const DATA_LAKE_VIEWER_FIELDS = {
+  canManage: true,
+  canManageSettings: true,
+  canRebuild: true,
+  isOwn: true,
+  pendingProposalCount: true,
+  accessReason: true,
+  isFollowed: true,
+} as const satisfies Record<keyof DataLakeViewer, true>;
+
+/** GET /api/data-lakes/:id: the lake plus the caller's rights on it, in a named `viewer` object. */
+export const dataLakeWithViewerResponseSchema = dataLakeResponseSchema.extend({
+  viewer: z.object(passthroughShape(DATA_LAKE_VIEWER_FIELDS)),
+});
+
 /** The archived/deleted management views: each lake already redacted for the actor. */
 export const dataLakeListResponseSchema = z.object({ data: z.array(dataLakeResponseSchema) });
 
@@ -104,6 +121,7 @@ const DATA_LAKE_CONFIG_RESPONSE_FIELDS = {
   canManageSettings: true,
   canManageMemory: true,
   retrievable: true,
+  accessReason: true,
 } as const satisfies Record<keyof RetrievabilityLabeledDataLake, true>;
 
 /** GET /api/data-lakes: the actor-aware list projection, optionally retrievability-labeled. */

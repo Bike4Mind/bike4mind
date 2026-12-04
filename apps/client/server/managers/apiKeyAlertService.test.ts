@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { findByIdMock, createAlertMock } = vi.hoisted(() => ({ findByIdMock: vi.fn(), createAlertMock: vi.fn() }));
 
-vi.mock('@bike4mind/database/auth', () => ({
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', () => ({
   userApiKeyRepository: { findById: findByIdMock },
+}));
+vi.mock('@bike4mind/database/models/auth/ApiKeyAlertModel', () => ({
   apiKeyAlertRepository: { createAlert: createAlertMock },
 }));
 vi.mock('@bike4mind/server-utils/managers/apiKeyUsageManager', () => ({

@@ -845,3 +845,34 @@ describe('sessionSummarization when the model returns no text', () => {
     expect(h.recordSessionOperationalUsage).toHaveBeenCalledTimes(1);
   });
 });
+
+// A notebook with no quests (e.g. a brand-new one attached to a project) has no summary id yet, so
+// the "nothing new" exit does not fire. Building a request from zero turns sends the model a blank
+// user message, which every backend refuses with EmptyConversationError.
+describe('sessionSummarization with no quests at all', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.quests = [];
+    h.session = { id: SESSION_ID, userId: OWNER, name: 'Notebook', tags: [] };
+  });
+
+  it('skips the model call for a never-summarized empty notebook', async () => {
+    await expect(run({ trigger: 'project', callTagging: true })).resolves.toBeUndefined();
+
+    expect(h.modelMessages).not.toHaveBeenCalled();
+    expect(h.payerCanFund).not.toHaveBeenCalled();
+    expect(h.recordSessionOperationalUsage).not.toHaveBeenCalled();
+    expect(h.createFabFile).not.toHaveBeenCalled();
+    expect(h.publishTag).not.toHaveBeenCalled();
+  });
+
+  it('keeps the previous summary when the operations model changed but no quests remain', async () => {
+    h.session = { ...h.session, summary: 'Earlier summary.', summaryModelId: 'older-model', summaryAt: new Date() };
+
+    await expect(run()).resolves.toBeUndefined();
+
+    expect(h.modelMessages).not.toHaveBeenCalled();
+    expect(h.session.summary).toBe('Earlier summary.');
+    expect(h.sessionUpdateWithUpdateAccess).not.toHaveBeenCalled();
+  });
+});

@@ -1,6 +1,8 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import type {
   ResearchKeysetPage,
+  LakeEventPageBefore,
   IDataLakeResearchRun,
   IDataLakeResearchRunDocument,
   IDataLakeResearchRunRepository,
@@ -134,6 +136,14 @@ class DataLakeResearchRunRepository
     const query = this.runModel.find({ dataLakeId, ...keysetFilter(options?.after) }).sort({ createdAt: -1, _id: -1 });
     if (options?.limit) query.limit(options.limit);
     const docs = await query;
+    return docs.map(d => d.toJSON() as IDataLakeResearchRunDocument);
+  }
+
+  async listFinishedBefore(dataLakeId: string, page: LakeEventPageBefore): Promise<IDataLakeResearchRunDocument[]> {
+    const docs = await this.runModel
+      .find({ dataLakeId, status: { $in: ['completed', 'failed'] }, ...keysetFilter(page.before) })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(page.limit);
     return docs.map(d => d.toJSON() as IDataLakeResearchRunDocument);
   }
 

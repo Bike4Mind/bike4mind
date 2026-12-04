@@ -1,26 +1,33 @@
+import { ApiKeyScope } from '@bike4mind/common';
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
+import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { z } from 'zod';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
-import { organizationRepository } from '@bike4mind/database/infra';
-import {
-  creditLotRepository,
-  creditTransactionRepository,
-  dataLakeAccessGrantRepository,
-  dataLakeRepository,
-  userRepository,
-  orgDomainClaimRepository,
-  withTransaction,
-} from '@bike4mind/database';
-import { groupRepository } from '@bike4mind/database/social';
-import { userApiKeyRepository } from '@bike4mind/database/auth';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { orgSlackWorkspaceRepository } from '@bike4mind/database/models/infra/integrations/OrgSlackWorkspaceModel';
+import { slackChannelConfigRepository } from '@bike4mind/database/models/infra/integrations/SlackChannelConfigModel';
+import { SlackFeedbackChannel } from '@bike4mind/database/models/infra/integrations/SlackFeedbackModel';
+import { creditLotRepository } from '@bike4mind/database/models/billing/CreditLotModel';
+import { creditTransactionRepository } from '@bike4mind/database/models/billing/CreditTransactionModel';
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { orgDomainClaimRepository } from '@bike4mind/database/models/infra/admin/OrgDomainClaimModel';
+import { withTransaction } from '@bike4mind/db-core';
+import { groupRepository } from '@bike4mind/database/models/social/GroupModel';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
-import { assertDataLakeShareScope } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
+import { assertDataLakeShareScope, DATA_LAKE_SHARE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { clearDeletedOrganizationReferences } from '@bike4mind/server-utils/organizations/clearDeletedOrganizationReferences';
 import { attachOrganizationLogos } from '@server/organizations/attachOrganizationLogos';
 import { recordOrganizationRead } from '@server/utils/orgReadAudit';
 import { endKeyRealtimeConnections } from '@server/utils/adminApiKeyActions';
-import { creditService, organizationService } from '@bike4mind/services';
+import * as creditService from '@bike4mind/services/creditService';
+import { get as getOrganization } from '@bike4mind/services/organizationService/get';
+import { update as updateOrganization } from '@bike4mind/services/organizationService/update';
+import { deleteOrganization } from '@bike4mind/services/organizationService/delete';
 import { belongsToOrganization } from '@server/admin/creditGrants/delegateTargets';
 import { isHeldSelfGrant } from '@server/admin/creditGrants/selfGrant';
 import {
@@ -36,6 +43,7 @@ import { parseAdminActionReason, recordAdminActionFromRequest } from '@bike4mind
 import { Request } from 'express';
 import { subscriptionRepository } from '@bike4mind/server-utils/models/Subscription';
 import { recordOrganizationAuditEvent } from '@bike4mind/server-utils/utils/organizationAudit';
+import { fenceOrgSlackWorkspace } from '@bike4mind/server-utils/integrations/slack/fenceOrgSlackWorkspace';
 import { SubscriptionOwnerType } from '@bike4mind/server-utils/lib/subscriptions/types';
 
 const updateOrgBodySchema = z.object({
@@ -124,12 +132,24 @@ const resolvedStorageOverride = (organization: Parameters<typeof resolveOrganiza
   return resolved.source === 'override' ? resolved.limitMb : null;
 };
 
-const handler = baseApi()
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ME_READ, ...DATA_LAKE_SHARE_SCOPES, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+})
   .get(
     asyncHandler<{}, unknown, unknown, { id?: string }>(async (req, res) => {
+      if (refuseExchangeKey(req, res)) return;
+      assertApiKeyScope(
+        req,
+        [ApiKeyScope.ME_READ, ApiKeyScope.ADMIN],
+        'This API key cannot read organizations; me:read is required',
+        {
+          grandfatherLegacyKeys: true,
+        }
+      );
       const orgId = req.query.id!;
 
-      const organization = await organizationService.get(
+      const organization = await getOrganization(
         req.user!,
         { id: orgId },
         {
@@ -148,6 +168,10 @@ const handler = baseApi()
   )
   .put(
     asyncHandler<{}, unknown, unknown, { id?: string }>(async (req, res) => {
+      if (refuseExchangeKey(req, res)) return;
+      assertApiKeyScope(req, [ApiKeyScope.ADMIN], 'This API key cannot update organizations; admin:* is required', {
+        grandfatherLegacyKeys: true,
+      });
       const orgId = req.query.id;
       if (typeof orgId !== 'string' || !orgId) {
         throw new BadRequestError('Invalid organization id');
@@ -156,7 +180,7 @@ const handler = baseApi()
       const { currentCredits, ...profile } = updateOrgBodySchema.parse(req.body);
       // Non-admins cannot move credits here; their value is ignored, as before.
       const updateProfile = () =>
-        organizationService.update(
+        updateOrganization(
           req.user!,
           { ...profile, id: orgId },
           {
@@ -222,6 +246,7 @@ const handler = baseApi()
     })
   )
   .delete<Request<unknown, unknown, unknown, { id: string }>>(async (req, res) => {
+    if (refuseExchangeKey(req, res)) return;
     // In-handler so GET and PUT keep their scope behaviour: deleting the org lapses members' lake
     // grants and can hand lakes to the billing owner. No-ops for a session caller.
     assertDataLakeShareScope(req);
@@ -235,9 +260,9 @@ const handler = baseApi()
     // must commit together, or a partial failure leaves dangling group or lake access or an org that
     // never actually deletes.
     // Repositories join the session automatically via transactionAsyncLocalStorage.
-    const { revokedApiKeyIds } = await withTransaction(async () => {
+    const { revokedApiKeyIds } = await withTransaction(async session => {
       const organization = await organizationRepository.findById(id);
-      const result = await organizationService.deleteOrganization(
+      const result = await deleteOrganization(
         req.user!,
         { id },
         {
@@ -267,6 +292,20 @@ const handler = baseApi()
         }
       );
       await orgDomainClaimRepository.deleteByOrganization(id);
+
+      // The linked Slack workspace and the opt-ins granted through it end with the org, as on disconnect.
+      const slackWorkspace = await orgSlackWorkspaceRepository.findByOrganizationId(id);
+      if (slackWorkspace) {
+        await fenceOrgSlackWorkspace(slackWorkspace, session);
+        await SlackFeedbackChannel.updateMany(
+          { workspaceId: slackWorkspace.id },
+          { $set: { enabled: false } },
+          { runValidators: true }
+        );
+        await slackChannelConfigRepository.clearApiPostingBySlackTeamId(slackWorkspace.slackTeamId);
+        await slackChannelConfigRepository.clearAppReadBySlackTeamId(slackWorkspace.slackTeamId);
+        await orgSlackWorkspaceRepository.delete(slackWorkspace.id);
+      }
       await recordAdminActionFromRequest(req, {
         action: 'org.deleted',
         actorScope: 'organization',

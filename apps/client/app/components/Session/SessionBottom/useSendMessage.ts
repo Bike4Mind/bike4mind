@@ -403,11 +403,13 @@ export function useSendMessage({
 
     // For editor-driven sends (newPrompt === undefined) serialize the composer to
     // markdown so inline formatting (Ctrl+B / Ctrl+I) round-trips into the rendered
-    // user bubble. getSerializedValue() emits plain text unchanged when no
-    // formatting was applied, so slash-commands, the char counter, drafts, and
-    // literal-markdown senders are unaffected. Falls back to the plain chatInputValue
-    // when the editor ref isn't mounted. Programmatic sends pass newPrompt explicitly
-    // and bypass the editor (mirrors the getMentions() guard below).
+    // user bubble. getSerializedValue() emits plain text when no formatting was
+    // applied (only code blocks gain their fences), so slash-commands and
+    // literal-markdown senders are unaffected; the char counter and drafts read the
+    // unfenced onChange text, so a code block adds a few chars here. Falls back to
+    // the plain chatInputValue when the editor ref isn't mounted. Programmatic sends
+    // pass newPrompt explicitly and bypass the editor (mirrors the getMentions()
+    // guard below).
     const typedPrompt = newPrompt ?? lexicalInputRef.current?.getSerializedValue() ?? chatInputValue;
     // A typed bare key ("2") picks that option of the newest reply's open choices, sending exactly
     // what its button would. Editor sends only: a programmatic prompt is already what it means.
@@ -461,7 +463,7 @@ export function useSendMessage({
       });
     }
 
-    // Host-managed first-message creation (e.g. /opti's TREATED OptiHashi session).
+    // Host-managed first-message creation (e.g. /opti's treated workspace session).
     // When there is no active session and a host route has registered a session factory
     // (useSessionRouter.hostCreateSession), delegate creation to it instead of falling
     // through to the server's generic getOrCreateSession path - which would mint a

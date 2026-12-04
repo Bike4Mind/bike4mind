@@ -12,7 +12,7 @@ import { Logger } from '@bike4mind/observability';
 const incrementUserCounter = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const organizationAudit = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('./organizationAudit', () => ({ recordOrganizationAuditEventSafe: organizationAudit }));
-vi.mock('@bike4mind/services', () => ({ counterService: { incrementUserCounter } }));
+vi.mock('@bike4mind/services/countersService/incrementUserCounter', () => ({ incrementUserCounter }));
 vi.mock('@bike4mind/database', () => ({
   mongoose: {},
   Ability: class {},

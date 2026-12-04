@@ -41,6 +41,7 @@ export interface SpaceSummary {
 export interface SpaceInviteLink {
   id: string;
   link: string;
+  createdAt: string | null;
   expiresAt: string | null;
   remaining: number;
   accepted: number;
@@ -106,7 +107,10 @@ export function useUpdateSpace(id: string) {
   return useMutation({
     mutationFn: async (body: { name?: string; description?: string | null }) =>
       (await api.patch<SpaceDetail>(base(id), body)).data,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: spacesKey }),
+    onSuccess: () => {
+      toast.success('Space settings saved');
+      return queryClient.invalidateQueries({ queryKey: spacesKey });
+    },
     onError: error => toast.error(getErrorMessage(error)),
   });
 }
@@ -118,6 +122,7 @@ export function useDeleteSpace(id: string) {
       await api.delete(base(id));
     },
     onSuccess: () => {
+      toast.success('Space deleted');
       dropSpaceFromList(queryClient, id);
     },
     onError: error => toast.error(getErrorMessage(error)),
@@ -218,7 +223,10 @@ export function useCreateSpaceInviteLink(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body: CreateSpaceLinkBody) => (await api.post(`${base(id)}/invite-links`, body)).data,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: inviteLinksKey(id) }),
+    onSuccess: () => {
+      toast.success('Invite link created');
+      return queryClient.invalidateQueries({ queryKey: inviteLinksKey(id) });
+    },
     onError: error => toast.error(getErrorMessage(error)),
   });
 }
@@ -228,7 +236,10 @@ export function useRevokeSpaceInviteLink(id: string) {
   return useMutation({
     mutationFn: async (inviteId: string) =>
       (await api.delete<SpaceInviteLink>(`${base(id)}/invite-links/${encodeURIComponent(inviteId)}`)).data,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: inviteLinksKey(id) }),
+    onSuccess: () => {
+      toast.success('Invite link revoked');
+      return queryClient.invalidateQueries({ queryKey: inviteLinksKey(id) });
+    },
     onError: error => toast.error(getErrorMessage(error)),
   });
 }
@@ -239,7 +250,9 @@ export function useSpaceDomainSuggestions(enabled: boolean) {
     queryFn: async () =>
       (await api.get<{ suggestions: SpaceDomainSuggestion[] }>('/api/spaces/domain-suggestions')).data.suggestions,
     enabled,
-    staleTime: 5 * 60 * 1000,
+    // An owner can turn the join policy off at any time, so re-check on focus rather than show a stale offer.
+    staleTime: 60 * 1000,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -250,5 +263,7 @@ export function useJoinSpaceViaDomain() {
       await api.post(`${base(id)}/domain-join`);
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: spacesKey }),
+    // A failed join usually means the suggestion went stale (policy turned off, claim removed): refetch it.
+    onError: () => queryClient.invalidateQueries({ queryKey: [...spacesKey, 'domain-suggestions'] }),
   });
 }

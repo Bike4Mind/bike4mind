@@ -42,6 +42,7 @@ import { SettingsDraftProvider, useSettingsDraft } from './SettingsDraftProvider
 import {
   AdminDialog,
   AdminPageHeader,
+  AdminPermissionAction,
   DataTable,
   EmptyState,
   ErrorState,
@@ -307,14 +308,18 @@ const MappingDialog: React.FC<{
         <Button variant="plain" color="neutral" onClick={onClose} data-testid="rapid-reply-mapping-cancel-btn">
           Cancel
         </Button>
-        <Button
-          onClick={() => void handleSave()}
-          loading={saveMapping.isPending}
-          disabled={Boolean(blockedReason)}
-          data-testid="rapid-reply-mapping-save-btn"
-        >
-          {mapping ? 'Save mapping' : 'Create mapping'}
-        </Button>
+        <AdminPermissionAction requirement="settings:manage">
+          {blocked => (
+            <Button
+              onClick={() => void handleSave()}
+              loading={saveMapping.isPending}
+              disabled={blocked || Boolean(blockedReason)}
+              data-testid="rapid-reply-mapping-save-btn"
+            >
+              {mapping ? 'Save mapping' : 'Create mapping'}
+            </Button>
+          )}
+        </AdminPermissionAction>
       </Stack>
     </AdminDialog>
   );
@@ -330,12 +335,25 @@ const MappingRowActions: React.FC<{ mapping: IRapidReplyMapping; onEdit: () => v
     testId={`rapid-reply-mapping-actions-${mapping.id}`}
     ariaLabel={`Actions for the ${mapping.mainModelId} mapping`}
   >
-    <MenuItem onClick={onEdit} data-testid={`rapid-reply-edit-mapping-${mapping.id}`}>
-      Edit mapping
-    </MenuItem>
-    <MenuItem color="danger" onClick={onDelete} data-testid={`rapid-reply-delete-mapping-${mapping.id}`}>
-      Delete mapping
-    </MenuItem>
+    <AdminPermissionAction requirement="settings:manage">
+      {blocked => (
+        <MenuItem disabled={blocked} onClick={onEdit} data-testid={`rapid-reply-edit-mapping-${mapping.id}`}>
+          Edit mapping
+        </MenuItem>
+      )}
+    </AdminPermissionAction>
+    <AdminPermissionAction requirement="settings:manage">
+      {blocked => (
+        <MenuItem
+          disabled={blocked}
+          color="danger"
+          onClick={onDelete}
+          data-testid={`rapid-reply-delete-mapping-${mapping.id}`}
+        >
+          Delete mapping
+        </MenuItem>
+      )}
+    </AdminPermissionAction>
   </RowActionsMenu>
 );
 
@@ -520,28 +538,37 @@ const RapidReplyPage: React.FC = () => {
               >
                 <FormControl>
                   <FormLabel>Rapid reply</FormLabel>
-                  <Switch
-                    checked={enabled.value}
-                    onChange={event => enabled.setValue(event.target.checked)}
-                    endDecorator={enabled.value ? 'On' : 'Off'}
-                    disabled={enabled.pending}
-                    sx={{ alignSelf: 'flex-start' }}
-                    data-testid="rapid-reply-enabled-switch"
-                  />
+                  <AdminPermissionAction requirement="settings:manage">
+                    {blocked => (
+                      <Switch
+                        checked={enabled.value}
+                        onChange={event => enabled.setValue(event.target.checked)}
+                        endDecorator={enabled.value ? 'On' : 'Off'}
+                        disabled={blocked || enabled.pending}
+                        sx={{ alignSelf: 'flex-start' }}
+                        data-testid="rapid-reply-enabled-switch"
+                      />
+                    )}
+                  </AdminPermissionAction>
                 </FormControl>
                 <FormControl>
                   <FormLabel>Transition mode</FormLabel>
-                  <Select
-                    value={transitionMode.value}
-                    onChange={(_, value) => value && transitionMode.setValue(value)}
-                    data-testid="rapid-reply-transition-mode-select"
-                  >
-                    {RapidReplyTransitionModes.map(mode => (
-                      <Option key={mode} value={mode} disabled={mode === 'enhance'}>
-                        {mode}
-                      </Option>
-                    ))}
-                  </Select>
+                  <AdminPermissionAction requirement="settings:manage">
+                    {blocked => (
+                      <Select
+                        disabled={blocked}
+                        value={transitionMode.value}
+                        onChange={(_, value) => value && transitionMode.setValue(value)}
+                        data-testid="rapid-reply-transition-mode-select"
+                      >
+                        {RapidReplyTransitionModes.map(mode => (
+                          <Option key={mode} value={mode} disabled={mode === 'enhance'}>
+                            {mode}
+                          </Option>
+                        ))}
+                      </Select>
+                    )}
+                  </AdminPermissionAction>
                 </FormControl>
                 <FormControl disabled>
                   <FormLabel>Fallback behavior</FormLabel>
@@ -565,9 +592,18 @@ const RapidReplyPage: React.FC = () => {
                 description="Which fast model acknowledges a message while each main model writes its answer."
                 actions={
                   mappings.length > 0 && (
-                    <Button startDecorator={<AddIcon />} onClick={openCreate} data-testid="rapid-reply-new-mapping-btn">
-                      New mapping
-                    </Button>
+                    <AdminPermissionAction requirement="settings:manage">
+                      {blocked => (
+                        <Button
+                          disabled={blocked}
+                          startDecorator={<AddIcon />}
+                          onClick={openCreate}
+                          data-testid="rapid-reply-new-mapping-btn"
+                        >
+                          New mapping
+                        </Button>
+                      )}
+                    </AdminPermissionAction>
                   )
                 }
               />
@@ -584,13 +620,18 @@ const RapidReplyPage: React.FC = () => {
                     title="No model mappings yet"
                     description="Map a main model to a fast model to start sending rapid replies."
                     action={
-                      <Button
-                        startDecorator={<AddIcon />}
-                        onClick={openCreate}
-                        data-testid="rapid-reply-create-first-mapping-btn"
-                      >
-                        Create mapping
-                      </Button>
+                      <AdminPermissionAction requirement="settings:manage">
+                        {blocked => (
+                          <Button
+                            disabled={blocked}
+                            startDecorator={<AddIcon />}
+                            onClick={openCreate}
+                            data-testid="rapid-reply-create-first-mapping-btn"
+                          >
+                            Create mapping
+                          </Button>
+                        )}
+                      </AdminPermissionAction>
                     }
                   />
                 }
@@ -629,26 +670,36 @@ const RapidReplyPage: React.FC = () => {
               >
                 <FormControl error={Boolean(outOfRange(maxLatency.value, LATENCY_RANGE, ' ms'))}>
                   <FormLabel>Max acceptable latency (ms)</FormLabel>
-                  <Input
-                    type="number"
-                    value={Number.isFinite(maxLatency.value) ? maxLatency.value : ''}
-                    onChange={event => maxLatency.setValue(parseNumberInput(event.target.value))}
-                    slotProps={{ input: { min: LATENCY_RANGE.min, max: LATENCY_RANGE.max } }}
-                    data-testid="rapid-reply-max-latency-input"
-                  />
+                  <AdminPermissionAction requirement="settings:manage">
+                    {blocked => (
+                      <Input
+                        disabled={blocked}
+                        type="number"
+                        value={Number.isFinite(maxLatency.value) ? maxLatency.value : ''}
+                        onChange={event => maxLatency.setValue(parseNumberInput(event.target.value))}
+                        slotProps={{ input: { min: LATENCY_RANGE.min, max: LATENCY_RANGE.max } }}
+                        data-testid="rapid-reply-max-latency-input"
+                      />
+                    )}
+                  </AdminPermissionAction>
                   <FormHelperText>
                     {LATENCY_RANGE.min} to {LATENCY_RANGE.max}.
                   </FormHelperText>
                 </FormControl>
                 <FormControl error={Boolean(outOfRange(minSuccessRate.value, SUCCESS_RATE_RANGE, '%'))}>
                   <FormLabel>Min success rate (%)</FormLabel>
-                  <Input
-                    type="number"
-                    value={Number.isFinite(minSuccessRate.value) ? minSuccessRate.value : ''}
-                    onChange={event => minSuccessRate.setValue(parseNumberInput(event.target.value))}
-                    slotProps={{ input: { min: SUCCESS_RATE_RANGE.min, max: SUCCESS_RATE_RANGE.max } }}
-                    data-testid="rapid-reply-min-success-rate-input"
-                  />
+                  <AdminPermissionAction requirement="settings:manage">
+                    {blocked => (
+                      <Input
+                        disabled={blocked}
+                        type="number"
+                        value={Number.isFinite(minSuccessRate.value) ? minSuccessRate.value : ''}
+                        onChange={event => minSuccessRate.setValue(parseNumberInput(event.target.value))}
+                        slotProps={{ input: { min: SUCCESS_RATE_RANGE.min, max: SUCCESS_RATE_RANGE.max } }}
+                        data-testid="rapid-reply-min-success-rate-input"
+                      />
+                    )}
+                  </AdminPermissionAction>
                   <FormHelperText>
                     {SUCCESS_RATE_RANGE.min} to {SUCCESS_RATE_RANGE.max}.
                   </FormHelperText>

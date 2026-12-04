@@ -15,11 +15,11 @@ import { lambdaVpc } from './vpc';
 /**
  * DataSyncer Lambda Function
  *
- * Copies adminsettings and rapidreplymappings from staging into a preview (pr*) stage,
+ * Copies adminsettings and rapidreplymappings from staging into a preview stage,
  * once per preview (guarded by a syncmarkers doc in the target).
  *
  * Environment Variables:
- * - SEED_STAGE_NAME: Stage name for MongoDB URI replacement (must be pr<number> to sync)
+ * - SEED_STAGE_NAME: Stage name for MongoDB URI replacement (must be a preview stage name to sync)
  * - STAGING_MONGODB_URI: Source staging database (sync is skipped when empty; set only on preview stages)
  *
  * Secrets:

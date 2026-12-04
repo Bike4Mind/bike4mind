@@ -73,6 +73,7 @@ export const LAKE_ACCESS_SURFACES = [
   'data-lake-inconsistencies',
   'data-lake-skipped-files',
   'data-lake-membership-duplicates',
+  'data-lake-feed',
   'chat-kb-search',
   'chat-kb-search-scoped',
   'chat-kb-retrieve',

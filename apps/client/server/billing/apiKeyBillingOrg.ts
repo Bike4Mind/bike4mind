@@ -4,7 +4,7 @@ import {
   CreditHolderType,
   ForbiddenError,
 } from '@bike4mind/common';
-import { organizationRepository } from '@bike4mind/database';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import {
   API_KEY_DEPARTED_HOLDER_MESSAGE,
   isApiKeyOrgMembershipStale,

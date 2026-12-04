@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema, Types, type FilterQuery } from 'mongoose';
 import {
   ADMIN_APPROVAL_ACTIONS,

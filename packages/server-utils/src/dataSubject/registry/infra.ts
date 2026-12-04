@@ -118,6 +118,14 @@ export const infraHolders = {
       { path: 'targetId', matchBy: 'userId', action: 'retain', ...AUDIT_LOG, where: { action: 'member.removed' } },
     ],
   },
+  // Append-only, like OrganizationAuditEvent: the model rejects every update, so references are retained.
+  SpaceAuditEvent: {
+    kind: 'holder',
+    references: [
+      { path: 'actorUserId', matchBy: 'userId', action: 'retain', ...AUDIT_LOG },
+      { path: 'targetUserId', matchBy: 'userId', action: 'retain', ...AUDIT_LOG },
+    ],
+  },
   // Platform-level admin roles; the only personal reference is the admin who created the role.
   AdminRole: {
     kind: 'holder',
@@ -330,6 +338,10 @@ export const infraHolders = {
   DlqFailure: {
     kind: 'noUserData',
     note: 'Queue failure metadata keyed by SQS message ID, not a user reference. Thrown error text may contain incidental identifiers and expires after 15 days.',
+  },
+  DlqFixLink: {
+    kind: 'holder',
+    references: [{ path: 'attachedBy', matchBy: 'userId', action: 'anonymize' }],
   },
   // `messageBody` is the replayed queue message and may carry user content; it is not scanned.
   DlqReplayLog: {
@@ -569,7 +581,6 @@ export const infraHolders = {
       },
     ],
   },
-  SecopsTriageRun: { kind: 'noUserData', note: 'Platform security triage run summary.' },
   SecretRotation: {
     kind: 'holder',
     references: [

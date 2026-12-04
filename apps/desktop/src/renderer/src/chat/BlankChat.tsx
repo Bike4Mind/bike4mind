@@ -4,7 +4,7 @@ import Typography from '@mui/joy/Typography';
 import { keyframes } from '@mui/system';
 import type { CreationTool } from '@shared/chat';
 import { blankChatSubline, blankChatSuggestions, type SuggestionCategory } from './blankChatSuggestions';
-import { AskIcon, ImageIcon, MusicIcon, PenIcon, SoundIcon, VideoIcon, VoiceIcon } from './icons';
+import { AskIcon, CloudIcon, ImageIcon, MusicIcon, PenIcon, SoundIcon, VideoIcon, VoiceIcon } from './icons';
 
 const ICONS: Record<SuggestionCategory, () => ReactNode> = {
   image: ImageIcon,
@@ -57,11 +57,14 @@ export const BlankChat = memo(function BlankChat({
   sessionId,
   tools,
   onPick,
+  syncsWithWeb = false,
 }: {
   sessionId: string;
   tools: readonly CreationTool[] | null;
   /** Fills the composer with the prompt. Never sends. */
   onPick: (prompt: string) => void;
+  /** The first message starts (or is in) a chat synced with Bike4Mind web; see draftCanStartOnWeb. */
+  syncsWithWeb?: boolean;
 }) {
   const suggestions = useMemo(() => (tools ? blankChatSuggestions(tools, sessionId) : []), [tools, sessionId]);
   const line = useMemo(() => blankChatSubline(tools ?? []), [tools]);
@@ -140,6 +143,17 @@ export const BlankChat = memo(function BlankChat({
           );
         })}
       </Box>
+      {syncsWithWeb && (
+        <Typography
+          level="body-xs"
+          textColor="text.tertiary"
+          startDecorator={<CloudIcon size={14} />}
+          sx={{ mt: 2 }}
+          data-testid="chat-empty-web-sync-note"
+        >
+          Syncs with Bike4Mind web
+        </Typography>
+      )}
     </BlankChatGreeting>
   );
 });

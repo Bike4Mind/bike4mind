@@ -1,12 +1,12 @@
-import type { SecopsTriageRunSummary, SecopsTriageStatusResponse } from '@client/pages/api/admin/secops-triage/status';
+import type { IssueFilingRun, IssueFilingStatus } from '@client/app/hooks/data/admin';
 import type { SecurityScan } from '../securityDashboardSearch';
 
-type RepoCheck = NonNullable<SecopsTriageStatusResponse['github']['check']>;
-export type RepoIssue = Extract<RepoCheck, { ok: false }>['reason'];
+type Threshold = IssueFilingStatus['severityThreshold'];
+export type SeverityCounts = Partial<Record<'critical' | 'high' | 'medium' | 'low', number>>;
 
 /**
- * The scan source each scan's findings are filed under, as published to the triage queue by the
- * security-dashboard ingest routes. Cloud baseline and Prowler both publish as 'cloud'.
+ * The scan source each scan's findings are published under by the security-dashboard ingest
+ * routes. Cloud baseline and Prowler both publish as 'cloud'.
  */
 export const FILING_SOURCE_BY_SCAN: Readonly<Record<SecurityScan, string>> = {
   web: 'web-owasp',
@@ -15,30 +15,30 @@ export const FILING_SOURCE_BY_SCAN: Readonly<Record<SecurityScan, string>> = {
   'active-defense': 'active-defense',
 };
 
-const SCAN_SOURCE_LABELS: Readonly<Record<string, string>> = {
-  'web-owasp': 'Website',
-  cloud: 'Cloud baseline or Prowler',
-  'active-defense': 'Active defense',
-  secrets: 'Secrets',
-  packages: 'Packages',
-  'code-semgrep': 'Code',
-};
+/** Active defense P0-P3 on the published scale; must match SEVERITY_TO_TRIAGE in attack-simulation-ingest.ts. */
+export const ACTIVE_DEFENSE_SEVERITY = { P0: 'critical', P1: 'high', P2: 'medium', P3: 'low' } as const;
 
-export const scanSourceLabel = (source: string): string =>
-  Object.hasOwn(SCAN_SOURCE_LABELS, source) ? SCAN_SOURCE_LABELS[source] : source;
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
-export const REPO_ISSUE_LABELS: Readonly<Record<RepoIssue, string>> = {
-  not_configured: 'Not set',
-  not_allowed: "Not in the connection's allowed repositories",
-  not_found: 'Not found',
-  public: 'Public (must be private)',
-  archived: 'Archived (read-only)',
-  issues_disabled: 'Issues disabled',
-};
+export const countAtOrAbove = (counts: SeverityCounts, threshold: Threshold): number =>
+  (counts.critical ?? 0) + (threshold === 'high' ? (counts.high ?? 0) : 0);
 
-// Keys are the worker's skip reasons: its own early returns plus every repository check reason.
+/** "High and above, up to 20 issues per scan". */
+export const filingScope = (status: Pick<IssueFilingStatus, 'severityThreshold' | 'maxIssuesPerScan'>) =>
+  `${status.severityThreshold === 'critical' ? 'Critical only' : 'High and above'}, up to ${plural(status.maxIssuesPerScan, 'issue')} per scan`;
+
+/** "7 findings at high or above aren't being filed." */
+export const unfiledSentence = (count: number, threshold: Threshold) =>
+  `${plural(count, 'finding')} at ${threshold === 'critical' ? 'critical' : 'high or above'} ${count === 1 ? "isn't" : "aren't"} being filed.`;
+
+/** Filing is on but has no connection, or its repository check failed. */
+export const filingBlocked = ({ github }: IssueFilingStatus): boolean =>
+  !github.connected || github.check?.ok === false;
+
+export const openIssuesUrl = (repo: string) =>
+  `https://github.com/${repo.split('/').map(encodeURIComponent).join('/')}/issues?q=is%3Aissue+is%3Aopen+label%3Aauto-triage`;
+
 const SKIP_REASONS: Readonly<Record<string, string>> = {
-  disabled: 'triage is disabled',
   invalid_config: 'the saved configuration is invalid',
   no_github_connection: 'there is no GitHub connection',
   not_configured: 'no repository is set',
@@ -49,43 +49,59 @@ const SKIP_REASONS: Readonly<Record<string, string>> = {
   issues_disabled: 'issues are disabled on the repository',
 };
 
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+const skipReason = (run: IssueFilingRun): string => {
+  const reason = run.reason && Object.hasOwn(SKIP_REASONS, run.reason) ? SKIP_REASONS[run.reason] : run.reason;
+  return reason || 'no reason was recorded';
+};
 
-const skipped = (run: SecopsTriageRunSummary) =>
-  `Skipped: ${(run.reason && Object.hasOwn(SKIP_REASONS, run.reason) && SKIP_REASONS[run.reason]) || run.reason || 'no reason was recorded'}`;
-
-/** One plain line per run, e.g. "1 finding, 1 below threshold, 0 created" or "Skipped: triage is disabled". */
-export function describeTriageRun(run: SecopsTriageRunSummary): string {
-  if (run.status === 'failed') return `Failed: ${run.error || 'no error message was recorded'}`;
-  if (run.status === 'skipped') return skipped(run);
-  const parts = [plural(run.findingCount, 'finding')];
-  const counts = run.counts;
-  if (counts) {
-    parts.push(`${counts.belowThreshold} below threshold`, `${counts.created} created`);
-    if (counts.updated) parts.push(`${counts.updated} updated`);
-    if (counts.reopened) parts.push(`${counts.reopened} reopened`);
-    if (counts.closed) parts.push(`${counts.closed} closed`);
-    if (counts.suppressed) parts.push(`${counts.suppressed} left closed`);
-    if (counts.overCap) parts.push(`${counts.overCap} over the per-scan cap`);
-  }
-  return `${run.dryRun ? 'Dry run: ' : ''}${parts.join(', ')}`;
-}
-
-/** What a run did to issues, short enough for a table cell, e.g. "2 created, 1 closed" or "No issue changes". */
-export function describeIssueOutcome(run: SecopsTriageRunSummary): string {
-  if (run.status === 'failed') return 'Failed';
-  if (run.status === 'skipped') return skipped(run);
-  const counts = run.counts;
-  const parts = counts
+/** "2 created", "1 closed": one entry per kind of issue change the run made. */
+const issueChanges = ({ counts }: IssueFilingRun): string[] =>
+  counts
     ? (['created', 'updated', 'reopened', 'closed'] as const)
         .filter(key => counts[key] > 0)
         .map(key => `${counts[key]} ${key}`)
     : [];
-  return `${run.dryRun ? 'Dry run: ' : ''}${parts.length > 0 ? parts.join(', ') : 'No issue changes'}`;
+
+/** What a run did to issues, short enough for a table cell, e.g. "2 created, 1 closed" or "No issue changes". */
+export function describeIssueOutcome(run: IssueFilingRun): string {
+  if (run.status === 'failed') return 'Failed';
+  if (run.status === 'skipped') {
+    return run.reason === 'disabled' ? 'Not filed, filing is off' : `Skipped: ${skipReason(run)}`;
+  }
+  const changes = issueChanges(run);
+  return `${run.dryRun ? 'Dry run: ' : ''}${changes.length > 0 ? changes.join(', ') : 'No issue changes'}`;
+}
+
+// Cloud baseline and Prowler publish under one source, so a run cannot be pinned on either.
+const SOURCE_LABELS: Readonly<Record<string, string>> = {
+  'web-owasp': 'Website',
+  cloud: 'Cloud scans',
+  'active-defense': 'Active defense',
+};
+
+/** The scan a filing run belongs to, as the status line names it; an unknown source reads as is. */
+export const filingSourceLabel = (source: string): string =>
+  Object.hasOwn(SOURCE_LABELS, source) ? SOURCE_LABELS[source] : source;
+
+/**
+ * The status line's words for a run: `lead` says whether it filed ("Last filed") or only tried
+ * ("Last attempt"), `outcome` how it ended ("2 created, 1 closed", "no changes", "failed").
+ */
+export function describeLastFiling(run: IssueFilingRun): { lead: string; outcome: string } {
+  if (run.status === 'failed') return { lead: 'Last attempt', outcome: 'failed' };
+  if (run.status === 'skipped') {
+    return {
+      lead: 'Last attempt',
+      outcome: run.reason === 'disabled' ? 'not filed, filing is off' : `skipped, ${skipReason(run)}`,
+    };
+  }
+  const changes = issueChanges(run);
+  return {
+    lead: run.dryRun ? 'Last dry run' : 'Last filed',
+    outcome: changes.length > 0 ? changes.join(', ') : 'no changes',
+  };
 }
 
 /** The newest filing run for a scan, or undefined when its source has none. */
-export const latestFilingRun = (
-  runs: readonly SecopsTriageRunSummary[],
-  scan: SecurityScan
-): SecopsTriageRunSummary | undefined => runs.find(run => run.scanSource === FILING_SOURCE_BY_SCAN[scan]);
+export const latestFilingRun = (runs: readonly IssueFilingRun[], scan: SecurityScan): IssueFilingRun | undefined =>
+  runs.find(run => run.scanSource === FILING_SOURCE_BY_SCAN[scan]);

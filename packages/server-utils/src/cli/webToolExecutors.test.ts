@@ -74,12 +74,17 @@ vi.mock('@bike4mind/database', async orig => {
     },
     spendFreezeRepository: { findActiveForSubject: async () => null },
     withTransaction: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
-    newAccountSpendCapAdapters: {
-      adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
-      personalSpendSince: async () => [],
-    },
   };
 });
+vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', () => ({
+  newAccountSpendCapAdapters: {
+    adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
+    personalSpendSince: async () => [],
+  },
+}));
+vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
+  userLimitEventRepository: { record: vi.fn() },
+}));
 
 import { executeToolWithLogging, toolResultStatus } from './toolsHandler.shared';
 import { buildWebToolExecutors } from './webToolExecutors';

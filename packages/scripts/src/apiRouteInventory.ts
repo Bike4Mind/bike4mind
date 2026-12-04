@@ -63,7 +63,7 @@ export type ScopeTable = {
 };
 
 const ROUTE_FILE_PATTERN = /\.(ts|tsx)$/;
-const OPTIONAL_AUTH_PATTERN = /\b(optionalAuth|optionalJwtAuth)\b/;
+const OPTIONAL_AUTH_PATTERN = /\b(optionalAuth|optionalJwtAuth|createOptionalAuth)\b/;
 
 function parse(fileName: string, text: string): ts.SourceFile {
   return ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -669,6 +669,9 @@ export function isFallbackRoute(route: string): boolean {
   if (!isCatchAll(segments[segments.length - 1] ?? '')) return false;
   return segments.length === 2 || (segments.length === 3 && /^v\d+$/.test(segments[1]));
 }
+
+/** A call to an overlay route (`/api/premium-<name>/...`), served by gitignored stubs that the inventory leaves out. */
+export const isOverlayCallerPath = (caller: CallerPath) => caller[1]?.startsWith('premium-') === true;
 
 /** `['api', 'sessions', null]` -> `/api/sessions/:param`. */
 export const formatCallerPath = (caller: CallerPath) =>

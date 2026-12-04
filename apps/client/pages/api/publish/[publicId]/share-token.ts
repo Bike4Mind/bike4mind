@@ -1,8 +1,11 @@
+import { ApiKeyScope } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import {
   assertPublicationPublicLink,
   type PublicationPolicyContext,
 } from '@server/services/publish/organizationPolicy';
+import { mayManagePublication } from '@server/services/publish/publicationControl';
+import type { PublishScopeTier } from '@bike4mind/common';
 import {
   PublishedArtifact,
   liveShareTokenMatch,
@@ -73,6 +76,8 @@ export const MAX_SHARE_TOKEN_ENTRIES = 50;
 interface ShareTokenArtifactLean extends PublicationPolicyContext {
   publicId: string;
   ownerId: string;
+  tier: PublishScopeTier;
+  scopeId: string;
   shareTokens?: PublishedArtifactShareToken[];
   visibility?: string;
   accessGate?: unknown;
@@ -93,8 +98,8 @@ async function loadOwnedArtifact(req: Request, res: Response): Promise<ShareToke
     res.status(404).json({ error: 'Not found' });
     return null;
   }
-  if (artifact.ownerId !== String(req.user.id) && !req.user.isAdmin) {
-    res.status(403).json({ error: 'Only the owner may manage this share link' });
+  if (!(await mayManagePublication(artifact, req.user))) {
+    res.status(403).json({ error: "You don't have permission to manage this page" });
     return null;
   }
   return artifact;
@@ -224,7 +229,10 @@ function revokeStages(target: Record<string, unknown>, now: Date): Record<string
   ];
 }
 
-const handler = baseApi()
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ARTIFACTS_PUBLISH, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+})
   .get(async (req: Request, res: Response) => {
     // The body carries the capability tokens themselves, so it must never sit in a shared
     // cache. Set before the gate so the 400/401/403/404 bodies are covered too (same

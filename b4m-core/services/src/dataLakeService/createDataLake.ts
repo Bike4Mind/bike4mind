@@ -15,8 +15,9 @@ import {
   MAX_DATA_LAKE_SLUG_LENGTH,
   normalizeEntitlementKey,
   slugifyDataLakeName,
+  secureParameters,
+  BadRequestError,
 } from '@bike4mind/common';
-import { secureParameters, BadRequestError } from '@bike4mind/utils';
 import {
   TAG_PREFIX_UNAVAILABLE_CODE,
   collidesWithRegistryPrefix,

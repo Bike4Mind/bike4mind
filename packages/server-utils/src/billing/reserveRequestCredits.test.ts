@@ -45,21 +45,28 @@ vi.mock('../utils/errors', () => ({
   },
 }));
 vi.mock('@bike4mind/database', () => ({
-  cacheRepository: {},
   creditTransactionRepository: {},
   organizationRepository: { findById: orgFindById, incrementCredits: orgIncrement },
   userRepository: { findById: userFindById, incrementCredits: userIncrement },
   pendingCreditHoldRepository: { record: recordHold, claim: claimHold, markSettled, findSettlement },
   usageEventRepository: {},
   spendFreezeRepository: { findActiveForSubject: findActiveFreeze },
-  completionRunRepository: { claimBudget, releaseClaim },
   withTransaction,
   warmExchangeAttribution: async () => undefined,
+}));
+vi.mock('@bike4mind/database/models/billing/CompletionRunModel', () => ({
+  completionRunRepository: { claimBudget, releaseClaim },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({ cacheRepository: {} }));
+vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', () => ({
   // No samples and no settings rows: the spend cap reads defaults and never refuses here.
   newAccountSpendCapAdapters: {
     adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
     personalSpendSince: async () => [],
   },
+}));
+vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
+  userLimitEventRepository: { record: vi.fn() },
 }));
 const checkDailyCap = vi.hoisted(() => vi.fn());
 vi.mock('./freeTierDailyCapGate', () => ({ checkFreeTierDailySpendCap: checkDailyCap }));

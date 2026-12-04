@@ -13,18 +13,26 @@ const { mockListDataLakes, mockListAllDataLakes, mockGetRequestEntitlements, moc
 
 // toAccessContext is deliberately NOT mocked - the point of these tests is that
 // resolveAccessibleLakes goes through it, so the entitlement keys reach the DB filter.
-vi.mock('@bike4mind/services', () => ({
-  dataLakeService: { listDataLakes: mockListDataLakes, listAllDataLakes: mockListAllDataLakes },
-  fabFilesService: { search: vi.fn() },
+vi.mock('@bike4mind/services/dataLakeService/listDataLakes', () => ({
+  listDataLakes: mockListDataLakes,
+  listAllDataLakes: mockListAllDataLakes,
 }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/services/fabFileService/search', () => ({ search: vi.fn() }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { settings: true },
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({
   dataLakeAccessGrantRepository: { grants: true },
-  dataLakeRepository: {},
-  fabFileRepository: {},
-  projectRepository: {},
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
   userRepository: {},
-  // toAccessContext resolves the membership set (#1674) and the org-admin set (#1668) here.
+}));
+// toAccessContext resolves the membership set and the org-admin set here.
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: {
     findMembershipOrgIds: mockFindMembershipOrgIds,
     findIdsWithAdminRights: vi.fn().mockResolvedValue([]),

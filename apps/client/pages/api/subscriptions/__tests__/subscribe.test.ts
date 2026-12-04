@@ -32,6 +32,9 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: { update: (...args: unknown[]) => mockUserUpdate(...args) },
   paymentAttemptRepository: { recordCheckoutStart: (...args: unknown[]) => mockRecordCheckoutStart(...args) },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: { getSettingsValue: (...args: unknown[]) => mockGetSettingsValue(...args) },
+}));
 
 const mockFindUserSubByPrice = vi.fn();
 vi.mock('@bike4mind/server-utils/models/Subscription', () => ({

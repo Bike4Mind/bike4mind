@@ -888,8 +888,12 @@ describe('registerUpdates install', () => {
     quitAndInstall.mockClear();
   });
 
+  const FEED = 'https://example.com/releases/latest/download/';
+  const KEY = generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+
   it('installs silently and relaunches so Windows skips the setup wizard', async () => {
-    vi.stubEnv('B4M_UPDATE_FEED_URL', 'https://example.com/releases/latest/download/');
+    vi.stubEnv('B4M_UPDATE_FEED_URL', FEED);
+    vi.stubEnv('B4M_UPDATE_PUBLIC_KEYS', KEY);
     const { registerUpdates } = await import('./index');
     const { service, dispose } = registerUpdates({
       busy: () => ({ replying: 0, awaitingApproval: 0, background: 0 }),
@@ -901,5 +905,26 @@ describe('registerUpdates install', () => {
     dispose();
 
     expect(quitAndInstall).toHaveBeenCalledWith(true, true);
+  });
+
+  it.each([
+    ['no', ''],
+    ['an invalid', 'not-a-key'],
+  ])('leaves updates off for a feed with %s update key', async (_label, keys) => {
+    vi.stubEnv('B4M_UPDATE_FEED_URL', FEED);
+    vi.stubEnv('B4M_UPDATE_PUBLIC_KEYS', keys);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { autoUpdater } = await import('electron-updater');
+    vi.mocked(autoUpdater.setFeedURL).mockClear();
+    const { registerUpdates } = await import('./index');
+    const { service, dispose } = registerUpdates({
+      busy: () => ({ replying: 0, awaitingApproval: 0, background: 0 }),
+      prepareQuit: async () => {},
+    });
+    dispose();
+    warn.mockRestore();
+
+    expect(service.snapshot().status).toBe('unsupported');
+    expect(autoUpdater.setFeedURL).not.toHaveBeenCalled();
   });
 });

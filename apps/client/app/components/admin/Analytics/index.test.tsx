@@ -25,21 +25,29 @@ const mocks = vi.hoisted(() => {
   const acquisition = vi.fn((_url: string, _config?: unknown) =>
     Promise.resolve({ data: { status: 'rangeTooLong', maxDays: 93 } })
   );
+  const byCountry = vi.fn((_url: string, _config?: unknown) => Promise.resolve({ data: {} }));
   const get = vi.fn((url: string, config?: unknown) => {
+    if (url.endsWith('/by-country')) return byCountry(url, config);
     if (url.endsWith('/acquisition')) return acquisition(url, config);
     if (url.endsWith('/top-accounts')) return topAccounts(url, config);
     if (url.endsWith('/activation')) return funnel(url, config);
     return overview(url, config);
   });
-  return { get, overview, topAccounts, funnel, acquisition, download: vi.fn(), toastError: vi.fn() };
+  return { get, overview, topAccounts, funnel, acquisition, byCountry, download: vi.fn(), toastError: vi.fn() };
 });
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: mocks.get } }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: { isAdmin: true } }) }));
 vi.mock('@client/app/components/help/ContextHelpButton', () => ({ default: () => null }));
 vi.mock('sonner', () => ({ toast: { error: mocks.toastError } }));
 vi.mock('./analyticsExport', () => ({ downloadAnalyticsExport: mocks.download }));
 // The cohorts section fetches on its own and is tested in CohortsSection.test.tsx; here only what the page hands it.
 vi.mock('./CohortsSection', () => ({
   CohortsSection: ({ signups }: { signups: string }) => <div data-testid="cohorts-stub" data-signups={signups} />,
+}));
+
+// Rendered from its own data and tested in ByCountry/ByCountrySection.test.tsx; here only the measure the page hands it.
+vi.mock('./ByCountry/ByCountrySection', () => ({
+  ByCountrySection: ({ measure }: { measure: string }) => <div data-testid="by-country-stub" data-measure={measure} />,
 }));
 
 vi.mock('recharts', async importOriginal => {

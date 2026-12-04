@@ -95,6 +95,8 @@ export interface ToolBuilderDeps {
   sessionIncludeLibraryFiles?: ToolContext['sessionIncludeLibraryFiles'];
   /** Pre-authorized lake ids, forwarded to the tool context (see ToolContext.sessionPreauthorizedLakeIds). */
   sessionPreauthorizedLakeIds?: ToolContext['sessionPreauthorizedLakeIds'];
+  /** Followed lake ids, forwarded to the tool context (see ToolContext.followedLakeIds). */
+  followedLakeIds?: ToolContext['followedLakeIds'];
   /**
    * Sink for tool-internal LLM spend, forwarded to the tool context. The agent
    * executor wires this to fold nested tool generation into iteration billing (#630);
@@ -424,6 +426,7 @@ export function buildSharedTools(
     sessionLakeScopeExplicit,
     sessionIncludeLibraryFiles,
     sessionPreauthorizedLakeIds,
+    followedLakeIds,
     organizationId,
     authOrigin,
     apiKeyId,
@@ -450,6 +453,7 @@ export function buildSharedTools(
       sessionLakeScopeExplicit,
       sessionIncludeLibraryFiles,
       sessionPreauthorizedLakeIds,
+      followedLakeIds,
       organizationId,
       governingOrgModelPolicy: options.orgToolPolicy,
       authOrigin,

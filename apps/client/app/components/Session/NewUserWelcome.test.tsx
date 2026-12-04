@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -21,6 +21,10 @@ const { state, sendPrompt, setChatInputValue, logEvent } = vi.hoisted(() => ({
     emailVerified: true,
     signupGrant: undefined as SignupGrant | undefined,
     answerCost: { modelName: 'Claude Sonnet 5.5', creditsPerAnswer: 54 } as ModelAnswerCost | null,
+    serverSettings: [{ settingName: 'enforceCredits', settingValue: true }] as unknown[],
+    adminSettings: undefined as unknown[] | undefined,
+    sessionsFailed: false,
+    adminSettingsFailed: false,
     admissionCredits: 0 as number | null,
   },
   sendPrompt: vi.fn(() => Promise.resolve(true)),
@@ -28,7 +32,9 @@ const { state, sendPrompt, setChatInputValue, logEvent } = vi.hoisted(() => ({
   logEvent: vi.fn(),
 }));
 
-vi.mock('@client/app/components/tutorial/core/TutorialOffer', () => ({ TutorialOffer: () => null }));
+vi.mock('@client/app/components/tutorial/core/TutorialOffer', () => ({
+  TutorialOffer: () => <div data-testid="tutorial-offer" />,
+}));
 vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: () => ({
     currentUser: {
@@ -44,6 +50,7 @@ vi.mock('@client/app/hooks/data/sessions', () => ({
     data: { pages: [{ data: state.sessions }] },
     isSuccess: state.isSuccess,
     isFetching: state.isFetching,
+    isError: state.sessionsFailed,
   }),
 }));
 vi.mock('@client/app/hooks/data/settings', () => ({
@@ -52,7 +59,10 @@ vi.mock('@client/app/hooks/data/settings', () => ({
     if (key === 'signupUnlockPaymentHoldHours') return state.paymentHoldHours;
     return undefined;
   },
-  useSettingsFromServer: () => ({ data: undefined }),
+  useSettingsFromServer: () => ({ data: state.adminSettings, isError: state.adminSettingsFailed }),
+}));
+vi.mock('@client/app/contexts/UserSettingsContext', () => ({
+  useServerSettings: () => ({ serverSettings: state.serverSettings }),
 }));
 vi.mock('@client/app/hooks/useEffectiveCredits', () => ({
   useEffectiveCredits: (options?: { live?: boolean }) =>
@@ -72,6 +82,7 @@ vi.mock('@client/app/hooks/useChatInput', () => ({
 }));
 
 import NewUserWelcome from './NewUserWelcome';
+import { useTutorialPicker } from '../tutorial/core/tutorialPickerStore';
 import { STARTER_PROMPTS } from './newUserWelcomeModel';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -95,6 +106,11 @@ describe('NewUserWelcome', () => {
     state.emailVerified = true;
     state.signupGrant = undefined;
     state.answerCost = { modelName: 'Claude Sonnet 5.5', creditsPerAnswer: 54 };
+    state.serverSettings = [{ settingName: 'enforceCredits', settingValue: true }];
+    state.adminSettings = undefined;
+    state.sessionsFailed = false;
+    state.adminSettingsFailed = false;
+    useTutorialPicker.setState({ welcomeDeciding: false });
     state.admissionCredits = 0;
     sendPrompt.mockClear();
     setChatInputValue.mockClear();
@@ -300,6 +316,102 @@ describe('NewUserWelcome', () => {
     unmount();
     renderWelcome();
     expect(screen.queryByTestId('new-user-welcome')).not.toBeInTheDocument();
+  });
+
+  describe('while it decides whether to show', () => {
+    const deciding = () => useTutorialPicker.getState().welcomeDeciding;
+    const seenByEarlierEffect: boolean[] = [];
+    // Sits before the welcome in the tree, as ModalManager does, so its passive effect runs before the welcome's.
+    const EarlierInTree = () => {
+      useEffect(() => {
+        seenByEarlierEffect.push(deciding());
+      });
+      return null;
+    };
+    const tree = () => (
+      <CssVarsProvider theme={appTheme}>
+        <EarlierInTree />
+        <NewUserWelcome />
+      </CssVarsProvider>
+    );
+    beforeEach(() => {
+      seenByEarlierEffect.length = 0;
+    });
+
+    it('claims the first screen while the notebooks load, before passive effects of the same commit run', () => {
+      state.isSuccess = false;
+      render(tree());
+      expect(seenByEarlierEffect[0]).toBe(true);
+      expect(deciding()).toBe(true);
+    });
+
+    it('lets go once the notebooks show a returning user', () => {
+      state.isSuccess = false;
+      const { rerender } = render(tree());
+      state.isSuccess = true;
+      state.sessions = [{ id: 's1' }];
+      rerender(tree());
+      expect(deciding()).toBe(false);
+    });
+
+    it('keeps the claim while it would show but the admin settings have not been folded in', () => {
+      state.serverSettings = [];
+      const { rerender } = render(tree());
+      expect(deciding()).toBe(true);
+
+      state.adminSettings = [{ settingName: 'enforceCredits', settingValue: true }];
+      rerender(tree());
+      expect(deciding()).toBe(true);
+
+      state.serverSettings = state.adminSettings;
+      rerender(tree());
+      expect(deciding()).toBe(false);
+    });
+
+    it('lets go when the notebooks or the admin settings fail to load', () => {
+      state.isSuccess = false;
+      state.sessionsFailed = true;
+      const { rerender } = render(tree());
+      expect(deciding()).toBe(false);
+
+      state.isSuccess = true;
+      state.sessionsFailed = false;
+      state.serverSettings = [];
+      rerender(tree());
+      expect(deciding()).toBe(true);
+
+      state.adminSettingsFailed = true;
+      rerender(tree());
+      expect(deciding()).toBe(false);
+    });
+
+    it('does not claim when the server has no admin settings to wait for', () => {
+      state.serverSettings = [];
+      state.adminSettings = [];
+      render(tree());
+      expect(deciding()).toBe(false);
+    });
+
+    it('does not claim once dismissed, and lets go when it unmounts', () => {
+      state.isSuccess = false;
+      const { unmount } = render(tree());
+      expect(deciding()).toBe(true);
+      unmount();
+      expect(deciding()).toBe(false);
+
+      localStorage.setItem('newUserWelcomeDismissed:user-1', '1');
+      render(tree());
+      expect(deciding()).toBe(false);
+    });
+  });
+
+  // The offer arrives about 1.5 s after the card. The splash column is anchored at the top, so a block placed
+  // after the starters can only push content beneath them; placed above, it would move them under the cursor.
+  it('keeps the tour offer below the starter prompts', () => {
+    renderWelcome();
+    const prompts = screen.getAllByTestId(/^new-user-welcome-prompt-/);
+    const offer = screen.getByTestId('tutorial-offer');
+    expect(prompts[prompts.length - 1].compareDocumentPosition(offer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('links to the privacy page for data handling', () => {

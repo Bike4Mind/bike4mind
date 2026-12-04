@@ -1,5 +1,4 @@
-import { ApiKeyScopeValue, IUserApiKeyRepository } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
+import { ApiKeyScopeValue, IUserApiKeyRepository, NotFoundError, secureParameters } from '@bike4mind/common';
 import { randomBytes } from 'crypto';
 import { z } from 'zod';
 import { assertNoScopeEscalation } from './assertNoScopeEscalation';

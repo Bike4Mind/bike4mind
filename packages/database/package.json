@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/database",
-  "version": "0.4.39",
+  "version": "0.4.40",
   "private": true,
   "type": "module",
   "main": "dist/index.mjs",
@@ -45,6 +45,26 @@
     "./hearth": {
       "types": "./dist/models/hearth/index.d.mts",
       "default": "./dist/models/hearth/index.mjs"
+    },
+    "./models/*": {
+      "types": "./dist/models/*.d.mts",
+      "default": "./dist/models/*.mjs"
+    },
+    "./connect": {
+      "types": "./dist/priceCatalogBootstrap.d.mts",
+      "default": "./dist/priceCatalogBootstrap.mjs"
+    },
+    "./ability": {
+      "types": "./dist/utils/ability.d.mts",
+      "default": "./dist/utils/ability.mjs"
+    },
+    "./uniqueIndexes": {
+      "types": "./dist/utils/uniqueIndexes.d.mts",
+      "default": "./dist/utils/uniqueIndexes.mjs"
+    },
+    "./mongoose": {
+      "types": "./dist/mongoose.d.mts",
+      "default": "./dist/mongoose.mjs"
     }
   },
   "scripts": {

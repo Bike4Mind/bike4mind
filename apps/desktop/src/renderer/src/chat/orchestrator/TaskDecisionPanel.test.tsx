@@ -56,6 +56,7 @@ it('renders effective catalog names and acceptance evidence, then sends a concre
     workerTask: task(),
   });
   taskAction.mockResolvedValue({
+    id: 'child',
     workerTask: { ...task(), state: { ...task().state, accepted: true, assessment: 'Reviewed the evidence' } },
   });
   await themed.render(<TaskDecisionPanel agent={agent} />);
@@ -120,6 +121,7 @@ it('shows disproven assumptions and denies an upgrade without starting another a
     },
   });
   taskAction.mockResolvedValue({
+    id: 'child',
     workerTask: {
       ...pending,
       state: {

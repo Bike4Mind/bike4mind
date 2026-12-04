@@ -18,8 +18,10 @@ const { loadShadowTierSettingsMock } = vi.hoisted(() => ({
 }));
 vi.mock('@bike4mind/services/llm/shadowTier', () => ({ loadShadowTierSettings: loadShadowTierSettingsMock }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
   cacheRepository: {
     tryIncrementWithinLimitFixedWindow: vi.fn(async (key: string, limit: number, ttlMs: number) => {
       const existing = store.get(key);

@@ -2,12 +2,18 @@ import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TutorialStep } from '@bike4mind/common';
 import type { TutorialStepProps } from '../types';
-import { GuidedPointStep } from './GuidedPointStep';
+import { freeName, GuidedPointStep, SIDE_MENU_BUTTON_ANCHOR } from './GuidedPointStep';
 
 let pathname = '/projects';
+let phone = false;
+vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsMobile: () => phone }));
 vi.mock('@tanstack/react-router', () => ({
   useLocation: ({ select }: { select: (location: { pathname: string }) => unknown }) => select({ pathname }),
 }));
+
+let joinedProjects: { data?: { name: string }[]; isFetchedAfterMount: boolean } = { isFetchedAfterMount: false };
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: { id: 'user-1' } }) }));
+vi.mock('@client/app/hooks/data/projects', () => ({ useGetJoinedProjects: () => joinedProjects }));
 
 function props(params: TutorialStep['params'], overrides: Partial<TutorialStepProps> = {}): TutorialStepProps {
   return {
@@ -32,6 +38,7 @@ const addElement = (tag: string, testid: string) => {
 describe('GuidedPointStep', () => {
   beforeEach(() => {
     pathname = '/projects';
+    phone = false;
   });
   afterEach(() => {
     document.body.innerHTML = '';
@@ -153,6 +160,54 @@ describe('GuidedPointStep', () => {
       });
       expect(input.value).toBe('Mine');
     });
+
+    describe('uniqueAmong projects', () => {
+      const fill = { testid: 'name-input', value: 'Website refresh', uniqueAmong: 'projects' };
+
+      it('waits for the project list before filling', async () => {
+        joinedProjects = { data: [{ name: 'Website refresh' }], isFetchedAfterMount: false };
+        render(<GuidedPointStep {...props({ fill })} />);
+        const { wrapper, input } = addWrappedInput();
+        await act(async () => {
+          document.body.appendChild(wrapper);
+        });
+        expect(input.value).toBe('');
+      });
+
+      it('fills the sample name when no project has it', async () => {
+        joinedProjects = { data: [{ name: 'Other' }], isFetchedAfterMount: true };
+        render(<GuidedPointStep {...props({ fill })} />);
+        const { wrapper, input } = addWrappedInput();
+        await act(async () => {
+          document.body.appendChild(wrapper);
+        });
+        expect(input.value).toBe('Website refresh');
+      });
+
+      it('fills a free suffixed name when an earlier run left the sample project', async () => {
+        joinedProjects = {
+          data: [{ name: 'Website refresh' }, { name: 'Website refresh 2' }],
+          isFetchedAfterMount: true,
+        };
+        render(<GuidedPointStep {...props({ fill })} />);
+        const { wrapper, input } = addWrappedInput();
+        await act(async () => {
+          document.body.appendChild(wrapper);
+        });
+        expect(input.value).toBe('Website refresh 3');
+      });
+    });
+  });
+
+  describe('freeName', () => {
+    it('keeps the base when it is free', () => {
+      expect(freeName('Website refresh', ['website refresh'])).toBe('Website refresh');
+    });
+
+    it('takes the first free suffix', () => {
+      expect(freeName('A', ['A', 'A 3'])).toBe('A 2');
+      expect(freeName('A', ['A', 'A 2', 'A 3'])).toBe('A 4');
+    });
   });
 
   describe('ringFile', () => {
@@ -169,6 +224,51 @@ describe('GuidedPointStep', () => {
       render(<GuidedPointStep {...p} />);
       await act(async () => undefined);
       expect(vi.mocked(p.setAnchor).mock.calls.at(-1)?.[0]).toBe('file-browser-list-item');
+    });
+  });
+
+  describe('inSideMenu', () => {
+    const menuButton = (expanded: boolean) => {
+      const button = addElement('button', SIDE_MENU_BUTTON_ANCHOR);
+      button.setAttribute('aria-expanded', String(expanded));
+      return button;
+    };
+
+    it('rings the menu button on a phone while the side menu is closed', () => {
+      phone = true;
+      menuButton(false);
+      const p = props({ inSideMenu: true });
+      render(<GuidedPointStep {...p} />);
+      expect(p.setAnchor).toHaveBeenLastCalledWith(SIDE_MENU_BUTTON_ANCHOR, { scope: undefined });
+      // The runner reads `'scope' in options`, so the key has to be present, not merely undefined.
+      expect(vi.mocked(p.setAnchor).mock.calls.at(-1)?.[1]).toHaveProperty('scope');
+    });
+
+    it('hands back to the step anchor once the user opens the side menu', async () => {
+      phone = true;
+      const button = menuButton(false);
+      const p = props({ inSideMenu: true });
+      render(<GuidedPointStep {...p} />);
+      await act(async () => {
+        button.setAttribute('aria-expanded', 'true');
+      });
+      expect(p.setAnchor).toHaveBeenLastCalledWith(undefined, undefined);
+    });
+
+    it('leaves the step anchor alone on a phone with the side menu already open', () => {
+      phone = true;
+      menuButton(true);
+      const p = props({ inSideMenu: true });
+      render(<GuidedPointStep {...p} />);
+      expect(p.setAnchor).not.toHaveBeenCalledWith(SIDE_MENU_BUTTON_ANCHOR, expect.anything());
+    });
+
+    it('leaves the step anchor alone on desktop, where the side menu shows', () => {
+      // The phone header stays in the page on desktop, hidden by CSS, with the side menu marked closed.
+      menuButton(false);
+      const p = props({ inSideMenu: true });
+      render(<GuidedPointStep {...p} />);
+      expect(p.setAnchor).not.toHaveBeenCalled();
     });
   });
 });

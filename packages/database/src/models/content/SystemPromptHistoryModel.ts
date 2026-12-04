@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { IAdminSystemPromptHistory, IAdminSystemPromptHistoryDocument } from '@bike4mind/common';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import { SYSTEM_PROMPT_MAX_CONTENT_LENGTH, SYSTEM_PROMPT_MAX_DESCRIPTION_LENGTH } from './systemPromptLimits';

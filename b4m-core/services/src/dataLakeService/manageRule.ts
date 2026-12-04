@@ -5,7 +5,7 @@ import type {
   LakeAuditPrincipal,
   LakeManageRung,
 } from '@bike4mind/common';
-import { normalizeId } from '@bike4mind/utils';
+import { normalizeId } from '@bike4mind/utils/normalizeId';
 
 /**
  * The acting principal for a write/manage decision - resolved from auth, never the body.

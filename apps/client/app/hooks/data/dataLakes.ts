@@ -10,6 +10,7 @@ import type {
   IDataLakeResearchConfigResponse,
   ResearchSource,
   IDataLakeResearchRunDocument,
+  LakeFeedPage,
   ResearchRunTrigger,
   ResearchScheduleCadence,
   ResearchItemRule,
@@ -36,6 +37,8 @@ import type {
   LakeConfigHistoryView,
   LakeConfigUndoResult,
   ManageableDataLakeConfig,
+  IDataLakeDocument,
+  DataLakeViewer,
   RetrievabilityLabeledDataLake,
   TaxonomyTag,
   TransitionalDataLakeSummary,
@@ -148,6 +151,78 @@ export function useGetDataLakes(
     refetchOnWindowFocus: opts?.refetchOnWindowFocus ?? false,
     staleTime: opts?.staleTime ?? 1000 * 60 * 2,
   });
+}
+
+/** One lake as GET /api/data-lakes/:id returns it: the (possibly redacted) document plus the caller's rights. */
+export type DataLakeWithViewer = IDataLakeDocument & { viewer: DataLakeViewer };
+
+/** One lake for the lake page. A lake the caller cannot read answers 404, which the page shows as not-found. */
+export function useGetDataLake(lakeId: string, enabled = true) {
+  const impersonating = useAccessToken(s => s.impersonating);
+  return useQuery({
+    queryKey: dataLakeKeys.one(lakeId),
+    enabled: enabled && !!lakeId && !impersonating,
+    retry: false,
+    queryFn: async () => {
+      const response = await api.get<DataLakeWithViewer>(`/api/data-lakes/${encodeURIComponent(lakeId)}`);
+      return response.data;
+    },
+    refetchOnWindowFocus: false,
+  });
+}
+
+const LAKE_FEED_MAX_EMPTY_AUTO_FETCHES = 5;
+
+/**
+ * One lake's What is new feed, newest first, one keyset page at a time. The server projects it per
+ * viewer, so a reader's pages never carry run detail or the pinned pending count.
+ */
+export function useLakeFeed(lakeId: string | null, opts?: { enabled?: boolean }) {
+  const enabled = !!lakeId && (opts?.enabled ?? true);
+  const query = useInfiniteQuery({
+    queryKey: dataLakeKeys.feed(lakeId ?? ''),
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) => {
+      const { data } = await api.get<LakeFeedPage>(`/api/data-lakes/${encodeURIComponent(lakeId ?? '')}/feed`, {
+        params: pageParam ? { before: pageParam } : undefined,
+      });
+      return data;
+    },
+    getNextPageParam: lastPage => (lastPage.hasMore ? lastPage.nextCursor : undefined),
+    enabled,
+    retry: false,
+    staleTime: 1000 * 30,
+    refetchOnWindowFocus: false,
+  });
+  const items = useMemo(() => query.data?.pages.flatMap(page => page.items) ?? [], [query.data]);
+
+  // The server can answer an empty page that still has older items (rows it skipped), so walk
+  // past empty pages on the caller's behalf, a few at most.
+  // While items are empty every loaded page after the first was an automatic fetch (or a manual one).
+  const emptyWithMore = enabled && !!query.data && items.length === 0 && !!query.hasNextPage;
+  const autoCapReached = emptyWithMore && (query.data?.pages.length ?? 0) > LAKE_FEED_MAX_EMPTY_AUTO_FETCHES;
+  const autoFetching = emptyWithMore && !autoCapReached && !query.isError;
+  const { fetchNextPage, isFetching } = query;
+  useEffect(() => {
+    if (!autoFetching || isFetching) return;
+    void fetchNextPage();
+  }, [autoFetching, isFetching, fetchNextPage]);
+
+  let firstPageEmpty: boolean | undefined;
+  if (query.data) {
+    if (items.length > 0) firstPageEmpty = false;
+    else if (!query.hasNextPage || autoCapReached) firstPageEmpty = true;
+  }
+  return {
+    ...query,
+    items,
+    pinned: query.data?.pages[0]?.pinned,
+    firstPageEmpty,
+    autoFetching,
+    hasMore: query.hasNextPage,
+    loadMore: query.fetchNextPage,
+    isLoadingMore: query.isFetchingNextPage,
+  };
 }
 
 /**
@@ -829,6 +904,40 @@ export function useBrowsePublicDataLakes(search: string) {
     // Keep prior pages visible while a new search query resolves (no flash to empty).
     placeholderData: keepPreviousData,
   });
+}
+
+/**
+ * Follow or unfollow a public lake. Following adds it to the caller's lake list and unscoped
+ * retrieval (while EnableLakeFollow is on), so both the list and the Discover cards refresh.
+ */
+function useLakeFollowMutation(follow: boolean) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id }: { id: string; name?: string }) => {
+      const url = `/api/data-lakes/${id}/follow`;
+      const response = follow ? await api.post(url) : await api.delete(url);
+      return response.data;
+    },
+    onSuccess: (_data, { name }) => {
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.list });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.publicRoot });
+      const lake = name ? `"${name}"` : 'lake';
+      toast.success(follow ? `Following ${lake}` : `Unfollowed ${lake}`);
+    },
+    onError: (error: Error) => {
+      toast.error(
+        serverRefusalMessage(error) || error.message || (follow ? 'Failed to follow lake' : 'Failed to unfollow lake')
+      );
+    },
+  });
+}
+
+export function useFollowDataLake() {
+  return useLakeFollowMutation(true);
+}
+
+export function useUnfollowDataLake() {
+  return useLakeFollowMutation(false);
 }
 
 type LifecycleAction = 'archive' | 'unarchive' | 'restore' | 'delete' | 'cleanup' | 'promote' | 'demote';
@@ -3089,6 +3198,8 @@ export function useDataLakeResearchRuns(dataLakeId: string | null, opts?: { enab
     // Also the configs: a scheduled run settling is what changes `lastRunAt` and
     // `lastScheduledOutcome`, and there is no other client event to hang that refetch on either.
     queryClient.invalidateQueries({ queryKey: dataLakeKeys.researchConfigs(dataLakeId) });
+    // A run reaches the feed only once finished, and with what it admitted.
+    queryClient.invalidateQueries({ queryKey: dataLakeKeys.feed(dataLakeId) });
   }, [anyInFlight, dataLakeId, queryClient]);
 
   return { ...query, isForbidden: isPermissionRejection(query.error) };

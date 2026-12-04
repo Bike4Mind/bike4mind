@@ -309,6 +309,19 @@ export function PanelRightIcon() {
   );
 }
 
+/** Agent View's composer toggle: a panel with its bottom row marked off, filled while that row is shown. */
+export function PanelBottomIcon({ shown }: { shown: boolean }) {
+  return (
+    <Glyph>
+      <rect x="2" y="3" width="12" height="10" rx="2" />
+      <path d="M2 9.5h12" />
+      {shown && (
+        <path d="M2.5 9.5h11v1.5a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z" fill="currentColor" stroke="none" />
+      )}
+    </Glyph>
+  );
+}
+
 /** The Tavern view: a tankard. */
 export function TavernIcon() {
   return (
@@ -669,6 +682,16 @@ export function PullRequestIcon({ size }: { size?: number } = {}) {
       <circle cx="4.5" cy="12.2" r="1.6" />
       <circle cx="11.5" cy="12.2" r="1.6" />
       <path d="M4.5 5.4v5.2M11.5 10.6V6.5a2 2 0 00-2-2H7.5M8.8 3.2 7.5 4.5l1.3 1.3" />
+    </Glyph>
+  );
+}
+
+/** A pull request someone else wrote that this conversation reviews: an eye, so it never reads as the user's own PR. */
+export function ReviewPullRequestIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8Z" />
+      <circle cx="8" cy="8" r="2" />
     </Glyph>
   );
 }

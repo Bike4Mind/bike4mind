@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import {
   IOrgGitHubConnectionDocument,
   IOrgGitHubConnectionRepository,
@@ -21,6 +22,7 @@ import BaseRepository from '@bike4mind/db-core';
 const OrgGitHubConnectionSchema = new Schema<IOrgGitHubConnectionDocument>(
   {
     organizationId: { type: String, default: null },
+    name: { type: String },
     connectionType: {
       type: String,
       enum: ['github_app', 'service_account'],
@@ -78,9 +80,8 @@ OrgGitHubConnectionSchema.index(
   { organizationId: 1 },
   {
     unique: true,
-    sparse: true,
     name: 'org_github_connection_org_id',
-    partialFilterExpression: { organizationId: { $ne: null } },
+    partialFilterExpression: { organizationId: { $type: 'string' } },
   }
 );
 
@@ -96,6 +97,18 @@ export const OrgGitHubConnection: IOrgGitHubConnectionModel =
   mongoose.models.OrgGitHubConnection ??
   model<IOrgGitHubConnectionDocument>('OrgGitHubConnection', OrgGitHubConnectionSchema);
 
+const hasOrgId = (organizationId: string | null | undefined): organizationId is string =>
+  typeof organizationId === 'string' && organizationId.length > 0;
+
+const PLATFORM_CONNECTION_FILTER = {
+  organizationId: null,
+  isSystemDefault: false,
+  connectionType: 'github_app',
+  name: { $type: 'string', $ne: '' },
+} as const;
+
+const CREDENTIAL_FIELDS = '+privateKey +accessToken +cachedAccessToken';
+
 class OrgGitHubConnectionRepository
   extends BaseRepository<IOrgGitHubConnectionDocument & IMongoDocument>
   implements IOrgGitHubConnectionRepository
@@ -105,6 +118,7 @@ class OrgGitHubConnectionRepository
    * Use this for operational queries where disabled connections should be invisible
    */
   async findByOrganizationId(organizationId: string): Promise<(IOrgGitHubConnectionDocument & IMongoDocument) | null> {
+    if (!hasOrgId(organizationId)) return null;
     return this.findOne({ organizationId, enabled: true });
   }
 
@@ -115,6 +129,7 @@ class OrgGitHubConnectionRepository
   async findByOrganizationIdAny(
     organizationId: string
   ): Promise<(IOrgGitHubConnectionDocument & IMongoDocument) | null> {
+    if (!hasOrgId(organizationId)) return null;
     return this.findOne({ organizationId });
   }
 
@@ -124,6 +139,7 @@ class OrgGitHubConnectionRepository
   async findByOrganizationIdWithCredentials(
     organizationId: string
   ): Promise<(IOrgGitHubConnectionDocument & IMongoDocument) | null> {
+    if (!hasOrgId(organizationId)) return null;
     const result = await this.model
       .findOne({ organizationId, enabled: true })
       .select('+privateKey +accessToken +cachedAccessToken');
@@ -137,6 +153,7 @@ class OrgGitHubConnectionRepository
   async findByOrganizationIdAnyWithCredentials(
     organizationId: string
   ): Promise<(IOrgGitHubConnectionDocument & IMongoDocument) | null> {
+    if (!hasOrgId(organizationId)) return null;
     const result = await this.model.findOne({ organizationId }).select('+privateKey +accessToken +cachedAccessToken');
     return result?.toJSON() || null;
   }
@@ -150,12 +167,45 @@ class OrgGitHubConnectionRepository
     filter: { organizationId: string },
     update: Record<string, unknown>
   ): Promise<(IOrgGitHubConnectionDocument & IMongoDocument) | null> {
+    if (!hasOrgId(filter.organizationId)) return null;
     const result = await this.model.findOneAndUpdate(
       filter,
       { $set: update },
       { new: false } // Return document before update for change tracking
     );
     return result?.toJSON() || null;
+  }
+
+  /**
+   * List named platform connections (no credentials), including disabled ones
+   */
+  async listPlatformConnections(): Promise<(IOrgGitHubConnectionDocument & IMongoDocument)[]> {
+    return this.find(PLATFORM_CONNECTION_FILTER, { sort: { createdAt: 1 } });
+  }
+
+  /**
+   * Find a named platform connection by id. Null for the system default and org rows.
+   */
+  async findPlatformConnectionById(id: string): Promise<(IOrgGitHubConnectionDocument & IMongoDocument) | null> {
+    if (!mongoose.isObjectIdOrHexString(id)) return null;
+    return this.findOne({ _id: id, ...PLATFORM_CONNECTION_FILTER });
+  }
+
+  async findPlatformConnectionByIdWithCredentials(
+    id: string
+  ): Promise<(IOrgGitHubConnectionDocument & IMongoDocument) | null> {
+    if (!mongoose.isObjectIdOrHexString(id)) return null;
+    const result = await this.model.findOne({ _id: id, ...PLATFORM_CONNECTION_FILTER }).select(CREDENTIAL_FIELDS);
+    return result?.toJSON() || null;
+  }
+
+  /**
+   * Find named platform connections sharing a GitHub App id, with credentials included
+   */
+  async findPlatformConnectionsByAppId(appId: string): Promise<(IOrgGitHubConnectionDocument & IMongoDocument)[]> {
+    if (typeof appId !== 'string' || appId.length === 0) return [];
+    const results = await this.model.find({ appId, ...PLATFORM_CONNECTION_FILTER }).select(CREDENTIAL_FIELDS);
+    return results.map(r => r.toJSON());
   }
 
   /**

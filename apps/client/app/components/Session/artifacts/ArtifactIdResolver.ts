@@ -131,6 +131,19 @@ function lookupArtifactId(type: string, identifier: string, sessionId?: string):
 }
 
 /**
+ * The session's database id for this identifier: the cached one, else the lookup the cards share,
+ * which caches a found row. Null while no row exists yet.
+ */
+export function findArtifactIdForIdentifier(
+  type: string,
+  identifier: string,
+  sessionId?: string
+): Promise<string | null> {
+  const cachedId = getCachedArtifactId(type, identifier, sessionId);
+  return cachedId ? Promise.resolve(cachedId) : lookupArtifactId(type, identifier, sessionId);
+}
+
+/**
  * Resolve artifact IDs with caching and deduplication.
  *
  * Design decisions (fixes React error 185, Maximum update depth exceeded):

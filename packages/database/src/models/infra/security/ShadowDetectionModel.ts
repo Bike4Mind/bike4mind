@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema, Types } from 'mongoose';
 import { createHash } from 'node:crypto';
 import {
@@ -109,6 +110,7 @@ const VerdictEntrySchema = new Schema<ShadowDetectionVerdictEntry>(
     reviewedAt: { type: Date, required: true },
     source: { type: String, enum: SHADOW_DETECTION_VERDICT_SOURCES },
     accountId: { type: String },
+    batchId: { type: String },
   },
   { _id: false }
 );
@@ -243,6 +245,19 @@ export type BulkShadowDetectionVerdictResult = {
   failed: string[];
 };
 
+export type BulkBatchGradeResult = {
+  graded: ShadowDetectionItem[];
+  /** Ids already reading confirmed_abuse; left as they are. */
+  alreadyConfirmed: string[];
+  /** Records changed since they were selected, at their current state; not graded. */
+  conflicts: ShadowDetectionItem[];
+  /** Ids naming none of the batch's accounts in the action's state; not graded. */
+  unrelated: string[];
+  missing: string[];
+  /** Ids whose write threw; their state is unknown. */
+  failed: string[];
+};
+
 export type AccountStatusVerdictInput = {
   userId: string;
   /** The suspend or reinstate reason, as audited. */
@@ -324,6 +339,7 @@ const toItem = (doc: LeanShadowDetection): ShadowDetectionItem => {
       reviewedAt: entry.reviewedAt,
       ...(entry.source ? { source: entry.source } : {}),
       ...(entry.accountId ? { accountId: entry.accountId } : {}),
+      ...(entry.batchId ? { batchId: entry.batchId } : {}),
     })),
     revision: doc.revision ?? 0,
   };
@@ -631,15 +647,18 @@ class ShadowDetectionRepository {
   }
 
   /**
-   * Ungraded detections recorded at or after `since`, newest first. `excludeDetectors` filters in
-   * the query, so excluded detectors never take a slot from the `limit`.
+   * Ungraded detections recorded at or after `since` (and before `until`, when set), newest first.
+   * `excludeDetectors` filters in the query, so excluded detectors never take a slot from the `limit`.
    */
   async listUnreviewedSince(
     since: Date,
     limit: number,
-    options: { excludeDetectors?: readonly ShadowDetector[] } = {}
+    options: { excludeDetectors?: readonly ShadowDetector[]; until?: Date } = {}
   ): Promise<ShadowDetectionItem[]> {
-    const filter: Record<string, unknown> = { verdict: null, detectedAt: { $gte: since } };
+    const filter: Record<string, unknown> = {
+      verdict: null,
+      detectedAt: options.until ? { $gte: since, $lt: options.until } : { $gte: since },
+    };
     if (options.excludeDetectors?.length) filter.detector = { $nin: [...options.excludeDetectors] };
     const docs = await ShadowDetectionModel.find(filter)
       .sort({ detectedAt: -1, _id: -1 })
@@ -830,6 +849,107 @@ class ShadowDetectionRepository {
       if (updated) reverted.push(toItem(updated));
     }
     return reverted;
+  }
+
+  /**
+   * Grades confirmed_abuse as part of a users bulk batch that suspended or contained the accounts. Each
+   * entry is a review stamped with `batchId`, so the batch's undo can remove it (revertBatchGrades).
+   * Conditional on each item's revision: a record changed since it was selected is a conflict, left
+   * ungraded. A record already reading confirmed_abuse is skipped, neither graded nor a conflict.
+   */
+  async gradeForBulkBatch(input: {
+    items: { id: string; expectedRevision: number }[];
+    /** A record is graded only when it names at least one of these accounts. */
+    userIds: string[];
+    reason: string;
+    reviewerId: string;
+    batchId: string;
+    onError: (id: string, error: unknown) => void;
+  }): Promise<BulkBatchGradeResult> {
+    const result: BulkBatchGradeResult = {
+      graded: [],
+      alreadyConfirmed: [],
+      conflicts: [],
+      unrelated: [],
+      missing: [],
+      failed: [],
+    };
+    const userIds = new Set(input.userIds);
+    for (const { id, expectedRevision } of input.items) {
+      if (!Types.ObjectId.isValid(id)) {
+        result.missing.push(id);
+        continue;
+      }
+      try {
+        const entry: ShadowDetectionVerdictEntry = {
+          verdict: 'confirmed_abuse',
+          reason: input.reason,
+          reviewerId: input.reviewerId,
+          reviewedAt: new Date(),
+          source: 'review',
+          batchId: input.batchId,
+        };
+        const updated = await ShadowDetectionModel.findOneAndUpdate(
+          { _id: id, revision: expectedRevision, verdict: { $ne: 'confirmed_abuse' }, userIds: { $in: input.userIds } },
+          { $push: { verdicts: entry }, $set: { verdict: 'confirmed_abuse' }, $inc: { revision: 1 } },
+          { new: true, runValidators: true }
+        ).lean<LeanShadowDetection>();
+        if (updated) {
+          result.graded.push(toItem(updated));
+          continue;
+        }
+        const current = await ShadowDetectionModel.findById(id).lean<LeanShadowDetection>();
+        if (!current) result.missing.push(id);
+        else if (!(current.userIds ?? []).some(userId => userIds.has(userId))) result.unrelated.push(id);
+        else if (current.verdict === 'confirmed_abuse') result.alreadyConfirmed.push(id);
+        else result.conflicts.push(toItem(current));
+      } catch (error) {
+        result.failed.push(id);
+        input.onError(id, error);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Undoes gradeForBulkBatch: on every record whose latest entry is that batch's grade, removes the
+   * entry and restores the verdict before it (null when it had none). A record graded again since keeps
+   * its later verdict. Each write is conditional on the revision read and retried once on a race;
+   * records still racing come back in `raced`, left graded.
+   */
+  async revertBatchGrades(batchId: string): Promise<{ reverted: ShadowDetectionItem[]; raced: string[] }> {
+    // A record this batch still owns reads confirmed_abuse, so the detector+verdict index bounds the scan.
+    const candidates = await ShadowDetectionModel.find({
+      detector: { $in: SHADOW_DETECTORS },
+      verdict: 'confirmed_abuse',
+      'verdicts.batchId': batchId,
+    }).lean<LeanShadowDetection[]>();
+    const reverted: ShadowDetectionItem[] = [];
+    const raced: string[] = [];
+    for (const candidate of candidates) {
+      let doc: LeanShadowDetection | null = candidate;
+      let done = false;
+      for (let attempt = 0; attempt < 2 && doc && !done; attempt++) {
+        const entries = doc.verdicts ?? [];
+        if (entries.at(-1)?.batchId !== batchId) {
+          done = true;
+          break;
+        }
+        const updated: LeanShadowDetection | null = await ShadowDetectionModel.findOneAndUpdate(
+          { _id: doc._id, revision: doc.revision },
+          { $pop: { verdicts: 1 }, $set: { verdict: entries.at(-2)?.verdict ?? null }, $inc: { revision: 1 } },
+          { new: true, runValidators: true }
+        ).lean<LeanShadowDetection>();
+        if (updated) {
+          reverted.push(toItem(updated));
+          done = true;
+        } else {
+          doc = await ShadowDetectionModel.findById(candidate._id).lean<LeanShadowDetection>();
+        }
+      }
+      if (!done && doc) raced.push(candidate._id.toString());
+    }
+    return { reverted, raced };
   }
 
   /** Drops records that name an account other than `userId` that is still suspended. */

@@ -9,7 +9,7 @@
  * Production, dev, shared-dev and previews keep whatever the deployer exports. Any explicit
  * MAIL_TRANSPORT / SES_* value wins, so MAIL_TRANSPORT=smtp is the opt-out.
  */
-import { PRODUCTION_STAGES } from '@bike4mind/infra';
+import { PRODUCTION_STAGES, isPreviewStageName } from '@bike4mind/infra';
 
 export type PersonalMailDefaultsResult = 'applied' | 'skipped-stage' | 'skipped-explicit' | 'skipped-missing';
 
@@ -18,12 +18,10 @@ const EXPLICIT_KEYS = ['MAIL_TRANSPORT', 'SES_IDENTITY', 'SES_CONFIGURATION_SET'
 // shared-dev is a permanent team stage (sst.config.ts), so it opts in explicitly like dev.
 const NON_PERSONAL_STAGES = ['shared-dev'];
 
-// Preview test must stay in sync with isPreviewStage in infra/constants.ts, which reads $app and so
-// cannot load here.
 export const isPersonalMailStage = (stage: string, env: NodeJS.ProcessEnv): boolean =>
   !PRODUCTION_STAGES.includes(stage) &&
   !NON_PERSONAL_STAGES.includes(stage) &&
-  !(env.IS_PREVIEW === 'true' || /^pr\d+$/.test(stage));
+  !(env.IS_PREVIEW === 'true' || isPreviewStageName(stage));
 
 export const personalMailParameterNames = (appName: string) => ({
   configurationSet: `/${appName}/shared/mail/ses-configuration-set`,

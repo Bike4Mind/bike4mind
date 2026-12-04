@@ -8,8 +8,9 @@ import {
   type AuthStrategy,
   type IUserDocument,
 } from '@bike4mind/common';
-import { passkeyCredentialRepository, type ITrustedDeviceDocument } from '@bike4mind/database';
-import { mfaService } from '@bike4mind/services';
+import { passkeyCredentialRepository } from '@bike4mind/database/models/auth/PasskeyCredentialModel';
+import type { ITrustedDeviceDocument } from '@bike4mind/database/models/auth/TrustedDeviceModel';
+import { userHasMFAConfigured } from '@bike4mind/auth/mfaService/utils';
 import { readEnforceMfa } from '@bike4mind/server-utils/auth/mfaEnforcement';
 import { consumeTrustedDevice, trustedDevicesAllowed } from '@server/auth/trustedDevice';
 import { Config } from '@bike4mind/server-utils/utils/config';
@@ -62,7 +63,7 @@ export async function resolveSecondFactor(
     enterpriseIdp = false,
   }: { origin: SignInOrigin; honourTrustedDevice?: boolean; enterpriseIdp?: boolean }
 ): Promise<SecondFactorOutcome> {
-  if (mfaService.userHasMFAConfigured(user)) {
+  if (userHasMFAConfigured(user)) {
     if (enterpriseIdp) return { kind: 'satisfied', trustedDevice: null };
     const trustedDevice =
       honourTrustedDevice && (await trustedDevicesAllowed()) ? await consumeTrustedDevice(req, user.id) : null;

@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
   CustomCommandStore,
+  globalCommandDirectories,
   type CachedCommandFile,
   filterAIVisibleSkills,
   filterUserVisibleSkills,
@@ -11,6 +12,7 @@ import {
 } from '@bike4mind/cli/skills';
 import type { AuthLogger } from '@bike4mind/client-auth';
 import type { SkillSource, SkillSummary, SkillsState } from '@shared/skills';
+import { claudeConfigDirectory } from './claudeConfigDirectory';
 import type { ProjectTrustStore } from './ProjectTrustStore';
 
 /**
@@ -33,6 +35,11 @@ import type { ProjectTrustStore } from './ProjectTrustStore';
  * keys every cache below.
  */
 export type RemoteSkills = () => { key: string; source: RemoteSkillSource } | null;
+
+export type SkillCatalogOptions = {
+  /** The Claude Code config folder whose skills are global; read on every scan, so a change applies on the next one. */
+  claudeConfigDirectory?: () => string;
+};
 
 /**
  * How long a scan is trusted without a change event. Watchers invalidate a scan the moment a file
@@ -66,7 +73,9 @@ export class SkillCatalog {
   private readonly globalWatchers: FSWatcher[] = [];
   /** Trusted project root -> its watchers, least recently scanned first. */
   private readonly projectWatchers = new Map<string, FSWatcher[]>();
-  private watchingGlobal = false;
+  private readonly claudeDirectory: () => string;
+  /** The Claude config folder the global watchers cover, or null when none are armed. */
+  private watchedClaudeDirectory: string | null = null;
   private debounce: NodeJS.Timeout | null = null;
   /** Bumped on every invalidation, so a scan that started before a change does not cache its result. */
   private generation = 0;
@@ -75,8 +84,11 @@ export class SkillCatalog {
   constructor(
     private readonly trust: ProjectTrustStore,
     private readonly remote: RemoteSkills = () => null,
-    private readonly logger?: Pick<AuthLogger, 'debug'>
-  ) {}
+    private readonly logger?: Pick<AuthLogger, 'debug'>,
+    options: SkillCatalogOptions = {}
+  ) {
+    this.claudeDirectory = options.claudeConfigDirectory ?? (() => claudeConfigDirectory());
+  }
 
   /**
    * Moves on a trust decision (`setTrusted`), a Skill Market import (`invalidateAccount`) or a
@@ -89,7 +101,7 @@ export class SkillCatalog {
    * the snapshot keys on, so those reach the next turn and a skill edit does not.
    */
   get revision(): string {
-    return `${this.changes}:${this.remote()?.key ?? 'none'}`;
+    return `${this.changes}:${this.remote()?.key ?? 'none'}:${this.claudeDirectory()}`;
   }
 
   /**
@@ -169,10 +181,15 @@ export class SkillCatalog {
   dispose(): void {
     if (this.debounce) clearTimeout(this.debounce);
     this.debounce = null;
-    for (const watcher of this.globalWatchers) watcher.close();
-    this.globalWatchers.length = 0;
+    this.closeGlobalWatchers();
     for (const watchers of this.projectWatchers.values()) for (const watcher of watchers) watcher.close();
     this.projectWatchers.clear();
+  }
+
+  private closeGlobalWatchers(): void {
+    for (const watcher of this.globalWatchers) watcher.close();
+    this.globalWatchers.length = 0;
+    this.watchedClaudeDirectory = null;
   }
 
   /** Deliberately leaves `changes` alone: a skill edit must not move the per-session prompt snapshot. */
@@ -184,7 +201,8 @@ export class SkillCatalog {
 
   private load(root: string | null, trusted: boolean): Promise<CustomCommand[]> {
     const account = this.remote();
-    const key = `${trusted ? 'trusted' : 'untrusted'}:${root ?? ''}:${account?.key ?? 'none'}`;
+    const claudeDirectory = this.claudeDirectory();
+    const key = `${trusted ? 'trusted' : 'untrusted'}:${root ?? ''}:${account?.key ?? 'none'}:${claudeDirectory}`;
     const cached = this.cache.get(key);
     if (cached && Date.now() - cached.at < CACHE_MS) return Promise.resolve(cached.commands);
 
@@ -194,7 +212,7 @@ export class SkillCatalog {
     const running = this.inFlight.get(key);
     if (running) return running;
 
-    const loading = this.scan(key, root, trusted, account?.source).finally(() => {
+    const loading = this.scan(key, root, trusted, account?.source, claudeDirectory).finally(() => {
       if (this.inFlight.get(key) === loading) this.inFlight.delete(key);
     });
     this.inFlight.set(key, loading);
@@ -205,16 +223,21 @@ export class SkillCatalog {
     key: string,
     root: string | null,
     trusted: boolean,
-    remoteSource: RemoteSkillSource | undefined
+    remoteSource: RemoteSkillSource | undefined,
+    claudeDirectory: string
   ): Promise<CustomCommand[]> {
     // A session with no project still needs a root for the constructor, and the default is
     // process.cwd() - for a packaged Electron app, wherever the user happened to launch it
     // from. The home directory is passed instead, and `setProjectTrusted` is never called for
-    // it, so its project directories are not scanned and only ~/.claude/skills loads.
+    // it, so its project directories are not scanned and only the global folders load.
     const startedAt = performance.now();
     const generation = this.generation;
-    this.watch(root, trusted);
-    const store = new CustomCommandStore(root ?? homedir(), { remoteSource, fileCache: this.fileCache });
+    this.watch(root, trusted, claudeDirectory);
+    const store = new CustomCommandStore(root ?? homedir(), {
+      remoteSource,
+      fileCache: this.fileCache,
+      claudeConfigDirectory: claudeDirectory,
+    });
     // Honestly, not to make a test pass: false for an untrusted root is the whole gate, and
     // false for "no project" is what keeps repo skills out of a Chat session.
     store.setProjectTrusted(trusted);
@@ -232,16 +255,15 @@ export class SkillCatalog {
    * Watches the roots a scan reads, so the next read after an edit rescans. Bounded by roots, not
    * sessions: the three global directories plus at most MAX_WATCHED_PROJECTS trusted checkouts.
    */
-  private watch(root: string | null, trusted: boolean): void {
-    if (!this.watchingGlobal) {
-      this.watchingGlobal = true;
+  private watch(root: string | null, trusted: boolean, claudeDirectory: string): void {
+    if (this.watchedClaudeDirectory !== claudeDirectory) {
+      this.closeGlobalWatchers();
+      this.watchedClaudeDirectory = claudeDirectory;
       const home = homedir();
-      const rearm = () => {
-        for (const watcher of this.globalWatchers) watcher.close();
-        this.globalWatchers.length = 0;
-        this.watchingGlobal = false;
-      };
-      for (const parts of COMMAND_DIRS) this.watchDirectory(join(home, ...parts), home, this.globalWatchers, rearm);
+      const rearm = () => this.closeGlobalWatchers();
+      for (const directory of globalCommandDirectories(home, claudeDirectory)) {
+        this.watchDirectory(directory, home, this.globalWatchers, rearm);
+      }
     }
     if (!root || !trusted) return;
     const existing = this.projectWatchers.get(root);

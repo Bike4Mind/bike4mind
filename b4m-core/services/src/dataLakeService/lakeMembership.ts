@@ -1,4 +1,10 @@
-import { DATALAKE_TAG_PREFIX, DATALAKE_TAG_STRENGTH, prefixArmTagNames } from '@bike4mind/common';
+import {
+  DATALAKE_TAG_PREFIX,
+  DATALAKE_TAG_STRENGTH,
+  prefixArmTagNames,
+  BadRequestError,
+  NotFoundError,
+} from '@bike4mind/common';
 import type {
   DataLakeMembershipScope,
   IDataLakeAccessGrantRepository,
@@ -7,7 +13,6 @@ import type {
   IFabFileRepository,
   LakeMembershipChangeOrigin,
 } from '@bike4mind/common';
-import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { assertLakeWritable } from './assertLakeAccess';
 import { type ManageActor } from './manageRule';
 import { resolveCanManageLake } from './authorizeLakeManage';

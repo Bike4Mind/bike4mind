@@ -37,6 +37,19 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 vi.mock('@server/middlewares/csrfProtection', () => ({ csrfProtection: vi.fn() }));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
+vi.mock('@bike4mind/database/models/social/realtimeConnectionRepository', async () => ({
+  realtimeConnectionRepository: (await import('@bike4mind/database')).realtimeConnectionRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', async () => ({
+  userApiKeyRepository: (await import('@bike4mind/database/auth')).userApiKeyRepository,
+}));
+vi.mock('@bike4mind/services/authSessionService/endRealtimeConnections', async () => ({
+  endRealtimeConnections: (await import('@bike4mind/services')).authSessionService.endRealtimeConnections,
+}));
 vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: h.findUser },
   organizationRepository: { marker: 'orgs' },
@@ -46,8 +59,8 @@ vi.mock('@bike4mind/database', () => ({
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: { findById: h.findKey, marker: 'keys' } }));
 vi.mock('@bike4mind/services', () => ({
   authSessionService: { endRealtimeConnections: h.endRealtime },
-  userApiKeyService: { rotateUserApiKey: h.rotate },
 }));
+vi.mock('@bike4mind/services/userApiKeyService', () => ({ rotateUserApiKey: h.rotate }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async () => {
   const { BadRequestError: BadRequest } = await import('@bike4mind/common');
   return {

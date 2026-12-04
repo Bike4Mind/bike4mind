@@ -356,16 +356,17 @@ describe('ChatService linked web turns', () => {
     expect(stored?.importOrigin?.runningSince).toBeUndefined();
   });
 
-  it('sends a message queued during the turn once the turn completes', async () => {
+  it('refuses a relay that reached the queue anyway, leaving the synced chat as it was', async () => {
     await sendLinked();
     queue.enqueueRelay(SESSION_ID, 'relayed in', { fromSessionId: 'other', fromTitle: 'Other', hops: 1 });
     streamFor(0).write(frame({ type: 'delta', quest_id: 'q1', slot: 0, text: 'Hello' }));
     streamFor(0).write(frame('[DONE]'));
+    await waitForEvent('done');
 
-    await waitForPost(2);
-    // A relay is automated, so it takes the local path rather than a second server turn.
-    expect(turnPosts()[1]?.[0]).not.toBe('/api/v1/turns');
-    expect(queue.list(SESSION_ID)).toHaveLength(0);
+    // A relay is automated, so the server cannot take it; only the user can choose a local copy.
+    await vi.waitUntil(() => queue.list(SESSION_ID).length === 0, { timeout: 2000, interval: 5 });
+    expect(turnPosts()).toHaveLength(1);
+    expect((await store.get(SESSION_ID))?.importOrigin?.forkedAt).toBeUndefined();
   });
 
   it('stops the server turn on Stop and frees the chat once the server confirms', async () => {
@@ -391,19 +392,345 @@ describe('ChatService linked web turns', () => {
     expect(turnPosts()).toHaveLength(1);
   });
 
-  it('says why when a local send moves a synced chat off a server-only model', async () => {
-    deps.models = { cached: () => [{ id: 'gpt-5', name: 'GPT-5' }] } as unknown as ModelCatalog;
-    service = new ChatService(deps);
-    const result = await service.send(SESSION_ID, 'edited', [], { replaces: 'bw-q0-p' });
-    expect(result.ok && !result.queued && result.notice).toBe(
-      'claude-sonnet only replies in a chat synced with the web, and this message continues the chat on this device. Switched this conversation to GPT-5.'
-    );
+  describe('what only this machine can do', () => {
+    it.each([
+      ['an edit', () => service.send(SESSION_ID, 'edited', [], { replaces: 'bw-q0-p' }), 'edit'],
+      ['notes', () => service.send(SESSION_ID, 'hi', [], { notes: ['look here'] }), 'notes'],
+      ['a regenerate', () => service.regenerateReply(SESSION_ID), 'regenerate'],
+    ])('refuses %s and leaves the synced chat untouched', async (_name, act, reason) => {
+      const before = await store.get(SESSION_ID);
+      const result = await act();
+      expect(result).toMatchObject({ ok: false, localCopy: reason });
+      expect(post).not.toHaveBeenCalled();
+      expect(await store.get(SESSION_ID)).toEqual(before);
+    });
+
+    it('refuses a send on a model served from this machine', async () => {
+      await store.setModel(SESSION_ID, 'local:ollama:llama3');
+      expect(await service.send(SESSION_ID, 'hi')).toMatchObject({ ok: false, localCopy: 'local-model' });
+      expect((await store.get(SESSION_ID))?.importOrigin?.forkedAt).toBeUndefined();
+    });
+
+    it('does not turn on Orchestrate in a synced chat', async () => {
+      expect(await service.setSessionOrchestrate(SESSION_ID, true)).toBeNull();
+      expect((await store.get(SESSION_ID))?.orchestrate).toBeFalsy();
+    });
   });
 
-  it('still forks on the local paths: an edit rewinds the thread and marks it continued', async () => {
-    const result = await service.send(SESSION_ID, 'edited', [], { replaces: 'bw-q0-p' });
-    expect(result).toMatchObject({ ok: true });
-    expect(post.mock.calls[0]?.[0]).not.toBe('/api/v1/turns');
-    expect((await store.get(SESSION_ID))?.importOrigin?.forkedAt).toBeDefined();
+  it('refuses a relay from another conversation up front, so the sender is told', async () => {
+    const from = await store.create('claude-sonnet', { mode: 'chat', title: 'Sender' });
+    const relay = (
+      service as unknown as {
+        relayMessage: (
+          from: ChatSession,
+          target: ChatSession | null,
+          targetId: string,
+          message: string
+        ) => Promise<{ ok: boolean; reason?: string }>;
+      }
+    ).relayMessage.bind(service);
+    const target = await store.get(SESSION_ID);
+    const sender = await store.get(from.id);
+    if (!sender) throw new Error('no sender');
+
+    expect(await relay(sender, target, SESSION_ID, 'hello')).toMatchObject({ ok: false, reason: 'unavailable' });
+    expect(queue.list(SESSION_ID)).toEqual([]);
+  });
+
+  it.each([
+    ['clear', () => service.clearContext(SESSION_ID)],
+    ['compact', () => service.compactContext(SESSION_ID)],
+  ])('refuses /%s with a local-copy offer instead of rewriting the synced history', async (_name, run) => {
+    const before = await store.get(SESSION_ID);
+    expect(await run()).toMatchObject({ ok: false, localCopy: 'context' });
+    expect(await store.get(SESSION_ID)).toEqual(before);
+  });
+
+  describe('attachments', () => {
+    const attach = async (...names: string[]) =>
+      (
+        await (deps.attachments as AttachmentStore).add(
+          SESSION_ID,
+          names.map(name => ({ source: 'bytes' as const, name, data: new TextEncoder().encode(`body of ${name}`) }))
+        )
+      ).attachments;
+
+    it('uploads the files, then sends their ids with the turn and keeps them on the stored prompt', async () => {
+      const upload = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true, id: 'file-a' })
+        .mockResolvedValueOnce({ ok: true, id: 'file-b' });
+      deps.uploadWebFile = upload;
+      const files = await attach('a.txt', 'b.txt');
+
+      const sent = service.send(SESSION_ID, 'read these', files);
+      await waitForPost();
+      streamFor(0).write(frame({ type: 'turn', quest_id: 'q1', session_id: 'nb1' }));
+      expect(await sent).toEqual({ ok: true, messageId: 'bw-q1-r' });
+
+      expect(upload).toHaveBeenCalledTimes(2);
+      expect(upload.mock.calls[0][1]).toMatchObject({ name: 'a.txt', mediaType: 'text/plain' });
+      expect(upload.mock.calls[0][1].bytes.toString()).toBe('body of a.txt');
+      expect(turnPosts()[0][1]).toMatchObject({ message: 'read these', message_file_ids: ['file-a', 'file-b'] });
+      await vi.waitUntil(async () => (await store.get(SESSION_ID))?.messages.some(m => m.id === 'bw-q1-p'));
+      const prompt = (await store.get(SESSION_ID))?.messages.find(m => m.id === 'bw-q1-p');
+      expect(prompt?.attachments?.map(a => a.id)).toEqual(files.map(f => f.id));
+    });
+
+    it('reports each file moving through its upload, and a cached file as already sent', async () => {
+      deps.uploadWebFile = vi
+        .fn()
+        .mockImplementationOnce(async (_axios, _file, opts: { onState?: (s: string) => void }) => {
+          for (const state of ['registering', 'uploading', 'scanning', 'done']) opts.onState?.(state);
+          return { ok: true, id: 'file-a' };
+        })
+        .mockResolvedValueOnce({ ok: false, refusal: 'blocked', detail: 'Blocked.' })
+        .mockResolvedValueOnce({ ok: true, id: 'file-b' });
+      const [a, b] = await attach('a.txt', 'b.txt');
+      const progress = () =>
+        events.flatMap(event => (event.type === 'web-upload' ? [`${event.attachmentId}:${event.state}`] : []));
+
+      expect(await service.send(SESSION_ID, 'read these', [a, b])).toMatchObject({ ok: false });
+      expect(progress()).toEqual([`${a.id}:uploading`, `${a.id}:scanning`, `${a.id}:sent`, `${b.id}:uploading`]);
+
+      events.length = 0;
+      const retried = service.send(SESSION_ID, 'read these', [a, b]);
+      await waitForPost();
+      streamFor(0).write(frame({ type: 'turn', quest_id: 'q1', session_id: 'nb1' }));
+      await retried;
+      expect(progress()).toEqual([`${a.id}:sent`, `${b.id}:uploading`]);
+    });
+
+    it('offers a local copy naming why when an upload is refused, and sends no turn', async () => {
+      deps.uploadWebFile = vi
+        .fn()
+        .mockResolvedValue({ ok: false, refusal: 'quota', detail: 'Your Bike4Mind storage is full.' });
+      const files = await attach('a.txt');
+
+      const result = await service.send(SESSION_ID, 'read this', files);
+      expect(result).toMatchObject({ ok: false, localCopy: 'attachment' });
+      if (result.ok) throw new Error('expected a refusal');
+      expect(result.error).toContain('Your Bike4Mind storage is full.');
+      expect(turnPosts()).toHaveLength(0);
+      await vi.waitUntil(() => !service.isSessionBusy(SESSION_ID), { timeout: 2000, interval: 5 });
+    });
+
+    it('reuses an already uploaded file when the send is retried', async () => {
+      const upload = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true, id: 'file-a' })
+        .mockResolvedValueOnce({ ok: false, refusal: 'offline', detail: 'Bike4Mind could not be reached.' })
+        .mockResolvedValueOnce({ ok: true, id: 'file-b' });
+      deps.uploadWebFile = upload;
+      const files = await attach('a.txt', 'b.txt');
+
+      expect(await service.send(SESSION_ID, 'read these', files)).toMatchObject({ ok: false });
+      const retried = service.send(SESSION_ID, 'read these', files);
+      await waitForPost();
+      streamFor(0).write(frame({ type: 'turn', quest_id: 'q1', session_id: 'nb1' }));
+      expect(await retried).toMatchObject({ ok: true });
+
+      expect(upload).toHaveBeenCalledTimes(3);
+      expect(upload.mock.calls[2][1].name).toBe('b.txt');
+      expect(turnPosts()[0][1]).toMatchObject({ message_file_ids: ['file-a', 'file-b'] });
+    });
+
+    it('resumes a file whose bytes landed before a timeout instead of uploading it again', async () => {
+      const upload = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: false, refusal: 'timeout', detail: 'Timed out.', id: 'file-a' })
+        .mockResolvedValueOnce({ ok: true, id: 'file-a' });
+      deps.uploadWebFile = upload;
+      const files = await attach('a.txt');
+
+      expect(await service.send(SESSION_ID, 'read this', files)).toMatchObject({ ok: false });
+      const retried = service.send(SESSION_ID, 'read this', files);
+      await waitForPost();
+      streamFor(0).write(frame({ type: 'turn', quest_id: 'q1', session_id: 'nb1' }));
+      expect(await retried).toMatchObject({ ok: true });
+
+      expect(upload.mock.calls[0][2].existingId).toBeUndefined();
+      expect(upload.mock.calls[1][2].existingId).toBe('file-a');
+      expect(turnPosts()[0][1]).toMatchObject({ message_file_ids: ['file-a'] });
+    });
+
+    it('resumes a landed file even when its local bytes are gone', async () => {
+      const upload = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: false, refusal: 'cancelled', detail: 'Cancelled.', id: 'file-a' })
+        .mockResolvedValueOnce({ ok: true, id: 'file-a' });
+      deps.uploadWebFile = upload;
+      const files = await attach('a.txt');
+
+      expect(await service.send(SESSION_ID, 'read this', files)).toMatchObject({ ok: false });
+      vi.spyOn(deps.attachments as AttachmentStore, 'read').mockResolvedValue(null);
+      const retried = service.send(SESSION_ID, 'read this', files);
+      await waitForPost();
+      streamFor(0).write(frame({ type: 'turn', quest_id: 'q1', session_id: 'nb1' }));
+      expect(await retried).toMatchObject({ ok: true });
+
+      expect(upload).toHaveBeenCalledTimes(2);
+      expect(upload.mock.calls[1][2].existingId).toBe('file-a');
+      expect(turnPosts()[0][1]).toMatchObject({ message_file_ids: ['file-a'] });
+    });
+
+    it.each(['blocked', 'failed'])('deletes a landed file a %s refusal leaves unusable', async refusal => {
+      deps.uploadWebFile = vi.fn().mockResolvedValue({ ok: false, refusal, detail: 'No.', id: 'file-x' });
+      const remove = vi.fn().mockResolvedValue(undefined);
+      deps.deleteWebFile = remove;
+      expect(await service.send(SESSION_ID, 'read this', await attach('a.txt'))).toMatchObject({ ok: false });
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(remove.mock.calls[0][1]).toBe('file-x');
+    });
+
+    it('releases files a refused send uploaded once the next send drops them (Keep synced, then remove)', async () => {
+      const upload = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true, id: 'file-a' })
+        .mockResolvedValueOnce({ ok: false, refusal: 'cancelled', detail: 'Cancelled.', id: 'file-b' })
+        .mockResolvedValueOnce({ ok: true, id: 'file-c' });
+      deps.uploadWebFile = upload;
+      const remove = vi.fn().mockResolvedValue(undefined);
+      deps.deleteWebFile = remove;
+      const [a, b] = await attach('a.txt', 'b.txt');
+      const [c] = await attach('c.txt');
+
+      expect(await service.send(SESSION_ID, 'read these', [a, b])).toMatchObject({ ok: false });
+      const sent = service.send(SESSION_ID, 'read this', [c]);
+      await waitForPost();
+      streamFor(0).write(frame({ type: 'turn', quest_id: 'q1', session_id: 'nb1' }));
+      expect(await sent).toMatchObject({ ok: true });
+
+      expect(remove.mock.calls.map(call => call[1]).sort()).toEqual(['file-a', 'file-b']);
+      expect(turnPosts()[0][1]).toMatchObject({ message_file_ids: ['file-c'] });
+    });
+
+    it('never releases a file that already went out in a turn request', async () => {
+      deps.uploadWebFile = vi.fn().mockResolvedValueOnce({ ok: true, id: 'file-a' });
+      const remove = vi.fn().mockResolvedValue(undefined);
+      deps.deleteWebFile = remove;
+      const first = service.send(SESSION_ID, 'read this', await attach('a.txt'));
+      await waitForPost();
+      streamFor(0).write(frame({ type: 'turn', quest_id: 'q1', session_id: 'nb1' }));
+      expect(await first).toMatchObject({ ok: true });
+      streamFor(0).write(frame({ type: 'settled', quest_id: 'q1', status: 'done', failed: false }));
+      streamFor(0).write(frame('[DONE]'));
+      await vi.waitUntil(() => !service.isSessionBusy(SESSION_ID), { timeout: 2000, interval: 5 });
+
+      const second = service.send(SESSION_ID, 'and now this', []);
+      await vi.waitUntil(() => turnPosts().length === 2, { timeout: 2000, interval: 5 });
+      streamFor(1).write(frame({ type: 'turn', quest_id: 'q2', session_id: 'nb1' }));
+      expect(await second).toMatchObject({ ok: true });
+      expect(remove).not.toHaveBeenCalled();
+    });
+
+    it('refuses files with no message, since the web turn needs text', async () => {
+      const upload = vi.fn();
+      deps.uploadWebFile = upload;
+      const result = await service.send(SESSION_ID, '   ', await attach('a.txt'));
+      expect(result).toEqual({ ok: false, error: 'Add a message to send files to the web chat.' });
+      expect(upload).not.toHaveBeenCalled();
+    });
+
+    it('hands the send back when Stop lands during the upload', async () => {
+      let started: () => void = () => undefined;
+      const uploading = new Promise<void>(resolve => (started = resolve));
+      deps.uploadWebFile = vi.fn().mockImplementation(
+        (_axios, _file, opts: { signal: AbortSignal }) =>
+          new Promise(resolve => {
+            started();
+            opts.signal.addEventListener('abort', () =>
+              resolve({ ok: false, refusal: 'cancelled', detail: 'The upload was cancelled.' })
+            );
+          })
+      );
+      const sent = service.send(SESSION_ID, 'read this', await attach('a.txt'));
+      await uploading;
+      service.stop(SESSION_ID);
+
+      expect(await sent).toEqual({ ok: false, error: 'Upload cancelled.' });
+      expect(turnPosts()).toHaveLength(0);
+    });
+  });
+
+  describe('continueAsLocalCopy', () => {
+    it('copies the history into a new local chat and leaves the synced one as it was', async () => {
+      const before = await store.get(SESSION_ID);
+      const result = await service.continueAsLocalCopy(SESSION_ID);
+      if (!result.ok) throw new Error(result.error);
+
+      expect(result.session.id).not.toBe(SESSION_ID);
+      const copy = await store.get(result.session.id);
+      expect(copy).toMatchObject({ title: 'Notebook (local copy)', model: 'claude-sonnet', mode: 'chat' });
+      expect(copy?.importOrigin).toBeUndefined();
+      expect(copy?.messages).toEqual(before?.messages);
+      expect(await store.get(SESSION_ID)).toEqual(before);
+    });
+
+    it("gives the copy its own copy of the refused send's files", async () => {
+      const attachmentStore = deps.attachments as AttachmentStore;
+      const [attachment] = (
+        await attachmentStore.add(SESSION_ID, [
+          { source: 'bytes', name: 'packing.txt', data: new TextEncoder().encode('passport') },
+        ])
+      ).attachments;
+      deps.uploadWebFile = vi.fn().mockResolvedValue({ ok: false, refusal: 'blocked', detail: 'Blocked.' });
+      const refused = await service.send(SESSION_ID, 'check this', [attachment]);
+      expect(refused).toMatchObject({ ok: false, localCopy: 'attachment' });
+
+      const result = await service.continueAsLocalCopy(SESSION_ID, [attachment.id]);
+      if (!result.ok) throw new Error(result.error);
+      expect((await attachmentStore.read(result.session.id, attachment.id))?.toString()).toBe('passport');
+    });
+
+    it('removes the files a refused send already uploaded once they move to a local copy', async () => {
+      const attachmentStore = deps.attachments as AttachmentStore;
+      const [a, b] = (
+        await attachmentStore.add(SESSION_ID, [
+          { source: 'bytes', name: 'a.txt', data: new TextEncoder().encode('a') },
+          { source: 'bytes', name: 'b.txt', data: new TextEncoder().encode('b') },
+        ])
+      ).attachments;
+      deps.uploadWebFile = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true, id: 'file-a' })
+        .mockResolvedValueOnce({ ok: false, refusal: 'too-large', detail: 'Too large.' });
+      const remove = vi.fn().mockResolvedValue(undefined);
+      deps.deleteWebFile = remove;
+      expect(await service.send(SESSION_ID, 'check these', [a, b])).toMatchObject({
+        ok: false,
+        localCopy: 'attachment',
+      });
+
+      const result = await service.continueAsLocalCopy(SESSION_ID, [a.id, b.id]);
+      if (!result.ok) throw new Error(result.error);
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(remove.mock.calls[0][1]).toBe('file-a');
+    });
+
+    it('lets the copy do what the synced chat refused, on the local path', async () => {
+      const result = await service.continueAsLocalCopy(SESSION_ID);
+      if (!result.ok) throw new Error(result.error);
+      const edited = await service.send(result.session.id, 'edited', [], { replaces: 'bw-q0-p' });
+      expect(edited).toMatchObject({ ok: true });
+      expect(turnPosts().some(call => call[0] === '/api/v1/turns')).toBe(false);
+      expect((await store.get(SESSION_ID))?.messages.map(message => message.id)).toEqual(['bw-q0-p', 'bw-q0-r']);
+    });
+
+    it('waits while a reply in the notebook is still being written', async () => {
+      await store.putImported(webChat({ runningSince: new Date().toISOString() }));
+      expect(await service.continueAsLocalCopy(SESSION_ID)).toEqual({
+        ok: false,
+        error: 'Wait for the reply to finish, then try again.',
+      });
+    });
+
+    it('refuses a chat that is not synced', async () => {
+      await store.addGrantedDirectory(SESSION_ID, '/tmp/shared');
+      expect(await service.continueAsLocalCopy(SESSION_ID)).toEqual({
+        ok: false,
+        error: 'This conversation is not synced with the web.',
+      });
+    });
   });
 });

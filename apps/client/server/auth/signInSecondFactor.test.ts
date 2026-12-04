@@ -24,6 +24,13 @@ const {
   mockConsumeTrustedDevice: vi.fn(),
 }));
 
+vi.mock('@bike4mind/database/models/auth/PasskeyCredentialModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    passkeyCredentialRepository: root.passkeyCredentialRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   passkeyCredentialRepository: { countByUser: mockCountByUser },
@@ -31,10 +38,12 @@ vi.mock('@bike4mind/database', () => ({
 vi.mock('@bike4mind/services', () => ({
   mfaService: { userHasMFAConfigured: (user: IUserDocument) => !!user.mfa?.totpEnabled },
 }));
+vi.mock('@bike4mind/auth/mfaService/utils', async () => (await import('@bike4mind/services')).mfaService);
 vi.mock('@bike4mind/utils', () => ({
   getSettingsMap: (...a: unknown[]) => mockGetSettingsMap(...a),
   getSettingsValue: (key: string) => mockSettingsValue(key),
 }));
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 vi.mock('@server/auth/trustedDevice', () => ({
   trustedDevicesAllowed: mockTrustedDevicesAllowed,
   consumeTrustedDevice: mockConsumeTrustedDevice,

@@ -179,21 +179,15 @@ vi.mock('@server/utils/callerModelList', () => ({
 // Only the data dependencies of the real apiKeyAuth middleware and the chat
 // invoke are controlled; header parsing, scope check, and error->status mapping
 // all run for real.
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    sessionService: {
-      ...(actual.sessionService as object),
-      // resolveChatSessionId creates a real notebook through this; the DB edge is stubbed here.
-      createSession: (...a: unknown[]) => mockCreateSession(...a),
-    },
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/sessionService', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  // resolveChatSessionId creates a real notebook through this; the DB edge is stubbed here.
+  createSession: (...a: unknown[]) => mockCreateSession(...a),
+}));
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/services/llm', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -225,15 +219,15 @@ vi.mock('@bike4mind/services/llm', async orig => {
     ChatCompletionInvoke: MockChatCompletionInvoke,
   };
 });
+vi.mock('@bike4mind/services/llm/ChatCompletionInvoke', async () => ({
+  ChatCompletionInvoke: (await import('@bike4mind/services/llm')).ChatCompletionInvoke,
+}));
 
-vi.mock('@bike4mind/utils', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    getSettingsMap: (...a: unknown[]) => mockGetSettingsMap(...a),
-    SQSService: class {},
-  };
-});
+vi.mock('@bike4mind/utils/settings', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  getSettingsMap: (...a: unknown[]) => mockGetSettingsMap(...a),
+}));
+vi.mock('@bike4mind/utils/queue', () => ({ SQSService: class {} }));
 
 // connectDB must not hit Mongo; User.findById is stubbed so apiKeyAuth's user
 // lookup resolves; cacheRepository backs chat's in-memory rateLimit middleware.
@@ -266,17 +260,74 @@ vi.mock('@bike4mind/database', async orig => {
         findAccessibleById: (...a: unknown[]) => mockOrgFindAccessibleById(...a),
       },
     },
+  };
+});
+vi.mock('@bike4mind/database/models/auth/SessionModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
     // Removes a notebook this request opened when invoke rejects the turn; createSession itself is
     // stubbed (above), so this is the only session-repository edge the handler touches.
     sessionRepository: {
       ...(actual.sessionRepository as object),
       delete: (...a: unknown[]) => mockDeleteSession(...a),
     },
-    spendFreezeRepository: { findActiveForSubject: (...a: unknown[]) => mockFindActiveFreeze(...a) },
+  };
+});
+vi.mock('@bike4mind/database/models/billing/SpendFreezeModel', () => ({
+  spendFreezeRepository: { findActiveForSubject: (...a: unknown[]) => mockFindActiveFreeze(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/QuestModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
     questRepository: {
       ...(actual.questRepository as object),
       findById: (...a: unknown[]) => mockQuestFindById(...a),
       settleIfUnfinished: (...a: unknown[]) => mockSettleIfUnfinished(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), {
+      findById: (...a: unknown[]) => mockFindById(...a),
+      // The JWT most-recent fallback writes lastNotebookId; the API-key / newConversation paths
+      // must never reach it.
+      findByIdAndUpdate: (...a: unknown[]) => mockFindByIdAndUpdate(...a),
+    }),
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    cacheRepository: {
+      ...(actual.cacheRepository as object),
+      // Hoisted so tests can assert the per-user limiter actually ran, and drive
+      // the over-limit path.
+      tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockTryIncrement(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    organizationRepository: {
+      ...(actual.organizationRepository as object),
+      // apiKeyBillingOrg reads the key's billing org to check it still exists and holds the holder.
+      findById: (...a: unknown[]) => mockOrgFindById(...a),
+      shareable: {
+        ...((actual.organizationRepository as { shareable?: object })?.shareable ?? {}),
+        findAccessibleById: (...a: unknown[]) => mockOrgFindAccessibleById(...a),
+      },
     },
   };
 });
@@ -316,6 +367,7 @@ import {
   TooManyRequestsError,
 } from '@bike4mind/common';
 import { Types } from 'mongoose';
+import { recordFeatureOperationAttempt } from '@bike4mind/server-utils/analytics/featureOperations';
 
 const VALID_KEY = 'sk-test-valid-key';
 
@@ -631,6 +683,37 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       await handler(req, res);
       expect(res._getStatusCode()).toBe(200);
       expect(res._getJSONData().model).toBe(answered);
+    });
+  });
+
+  describe('public lake scope on both chat paths', () => {
+    const scopes = () => ({
+      invoked: (mockInvoke.mock.calls[0][0] as { publicLakeScope?: string }).publicLakeScope,
+      processed: (mockProcess.mock.calls[0][0] as { body: { publicLakeScope?: string } }).body.publicLakeScope,
+    });
+
+    it.each([
+      ['defaults an API key to all', VALID_KEY, undefined, 'all'],
+      ['carries an API key followed', VALID_KEY, 'followed', 'followed'],
+      ['leaves a browser caller unset', null, undefined, undefined],
+      ['ignores public_lakes from a browser caller', null, 'all', undefined],
+    ] as const)('%s', async (_, apiKey, requested, expected) => {
+      validateWithScopes([ApiKeyScope.AI_CHAT]);
+      const { req, res } = fire({
+        apiKey,
+        body: { message: 'hello', sessionId: 'sess-1', wait: true, ...(requested ? { public_lakes: requested } : {}) },
+      });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(scopes()).toEqual({ invoked: expected, processed: expected });
+    });
+
+    it('rejects an unknown public_lakes value with 422', async () => {
+      validateWithScopes([ApiKeyScope.AI_CHAT]);
+      const { req, res } = fire({ body: { message: 'hello', sessionId: 'sess-1', public_lakes: 'some' } });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(422);
+      expect(mockInvoke).not.toHaveBeenCalled();
     });
   });
 
@@ -1582,6 +1665,23 @@ describe('POST /api/chat (integration - wait path promptDetails exposure)', () =
     await handler(req, res);
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).not.toHaveProperty('promptDetails');
+  });
+
+  it('loads the pipeline before any write, so a failed load leaves no notebook, quest or feature attempt', async () => {
+    mockCreateSession.mockResolvedValue({ id: 'new-session' });
+    vi.doMock('@bike4mind/server-utils/generationJobs/audioJobWiring', () => {
+      throw new Error('pipeline load failed');
+    });
+    try {
+      const { req, res } = fire({ body: { message: 'hello', wait: true } });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(500);
+    } finally {
+      vi.doUnmock('@bike4mind/server-utils/generationJobs/audioJobWiring');
+    }
+    expect(mockCreateSession).not.toHaveBeenCalled();
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(recordFeatureOperationAttempt).not.toHaveBeenCalled();
   });
 
   it('surfaces the error quest fields in the wait: true response', async () => {

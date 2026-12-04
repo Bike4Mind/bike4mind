@@ -102,6 +102,8 @@ import type {
   ChatChildReport,
   ChatChildWaiting,
   EventCursor,
+  ContinueAsLocalCopyResult,
+  WebUploadProgress,
 } from '@shared/chat';
 import { pendingCallsIn } from '@shared/needsYou';
 import { approvalSummary } from '@shared/watch';
@@ -158,6 +160,7 @@ import {
 } from '@shared/mcp';
 import { activeTodos, latestTodos, TODO_TOOL_NAME, todoProgress } from '@shared/todos';
 import { autoFixToolRefusal } from '../pr/autoFix';
+import { autoReviewToolRefusal } from '../pr/autoReview';
 import type { PrMonitor } from '../pr/PrMonitor';
 import type { ArtifactPublisher } from './artifacts/ArtifactPublisher';
 import type { CapabilityLedger } from './capabilities/CapabilityLedger';
@@ -279,6 +282,7 @@ import { fitToolImage, MAX_TOOL_IMAGE_INPUT_BYTES, sniffImageType } from './tool
 import type { VideoJobScheduler } from './media/VideoJobScheduler';
 import type { MessageQueue } from './MessageQueue';
 import { resolveDefaultModel, type ModelCatalog } from './ModelCatalog';
+import type { ClientRequestRouter } from '../../host/server/ClientRequestRouter';
 import { PhaseTimer } from './PhaseTimer';
 import type { ModelMemory } from './ModelPreference';
 import { createThinkFilter, type ThinkSplit } from './thinkFilter';
@@ -293,7 +297,17 @@ import {
   suggestionRequestMessages,
 } from './nextPrompt';
 import { endsUnread, type SessionActivity, type TurnOutcome } from './SessionActivity';
-import { isLinkedReplyRunning, isLinkedWebSend, isLinkedWebSession } from '@shared/webLinkedChat';
+import {
+  isLinkedChatBusy,
+  isLinkedReplyRunning,
+  isLinkedWebSession,
+  isUnsentWebChat,
+  linkedSendBlocker,
+  type LocalCopyReason,
+  localCopyExplanation,
+  localCopyTitle,
+  type NewWebChatRequest,
+} from '@shared/webLinkedChat';
 import { webQuestMessageId } from '@shared/claudeImport';
 import {
   LinkedReplySlots,
@@ -302,6 +316,7 @@ import {
   stopSessionTurn,
   streamSessionTurn,
 } from './webLinkedTurn';
+import { deleteWebFile, uploadWebFile, type WebUploadRefusal, type WebUploadResult } from './webFileUpload';
 import { webChatModelRefusal } from './webChatModels';
 import {
   deriveTitle,
@@ -341,11 +356,20 @@ import { DoomLoopTracker, THRESHOLD as LOOP_THRESHOLD } from './tools/doomLoop';
 import { WEB_SEARCH_TURN_BUDGET, WebSearchLimiter } from './tools/webSearchLimits';
 import { INTERRUPTED_MESSAGE, STOPPED_BEFORE_CHANGE, untilStopped } from './tools/interruptible';
 import type { PermissionScopeKey, PermissionService } from './permissions/PermissionService';
-import { describeRule, everySessionRules, permissionSubject } from './permissions/subject';
+import { describeRule, everySessionRules, permissionSubject, projectRules } from './permissions/subject';
 import { describeToolInput, summarizeToolInput, type ApprovalLog } from './permissions/ApprovalLog';
 import type { ApprovalReasonCode, CodedReason } from './permissions/approvalReasons';
 import type { McpToolHints } from '@bike4mind/mcp';
 import { FLOOR_ASK_PREFIX, hardFloor } from './permissions/hardFloor';
+import {
+  DEFAULT_APPROVAL_JUDGE,
+  JudgeCache,
+  buildJudgeInput,
+  judgeFailed,
+  runJudge,
+  type ApprovalJudgeSetting,
+  type JudgeRecord,
+} from './permissions/approvalJudge';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
   CLAUDE_CODE_TOOLS,
@@ -465,7 +489,10 @@ type TaskDecisionIndexLoad = {
   ready: Promise<void>;
 };
 
-type AuxiliaryPurpose = Extract<CompletionRunAttribution['purpose'], 'title' | 'compaction' | 'suggestion'>;
+type AuxiliaryPurpose = Extract<
+  CompletionRunAttribution['purpose'],
+  'title' | 'compaction' | 'suggestion' | 'approval'
+>;
 type AuxiliaryRun = { session: ChatSession; run: CompletionRunAttribution; budgeted: boolean; payer: BillingPayer };
 
 /** A server run and the account it was minted for, which pays for every call attached to it. */
@@ -509,19 +536,22 @@ function reportedState(report: TaskReport): WorkerTask['state'] {
 const CANCELED_TASK_REFUSAL =
   'This task was canceled, so nothing automatic runs in it any more. Type a message in that conversation to follow up, or start a new task.';
 
+/** Refusal for a turn that reaches its start after ChatService.dispose(). */
+const DISPOSED_REFUSAL = 'The app is shutting down, so this message was not sent.';
+
 /** Rides with a follow-up the user sends after the task was canceled; see isUserFollowUp. */
 const CLOSED_TASK_NOTE =
   'The structured task in this conversation was canceled and is closed. This message is a follow-up from the user, not a new attempt at that task: answer it as an ordinary request. task_report is unavailable and nothing from this turn reports back to the orchestrator.';
 
 /**
  * Whether a turn is the user's own: typed, queued from the composer, run from a suggestion card,
- * or an auto-fix prompt the user enabled for this session's PR. Only these may run after a task
+ * or an auto-fix or auto review prompt the user enabled for this session's PR. Only these may run after a task
  * is canceled; cancellation stays terminal for relays, wakes, loops and spawn seeds.
  */
 function isUserFollowUp(options: SendOptions): boolean {
   const { released } = options;
   if (options.spawnSeed || options.loop || options.seedHops !== undefined || released?.relay) return false;
-  return !released?.automatic || released.automatic.kind === 'auto-fix';
+  return !released?.automatic || released.automatic.kind === 'auto-fix' || released.automatic.kind === 'auto-review';
 }
 
 /** Something that reached a running turn between rounds; see takeArrivals. */
@@ -661,6 +691,9 @@ export interface ChatServiceDeps {
   access: AccessStore;
   /** Owns attachment bytes. Absent in tests that never attach anything. */
   attachments?: AttachmentStore;
+  /** Uploads a synced web chat's attachments to the web files store. Replaced in tests. */
+  uploadWebFile?: typeof uploadWebFile;
+  deleteWebFile?: typeof deleteWebFile;
   /** Unsent composer text; a deleted conversation's draft goes with it. Absent in tests. */
   composerDrafts?: Pick<ComposerDraftStore, 'forget'>;
   logger: ChatServiceLogger;
@@ -726,6 +759,12 @@ export interface ChatServiceDeps {
   /** Other apps' windows, for screen_capture. Absent in tests that do not exercise it; the tool is then not declared. */
   screen?: ScreenCapturer;
   /**
+   * Which tools that need a connected app window (the screen) a turn may offer. Without it every
+   * tool whose dependency is present is offered; with it, one the app does not offer is left out
+   * of the turn, and the user is told once only when a window that served it is gone.
+   */
+  clientTools?: Pick<ClientRequestRouter, 'availability'>;
+  /**
    * The iOS Simulator and the user's live view of it. Wired on macOS only, so on any other
    * platform (and in tests that do not exercise it) the simulator tools are not declared.
    */
@@ -743,7 +782,7 @@ export interface ChatServiceDeps {
   history?: LocalHistory;
   /** This computer's Ollama and the saved model servers; see modelServers/LocalModels. */
   local?: LocalChat;
-  /** Paths kept out of reach of shell commands whatever the user granted. Enforced by the file tools, and by the shell only when SANDBOX_SHELL_COMMANDS is on. */
+  /** Paths kept out of reach of shell commands whatever the user granted. Enforced by the file tools, and by the shell when it runs a command in the sandbox (tools/sandboxRouting.ts). */
   protectedPaths?: readonly string[];
   /** Folders within protectedPaths that request_directory may still share, such as chat attachments. */
   shareableUnderProtected?: readonly string[];
@@ -779,6 +818,12 @@ export interface ChatServiceDeps {
    */
   skills?: SkillCatalog;
   /**
+   * Removes the empty web notebook behind a deleted synced chat that never got a message through
+   * (isUnsentWebChat), so a failed first send leaves nothing on the web. See
+   * ClaudeImportService.discardUnsentWebNotebook.
+   */
+  discardUnsentWebNotebook?: (notebookId: string) => Promise<void>;
+  /**
    * Tightens a turn's budget. Only tests set it: exercising a guard whose production values are
    * hundreds of rounds and half an hour of wall clock is not something a unit test can afford
    * to do at full size.
@@ -789,6 +834,13 @@ export interface ChatServiceDeps {
    * @shared/turnExtensionSetting. Absent in tests, where a budget stop ends the turn as before.
    */
   turnExtensions?: () => Promise<number>;
+  /**
+   * The approval judge setting (permissions/approvalJudge.ts), read per call. Absent is `off`: the
+   * judge is never called.
+   */
+  approvalJudge?: () => Promise<ApprovalJudgeSetting>;
+  /** The Settings switch that runs shell commands in the macOS sandbox (tools/sandboxRouting.ts). Absent means off. */
+  shellSandbox?: () => Promise<boolean>;
   /** Diagnosis only: logs each round's phases. See createRoundProbe. */
   turnTiming?: boolean;
   /** Null whenever no session is usable, which is how a signed-out send is refused. */
@@ -910,7 +962,18 @@ export type AutomaticTurnResult = { ok: true } | { ok: false; busy: boolean; err
 
 /** What a linked web turn tells the send waiting on it (ChatService.sendLinkedTurn). */
 type LinkedTurnReport =
-  { kind: 'started'; replyId: string } | { kind: 'refused'; error: string } | { kind: 'text'; text: string };
+  | { kind: 'started'; replyId: string }
+  | { kind: 'refused'; error: string; localCopy?: LocalCopyReason }
+  | { kind: 'text'; text: string };
+
+/** Upper bound on remembered attachment uploads; the oldest is forgotten first. */
+const WEB_FILE_ID_CACHE_LIMIT = 200;
+const RESUMABLE_UPLOAD_REFUSALS: ReadonlySet<WebUploadRefusal> = new Set([
+  'cancelled',
+  'timeout',
+  'offline',
+  'rate-limited',
+]);
 
 export class ChatService {
   studioDisposed?: () => void;
@@ -1079,6 +1142,19 @@ export class ChatService {
    */
   private readonly livePlans = new Map<string, PlanProgress | null>();
 
+  /** Sessions already told their client tools are off, so a session says so once per loss of the capability (it resets when a window offers it again). */
+  private readonly clientToolsNoticed = new Set<string>();
+
+  private noteClientTools(sessionId: string, notice: string | null): void {
+    if (!notice) {
+      this.clientToolsNoticed.delete(sessionId);
+      return;
+    }
+    if (this.clientToolsNoticed.has(sessionId)) return;
+    this.clientToolsNoticed.add(sessionId);
+    this.contextNotices.show(sessionId, notice);
+  }
+
   /** Context notices go out through this, so the ones in force stay readable; see session/get. */
   private readonly contextNotices = new ContextNotices(event => this.emit(event));
 
@@ -1097,6 +1173,19 @@ export class ChatService {
 
   /** One in-flight reply per session; the value aborts it. */
   private readonly active = new Map<string, AbortController>();
+  /**
+   * `${sessionId}:${attachmentId}` -> web file id, so a send retried after a failure (or after a
+   * refused upload of a sibling file) does not upload the same bytes again. `scanned` is false for
+   * bytes that landed before a Stop or timeout; `offered` once the id went out in a turn request.
+   */
+  private readonly webFileIds = new Map<string, { id: string; scanned: boolean; offered: boolean }>();
+
+  /**
+   * Set by dispose(). dispose() aborts only the replies already in `active`, so a turn that was
+   * still being accepted (awaiting the store, a worktree, the model list) checks this before it
+   * becomes real; otherwise it would start after the abort sweep and nothing would ever stop it.
+   */
+  private disposed = false;
 
   /**
    * Sessions summarising themselves ahead of a turn - see autoCompact. Held apart from `active`
@@ -1154,6 +1243,8 @@ export class ChatService {
    * the end of the conversation. An answer arriving after that describes a state that has gone.
    */
   private readonly suggesting = new Map<string, AbortController>();
+  /** Allow verdicts of the approval judge, per chat; see JudgeCache. */
+  private readonly judgeCache = new JudgeCache();
 
   /**
    * Spawned sessions with an autonomous turn running, and who to tell when it ends.
@@ -1225,6 +1316,9 @@ export class ChatService {
 
   /** Sessions whose running turn auto-fix started; their tool calls go through autoFixToolRefusal. */
   private readonly autoFixTurns = new Set<string>();
+
+  /** Sessions whose running turn auto review started; their tool calls go through autoReviewToolRefusal. */
+  private readonly autoReviewTurns = new Set<string>();
 
   /**
    * Spawned sessions whose running turn the user typed, so someone is there to answer a card.
@@ -1611,6 +1705,94 @@ export class ChatService {
   async createSession(mode: Exclude<ChatSessionMode, 'code'> = 'chat'): Promise<ChatSessionSummary> {
     const catalog = await this.listModels();
     return this.deps.store.create(await this.startModel(catalog.models), mode === 'studio' ? { mode } : {});
+  }
+
+  /**
+   * Whether a new chat's first send can only run here (an attachment or a skill, which
+   * linkedSendBlocker would refuse in a synced chat), so the chat cannot start on the web. Read
+   * the way sendMessage reads a typed message; an unknown skill is left for sendMessage to name.
+   */
+  async firstSendStaysLocal(request: Pick<NewWebChatRequest, 'prompt' | 'attachments'>): Promise<boolean> {
+    if (request.attachments > 0) return true;
+    const skills = this.deps.skills;
+    if (!skills) return false;
+    if (parseSkillInvocation(request.prompt)) return true;
+    const inline = await resolveInlineSkills(request.prompt, skills, null);
+    return 'error' in inline || inline.note !== null;
+  }
+
+  /**
+   * Copy a synced web chat into a new local conversation with the same history, for what only
+   * this machine can do (attachments, skills, folders, rewinds). The synced chat is not touched,
+   * so it keeps following its web notebook. Refused while a reply is still being written, which
+   * would otherwise be copied half done. `attachmentIds` are the refused send's files, which belong
+   * to the synced chat and are copied so the copy can send them.
+   */
+  async continueAsLocalCopy(
+    sessionId: string,
+    attachmentIds: readonly string[] = []
+  ): Promise<ContinueAsLocalCopyResult> {
+    if (!isValidSessionId(sessionId)) return { ok: false, error: 'That conversation no longer exists.' };
+    const scope = this.deps.store.scopeKey();
+    const session = await this.deps.store.get(sessionId);
+    if (!session) return { ok: false, error: 'That conversation no longer exists.' };
+    if (!isLinkedWebSession(session)) return { ok: false, error: 'This conversation is not synced with the web.' };
+    if (isLinkedChatBusy(session, this.hasTurnInFlight(sessionId))) {
+      return { ok: false, error: 'Wait for the reply to finish, then try again.' };
+    }
+    // An account switch during the read would otherwise write this history into the other account.
+    if (this.deps.store.scopeKey() !== scope) return { ok: false, error: 'That conversation no longer exists.' };
+    const copy = await this.deps.store.create(session.model, {
+      mode: 'chat',
+      title: localCopyTitle(session.title),
+      messages: session.messages,
+    });
+    try {
+      await this.deps.attachments?.copyToSession(sessionId, copy.id, attachmentIds);
+    } catch (cause) {
+      // No half-made copy left behind for a retry to duplicate.
+      await this.deps.store.delete(copy.id, scope);
+      this.deps.logger.warn(`CHAT: local copy of ${sessionId} could not take its attachments: ${String(cause)}`);
+      return { ok: false, error: 'The attachments could not be copied. Remove them and try again.' };
+    }
+    this.releaseWebUploads(session, attachmentIds, false);
+    return { ok: true, session: copy };
+  }
+
+  /**
+   * A refused synced send can leave some of its files already uploaded; once its files move to a
+   * local copy no retry will reuse them, so they come off the user's web storage. Best effort.
+   */
+  private releaseWebUploads(session: ChatSession, attachmentIds: readonly string[], keepOffered: boolean): void {
+    // A file a stored prompt carries went out with that turn and stays on the web.
+    const sent = new Set(session.messages.flatMap(message => message.attachments?.map(file => file.id) ?? []));
+    for (const attachmentId of attachmentIds) {
+      const key = `${session.id}:${attachmentId}`;
+      const cached = this.webFileIds.get(key);
+      if (!cached || sent.has(attachmentId) || (keepOffered && cached.offered)) continue;
+      this.webFileIds.delete(key);
+      this.removeWebFile(cached.id);
+    }
+  }
+
+  private removeWebFile(fileId: string): void {
+    const api = this.deps.getApiClient();
+    if (!api) return;
+    const remove = this.deps.deleteWebFile ?? deleteWebFile;
+    remove(api.getAxiosInstance(), fileId).catch((err: unknown) =>
+      this.deps.logger.debug(
+        `CHAT: unsent web file cleanup failed: ${err instanceof Error ? err.message : String(err)}`
+      )
+    );
+  }
+
+  private cacheWebFile(key: string, entry: { id: string; scanned: boolean; offered: boolean }): void {
+    this.webFileIds.delete(key);
+    if (this.webFileIds.size >= WEB_FILE_ID_CACHE_LIMIT) {
+      const oldest = this.webFileIds.keys().next().value;
+      if (oldest !== undefined) this.webFileIds.delete(oldest);
+    }
+    this.webFileIds.set(key, entry);
   }
 
   /** The model a new conversation would start on, for a session the Claude importer writes. */
@@ -2182,8 +2364,11 @@ export class ChatService {
     return this.liveSummary(this.deps.store.setGeneration(sessionId, generation));
   }
 
-  setSessionPinned(sessionId: string, pinned: boolean): Promise<ChatSessionSummary | null> {
-    return this.liveSummary(this.deps.store.setPinned(sessionId, pinned));
+  /** Emits the summary too, so another window or client attached to the session sees the pin at once. */
+  async setSessionPinned(sessionId: string, pinned: boolean): Promise<ChatSessionSummary | null> {
+    const updated = await this.deps.store.setPinned(sessionId, pinned);
+    if (updated) this.emitSummary(updated);
+    return this.liveSummary(updated);
   }
 
   /** Emits the summary too, so an open Code draft and other windows see the change at once. */
@@ -2222,6 +2407,8 @@ export class ChatService {
     const scope = this.deps.store.scopeKey();
     const session = await this.deps.store.get(sessionId);
     if (!session || this.deps.store.scopeKey() !== scope) return null;
+    // Orchestration runs here, so a synced web chat takes it only in a local copy.
+    if (orchestrate && isLinkedWebSession(session)) return null;
     if (orchestrate && !session.orchestrationPolicy) {
       const rootPolicy: RootPolicy = {
         rootSessionId: sessionId,
@@ -3488,7 +3675,9 @@ export class ChatService {
     const remove = async () => {
       if (this.deps.store.scopeKey() !== expectedScope) throw new Error('Account changed.');
       if (!removeWorktree) {
+        const unsentNotebook = await this.unsentWebNotebookOf(sessionId);
         await this.cleanupDeletedSession(sessionId, true, undefined, expectedScope);
+        if (unsentNotebook) this.discardUnsentWebNotebook(unsentNotebook);
         return;
       }
       await this.withWorkspaceBindings(() =>
@@ -3496,6 +3685,19 @@ export class ChatService {
       );
     };
     return this.studioWithSessionDeletion ? this.studioWithSessionDeletion(sessionId, remove) : remove();
+  }
+
+  private async unsentWebNotebookOf(sessionId: string): Promise<string | null> {
+    if (!this.deps.discardUnsentWebNotebook || !isValidSessionId(sessionId)) return null;
+    const session = await this.deps.store.get(sessionId).catch(() => null);
+    return session && isUnsentWebChat(session) ? (session.importOrigin?.sourceId ?? null) : null;
+  }
+
+  /** Best effort and after the local delete: the user's delete never waits on the server. */
+  private discardUnsentWebNotebook(notebookId: string): void {
+    void this.deps
+      .discardUnsentWebNotebook?.(notebookId)
+      .catch(error => this.deps.logger.warn(`CHAT: could not remove an unsent web notebook: ${String(error)}`));
   }
 
   /**
@@ -3607,6 +3809,7 @@ export class ChatService {
     this.deps.history?.removeSession(sessionId, historyScope);
     this.livePlans.delete(sessionId);
     this.contextNotices.forget(sessionId);
+    this.clientToolsNoticed.delete(sessionId);
     // Ahead of stop(), so a spawn still preparing reads this as the delete it is.
     if (this.launching.has(sessionId)) this.launchInterrupts.set(sessionId, 'deleted');
     this.stop(sessionId);
@@ -3631,6 +3834,9 @@ export class ChatService {
     this.deps.sessionClosed?.(sessionId);
     await this.deps.browser?.closeSession(sessionId);
     await this.deps.attachments?.deleteSession(sessionId);
+    for (const key of [...this.webFileIds.keys()]) {
+      if (key.startsWith(`${sessionId}:`)) this.webFileIds.delete(key);
+    }
     // The generated media goes with it: nothing else references those files once the
     // conversation that displayed them is gone, and they are the largest thing this app writes.
     // Video polling stops first, so a download landing afterwards cannot recreate the folder.
@@ -3694,6 +3900,7 @@ export class ChatService {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.studioDisposed?.();
     this.clearLoops();
     // Dropped BEFORE the aborts, so a promotion still in flight does not start a turn on the
@@ -3722,6 +3929,7 @@ export class ChatService {
     attachments: readonly ChatAttachment[] = [],
     options: SendOptions = {}
   ): Promise<SendMessageResult> {
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     this.sending.set(sessionId, (this.sending.get(sessionId) ?? 0) + 1);
     let result: SendMessageResult | undefined;
     try {
@@ -3815,24 +4023,33 @@ export class ChatService {
     // the same relay/automatic exclusion as above applies for the same reason, and a spawn seed,
     // which the model wrote.
     let turnOptions = options;
+    let inlineSkill = false;
     if (this.deps.skills && !invocation && !released && options.seedHops === undefined) {
       const inline = await resolveInlineSkills(prompt, this.deps.skills, existing.project?.workingDirectory ?? null);
       if ('error' in inline) return { ok: false, error: inline.error };
-      if (inline.note) turnOptions = { ...options, notes: [...(options.notes ?? []), inline.note] };
+      if (inline.note) {
+        inlineSkill = true;
+        turnOptions = { ...options, notes: [...(options.notes ?? []), inline.note] };
+      }
     }
 
     // A synced web chat's plain message is a turn of the web session itself. Decided after the
     // skill checks (a skill runs locally) and before queueing, which a linked chat never does.
-    if (
-      isLinkedWebSend(existing, {
+    // Anything else is refused untouched: only the user can choose to continue in a local copy.
+    if (isLinkedWebSession(existing)) {
+      const localCopy = linkedSendBlocker(existing, {
         attachments: attachments.length,
         replaces: !!options.replaces,
-        skill: !!invocation,
-        notes: turnOptions.notes?.length ?? 0,
+        skill: !!invocation || inlineSkill,
+        notes: options.notes?.length ?? 0,
         automated: !!released || !!options.loop || !!options.spawnSeed || options.seedHops !== undefined,
-      })
-    ) {
-      return this.sendLinkedTurn(existing, prompt);
+      });
+      if (localCopy) return { ok: false, error: localCopyExplanation(localCopy), localCopy };
+      // The turn contract needs message text; files alone have nothing to ride on.
+      if (attachments.length > 0 && !prompt.trim()) {
+        return { ok: false, error: 'Add a message to send files to the web chat.' };
+      }
+      return this.sendLinkedTurn(existing, prompt, attachments);
     }
 
     /**
@@ -3906,8 +4123,13 @@ export class ChatService {
    * A failure before the quest exists stores nothing, since the web session has no such turn: the
    * send resolves `ok: false`, so the renderer drops the optimistic prompt and keeps the text.
    */
-  private async sendLinkedTurn(session: ChatSession, prompt: string): Promise<SendMessageResult> {
+  private async sendLinkedTurn(
+    session: ChatSession,
+    prompt: string,
+    attachments: readonly ChatAttachment[]
+  ): Promise<SendMessageResult> {
     const sessionId = session.id;
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     if (this.isBusy(sessionId)) return { ok: false, busy: true, error: 'This conversation is still replying.' };
     if (isLinkedReplyRunning(session.importOrigin)) {
       return { ok: false, busy: true, error: 'A reply in this chat is still being written on the web.' };
@@ -3917,17 +4139,19 @@ export class ChatService {
 
     const controller = new AbortController();
     this.active.set(sessionId, controller);
-    this.deps.activity?.replyStarted(sessionId);
+    // With files the row shows 'uploading' (and its Stop) until uploadLinkedAttachments hands over to the reply.
+    if (attachments.length > 0) this.deps.activity?.preparingStarted(sessionId, 'uploading');
+    else this.deps.activity?.replyStarted(sessionId);
     let answer: (result: SendMessageResult) => void = () => undefined;
     const answered = new Promise<SendMessageResult>(resolve => (answer = resolve));
     let replyText = '';
     let refused = false;
-    void this.runLinkedTurn(session, prompt, api, controller, report => {
+    void this.runLinkedTurn(session, prompt, attachments, api, controller, report => {
       if (report.kind === 'started') answer({ ok: true, messageId: report.replyId });
       else if (report.kind === 'text') replyText = report.text;
       else {
         refused = true;
-        answer({ ok: false, error: report.error });
+        answer({ ok: false, error: report.error, ...(report.localCopy ? { localCopy: report.localCopy } : {}) });
       }
     })
       .catch(error => {
@@ -3939,10 +4163,12 @@ export class ChatService {
         answer({ ok: true, messageId: randomUUID() });
         if (this.active.get(sessionId) !== controller) return;
         this.active.delete(sessionId);
+        // Covers a turn that failed before its upload step could end the preparing state.
+        this.deps.activity?.preparingEnded(sessionId);
         // A refused send has no reply to read: the composer shows its error instead.
         this.deps.activity?.replyEnded(sessionId, !refused && endsUnread(outcome, replyText));
-        // The same end-of-turn hand-off as a local turn: a relay queued meanwhile is sent now (it
-        // is automated, so it runs locally), and a stopped or failed turn hands it back instead.
+        // The same end-of-turn hand-off as a local turn. relayMessage refuses a synced chat, so
+        // anything queued here is refused on release and handed back (see strandRelay).
         this.settleQueue(sessionId, outcome);
         this.loops.idle(sessionId);
       });
@@ -3952,6 +4178,7 @@ export class ChatService {
   private async runLinkedTurn(
     session: ChatSession,
     prompt: string,
+    attachments: readonly ChatAttachment[],
     api: AuthenticatedApiClient,
     controller: AbortController,
     report: (report: LinkedTurnReport) => void
@@ -4003,6 +4230,15 @@ export class ChatService {
       if (!sourceId) throw new Error('This chat is not linked to a web session.');
       const { endpoint } = await this.resolveServerConfig(api);
       const { organization_id: organizationId } = await currentBillingPayer();
+      const uploaded = await this.uploadLinkedAttachments(session, attachments, api, stream.signal);
+      if (!uploaded.ok) {
+        report({
+          kind: 'refused',
+          error: uploaded.error,
+          ...(uploaded.localCopy ? { localCopy: uploaded.localCopy } : {}),
+        });
+        return 'failed';
+      }
       posted = true;
       await streamSessionTurn(
         api.getAxiosInstance(),
@@ -4012,6 +4248,7 @@ export class ChatService {
           message: prompt,
           model: session.model,
           ...(organizationId ? { organization_id: organizationId } : {}),
+          ...(uploaded.fileIds.length > 0 ? { message_file_ids: uploaded.fileIds } : {}),
           client_submitted_at: Date.parse(promptAt),
         },
         event => {
@@ -4023,6 +4260,8 @@ export class ChatService {
                 role: 'user',
                 content: prompt,
                 createdAt: promptAt,
+                // Keeps the bytes referenced, so the attachment prune does not reclaim them.
+                ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
               });
               begin(webQuestMessageId(questId, 'r'));
               if (controller.signal.aborted) stream.abort();
@@ -4090,6 +4329,88 @@ export class ChatService {
       await storeReply({ error: reason }, !settled);
       this.emit({ type: 'error', sessionId, messageId: replyId, message: reason });
       return 'failed';
+    }
+  }
+
+  /**
+   * Upload a synced send's attachments one at a time (the server caps pending uploads), reusing ids
+   * from an earlier attempt. A refusal names its cause and offers a local copy; a Stop does not.
+   */
+  private async uploadLinkedAttachments(
+    session: ChatSession,
+    attachments: readonly ChatAttachment[],
+    api: AuthenticatedApiClient,
+    signal: AbortSignal
+  ): Promise<{ ok: true; fileIds: string[] } | { ok: false; error: string; localCopy?: LocalCopyReason }> {
+    const sessionId = session.id;
+    // Files an earlier refused attempt uploaded and the user then removed (Keep synced, then
+    // remove) are not in this send, and no retry will reuse them.
+    const sending = new Set(attachments.map(attachment => attachment.id));
+    const prefix = `${sessionId}:`;
+    const dropped = [...this.webFileIds.keys()]
+      .filter(key => key.startsWith(prefix) && !sending.has(key.slice(prefix.length)))
+      .map(key => key.slice(prefix.length));
+    this.releaseWebUploads(session, dropped, true);
+    if (attachments.length === 0) return { ok: true, fileIds: [] };
+    const upload = this.deps.uploadWebFile ?? uploadWebFile;
+    const fileIds: string[] = [];
+    try {
+      for (const attachment of attachments) {
+        const key = `${sessionId}:${attachment.id}`;
+        const progress = (state: WebUploadProgress) =>
+          this.emit({ type: 'web-upload', sessionId, attachmentId: attachment.id, state });
+        const cached = this.webFileIds.get(key);
+        if (cached?.scanned) {
+          progress('sent');
+          fileIds.push(cached.id);
+          continue;
+        }
+        progress(cached ? 'scanning' : 'uploading');
+        // A resumed file only waits for its scan, so it needs no local bytes.
+        const bytes = cached ? Buffer.alloc(0) : await this.deps.attachments?.read(sessionId, attachment.id);
+        const result = bytes
+          ? await upload(
+              api.getAxiosInstance(),
+              { name: attachment.name, mediaType: attachment.mediaType, bytes },
+              {
+                signal,
+                existingId: cached?.id,
+                onState: state => {
+                  if (state === 'scanning') progress('scanning');
+                  else if (state === 'done') progress('sent');
+                },
+              }
+            )
+          : ({
+              ok: false,
+              refusal: 'failed',
+              detail: 'The file is no longer on this computer.',
+            } satisfies WebUploadResult);
+        if (!result.ok) {
+          // Bytes that landed before the refusal: a retry resumes a Stop, timeout or dropped connection
+          // by waiting for the scan (a local copy releases it); a blocked or gone file is never usable.
+          if (result.id && RESUMABLE_UPLOAD_REFUSALS.has(result.refusal)) {
+            this.cacheWebFile(key, { id: result.id, scanned: false, offered: false });
+          } else if (result.id) {
+            this.webFileIds.delete(key);
+            this.removeWebFile(result.id);
+          }
+          if (result.refusal === 'cancelled') return { ok: false, error: 'Upload cancelled.' };
+          this.deps.logger.warn(`CHAT: linked attachment upload refused: ${result.refusal}`);
+          return { ok: false, error: localCopyExplanation('attachment', result.detail), localCopy: 'attachment' };
+        }
+        this.cacheWebFile(key, { id: result.id, scanned: true, offered: false });
+        fileIds.push(result.id);
+      }
+      for (const attachment of attachments) {
+        const cached = this.webFileIds.get(`${sessionId}:${attachment.id}`);
+        if (cached) cached.offered = true;
+      }
+      return { ok: true, fileIds };
+    } finally {
+      // Reply before ending the preparing step, so the row never flashes 'done' in between.
+      this.deps.activity?.replyStarted(sessionId);
+      this.deps.activity?.preparingEnded(sessionId);
     }
   }
 
@@ -4190,6 +4511,9 @@ export class ChatService {
     // Last before the prompt is stored, so the boundary lands above it and the summary covers
     // everything the prompt follows on from. Every refusal above has already had its say: a
     // turn that will not go out must not cost a summary.
+    // Ahead of the task update, the edit's truncation and the summary: a quit must not rewrite
+    // the thread for a turn it then refuses.
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     let taskClosed = reconciled.workerTask?.state.status === 'canceled';
     if (reconciled.workerTask && !options.spawnSeed && !taskClosed) {
       const updated = await this.updateTask(sessionId, task =>
@@ -4213,6 +4537,8 @@ export class ChatService {
       }
     }
     if (taskClosed) notes = [...(notes ?? []), CLOSED_TASK_NOTE];
+    // The task update above awaits a store write; a quit during it must not reach the truncation.
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     // An edit rewinds here: after every refusal (a refused edit leaves the thread as it was) and
     // before autoCompact, which must measure and summarise the thread the edited prompt follows.
     let compactable = reconciled;
@@ -4231,6 +4557,8 @@ export class ChatService {
     }
     if (options.loop && !(await options.loop.valid(reconciled)))
       return { ok: false, error: 'Loop context changed or stopped.' };
+    // Before the prompt is stored, so a send cut off by quitting leaves no prompt without a reply.
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
 
     // A relay carries `role: 'user'` because that is the only role out-of-band text can reach a
     // stateless completions endpoint under - the same compromise the spawned-session report
@@ -4273,6 +4601,8 @@ export class ChatService {
     if (!session) return { ok: false, error: 'That conversation no longer exists.' };
     if (options.loop && !(await options.loop.valid(session)))
       return { ok: false, error: 'Loop context changed or stopped.' };
+    // The last await before startReply. The prompt stays stored, as a reply cut off by a quit does.
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     // A follow-up after a cancel (even one landing during the awaits above) reports nothing to
     // the parent and so never wakes it.
     const closedTask = session.workerTask?.state.status === 'canceled';
@@ -4288,6 +4618,8 @@ export class ChatService {
 
     if (released?.automatic?.kind === 'auto-fix') this.autoFixTurns.add(sessionId);
     else this.autoFixTurns.delete(sessionId);
+    if (released?.automatic?.kind === 'auto-review') this.autoReviewTurns.add(sessionId);
+    else this.autoReviewTurns.delete(sessionId);
     // A relay, an automatic turn and a spawn's seed prompt all start a turn nobody typed here.
     if (!released?.relay && !released?.automatic && !options.loop && seedHops === undefined) {
       this.attendedTurns.add(sessionId);
@@ -4373,6 +4705,7 @@ export class ChatService {
 
     const unready = await this.resumeWorker(sessionId, session);
     if (unready) return { ok: false, error: unready };
+    if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     // Reached only from the Continue button, so whoever clicked it is there to answer a card.
     this.attendedTurns.add(sessionId);
     // A reply stored before it was stamped still says what it started on in its context snapshot.
@@ -4497,6 +4830,9 @@ export class ChatService {
     try {
       const session = await this.deps.store.get(sessionId);
       if (!session) return { ok: false, error: 'That conversation no longer exists.' };
+      if (isLinkedWebSession(session)) {
+        return { ok: false, error: localCopyExplanation('regenerate'), localCopy: 'regenerate' };
+      }
       const api = this.deps.getApiClient();
       if (!api && !isLocalModel(session.model) && !this.deviceLocal()) {
         return { ok: false, error: 'Sign in to regenerate this reply.' };
@@ -4508,6 +4844,8 @@ export class ChatService {
       }
       const unready = await this.resumeWorker(sessionId, session);
       if (unready) return { ok: false, error: unready };
+      // Before the truncation, so quitting never drops a reply it then does not regenerate.
+      if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
 
       const truncated = await this.deps.store.truncateFrom(
         sessionId,
@@ -4538,6 +4876,7 @@ export class ChatService {
     if (!isValidSessionId(sessionId)) return { ok: false, error: 'That conversation no longer exists.' };
     const session = await this.deps.store.get(sessionId);
     if (!session) return { ok: false, error: 'That conversation no longer exists.' };
+    if (isLinkedWebSession(session)) return { ok: false, error: localCopyExplanation('context'), localCopy: 'context' };
     if (!hasClearableHistory(session.messages)) {
       return { ok: false, error: 'There is nothing in this conversation to clear yet.' };
     }
@@ -4567,6 +4906,9 @@ export class ChatService {
     try {
       const session = await this.deps.store.get(sessionId);
       if (!session) return { ok: false, error: 'That conversation no longer exists.' };
+      if (isLinkedWebSession(session)) {
+        return { ok: false, error: localCopyExplanation('context'), localCopy: 'context' };
+      }
       const result = await this.compact(session, focus, false);
       if (!result.ok) this.loops.pauseWaiting(sessionId);
       return result;
@@ -4805,6 +5147,7 @@ export class ChatService {
         if (this.active.get(sessionId) !== controller) return;
         this.active.delete(sessionId);
         this.autoFixTurns.delete(sessionId);
+        this.autoReviewTurns.delete(sessionId);
         this.attendedTurns.delete(sessionId);
         // Backstop for a turn that ended without a 'done'/'error' (its own bookkeeping threw).
         if (this.livePlans.delete(sessionId)) void this.pushStoredSummary(sessionId);
@@ -4861,11 +5204,7 @@ export class ChatService {
     await this.deps.store.setModel(session.id, replacement);
     const name = available.find(model => model.id === replacement)?.name ?? replacement;
     this.deps.logger.warn(`CHAT: ${session.model} is not available here; using ${replacement}`);
-    // A synced chat's picker offers server-only models, which a local send (an attachment, a skill,
-    // notes or an edit; see isLinkedWebSend) cannot use: say why rather than calling it unavailable.
-    const notice = isLinkedWebSession(session)
-      ? `${session.model} only replies in a chat synced with the web, and this message continues the chat on this device. Switched this conversation to ${name}.`
-      : `${session.model} is not available on this server. Switched this conversation to ${name}.`;
+    const notice = `${session.model} is not available on this server. Switched this conversation to ${name}.`;
     return { session: { ...session, model: replacement }, notice };
   }
 
@@ -4986,6 +5325,18 @@ export class ChatService {
       return await send();
     } finally {
       release();
+    }
+  }
+
+  /** Read per tool call, so turning the sandbox on or off applies to the next command. A failed read is off. */
+  private async shellSandboxOn(): Promise<boolean> {
+    const read = this.deps.shellSandbox;
+    if (!read) return false;
+    try {
+      return (await read()) === true;
+    } catch (error) {
+      this.deps.logger.warn(`CHAT: could not read the shell sandbox setting: ${String(error)}`);
+      return false;
     }
   }
 
@@ -5205,7 +5556,10 @@ export class ChatService {
           }
         : undefined;
       // A wrapper only: nothing is listed or captured until the model calls the tool.
-      const screenCapturer = this.deps.screen;
+      const clientTools = this.deps.clientTools?.availability(this.deps.screen ? ['screenCapture'] : []);
+      this.noteClientTools(sessionId, clientTools?.notice ?? null);
+      const screenCapturer =
+        clientTools && !clientTools.offered.includes('screenCapture') ? undefined : this.deps.screen;
       const screen: ScreenContext | undefined = screenCapturer
         ? {
             capturer: screenCapturer,
@@ -6432,7 +6786,8 @@ export class ChatService {
     // A newer turn is already running or being accepted (the user sent one by hand in the gap):
     // its own ending, or its send settling, flushes this, so taking a message out now would only
     // put it behind that turn again.
-    if (!queue || this.hasTurnInFlight(sessionId)) return;
+    // Disposed, the message stays queued rather than being taken out for a send that is refused.
+    if (!queue || this.disposed || this.hasTurnInFlight(sessionId)) return;
 
     const next = queue.takeNext(sessionId);
     if (!next) return;
@@ -6459,7 +6814,9 @@ export class ChatService {
     const queue = this.deps.queue;
     if (!queue) return;
     void this.send(sessionId, next.text, next.attachments ?? [], { released: next }).then(result => {
-      if (result.ok) return;
+      // Refused by the quit: nothing is left to hand it back to, and stranding a relay would write
+      // a thread after dispose.
+      if (result.ok || this.disposed) return;
       // Its turn came and main refused it - signed out since, or a model reconciled to one that
       // cannot read the image it carries. It is out of the queue by now, so it is handed back
       // explicitly, ahead of anything still waiting behind it.
@@ -6635,7 +6992,9 @@ export class ChatService {
         };
         // A question changes nothing, so asking it again is not a risky repeat.
         const interactive = findTool(request.name)?.interactive === true;
-        const looping = interactive ? false : this.doomLoop.record(sessionId, call.name, call.input);
+        // Kept as recorded: the approval may change `call.input` before the call runs.
+        const recordedInput = call.input;
+        const looping = interactive ? false : this.doomLoop.record(sessionId, call.name, recordedInput);
 
         // Built-ins are resolved FIRST and MCP tools only after, so no server can shadow one
         // even if the `mcp__` namespacing in mcp/names.ts were ever to let a name through.
@@ -6676,7 +7035,11 @@ export class ChatService {
           return unknown;
         }
 
-        const refusal = this.autoFixTurns.has(sessionId) ? autoFixToolRefusal(request.name, call.input) : null;
+        const refusal = this.autoFixTurns.has(sessionId)
+          ? autoFixToolRefusal(request.name, call.input)
+          : this.autoReviewTurns.has(sessionId)
+            ? autoReviewToolRefusal(request.name, call.input)
+            : null;
         if (refusal) {
           const refused: ChatToolCall = { ...call, status: 'denied', error: refusal };
           this.emit({ type: 'tool-start', sessionId, messageId, call });
@@ -6760,6 +7123,7 @@ export class ChatService {
           shareableUnderProtected: this.deps.shareableUnderProtected,
           protectedPaths: this.deps.protectedPaths,
           uncoverablePaths: this.deps.uncoverablePaths,
+          shellSandbox: await this.shellSandboxOn(),
           sessionId,
           callId: call.id,
           background: this.deps.background,
@@ -6835,6 +7199,8 @@ export class ChatService {
             askedFor: gated.askedFor ?? (tool.interactive ? ['interactive'] : undefined),
             reasonCodes: gated.reasonCodes,
             mcpHints: tool.mcpHints,
+            judgeShadow: gated.judgeShadow,
+            sandboxed: gated.sandboxed,
           });
         }
         if (gated.settled) return gated.settled;
@@ -6863,6 +7229,9 @@ export class ChatService {
           this.deps.logger.debug(`CHAT: stopped waiting on ${request.name}; anything it returns now is dropped`);
           settled = decorate({ ...call, status: 'error', error: INTERRUPTED_MESSAGE });
         } else if (outcome.kind === 'returned') {
+          if (!interactive && ranCleanly(request.name, outcome.value)) {
+            this.doomLoop.settle(sessionId, call.name, recordedInput, true);
+          }
           settled = decorate({
             ...call,
             // 'moved' is not a quieter 'done': the command is still running in the task panel,
@@ -7509,6 +7878,13 @@ export class ChatService {
       };
     }
     const title = !isLocalModel(from.model) && isLocalModel(target.model) ? 'Local conversation' : target.title;
+    if (isLinkedWebSession(target)) {
+      return {
+        ok: false,
+        reason: 'unavailable',
+        message: `"${title}" is synced with a web chat and only takes messages its user types. Choose a local conversation instead.`,
+      };
+    }
     if (target.archived === true) {
       return {
         ok: false,
@@ -7642,13 +8018,16 @@ export class ChatService {
 
     const target = await this.deps.store.get(sessionId);
     const title = mentionTitle(target?.title ?? 'That conversation');
-    if (deliver && target && !target.archived && !this.abandoning.has(sessionId) && this.deps.queue) {
+    const linked = !!target && isLinkedWebSession(target);
+    if (deliver && target && !linked && !target.archived && !this.abandoning.has(sessionId) && this.deps.queue) {
       this.deps.queue.enqueueRelay(sessionId, entry.text, entry.relay);
       this.flushQueue(sessionId);
       return;
     }
     const notice = deliver
-      ? `[Your message to "${title}" (${sessionId}) could not be delivered: that conversation is gone or archived.]`
+      ? linked
+        ? `[Your message to "${title}" (${sessionId}) could not be delivered: that conversation is synced with a web chat and only takes messages its user types.]`
+        : `[Your message to "${title}" (${sessionId}) could not be delivered: that conversation is gone or archived.]`
       : `[The user of "${title}" (${sessionId}) declined your message. It was not delivered and nothing ran there.]`;
     await this.deliverChildReport(entry.relay.fromSessionId, {
       localOnly: false,
@@ -7760,8 +8139,16 @@ export class ChatService {
    * finished spawned session's report already does.
    */
   private async strandRelay(sessionId: string, messages: readonly ChatQueuedMessage[]): Promise<void> {
+    // A synced web chat's thread mirrors its notebook, so a refused relay waits only in the
+    // handed-back row above the composer; writing it in would stop the chat syncing.
+    const target = await this.deps.store.get(sessionId);
+    const linked = !!target && isLinkedWebSession(target);
     for (const queued of messages) {
       if (!queued.relay) continue;
+      if (linked) {
+        await this.notifyStranded(queued.relay, sessionId, target.title);
+        continue;
+      }
       const message: ChatMessage = {
         id: randomUUID(),
         role: 'user',
@@ -7776,19 +8163,22 @@ export class ChatService {
         return;
       }
       this.emit({ type: 'message', sessionId, message });
-      if (queued.relay.notify && queued.relay.kind !== 'done') {
-        const title = mentionTitle(updated.title);
-        await this.notifySender(
-          queued.relay,
-          sessionId,
-          title,
-          queued.relay.hops + 1,
-          `[App notice: ${JSON.stringify(title)} (${sessionId}) did not run your message; it was not started as a turn there. ` +
-            'Use session_read on that id to see where it landed.]',
-          `${title} did not run your message`
-        );
-      }
+      await this.notifyStranded(queued.relay, sessionId, updated.title);
     }
+  }
+
+  private async notifyStranded(relay: ChatRelayOrigin, sessionId: string, targetTitle: string): Promise<void> {
+    if (!relay.notify || relay.kind === 'done') return;
+    const title = mentionTitle(targetTitle);
+    await this.notifySender(
+      relay,
+      sessionId,
+      title,
+      relay.hops + 1,
+      `[App notice: ${JSON.stringify(title)} (${sessionId}) did not run your message; it was not started as a turn there. ` +
+        'Use session_read on that id to see where it landed.]',
+      `${title} did not run your message`
+    );
   }
 
   /** Whether an orchestrating parent's job can be declared complete; see quest_complete. */
@@ -8877,6 +9267,8 @@ export class ChatService {
       askedFor: readonly ApprovalReasonCode[] | undefined;
       reasonCodes: readonly ApprovalReasonCode[] | undefined;
       mcpHints?: McpToolHints;
+      judgeShadow?: Promise<JudgeRecord | undefined>;
+      sandboxed?: boolean;
     }
   ): void {
     const log = this.deps.approvalLog;
@@ -8892,6 +9284,8 @@ export class ChatService {
         this.deps.logger.warn(`PERMISSIONS: could not read the session title to log: ${String(error)}`);
         return null;
       });
+      // Bounded by the judge's own timeout; written on the same line as the user's answer so the two compare.
+      const judgeShadow = await details.judgeShadow;
       await log.append({
         ts: approval.decidedAt,
         sessionId,
@@ -8906,6 +9300,8 @@ export class ChatService {
         ...(askedFor ? { askedFor: [...askedFor] } : {}),
         ...(reasonCodes && reasonCodes.length > 0 ? { reasonCodes: [...reasonCodes] } : {}),
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
+        ...(judgeShadow ? { judgeShadow } : {}),
+        ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));
@@ -9024,6 +9420,7 @@ export class ChatService {
     const mode = await this.deps.store.approvalMode(sessionId);
     const patterns = prompt.always?.commands.map(command => command.pattern);
     const reasonCodes = prompt.reasonCodes ? [...prompt.reasonCodes] : undefined;
+    const sandboxed = prompt.sandboxed;
     // The same effectful call a third time in a row is not auto-approved by 'auto': the model is
     // more likely stuck than making progress, and this is the point to find out. It replaces only
     // the mode's own approval; an allow rule or "Allow in this chat" the user gave still runs it,
@@ -9031,14 +9428,17 @@ export class ChatService {
     const stuck = looping && mode === 'auto' && !prompt.repeatSafe;
     // A matching allow rule runs the call in every mode: the user wrote it knowing what the
     // command does. It never covers a hard-floor call; the rule set itself keeps its own floors
-    // (opaque commands, outside folders, protected paths) - see PermissionRuleSet.
-    if (verdict.decision === 'allow' && !floorHeld) {
+    // (opaque commands, outside folders, protected paths) - see PermissionRuleSet. Leaving the sandbox
+    // is consented to on each call too: a rule written for the command's sandboxed runs says nothing about that.
+    const escapesSandbox = prompt.reasonCodes?.includes('sandbox-escape') === true;
+    if (verdict.decision === 'allow' && !floorHeld && !escapesSandbox) {
       return {
         input: applyOption(call.input, runnable[0]),
         approval: approvalRecord('allowed', ruleDecider(verdict.rule)),
         mode,
         patterns,
         reasonCodes,
+        sandboxed,
       };
     }
 
@@ -9094,6 +9494,7 @@ export class ChatService {
         mode,
         patterns,
         reasonCodes,
+        sandboxed,
       };
     }
 
@@ -9109,6 +9510,7 @@ export class ChatService {
         mode,
         patterns,
         reasonCodes,
+        sandboxed,
       };
     }
     const asked: AskedCard = parts ? narrowToParts(prompt, subject, parts) : { prompt, subject };
@@ -9124,8 +9526,16 @@ export class ChatService {
         mode,
         patterns,
         reasonCodes,
+        sandboxed,
       };
     }
+
+    // The judge's step: a call 'auto' would otherwise ask about that no rule, floor stop, loop or
+    // irreversible action holds. In shadow it runs beside the card and only its verdict is logged.
+    const judgeShadow =
+      mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible
+        ? this.shadowJudge(sessionId, call, context, prompt, signal)
+        : undefined;
 
     const askedAlways = asked.prompt.always;
     // On a floor card "Allow in this chat" covers only this exact call (standingAnswer), so the card
@@ -9195,7 +9605,7 @@ export class ChatService {
       permissionScope.project && everywhere.length > 0
         ? ((await this.deps.permissions?.projectRoot?.(permissionScope.project).catch(() => null)) ?? null)
         : null;
-    const forProject = projectRoot ? projectRules(everywhere) : [];
+    const forProject = projectRoot ? projectRules(everywhere, asked.subject) : [];
     const answer = await gate.request(
       sessionId,
       allowanceKey,
@@ -9369,14 +9779,34 @@ export class ChatService {
         approval,
       };
       this.emit({ type: 'tool-end', sessionId, messageId, call: redirected });
-      return { settled: redirected, input: call.input, approval, mode, patterns, askedFor: askedForCard, reasonCodes };
+      return {
+        settled: redirected,
+        input: call.input,
+        approval,
+        mode,
+        patterns,
+        askedFor: askedForCard,
+        reasonCodes,
+        judgeShadow,
+        sandboxed,
+      };
     }
 
     if (answer.decision === 'deny' || answer.decision === 'redirect') {
       const approval = approvalRecord('denied', decidedBy, card);
       const denied: ChatToolCall = { ...call, status: 'denied', error: deniedMessage(decidedBy), approval };
       this.emit({ type: 'tool-end', sessionId, messageId, call: denied });
-      return { settled: denied, input: call.input, approval, mode, patterns, askedFor: askedForCard, reasonCodes };
+      return {
+        settled: denied,
+        input: call.input,
+        approval,
+        mode,
+        patterns,
+        askedFor: askedForCard,
+        reasonCodes,
+        judgeShadow,
+        sandboxed,
+      };
     }
 
     return {
@@ -9386,6 +9816,8 @@ export class ChatService {
       patterns,
       askedFor: askedForCard,
       reasonCodes,
+      judgeShadow,
+      sandboxed,
     };
   }
 
@@ -9635,7 +10067,8 @@ export class ChatService {
     const kind = real ? await stat(real).catch(() => null) : null;
     if (real !== directory || !kind?.isDirectory()) return { ok: false };
     const session = await this.deps.store.get(sessionId);
-    if (!session) return { ok: false };
+    // A synced web chat's turns run on the server, which cannot reach this machine's folders.
+    if (!session || isLinkedWebSession(session)) return { ok: false };
     const updated =
       session.mode === 'code' && session.project
         ? await this.deps.store.addContextDirectory(sessionId, directory, expectedScope)
@@ -9787,6 +10220,70 @@ export class ChatService {
   private async modelDefaults(model: string): Promise<ModelSettings | undefined> {
     if (!isLocalModel(model) || !this.deps.modelSettings) return undefined;
     return this.deps.modelSettings.get(model);
+  }
+
+  /**
+   * Rates a call with the approval judge when the setting is `shadow` (or `on`, which acts as
+   * `shadow` until the verdict may decide a call). Resolves undefined when the judge is off, and
+   * never rejects: a failure is a record whose decision is `ask`. Nothing it returns changes the
+   * card the user is shown.
+   *
+   * A conversation on a local model is never judged by a hosted one: its text stays on the machine.
+   */
+  private async shadowJudge(
+    sessionId: string,
+    call: ChatToolCall,
+    context: ToolContext,
+    prompt: ApprovalPrompt,
+    signal: AbortSignal
+  ): Promise<JudgeRecord | undefined> {
+    try {
+      const setting = (await this.deps.approvalJudge?.()) ?? DEFAULT_APPROVAL_JUDGE;
+      if (setting === 'off') return undefined;
+      const session = await this.deps.store.get(sessionId);
+      if (!session) return undefined;
+      const epoch = session.messages.filter(message => message.role === 'user' && !message.system).length;
+      const key = JudgeCache.key(call, context.workingDirectory ?? null);
+      const cached = this.judgeCache.get(sessionId, epoch, key);
+      if (cached) return cached;
+      const model = isLocalModel(session.model)
+        ? null
+        : (pickSuggestionModel(this.deps.models?.cached() ?? (await this.listModels()).models)?.id ?? null);
+      let attributed: AuxiliaryRun | undefined;
+      try {
+        attributed = model ? await this.auxiliaryRun(session, model, 'approval') : undefined;
+      } catch (error) {
+        this.deps.logger.debug(`PERMISSIONS: approval judge has no run for ${sessionId}: ${String(error)}`);
+        return judgeFailed('error', model, 0);
+      }
+      const api = this.deps.getApiClient();
+      const record = await runJudge({
+        model,
+        input: buildJudgeInput(session.messages, call, context, prompt.reasonCodes),
+        signal,
+        complete: async (request, judgeSignal) => {
+          let reply = '';
+          await this.streamAuxiliary(
+            api,
+            { ...request, tools: [] },
+            event => {
+              if (event.type === 'content') reply += event.text ?? '';
+            },
+            judgeSignal,
+            attributed
+          );
+          return reply;
+        },
+      });
+      this.judgeCache.remember(sessionId, epoch, key, record);
+      if (record.failure && record.failure !== 'unavailable') {
+        this.deps.logger.debug(`PERMISSIONS: approval judge ${record.failure} for ${call.name} in ${sessionId}`);
+      }
+      return record;
+    } catch (error) {
+      this.deps.logger.warn(`PERMISSIONS: approval judge did not run: ${String(error)}`);
+      return undefined;
+    }
   }
 
   /**
@@ -11097,6 +11594,25 @@ interface ApprovalOutcome {
   askedFor?: ApprovalReasonCode[];
   /** Every reason code the tool's prompt carried, whether or not it stopped the call. For the approval log. */
   reasonCodes?: ApprovalReasonCode[];
+  /** The judge's verdict on a call it rated in shadow; logged only, it decides nothing. Never rejects. */
+  judgeShadow?: Promise<JudgeRecord | undefined>;
+  /** Set for a shell command when the sandbox setting is on: whether it was routed into the sandbox. For the approval log. */
+  sandboxed?: boolean;
+}
+
+/** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */
+const SHELL_STATUS_LINE = /^\[(exit [^\]\n]*|timed out [^\n]*|killed by [^\n]*)\]$/gm;
+
+/**
+ * Whether a call that returned did what it was asked, for the loop guard: a shell command whose
+ * last status line is `[exit 0]`, and any other tool that did not throw. A background start
+ * reports no result yet, so it never counts.
+ */
+function ranCleanly(tool: string, value: unknown): boolean {
+  if (tool === 'bash_background') return false;
+  if (tool !== 'bash_execute') return true;
+  if (typeof value !== 'string') return false;
+  return [...value.matchAll(SHELL_STATUS_LINE)].at(-1)?.[0] === '[exit 0]';
 }
 
 const LOOP_ASK_REASON = `Asked because the same call was repeated ${LOOP_THRESHOLD} times in a row.`;
@@ -11337,14 +11853,6 @@ function narrowToParts(prompt: ApprovalPrompt, subject: PermissionSubject, parts
       ? { parts: parts.uncovered.map(shownPart) }
       : {}),
   };
-}
-
-/**
- * The rules "Allow in this project" saves: only when every rule is a prefix, so a one-off command with a
- * SHA or an id in it is never saved where it would never match again.
- */
-function projectRules(rules: readonly string[]): string[] {
-  return rules.every(rule => /^Bash\(.+:\*\)$/s.test(rule)) ? [...rules] : [];
 }
 
 /** Why a question-style card was closed unanswered; a racing click or recheck counts as the close. */
@@ -11770,6 +12278,8 @@ function automaticDisplay(automatic: ChatAutomaticOrigin): string {
       return `Agents finished: ${automatic.summary}`;
     case 'auto-fix':
       return `Auto-fix: ${automatic.summary}`;
+    case 'auto-review':
+      return `Auto review: ${automatic.summary}`;
   }
 }
 

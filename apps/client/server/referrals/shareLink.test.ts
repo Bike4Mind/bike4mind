@@ -12,6 +12,35 @@ const m = vi.hoisted(() => ({
   website: '',
 }));
 
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    User: root.User,
+  };
+});
+vi.mock('@bike4mind/utils/settings', async importOriginal => {
+  const root = await import('@bike4mind/utils');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    getSettingsMap: root.getSettingsMap,
+    getSettingsValue: root.getSettingsValue,
+  };
+});
+vi.mock('@bike4mind/db-core', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    withTransaction: root.withTransaction,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   withTransaction: async <T>(write: (session: unknown) => Promise<T>) => write(m.session),

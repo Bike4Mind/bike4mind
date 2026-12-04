@@ -116,3 +116,46 @@ describe('NotebookSplash sky greeting', () => {
     expect(getComputedStyle(skyBox()).minHeight).toMatch(/^calc\(3 \* 13px/);
   });
 });
+
+describe('NotebookSplash column', () => {
+  beforeEach(() => {
+    apiGet.mockReset();
+    apiGet.mockReturnValue(new Promise(() => undefined));
+    isMobile.mockReturnValue(false);
+  });
+
+  const column = () => screen.getByTestId('notebook-splash-column');
+
+  // Centring the column moved what was on screen whenever the tour offer (about 119px) arrived in the welcome
+  // card or the composer below changed the pane height. A top offset that follows only the viewport leaves
+  // everything above a late arrival where it was.
+  it('hangs from a viewport-based top offset instead of centring on its content', () => {
+    renderSplash();
+
+    expect(getComputedStyle(column()).justifyContent).toBe('flex-start');
+    expect(getComputedStyle(column()).paddingTop).toBe('calc(16px + 8vh)');
+  });
+
+  it('still scrolls when the content outgrows a short pane', () => {
+    renderSplash();
+
+    expect(getComputedStyle(column()).overflow).toBe('auto');
+  });
+
+  it('keeps the same anchoring and scrolling on mobile', () => {
+    isMobile.mockReturnValue(true);
+    renderSplash();
+
+    expect(getComputedStyle(column()).overflow).toBe('auto');
+    expect(getComputedStyle(column()).justifyContent).toBe('flex-start');
+    expect(getComputedStyle(column()).paddingTop).toBe('calc(16px + 8vh)');
+  });
+
+  it('renders the welcome card below the greeting, so its late growth only pushes content further down', () => {
+    renderSplash();
+
+    const header = screen.getByTestId('notebook-splash-sky-greeting');
+    const welcome = screen.getByTestId('new-user-welcome');
+    expect(header.compareDocumentPosition(welcome) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});

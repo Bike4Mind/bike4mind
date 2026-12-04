@@ -1,5 +1,13 @@
-import { ForbiddenError, ISpaceDocument, ISpaceRepository, IUserDocument, isSpaceOwner } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
+import {
+  ForbiddenError,
+  ISpaceDocument,
+  ISpaceAuditRepository,
+  ISpaceRepository,
+  IUserDocument,
+  isSpaceOwner,
+  NotFoundError,
+  secureParameters,
+} from '@bike4mind/common';
 import { z } from 'zod';
 import { loadForMember } from './loadForMember';
 
@@ -12,7 +20,10 @@ const setMemberRoleSchema = z.object({
 type SetMemberRoleParameters = z.infer<typeof setMemberRoleSchema>;
 
 interface SetMemberRoleAdapters {
-  db: { spaces: Pick<ISpaceRepository, 'findLiveById' | 'setMemberRole'> };
+  db: {
+    spaces: Pick<ISpaceRepository, 'findLiveById' | 'setMemberRole'>;
+    spaceAudit: Pick<ISpaceAuditRepository, 'record'>;
+  };
 }
 
 export async function setMemberRole(
@@ -28,5 +39,14 @@ export async function setMemberRole(
 
   const updated = await db.spaces.setMemberRole(spaceId, userId, role);
   if (!updated) throw new NotFoundError('Member not found');
+  const oldRole = space.members.find(m => m.userId === userId)?.role;
+  await db.spaceAudit.record({
+    spaceId,
+    actorUserId: user.id,
+    action: 'member.role_changed',
+    targetUserId: userId,
+    ...(oldRole && { oldRole }),
+    newRole: role,
+  });
   return updated;
 }

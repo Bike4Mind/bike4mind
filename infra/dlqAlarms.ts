@@ -25,6 +25,8 @@ import { alarmSlackMentionFunctionArgs } from './alarmSlackMention';
 import { llmSpendLogSources } from './llmSpendLogGroups';
 import { businessMetricAlertsDLQ } from './businessMetricAlerts';
 import { sideAppHealthAlertsDLQ } from './sideAppHealthAlerts';
+import { statusTickDLQ } from './statusPage';
+import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { DEFAULT_LAMBDA_ENVIRONMENT } from './constants';
 import {
   fabFileVectorizeQueueDLQ,
@@ -62,8 +64,8 @@ import {
   deepAgentWakeQueueDLQ,
   sreFixQueueDLQ,
   sreJobQueueDLQ,
-  secopsTriageQueueDLQ,
   overwatchAnalyticsQueueDLQ,
+  overwatchAnalyticsEmitDLQ,
   agentContinuationQueueDLQ,
   optihashiRunCompletionQueueDLQ,
   bobRunQueueDLQ,
@@ -91,6 +93,7 @@ import {
 import type { InspectableDlqDescriptor } from '@bike4mind/infra';
 import { youngAccountSpendAlertDeadLetter } from './youngAccountSpendAlertDeadLetter';
 import { apiProbeDetectorDeadLetter } from './apiProbeDetectorDeadLetter';
+import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
@@ -103,6 +106,7 @@ import { dlqTriageEvidencePermissions, dlqTriagePermissions, dlqTriageRoleNames 
 import { refusedRequestRuleName, type RefusedRequestRuleKind } from './refusedRequestRules';
 import { cloudSecurityScanDeadLetter } from './cloudScanDeadLetter';
 import { callableFunctionRuntime, createCallableFunctionRuntimeAlarms } from './callableFunctionRuntime';
+import { serviceHealthAlarmTopic } from './serviceHealthAlarms';
 
 const MONITORED_STAGES = ['dev', 'production'] as const;
 const isMonitoredStage = _isMonitoredStage($app.stage, MONITORED_STAGES, process.env.ENABLE_MONITORING);
@@ -118,7 +122,11 @@ if (dlqAlarmTopic && callableFunctionRuntime) {
   createCallableFunctionRuntimeAlarms(callableFunctionRuntime, dlqAlarmTopic);
 }
 
-/** Email-only topic (OPS_ALERT_EMAIL) that does not depend on the Slack forwarding Lambda. */
+/**
+ * Email-only topic (OPS_ALERT_EMAIL) that does not depend on the Slack forwarding Lambda. An email
+ * subscription delivers nothing until someone confirms it, so no alarm may route here alone; see
+ * infra/__tests__/alarmRouting.test.ts.
+ */
 export const oobAlarmTopic = isMonitoredStage ? new sst.aws.SnsTopic('OobAlarmTopic') : undefined;
 
 /**
@@ -215,9 +223,14 @@ if (isMonitoredStage && dlqAlarmHandlerDlq) {
 
   dlqTriageRoleNames.push(triageSubscription.apply(subscription => subscription.nodes.function.nodes.role.name));
 
-  // Out-of-band alarm for DlqAlarmHandlerDlq itself.
-  // Cannot route to dlqAlarmTopic -- that would loop into the same failing Lambda.
-  // Routes to a dedicated SNS topic with a direct email subscription instead.
+  // Out-of-band alarms for DlqAlarmHandlerDlq itself.
+  // Cannot route to dlqAlarmTopic -- that would loop into the same failing Lambda. They route to
+  // two paths that do not run that Lambda: the service-health topic (its own Slack relay Lambda
+  // with its own DLQ) and a dedicated topic with a direct email subscription, which still works
+  // when both Lambdas or the Slack webhook are down.
+  if (!serviceHealthAlarmTopic) {
+    throw new Error('the alarm-handler DLQ alarms require serviceHealthAlarmTopic');
+  }
   // NOTE: after the first deploy, check your inbox for an SNS confirmation email and click
   // the link -- subscriptions stay in PendingConfirmation and deliver nothing until confirmed.
   if (process.env.OPS_ALERT_EMAIL) {
@@ -227,8 +240,10 @@ if (isMonitoredStage && dlqAlarmHandlerDlq) {
     // Note: rotating OPS_ALERT_EMAIL is a replace (endpoint is force-new), so the old
     // subscription is retained rather than unsubscribed -- manually unsubscribe the old
     // endpoint from the SNS console after any address change.
+    // Renamed from OobAlarmTopicEmailSub so the next deploy creates a fresh subscription and sends a
+    // new confirmation email; the old one is retained (retainOnDelete) rather than unsubscribed.
     new aws.sns.TopicSubscription(
-      'OobAlarmTopicEmailSub',
+      'OobAlarmTopicEmailSubscription',
       {
         topic: oobAlarmTopic!.arn,
         protocol: 'email',
@@ -236,11 +251,16 @@ if (isMonitoredStage && dlqAlarmHandlerDlq) {
       },
       { retainOnDelete: true }
     );
+  } else if ($app.stage === 'production') {
+    throw new Error(
+      'OPS_ALERT_EMAIL is unset on production. OobAlarmTopic would have no subscriber, leaving the ' +
+        'alarm-relay DLQ alarms without their out-of-band path. Set OPS_ALERT_EMAIL in the deploy pipeline variables.'
+    );
   } else {
     console.warn(
       `[WARN] OPS_ALERT_EMAIL is unset on stage '${$app.stage}'. ` +
         `OobAlarmTopic will be created with no subscriber -- DlqAlarmHandlerDlq alarms ` +
-        `will publish into the void. Set OPS_ALERT_EMAIL in the deploy pipeline variables.`
+        `reach Slack only through ServiceHealthAlarmTopic. Set OPS_ALERT_EMAIL in the deploy pipeline variables.`
     );
   }
 
@@ -260,7 +280,7 @@ if (isMonitoredStage && dlqAlarmHandlerDlq) {
     threshold: 0,
     treatMissingData: 'ignore',
     dimensions: { QueueName: dlqAlarmHandlerDlq.name },
-    alarmActions: [oobAlarmTopic!.arn],
+    alarmActions: [serviceHealthAlarmTopic.arn, oobAlarmTopic!.arn],
     tags: { Application: alarmHandlerDescriptor.application, Severity: 'Critical', MonitoringType: 'DLQ' },
   });
 
@@ -277,7 +297,7 @@ if (isMonitoredStage && dlqAlarmHandlerDlq) {
     // Same IF(visible > 0, age, 0) metric math as the fleet age alarms; see
     // b4m-core/infra/src/dlqAlarmSpecs.ts for why and its residuals.
     metricQueries: buildDlqAgeMetricQueries(60, { QueueName: dlqAlarmHandlerDlq.name }),
-    alarmActions: [oobAlarmTopic!.arn],
+    alarmActions: [serviceHealthAlarmTopic.arn, oobAlarmTopic!.arn],
     tags: { Application: alarmHandlerDescriptor.application, Severity: 'High', MonitoringType: 'DLQ' },
   });
 }
@@ -569,14 +589,6 @@ const DLQ_DESCRIPTORS: InfraDlqDescriptor[] = [
     sourceQueue: 'deepAgentWakeQueue',
     queue: deepAgentWakeQueueDLQ,
   },
-  // queues.ts - secops
-  {
-    label: 'secops-triage',
-    displayName: 'SecOps Triage',
-    application: 'SecOpsTriage',
-    sourceQueue: 'secopsTriageQueue',
-    queue: secopsTriageQueueDLQ,
-  },
   // queues.ts - overwatch
   {
     label: 'overwatch-analytics',
@@ -584,6 +596,13 @@ const DLQ_DESCRIPTORS: InfraDlqDescriptor[] = [
     application: 'OverwatchAnalytics',
     sourceQueue: 'overwatchAnalyticsQueue',
     queue: overwatchAnalyticsQueueDLQ,
+  },
+  {
+    label: 'overwatch-analytics-emit',
+    displayName: 'Overwatch Analytics Emit',
+    application: 'OverwatchAnalytics',
+    sourceQueue: 'overwatchAnalyticsQueue',
+    queue: overwatchAnalyticsEmitDLQ,
   },
   // queues.ts - agent executor
   {
@@ -681,6 +700,15 @@ if (isMonitoredStage) {
       displayName: 'API Probe Detector',
       application: 'Security',
       queue: apiProbeDetectorDeadLetter.queue,
+    });
+  }
+
+  if (detectionClearCaseDigestDeadLetter) {
+    createDlqAlarms({
+      label: 'detection-clear-case-digest',
+      displayName: 'Detection Clear-Case Digest',
+      application: 'Security',
+      queue: detectionClearCaseDigestDeadLetter.queue,
     });
   }
 
@@ -830,6 +858,24 @@ if (sideAppHealthAlertsDLQ && dlqAlarmTopic) {
     displayName: 'Side App Health Alerts',
     application: 'SideApps',
     queue: sideAppHealthAlertsDLQ,
+  });
+}
+
+if (statusTickDLQ && dlqAlarmTopic) {
+  createDlqAlarms({
+    label: 'status-tick',
+    displayName: 'Status Tick',
+    application: 'StatusPage',
+    queue: statusTickDLQ,
+  });
+}
+
+if (integrationHealthCheckDeadLetter && dlqAlarmTopic) {
+  createDlqAlarms({
+    label: 'integration-health-check',
+    displayName: 'Integration Health Check',
+    application: 'Integrations',
+    queue: integrationHealthCheckDeadLetter.queue,
   });
 }
 

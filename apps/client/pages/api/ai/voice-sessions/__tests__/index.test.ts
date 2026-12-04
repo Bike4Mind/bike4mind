@@ -34,6 +34,13 @@ vi.mock('axios', () => ({
   },
 }));
 
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   warmExchangeAttribution: async () => undefined,
   withTransaction: async <T>(fn: () => Promise<T>): Promise<T> => fn(),

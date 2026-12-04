@@ -21,6 +21,13 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: any) => fn }));
+vi.mock('@bike4mind/database/models/auth/PasskeyCredentialModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    passkeyCredentialRepository: root.passkeyCredentialRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   userRepository: {
     findByIdWithMfaSecrets: (...a: unknown[]) => mockFindWithSecrets(...a),
@@ -29,6 +36,18 @@ vi.mock('@bike4mind/database', () => ({
   authSessionRepository: {},
   realtimeConnectionRepository: {},
   passkeyCredentialRepository: { removeAllForUser: vi.fn() },
+  adminRoleRepository: { findByIds: (...a: unknown[]) => mockFindRoles(...a) },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  userRepository: {
+    findByIdWithMfaSecrets: (...a: unknown[]) => mockFindWithSecrets(...a),
+    atomicRecordMfaFailedAttempt: (...a: unknown[]) => mockRecordFailed(...a),
+  },
+}));
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', () => ({
+  authSessionRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
   adminRoleRepository: { findByIds: (...a: unknown[]) => mockFindRoles(...a) },
 }));
 vi.mock('@bike4mind/services', async () => {

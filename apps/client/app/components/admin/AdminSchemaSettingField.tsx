@@ -1,6 +1,6 @@
 import { useUpdateSettings } from '@client/app/hooks/data/settings';
 import { getErrorMessage } from '@client/app/utils/error';
-import type { SettingKey } from '@bike4mind/common';
+import type { AbuseControlGroup, SettingKey } from '@bike4mind/common';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import {
   Alert,
@@ -23,6 +23,7 @@ import {
 import { useMemo, useState } from 'react';
 import { useRequiredSettingsDraft } from './SettingsDraftProvider';
 import { useDlqQueues } from '@client/app/hooks/data/dlqManagement';
+import { AbuseControlBadge } from './shared/AbuseControlBadge';
 import { AdminDialog } from './shared/AdminDialog';
 import { SettingFieldRow } from './shared/SettingFieldRow';
 import {
@@ -390,11 +391,14 @@ const AdminSchemaSettingField = ({
   setting,
   structured: { schema, confirmations },
   storedValue,
+  hideAbuseBadge,
 }: {
-  setting: { key: SettingKey; name: string; description: string };
+  setting: { key: SettingKey; name: string; description: string; abuseControl?: AbuseControlGroup };
   structured: StructuredSetting;
   storedValue: unknown;
   index: number;
+  /** For a page that already groups settings by abuse control, where the badge would repeat the heading. */
+  hideAbuseBadge?: boolean;
 }) => {
   const testIdPrefix = `admin-setting-${setting.key}`;
   const fields = useMemo(() => describeFields(schema), [schema]);
@@ -437,6 +441,7 @@ const AdminSchemaSettingField = ({
           <Box sx={{ minWidth: 0 }}>
             <Typography level="title-md" component="h3">
               {setting.name}
+              <AbuseControlBadge settingKey={setting.key} abuseControl={setting.abuseControl} hidden={hideAbuseBadge} />
             </Typography>
             <Typography level="body-sm">{setting.description}</Typography>
           </Box>

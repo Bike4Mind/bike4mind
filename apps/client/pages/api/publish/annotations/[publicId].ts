@@ -1,5 +1,6 @@
+import { ApiKeyScope } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
-import { optionalAuth } from '@server/middlewares/optionalAuth';
+import { createOptionalAuth } from '@server/middlewares/optionalAuth';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import type { Request } from 'express';
 import { Annotation, PublishedArtifact } from '@bike4mind/database';
@@ -7,6 +8,7 @@ import {
   CreateAnnotationRequestSchema,
   type CommentPolicy,
   type ListAnnotationsResponse,
+  type PublishScopeTier,
   type PublishVisibility,
 } from '@bike4mind/common';
 import {
@@ -42,6 +44,7 @@ interface ArtifactGateLean {
   publicId: string;
   visibility: PublishVisibility;
   ownerId: string;
+  tier: PublishScopeTier;
   scopeId: string;
   commentPolicy: CommentPolicy;
   sha256Index?: string;
@@ -54,7 +57,7 @@ interface ArtifactGateLean {
 
 async function loadArtifact(publicId: string): Promise<ArtifactGateLean | null> {
   const doc = await PublishedArtifact.findOne({ publicId, deletedAt: null })
-    .select('publicId visibility ownerId scopeId commentPolicy sha256Index accessGate')
+    .select('publicId visibility ownerId tier scopeId commentPolicy sha256Index accessGate')
     .lean<Omit<ArtifactGateLean, 'accessGate'> & { accessGate?: ArtifactGateLean['accessGate'] }>();
   // Same owner check as the serve route: an artifact whose page 404s must not list or take comments.
   if (!doc || !(await loadLiveOwner(doc.ownerId))) return null;
@@ -79,7 +82,7 @@ function gateContext(req: Request, artifact: ArtifactGateLean) {
 const isOpenPublic = (a: ArtifactGateLean) => a.visibility === 'public' && !a.accessGate;
 
 const handler = baseApi({ auth: false })
-  .use(optionalAuth)
+  .use(createOptionalAuth([ApiKeyScope.ARTIFACTS_PUBLISH, ApiKeyScope.ADMIN], { grandfatherLegacyKeys: true }))
   .use((req, res, next) => {
     if (req.method !== 'GET') return next();
     res.setHeader('Cache-Control', 'private, no-store');
@@ -150,7 +153,7 @@ const handler = baseApi({ auth: false })
     const vis = await checkVisibility(artifact, publishUser, gateContext(req, artifact));
     if (!vis.ok) return res.status(vis.status).json({ error: vis.error });
 
-    if (!canAnnotate(artifact, publishUser, true)) {
+    if (!(await canAnnotate(artifact, publishUser, true))) {
       const why =
         artifact.commentPolicy === 'none' ? 'Commenting is disabled for this artifact' : 'Not authorized to comment';
       return res.status(403).json({ error: why });

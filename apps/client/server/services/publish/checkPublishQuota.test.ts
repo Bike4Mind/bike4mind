@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // Mock the DB layer - the quota service's only dependency is
 // PublishedArtifact.aggregate. We drive it per-test to exercise the decision logic.
 const aggregateMock = vi.fn();
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
   PublishedArtifact: {
     aggregate: (...args: unknown[]) => aggregateMock(...args),
   },

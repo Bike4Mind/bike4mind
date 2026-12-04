@@ -16,13 +16,8 @@ import {
   RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT,
   RESEARCH_RUN_STALE_AFTER_MS,
 } from '@bike4mind/common';
-import {
-  DataLakeResearchPanel,
-  dropHintWorthShowing,
-  formatWhen,
-  runStatusColor,
-  runStatusWord,
-} from './DataLakeResearchPanel';
+import { DataLakeResearchPanel, formatWhen } from './DataLakeResearchPanel';
+import { dropHintWorthShowing, runStatusColor, runStatusWord } from './research/runVerdict';
 
 // The real picker pulls app-global hooks and contexts this suite does not provide.
 vi.mock('@client/app/components/Session/ModelSelection', () => ({
@@ -1419,6 +1414,19 @@ describe('DataLakeResearchPanel', () => {
     it('shows no schedule line on the config card when the cadence is off', () => {
       renderPanel({ configs: [config()] });
       expect(screen.queryByTestId('datalake-research-schedule')).toBeNull();
+    });
+
+    it('says scheduled runs wait for go-live only on a draft lake with an unpaused schedule', () => {
+      const spies = renderPanel({ configs: [config({ cadence: 'daily' })] });
+      expect(screen.queryByTestId('datalake-research-schedule-draft')).toBeNull();
+
+      spies.rerender({ lakeIsDraft: true });
+      expect(screen.getByTestId('datalake-research-schedule-draft').textContent).toBe(
+        'Scheduled runs start when the lake goes live.'
+      );
+
+      spies.rerender({ lakeIsDraft: true, configs: [config({ cadence: 'daily', schedulePaused: true })] });
+      expect(screen.queryByTestId('datalake-research-schedule-draft')).toBeNull();
     });
 
     it('names the cadence, the next run time and the hold threshold on the config card', () => {

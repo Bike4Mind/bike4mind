@@ -1,5 +1,9 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+// The link needs a router context these tests do not mount; lakePage/OpenLakePageLink.test.tsx covers it.
+vi.mock('@client/app/components/DataLakeWizard/lakePage/OpenLakePageLink', () => ({
+  default: ({ testId }: { testId: string }) => <a data-testid={testId}>Open page</a>,
+}));
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -155,9 +159,15 @@ vi.mock('sonner', () => ({
 // Platform lake-memory flag: on by default so the toggle's helper text describes the feature
 // rather than "disabled platform-wide" - the platform-off suite below overrides it per test.
 const lakeMemoryPlatformEnabled = vi.fn(() => true);
+const lakeFollowEnabled = vi.fn(() => false);
 vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
   useFeatureFlags: (features: string[]) =>
-    Object.fromEntries(features.map(f => [f, f === 'EnableLakeMemory' ? lakeMemoryPlatformEnabled() : false])),
+    Object.fromEntries(
+      features.map(f => [
+        f,
+        f === 'EnableLakeMemory' ? lakeMemoryPlatformEnabled() : f === 'EnableLakeFollow' ? lakeFollowEnabled() : false,
+      ])
+    ),
 }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -265,6 +275,24 @@ const entitlementGatedLake = {
   canManage: true,
   isOwn: true,
 };
+
+describe('DataLakeSettingsModal - open page link', () => {
+  it('renders the link by default and omits it when showOpenPageLink is false', () => {
+    const { rerender } = render(
+      <Wrapper>
+        <DataLakeSettingsModal lake={gatedLake} onClose={vi.fn()} />
+      </Wrapper>
+    );
+    expect(screen.getByTestId('datalake-settings-open-page-btn')).toBeInTheDocument();
+
+    rerender(
+      <Wrapper>
+        <DataLakeSettingsModal lake={gatedLake} onClose={vi.fn()} showOpenPageLink={false} />
+      </Wrapper>
+    );
+    expect(screen.queryByTestId('datalake-settings-open-page-btn')).toBeNull();
+  });
+});
 
 describe('DataLakeSettingsModal \u2014 clearing an access gate', () => {
   beforeEach(() => {
@@ -478,10 +506,33 @@ describe('DataLakeSettingsModal - visibility applies on Save', () => {
 
     expect(visibilityMutate).not.toHaveBeenCalled();
     expect(screen.getByTestId('datalake-publish-confirm')).toBeInTheDocument();
+    expect(screen.queryByTestId('datalake-publish-confirm-discover-note')).toBeNull();
 
     await user.click(screen.getByTestId('datalake-publish-confirm-btn'));
     expect(visibilityMutate).toHaveBeenCalledTimes(1);
     expect(visibilityMutate.mock.calls[0][0]).toMatchObject({ id: 'lake-2', visibility: 'public' });
+  });
+
+  it('with lake follow on, the confirm says people can find and follow the lake', async () => {
+    lakeFollowEnabled.mockReturnValue(true);
+    try {
+      const user = userEvent.setup({ delay: null });
+      render(
+        <Wrapper>
+          <DataLakeSettingsModal lake={openLake} onClose={vi.fn()} />
+        </Wrapper>
+      );
+      await user.click(screen.getByRole('radio', { name: 'Public' }));
+      await user.click(screen.getByTestId('datalake-settings-save-btn'));
+      expect(screen.getByTestId('datalake-publish-confirm-discover-note')).toHaveTextContent(
+        'People can find it in Discover and follow it.'
+      );
+      expect(screen.getByTestId('datalake-publish-confirm-discover-note')).toHaveTextContent(
+        'Its Discover card also shows up to three of its trusted research sites.'
+      );
+    } finally {
+      lakeFollowEnabled.mockReturnValue(false);
+    }
   });
 
   it('cancelling the confirm posts nothing and leaves Save enabled', async () => {
@@ -1529,6 +1580,8 @@ describe('DataLakeSettingsModal - Research tab', () => {
       </Wrapper>
     );
     expect(useDataLakeResearchConfigsMock).toHaveBeenCalledWith('lake-res-1', { enabled: false });
+    expect(useDataLakeResearchConfigsMock).not.toHaveBeenCalledWith('lake-res-1', { enabled: true });
+    expect(useDataLakeResearchRunsMock).not.toHaveBeenCalledWith('lake-res-1', { enabled: true });
 
     await userEvent.setup({ delay: null }).click(screen.getByTestId('datalake-settings-tab-research'));
 

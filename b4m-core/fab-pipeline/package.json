@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/fab-pipeline",
-  "version": "3.3.6",
+  "version": "4.0.0",
   "publishConfig": {
     "access": "restricted"
   },
@@ -32,6 +32,46 @@
       "require": {
         "types": "./dist/ssrf.d.cts",
         "default": "./dist/ssrf.cjs"
+      }
+    },
+    "./ssrfProtection": {
+      "import": {
+        "types": "./dist/ssrfProtection.d.mts",
+        "default": "./dist/ssrfProtection.mjs"
+      },
+      "require": {
+        "types": "./dist/ssrfProtection.d.cts",
+        "default": "./dist/ssrfProtection.cjs"
+      }
+    },
+    "./atlasSearchIndex": {
+      "import": {
+        "types": "./dist/dataLake/atlasSearchIndex.d.mts",
+        "default": "./dist/dataLake/atlasSearchIndex.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLake/atlasSearchIndex.d.cts",
+        "default": "./dist/dataLake/atlasSearchIndex.cjs"
+      }
+    },
+    "./storage": {
+      "import": {
+        "types": "./dist/storage/index.d.mts",
+        "default": "./dist/storage/index.mjs"
+      },
+      "require": {
+        "types": "./dist/storage/index.d.cts",
+        "default": "./dist/storage/index.cjs"
+      }
+    },
+    "./chunkTokenLimit": {
+      "import": {
+        "types": "./dist/chunkTokenLimit.d.mts",
+        "default": "./dist/chunkTokenLimit.mjs"
+      },
+      "require": {
+        "types": "./dist/chunkTokenLimit.d.cts",
+        "default": "./dist/chunkTokenLimit.cjs"
       }
     }
   },

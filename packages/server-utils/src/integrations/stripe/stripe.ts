@@ -1,4 +1,5 @@
-import { organizationRepository, userRepository } from '@bike4mind/database';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { isPlaceholderValue } from '@bike4mind/common';
 import { Config } from '../../utils/config';
 import Stripe from 'stripe';

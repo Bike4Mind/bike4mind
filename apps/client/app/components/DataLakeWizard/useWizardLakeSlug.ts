@@ -20,6 +20,8 @@ export function useWizardLakeSlug(): string {
   const reusedLake = canReuseRecoverableLake(recoverableLake, submittedTagPrefix(config.tagPrefix), activeOrgId())
     ? recoverableLake
     : null;
+  // The topic flow creates the lake itself; once it has, its slug is fixed and a preview would collide with it.
+  const createdSlug = useDataLakeWizardStore(s => s.topicProgress.lakeSlug);
 
   // Debounced so typing on the source step doesn't query per keystroke. Until it catches up the
   // preview belongs to an older name, so it is ignored in favor of the local slugify.
@@ -31,10 +33,11 @@ export function useWizardLakeSlug(): string {
   const slugPreview = useDataLakeSlugPreview(
     debouncedName,
     undefined,
-    !targetLake && !reusedLake && isValidDataLakeSlug(debouncedName)
+    !targetLake && !reusedLake && !createdSlug && isValidDataLakeSlug(debouncedName)
   );
   const settledPreview = debouncedName === config.name ? slugPreview.data?.slug : undefined;
 
   if (targetLake) return targetLake.slug;
+  if (createdSlug) return createdSlug;
   return reusedLake?.slug ?? settledPreview ?? slugifyDataLakeName(config.name);
 }

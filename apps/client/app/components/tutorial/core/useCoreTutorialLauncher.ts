@@ -7,6 +7,7 @@ import { useSessions } from '@client/app/contexts/SessionsContext';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { useTutorialHost } from '../hostBase';
+import { notify } from '../notify';
 import { LANDED_EARLIER_NOTICE } from '../TutorialRunner';
 import { tutorialProgressKey } from '../tutorialKeys';
 import { useTutorialStoreApi } from '../useTutorialStore';
@@ -104,7 +105,7 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
       started = await transport.start({ moduleId });
     } catch (error) {
       console.warn('Tutorial start failed', error);
-      toast(START_FAILED_NOTICE);
+      notify(START_FAILED_NOTICE);
       return;
     }
     void queryClient.invalidateQueries({ queryKey: tutorialProgressKey(apiBase) });
@@ -138,13 +139,16 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
       progress = await queryClient.fetchQuery({
         queryKey: tutorialProgressKey(apiBase),
         queryFn: transport.progress,
-        // Progress fetched since the picker opened is fresh, so Resume does not wait on a second fetch. The +1 keeps
-        // a fetch that landed in the very millisecond of the open (stale at age == staleTime) counted as fresh.
-        staleTime: pickerOpenedAt.current === null ? 0 : Date.now() - pickerOpenedAt.current + 1,
+        // Progress fetched since the picker opened is fresh, so Resume does not wait on a second fetch. Compared by
+        // timestamp rather than as an age, so a clock tick between here and the cache's own check cannot expire it.
+        staleTime: query => {
+          const openedAt = pickerOpenedAt.current;
+          return openedAt !== null && query.state.dataUpdatedAt >= openedAt ? Infinity : 0;
+        },
       });
     } catch (error) {
       console.warn('Tutorial progress failed', error);
-      toast(RESUME_FAILED_NOTICE);
+      notify(RESUME_FAILED_NOTICE);
       return;
     }
     const entry = progress[moduleId];
@@ -159,10 +163,10 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
       // A transient failure must not throw the saved walk away for a fresh one.
       if (!resumeRefused(error)) {
         console.warn('Tutorial resume failed', error);
-        toast(RESUME_FAILED_NOTICE);
+        notify(RESUME_FAILED_NOTICE);
         return;
       }
-      toast(RESUME_FELL_BACK_NOTICE);
+      notify(RESUME_FELL_BACK_NOTICE);
       await startNow(moduleId);
       return;
     } finally {
@@ -177,6 +181,7 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
       stepId,
       version: resumed.version,
       revision: resumed.revision,
+      settledQuestIds: resumed.settledQuestIds,
     });
     if (picked?.earlier) toast(LANDED_EARLIER_NOTICE);
     closePicker(false);

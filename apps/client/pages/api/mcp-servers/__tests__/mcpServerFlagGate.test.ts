@@ -46,14 +46,16 @@ vi.mock('@bike4mind/slack', () => ({
   JiraResource: class {},
   ConfluenceResource: class {},
 }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/ai/McpServerModel', () => ({
   mcpServerRepository: {
     find: spies.repoFind,
     findOne: spies.repoFindOne,
     create: spies.repoCreate,
     update: spies.repoUpdate,
   },
-  adminSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database', () => ({
   Session: { findById: spies.sessionFindById },
 }));
 vi.mock('@bike4mind/database/ai', () => ({

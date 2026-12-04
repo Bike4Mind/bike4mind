@@ -1,4 +1,4 @@
-import { SkillListing } from '@bike4mind/database';
+import { SkillListing } from '@bike4mind/database/models/ai/SkillListingModel';
 import type { ISkill, ISkillMarketStatus } from '@bike4mind/common';
 import { skillContentHash } from '@bike4mind/server-utils/skillMarket/market';
 

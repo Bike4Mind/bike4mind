@@ -98,12 +98,15 @@ function stubBridge({
   messages = [],
   model = HOSTED,
   loadedState,
+  web,
 }: {
   tools: CreationTool[];
   mode?: 'chat' | 'code';
   messages?: ChatMessage[];
   model?: string;
   loadedState?: LoadedModelState;
+  /** Web sync for a signed-in account, and the models the server offers a synced chat. */
+  web?: { enabled: boolean; offered: string[] };
 }) {
   const session = summary(mode, model);
   listCreationTools.mockImplementation(async () => tools);
@@ -119,7 +122,23 @@ function stubBridge({
         listCreationTools,
         listArtifacts: async () => ({ artifacts: [], total: 0 }),
         sendMessage,
+        defaultsForNewSession: async () => ({ model, approvalMode: 'auto', reasoningEffort: 'default' }),
+        listWebChatModels: async () => ({
+          models: (web?.offered ?? []).map(id => ({ id, name: id, backend: 'anthropic' })),
+        }),
       }),
+      ...(web
+        ? {
+            claudeImport: quietBridge({
+              getState: async () => ({
+                signedIn: true,
+                hints: { dismissed: [], codeSessions: null, webNotebooks: null },
+                code: { settings: { enabled: false } },
+                web: { settings: { enabled: web.enabled } },
+              }),
+            }),
+          }
+        : {}),
       ...(loadedState ? { models: quietBridge({ getLoadedState: async () => loadedState }) } : {}),
       sidebar: quietBridge({ getSections: async () => EMPTY_SIDEBAR_SECTIONS }),
       // A Code session's chips shorten paths against the home directory.
@@ -281,7 +300,8 @@ describe('the blank chat', () => {
     });
 
     // The Artifacts place replaces the conversation, composer included.
-    await act(async () => document.querySelector<HTMLElement>('[data-testid="chat-artifacts-btn"]')?.click());
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="place-rail-artifacts-btn"]')?.click());
+    expect(composer()).toBeNull();
     await act(async () => document.querySelector<HTMLElement>('[data-testid="place-rail-chat-btn"]')?.click());
     await act(async () => undefined);
 
@@ -320,6 +340,43 @@ describe('the blank chat', () => {
       'Set up this workspace'
     );
     expect(listCreationTools).not.toHaveBeenCalled();
+  });
+});
+
+// The rule matches main's own check (ClaudeImportService.createWebChat); this keeps the note honest.
+describe('the web sync note on a new chat', () => {
+  const signedIn: AuthState = {
+    status: 'signed-in',
+    environment: { preset: 'hosted', url: 'https://example.com', label: 'Production' },
+    hostedAvailable: true,
+    storage: 'available',
+    busy: 'idle',
+    user: { id: 'account-1' },
+  };
+  const note = () => document.querySelector('[data-testid="chat-empty-web-sync-note"]');
+
+  async function openDraft(web: { enabled: boolean; offered: string[] }) {
+    stubBridge({ tools: [], web });
+    await openBlankSession(signedIn);
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="chat-new-session-btn"]')?.click());
+    await act(async () => undefined);
+  }
+
+  it('shows when web sync is on and the server offers the draft model', async () => {
+    await openDraft({ enabled: true, offered: [HOSTED] });
+    expect(note()?.textContent).toContain('Syncs with Bike4Mind web');
+  });
+
+  it('does not show when web sync is off', async () => {
+    await openDraft({ enabled: false, offered: [HOSTED] });
+    expect(document.querySelector('[data-testid="chat-empty-greeting"]')).not.toBeNull();
+    expect(note()).toBeNull();
+  });
+
+  it('does not show when the server does not offer the draft model', async () => {
+    await openDraft({ enabled: true, offered: ['some-other-model'] });
+    expect(document.querySelector('[data-testid="chat-empty-greeting"]')).not.toBeNull();
+    expect(note()).toBeNull();
   });
 });
 

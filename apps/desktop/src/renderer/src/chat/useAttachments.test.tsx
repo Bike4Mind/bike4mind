@@ -396,3 +396,17 @@ describe('attachment uploads', () => {
     expect(cancelAttachmentUpload).toHaveBeenCalledWith(batchId);
   });
 });
+
+describe('useAttachmentDraft.restore', () => {
+  it('puts back the attachments a refused send took, once each, only for the open session', async () => {
+    await mount('s1');
+    await act(async () => draft.restore([ATTACHMENT]));
+    await act(async () => draft.restore([ATTACHMENT]));
+    expect(draft.attachments).toEqual([ATTACHMENT]);
+
+    const captured = draft.restore;
+    await mount('s2');
+    await act(async () => captured([ATTACHMENT]));
+    expect(draft.attachments).toEqual([]);
+  });
+});

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactElement } from 'react';
 import { Box, Button, Stack, Typography } from '@mui/joy';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import { adminFocusScope } from './adminStyles';
@@ -11,6 +11,8 @@ export type AnomalyBannerProps = {
   detail?: string;
   actionLabel: string;
   onAction: () => void;
+  /** Wraps the action button, e.g. in AdminTabAction so a link the admin cannot follow shows disabled with a reason. */
+  wrapAction?: (action: (disabled: boolean) => ReactElement) => ReactElement;
   /** Dismissing hides the banner for this key only: a new key (the next scan window, a new count) shows it again. */
   dismissKey: string;
   testId?: string;
@@ -24,6 +26,7 @@ export function AnomalyBanner({
   detail,
   actionLabel,
   onAction,
+  wrapAction = action => action(false),
   dismissKey,
   testId = 'anomaly-banner',
   actionTestId = 'anomaly-banner-action-btn',
@@ -71,20 +74,23 @@ export function AnomalyBanner({
         </Box>
       </Stack>
       <Stack direction="row" gap={1} sx={{ flexShrink: 0 }}>
-        <Button
-          size="sm"
-          data-testid={actionTestId}
-          onClick={onAction}
-          sx={{
-            minHeight: 32,
-            bgcolor: BANNER.foreground,
-            color: BANNER.background,
-            '&:hover': { bgcolor: '#E4E4E7' },
-            '&:focus-visible': { outline: `2px solid ${BANNER.warn} !important`, outlineOffset: 2 },
-          }}
-        >
-          {actionLabel}
-        </Button>
+        {wrapAction(disabled => (
+          <Button
+            size="sm"
+            data-testid={actionTestId}
+            onClick={onAction}
+            disabled={disabled}
+            sx={{
+              minHeight: 32,
+              bgcolor: BANNER.foreground,
+              color: BANNER.background,
+              '&:hover': { bgcolor: '#E4E4E7' },
+              '&:focus-visible': { outline: `2px solid ${BANNER.warn} !important`, outlineOffset: 2 },
+            }}
+          >
+            {actionLabel}
+          </Button>
+        ))}
         <Button
           size="sm"
           variant="plain"

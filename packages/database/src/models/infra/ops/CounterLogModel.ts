@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import {
   AI_USAGE_TRANSACTION_TYPES,

@@ -19,6 +19,7 @@ export * from './apikey';
 export * from './agentQuest';
 export * from './briefcasePromptResolution';
 export * from './models';
+export * from './offPeakPricing';
 export * from './modelPriceCatalog';
 export * from './usagePriceStamp';
 export * from './creditLotAssignment';
@@ -63,6 +64,7 @@ export { personalEmailProviders } from './organizationUtils';
 // safe to import in any runtime. The OpenAPI layer (./openapi) is deliberately
 // NOT exported here - it runs extendZodWithOpenApi and is generate-time only.
 export * from './api-contract';
+export * from './installedApps';
 // Pure structural patch used to ship the deployment spec as a delta over the core spec.
 export * from './openapi/openApiPatch';
 export type { GeneratedFile } from './schemas/quest';
@@ -247,6 +249,7 @@ export { default as dayjs } from './utils/dayjsConfig';
 export * from './slackManifestTemplate';
 export * from './surfaces';
 export * from './adminAssistant';
+export * from './sessionRetention';
 export * from './premiumContributions';
 export * from './retry';
 export * from './memoryContext';
@@ -265,3 +268,4 @@ export * from './preferenceArena';
 export * from './ipBlock';
 export { regionalPersonalEmailProviders } from './organizationUtils';
 export * from './tutorials';
+export * from './secretsAtRest';

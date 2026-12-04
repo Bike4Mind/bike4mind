@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatSessionStatus, ChatSessionSummary, SessionBackgroundJobs, SessionSetupStep } from '@shared/chat';
 import type { PrSummary } from '@shared/pullRequest';
 import { useSessionsEvents } from '../../host/useSessionEvents';
+import { useReviewRecords } from '../reviewRecords';
 import { foldActivity, type AgentActivity } from './activity';
 import {
   readAmbient,
@@ -9,12 +10,14 @@ import {
   readFocus,
   readLayout,
   readPresenter,
+  readHideComposer,
   readSurface,
   writeAmbient,
   writeDockOpen,
   writeFocus,
   writeLayout,
   writePresenter,
+  writeHideComposer,
   writeSurface,
   type OrchestratorViewId,
   type SessionSurface,
@@ -61,7 +64,8 @@ export function useOrchestratorRoster(
   statuses: ReadonlyMap<string, ChatSessionStatus>,
   prSummaries: ReadonlyMap<string, PrSummary>,
   preparing?: ReadonlyMap<string, SessionSetupStep>,
-  background?: ReadonlyMap<string, SessionBackgroundJobs>
+  background?: ReadonlyMap<string, SessionBackgroundJobs>,
+  unreadReplies?: ReadonlySet<string>
 ): OrchestratorScene {
   const trackedIds = useMemo(() => {
     const ids = descendantIds(sessions, rootId);
@@ -69,10 +73,23 @@ export function useOrchestratorRoster(
     return ids;
   }, [sessions, rootId]);
   const activity = useAgentActivity(trackedIds);
+  const reviews = useReviewRecords();
   const agents = useMemo(
     () =>
-      rootId === null ? [] : buildRoster({ sessions, statuses, preparing, background, activity, prSummaries, rootId }),
-    [rootId, sessions, statuses, preparing, background, activity, prSummaries]
+      rootId === null
+        ? []
+        : buildRoster({
+            sessions,
+            statuses,
+            preparing,
+            background,
+            activity,
+            prSummaries,
+            reviews,
+            unreadReplies,
+            rootId,
+          }),
+    [rootId, sessions, statuses, preparing, background, activity, prSummaries, reviews, unreadReplies]
   );
   const status = rootId === null ? undefined : statuses.get(rootId);
   const rootActivity = rootId === null ? undefined : activity.get(rootId);
@@ -98,6 +115,8 @@ interface OrchestratorPrefs {
   setFocus(on: boolean): void;
   presenter: boolean;
   setPresenter(on: boolean): void;
+  hideComposer: boolean;
+  setHideComposer(on: boolean): void;
 }
 
 interface SessionPrefs {
@@ -119,7 +138,7 @@ function readSessionPrefs(sessionId: string | null, projectDirectory: string | u
 }
 
 /**
- * Per-session surface and layout, plus the global dock, ambient, focus and presenter flags.
+ * Per-session surface and layout, plus the global dock, ambient, focus, presenter and hide-composer flags.
  * Setters update state and storage together.
  */
 export function useOrchestratorPrefs(sessionId: string | null, projectDirectory?: string): OrchestratorPrefs {
@@ -128,6 +147,7 @@ export function useOrchestratorPrefs(sessionId: string | null, projectDirectory?
   const [ambient, setAmbientState] = useState(readAmbient);
   const [focus, setFocusState] = useState(readFocus);
   const [presenter, setPresenterState] = useState(readPresenter);
+  const [hideComposer, setHideComposerState] = useState(readHideComposer);
 
   // Re-read during render rather than in an effect, so a session switch never paints the old session's mode.
   const current =
@@ -174,6 +194,11 @@ export function useOrchestratorPrefs(sessionId: string | null, projectDirectory?
     setPresenterState(on);
   }, []);
 
+  const setHideComposer = useCallback((on: boolean) => {
+    writeHideComposer(on);
+    setHideComposerState(on);
+  }, []);
+
   return {
     surface: current.surface,
     setSurface,
@@ -188,5 +213,7 @@ export function useOrchestratorPrefs(sessionId: string | null, projectDirectory?
     setFocus,
     presenter,
     setPresenter,
+    hideComposer,
+    setHideComposer,
   };
 }

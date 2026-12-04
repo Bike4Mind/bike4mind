@@ -43,6 +43,7 @@ import PsychologyOutlinedIcon from '@mui/icons-material/PsychologyOutlined';
 import { useTranslation } from 'react-i18next';
 import { toWizardTargetLake, useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import StartLakeChatButton from '@client/app/components/datalake/StartLakeChatButton';
+import LakeFollowButton from '@client/app/components/datalake/LakeFollowButton';
 import DataLakeEmptyState from '@client/app/components/datalake/DataLakeEmptyState';
 import LakeHealthBadge from '@client/app/components/datalake/LakeHealthBadge';
 import DuplicateAdmissionsChip from '@client/app/components/datalake/DuplicateAdmissionDialog';
@@ -60,6 +61,7 @@ import { REBUILD_PENDING_STALE_MS, isGeneratedLakeTagPrefix, type IDataLakeBatch
 import LakeSourceConnectActions from '../steps/LakeSourceConnectActions';
 import AddExistingFilesModal from './AddExistingFilesModal';
 import FinishSourceConnectBanner from './FinishSourceConnectBanner';
+import OpenLakePageLink from '../lakePage/OpenLakePageLink';
 import type { ManagerLake } from './shared';
 import { sourceCount } from './shared';
 
@@ -241,6 +243,9 @@ export function LakeInfoPanel({
           >
             Start chat
           </StartLakeChatButton>
+          <OpenLakePageLink lakeId={lake.id} testId={`datalake-open-page-btn-${lake.id}`} sx={{ fontSize: '13px' }} />
+          {/* The list route only labels a row 'followed' while EnableLakeFollow is on. */}
+          {lake.accessReason === 'followed' && <LakeFollowButton lakeId={lake.id} lakeName={lake.name} isFollowed />}
           {/* Add files / Settings / Archive are owner-or-admin only (the backend enforces the
               same rule). The nav surfaces other users' read-only public lakes too. */}
           {lake.canManage && (
@@ -565,6 +570,16 @@ export function LakeInfoPanel({
             </ModalDialog>
           </Modal>
         </Box>
+        {lake.accessReason === 'followed' && (
+          <Typography
+            level="body-sm"
+            textColor="text.secondary"
+            sx={{ mb: 1 }}
+            data-testid={`datalake-lakeinfo-follow-note-${lake.id}`}
+          >
+            You can read and ask about this lake. The owner adds files and pays for its research.
+          </Typography>
+        )}
         <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
           {/* Not-your-lake marker: the sidebar lists lakes the caller can REACH, not only ones
               they own (org lakes, others' public lakes, and - for an admin - every tenant's, even

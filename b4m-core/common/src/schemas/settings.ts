@@ -71,7 +71,6 @@ import {
   redactNestedSecrets,
   type NestedSecretGroup,
 } from './nestedSettingSecrets';
-import { SecopsTriageConfigSchema } from '../types/entities/SecopsTriageTypes';
 import { ReleaseNotesConfigSchema } from './releaseNotes';
 import {
   DEFAULT_STUDIO_RENDER_PRICING,
@@ -373,6 +372,7 @@ export const SettingKeySchema = z.enum([
   'EnableDataLakeDrivePoll',
   'EnableDataLakeGitHub',
   'EnableDataLakeGitHubReconcile',
+  'EnableLakeFollow',
   'EnforceLakeAdmission',
   'EnforceLakeOriginOnIngest',
   'EnableBriefcase',
@@ -812,9 +812,6 @@ export const SettingKeySchema = z.enum([
   // SRE AGENT SETTINGS
   'sreAgentConfig',
 
-  // SECOPS TRIAGE SETTINGS
-  'secopsTriageConfig',
-
   // PER-USER API RATE LIMITS, TUNABLE PER SUBSCRIPTION TIER
   'apiRateLimitFreePerMin',
   'apiRateLimitBasicPerMin',
@@ -1180,6 +1177,9 @@ export const CATEGORY_ICONS = {
   Slack: 'Chat',
 } as const;
 
+export const ABUSE_CONTROL_GROUPS = ['signup', 'spend', 'payments', 'traffic'] as const;
+export type AbuseControlGroup = (typeof ABUSE_CONTROL_GROUPS)[number];
+
 export interface BaseSetting {
   key: SettingKey;
   name: string;
@@ -1224,8 +1224,8 @@ export interface BaseSetting {
    * Opt-in: allow a NON-ADMIN authenticated caller to read this setting through
    * GET /api/settings/fetch. Fail-closed and independent of `isSensitive`: that flag is
    * opt-OUT, so an operational setting nobody remembered to tag (sreAgentConfig,
-   * secopsTriageConfig, contextTelemetryAlerts, prReportIdentityMap) was served to every
-   * user. Tag a setting here only when non-admin client code actually reads it.
+   * contextTelemetryAlerts, prReportIdentityMap) was served to every user. Tag a setting
+   * here only when non-admin client code actually reads it.
    * Experimental-group flags and `publicSafe` keys are readable already -- see
    * `userReadableSettingKeys()` -- and do not need tagging.
    */
@@ -1255,6 +1255,8 @@ export interface BaseSetting {
    * Must stay in sync with the "Changes customer price" column of docs/pricing-settings-inventory.md.
    */
   changesCustomerPrice?: boolean;
+  /** Opt-in: a lever that limits abuse; listed in the admin Abuse controls view under this group. */
+  abuseControl?: AbuseControlGroup;
 }
 
 /** Defaults for the persona-key caps (PersonaMintDailyLimit, PersonaMaxLive, PersonaTtlDays). */
@@ -3537,6 +3539,17 @@ export const settingsMap = {
     order: 96,
     dependsOn: 'EnableDataLakeGitHub',
   }),
+  EnableLakeFollow: makeBooleanSetting({
+    key: 'EnableLakeFollow',
+    name: 'Data Lakes: Follow public lakes',
+    defaultValue: false,
+    description:
+      "When on, a public lake appears in a user's lake list and ambient chat retrieval only if they own it, were given access, hold its tag, or follow it. Off by default: every public lake is listed and searched for everyone.",
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 96,
+    dependsOn: 'EnableDataLakes',
+  }),
   EnforceLakeAdmission: makeBooleanSetting({
     key: 'EnforceLakeAdmission',
     name: 'Data Lakes: Enforce the admission contract',
@@ -4311,6 +4324,7 @@ export const settingsMap = {
   // (`enforceCredits`, default on) - these bound request VOLUME per user.
   apiRateLimitFreePerMin: makeNumberSetting({
     key: 'apiRateLimitFreePerMin',
+    abuseControl: 'traffic',
     name: 'API Rate Limit — Free (requests/min)',
     defaultValue: 10,
     min: 0,
@@ -4324,6 +4338,7 @@ export const settingsMap = {
   }),
   apiRateLimitBasicPerMin: makeNumberSetting({
     key: 'apiRateLimitBasicPerMin',
+    abuseControl: 'traffic',
     name: 'API Rate Limit — Basic (requests/min)',
     defaultValue: 30,
     min: 1,
@@ -4337,6 +4352,7 @@ export const settingsMap = {
   }),
   apiRateLimitProPerMin: makeNumberSetting({
     key: 'apiRateLimitProPerMin',
+    abuseControl: 'traffic',
     name: 'API Rate Limit — Pro (requests/min)',
     defaultValue: 60,
     min: 1,
@@ -4350,6 +4366,7 @@ export const settingsMap = {
   }),
   apiRateLimitCreditsPerMin: makeNumberSetting({
     key: 'apiRateLimitCreditsPerMin',
+    abuseControl: 'traffic',
     name: 'API Rate Limit - Credit Balance Reads (requests/min per key)',
     defaultValue: 0,
     min: 0,
@@ -4365,6 +4382,7 @@ export const settingsMap = {
   // at DEFAULT_WRITE_RATE_LIMIT_PER_MIN when they cannot be read.
   apiRateLimitDefaultWritePerMin: makeNumberSetting({
     key: 'apiRateLimitDefaultWritePerMin',
+    abuseControl: 'traffic',
     name: 'Default Write Rate Limit (writes/min per user)',
     defaultValue: DEFAULT_WRITE_RATE_LIMIT_PER_MIN,
     min: 1,
@@ -4378,6 +4396,7 @@ export const settingsMap = {
   }),
   apiRateLimitDefaultWriteMode: makeStringSetting({
     key: 'apiRateLimitDefaultWriteMode',
+    abuseControl: 'traffic',
     name: 'Default Write Rate Limit Mode',
     defaultValue: 'log',
     description:
@@ -4513,6 +4532,7 @@ export const settingsMap = {
   // Auto-block of IPs with repeated failed OAuth sign-ins, plus per-IP limits on the OAuth routes.
   oauthAbuseAutoBlockEnabled: makeBooleanSetting({
     key: 'oauthAbuseAutoBlockEnabled',
+    abuseControl: 'traffic',
     name: 'OAuth Abuse Auto-Block',
     defaultValue: true,
     description: 'Automatically block IPs whose failed OAuth sign-ins reach the threshold within the window.',
@@ -4522,6 +4542,7 @@ export const settingsMap = {
   }),
   oauthAbuseAttemptThreshold: makeNumberSetting({
     key: 'oauthAbuseAttemptThreshold',
+    abuseControl: 'traffic',
     name: 'OAuth Abuse Attempt Threshold',
     defaultValue: 20,
     min: 1,
@@ -4533,6 +4554,7 @@ export const settingsMap = {
   }),
   oauthAbuseWindowMinutes: makeNumberSetting({
     key: 'oauthAbuseWindowMinutes',
+    abuseControl: 'traffic',
     name: 'OAuth Abuse Window (minutes)',
     defaultValue: 10,
     min: 1,
@@ -4546,6 +4568,7 @@ export const settingsMap = {
   oauthAbuseBlockEscalationMinutes: withSchema(
     makeStringSetting({
       key: 'oauthAbuseBlockEscalationMinutes',
+      abuseControl: 'traffic',
       name: 'OAuth Abuse Block Escalation (minutes)',
       defaultValue: '10,60,1440',
       description:
@@ -4560,6 +4583,7 @@ export const settingsMap = {
   ),
   oauthAbuseLookbackHours: makeNumberSetting({
     key: 'oauthAbuseLookbackHours',
+    abuseControl: 'traffic',
     name: 'OAuth Abuse Escalation Lookback (hours)',
     defaultValue: 24,
     min: 1,
@@ -4572,6 +4596,7 @@ export const settingsMap = {
   }),
   oauthRateLimitPerIp: makeNumberSetting({
     key: 'oauthRateLimitPerIp',
+    abuseControl: 'traffic',
     name: 'OAuth Rate Limit (requests per IP)',
     defaultValue: 40,
     min: 1,
@@ -4584,6 +4609,7 @@ export const settingsMap = {
   }),
   oauthRateLimitWindowMinutes: makeNumberSetting({
     key: 'oauthRateLimitWindowMinutes',
+    abuseControl: 'traffic',
     name: 'OAuth Rate Limit Window (minutes)',
     defaultValue: 10,
     min: 1,
@@ -5373,6 +5399,7 @@ export const settingsMap = {
   }),
   allowOpenRegistration: makeBooleanSetting({
     key: 'allowOpenRegistration',
+    abuseControl: 'signup',
     name: 'Allow Open Registration',
     defaultValue: false,
     description:
@@ -5385,6 +5412,7 @@ export const settingsMap = {
   // drops the account-age path for API keys only. See userApiKeyService/trust.ts.
   apiKeyTrustGateEnabled: makeBooleanSetting({
     key: 'apiKeyTrustGateEnabled',
+    abuseControl: 'traffic',
     name: 'API Key Trust Gate',
     defaultValue: true,
     description:
@@ -5395,6 +5423,7 @@ export const settingsMap = {
   }),
   apiKeyMinAccountAgeDays: makeNumberSetting({
     key: 'apiKeyMinAccountAgeDays',
+    abuseControl: 'traffic',
     name: 'API Key Trust: Minimum Account Age (days)',
     defaultValue: 7,
     min: 0,
@@ -5409,6 +5438,7 @@ export const settingsMap = {
   }),
   apiKeyAccountAgeTrustsKeys: makeBooleanSetting({
     key: 'apiKeyAccountAgeTrustsKeys',
+    abuseControl: 'traffic',
     name: 'API Key Trust: Account Age Lifts Key Limits',
     defaultValue: true,
     description:
@@ -5420,6 +5450,7 @@ export const settingsMap = {
   }),
   maxActiveKeysUntrusted: makeNumberSetting({
     key: 'maxActiveKeysUntrusted',
+    abuseControl: 'traffic',
     name: 'API Key Trust: Max Active Keys (untrusted)',
     defaultValue: 1,
     min: 0,
@@ -5434,6 +5465,7 @@ export const settingsMap = {
   }),
   apiKeyUntrustedRateLimitPerMin: makeNumberSetting({
     key: 'apiKeyUntrustedRateLimitPerMin',
+    abuseControl: 'traffic',
     name: 'API Key Trust: Untrusted Rate Limit (requests/min)',
     defaultValue: 20,
     min: 1,
@@ -5448,6 +5480,7 @@ export const settingsMap = {
   }),
   apiKeyUntrustedRequestsPerDay: makeNumberSetting({
     key: 'apiKeyUntrustedRequestsPerDay',
+    abuseControl: 'traffic',
     name: 'API Key Trust: Untrusted Daily Limit (requests/day)',
     defaultValue: 0,
     min: 0,
@@ -5462,6 +5495,7 @@ export const settingsMap = {
   }),
   apiKeyUntrustedTokensPerMin: makeNumberSetting({
     key: 'apiKeyUntrustedTokensPerMin',
+    abuseControl: 'traffic',
     name: 'API Key Trust: Untrusted Token Rate (tokens/min)',
     defaultValue: 0,
     min: 0,
@@ -5476,6 +5510,7 @@ export const settingsMap = {
   }),
   apiKeyUntrustedMaxConcurrent: makeNumberSetting({
     key: 'apiKeyUntrustedMaxConcurrent',
+    abuseControl: 'traffic',
     name: 'API Key Trust: Untrusted Concurrent Completions',
     defaultValue: 0,
     min: 0,
@@ -5522,6 +5557,7 @@ export const settingsMap = {
   }),
   abuseAssessmentEnabled: makeBooleanSetting({
     key: 'abuseAssessmentEnabled',
+    abuseControl: 'traffic',
     name: 'Advisory Abuse Assessment',
     defaultValue: false,
     description:
@@ -5544,6 +5580,7 @@ export const settingsMap = {
   }),
   autoContainmentConfig: makeObjectSetting({
     key: 'autoContainmentConfig',
+    abuseControl: 'traffic',
     name: 'Automated Containment from Abuse Assessments',
     defaultValue: AutoContainmentConfigSchema.parse({}),
     description:
@@ -5637,6 +5674,7 @@ export const settingsMap = {
   }),
   otcLimitSendPerEmailPerIp: makeNumberSetting({
     key: 'otcLimitSendPerEmailPerIp',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: Per Inbox per IP (per 15 min)',
     defaultValue: 0,
     min: 0,
@@ -5650,6 +5688,7 @@ export const settingsMap = {
   }),
   otcLimitSendPerEmailPerIpDaily: makeNumberSetting({
     key: 'otcLimitSendPerEmailPerIpDaily',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: Per Inbox per IP (per day)',
     defaultValue: 0,
     min: 0,
@@ -5663,6 +5702,7 @@ export const settingsMap = {
   }),
   otcLimitSendPerEmail: makeNumberSetting({
     key: 'otcLimitSendPerEmail',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: Per Inbox (per 15 min)',
     defaultValue: 0,
     min: 0,
@@ -5676,6 +5716,7 @@ export const settingsMap = {
   }),
   otcLimitSendPerEmailDaily: makeNumberSetting({
     key: 'otcLimitSendPerEmailDaily',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: Per Inbox Before Challenge (per day)',
     defaultValue: 0,
     min: 0,
@@ -5690,6 +5731,7 @@ export const settingsMap = {
   }),
   otcLimitSendGlobalHourly: makeNumberSetting({
     key: 'otcLimitSendGlobalHourly',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: All Inboxes Before Challenge (per hour)',
     defaultValue: 0,
     min: 0,
@@ -5704,6 +5746,7 @@ export const settingsMap = {
   }),
   otcLimitRegisterPerDomainHourly: makeNumberSetting({
     key: 'otcLimitRegisterPerDomainHourly',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: New Accounts per Domain (per hour)',
     defaultValue: 0,
     min: 0,
@@ -5718,6 +5761,7 @@ export const settingsMap = {
   }),
   otcLimitRegisterPerDomainDaily: makeNumberSetting({
     key: 'otcLimitRegisterPerDomainDaily',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: New Accounts per Domain (per day)',
     defaultValue: 0,
     min: 0,
@@ -5732,6 +5776,7 @@ export const settingsMap = {
   }),
   otcLimitSendPerIpDistinctEmails: makeNumberSetting({
     key: 'otcLimitSendPerIpDistinctEmails',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: Distinct Inboxes per IP (per 15 min)',
     defaultValue: 0,
     min: 0,
@@ -5745,6 +5790,7 @@ export const settingsMap = {
   }),
   otcLimitSendPerIpTotal: makeNumberSetting({
     key: 'otcLimitSendPerIpTotal',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: Per IP (per 15 min)',
     defaultValue: 0,
     min: 0,
@@ -5758,6 +5804,7 @@ export const settingsMap = {
   }),
   otcLimitSendPerIpDaily: makeNumberSetting({
     key: 'otcLimitSendPerIpDaily',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: Per IP (per day)',
     defaultValue: 0,
     min: 0,
@@ -5771,6 +5818,7 @@ export const settingsMap = {
   }),
   otcLimitVerifyPerEmailPerIp: makeNumberSetting({
     key: 'otcLimitVerifyPerEmailPerIp',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Verify: Wrong Guesses per Address per IP (per 15 min)',
     defaultValue: 0,
     min: 0,
@@ -5784,6 +5832,7 @@ export const settingsMap = {
   }),
   otcLimitVerifyPerIp: makeNumberSetting({
     key: 'otcLimitVerifyPerIp',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Verify: Per IP (per 15 min)',
     defaultValue: 0,
     min: 0,
@@ -5797,6 +5846,7 @@ export const settingsMap = {
   }),
   otcLimitFormTokenPerIp: makeNumberSetting({
     key: 'otcLimitFormTokenPerIp',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Form Token: Per IP (per hour)',
     defaultValue: 0,
     min: 0,
@@ -5810,6 +5860,7 @@ export const settingsMap = {
   }),
   subscriberLimitPerIp: makeNumberSetting({
     key: 'subscriberLimitPerIp',
+    abuseControl: 'traffic',
     name: 'Subscribers: Per IP (per 15 min)',
     defaultValue: 0,
     min: 0,
@@ -5823,6 +5874,7 @@ export const settingsMap = {
   }),
   subscriberLimitPerIpDaily: makeNumberSetting({
     key: 'subscriberLimitPerIpDaily',
+    abuseControl: 'traffic',
     name: 'Subscribers: Per IP (per day)',
     defaultValue: 0,
     min: 0,
@@ -5836,6 +5888,7 @@ export const settingsMap = {
   }),
   subscriberLimitSlackAlertsPerHour: makeNumberSetting({
     key: 'subscriberLimitSlackAlertsPerHour',
+    abuseControl: 'traffic',
     name: 'Subscribers: Slack alerts per hour',
     defaultValue: 0,
     min: 0,
@@ -5850,6 +5903,7 @@ export const settingsMap = {
   }),
   blockDisposableEmails: makeBooleanSetting({
     key: 'blockDisposableEmails',
+    abuseControl: 'signup',
     name: 'Block Disposable Emails',
     defaultValue: true,
     description:
@@ -5859,6 +5913,7 @@ export const settingsMap = {
   }),
   blockedEmailDomains: makeObjectSetting<string[]>({
     key: 'blockedEmailDomains',
+    abuseControl: 'signup',
     name: 'Blocked Email Domains',
     defaultValue: [],
     description:
@@ -5871,6 +5926,7 @@ export const settingsMap = {
   }),
   signupGrantSignupPoolDaily: makeNumberSetting({
     key: 'signupGrantSignupPoolDaily',
+    abuseControl: 'signup',
     name: 'Signup Pool (credits per day)',
     defaultValue: 0,
     min: 0,
@@ -5881,6 +5937,7 @@ export const settingsMap = {
   }),
   signupGrantTricklePoolDaily: makeNumberSetting({
     key: 'signupGrantTricklePoolDaily',
+    abuseControl: 'signup',
     name: 'Trickle Pool (credits per day)',
     defaultValue: 0,
     min: 0,
@@ -5891,6 +5948,7 @@ export const settingsMap = {
   }),
   signupGrantRiskPolicy: makeObjectSetting<Record<string, unknown>>({
     key: 'signupGrantRiskPolicy',
+    abuseControl: 'signup',
     name: 'Signup Grant Assessment Policy',
     defaultValue: { enabled: false },
     schema: z.record(z.string(), z.unknown()),
@@ -5901,6 +5959,7 @@ export const settingsMap = {
   }),
   signupGrantUnprotectedMaxCredits: makeNumberSetting({
     key: 'signupGrantUnprotectedMaxCredits',
+    abuseControl: 'signup',
     name: 'Unprotected Signup Grant Limit (credits)',
     defaultValue: 1000,
     min: 0,
@@ -5988,6 +6047,7 @@ export const settingsMap = {
   }),
   maxSignupsPerIpPerDay: makeNumberSetting({
     key: 'maxSignupsPerIpPerDay',
+    abuseControl: 'signup',
     name: 'Max Signups per IP per Day',
     defaultValue: 0,
     min: 0,
@@ -6000,6 +6060,7 @@ export const settingsMap = {
   }),
   maxSignupsPerAsnPerHour: makeNumberSetting({
     key: 'maxSignupsPerAsnPerHour',
+    abuseControl: 'signup',
     name: 'Max Signups per Network (ASN) per Hour',
     defaultValue: 0,
     min: 0,
@@ -6090,6 +6151,7 @@ export const settingsMap = {
   }),
   freeTierDailySpendCapCredits: makeNumberSetting({
     key: 'freeTierDailySpendCapCredits',
+    abuseControl: 'spend',
     name: 'Free Tier Daily Spend Cap',
     defaultValue: 200,
     int: true,
@@ -6100,6 +6162,7 @@ export const settingsMap = {
   }),
   freeTierDay1SpendCapCredits: makeNumberSetting({
     key: 'freeTierDay1SpendCapCredits',
+    abuseControl: 'spend',
     name: 'Free Tier Day-1 Spend Cap',
     defaultValue: 500,
     int: true,
@@ -6110,6 +6173,7 @@ export const settingsMap = {
   }),
   freeTierDays2To7SpendCapCredits: makeNumberSetting({
     key: 'freeTierDays2To7SpendCapCredits',
+    abuseControl: 'spend',
     name: 'Free Tier Days 2-7 Spend Cap',
     defaultValue: 300,
     int: true,
@@ -6122,6 +6186,7 @@ export const settingsMap = {
   // (b4m-core/services/src/creditService/newAccountSpendCap.ts).
   newAccountSpendCapDays: makeNumberSetting({
     key: 'newAccountSpendCapDays',
+    abuseControl: 'spend',
     name: 'New Account Spend Cap - Account Age (days)',
     defaultValue: 7,
     int: true,
@@ -6134,6 +6199,7 @@ export const settingsMap = {
   }),
   newAccountHourlySpendCapCredits: makeNumberSetting({
     key: 'newAccountHourlySpendCapCredits',
+    abuseControl: 'spend',
     name: 'New Account Spend Cap - Credits per Hour',
     defaultValue: 10_000,
     int: true,
@@ -6145,6 +6211,7 @@ export const settingsMap = {
   }),
   newAccountDailySpendCapCredits: makeNumberSetting({
     key: 'newAccountDailySpendCapCredits',
+    abuseControl: 'spend',
     name: 'New Account Spend Cap - Credits per Day',
     defaultValue: 25_000,
     int: true,
@@ -6158,6 +6225,7 @@ export const settingsMap = {
   // (b4m-core/services/src/llm/chatCreditCap.ts).
   paidCompletionOverdraftCredits: makeNumberSetting({
     key: 'paidCompletionOverdraftCredits',
+    abuseControl: 'spend',
     name: 'Paid Completion Overdraft Allowance (credits)',
     defaultValue: 500,
     int: true,
@@ -6169,6 +6237,7 @@ export const settingsMap = {
   }),
   spendMonitorEnabled: makeBooleanSetting({
     key: 'spendMonitorEnabled',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Enabled',
     defaultValue: true,
     description:
@@ -6178,6 +6247,7 @@ export const settingsMap = {
   }),
   spendMonitorSlackEnabled: makeBooleanSetting({
     key: 'spendMonitorSlackEnabled',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Post Alerts to Slack',
     defaultValue: false,
     description:
@@ -6187,6 +6257,7 @@ export const settingsMap = {
   }),
   spendMonitorPlatformSpikeRatio: makeNumberSetting({
     key: 'spendMonitorPlatformSpikeRatio',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Platform Spike Ratio',
     defaultValue: 3,
     int: false,
@@ -6198,6 +6269,7 @@ export const settingsMap = {
   }),
   spendMonitorPlatformCriticalRatio: makeNumberSetting({
     key: 'spendMonitorPlatformCriticalRatio',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Platform Critical Ratio',
     defaultValue: 6,
     int: false,
@@ -6220,6 +6292,7 @@ export const settingsMap = {
   }),
   spendMonitorPlatformSpikeFloorCredits: makeNumberSetting({
     key: 'spendMonitorPlatformSpikeFloorCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Platform Spike Floor',
     defaultValue: 5000,
     int: true,
@@ -6231,6 +6304,7 @@ export const settingsMap = {
   }),
   spendMonitorPlatformCostFloorUsd: makeNumberSetting({
     key: 'spendMonitorPlatformCostFloorUsd',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Platform Cost Floor',
     defaultValue: 20,
     int: true,
@@ -6242,6 +6316,7 @@ export const settingsMap = {
   }),
   spendMonitorAccountSpikeRatio: makeNumberSetting({
     key: 'spendMonitorAccountSpikeRatio',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Account Spike Ratio',
     defaultValue: 10,
     int: false,
@@ -6253,6 +6328,7 @@ export const settingsMap = {
   }),
   spendMonitorAccountSpikeFloorCredits: makeNumberSetting({
     key: 'spendMonitorAccountSpikeFloorCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Account Spike Floor',
     defaultValue: 1000,
     int: true,
@@ -6264,6 +6340,7 @@ export const settingsMap = {
   }),
   spendMonitorAccountCeilingCredits: makeNumberSetting({
     key: 'spendMonitorAccountCeilingCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Account Ceiling',
     defaultValue: 5000,
     int: true,
@@ -6275,6 +6352,7 @@ export const settingsMap = {
   }),
   spendMonitorPaidAccountSpikeFloorCredits: makeNumberSetting({
     key: 'spendMonitorPaidAccountSpikeFloorCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Paid Account Spike Floor',
     defaultValue: 20_000,
     int: true,
@@ -6286,6 +6364,7 @@ export const settingsMap = {
   }),
   spendMonitorPaidAccountCeilingCredits: makeNumberSetting({
     key: 'spendMonitorPaidAccountCeilingCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Paid Account Ceiling',
     defaultValue: 40_000,
     int: true,
@@ -6297,6 +6376,7 @@ export const settingsMap = {
   }),
   spendMonitorPaidAccountMinAgeDays: makeNumberSetting({
     key: 'spendMonitorPaidAccountMinAgeDays',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Paid Account Minimum Age',
     defaultValue: 7,
     int: true,
@@ -6308,6 +6388,7 @@ export const settingsMap = {
   }),
   spendMonitorTrustedEmailDomains: makeStringSetting({
     key: 'spendMonitorTrustedEmailDomains',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Trusted Email Domains',
     defaultValue: '',
     description:
@@ -6317,6 +6398,7 @@ export const settingsMap = {
   }),
   spendMonitorTrustedAccountIds: makeStringSetting({
     key: 'spendMonitorTrustedAccountIds',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Trusted Account IDs',
     defaultValue: '',
     description:
@@ -6326,6 +6408,7 @@ export const settingsMap = {
   }),
   spendMonitorTrustedAccountSpikeFloorCredits: makeNumberSetting({
     key: 'spendMonitorTrustedAccountSpikeFloorCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Trusted Account Spike Floor',
     defaultValue: 20_000,
     int: true,
@@ -6337,6 +6420,7 @@ export const settingsMap = {
   }),
   spendMonitorTrustedAccountCeilingCredits: makeNumberSetting({
     key: 'spendMonitorTrustedAccountCeilingCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Trusted Account Ceiling',
     defaultValue: 40_000,
     int: true,
@@ -6348,6 +6432,7 @@ export const settingsMap = {
   }),
   spendMonitorMarginEnabled: makeBooleanSetting({
     key: 'spendMonitorMarginEnabled',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Model Margin Check',
     defaultValue: true,
     description:
@@ -6357,6 +6442,7 @@ export const settingsMap = {
   }),
   spendMonitorMarginMinRatio: makeNumberSetting({
     key: 'spendMonitorMarginMinRatio',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Model Margin Min Ratio',
     defaultValue: 1,
     int: false,
@@ -6369,6 +6455,7 @@ export const settingsMap = {
   }),
   spendMonitorMarginWindowHours: makeNumberSetting({
     key: 'spendMonitorMarginWindowHours',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Model Margin Window',
     defaultValue: 24,
     int: true,
@@ -6380,6 +6467,7 @@ export const settingsMap = {
   }),
   spendMonitorMarginCostFloorUsd: makeNumberSetting({
     key: 'spendMonitorMarginCostFloorUsd',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Model Margin Cost Floor',
     defaultValue: 5,
     int: true,
@@ -6391,6 +6479,7 @@ export const settingsMap = {
   }),
   spendMonitorAutoPauseMode: makeStringSetting({
     key: 'spendMonitorAutoPauseMode',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Automatic Pause Mode',
     defaultValue: 'shadow',
     options: [...SPEND_AUTO_PAUSE_MODES],
@@ -6401,6 +6490,7 @@ export const settingsMap = {
   }),
   spendMonitorAutoPauseStandardMinCredits: makeNumberSetting({
     key: 'spendMonitorAutoPauseStandardMinCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Automatic Pause Threshold (Standard)',
     defaultValue: 10_000,
     int: true,
@@ -6412,6 +6502,7 @@ export const settingsMap = {
   }),
   spendMonitorAutoPausePaidMinCredits: makeNumberSetting({
     key: 'spendMonitorAutoPausePaidMinCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Automatic Pause Threshold (Paid)',
     defaultValue: 0,
     int: true,
@@ -6423,6 +6514,7 @@ export const settingsMap = {
   }),
   spendMonitorAutoPauseTrustedMinCredits: makeNumberSetting({
     key: 'spendMonitorAutoPauseTrustedMinCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Automatic Pause Threshold (Trusted)',
     defaultValue: 0,
     int: true,
@@ -6434,6 +6526,7 @@ export const settingsMap = {
   }),
   youngAccountSpendPageUsdPerHour: makeNumberSetting({
     key: 'youngAccountSpendPageUsdPerHour',
+    abuseControl: 'spend',
     name: 'Young-Account Spend Alarm: Page Ceiling (USD)',
     defaultValue: 0,
     min: 0,
@@ -6444,6 +6537,7 @@ export const settingsMap = {
   }),
   youngAccountSpendWarnUsdPerHour: makeNumberSetting({
     key: 'youngAccountSpendWarnUsdPerHour',
+    abuseControl: 'spend',
     name: 'Young-Account Spend Alarm: Warn Ceiling (USD)',
     defaultValue: 0,
     min: 0,
@@ -6454,6 +6548,7 @@ export const settingsMap = {
   }),
   providerSpendOpenaiUsdPerHour: makeNumberSetting({
     key: 'providerSpendOpenaiUsdPerHour',
+    abuseControl: 'spend',
     name: 'Provider Spend Alarm: OpenAI Hourly Ceiling (USD)',
     defaultValue: 0,
     min: 0,
@@ -6464,6 +6559,7 @@ export const settingsMap = {
   }),
   providerSpendAnthropicUsdPerHour: makeNumberSetting({
     key: 'providerSpendAnthropicUsdPerHour',
+    abuseControl: 'spend',
     name: 'Provider Spend Alarm: Anthropic Hourly Ceiling (USD)',
     defaultValue: 0,
     min: 0,
@@ -6474,6 +6570,7 @@ export const settingsMap = {
   }),
   freeTierDailySystemCostCapUsd: makeNumberSetting({
     key: 'freeTierDailySystemCostCapUsd',
+    abuseControl: 'spend',
     name: 'Free Tier Daily System Cost Cap (USD)',
     defaultValue: 0.1,
     min: 0,
@@ -6546,6 +6643,7 @@ export const settingsMap = {
   }),
   turnstileEnabled: makeBooleanSetting({
     key: 'turnstileEnabled',
+    abuseControl: 'signup',
     name: 'Require Turnstile on Email Sign-in',
     defaultValue: false,
     description:
@@ -6555,6 +6653,7 @@ export const settingsMap = {
   }),
   turnstileFailClosed: makeBooleanSetting({
     key: 'turnstileFailClosed',
+    abuseControl: 'signup',
     name: 'Turnstile Fail Closed',
     defaultValue: false,
     description:
@@ -6564,6 +6663,7 @@ export const settingsMap = {
   }),
   turnstileSiteKey: makeStringSetting({
     key: 'turnstileSiteKey',
+    abuseControl: 'signup',
     name: 'Turnstile Site Key',
     defaultValue: '',
     description:
@@ -6573,6 +6673,7 @@ export const settingsMap = {
   }),
   signupBurstThreshold: makeNumberSetting({
     key: 'signupBurstThreshold',
+    abuseControl: 'signup',
     name: 'Signup Burst Threshold',
     defaultValue: 5,
     int: true,
@@ -6584,6 +6685,7 @@ export const settingsMap = {
   }),
   signupBurstWindowHours: makeNumberSetting({
     key: 'signupBurstWindowHours',
+    abuseControl: 'signup',
     name: 'Signup Burst Window (hours)',
     defaultValue: 6,
     int: true,
@@ -6595,6 +6697,7 @@ export const settingsMap = {
   }),
   signupBurstAutoHold: makeBooleanSetting({
     key: 'signupBurstAutoHold',
+    abuseControl: 'signup',
     name: 'Auto-hold Signup Bursts',
     defaultValue: false,
     category: 'Users',
@@ -6604,6 +6707,7 @@ export const settingsMap = {
   }),
   signupRiskScoring: makeObjectSetting({
     key: 'signupRiskScoring',
+    abuseControl: 'signup',
     name: 'Signup Risk Scoring',
     defaultValue: SignupRiskScoringSchema.parse({}),
     description:
@@ -6616,6 +6720,7 @@ export const settingsMap = {
   }),
   signupRiskAutoApproval: makeObjectSetting({
     key: 'signupRiskAutoApproval',
+    abuseControl: 'signup',
     name: 'Signup Risk Auto-Approval',
     defaultValue: SignupRiskAutoApprovalSchema.parse({}),
     description:
@@ -6634,6 +6739,7 @@ export const settingsMap = {
   }),
   signupAnomaly: makeObjectSetting({
     key: 'signupAnomaly',
+    abuseControl: 'signup',
     name: 'Signup anomaly detection',
     defaultValue: { signupBaseline: 0, apiKeyBaseline: 0, thresholdMultiplier: 2, minimumCount: 10 },
     description:
@@ -6653,6 +6759,7 @@ export const settingsMap = {
   }),
   enableDomainIntelligence: makeBooleanSetting({
     key: 'enableDomainIntelligence',
+    abuseControl: 'signup',
     name: 'Hold Risky Signup Domains',
     defaultValue: true,
     category: 'Users',
@@ -6662,6 +6769,7 @@ export const settingsMap = {
   }),
   holdSignupsFromDomainsYoungerThanDays: makeNumberSetting({
     key: 'holdSignupsFromDomainsYoungerThanDays',
+    abuseControl: 'signup',
     name: 'Hold Signups From Domains Younger Than (days)',
     defaultValue: 30,
     int: true,
@@ -6674,6 +6782,7 @@ export const settingsMap = {
   }),
   autoConfirmDisposableAggregateHolds: makeBooleanSetting({
     key: 'autoConfirmDisposableAggregateHolds',
+    abuseControl: 'signup',
     name: 'Auto-Confirm Disposable-List Domain Holds',
     defaultValue: true,
     category: 'Users',
@@ -6683,6 +6792,7 @@ export const settingsMap = {
   }),
   signupDomainHoldsSettledVisibleDays: makeNumberSetting({
     key: 'signupDomainHoldsSettledVisibleDays',
+    abuseControl: 'signup',
     name: 'Signup Domain Holds: Show Settled Holds For (days)',
     defaultValue: 90,
     int: true,
@@ -6695,6 +6805,7 @@ export const settingsMap = {
   }),
   signupDomainHoldAssessmentEnabled: makeBooleanSetting({
     key: 'signupDomainHoldAssessmentEnabled',
+    abuseControl: 'signup',
     name: 'Advisory Assessment of Young-Domain Holds',
     defaultValue: false,
     category: 'Users',
@@ -6704,6 +6815,7 @@ export const settingsMap = {
   }),
   signupDomainHoldAssessmentConfig: makeObjectSetting({
     key: 'signupDomainHoldAssessmentConfig',
+    abuseControl: 'signup',
     name: 'Advisory Assessment of Young-Domain Holds: Model and Limits',
     defaultValue: SignupDomainHoldAssessmentConfigSchema.parse({}),
     description:
@@ -6726,6 +6838,7 @@ export const settingsMap = {
   }),
   paymentRiskAlertsEnabled: makeBooleanSetting({
     key: 'paymentRiskAlertsEnabled',
+    abuseControl: 'payments',
     name: 'Payment Risk Alerts',
     defaultValue: true,
     category: 'Users',
@@ -6735,6 +6848,7 @@ export const settingsMap = {
   }),
   paymentRiskYoungAccountMinutes: makeNumberSetting({
     key: 'paymentRiskYoungAccountMinutes',
+    abuseControl: 'payments',
     name: 'Payment Risk: Young Account (minutes)',
     defaultValue: 60,
     int: true,
@@ -6746,6 +6860,7 @@ export const settingsMap = {
   }),
   paymentRiskMaxAccountsPerCard: makeNumberSetting({
     key: 'paymentRiskMaxAccountsPerCard',
+    abuseControl: 'payments',
     name: 'Payment Risk: Max Accounts Per Card',
     defaultValue: 1,
     int: true,
@@ -6758,6 +6873,7 @@ export const settingsMap = {
   }),
   paymentRiskMaxCardsPerWindow: makeNumberSetting({
     key: 'paymentRiskMaxCardsPerWindow',
+    abuseControl: 'payments',
     name: 'Payment Risk: Max Cards Per Window',
     defaultValue: 1,
     int: true,
@@ -6770,6 +6886,7 @@ export const settingsMap = {
   }),
   paymentRiskCardWindowMinutes: makeNumberSetting({
     key: 'paymentRiskCardWindowMinutes',
+    abuseControl: 'payments',
     name: 'Payment Risk: Card Window (minutes)',
     defaultValue: 60,
     int: true,
@@ -6781,6 +6898,7 @@ export const settingsMap = {
   }),
   paymentRiskFlagHostingNetwork: makeBooleanSetting({
     key: 'paymentRiskFlagHostingNetwork',
+    abuseControl: 'payments',
     name: 'Payment Risk: Flag Hosting/VPN Networks',
     defaultValue: true,
     category: 'Users',
@@ -6790,6 +6908,7 @@ export const settingsMap = {
   // Read by apps/client/server/integrations/stripe/threeDSecure.ts at every checkout and credit purchase.
   requireThreeDSecureOnFirstPurchase: makeBooleanSetting({
     key: 'requireThreeDSecureOnFirstPurchase',
+    abuseControl: 'payments',
     name: 'Require 3-D Secure on First Purchase',
     defaultValue: true,
     description:
@@ -6800,6 +6919,7 @@ export const settingsMap = {
   }),
   threeDSecureNewAccountDays: makeNumberSetting({
     key: 'threeDSecureNewAccountDays',
+    abuseControl: 'payments',
     name: '3-D Secure: New-Account Window (days)',
     defaultValue: 7,
     min: 0,
@@ -6827,6 +6947,7 @@ export const settingsMap = {
   }),
   signupNetworkAlertsEnabled: makeBooleanSetting({
     key: 'signupNetworkAlertsEnabled',
+    abuseControl: 'signup',
     name: 'Signup Network Burst Alerts',
     defaultValue: true,
     category: 'Users',
@@ -6836,6 +6957,7 @@ export const settingsMap = {
   }),
   signupNetworkAlertWindowMinutes: makeNumberSetting({
     key: 'signupNetworkAlertWindowMinutes',
+    abuseControl: 'signup',
     name: 'Signup Network Alert: Window (minutes)',
     defaultValue: 180,
     int: true,
@@ -6849,6 +6971,7 @@ export const settingsMap = {
   }),
   signupNetworkAlertMaxPerIp: makeNumberSetting({
     key: 'signupNetworkAlertMaxPerIp',
+    abuseControl: 'signup',
     name: 'Signup Network Alert: Max Signups per IP',
     defaultValue: 1,
     int: true,
@@ -6861,6 +6984,7 @@ export const settingsMap = {
   }),
   signupNetworkAlertMinUncorroboratedPerIp: makeNumberSetting({
     key: 'signupNetworkAlertMinUncorroboratedPerIp',
+    abuseControl: 'signup',
     name: 'Signup Network Alert: Min Signups per IP Without Corroboration',
     defaultValue: 3,
     int: true,
@@ -6873,6 +6997,7 @@ export const settingsMap = {
   }),
   signupNetworkAlertMaxPerHostingAsn: makeNumberSetting({
     key: 'signupNetworkAlertMaxPerHostingAsn',
+    abuseControl: 'signup',
     name: 'Signup Network Alert: Max Signups per Hosting/VPN Network',
     defaultValue: 2,
     int: true,
@@ -6885,6 +7010,7 @@ export const settingsMap = {
   }),
   signupNetworkAlertMaxPerAsn: makeNumberSetting({
     key: 'signupNetworkAlertMaxPerAsn',
+    abuseControl: 'signup',
     name: 'Signup Network Alert: Max Signups per Network (any ASN)',
     defaultValue: 0,
     int: true,
@@ -6918,6 +7044,7 @@ export const settingsMap = {
   }),
   paymentRiskAutoRefundEnabled: makeBooleanSetting({
     key: 'paymentRiskAutoRefundEnabled',
+    abuseControl: 'payments',
     name: 'Payment Risk: Act on Early Fraud Warnings',
     defaultValue: true,
     category: 'Users',
@@ -6927,6 +7054,7 @@ export const settingsMap = {
   }),
   paymentRiskAutoRefundMinUnspentPercent: makeNumberSetting({
     key: 'paymentRiskAutoRefundMinUnspentPercent',
+    abuseControl: 'payments',
     name: 'Payment Risk: Refund Only Above Unspent %',
     defaultValue: 0,
     int: true,
@@ -6939,6 +7067,7 @@ export const settingsMap = {
   }),
   paymentRiskCheckoutMaxBlockedAttempts: makeNumberSetting({
     key: 'paymentRiskCheckoutMaxBlockedAttempts',
+    abuseControl: 'payments',
     name: 'Payment Risk: Refuse Checkout After Radar Blocks',
     defaultValue: 3,
     int: true,
@@ -6951,6 +7080,7 @@ export const settingsMap = {
   }),
   paymentRiskCheckoutBlockedWindowMinutes: makeNumberSetting({
     key: 'paymentRiskCheckoutBlockedWindowMinutes',
+    abuseControl: 'payments',
     name: 'Payment Risk: Radar Block Window (minutes)',
     defaultValue: 1440,
     int: true,
@@ -6962,6 +7092,7 @@ export const settingsMap = {
   }),
   paymentRiskLinkedAccountActions: makeBooleanSetting({
     key: 'paymentRiskLinkedAccountActions',
+    abuseControl: 'payments',
     name: 'Payment Risk: Act on Linked Accounts',
     defaultValue: true,
     category: 'Users',
@@ -6971,6 +7102,7 @@ export const settingsMap = {
   }),
   signupMinSubmitMs: makeNumberSetting({
     key: 'signupMinSubmitMs',
+    abuseControl: 'signup',
     name: 'Signup Minimum Submit Time (ms)',
     defaultValue: 1500,
     min: 0,
@@ -6982,6 +7114,7 @@ export const settingsMap = {
   }),
   signupBotChecksEnabled: makeBooleanSetting({
     key: 'signupBotChecksEnabled',
+    abuseControl: 'signup',
     name: 'Signup Bot Checks',
     defaultValue: true,
     description:
@@ -8904,17 +9037,6 @@ export const settingsMap = {
     order: 121,
     schema: ContextTelemetryAlertsSchema,
   }),
-  secopsTriageConfig: makeObjectSetting({
-    key: 'secopsTriageConfig',
-    name: 'SecOps Triage Config',
-    hideFromSettingsList: true, // edited from the Security page's Scans view
-    defaultValue: SecopsTriageConfigSchema.parse({}),
-    description:
-      'Configuration for SecOps triage: files a GitHub issue for each critical or high finding reported by a security scan through the system GitHub connection, and closes it when the finding is gone. Disabled by default.',
-    category: 'SecOps',
-    order: 131,
-    schema: SecopsTriageConfigSchema,
-  }),
   overwatchRollupSync: makeObjectSetting({
     key: 'overwatchRollupSync',
     name: 'Overwatch Rollup Sync Lock',
@@ -9552,5 +9674,12 @@ export function stageHiddenSettingKeys(isProductionStage: boolean): string[] {
   if (!isProductionStage) return [];
   return allSettingDefinitions()
     .filter(definition => definition.hideOnProductionStages)
+    .map(definition => definition.key);
+}
+
+/** Keys tagged `abuseControl`, optionally only those of one group. */
+export function abuseControlSettingKeys(group?: AbuseControlGroup): string[] {
+  return allSettingDefinitions()
+    .filter(definition => definition.abuseControl !== undefined && (!group || definition.abuseControl === group))
     .map(definition => definition.key);
 }

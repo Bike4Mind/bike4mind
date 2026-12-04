@@ -304,6 +304,15 @@ describe('sharingService - createInvite (session arm authority)', () => {
     );
     expect(db.invites.create).not.toHaveBeenCalled();
   });
+
+  it('refuses to mint a link for a temporary session', async () => {
+    findShareAccessById.mockResolvedValue({ ...notebook, retentionMode: 'temporary' });
+
+    await expect(mintLink(asUser(OWNER))).rejects.toMatchObject({
+      additionalInfo: { reason: 'temporary_session', action: 'share' },
+    });
+    expect(db.invites.create).not.toHaveBeenCalled();
+  });
 });
 
 /**

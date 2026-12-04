@@ -5,8 +5,11 @@ import {
   IOrganizationRepository,
   ISessionRepository,
   IUserDocument,
+  ForbiddenError,
+  NotFoundError,
+  secureParameters,
+  assertSessionNotTemporary,
 } from '@bike4mind/common';
-import { ForbiddenError, NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 import { generateSignedUrl, type GetFabFileAdapter } from '../fabFileService/get';
 import { assertContentPublicLinkPolicy } from './organizationPolicy';
@@ -48,6 +51,7 @@ export const updateDocumentSharing = async (
 
   const document = await dbModel.shareable.findShareAccessById(user, id);
   if (!document) throw new NotFoundError(`${type} not found for ${id}`);
+  if (type === 'sessions') assertSessionNotTemporary(document as { retentionMode?: string }, 'share');
 
   // isGlobalWrite gives every user update rights, so only a caller who holds update may change it.
   if (isGlobalWrite !== !!document.isGlobalWrite && !canUpdateShareable(document, user.id, user.groups ?? [])) {

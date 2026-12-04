@@ -4,6 +4,7 @@ import {
   type ISecurityFindingRunDocument,
 } from '@bike4mind/database';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
 import { api } from '@client/app/contexts/ApiContext';
 import { IInternalTeamMemberDocument, type CreateIpBlockRequest, type IpBlockScope } from '@bike4mind/common';
 import type {
@@ -12,7 +13,6 @@ import type {
   IncidentState,
 } from '@bike4mind/server-utils/app/components/admin/SecurityDashboard/incidentTypes';
 import type { SignupAnomalySnapshot } from '@bike4mind/server-utils/app/utils/signupAnomaly';
-import type { SecopsTriageStatusResponse } from '@client/pages/api/admin/secops-triage/status';
 
 export interface DeploymentInfo {
   stage: string;
@@ -262,21 +262,6 @@ export interface RunSecurityScanResponse {
   reason?: string;
   hoursRemaining?: number;
 }
-
-export const useRunWebSecurityScan = () => {
-  const queryClient = useQueryClient();
-
-  return useMutation<RunSecurityScanResponse>({
-    mutationFn: async () => {
-      const res = await api.post<RunSecurityScanResponse>('/api/admin/security-dashboard/web');
-      return res.data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin', 'security-dashboard', 'overview'] });
-      queryClient.invalidateQueries({ queryKey: ['admin', 'security-dashboard', 'web'] });
-    },
-  });
-};
 
 export interface SecurityDashboardCloudSnapshot {
   stage: string;
@@ -531,27 +516,63 @@ export const useRunCloudSecurityScan = () => {
   });
 };
 
-export const useRunProwlerScan = () => {
-  return useMutation<{ queued: boolean; environment: string }>({
-    mutationFn: async () => {
-      const res = await api.post<{ queued: boolean; environment: string }>(
-        '/api/admin/security-dashboard/cloud-prowler'
-      );
-      return res.data;
+export interface IssueFilingRun {
+  /** The scan source the findings came from, e.g. 'web-owasp' or 'cloud'. */
+  scanSource: string;
+  status: 'completed' | 'failed' | 'skipped';
+  /** Why a run was skipped. */
+  reason?: string;
+  dryRun: boolean;
+  findingCount: number;
+  counts?: {
+    created: number;
+    updated: number;
+    reopened: number;
+    closed: number;
+    suppressed: number;
+    belowThreshold: number;
+    overCap: number;
+  };
+  error?: string;
+  startedAt: string;
+  durationMs?: number;
+}
+
+/** What the issue filing status endpoint answers, served by the package that registers the Issue filing page. */
+export interface IssueFilingStatus {
+  stage: string;
+  enabled: boolean;
+  dryRun: boolean;
+  severityThreshold: 'critical' | 'high';
+  maxIssuesPerScan: number;
+  github: {
+    connected: boolean;
+    repo: string | null;
+    /** Null when there is no connection, or when the lookup failed (`checkError`). */
+    check: { ok: true } | { ok: false; reason: string } | null;
+    checkError?: boolean;
+  };
+  /** Newest first. */
+  recentRuns: IssueFilingRun[];
+  /** The newest run of each scan source, newest first. */
+  latestRunPerSource: IssueFilingRun[];
+}
+
+export const ISSUE_FILING_STATUS_QUERY_KEY = ['admin', 'issue-filing', 'status'] as const;
+
+/** Issue filing status; null when the endpoint is not deployed. Pass whether the Issue filing page is registered. */
+export const useIssueFilingStatus = (enabled: boolean) => {
+  return useQuery<IssueFilingStatus | null>({
+    queryKey: ISSUE_FILING_STATUS_QUERY_KEY,
+    queryFn: async () => {
+      try {
+        return (await api.get<IssueFilingStatus>('/api/premium-sentinel/secops-triage/status')).data;
+      } catch (error) {
+        if (isAxiosError(error) && error.response?.status === 404) return null;
+        throw error;
+      }
     },
-    // Prowler results arrive asynchronously (~10 min via GitHub Actions).
-    // No automatic invalidation - the user refreshes the Prowler Audit tab
-    // when they expect the scan to be complete.
-  });
-};
-
-export const SECOPS_TRIAGE_STATUS_QUERY_KEY = ['admin', 'secops-triage', 'status'] as const;
-
-/** Issue filing readiness for the saved settings, plus the recent filing runs. */
-export const useSecopsTriageStatus = () => {
-  return useQuery<SecopsTriageStatusResponse>({
-    queryKey: SECOPS_TRIAGE_STATUS_QUERY_KEY,
-    queryFn: async () => (await api.get<SecopsTriageStatusResponse>('/api/admin/secops-triage/status')).data,
+    enabled,
   });
 };
 

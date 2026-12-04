@@ -95,6 +95,7 @@ vi.mock('@server/subscriptions/grantIndividualAdminSubscription', () => ({
   grantIndividualAdminSubscription: vi.fn(),
 }));
 vi.mock('@bike4mind/utils', () => ({ getSettingsMap: vi.fn(), getSettingsValue: vi.fn() }));
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 const mockWithTransaction = vi.fn(async (callback: () => Promise<unknown>) => callback());
 vi.mock('@bike4mind/db-core', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
@@ -156,6 +157,27 @@ const mockTryAdd = vi.fn(async (_key: string, _amount: number, _limit: number, _
   count: 0,
   expiresAt: new Date(Date.now() + 60_000),
 }));
+vi.mock('@bike4mind/services/authSessionService', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    issueSession: root.authSessionService.issueSession,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CreditLotModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    creditLotRepository: root.creditLotRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    creditTransactionRepository: root.creditTransactionRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   cacheRepository: {
     tryIncrementWithinLimitFixedWindow: (...a: any[]) => mockTryIncrement(...a),
@@ -199,6 +221,55 @@ vi.mock('@bike4mind/database', () => ({
   oauthClientRepository: { findByClientId: vi.fn() },
   adminRoleRepository: { findByIds: (...a: unknown[]) => mockFindAdminRoles(...a) },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
+  cacheRepository: {
+    tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockTryIncrement(...a),
+    decrementCounter: (...a: unknown[]) => mockDecrement(...a),
+    tryAddWithinLimitFixedWindow: (...a: [string, number, number, number]) => mockTryAdd(...a),
+    findByKey: async () => null,
+    createOrUpdate: async () => undefined,
+  },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: {
+    findBySettingName: (...args: unknown[]) => mockFindSetting(...args),
+    claimOnce: (...args: unknown[]) => mockClaimOnce(...args),
+    releaseClaim: (...args: unknown[]) => mockReleaseClaim(...args),
+    reopenUnlessClosed: async () => undefined,
+  },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { findById: () => ({ select: () => ({ lean: async () => null }) }) },
+  userRepository: {
+    findByEmail: (...a: unknown[]) => mockFindByEmail(...a),
+    findById: (...a: unknown[]) => mockFindUserById(...a),
+    count: vi.fn(),
+    update: (...a: unknown[]) => mockUserUpdate(...a),
+    clearPendingFreeCreditGrant: (...a: unknown[]) => mockClearPending(...a),
+    addTagsToUser: (...a: unknown[]) => mockAddTagsToUser(...a),
+    existsVerifiedUserOnEmailDomain: (...a: unknown[]) => mockDomainEstablished(...a),
+    // The domain grant claims the one-grant-per-inbox entitlement before crediting; these tests
+    // are about the handler, so the inbox is always free here.
+    claimFreeCreditGrant: (...a: unknown[]) => mockClaimFreeCreditGrant(...a),
+    // The domain grant also checks the account has not been blocked from grants; none is blocked here.
+    findById: async () => null,
+  },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', () => ({
+  authSessionRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/OAuthClientModel', () => ({
+  oauthClientRepository: { findByClientId: vi.fn() },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrgDomainClaimModel', () => ({
+  orgDomainClaimRepository: { findVerifiedJoinableByDomain: vi.fn(async () => null) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: (...a: unknown[]) => mockFindAdminRoles(...a) },
+}));
 
 const mockVerifyPendingOTC = vi.fn();
 const mockRegisterViaOTC = vi.fn();
@@ -219,6 +290,7 @@ vi.mock('@bike4mind/services', () => ({
     issueSession: vi.fn().mockResolvedValue({ accessToken: 'a', refreshToken: 'r', sid: 'sid' }),
   },
 }));
+vi.mock('@bike4mind/auth/mfaService/utils', async () => (await import('@bike4mind/services')).mfaService);
 
 import { oauthClientRepository } from '@bike4mind/database';
 import { authSessionService } from '@bike4mind/services';
