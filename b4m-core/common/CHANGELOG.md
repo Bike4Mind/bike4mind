@@ -1,5 +1,13 @@
 # @bike4mind/common
 
+## 33.1.0
+
+### Minor Changes
+
+- [#9470](https://github.com/Bike4Mind/bike4mind/pull/9470) [`4a1b4d7`](https://github.com/Bike4Mind/bike4mind/commit/4a1b4d759d183733087c4170fde17d83417aa0c6) Thanks [@poysama](https://github.com/poysama)! - public renderer, feeds and in-app status page
+
+- [#9473](https://github.com/Bike4Mind/bike4mind/pull/9473) [`0c2cbed`](https://github.com/Bike4Mind/bike4mind/commit/0c2cbed56757b4e44e6bd8eb6e92b4280575a1c1) Thanks [@onoya](https://github.com/onoya)! - enforce policy retention periods with a shadow-mode reconciler
+
 ## 33.0.0
 
 ### Major Changes
