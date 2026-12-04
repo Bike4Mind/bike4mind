@@ -43,6 +43,8 @@ Legacy user profile edits and balance adjustments require full admin access. The
 
 `support:read` alone does not open a model log's content or show a restricted dead-letter message body; both need `logs:read_restricted`. A model log search without `logs:read_restricted` matches model and tool names, not prompt text. A delegate calling with an API key never sees a restricted dead-letter message body.
 
+A delegate cannot open a notebook, a model log, or a moderation incident image whose owner account no longer exists. Only a full administrator can read that content.
+
 It covers the read side of:
 
 - Reporting: analytics (including cross-organization event aggregates), revenue, spend, usage, model metrics and logs, event metrics, help analytics, and retrieval rate.
