@@ -81,7 +81,7 @@ vi.mock('./imagePromptAccounting', async original => ({
     deadlineAt: Date.now() + 20000,
     persistenceReserveMs: 15000,
     accounting: {
-      diagnostics: async () => ({ attempts: [] }),
+      get: async () => null,
       register: async (input: object) => ({ ...input, state: 'registered' }),
       claimDispatch: async () => true,
       settle: async () => undefined,

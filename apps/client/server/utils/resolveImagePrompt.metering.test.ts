@@ -222,9 +222,9 @@ describe('image prompt durable platform metering', () => {
     expect(h.factory.mock.calls[0][0]).toMatchObject({ anthropic: 'test-platform-anthropic-key' });
   });
 
-  it('uses one preflight lookup and no custom recovery scan for a fresh intent', async () => {
+  it('admits a fresh intent by point lookups alone, with no recovery scan', async () => {
     expect(await run()).toEqual(answer);
-    expect(h.getCalls).toBe(1);
+    expect(h.getCalls).toBe(2);
     expect(h.recoveryCalls).toBe(0);
   });
 
