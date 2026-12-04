@@ -82,6 +82,39 @@ const overview = {
   overrides: [],
 };
 
+const opsSignals = {
+  generatedAt: '2026-12-04T10:05:00.000Z',
+  queues: {
+    items: [
+      {
+        label: 'image-generation',
+        displayName: 'Image generation',
+        application: 'Images',
+        deployed: true,
+        deadLetters: 3,
+        oldestAgeSec: 7200,
+      },
+    ],
+  },
+  ecs: { items: [{ label: 'chat-completion', running: 1, desired: 2, pending: 1, rolloutState: 'COMPLETED' }] },
+  breakers: { items: [{ name: 'github', scope: 'integration', state: 'open', mode: 'auto', detail: 'Retry later.' }] },
+  alarms: { items: [{ name: 'dlq-x-messages', since: '2026-12-04T09:00:00.000Z' }], total: 4 },
+  crons: {
+    items: [
+      {
+        name: 'creditHoldSweep',
+        status: 'failing',
+        intervalSec: 900,
+        lastStartedAt: null,
+        lastSucceededAt: '2026-12-04T09:00:00.000Z',
+        lastFailedAt: '2026-12-04T10:00:00.000Z',
+        lastErrorClass: 'MongoServerError',
+      },
+    ],
+  },
+  external: { items: [], error: 'External check history could not be read' },
+};
+
 let current = incident();
 
 const mockGets = (rows: () => unknown[] = () => [current]) =>
@@ -90,6 +123,7 @@ const mockGets = (rows: () => unknown[] = () => [current]) =>
     if (url === `${BASE}/incidents`) return { data: { incidents: rows() } };
     if (url === `${BASE}/incidents/${ID}`) return { data: { incident: current, components: [] } };
     if (url === `${BASE}/components`) return { data: { components: [component()] } };
+    if (url === `${BASE}/ops-signals`) return { data: opsSignals };
     throw new Error(`unexpected GET ${url}`);
   });
 
@@ -304,6 +338,24 @@ describe('StatusPageTab', () => {
     expect(screen.getByTestId('status-publish-now-btn')).toBeDisabled();
     expect(await screen.findByTestId(`status-incident-actions-${ID}`)).toBeDisabled();
     expect(await screen.findByTestId('status-component-actions-chat')).toBeDisabled();
+  });
+
+  it('shows a support reader the ops signals view, loading it only once opened', async () => {
+    user.currentUser = { isAdmin: false, adminPermissions: ['support:read'] };
+    renderTab();
+
+    await screen.findByTestId('status-component-row-chat');
+    expect(getMock).not.toHaveBeenCalledWith(`${BASE}/ops-signals`);
+    fireEvent.click(screen.getByTestId('status-tab-view-ops'));
+
+    expect(await screen.findByTestId('status-ops-dlq-image-generation')).toHaveTextContent('3');
+    expect(screen.getByTestId('status-ops-queues-row-image-generation')).toHaveTextContent('2.0h');
+    expect(screen.getByTestId('status-ops-ecs-tasks-chat-completion')).toHaveTextContent('1 / 2');
+    expect(screen.getByTestId('status-ops-breaker-integration-github')).toHaveTextContent('Open');
+    expect(screen.getByTestId('status-ops-alarms-row-dlq-x-messages')).toBeInTheDocument();
+    expect(screen.getByTestId('status-ops-cron-creditHoldSweep')).toHaveTextContent('Failing');
+    expect(screen.getByTestId('status-ops-external-error')).toHaveTextContent('could not be read');
+    expect(screen.queryByTestId('status-incidents-card')).not.toBeInTheDocument();
   });
 
   it('shows the error state when incidents fail to load', async () => {
