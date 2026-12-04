@@ -199,7 +199,7 @@ internal fun SessionListBody(
         // An empty list shows the centered spinner below instead of the pull indicator.
         PullToRefreshBox(
             isRefreshing = state.refreshing && state.sessions.isNotEmpty(),
-            onRefresh = onRefresh,
+            onRefresh = rememberRefreshHaptic(state.refreshing && state.sessions.isNotEmpty(), state.error != null, onRefresh),
             modifier = Modifier.fillMaxWidth().weight(1f).testTag("sessions-pull-refresh"),
         ) {
             LazyColumn(modifier = Modifier.fillMaxSize().testTag("sessions-list")) {

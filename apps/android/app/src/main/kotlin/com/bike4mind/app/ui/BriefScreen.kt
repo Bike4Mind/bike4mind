@@ -139,7 +139,7 @@ fun BriefScreen(graph: AppGraph, briefId: String?, onBack: () -> Unit, onOpenSes
         // The first load shows its own spinner; after that a pull reloads whatever is on screen.
         PullToRefreshBox(
             isRefreshing = state.refreshing && !state.loading,
-            onRefresh = controller::load,
+            onRefresh = rememberRefreshHaptic(state.refreshing && !state.loading, state.error != null, controller::load),
             modifier = Modifier.fillMaxSize().padding(padding).testTag("brief-pull-refresh"),
         ) {
             val brief = state.brief
