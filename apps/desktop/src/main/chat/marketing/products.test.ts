@@ -55,8 +55,8 @@ describe('discoverProducts', () => {
 
     const found = await discoverProducts({ list: async () => [withBrand, withoutBrand, missing] }, await newStore());
 
-    expect(untrusted).toBeTruthy();
     expect(found).toHaveLength(1);
+    expect(found.map(product => product.root)).not.toContain(untrusted);
     expect(found[0]).toMatchObject({ id: productIdFor(withBrand), root: withBrand, brandErrors: [] });
     expect(found[0]?.brand?.name).toBe('Acme Notes');
   });

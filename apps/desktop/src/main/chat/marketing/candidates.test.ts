@@ -1,10 +1,11 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProductBrandFrontmatterSchema } from '@bike4mind/common';
 import { describe, expect, it } from 'vitest';
 import { git } from '../project/git';
 import { gitFixture } from '../project/gitFixture.testHelper';
-import { listCandidates, parsePrNumber } from './candidates';
+import { clampMaxCommits, listCandidates, parsePrNumber } from './candidates';
 
 const brand = ProductBrandFrontmatterSchema.parse({
   name: 'Acme Notes',
@@ -59,6 +60,17 @@ async function setup(): Promise<{ work: string; shas: string[] }> {
   return { work, shas };
 }
 
+describe('clampMaxCommits', () => {
+  it('defaults to 20 and clamps to 1..50', () => {
+    expect(clampMaxCommits(undefined)).toBe(20);
+    expect(clampMaxCommits(Number.NaN)).toBe(20);
+    expect(clampMaxCommits(0)).toBe(1);
+    expect(clampMaxCommits(-5)).toBe(1);
+    expect(clampMaxCommits(9999)).toBe(50);
+    expect(clampMaxCommits(7.9)).toBe(7);
+  });
+});
+
 describe('parsePrNumber', () => {
   it('parses (#412) from a squash title', () => {
     expect(parsePrNumber('Add quick capture (#412)')).toBe(412);
@@ -71,7 +83,7 @@ describe('parsePrNumber', () => {
 });
 
 describe('listCandidates', () => {
-  it('lists first-parent commits after the cursor, newest first', async () => {
+  it.concurrent('lists first-parent commits after the cursor, newest first', async () => {
     const { work, shas } = await setup();
 
     const { headSha, candidates } = await listCandidates(work, {
@@ -91,16 +103,60 @@ describe('listCandidates', () => {
     expect(newest?.kind === 'commit' && newest.diffstat).toContain('c.txt');
   });
 
-  it('never returns more than maxCommits', async () => {
+  it.concurrent('never returns more than maxCommits', async () => {
     const { work } = await setup();
     const options = { brand: { ...brand, features: [] }, recentFeatureNames: [], now: new Date() };
 
     expect((await listCandidates(work, { ...options, maxCommits: 2 })).candidates).toHaveLength(2);
-    expect((await listCandidates(work, { ...options, maxCommits: 0 })).candidates).toHaveLength(1);
-    expect((await listCandidates(work, { ...options, maxCommits: 9999 })).candidates).toHaveLength(3);
   });
 
-  it('without a cursor lists only the last 7 days', async () => {
+  it.concurrent('lists a merge commit but not the side-branch commits behind it (first-parent)', async () => {
+    const { work, shas } = await setup();
+    await git(work, ['switch', '--quiet', '-c', 'side']);
+    await commit(work, 'side.txt', 'Side branch work');
+    await git(work, ['switch', '--quiet', 'main']);
+    await git(work, ['merge', '--quiet', '--no-ff', '-m', 'Merge side (#500)', 'side']);
+    await git(work, ['push', '--quiet', 'origin', 'main']);
+    const sideSha = (await git(work, ['rev-parse', 'side'])).trim();
+    const mergeSha = (await git(work, ['rev-parse', 'main'])).trim();
+
+    const { candidates } = await listCandidates(work, {
+      cursorSha: shas[2],
+      brand: { ...brand, features: [] },
+      recentFeatureNames: [],
+      now: new Date(),
+    });
+
+    const listed = candidates.map(candidate => candidate.kind === 'commit' && candidate.sha);
+    expect(listed).toEqual([mergeSha]);
+    expect(listed).not.toContain(sideSha);
+  });
+
+  it.concurrent('cannot be made to write a file by a commit body that mimics the record format', async () => {
+    const { work, shas } = await setup();
+    const target = join(tmpdir(), `b4m-pwned-${Date.now()}`);
+    await writeFile(join(work, 'evil.txt'), 'x\n', 'utf8');
+    await git(work, ['add', '.']);
+    await git(work, ['commit', '--quiet', '-m', 'Evil', '-m', `\u001e--output=${target}\u001f`]);
+    await git(work, ['push', '--quiet', 'origin', 'main']);
+
+    const { candidates } = await listCandidates(work, {
+      cursorSha: shas[2],
+      brand: { ...brand, features: [] },
+      recentFeatureNames: [],
+      now: new Date(),
+    });
+
+    await expect(stat(target)).rejects.toThrow();
+    expect(candidates).toHaveLength(1);
+    for (const candidate of candidates) {
+      if (candidate.kind === 'commit') expect(candidate.sha).toMatch(/^[0-9a-f]{40}$/);
+    }
+    const head = (await git(work, ['rev-parse', 'HEAD'])).trim();
+    expect(candidates[0]).toMatchObject({ kind: 'commit', sha: head });
+  });
+
+  it.concurrent('without a cursor lists only the last 7 days', async () => {
     const { work } = await setup();
     const options = { brand: { ...brand, features: [] }, recentFeatureNames: [] };
 
@@ -109,7 +165,7 @@ describe('listCandidates', () => {
     expect((await listCandidates(work, { ...options, now: later })).candidates).toHaveLength(0);
   });
 
-  it('falls back to the 7-day window for an unknown or malformed cursor', async () => {
+  it.concurrent('falls back to the 7-day window for an unknown or malformed cursor', async () => {
     const { work } = await setup();
     const options = { brand: { ...brand, features: [] }, recentFeatureNames: [], now: new Date() };
 
@@ -120,7 +176,7 @@ describe('listCandidates', () => {
     expect(malformed.candidates).toHaveLength(3);
   });
 
-  it('drops features used in the last 5 drafts and caps the rest at 5', async () => {
+  it.concurrent('drops features used in the last 5 drafts and caps the rest at 5', async () => {
     const { work, shas } = await setup();
 
     const { candidates } = await listCandidates(work, {
@@ -139,9 +195,11 @@ describe('listCandidates', () => {
     ]);
   });
 
-  it('bounds the body excerpt and diffstat', async () => {
+  it.concurrent('bounds the body excerpt and diffstat', async () => {
     const { work, shas } = await setup();
-    await writeFile(join(work, 'long.txt'), 'x\n', 'utf8');
+    for (let index = 0; index < 60; index += 1) {
+      await writeFile(join(work, `${'long-file-name-'.repeat(4)}${index}.txt`), 'x\n', 'utf8');
+    }
     await git(work, ['add', '.']);
     await git(work, ['commit', '--quiet', '-m', 'Long body', '-m', 'y'.repeat(2000)]);
     await git(work, ['push', '--quiet', 'origin', 'main']);
@@ -156,9 +214,10 @@ describe('listCandidates', () => {
     const [only] = candidates;
     expect(only?.kind === 'commit' && only.bodyExcerpt.length).toBeLessThanOrEqual(600);
     expect(only?.kind === 'commit' && only.diffstat.length).toBeLessThanOrEqual(1000);
+    expect(only?.kind === 'commit' && only.diffstat.endsWith('...')).toBe(true);
   });
 
-  it('uses the local origin ref when the fetch fails, and fails clearly when there is none', async () => {
+  it.concurrent('uses the local origin ref when the fetch fails, and fails clearly when there is none', async () => {
     const { work } = await setup();
     const options = { brand: { ...brand, features: [] }, recentFeatureNames: [], now: new Date() };
     await git(work, ['remote', 'set-url', 'origin', join(work, 'does-not-exist.git')]);

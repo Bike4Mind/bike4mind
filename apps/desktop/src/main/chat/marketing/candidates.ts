@@ -25,8 +25,12 @@ const WINDOW_DAYS = 7;
 const DAY_MS = 86_400_000;
 const CURSOR_PATTERN = /^[0-9a-f]{7,40}$/i;
 const SAFE_BRANCH_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+const FULL_SHA_PATTERN = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+
+function isSafeBranch(base: string): boolean {
+  return SAFE_BRANCH_PATTERN.test(base) && !base.includes('..') && !base.endsWith('.lock');
+}
 const FIELD = '\u001f';
-const RECORD = '\u001e';
 
 /** The PR number from a squash-merge title ending in `(#123)`, else null. */
 export function parsePrNumber(title: string): number | null {
@@ -34,7 +38,7 @@ export function parsePrNumber(title: string): number | null {
   return match?.[1] ? Number(match[1]) : null;
 }
 
-function clampMaxCommits(value: number | undefined): number {
+export function clampMaxCommits(value: number | undefined): number {
   if (value === undefined || !Number.isFinite(value)) return DEFAULT_MAX_COMMITS;
   return Math.min(MAX_COMMITS_CEILING, Math.max(1, Math.trunc(value)));
 }
@@ -69,30 +73,43 @@ async function readCommits(
     'log',
     '--first-parent',
     `--max-count=${maxCommits}`,
-    `--format=%H${FIELD}%s${FIELD}%b${RECORD}`,
+    `--format=%H${FIELD}%s${FIELD}%b`,
+    '-z',
     ...(sinceIso ? [`--since=${sinceIso}`] : []),
+    '--end-of-options',
     range,
     '--',
   ];
-  const records = (await git(root, args)).split(RECORD).filter(record => record.trim());
+  // -z: records are NUL-separated, and a commit message cannot contain NUL.
+  const records = (await git(root, args)).split('\0').filter(record => record.trim());
+  const commits = records.flatMap(record => {
+    const [rawSha = '', title = '', body = ''] = record.split(FIELD);
+    const sha = rawSha.trim();
+    return FULL_SHA_PATTERN.test(sha) ? [{ sha, title, body }] : [];
+  });
   return Promise.all(
-    records.map(async record => {
-      const [rawSha = '', title = '', body = ''] = record.split(FIELD);
-      const sha = rawSha.trim();
-      return {
-        kind: 'commit' as const,
-        sha,
-        title,
-        prNumber: parsePrNumber(title),
-        bodyExcerpt: truncate(body.trim(), MAX_BODY_EXCERPT_CHARS),
-        diffstat: await readDiffstat(root, sha),
-      };
-    })
+    commits.map(async ({ sha, title, body }) => ({
+      kind: 'commit' as const,
+      sha,
+      title,
+      prNumber: parsePrNumber(title),
+      bodyExcerpt: truncate(body.trim(), MAX_BODY_EXCERPT_CHARS),
+      diffstat: await readDiffstat(root, sha),
+    }))
   );
 }
 
 async function readDiffstat(root: string, sha: string): Promise<string> {
-  const stat = await git(root, ['show', '--stat', '--format=', '--no-color', '--no-ext-diff', sha, '--']);
+  const stat = await git(root, [
+    'show',
+    '--stat',
+    '--format=',
+    '--no-color',
+    '--no-ext-diff',
+    '--end-of-options',
+    sha,
+    '--',
+  ]);
   return truncate(stat.trim(), MAX_DIFFSTAT_CHARS);
 }
 
@@ -116,7 +133,7 @@ function unusedFeatures(brand: ProductBrandFrontmatter, recentFeatureNames: stri
  */
 export async function listCandidates(root: string, options: ListCandidatesOptions): Promise<CandidateList> {
   const base = await defaultBaseBranch(root);
-  if (!base || !SAFE_BRANCH_PATTERN.test(base)) throw new Error('This repository has no usable default branch.');
+  if (!base || !isSafeBranch(base)) throw new Error('This repository has no usable default branch.');
   const remoteBase = await resolveRemoteBase(root, base);
   const headSha = (await git(root, ['rev-parse', '--verify', `${remoteBase}^{commit}`])).trim();
   const maxCommits = clampMaxCommits(options.maxCommits);
