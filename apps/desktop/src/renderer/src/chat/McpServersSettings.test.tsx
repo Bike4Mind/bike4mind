@@ -32,9 +32,9 @@ afterEach(() => {
   host = null;
 });
 
-function render(): HTMLDivElement {
+function render(servers: McpServersController['servers'] = []): HTMLDivElement {
   const controller: McpServersController = {
-    servers: [],
+    servers,
     secretsPersisted: true,
     loading: false,
     add: vi.fn(async () => null),
@@ -62,5 +62,32 @@ describe('McpServersSettings', () => {
     act(() => (container.querySelector('[data-testid="mcp-settings-add-btn"]') as HTMLElement).click());
     const save = container.querySelector('[data-testid="mcp-form-save-btn"]');
     expect(save?.closest('[data-agent-no-drive]')?.getAttribute('data-agent-no-drive')).toBe('the MCP server settings');
+  });
+});
+
+describe('McpServersSettings server rows', () => {
+  it('marks the enable switch and the reconnect button no-drive, so an agent cannot start a configured program', () => {
+    const container = render([
+      {
+        id: 'server-1',
+        name: 'Files',
+        transport: 'stdio',
+        enabled: true,
+        status: 'connected',
+        command: 'node',
+        args: ['server.js'],
+        envKeys: [],
+        headerKeys: [],
+        tools: [],
+      },
+    ]);
+    const marker = (testId: string) =>
+      container
+        .querySelector(`[data-testid="${testId}"]`)
+        ?.closest('[data-agent-no-drive]')
+        ?.getAttribute('data-agent-no-drive');
+    expect(marker('mcp-server-enable-switch')).toBe('the MCP server settings');
+    act(() => (container.querySelector('[data-testid="mcp-server-expand-btn"]') as HTMLElement).click());
+    expect(marker('mcp-server-reconnect-btn')).toBe('the MCP server settings');
   });
 });

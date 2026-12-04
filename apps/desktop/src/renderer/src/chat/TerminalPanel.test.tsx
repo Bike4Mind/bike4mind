@@ -195,9 +195,9 @@ describe('TerminalPanel', () => {
 
   it('marks the shell no-drive, so an agent driving this app cannot type commands into it', async () => {
     await renderPanel();
-    expect(el('terminal-view-screen').closest('[data-agent-no-drive]')?.getAttribute('data-agent-no-drive')).toBe(
-      'the terminal'
-    );
+    for (const testId of ['terminal-view-screen', 'terminal-panel-restart-btn']) {
+      expect(el(testId).closest('[data-agent-no-drive]')?.getAttribute('data-agent-no-drive')).toBe('the terminal');
+    }
   });
 
   it('reuses a running shell instead of starting another', async () => {

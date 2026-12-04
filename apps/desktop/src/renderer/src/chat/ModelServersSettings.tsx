@@ -1454,8 +1454,10 @@ export function ModelServersSettings({
       </Alert>
     );
   }
+  // data-agent-no-drive: the program field plus Start/Restart launches any binary with no card,
+  // and SSH servers run ssh as the user, so app_* tools refuse the whole panel.
   return (
-    <Stack spacing={1.5} data-testid="model-servers">
+    <Stack spacing={1.5} data-testid="model-servers" data-agent-no-drive="the model server settings">
       <Typography level="body-xs" textColor="text.tertiary">
         Models on these servers appear in the model picker, grouped by server. Credentials are stored with this
         computer&apos;s keyring and sent only to their own server.
