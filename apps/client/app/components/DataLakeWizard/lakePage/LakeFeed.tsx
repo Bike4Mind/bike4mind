@@ -181,7 +181,7 @@ export default function LakeFeed({
     );
   }
 
-  if (feed.isLoading) {
+  if (feed.isLoading || feed.autoFetching) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }} data-testid="lake-feed-loading">
         <CircularProgress size="sm" />
@@ -218,9 +218,15 @@ export default function LakeFeed({
         </Alert>
       )}
       {feed.items.length === 0 ? (
-        <Typography level="body-sm" color="neutral" data-testid="lake-feed-empty">
-          Nothing new yet. Files that join this lake will show up here.
-        </Typography>
+        feed.hasMore ? (
+          <Typography level="body-sm" color="neutral" data-testid="lake-feed-nothing-recent">
+            Nothing recent. Load older items to look further back.
+          </Typography>
+        ) : (
+          <Typography level="body-sm" color="neutral" data-testid="lake-feed-empty">
+            Nothing new yet. Files that join this lake will show up here.
+          </Typography>
+        )
       ) : (
         <List sx={{ '--ListItem-paddingX': '0px' }}>
           {feed.items.map((item: LakeFeedItem) =>

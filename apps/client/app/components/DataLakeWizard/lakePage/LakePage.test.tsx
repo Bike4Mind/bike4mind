@@ -73,7 +73,7 @@ const proposal = {
 };
 
 let lakeResponse: () => unknown;
-let feedResponse: () => Promise<unknown>;
+let feedResponse: (config?: { params?: { before?: string } }) => Promise<unknown>;
 
 const FEED_FILE = {
   kind: 'file_added',
@@ -84,10 +84,10 @@ const FEED_FILE = {
 };
 const feedWith = (items: unknown[]) => () => Promise.resolve({ data: { items, hasMore: false } });
 
-const routeGet = (url: string) => {
+const routeGet = (url: string, config?: { params?: { before?: string } }) => {
   if (url === '/api/data-lakes/lake1') return Promise.resolve({ data: lakeResponse() });
   if (url === '/api/data-lakes/builtin1') return Promise.resolve({ data: { ...lakeResponse(), id: 'builtin1' } });
-  if (url === '/api/data-lakes/lake1/feed') return feedResponse();
+  if (url === '/api/data-lakes/lake1/feed') return feedResponse(config);
   if (url === '/api/data-lakes')
     return Promise.resolve({ data: { data: [{ ...LAKE, canManage: true, isOwn: true }] } });
   if (url === '/api/data-lakes/lake1/proposals') return Promise.resolve({ data: { data: [proposal] } });
@@ -110,6 +110,12 @@ const renderPage = (tab?: LakePageTab, lakeId = 'lake1') => {
   );
   const view = render(tree(tab));
   return { onTabChange, setTab: (t: LakePageTab) => view.rerender(tree(t)) };
+};
+
+const feedPages = (pages: { items: unknown[]; hasMore: boolean }[]) => (config?: { params?: { before?: string } }) => {
+  const index = config?.params?.before ? Number(config.params.before) : 0;
+  const page = pages[index] ?? { items: [], hasMore: false };
+  return Promise.resolve({ data: { ...page, nextCursor: String(index + 1) } });
 };
 
 const calledUrls = () => h.get.mock.calls.map(c => String(c[0]));
@@ -228,6 +234,69 @@ describe('LakePage', () => {
       expect(h.get.mock.calls.filter(c => c[0] === '/api/data-lakes/lake1').length).toBeGreaterThan(1)
     );
     expect(screen.getByTestId('lake-page-tab-decisions')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('lands on What is new when the first feed page is empty with more and the next page has an item', async () => {
+    lakeResponse = () => ({ ...LAKE, viewer: readerViewer });
+    feedResponse = feedPages([
+      { items: [], hasMore: true },
+      { items: [FEED_FILE], hasMore: false },
+    ]);
+    renderPage();
+
+    expect(await screen.findByTestId('lake-page-tab-new')).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByTestId('lake-feed-file-f1')).toBeInTheDocument();
+    expect(screen.queryByTestId('lake-feed-empty')).toBeNull();
+    expect(calledUrls().filter(u => u.endsWith('/feed'))).toHaveLength(2);
+  });
+
+  it('shows no empty copy while it walks past an empty page, then renders the later item', async () => {
+    lakeResponse = () => ({ ...LAKE, viewer: readerViewer });
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const pages = feedPages([
+      { items: [], hasMore: true },
+      { items: [FEED_FILE], hasMore: false },
+    ]);
+    feedResponse = config => (config?.params?.before ? gate.then(() => pages(config)) : pages(config));
+    renderPage('new');
+
+    expect(await screen.findByTestId('lake-feed-loading')).toBeInTheDocument();
+    await waitFor(() => expect(calledUrls().filter(u => u.endsWith('/feed'))).toHaveLength(2));
+    expect(screen.queryByTestId('lake-feed-empty')).toBeNull();
+    expect(screen.queryByTestId('lake-feed-nothing-recent')).toBeNull();
+
+    release();
+    expect(await screen.findByTestId('lake-feed-file-f1')).toBeInTheDocument();
+  });
+
+  it('stops after five automatic fetches and offers Load more when the feed is still empty with more', async () => {
+    lakeResponse = () => ({ ...LAKE, viewer: readerViewer });
+    feedResponse = feedPages(Array.from({ length: 10 }, () => ({ items: [], hasMore: true })));
+    renderPage('new');
+
+    expect(await screen.findByTestId('lake-feed-nothing-recent')).toHaveTextContent('Nothing recent');
+    expect(screen.getByTestId('lake-feed-load-more-btn')).toBeInTheDocument();
+    expect(screen.queryByTestId('lake-feed-empty')).toBeNull();
+    // First page plus five automatic fetches.
+    expect(calledUrls().filter(u => u.endsWith('/feed'))).toHaveLength(6);
+  });
+
+  it('makes no feed request when the tab is named in the URL', async () => {
+    lakeResponse = () => ({ ...LAKE, viewer: readerViewer });
+    renderPage('knows');
+
+    expect(await screen.findByTestId('lake-page-tab-knows')).toHaveAttribute('aria-selected', 'true');
+    expect(calledUrls().filter(u => u.endsWith('/feed'))).toEqual([]);
+  });
+
+  it('makes no feed request for a manager with pending decisions and lands on decisions', async () => {
+    renderPage();
+
+    expect(await screen.findByTestId('lake-page-tab-decisions')).toHaveAttribute('aria-selected', 'true');
+    expect(calledUrls().filter(u => u.endsWith('/feed'))).toEqual([]);
   });
 
   it('selects the tab named in ?tab=', async () => {

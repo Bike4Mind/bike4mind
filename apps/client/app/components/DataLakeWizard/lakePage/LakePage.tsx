@@ -54,16 +54,21 @@ export default function LakePage({
 
   // A built-in lake has no join history, so it gets no feed tab and no feed read.
   const builtIn = !!lake && isBuiltInLake(lake);
-  const feed = useLakeFeed(lake?.id ?? null, { enabled: !!lake && !builtIn });
 
   // Settled once per lake: deciding the last proposal or a new feed item refetches, and must not
   // move the tab. Without pending proposals the default waits for the feed's first page.
   const [settledDefault, setSettledDefault] = useState<{ lakeId: string; tab: LakePageTab } | null>(null);
+  const hasPendingDecisions = !!lake && lake.viewer.canManage && (lake.viewer.pendingProposalCount ?? 0) > 0;
+  // Only the default-tab settle reads the feed here; the What is new panel fetches its own (same
+  // query key) when it mounts, so a requested tab or a decisions default costs no feed read.
+  const needsFeedForDefault = !!lake && !builtIn && !tab && settledDefault?.lakeId !== lake.id && !hasPendingDecisions;
+  const feed = useLakeFeed(lake?.id ?? null, { enabled: needsFeedForDefault });
+
   if (lake && settledDefault?.lakeId !== lake.id) {
     let settled: LakePageTab | undefined;
-    if (lake.viewer.canManage && (lake.viewer.pendingProposalCount ?? 0) > 0) settled = 'decisions';
+    if (hasPendingDecisions) settled = 'decisions';
     else if (builtIn || feed.isError) settled = 'knows';
-    else if (feed.isSuccess) settled = feed.firstPageEmpty ? 'knows' : 'new';
+    else if (feed.isSuccess && feed.firstPageEmpty !== undefined) settled = feed.firstPageEmpty ? 'knows' : 'new';
     if (settled) setSettledDefault({ lakeId: lake.id, tab: settled });
   }
   const defaultSettled = !!lake && settledDefault?.lakeId === lake.id;

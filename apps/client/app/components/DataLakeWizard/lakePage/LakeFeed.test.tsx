@@ -169,4 +169,20 @@ describe('LakeFeed', () => {
     rerenderFeed();
     expect(screen.getByTestId('lake-feed-error')).toBeInTheDocument();
   });
+
+  it('shows a spinner, not the empty copy, while it walks past empty pages', () => {
+    setFeed({ items: [], hasMore: true, autoFetching: true });
+    renderFeed();
+    expect(screen.getByTestId('lake-feed-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('lake-feed-empty')).toBeNull();
+  });
+
+  it('points at Load more instead of saying nothing is new when empty pages still have more', async () => {
+    setFeed({ items: [], hasMore: true });
+    renderFeed();
+    expect(screen.getByTestId('lake-feed-nothing-recent')).toHaveTextContent('Load older items');
+    expect(screen.queryByTestId('lake-feed-empty')).toBeNull();
+    await userEvent.setup({ delay: null }).click(screen.getByTestId('lake-feed-load-more-btn'));
+    expect(h.loadMore).toHaveBeenCalled();
+  });
 });

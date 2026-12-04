@@ -171,11 +171,14 @@ export function useGetDataLake(lakeId: string, enabled = true) {
   });
 }
 
+const LAKE_FEED_MAX_EMPTY_AUTO_FETCHES = 5;
+
 /**
  * One lake's What is new feed, newest first, one keyset page at a time. The server projects it per
  * viewer, so a reader's pages never carry run detail or the pinned pending count.
  */
 export function useLakeFeed(lakeId: string | null, opts?: { enabled?: boolean }) {
+  const enabled = !!lakeId && (opts?.enabled ?? true);
   const query = useInfiniteQuery({
     queryKey: dataLakeKeys.feed(lakeId ?? ''),
     initialPageParam: undefined as string | undefined,
@@ -186,17 +189,36 @@ export function useLakeFeed(lakeId: string | null, opts?: { enabled?: boolean })
       return data;
     },
     getNextPageParam: lastPage => (lastPage.hasMore ? lastPage.nextCursor : undefined),
-    enabled: !!lakeId && (opts?.enabled ?? true),
+    enabled,
     retry: false,
     staleTime: 1000 * 30,
     refetchOnWindowFocus: false,
   });
   const items = useMemo(() => query.data?.pages.flatMap(page => page.items) ?? [], [query.data]);
+
+  // The server can answer an empty page that still has older items (rows it skipped), so walk
+  // past empty pages on the caller's behalf, a few at most.
+  // While items are empty every loaded page after the first was an automatic fetch (or a manual one).
+  const emptyWithMore = enabled && !!query.data && items.length === 0 && !!query.hasNextPage;
+  const autoCapReached = emptyWithMore && (query.data?.pages.length ?? 0) > LAKE_FEED_MAX_EMPTY_AUTO_FETCHES;
+  const autoFetching = emptyWithMore && !autoCapReached && !query.isError;
+  const { fetchNextPage, isFetching } = query;
+  useEffect(() => {
+    if (!autoFetching || isFetching) return;
+    void fetchNextPage();
+  }, [autoFetching, isFetching, fetchNextPage]);
+
+  let firstPageEmpty: boolean | undefined;
+  if (query.data) {
+    if (items.length > 0) firstPageEmpty = false;
+    else if (!query.hasNextPage || autoCapReached) firstPageEmpty = true;
+  }
   return {
     ...query,
     items,
     pinned: query.data?.pages[0]?.pinned,
-    firstPageEmpty: query.data ? query.data.pages[0]?.items.length === 0 : undefined,
+    firstPageEmpty,
+    autoFetching,
     hasMore: query.hasNextPage,
     loadMore: query.fetchNextPage,
     isLoadingMore: query.isFetchingNextPage,
