@@ -40,6 +40,8 @@ data class ChatState(
     val approvals: Map<PendingActionTarget, ApprovalCardState> = emptyMap(),
     /** Messages that never reached the server, oldest first, each kept for [ChatController.retry]. */
     val failedSends: List<FailedSend> = emptyList(),
+    /** Failed turns already sent again through [ChatController.retryTurn]; each offers its retry once. */
+    val retriedTurnIds: Set<String> = emptySet(),
 ) {
     fun approval(questId: String, action: PendingAction): ApprovalCardState =
         approvals[PendingActionTarget(questId, action.requestedAtMs)] ?: ApprovalCardState.Open
@@ -144,6 +146,19 @@ class ChatController(
         if (state.sending) return
         mutableState.update { current -> current.copy(sending = true, error = null, failedSends = current.failedSends - failed) }
         submit(failed, onRetryAccepted.remove(failedSendId) ?: {})
+    }
+
+    /**
+     * Sends a failed turn's prompt again as a new chat turn, never an agent run. Quests carry no file ids, so
+     * only the text goes. A send that fails again lands in [ChatState.failedSends] like any other.
+     */
+    fun retryTurn(questId: String) {
+        val state = mutableState.value
+        val turn = state.turns.firstOrNull { it.id == questId } ?: return
+        val prompt = turn.prompt?.trim().orEmpty()
+        if (!turn.failed || prompt.isEmpty() || state.sending || questId in state.retriedTurnIds) return
+        mutableState.update { it.copy(sending = true, error = null, retriedTurnIds = it.retriedTurnIds + questId) }
+        submit(FailedSend("failed-${++failedSendCount}", prompt, emptyList()), {})
     }
 
     private fun submit(attempt: FailedSend, onAccepted: () -> Unit) {

@@ -112,7 +112,7 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
                 verticalArrangement = Arrangement.spacedBy(Spacing.m),
             ) {
                 items(state.turns, key = { it.id }) { turn ->
-                    Turn(turn, state) { action, decision -> model.controller.respond(turn.id, action, decision) }
+                    Turn(turn, state, onRetry = { model.controller.retryTurn(turn.id) }) { action, decision -> model.controller.respond(turn.id, action, decision) }
                 }
                 items(state.failedSends, key = { it.id }) { failed ->
                     FailedSendRow(failed, retryEnabled = !state.sending) { model.controller.retry(failed.id) }

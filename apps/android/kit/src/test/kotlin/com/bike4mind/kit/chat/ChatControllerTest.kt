@@ -201,6 +201,112 @@ class ChatControllerTest {
         assertFalse(chat.state.value.sending)
     }
 
+    private fun failedTurn(status: QuestStatus = QuestStatus.STOPPED, prompt: String? = "Hi", type: String = "message") =
+        Quest("q-failed", "s1", prompt, null, status, type, "TIMEOUT")
+
+    @Test
+    fun retryingAFailedTurnSendsItsPromptAsANewTurn() = runTest {
+        val backend = FakeBackend().apply {
+            transcript = listOf(failedTurn())
+            receipt = ChatReceipt.Accepted("q2", "s1")
+        }
+        val chat = controller(backend, sessionId = "s1")
+        runCurrent()
+
+        chat.retryTurn("q-failed")
+        assertTrue(chat.state.value.sending)
+        runCurrent()
+
+        assertEquals(listOf<Pair<String, String?>>("Hi" to "s1"), backend.sent.toList())
+        assertEquals(listOf("q-failed", "q2"), chat.state.value.turns.map { it.id })
+        val retried = chat.state.value.turns.last()
+        assertEquals("Hi", retried.prompt)
+        assertEquals(QuestStatus.PENDING, retried.status)
+        assertEquals(setOf("q-failed"), chat.state.value.retriedTurnIds)
+        assertFalse(chat.state.value.sending)
+    }
+
+    @Test
+    fun aFailedTurnRetriesOnlyOnce() = runTest {
+        val backend = FakeBackend().apply {
+            transcript = listOf(failedTurn(status = QuestStatus.DONE, type = "error"))
+            receipt = ChatReceipt.Accepted("q2", "s1")
+        }
+        val chat = controller(backend, sessionId = "s1")
+        runCurrent()
+
+        chat.retryTurn("q-failed")
+        runCurrent()
+        chat.retryTurn("q-failed")
+        runCurrent()
+
+        assertEquals(1, backend.sent.size)
+    }
+
+    @Test
+    fun retryTurnIgnoresTurnsItCannotResend() = runTest {
+        listOf(
+            failedTurn(status = QuestStatus.DONE),
+            failedTurn(status = QuestStatus.PENDING),
+            failedTurn(prompt = "   "),
+            failedTurn(prompt = null),
+        ).forEach { turn ->
+            val backend = FakeBackend().apply { transcript = listOf(turn) }
+            val chat = controller(backend, sessionId = "s1")
+            runCurrent()
+
+            chat.retryTurn("q-failed")
+            chat.retryTurn("unknown")
+            runCurrent()
+
+            assertTrue(backend.sent.isEmpty(), "$turn")
+            assertTrue(chat.state.value.retriedTurnIds.isEmpty(), "$turn")
+            chat.stop()
+        }
+    }
+
+    @Test
+    fun retryTurnWhileSendingIsIgnored() = runTest {
+        val backend = FakeBackend().apply {
+            transcript = listOf(failedTurn())
+            sendFailure = java.io.IOException("offline")
+        }
+        val chat = controller(backend, sessionId = "s1")
+        runCurrent()
+
+        chat.send("Second")
+        chat.retryTurn("q-failed")
+        runCurrent()
+
+        assertEquals(listOf("Second"), backend.sent.map { it.first })
+        assertTrue(chat.state.value.retriedTurnIds.isEmpty())
+    }
+
+    @Test
+    fun aRetriedTurnThatCannotBeSentBecomesAFailedSend() = runTest {
+        val backend = FakeBackend().apply {
+            transcript = listOf(failedTurn())
+            sendFailure = java.io.IOException("offline")
+        }
+        val chat = controller(backend, sessionId = "s1")
+        runCurrent()
+
+        chat.retryTurn("q-failed")
+        runCurrent()
+
+        val failed = chat.state.value.failedSends.single()
+        assertEquals("Hi", failed.message)
+        assertNull(failed.reason)
+        assertFalse(chat.state.value.sending)
+        assertEquals(listOf("q-failed"), chat.state.value.turns.map { it.id })
+
+        backend.sendFailure = null
+        backend.receipt = ChatReceipt.Accepted("q2", "s1")
+        chat.retry(failed.id)
+        runCurrent()
+        assertEquals(listOf("q-failed", "q2"), chat.state.value.turns.map { it.id })
+    }
+
     @Test
     fun onAcceptedRunsOnceAfterRepeatedFailures() = runTest {
         val backend = FakeBackend().apply { sendFailure = java.io.IOException("offline") }
