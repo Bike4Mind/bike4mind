@@ -53,7 +53,13 @@ import {
   ORGANIZATION_SUBSCRIPTION_MIN_SEATS,
   TEAM_PLAN_SEATS_HARD_LIMIT,
 } from '../constants/organization';
-import { CHAT_MODELS, ChatModels, supportedChatModels } from '../models';
+import {
+  APPROVAL_JUDGE_MODEL_AUTO,
+  APPROVAL_JUDGE_MODEL_OPTIONS,
+  CHAT_MODELS,
+  ChatModels,
+  supportedChatModels,
+} from '../models';
 import { DECISION_MODEL_IDS } from '../decisions/catalog';
 import {
   BedrockEmbeddingModel,
@@ -750,6 +756,7 @@ export const SettingKeySchema = z.enum([
   'voiceSessionVadEagerness',
 
   'OrgFeedbackSummaryModel',
+  'ApprovalJudgeModel',
 
   // EMAIL ANALYSIS SETTINGS
   'EnableEmailAnalysis',
@@ -8568,6 +8575,18 @@ export const settingsMap = {
     options: CHAT_MODELS,
     category: 'AI',
     order: 199,
+  }),
+  ApprovalJudgeModel: makeStringSetting({
+    key: 'ApprovalJudgeModel',
+    name: 'Desktop Approval Judge Model',
+    defaultValue: APPROVAL_JUDGE_MODEL_AUTO,
+    description:
+      'The model B4M Desktop uses to decide which agent tool calls can run without asking, in "Approve for me". ' +
+      '"auto" uses Claude Haiku 5.5 via Bedrock, then direct. Only models that passed the judge eval are listed. ' +
+      'When the chosen model is not offered, Desktop asks the user about every call the judge would decide.',
+    options: APPROVAL_JUDGE_MODEL_OPTIONS,
+    category: 'AI',
+    order: 206,
   }),
   EnableEmailAnalysis: makeBooleanSetting({
     key: 'EnableEmailAnalysis',
