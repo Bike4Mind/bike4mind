@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,9 +57,15 @@ fun AppRoot(
     var openArtifacts by rememberSaveable(graph) { mutableStateOf(false) }
     // SETTINGS or DELETE_ACCOUNT while Settings is up.
     var openSettings by rememberSaveable(graph) { mutableStateOf<String?>(null) }
+    // The session a new chat's first message created; [openChat] stays NEW_CHAT so its view models are kept.
+    var startedChat by rememberSaveable(graph) { mutableStateOf<String?>(null) }
+    // Bumped to reload the chats list showing beside the chat.
+    var listRefresh by rememberSaveable(graph) { mutableIntStateOf(0) }
     val route by pendingRoute.collectAsStateWithLifecycle()
+    val stores = rememberScreenStores()
 
     fun showChat(sessionId: String?, draft: String? = null) {
+        startedChat = null
         openSettings = null
         openStudio = false
         openArtifacts = false
@@ -107,6 +114,7 @@ fun AppRoot(
             graph.push.sessionDidEnd()
             // A new session starts clean; a call that still finds the account pending raises it again.
             graph.deletionSignal.reset()
+            startedChat = null
             openSettings = null
             openStudio = false
             openArtifacts = false
@@ -139,6 +147,54 @@ fun AppRoot(
 
     // The upgrade screen leaves the current screen's view models alone, so the user returns to them intact.
     ProvideWidthClass {
+        val twoPane = LocalWidthClass.current == WidthClass.Expanded
+        val live = liveSlots(
+            holding = upgrade != null || !restored,
+            otherScreenUp = !signedIn || deletion != null || openSettings != null || openBrief != null || openArtifacts || openStudio,
+            twoPane = twoPane,
+            chatOpen = openChat != null,
+        )
+        SideEffect { live?.let(stores::retainOnly) }
+
+        @Composable
+        fun Sessions() = ScreenScope(key = Screen.Sessions(graph)) {
+            SessionListScreen(
+                graph = graph,
+                onOpen = { showChat(it) },
+                onNewChat = {
+                    chatLaunch++
+                    showChat(NEW_CHAT)
+                },
+                onOpenBrief = { openBrief = LATEST_BRIEF },
+                onOpenStudio = { openStudio = true },
+                onOpenArtifacts = { openArtifacts = true },
+                onOpenSettings = { openSettings = SETTINGS },
+                selectedId = if (twoPane) openChat?.takeUnless { it == NEW_CHAT } ?: startedChat else null,
+                refreshSignal = listRefresh,
+            )
+        }
+
+        // The chat is always in the detail slot, so moving between one pane and two keeps its view models.
+        @Composable
+        fun Chat(chat: String) = ScreenScope(key = Screen.Chat(graph, chat, chatLaunch), slot = PaneSlot.Detail) {
+            // Keyed like the screen so its saved composer text starts over too.
+            key(chat, chatLaunch) {
+                BackHandler { showChat(null) }
+                ChatScreen(
+                    graph = graph,
+                    sessionId = chat.takeUnless { it == NEW_CHAT },
+                    onBack = { showChat(null) },
+                    composeDraft = composeDraft,
+                    showBack = !twoPane,
+                    onSessionStarted = {
+                        startedChat = it
+                        listRefresh++
+                    },
+                )
+            }
+        }
+
+        val shownChat = openChat
         when {
             upgrade != null -> UpgradeScreen(minimumVersion = upgrade?.minimumVersion, recheck = graph::recheckUpgrade)
             !restored -> Unit
@@ -174,29 +230,9 @@ fun AppRoot(
                 BackHandler { openStudio = false }
                 MediaGalleryScreen(graph = graph, onBack = { openStudio = false })
             }
-            openChat != null -> ScreenScope(key = Screen.Chat(graph, openChat, chatLaunch)) {
-                // Keyed like the screen so its saved composer text starts over too.
-                key(openChat, chatLaunch) {
-                    BackHandler { showChat(null) }
-                    ChatScreen(
-                        graph = graph,
-                        sessionId = openChat.takeUnless { it == NEW_CHAT },
-                        onBack = { showChat(null) },
-                        composeDraft = composeDraft,
-                    )
-                }
-            }
-            else -> ScreenScope(key = Screen.Sessions(graph)) {
-                SessionListScreen(
-                    graph = graph,
-                    onOpen = { showChat(it) },
-                    onNewChat = { showChat(NEW_CHAT) },
-                    onOpenBrief = { openBrief = LATEST_BRIEF },
-                    onOpenStudio = { openStudio = true },
-                    onOpenArtifacts = { openArtifacts = true },
-                    onOpenSettings = { openSettings = SETTINGS },
-                )
-            }
+            twoPane -> ListDetailLayout(list = { Sessions() }, detail = shownChat?.let { chat -> { Chat(chat) } })
+            shownChat != null -> Chat(shownChat)
+            else -> Sessions()
         }
     }
 }
