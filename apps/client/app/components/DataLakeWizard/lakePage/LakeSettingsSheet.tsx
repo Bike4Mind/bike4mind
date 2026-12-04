@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Box, Drawer, IconButton, Stack, Tab, TabList, TabPanel, Tabs, Typography } from '@mui/joy';
+import { Box, DialogTitle, Drawer, IconButton, Stack, Tab, TabList, TabPanel, Tabs } from '@mui/joy';
 import CloseIcon from '@mui/icons-material/Close';
 import { DataLakeSpendPanel } from '../DataLakeSpendPanel';
 import { LakeConfigHistorySection } from '../LakeConfigHistorySection';
@@ -102,9 +102,9 @@ export default function LakeSettingsSheet({
               justifyContent="space-between"
               sx={{ px: 2, pt: 2, pb: 1, gap: 1 }}
             >
-              <Typography level="title-lg" sx={{ overflowWrap: 'anywhere' }}>
+              <DialogTitle level="title-lg" sx={{ overflowWrap: 'anywhere' }}>
                 Settings - {lake.name}
-              </Typography>
+              </DialogTitle>
               <IconButton
                 aria-label="Close lake settings"
                 onClick={() => form.requestClose()}

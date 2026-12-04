@@ -11,7 +11,7 @@ const LakePageRoute = () => {
   const navigate = useNavigate({ from: '/lakes/$lakeId' });
   // Replace, so flipping tabs does not stack history entries for Back to walk through.
   const setTab = useCallback((next: LakePageTab) => navigate({ search: { tab: next }, replace: true }), [navigate]);
-  return <LakePage lakeId={lakeId} tab={tab} onTabChange={setTab} />;
+  return <LakePage key={lakeId} lakeId={lakeId} tab={tab} onTabChange={setTab} />;
 };
 
 export default LakePageRoute;

@@ -172,6 +172,21 @@ describe('LakeSettingsSheet', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('asks before closing on Escape with unsaved settings', async () => {
+    const user = userEvent.setup({ delay: null });
+    const { onClose } = renderSheet();
+    await typeIn(user, screen.getByTestId('datalake-settings-name'), ' renamed');
+    await user.keyboard('{Escape}');
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId('datalake-discard-confirm')).toBeInTheDocument();
+  });
+
+  it('names the dialog after the lake settings heading', () => {
+    renderSheet();
+    expect(screen.getByRole('dialog', { name: /Settings - Open Lake/ })).toBeInTheDocument();
+  });
+
   it('asks before closing with an unsaved research draft left on another tab', async () => {
     const user = userEvent.setup({ delay: null });
     const { onClose } = renderSheet();
