@@ -362,14 +362,22 @@ describe('POST /api/artifacts duplicate id', () => {
     mockRefs.createError = undefined;
   });
 
-  it("returns the caller's existing row with 200", async () => {
-    mockRefs.existingArtifact = { id: body.id, userId: 'user-1', title: 'Page' };
+  it("returns the caller's existing row with 200, without its private fields", async () => {
+    mockRefs.existingArtifact = {
+      id: body.id,
+      userId: 'user-1',
+      type: 'html',
+      title: 'Page',
+      version: 1,
+      permissions: { canRead: ['user-1'] },
+      metadata: { questId: 'q1' },
+    };
     const { req, res } = invokePost(body);
 
     await mockRefs.postHandler!(req, res);
 
     expect(res._getStatusCode()).toBe(200);
-    expect(res._getJSONData()).toEqual({ artifact: mockRefs.existingArtifact });
+    expect(res._getJSONData()).toEqual({ artifact: { id: body.id, type: 'html', title: 'Page', version: 1 } });
   });
 
   it('returns 409 and none of the row when another user owns the id', async () => {

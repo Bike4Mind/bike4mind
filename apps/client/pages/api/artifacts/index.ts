@@ -14,6 +14,7 @@ import {
 } from '@bike4mind/database';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
+import { respond } from '@server/utils/respond';
 import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { resolveUserArtifactGate } from '@bike4mind/server-utils/utils/artifactGate';
 import { createArtifactSourceRefsGuard } from '@bike4mind/server-utils/utils/artifactSourceRefsGuards';
@@ -66,6 +67,19 @@ const CreateArtifactSchema = z.object({
     })
     .optional(),
   metadata: z.record(z.string(), z.unknown()).prefault({}),
+});
+
+// The answer to a create whose id the caller already saved: enough to identify the row, never its
+// permissions, owner, or metadata.
+const ExistingArtifactResponseSchema = z.object({
+  artifact: z.object({
+    id: z.string(),
+    type: z.string(),
+    title: z.string(),
+    version: z.number(),
+    identifier: z.string().nullish(),
+    sessionId: z.string().nullish(),
+  }),
 });
 
 /**
@@ -175,7 +189,7 @@ const handler = baseApi({
         }
         const existing = await artifactRepository.findOne({ id: validatedData.id });
         if (existing && existing.userId === userId && !existing.deletedAt) {
-          return res.status(200).json({ artifact: existing });
+          return respond(res, ExistingArtifactResponseSchema, { artifact: existing });
         }
         // Someone else's row, or the winning write has not reached the artifact row yet.
         return res.status(409).json({ error: 'An artifact with this id already exists' });
