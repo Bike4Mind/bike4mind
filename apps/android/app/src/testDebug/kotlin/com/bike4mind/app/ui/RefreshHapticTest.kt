@@ -32,14 +32,15 @@ class RefreshHapticTest {
     private val haptics = RecordingHaptics()
     private var refreshing by mutableStateOf(false)
     private var failed by mutableStateOf(false)
-    private var pullStartsRefresh = true
+    private var onPull: () -> Unit = { refreshing = true }
     private lateinit var pull: () -> Unit
 
-    private fun show(initiallyRefreshing: Boolean = false) {
+    private fun show(initiallyRefreshing: Boolean = false, initiallyFailed: Boolean = false) {
         refreshing = initiallyRefreshing
+        failed = initiallyFailed
         compose.setContent {
             CompositionLocalProvider(LocalHapticFeedback provides haptics) {
-                pull = rememberRefreshHaptic(refreshing, failed) { if (pullStartsRefresh) refreshing = true }
+                pull = rememberRefreshHaptic(refreshing, failed) { onPull() }
             }
         }
         compose.waitForIdle()
@@ -101,7 +102,7 @@ class RefreshHapticTest {
     @Test
     fun aPullThatNeverStartsARefreshDisarms() {
         show()
-        pullStartsRefresh = false
+        onPull = {}
         compose.runOnIdle { pull() }
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(1_100)
@@ -112,5 +113,37 @@ class RefreshHapticTest {
         settle()
 
         assertEquals(emptyList<HapticFeedbackType>(), haptics.played)
+    }
+
+    @Test
+    fun aRefreshThatFailsWithinOneFrameStillTicksReject() {
+        show()
+        onPull = {
+            refreshing = true
+            failed = true
+            refreshing = false
+        }
+
+        compose.runOnIdle { pull() }
+        compose.waitForIdle()
+
+        assertEquals(listOf(HapticFeedbackType.Reject), haptics.played)
+    }
+
+    @Test
+    fun aRetryThatFailsAgainWithinOneFrameTicksRejectWhenThePullDisarms() {
+        show(initiallyFailed = true)
+        onPull = {
+            refreshing = true
+            refreshing = false
+        }
+
+        compose.runOnIdle { pull() }
+        compose.waitForIdle()
+        assertEquals(emptyList<HapticFeedbackType>(), haptics.played)
+        compose.mainClock.advanceTimeBy(1_100)
+        compose.waitForIdle()
+
+        assertEquals(listOf(HapticFeedbackType.Reject), haptics.played)
     }
 }
