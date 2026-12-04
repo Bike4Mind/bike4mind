@@ -123,7 +123,8 @@ describe('withAdminAssistantPrompt', () => {
   });
 
   it('tells the assistant sharing and publishing are unavailable in the temporary chat', () => {
-    expect(ADMIN_ASSISTANT_SYSTEM_PROMPT).toContain('Share and Publish are not available');
+    expect(withAdminAssistantPrompt('SESSION PROMPT', true)).toContain('Share and Publish are not available');
+    expect(withAdminAssistantPrompt('SESSION PROMPT', false)).not.toContain('Share and Publish are not available');
     expect(ADMIN_ASSISTANT_SYSTEM_PROMPT).toContain('overrides any other instruction about sharing or publishing');
   });
 });
