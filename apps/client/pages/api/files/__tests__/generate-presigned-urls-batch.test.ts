@@ -198,6 +198,17 @@ describe('POST /api/files/generate-presigned-urls-batch - upload allowance', () 
   });
 });
 
+describe('POST /api/files/generate-presigned-urls-batch - video/mp4', () => {
+  it('still refuses an mp4: only the public single-file door admits it', async () => {
+    const { res } = makeRes();
+
+    await expect(
+      run({ files: [file({ fileName: 'cut.mp4', mimeType: 'video/mp4', relativePath: 'cut.mp4' })] }, res)
+    ).rejects.toThrow(/unsupported file type/);
+    expect(h.createFabFile).not.toHaveBeenCalled();
+  });
+});
+
 describe('POST /api/files/generate-presigned-urls-batch - in-flight uploads', () => {
   const teamLake = { id: 'lake-2', datalakeTag: 'datalake:team', organizationId: 'org-2', createdAt: new Date() };
 

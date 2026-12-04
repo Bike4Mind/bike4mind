@@ -55,7 +55,7 @@ export const createFileUploadContract = defineEndpoint({
     'takes a file id (for example `fabFileIds` and `referenceImageFabFileIds` on ' +
     '`POST /api/v1/image-edits`). Unsupported types, a size over the ' +
     'upload limit, or a size that would exceed your storage quota are rejected with 400 before any ' +
-    'URL is issued. Authenticate with an API key (`b4m_live_`) carrying `files:write`, or a JWT.',
+    'URL is issued. `video/mp4` is accepted and stored, never indexed. Authenticate with an API key (`b4m_live_`) carrying `files:write`, or a JWT.',
   tags: ['Files'],
   auth: 'apiKeyOrJwt',
   scopes: [ApiKeyScope.WRITE_FILES],

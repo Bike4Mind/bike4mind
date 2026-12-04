@@ -270,7 +270,12 @@ const prepareFabFileWithLakes = async (
   // Storable is a superset of ingestable: audio (TTS / sound effects) is kept
   // and browsable but never chunked/vectorized or attached to an LLM.
   const { mimeType, supported } = resolveSupportedMimeType(params.fileName, params.mimeType, {
-    isAcceptable: isStorableFabFileMimeType,
+    // `.mp4` resolves by extension now (the presigned upload door opts in), so this door must keep
+    // refusing it unless the caller asked for the claim-first admin modal video path.
+    isAcceptable:
+      mimeTypePrecedence === 'claim-first'
+        ? isStorableFabFileMimeType
+        : mimeType => isStorableFabFileMimeType(mimeType) && mimeType !== 'video/mp4',
     precedence: mimeTypePrecedence,
     extensionlessFallback: SupportedFabFileMimeTypes.TXT_PLAIN,
   });

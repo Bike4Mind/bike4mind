@@ -3,6 +3,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { createS3Client } from '@bike4mind/fab-pipeline';
 import {
   FabFileSourceType,
+  isSupportedFabFileMimeType,
   FileEvents,
   FileGeneratePresignedUrlRequestInputType,
   KnowledgeType,
@@ -38,6 +39,14 @@ import mime from 'mime-types';
 import { Resource } from 'sst';
 
 const s3Client = createS3Client();
+
+/**
+ * The single-file door also stores MP4 renders. They are media-only: the object-created handler
+ * skips chunking for them (isMediaOnlyMimeType), so they are stored and never indexed. The batch
+ * door keeps the default gate and still refuses them.
+ */
+export const isPresignUploadMimeType = (mimeType: string | null | undefined): boolean =>
+  isSupportedFabFileMimeType(mimeType) || mimeType === 'video/mp4';
 
 /** Seconds. */
 export const PRESIGNED_UPLOAD_EXPIRES_IN = 600;
@@ -153,7 +162,9 @@ export async function createPresignedUpload<Params, ResBody, ReqBody, Query>(
   // Reject unsupported/binary types (e.g. .exe) - the chunker can't
   // vectorize them, and the prior `mime.extension()` guard let generic
   // binaries (application/octet-stream mapped to "bin") slip through.
-  const { mimeType, supported } = resolveSupportedMimeType(data.fileName, data.mimeType);
+  const { mimeType, supported } = resolveSupportedMimeType(data.fileName, data.mimeType, {
+    isAcceptable: isPresignUploadMimeType,
+  });
   if (!supported)
     throw new BadRequestError(
       `File "${data.fileName}" has an unsupported file type${

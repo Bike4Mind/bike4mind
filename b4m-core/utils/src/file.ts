@@ -201,6 +201,10 @@ const EXT_TO_MIME: Record<string, string> = Object.assign(Object.create(null), {
   svg: SupportedFabFileMimeTypes.SVG,
   webp: SupportedFabFileMimeTypes.WEBP,
 
+  // Video: resolves so a door can opt in via `isAcceptable`; the default gate still refuses it
+  // because video is never ingested.
+  mp4: 'video/mp4',
+
   // Documents
   pdf: SupportedFabFileMimeTypes.PDF,
   json: SupportedFabFileMimeTypes.JSON,

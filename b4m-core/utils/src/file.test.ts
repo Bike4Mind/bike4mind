@@ -7,6 +7,10 @@ import { resolveSupportedMimeType, getMimeTypeByExtension } from './file';
 // Browsers often report '' or application/octet-stream even for supported
 // code/text files, so extension fallback is the crux of the behavior here.
 describe('resolveSupportedMimeType', () => {
+  it('maps .mp4 to video/mp4 but the default gate still refuses it', () => {
+    expect(resolveSupportedMimeType('a.mp4', 'video/mp4')).toEqual({ mimeType: 'video/mp4', supported: false });
+  });
+
   it('rejects an unsupported binary with a generic claimed type (.exe)', () => {
     // Reproduces the reported case: guessMimeType/browser yields octet-stream.
     expect(resolveSupportedMimeType('malware.exe', 'application/octet-stream')).toEqual({
