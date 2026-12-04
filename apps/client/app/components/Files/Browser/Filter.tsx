@@ -4,7 +4,7 @@ import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import Search from '@mui/icons-material/Search';
 import { Box, Input, Option, Select } from '@mui/joy';
 import debounce from 'lodash/debounce';
-import { FC, useEffect, useRef, useState } from 'react';
+import { FC, useEffect, useMemo, useRef, useState } from 'react';
 import { FILE_TYPE_OPTIONS } from './constants';
 import GeneratedFilterToggle, { withGeneratedFilter } from './GeneratedFilterToggle';
 
@@ -17,10 +17,10 @@ interface FileBrowserFilterProps {
   hideSource?: boolean;
 }
 
-const debounceFn = debounce((fn: () => void) => fn(), 500);
-
 const FileBrowserFilter: FC<FileBrowserFilterProps> = ({ value, onChange, hideType = false, hideSource = false }) => {
   const [search, setSearch] = useState(value?.search || '');
+  // Per instance, so cancelling here never drops a commit pending in another mounted filter.
+  const debounceFn = useMemo(() => debounce((fn: () => void) => fn(), 500), []);
   const lastEmitted = useRef(value?.search || '');
 
   // Adopt a search the parent changed (e.g. the empty state's Clear search). Terms this box emitted
@@ -33,7 +33,7 @@ const FileBrowserFilter: FC<FileBrowserFilterProps> = ({ value, onChange, hideTy
       lastEmitted.current = external;
       setSearch(external);
     }
-  }, [value?.search]);
+  }, [value?.search, debounceFn]);
 
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSearch(e.target.value);
