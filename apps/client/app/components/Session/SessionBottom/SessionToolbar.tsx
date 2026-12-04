@@ -24,7 +24,10 @@ import VoiceInlineButton, {
   VOICE_DEBUG_STATE,
 } from '@client/app/components/Session/VoiceSessionModal/VoiceInlineIndicator';
 import ConversationalVoiceButton from '@client/app/components/Session/ConversationalVoice/ConversationalVoiceButton';
-import { ConversationalVoiceCallBar } from '@client/app/components/Session/ConversationalVoice/ConversationalVoiceCallBar';
+import {
+  ConversationalVoiceCallBar,
+  useCallErrorToast,
+} from '@client/app/components/Session/ConversationalVoice/ConversationalVoiceCallBar';
 import { getCallBarKind } from '@client/app/components/Session/ConversationalVoice/callBarState';
 import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
 
@@ -131,6 +134,7 @@ export function SessionToolbar(props: SessionToolbarProps) {
   const voiceRecordRef = useRef<VoiceRecordButtonRef>(null);
   const [recording, setRecording] = useState(false);
   const callBarKind = useConversationalVoiceStore(s => getCallBarKind(s.phase, s.dropped));
+  useCallErrorToast();
   // On phones and when the row is collapsed (a split view, a narrow window) the dictation pill takes
   // over the model, Tools and Agents' space, reaching to the plus button; at full desktop width they
   // keep their place beside it.
@@ -275,12 +279,9 @@ export function SessionToolbar(props: SessionToolbarProps) {
               {/* Voice v2 - model-agnostic conversational voice (ElevenLabs CAI).
                   Gated by voiceV2Enabled admin setting; renders nothing otherwise.
                   Hidden once the composer has text so only the send button shows, and while a
-                  prompt is being dictated so only the recording and its confirm button show. Kept
-                  mounted under the call bar: it toasts the call's errors. */}
-              {(callBarKind || (!recording && (!chatInputValue || chatInputValue.trim() === ''))) && (
-                <Box sx={{ display: callBarKind ? 'none' : 'contents' }}>
-                  <ConversationalVoiceButton currentSessionId={currentSessionId} reasoningModelId={model} />
-                </Box>
+                  prompt is being dictated so only the recording and its confirm button show. */}
+              {!callBarKind && !recording && (!chatInputValue || chatInputValue.trim() === '') && (
+                <ConversationalVoiceButton currentSessionId={currentSessionId} reasoningModelId={model} />
               )}
               {callBarKind ? null : shouldShowStopButton ? (
                 <Tooltip title="Stop Generation">

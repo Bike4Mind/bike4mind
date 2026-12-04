@@ -1,8 +1,7 @@
 import { Box, IconButton, Tooltip, Typography } from '@mui/joy';
 import GraphicEq from '@mui/icons-material/GraphicEq';
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useId, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { toast } from 'sonner';
 import { estimateElevenLabsConversationalCost } from '@bike4mind/voice';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -62,8 +61,9 @@ export interface ConversationalVoiceButtonProps {
 
 /**
  * Single toolbar control for Voice v2 - no modal. Click to start a call; while a call is up it
- * renders nothing (VoiceCallBar owns the controls) but stays mounted for the error toast. The conversation itself renders in the notebook (ChatCompletionProcess
- * streams each turn as a quest), so there's no separate UI surface to show.
+ * renders nothing (VoiceCallBar owns the controls; the toolbar toasts errors, useCallErrorToast).
+ * The conversation itself renders in the notebook (ChatCompletionProcess streams each turn as a
+ * quest), so there's no separate UI surface to show.
  *
  * Call state lives in a module-level Zustand store, so it survives the route
  * remount when a new session redirects /new -> /notebooks/$id - the button on
@@ -76,7 +76,6 @@ const ConversationalVoiceButton: React.FC<ConversationalVoiceButtonProps> = ({
   const enabled = useGetSettingsValue('voiceV2Enabled');
   const navigate = useNavigate();
   const phase = useConversationalVoiceStore(s => s.phase);
-  const errorMessage = useConversationalVoiceStore(s => s.errorMessage);
   const start = useConversationalVoiceStore(s => s.start);
   const enforceCredits = !!useGetSettingsValue('enforceCredits');
   const { currentUser } = useUser();
@@ -85,17 +84,6 @@ const ConversationalVoiceButton: React.FC<ConversationalVoiceButtonProps> = ({
   // An unloaded user is not "broke": don't gate, the server's insufficient-credits check is the backstop.
   const needsCredits = enforceCredits && !!currentUser && (currentUser.currentCredits ?? 0) < HOLD_CREDITS;
   const hint = needsCredits ? VOICE_HOLD_HINT : VOICE_COST_HINT;
-
-  // No modal to surface errors in - show them as a toast (once per error).
-  const lastErrorRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (errorMessage && errorMessage !== lastErrorRef.current) {
-      lastErrorRef.current = errorMessage;
-      toast.error(errorMessage);
-    } else if (!errorMessage) {
-      lastErrorRef.current = null;
-    }
-  }, [errorMessage]);
 
   if (!enabled) return null;
 

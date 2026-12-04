@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { formatElapsed, getCallBarKind, getLiveState, type CallBarKind } from './callBarState';
-import { useConversationalVoiceStore } from './useConversationalVoice';
+import { isCallActivePhase, useConversationalVoiceStore } from './useConversationalVoice';
 import { VoiceCallBar } from './VoiceCallBar';
 
 export const IN_CALL_PLACEHOLDER = 'Speak, or type a message';
@@ -12,16 +13,34 @@ export function getInCallPlaceholder(kind: CallBarKind | null): string | null {
 }
 
 /**
- * Offers composer text to a live call. True means the call owns the send (it went in, or the
- * field was empty and nothing should happen); false leaves it to the normal chat send.
+ * Offers composer text to the call. True means the call owns the send: it went in, or the field
+ * was empty, or the call is still (re)connecting and the text waits in the field. False (no call,
+ * or it ended) leaves it to the normal chat send.
  */
 export function sendComposerTextIntoCall(text: string, onSent: () => void): boolean {
   const voice = useConversationalVoiceStore.getState();
-  if (voice.phase !== 'connected') return false;
-  if (!text.trim()) return true;
+  if (!isCallActivePhase(voice.phase)) return false;
+  if (voice.phase !== 'connected' || !text.trim()) return true;
   if (!voice.sendText(text)) return false;
   onSent();
   return true;
+}
+
+/**
+ * Toasts each call error once. Lives in the always-mounted toolbar: a failed connect sets the error
+ * and drops the bar in one update, which can unmount whatever showed the call.
+ */
+export function useCallErrorToast(): void {
+  const errorMessage = useConversationalVoiceStore(s => s.errorMessage);
+  const lastErrorRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (errorMessage && errorMessage !== lastErrorRef.current) {
+      lastErrorRef.current = errorMessage;
+      toast.error(errorMessage);
+    } else if (!errorMessage) {
+      lastErrorRef.current = null;
+    }
+  }, [errorMessage]);
 }
 
 export interface ConversationalVoiceCallBarProps {

@@ -134,6 +134,25 @@ describe('sendComposerTextIntoCall', () => {
     expect(onSent).not.toHaveBeenCalled();
   });
 
+  it.each(['requesting-session', 'connecting', 'reconnecting'] as const)(
+    'holds the text in the field while the call is %s, so no parallel chat turn starts',
+    phase => {
+      const sendText = vi.fn().mockReturnValue(true);
+      const onSent = vi.fn();
+      useConversationalVoiceStore.setState({ phase, sendText });
+      expect(sendComposerTextIntoCall('APAC too', onSent)).toBe(true);
+      expect(sendText).not.toHaveBeenCalled();
+      expect(onSent).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['ended', 'error'] as const)('leaves the text to the normal chat once the call has %s', phase => {
+    const sendText = vi.fn().mockReturnValue(true);
+    useConversationalVoiceStore.setState({ phase, dropped: false, sendText });
+    expect(sendComposerTextIntoCall('still here', vi.fn())).toBe(false);
+    expect(sendText).not.toHaveBeenCalled();
+  });
+
   it('leaves the text to the normal chat once the call has dropped', () => {
     const sendText = vi.fn().mockReturnValue(true);
     const onSent = vi.fn();

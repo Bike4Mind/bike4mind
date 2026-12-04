@@ -69,6 +69,8 @@ vi.mock('@client/app/components/Session/ConversationalVoice/ConversationalVoiceB
     );
   return { default: ConversationalVoiceButtonStub };
 });
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock('sonner', () => ({ toast: { error: toastError, info: vi.fn(), success: vi.fn() } }));
 vi.mock('@client/app/hooks/data/useModelInfo', () => ({ useModelInfo: () => ({ data: [] }) }));
 
 import { SessionToolbar, appendTranscript } from './SessionToolbar';
@@ -256,6 +258,15 @@ describe('SessionToolbar - voice call', () => {
     expect(screen.getByTestId('voice-call-state')).toHaveTextContent('Thinking');
     fireEvent.click(screen.getByTestId('voice-call-send-btn'));
     expect(sendText).toHaveBeenCalledWith('APAC too');
+  });
+
+  it('toasts a failed connect even when the composer has text', () => {
+    toastError.mockClear();
+    useConversationalVoiceStore.setState({ phase: 'connecting' });
+    render(<SessionToolbar {...baseProps} chatInputValue="typed while connecting" />, { wrapper: Wrapper });
+    act(() => useConversationalVoiceStore.setState({ phase: 'error', errorMessage: 'Microphone blocked' }));
+    expect(screen.queryByTestId('voice-call-bar')).toBeNull();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith('Microphone blocked');
   });
 
   it('keeps the bar up after a drop so the user can call again', () => {
