@@ -443,6 +443,12 @@ export interface ToolContext {
   shellSandbox?: boolean;
   /** Folders inside protectedPaths that request_directory may still share, such as chat attachments. */
   shareableUnderProtected?: readonly string[];
+  /**
+   * Folders inside protectedPaths this session's write tools may still write to: a marketing run's
+   * own run folder while its grant lasts. A function, read at approval and again at execution, so
+   * a revoked grant closes the folder for a call already approved.
+   */
+  writableUnderProtected?: () => readonly string[];
   /** Protected folders not yet resolved: where a write lands relative to them is unknown, so every write is refused. */
   unresolvedProtectedPaths?: readonly string[];
   /**

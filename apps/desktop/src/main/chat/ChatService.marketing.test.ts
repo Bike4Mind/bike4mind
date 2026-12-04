@@ -12,6 +12,7 @@ import { testGrant } from './marketing/grantFixture.testHelper';
 import { MARKETING_TOOL_NAMES } from './marketing/grant';
 import type { Toolchain } from './marketing/toolchain';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule } from './permissions/rules';
+import { toolProtectedLocations } from './protectedLocations';
 import { SessionStore } from './SessionStore';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
@@ -45,6 +46,7 @@ function ruleSet(lists: Partial<Record<PermissionList, string[]>>): PermissionRu
 /** A marketing run's session on 'ask', so anything the grant does not cover stops at a card. */
 describe('ChatService marketing runs', () => {
   let root: string;
+  let userData: string;
   let runFolder: string;
   let grant: MarketingGrant | undefined;
   let rules: PermissionRuleSet;
@@ -72,7 +74,8 @@ describe('ChatService marketing runs', () => {
       }) as unknown as MarketingServices,
   };
 
-  async function harness(withMarketing: boolean): Promise<ServiceHarness> {
+  /** `protectUserData` adds the host's real userData protection and shares userData as a root. */
+  async function harness(withMarketing: boolean, protectUserData = false): Promise<ServiceHarness> {
     const events: ChatStreamEvent[] = [];
     const streams: PassThrough[] = [];
     const post = vi.fn().mockImplementation(() => {
@@ -82,7 +85,10 @@ describe('ChatService marketing runs', () => {
     });
     const service = new ChatService({
       store: new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-marketing-sessions-')), 'test-model'),
-      access: { list: async () => [root] } as unknown as AccessStore,
+      access: { list: async () => (protectUserData ? [root, userData] : [root]) } as unknown as AccessStore,
+      ...(protectUserData
+        ? { protectedPaths: toolProtectedLocations(userData, { warn: () => undefined }).paths() }
+        : {}),
       approvals: new ApprovalGate(),
       permissions: { rulesFor: async () => rules, rememberAllows: vi.fn(), invalidate: vi.fn() },
       logger: { debug: vi.fn(), warn: vi.fn() },
@@ -129,7 +135,8 @@ describe('ChatService marketing runs', () => {
   beforeEach(async () => {
     const base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-marketing-chat-')));
     root = join(base, 'product');
-    runFolder = join(base, 'userData', 'marketing', 'a1b2c3d4e5f6', 'run-1');
+    userData = join(base, 'userData');
+    runFolder = join(userData, 'marketing', 'a1b2c3d4e5f6', 'run-1');
     await mkdir(root, { recursive: true });
     await mkdir(runFolder, { recursive: true });
     grant = undefined;
@@ -268,5 +275,65 @@ describe('ChatService marketing runs', () => {
     const refused = await vi.waitUntil(() => callsWith(made, 'error')[0], { timeout: 5000, interval: 10 });
     expect(refused.name).toBe('marketing_finish_run');
     expect(callsWith(made, 'done')).toHaveLength(0);
+  });
+
+  describe('under the real userData protection', () => {
+    it('lets a granted session write into its run folder without a card', async () => {
+      const made = await harness(true, true);
+      const id = await askingSession(made, true);
+      const target = join(runFolder, 'composition-9x16', 'index.html');
+
+      await toolTurn(made, id, 'file_write', { path: target, content: '<html></html>\n' });
+
+      await vi.waitUntil(() => callsWith(made, 'done')[0], { timeout: 5000, interval: 10 });
+      expect(await readFile(target, 'utf8')).toBe('<html></html>\n');
+    });
+
+    it('refuses a granted session a write elsewhere under userData', async () => {
+      const made = await harness(true, true);
+      const id = await askingSession(made, true);
+      const target = join(userData, 'marketing-state.json');
+
+      await toolTurn(made, id, 'file_write', { path: target, content: '{}\n' });
+
+      const refused = await vi.waitUntil(() => [...callsWith(made, 'error'), ...callsWith(made, 'denied')][0], {
+        timeout: 5000,
+        interval: 10,
+      });
+      expect(refused.error).toMatch(/protected location/);
+      await expect(readFile(target, 'utf8')).rejects.toThrow();
+    });
+
+    it('refuses a granted session a write into another run folder', async () => {
+      const made = await harness(true, true);
+      const id = await askingSession(made, true);
+      const target = join(userData, 'marketing', 'a1b2c3d4e5f6', 'run-0', 'index.html');
+      await mkdir(join(userData, 'marketing', 'a1b2c3d4e5f6', 'run-0'), { recursive: true });
+
+      await toolTurn(made, id, 'file_write', { path: target, content: 'x\n' });
+
+      const refused = await vi.waitUntil(() => [...callsWith(made, 'error'), ...callsWith(made, 'denied')][0], {
+        timeout: 5000,
+        interval: 10,
+      });
+      expect(refused.error).toMatch(/protected location/);
+      await expect(readFile(target, 'utf8')).rejects.toThrow();
+    });
+
+    it('still refuses the run folder to a session without a grant', async () => {
+      const made = await harness(true, true);
+      grant = testGrant(root, runFolder, { sessionId: 'someone-else' });
+      const id = await askingSession(made, false);
+      const target = join(runFolder, 'index.html');
+
+      await toolTurn(made, id, 'file_write', { path: target, content: 'x\n' });
+
+      const refused = await vi.waitUntil(() => [...callsWith(made, 'error'), ...callsWith(made, 'denied')][0], {
+        timeout: 5000,
+        interval: 10,
+      });
+      expect(refused.error).toMatch(/protected location/);
+      await expect(readFile(target, 'utf8')).rejects.toThrow();
+    });
   });
 });

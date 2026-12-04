@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
 import type { ChatDiff } from '@shared/chat';
 import { wslLocation } from '../../wsl/wslPath';
 import { buildDiff, diffLines, splitLines, summarizeDiff } from './diff';
 import {
   hostPhysicalTarget,
+  isWithin,
   ownLocation,
   PathAccessDenied,
   physicalTarget,
@@ -67,7 +68,7 @@ export async function resolveWritablePath(
   }
   const candidates = [target, real, own, nearest, ...(inDistro === undefined ? [] : [inDistro])];
 
-  if (withinGuarded(context.protectedPaths ?? [], candidates)) {
+  if (withinGuarded(context.protectedPaths ?? [], candidates) && !(await allInsideCarveOut(context, candidates))) {
     throw new PathAccessDenied(
       requested,
       `Refused: ${requested} is a protected location and cannot be written to, ` +
@@ -83,6 +84,23 @@ export async function resolveWritablePath(
   }
 
   return target;
+}
+
+/**
+ * Whether every spelling of the target lies strictly inside one folder the session may write under
+ * protectedPaths (ToolContext.writableUnderProtected). The folder is resolved here, on every call:
+ * its real path is what a process outside the sandbox could have re-pointed since approval.
+ */
+async function allInsideCarveOut(context: ToolContext, candidates: readonly string[]): Promise<boolean> {
+  for (const folder of context.writableUnderProtected?.() ?? []) {
+    const real = await realpath(folder).catch(() => null);
+    if (real === null) continue;
+    const spellings = [...new Set([resolve(folder), real])];
+    const inside = (candidate: string) =>
+      spellings.some(spelling => candidate !== spelling && isWithin(spelling, candidate));
+    if (candidates.every(inside)) return true;
+  }
+  return false;
 }
 
 export function sha(text: string): string {

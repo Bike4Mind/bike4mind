@@ -2257,6 +2257,12 @@ export class ChatService {
     });
   }
 
+  /** The run folder of this session's marketing grant, the one place under protectedPaths its writes may land. */
+  private marketingRunFolders(sessionId: string): readonly string[] {
+    const grant = this.deps.marketing?.grantFor(sessionId);
+    return grant && grant.sessionId === sessionId ? [grant.runFolder] : [];
+  }
+
   /** The marketing run's tool context for this session, or nothing: looked up per call, so a revoked grant stops at once. */
   private marketingContextFor(sessionId: string): Pick<ToolContext, 'marketing'> {
     const grant = this.deps.marketing?.grantFor(sessionId);
@@ -7520,6 +7526,7 @@ export class ChatService {
           unresolvedProtectedPaths: this.deps.unresolvedProtectedPaths,
           shareableUnderProtected: this.deps.shareableUnderProtected,
           protectedPaths: this.deps.protectedPaths,
+          ...(this.deps.marketing ? { writableUnderProtected: () => this.marketingRunFolders(sessionId) } : {}),
           uncoverablePaths: this.deps.uncoverablePaths,
           shellSandbox: await this.shellSandboxOn(sessionId),
           sessionId,
