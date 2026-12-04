@@ -10443,11 +10443,6 @@ export class ChatService {
     );
   }
 
-  /**
-   * The run a hosted auxiliary call for `session` is billed under. Resolved BEFORE the caller starts
-   * its timeout: a first prompt's title can be what waits on the run being minted, and that wait
-   * must not eat the few seconds the title itself is given.
-   */
   /** The model the deployment's ApprovalJudgeModel setting resolves to here, or null when none is usable. */
   private async judgeModel(): Promise<string | null> {
     const api = this.deps.getApiClient();
@@ -10455,6 +10450,11 @@ export class ChatService {
     return pickJudgeModel(this.deps.models?.cached() ?? (await this.listModels()).models, chosen);
   }
 
+  /**
+   * The run a hosted auxiliary call for `session` is billed under. Resolved BEFORE the caller starts
+   * its timeout: a first prompt's title can be what waits on the run being minted, and that wait
+   * must not eat the few seconds the title itself is given.
+   */
   private async auxiliaryRun(
     session: ChatSession,
     model: string,
