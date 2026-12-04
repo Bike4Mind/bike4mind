@@ -29,7 +29,9 @@ const DATA_DIRECTORY = '/home/rider/.b4m/host';
 const uid = process.getuid?.() ?? 1000;
 const never = () => new AbortController().signal;
 
-describe.skipIf(process.platform === 'win32')('createSecretServiceKeyStore', () => {
+// Linux only, like defaultSecretKeyStore in HeadlessHostAuth.ts: on the macOS release runner the
+// fake bus's beforeEach never settles, which blocked every main release.
+describe.skipIf(process.platform !== 'linux')('createSecretServiceKeyStore', () => {
   let fake: FakeSecretService;
   let served: Awaited<ReturnType<typeof serveFakeSecretService>>;
   const store = (overrides: { timeoutMs?: number; sessionBusAddress?: string } = {}) =>
