@@ -309,6 +309,7 @@ private val ArtifactError?.retryable: Boolean
 @Composable
 private fun loadFailedBody(error: ArtifactError?): String? = when {
     error == null || error == ArtifactError.Offline -> stringResource(R.string.sessions_load_failed_body)
+    error == ArtifactError.RateLimited -> stringResource(R.string.sessions_load_failed_rate_limited_body)
     error.isRetryable -> stringResource(R.string.sessions_load_failed_later_body)
     else -> null
 }
