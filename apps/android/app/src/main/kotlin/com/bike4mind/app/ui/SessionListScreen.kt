@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -220,6 +221,7 @@ internal fun SessionListBody(
         )
         // An empty list shows skeleton rows instead of the pull indicator.
         val loadingLabel = stringResource(R.string.sessions_loading)
+        val openLabel = stringResource(R.string.sessions_open_action)
         PullToRefreshBox(
             isRefreshing = state.refreshing && state.sessions.isNotEmpty(),
             onRefresh = onRefresh,
@@ -282,7 +284,11 @@ internal fun SessionListBody(
                     ListItem(
                         headlineContent = { Text(session.title, maxLines = 1) },
                         supportingContent = session.lastUsedModel?.let { usedModel -> { Text(usedModel, maxLines = 1) } },
-                        modifier = Modifier.fillMaxWidth().clickable { onOpen(session.id) },
+                        modifier = Modifier.fillMaxWidth().clickable(
+                            onClickLabel = openLabel,
+                            role = Role.Button,
+                            onClick = { onOpen(session.id) },
+                        ),
                     )
                     HorizontalDivider()
                 }

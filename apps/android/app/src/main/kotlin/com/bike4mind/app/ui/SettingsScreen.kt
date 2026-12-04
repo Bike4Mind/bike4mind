@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -135,7 +136,10 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                     ListItem(
                         headlineContent = { Text(stringResource(R.string.settings_notifications_off)) },
                         supportingContent = { Text(stringResource(R.string.settings_notifications_open_system)) },
-                        modifier = Modifier.clickable {
+                        modifier = Modifier.clickable(
+                            onClickLabel = stringResource(R.string.settings_notifications_open_system_action),
+                            role = Role.Button,
+                        ) {
                             context.startActivity(
                                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
@@ -189,7 +193,10 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                 ListItem(
                     headlineContent = { Text(stringResource(R.string.settings_sign_out)) },
                     supportingContent = { Text(stringResource(R.string.settings_server, graph.environment.baseUrl)) },
-                    modifier = Modifier.clickable { scope.launch { graph.signOut() } }.testTag("settings-signout-btn"),
+                    modifier = Modifier.clickable(
+                        onClickLabel = stringResource(R.string.settings_sign_out_action),
+                        role = Role.Button,
+                    ) { scope.launch { graph.signOut() } }.testTag("settings-signout-btn"),
                 )
             }
             item { HorizontalDivider() }
@@ -201,7 +208,11 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                     supportingContent = {
                         Text(stringResource(R.string.settings_delete_account_detail, AccountDeletionController.GRACE_PERIOD_DAYS))
                     },
-                    modifier = Modifier.clickable(onClick = onDeleteAccount).testTag("settings-delete-account-btn"),
+                    modifier = Modifier.clickable(
+                        onClickLabel = stringResource(R.string.settings_delete_account_action),
+                        role = Role.Button,
+                        onClick = onDeleteAccount,
+                    ).testTag("settings-delete-account-btn"),
                 )
             }
         }
