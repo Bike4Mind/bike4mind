@@ -306,6 +306,26 @@ describe('pickJudgeModel', () => {
   it('never falls back to a weaker small model', () => {
     expect(pickJudgeModel([option(ChatModels.CLAUDE_4_5_HAIKU), option(ChatModels.GPT5_4_NANO)])).toBeNull();
   });
+
+  describe('with the server ApprovalJudgeModel setting', () => {
+    const both = [option(ChatModels.CLAUDE_5_5_HAIKU_BEDROCK), option(ChatModels.CLAUDE_5_5_HAIKU)];
+
+    it('keeps the eval order for auto', () => {
+      expect(pickJudgeModel(both, 'auto')).toBe(ChatModels.CLAUDE_5_5_HAIKU_BEDROCK);
+    });
+
+    it('uses the chosen model when it is offered', () => {
+      expect(pickJudgeModel(both, ChatModels.CLAUDE_5_5_HAIKU)).toBe(ChatModels.CLAUDE_5_5_HAIKU);
+    });
+
+    it('asks rather than substitute when the chosen model is not offered', () => {
+      expect(pickJudgeModel([option(ChatModels.CLAUDE_5_5_HAIKU)], ChatModels.CLAUDE_5_5_HAIKU_BEDROCK)).toBeNull();
+    });
+
+    it('rejects a model outside the eval-qualified list even when offered', () => {
+      expect(pickJudgeModel([option(ChatModels.GPT5_4_NANO), ...both], ChatModels.GPT5_4_NANO)).toBeNull();
+    });
+  });
 });
 
 describe('defaultApprovalJudge', () => {

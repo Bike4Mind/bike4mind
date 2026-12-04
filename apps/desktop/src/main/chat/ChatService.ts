@@ -436,11 +436,14 @@ import { importedHistoryNeedsCompaction, importedTurnAsText, isImportedToolTurn 
 /** The fields this client reads from `GET /api/settings/serverConfig`. */
 interface ServerTransportConfig {
   sseCompletionsUrl?: string;
+  approvalJudgeModel?: string;
 }
 
 /** What one serverConfig lookup yields. */
 interface ResolvedServerConfig {
   endpoint: string;
+  /** The server's ApprovalJudgeModel setting; absent from a server without it (pickJudgeModel reads that as `auto`). */
+  approvalJudgeModel?: string;
 }
 
 /**
@@ -10320,9 +10323,7 @@ export class ChatService {
       const key = JudgeCache.key(call, context.workingDirectory ?? null);
       const cached = this.judgeCache.get(sessionId, epoch, key);
       if (cached) return cached;
-      const model = isLocalModel(session.model)
-        ? null
-        : pickJudgeModel(this.deps.models?.cached() ?? (await this.listModels()).models);
+      const model = isLocalModel(session.model) ? null : await this.judgeModel();
       let attributed: AuxiliaryRun | undefined;
       try {
         attributed = model ? await this.auxiliaryRun(session, model, 'approval') : undefined;
@@ -10414,6 +10415,13 @@ export class ChatService {
    * its timeout: a first prompt's title can be what waits on the run being minted, and that wait
    * must not eat the few seconds the title itself is given.
    */
+  /** The model the deployment's ApprovalJudgeModel setting resolves to here, or null when none is usable. */
+  private async judgeModel(): Promise<string | null> {
+    const api = this.deps.getApiClient();
+    const chosen = api ? (await this.resolveServerConfig(api)).approvalJudgeModel : undefined;
+    return pickJudgeModel(this.deps.models?.cached() ?? (await this.listModels()).models, chosen);
+  }
+
   private async auxiliaryRun(
     session: ChatSession,
     model: string,
@@ -10604,6 +10612,7 @@ export class ChatService {
     try {
       const served = await api.get<ServerTransportConfig>('/api/settings/serverConfig');
       if (served?.sseCompletionsUrl) config.endpoint = served.sseCompletionsUrl;
+      if (typeof served?.approvalJudgeModel === 'string') config.approvalJudgeModel = served.approvalJudgeModel;
     } catch (err) {
       this.deps.logger.debug(
         `CHAT: serverConfig lookup failed, using ${DEFAULT_COMPLETIONS_PATH}: ${
