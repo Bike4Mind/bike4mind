@@ -512,6 +512,52 @@ describe('ChatService approval judge', () => {
       expect(record).toMatchObject({ model: null, decision: 'ask', failure: 'unavailable' });
     });
 
+    describe('in a spawned chat', () => {
+      const judgeCall = (sessionId: string): Promise<unknown> =>
+        (
+          service as unknown as {
+            judgeCall(
+              sessionId: string,
+              call: ChatToolCall,
+              context: { workingDirectory: string; roots: string[] },
+              prompt: { reasonCodes: [] },
+              signal: AbortSignal
+            ): Promise<unknown>;
+          }
+        ).judgeCall(
+          sessionId,
+          { id: 'c1', name: 'bash_execute', input: { command: UNCHECKED }, status: 'running' },
+          { workingDirectory: root, roots: [root] },
+          { reasonCodes: [] },
+          new AbortController().signal
+        );
+
+      const typed = (id: string, content: string) => ({
+        id,
+        role: 'user' as const,
+        content,
+        createdAt: new Date().toISOString(),
+      });
+
+      async function spawn(rootText: string): Promise<{ parentId: string; childId: string }> {
+        const parent = await store.create();
+        await store.appendMessage(parent.id, typed('root-typed', rootText));
+        const child = await store.create(undefined, {
+          origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'Rebase PR 12 onto main' },
+        });
+        await store.appendMessage(child.id, { ...typed('seed', 'Rebase PR 12 onto main'), seed: true });
+        return { parentId: parent.id, childId: child.id };
+      }
+
+      it("never sends a local root chat's words to a hosted judge", async () => {
+        const { parentId, childId } = await spawn('words typed to a local model');
+        await store.setModel(parentId, 'local:test');
+        await judgeCall(childId);
+        expect(judged).toHaveLength(1);
+        expect(String(judged[0].messages?.[1]?.content)).not.toContain('words typed to a local model');
+      });
+    });
+
     it('judges the same call again once the prompt it followed was edited', async () => {
       const sessionId = await run('auto', UNCHECKED);
       await awaitCall('c1', 'done');

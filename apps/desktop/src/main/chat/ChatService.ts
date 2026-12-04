@@ -10352,8 +10352,10 @@ export class ChatService {
       const turn = latestUserMessageId(session);
       if (turn === null) return undefined;
       // A spawned chat is judged against what the user typed in its root chat, so a new message
-      // there also starts a fresh set of cached allows.
-      const root = await findRootChat(session, parentId => this.deps.store.get(parentId));
+      // there also starts a fresh set of cached allows. A local root's text never goes to a hosted
+      // judge: the child is then judged on its own messages, as a top-level chat is.
+      const found = await findRootChat(session, parentId => this.deps.store.get(parentId));
+      const root = found && isLocalModel(found.model) && !isLocalModel(session.model) ? null : found;
       const epoch = root ? `${turn}\x00${latestUserMessageId(root) ?? ''}` : turn;
       const key = JudgeCache.key(call, context.workingDirectory ?? null);
       const cached = this.judgeCache.get(sessionId, epoch, key);
