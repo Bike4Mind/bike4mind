@@ -39,7 +39,15 @@ const KEY = 'AKIAIOSFODNN7EXAMPLE';
 const SECRET = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY';
 const MODEL = 'anthropic.claude-3-haiku-20240307-v1:0';
 
-const run = () => generateAgnosticAiInsights({ logs: [], metrics: {} }, '', ModelBackend.Bedrock, MODEL, false, insightsHarness(ModelBackend.Bedrock, MODEL).context);
+const run = () =>
+  generateAgnosticAiInsights(
+    { logs: [], metrics: {} },
+    '',
+    ModelBackend.Bedrock,
+    MODEL,
+    false,
+    insightsHarness(ModelBackend.Bedrock, MODEL).context
+  );
 
 describe('generateAgnosticAiInsights on Bedrock', () => {
   afterEach(() => {
@@ -76,11 +84,23 @@ describe('generateAgnosticAiInsights on Bedrock', () => {
 
 describe('generateAgnosticAiInsights on OpenAI', () => {
   it('opts out of OpenAI-side storage', async () => {
-    openAiCreate.mockResolvedValue({ choices: [{ message: { content: 'insight' } }], usage: { prompt_tokens: 10, completion_tokens: 3 } });
+    openAiCreate.mockResolvedValue({
+      choices: [{ message: { content: 'insight' } }],
+      usage: { prompt_tokens: 10, completion_tokens: 3 },
+    });
 
-    expect(await generateAgnosticAiInsights({ logs: [], metrics: {} }, 'key', ModelBackend.OpenAI, 'gpt-4o', false, insightsHarness(ModelBackend.OpenAI, 'gpt-4o').context)).toBe(
-      'insight'
-    );
-    expect(openAiCreate).toHaveBeenCalledWith(expect.objectContaining({ store: false }), { signal: expect.any(AbortSignal) });
+    expect(
+      await generateAgnosticAiInsights(
+        { logs: [], metrics: {} },
+        'key',
+        ModelBackend.OpenAI,
+        'gpt-4o',
+        false,
+        insightsHarness(ModelBackend.OpenAI, 'gpt-4o').context
+      )
+    ).toBe('insight');
+    expect(openAiCreate).toHaveBeenCalledWith(expect.objectContaining({ store: false }), {
+      signal: expect.any(AbortSignal),
+    });
   });
 });

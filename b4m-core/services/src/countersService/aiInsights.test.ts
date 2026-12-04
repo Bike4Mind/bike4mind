@@ -15,17 +15,39 @@ import { generateAIInsights } from './aiInsights';
 
 describe('generateAIInsights', () => {
   it('opts out of OpenAI-side storage', async () => {
-    openAiCreate.mockResolvedValue({ choices: [{ message: { content: 'insight' } }], usage: { prompt_tokens: 10, completion_tokens: 3 } });
+    openAiCreate.mockResolvedValue({
+      choices: [{ message: { content: 'insight' } }],
+      usage: { prompt_tokens: 10, completion_tokens: 3 },
+    });
 
-    expect(await generateAIInsights({ logs: [], metrics: {} }, 'key', false, insightsHarness(undefined, ChatModels.GPT6_LUNA).context)).toBe('insight');
-    expect(openAiCreate).toHaveBeenCalledWith(expect.objectContaining({ store: false }), { signal: expect.any(AbortSignal) });
+    expect(
+      await generateAIInsights(
+        { logs: [], metrics: {} },
+        'key',
+        false,
+        insightsHarness(undefined, ChatModels.GPT6_LUNA).context
+      )
+    ).toBe('insight');
+    expect(openAiCreate).toHaveBeenCalledWith(expect.objectContaining({ store: false }), {
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it('warns with the model and finish_reason when the reply is empty', async () => {
     const warn = vi.spyOn(Logger.globalInstance, 'warn').mockImplementation(() => undefined);
-    openAiCreate.mockResolvedValue({ choices: [{ message: { content: '' }, finish_reason: 'length' }], usage: { prompt_tokens: 10, completion_tokens: 3 } });
+    openAiCreate.mockResolvedValue({
+      choices: [{ message: { content: '' }, finish_reason: 'length' }],
+      usage: { prompt_tokens: 10, completion_tokens: 3 },
+    });
 
-    expect(await generateAIInsights({ logs: [], metrics: {} }, 'key', false, insightsHarness(undefined, ChatModels.GPT6_LUNA).context)).toBeNull();
+    expect(
+      await generateAIInsights(
+        { logs: [], metrics: {} },
+        'key',
+        false,
+        insightsHarness(undefined, ChatModels.GPT6_LUNA).context
+      )
+    ).toBeNull();
     expect(warn).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({ model: expect.any(String), finishReason: 'length' })

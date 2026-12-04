@@ -3842,11 +3842,6 @@
       "count": 3
     }
   },
-  "b4m-core/services/src/countersService/agnosticAiInsights.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "b4m-core/services/src/dataLakeService/applyTaxonomySuggestions.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 24

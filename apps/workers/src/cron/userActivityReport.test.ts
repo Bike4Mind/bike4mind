@@ -6,12 +6,22 @@ const h = vi.hoisted(() => ({
   formatWeeklySlackMessage: vi.fn(),
   fetch: vi.fn(),
   acquire: vi.fn(),
-  run: { result: undefined as undefined | { message: string }, completed: false,
-    context: {}, callKey: 'generate', refreshProviderDeadline: vi.fn(), assertDeliverable: vi.fn(),
-    saveFallback: vi.fn(), retryable: vi.fn(), complete: vi.fn(), },
+  run: {
+    result: undefined as undefined | { message: string },
+    completed: false,
+    context: {},
+    callKey: 'generate',
+    refreshProviderDeadline: vi.fn(),
+    assertDeliverable: vi.fn(),
+    saveFallback: vi.fn(),
+    retryable: vi.fn(),
+    complete: vi.fn(),
+  },
 }));
 
-vi.mock('@bike4mind/server-utils/services/activityInsightsRun', () => ({ ActivityInsightsRun: { acquire: h.acquire } }));
+vi.mock('@bike4mind/server-utils/services/activityInsightsRun', () => ({
+  ActivityInsightsRun: { acquire: h.acquire },
+}));
 vi.mock('sst', () => ({ Resource: { App: { stage: 'production' } } }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 'mongodb://x/%STAGE%' } }));
 vi.mock('@bike4mind/database', () => ({
@@ -39,7 +49,12 @@ vi.mock('@bike4mind/server-utils/integrations/slack/slack', () => ({
 
 import { handler, previousIsoWeek } from './userActivityReport';
 
-const context = { awsRequestId: 'req', functionName: 'fn', functionVersion: '1', getRemainingTimeInMillis: () => 300_000 } as Parameters<typeof handler>[1];
+const context = {
+  awsRequestId: 'req',
+  functionName: 'fn',
+  functionVersion: '1',
+  getRemainingTimeInMillis: () => 300_000,
+} as Parameters<typeof handler>[1];
 
 describe('previousIsoWeek', () => {
   it.each([
@@ -56,7 +71,9 @@ describe('weekly user activity report handler', () => {
     h.run.result = undefined;
     h.run.completed = false;
     h.acquire.mockResolvedValue(h.run);
-    h.run.saveFallback.mockImplementation(async result => { h.run.result = result; });
+    h.run.saveFallback.mockImplementation(async result => {
+      h.run.result = result;
+    });
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-10-26T05:00:00Z'));
     h.generateDailyReport.mockResolvedValue({ metrics: {}, userActivity: undefined });
@@ -71,7 +88,10 @@ describe('weekly user activity report handler', () => {
   });
 
   it('reports the week that just ended, not the one that started at midnight', async () => {
-    const result = await handler({ reportType: 'weekly', eventId: 'event-one', scheduledAt: '2026-10-26T05:00:00Z' }, context);
+    const result = await handler(
+      { reportType: 'weekly', eventId: 'event-one', scheduledAt: '2026-10-26T05:00:00Z' },
+      context
+    );
 
     expect(h.generateDailyReport).toHaveBeenCalledWith(
       { date: '2026-10-19', startDate: '2026-10-19', endDate: '2026-10-25' },
@@ -98,33 +118,45 @@ describe('weekly user activity report handler', () => {
   it('rejects when the Slack post fails so the schedule retries', async () => {
     h.fetch.mockRejectedValue(new Error('webhook down'));
 
-    await expect(handler({ reportType: 'weekly', eventId: 'event-one', scheduledAt: '2026-10-26T05:00:00Z' }, context)).rejects.toThrow();
+    await expect(
+      handler({ reportType: 'weekly', eventId: 'event-one', scheduledAt: '2026-10-26T05:00:00Z' }, context)
+    ).rejects.toThrow();
     expect(h.run.retryable).toHaveBeenCalledOnce();
   });
 
   it('rejects when Slack answers with an error status', async () => {
     h.fetch.mockResolvedValue({ ok: false, status: 500 });
 
-    await expect(handler({ reportType: 'weekly', eventId: 'event-one', scheduledAt: '2026-10-26T05:00:00Z' }, context)).rejects.toThrow();
+    await expect(
+      handler({ reportType: 'weekly', eventId: 'event-one', scheduledAt: '2026-10-26T05:00:00Z' }, context)
+    ).rejects.toThrow();
     expect(h.run.retryable).toHaveBeenCalledOnce();
   });
 });
 
-
 describe('scheduled report recovery', () => {
-  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
   it('keeps the original daily period across a midnight retry', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-10-27T00:01:00Z'));
     h.run.result = undefined;
     h.acquire.mockResolvedValue(h.run);
-    h.run.saveFallback.mockImplementation(async result => { h.run.result = result; });
+    h.run.saveFallback.mockImplementation(async result => {
+      h.run.result = result;
+    });
     h.generateDailyReport.mockResolvedValue({ logs: [], metrics: {} });
     h.fetch.mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', h.fetch);
     await handler({ reportType: 'daily', eventId: 'original', scheduledAt: '2026-10-26T23:59:00Z' }, context);
     expect(h.generateDailyReport).toHaveBeenCalledWith({ date: '2026-10-26' }, expect.anything());
-    expect(h.acquire).toHaveBeenCalledWith(expect.objectContaining({ executionId: 'original', startDate: '2026-10-26' }), expect.anything());
+    expect(h.acquire).toHaveBeenCalledWith(
+      expect.objectContaining({ executionId: 'original', startDate: '2026-10-26' }),
+      expect.anything()
+    );
   });
   it('delivers the saved message without generating another report', async () => {
     h.run.result = { message: 'saved historical report' };

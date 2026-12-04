@@ -1,0 +1,417 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import mongoose from 'mongoose';
+import type { MongoMemoryServer } from 'mongodb-memory-server';
+import { Cache, PlatformAttempt, UsageEvent, cacheRepository, usageEventRepository } from '@bike4mind/database';
+import { ChatModels, ModelBackend } from '@bike4mind/common';
+import { createPlatformProviderCallId } from '@bike4mind/services';
+import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
+
+const h = vi.hoisted(() => ({
+  provider: vi.fn(),
+  report: vi.fn(),
+  slack: vi.fn(),
+  settings: vi.fn(),
+  model: vi.fn(),
+  key: vi.fn(),
+}));
+vi.mock('../../../../b4m-core/services/node_modules/openai/index.mjs', () => ({
+  default: class {
+    chat = { completions: { create: h.provider } };
+  },
+}));
+vi.mock('sst', () => ({
+  Resource: {
+    App: { stage: 'production' },
+    MONGODB_URI: { value: 'mongodb://unused/%STAGE%' },
+    SLACK_WEBHOOK_URL: { value: 'https://hooks.example.test/report' },
+  },
+}));
+vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 'mongodb://unused/%STAGE%' } }));
+vi.mock('@bike4mind/server-utils/services/operationsModelService', () => ({
+  OperationsModelService: { getOperationsModel: h.model },
+  getEffectiveApiKeyByBackend: h.key,
+}));
+vi.mock('@bike4mind/server-utils/services/activityInsightsManual', () => ({
+  resolveManualActivityInsightsModel: async () => ({ model, apiKey: 'test-key' }),
+}));
+vi.mock('@bike4mind/server-utils/integrations/slack/slack', () => ({
+  resolveSlackWebhookUrl: () => 'https://hooks.example.test/report',
+}));
+vi.mock('@bike4mind/database', async original => ({
+  ...(await original<typeof import('@bike4mind/database')>()),
+  connectDB: async () => {},
+  adminSettingsRepository: { getSettingsValue: async () => 'https://hooks.example.test/report' },
+}));
+vi.mock('@bike4mind/utils', async original => ({
+  ...(await original<typeof import('@bike4mind/utils')>()),
+  getSettingsMap: h.settings,
+}));
+vi.mock('@bike4mind/services', async original => {
+  const actual = await original<typeof import('@bike4mind/services')>();
+  const { generateAgnosticAiInsights } =
+    await import('../../../../b4m-core/services/src/countersService/agnosticAiInsights');
+  const { generateAIInsights } = await import('../../../../b4m-core/services/src/countersService/aiInsights');
+  return {
+    ...actual,
+    counterService: {
+      ...actual.counterService,
+      generateAgnosticAiInsights,
+      generateAIInsights,
+      generateDailyReport: h.report,
+      formatCustomSlackMessage: (_brand: string, report: { aiInsights: string | null; date: string }) =>
+        `${report.date}:${report.aiInsights ?? 'base report'}`,
+      formatWeeklySlackMessage: (
+        _brand: string,
+        report: { aiInsights: string | null; weekStart: string; weekEnd: string }
+      ) => `${report.weekStart}/${report.weekEnd}:${report.aiInsights ?? 'base report'}`,
+    },
+  };
+});
+import { handler } from './userActivityReport';
+import {
+  ActivityInsightsRun,
+  createActivityInsightsAccounting,
+} from '@bike4mind/server-utils/services/activityInsightsRun';
+import { DailyInsightsGenerator } from '../../../../packages/scripts/generateUserActivity';
+import { WeeklyInsightsGenerator } from '../../../../packages/scripts/generateWeeklyUserActivity';
+
+const model = {
+  id: ChatModels.GPT6_LUNA,
+  backend: ModelBackend.OpenAI,
+  type: 'text' as const,
+  name: 'Report model',
+  contextWindow: 100000,
+  max_tokens: 2000,
+  pricing: { 100000: { input: 1e-6, output: 2e-6, cache_read: 0.1e-6, cache_write: 1.25e-6 } },
+  supportsImageVariation: false,
+};
+const event = { reportType: 'daily' as const, eventId: 'scheduled-report', scheduledAt: '2026-12-02T23:59:00Z' };
+const intent = {
+  executionId: event.eventId,
+  reportType: 'daily' as const,
+  startDate: '2026-12-02',
+  endDate: '2026-12-02',
+};
+const runtime = () => ({ stage: 'production', deadlineAt: Date.now() + 300_000 });
+const accounting = () => createActivityInsightsAccounting(intent, runtime());
+const key = () => `activity-insights-run:${accounting().attribution.executionId}`;
+const callId = (generation = 0) =>
+  createPlatformProviderCallId(accounting().attribution, generation === 0 ? 'generate' : `generate:${generation}`);
+const context = {
+  awsRequestId: 'physical-lambda-one',
+  functionName: 'report',
+  functionVersion: '1',
+  getRemainingTimeInMillis: () => 300_000,
+} as Parameters<typeof handler>[1];
+const run = () => handler(event, context);
+let mongo: MongoMemoryServer;
+vi.setConfig({ hookTimeout: MONGO_TEST_TIMEOUT_MS, testTimeout: MONGO_TEST_TIMEOUT_MS });
+beforeAll(async () => {
+  mongo = await createMongoServer();
+  await mongoose.connect(mongo.getUri());
+  await Promise.all([Cache.init(), PlatformAttempt.init(), UsageEvent.init()]);
+});
+afterAll(async () => {
+  await mongoose.disconnect();
+  await mongo.stop();
+  vi.unstubAllGlobals();
+});
+beforeEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  h.provider.mockReset().mockResolvedValue({
+    model: ChatModels.GPT6_LUNA,
+    choices: [{ message: { content: 'paid insights' } }],
+    usage: { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 10 } },
+  });
+  h.report.mockReset().mockResolvedValue({ logs: [], metrics: {} });
+  h.settings.mockReset().mockResolvedValue({});
+  h.slack.mockReset().mockResolvedValue({ ok: true, status: 200 });
+  h.model.mockReset().mockResolvedValue({ modelInfo: structuredClone(model) });
+  h.key.mockReset().mockResolvedValue('test-key');
+  vi.stubGlobal('fetch', h.slack);
+  await Promise.all([Cache.deleteMany({}), PlatformAttempt.deleteMany({}), UsageEvent.deleteMany({})]);
+});
+
+describe('activity reports native accounting and delivery', () => {
+  it('records truthful system usage with no actor/credits and deduplicates completed redelivery', async () => {
+    await run();
+    await run();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.slack).toHaveBeenCalledOnce();
+    const usage = await UsageEvent.findOne().lean();
+    expect(usage).toMatchObject({
+      source: 'system',
+      keySource: 'platform',
+      creditsCharged: 0,
+      provider: ModelBackend.OpenAI,
+      model: ChatModels.GPT6_LUNA,
+      providerInputTokens: 90,
+      providerOutputTokens: 20,
+      cachedInputTokens: 10,
+      attribution: { operation: 'activity_insights', environment: 'production' },
+    });
+    expect(usage).not.toHaveProperty('userId');
+    expect(usage).not.toHaveProperty('ownerId');
+    expect(await cacheRepository.readDedup(key())).toMatchObject({
+      state: 'completed',
+      result: { message: '2026-12-02:paid insights' },
+    });
+  });
+  it('settles original frozen usage and delivers saved text after a ledger failure even when inputs/config change', async () => {
+    vi.spyOn(usageEventRepository, 'recordPlatform').mockRejectedValueOnce(new Error('ledger down'));
+    await expect(run()).rejects.toMatchObject({ reason: 'settlement_failed' });
+    const pending = await PlatformAttempt.findOne().lean();
+    expect(pending?.state).toBe('usage_known');
+    expect(h.slack).not.toHaveBeenCalled();
+    h.report.mockResolvedValue(null);
+    h.model.mockRejectedValue(new Error('model removed'));
+    await run();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.report).toHaveBeenCalledOnce();
+    expect(h.model).toHaveBeenCalledOnce();
+    const usage = await UsageEvent.findOne().lean();
+    expect(usage?.costUsd).toBe(pending?.usage?.costUsd);
+    expect(h.slack.mock.calls[0][1].body).toContain('paid insights');
+  });
+  it.each(['slack', 'settings'])('retries %s delivery failure without another paid call', async target => {
+    (target === 'slack' ? h.slack : h.settings).mockRejectedValueOnce(new Error('delivery unavailable'));
+    await expect(run()).rejects.toThrow('delivery unavailable');
+    await run();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.report).toHaveBeenCalledOnce();
+    expect(await UsageEvent.countDocuments()).toBe(1);
+    expect(await cacheRepository.readDedup(key())).toMatchObject({ state: 'completed' });
+  });
+  it('fences a second invocation while the first owns generated output and settlement', async () => {
+    const persist = usageEventRepository.recordPlatform.bind(usageEventRepository);
+    let release!: () => void;
+    let staged!: () => void;
+    const ready = new Promise<void>(resolve => {
+      staged = resolve;
+    });
+    const waiting = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    vi.spyOn(usageEventRepository, 'recordPlatform').mockImplementationOnce(async fact => {
+      staged();
+      await waiting;
+      return persist(fact);
+    });
+    const first = run();
+    await ready;
+    await expect(run()).rejects.toMatchObject({ reason: 'execution_in_progress' });
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.slack).not.toHaveBeenCalled();
+    release();
+    await first;
+  });
+  it('recovers a generated-write lost acknowledgment only after the prior owner lease ends', async () => {
+    const cas = cacheRepository.casUpdateDedup.bind(cacheRepository);
+    vi.spyOn(cacheRepository, 'casUpdateDedup').mockImplementationOnce(async (...args) => {
+      await cas(...args);
+      throw new Error('generated acknowledgment lost');
+    });
+    await expect(run()).rejects.toMatchObject({ reason: 'result_persistence_failed' });
+    await expect(run()).rejects.toMatchObject({ reason: 'execution_in_progress' });
+    await Cache.updateOne({ key: key() }, { $set: { 'result.leaseExpiresAt': Date.now() - 1 } });
+    await run();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.slack).toHaveBeenCalledOnce();
+  });
+  it('recognizes a completed write despite its lost acknowledgment', async () => {
+    const cas = cacheRepository.casUpdateDedup.bind(cacheRepository);
+    vi.spyOn(cacheRepository, 'casUpdateDedup').mockImplementation(async (...args) => {
+      const changed = await cas(...args);
+      if (args[3].state === 'completed') throw new Error('completion acknowledgment lost');
+      return changed;
+    });
+    await expect(run()).rejects.toThrow('completion acknowledgment lost');
+    await run();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.slack).toHaveBeenCalledOnce();
+  });
+  it('keeps absent paid usage unresolved without publishing or repurchasing', async () => {
+    h.provider.mockResolvedValue({ choices: [{ message: { content: 'not safe to publish' } }] });
+    await expect(run()).rejects.toMatchObject({ reason: 'provider_usage_unresolved' });
+    await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.slack).not.toHaveBeenCalled();
+    expect(await UsageEvent.countDocuments()).toBe(0);
+  });
+  it('fails closed when a paid journal remains after receipt expiry', async () => {
+    await run();
+    await Cache.deleteOne({ key: key() });
+    await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.slack).toHaveBeenCalledOnce();
+  });
+  it('binds a correlation to its original report period', async () => {
+    await run();
+    await expect(handler({ ...event, scheduledAt: '2026-12-03T23:59:00Z' }, context)).rejects.toMatchObject({
+      reason: 'execution_identity_conflict',
+    });
+    expect(h.provider).toHaveBeenCalledOnce();
+  });
+  it('keeps fresh model-unavailable base report behavior without registering a paid attempt', async () => {
+    h.model.mockRejectedValue(new Error('no model configured'));
+    await run();
+    expect(h.provider).not.toHaveBeenCalled();
+    expect(await PlatformAttempt.countDocuments()).toBe(0);
+    expect(h.slack.mock.calls[0][1].body).toContain('base report');
+  });
+  it('does not buy a call when the report has no data', async () => {
+    h.report.mockResolvedValue(null);
+    await expect(run()).rejects.toThrow('Report generation failed');
+    expect(h.provider).not.toHaveBeenCalled();
+    expect(await UsageEvent.countDocuments()).toBe(0);
+  });
+  it('rotates expired proven-no-send registration to one bounded physical attempt', async () => {
+    const owned = await ActivityInsightsRun.acquire(intent, runtime());
+    await owned.context.accounting.register({
+      providerCallId: callId(),
+      attribution: owned.context.attribution,
+      provider: model.backend,
+      model: model.id,
+      leaseExpiresAt: new Date(Date.now() - 1000),
+    });
+    await owned.retryable();
+    await run();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(await cacheRepository.readDedup(key())).toMatchObject({ admissionGeneration: 1, state: 'completed' });
+    expect(await PlatformAttempt.countDocuments()).toBe(2);
+  });
+  it('does not advance a live registered attempt or a dispatched attempt', async () => {
+    const owned = await ActivityInsightsRun.acquire(intent, runtime());
+    await owned.context.accounting.register({
+      providerCallId: callId(),
+      attribution: owned.context.attribution,
+      provider: model.backend,
+      model: model.id,
+      leaseExpiresAt: new Date(Date.now() + 60_000),
+    });
+    await expect(run()).rejects.toMatchObject({ reason: 'execution_in_progress' });
+    await owned.context.accounting.claimDispatch(callId(), new Date());
+    await owned.retryable();
+    await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+    expect(h.provider).not.toHaveBeenCalled();
+  });
+  it('does not ignore an unexpected future generation', async () => {
+    const owned = await ActivityInsightsRun.acquire(intent, runtime());
+    await owned.context.accounting.register({
+      providerCallId: callId(2),
+      attribution: owned.context.attribution,
+      provider: model.backend,
+      model: model.id,
+      leaseExpiresAt: new Date(Date.now() - 1000),
+    });
+    await owned.retryable();
+    await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+    expect(h.provider).not.toHaveBeenCalled();
+  });
+  it('requires positive ledger absence before advancing a no-send generation', async () => {
+    const owned = await ActivityInsightsRun.acquire(intent, runtime());
+    await owned.context.accounting.register({
+      providerCallId: callId(),
+      attribution: owned.context.attribution,
+      provider: model.backend,
+      model: model.id,
+      leaseExpiresAt: new Date(Date.now() - 1000),
+    });
+    await owned.retryable();
+    vi.spyOn(usageEventRepository, 'findPlatformCall').mockRejectedValue(new Error('lookup down'));
+    await expect(run()).rejects.toThrow('lookup down');
+    expect(h.provider).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['daily', DailyInsightsGenerator],
+    ['weekly', WeeklyInsightsGenerator],
+  ] as const)('makes %s manual delivery recoverable with one provider call', async (_kind, Generator) => {
+    vi.stubEnv('REPORT_EXECUTION_ID', 'manual-report');
+    vi.stubEnv('WEEK', '2026-48');
+    const generator = new Generator({ stage: 'production', date: '2026-12-02', apiKey: 'test-key' });
+    h.slack.mockRejectedValueOnce(new Error('manual Slack down'));
+    await expect(generator.run()).rejects.toThrow('manual Slack down');
+    h.report.mockRejectedValue(new Error('changed stats must not be queried on saved replay'));
+    await generator.run();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(await UsageEvent.countDocuments()).toBe(1);
+    expect(h.provider.mock.calls[0][0]).toMatchObject({
+      reasoning_effort: 'low',
+      max_completion_tokens: 2000,
+      store: false,
+    });
+    expect(h.provider.mock.calls[0][0]).not.toHaveProperty('temperature');
+  });
+  it('caps registered-only recovery at three physical admissions', async () => {
+    let owned = await ActivityInsightsRun.acquire(intent, runtime());
+    for (let generation = 0; generation < 3; generation++) {
+      await owned.context.accounting.register({
+        providerCallId: callId(generation),
+        attribution: owned.context.attribution,
+        provider: model.backend,
+        model: model.id,
+        leaseExpiresAt: new Date(Date.now() - 1000),
+      });
+      await owned.retryable();
+      if (generation < 2) owned = await ActivityInsightsRun.acquire(intent, runtime());
+    }
+    await expect(ActivityInsightsRun.acquire(intent, runtime())).rejects.toMatchObject({
+      reason: 'manual_recovery_required',
+    });
+    expect(await PlatformAttempt.countDocuments()).toBe(3);
+    expect(h.provider).not.toHaveBeenCalled();
+  });
+  it('prevents stale owners from reopening or overwriting a completed report', async () => {
+    const old = await ActivityInsightsRun.acquire(intent, runtime());
+    await old.retryable();
+    const current = await ActivityInsightsRun.acquire(intent, runtime());
+    await current.saveFallback({ message: 'base report', displayDate: intent.startDate, hasInsights: false });
+    await current.complete();
+    await old.retryable();
+    await expect(
+      old.saveGenerated({
+        message: 'stale report',
+        displayDate: intent.startDate,
+        hasInsights: false,
+        hadProviderCall: false,
+      })
+    ).rejects.toMatchObject({ reason: 'execution_claim_lost' });
+    expect(await cacheRepository.readDedup(key())).toMatchObject({
+      state: 'completed',
+      result: { message: 'base report' },
+    });
+  });
+  it('joins a slow generated receipt outside the provider timer with the actual cache and journal', async () => {
+    const actualSetTimeout = globalThis.setTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((callback, timeout, ...args) =>
+      actualSetTimeout(
+        callback,
+        typeof timeout === 'number' && timeout >= 119_000 && timeout <= 120_000 ? 5 : timeout,
+        ...args
+      )) as typeof setTimeout);
+    const cas = cacheRepository.casUpdateDedup.bind(cacheRepository);
+    vi.spyOn(cacheRepository, 'casUpdateDedup').mockImplementation(async (...args) => {
+      if (args[3].result && args[3].state === 'running') await new Promise(resolve => actualSetTimeout(resolve, 30));
+      return cas(...args);
+    });
+    await run();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.slack).toHaveBeenCalledOnce();
+    expect(await UsageEvent.findOne().lean()).toMatchObject({ status: 'ok' });
+  });
+  it('gives each fresh manual command a new identity and rejects a changed recovery period', async () => {
+    const first = new DailyInsightsGenerator({ stage: 'production', date: '2026-12-02' });
+    const second = new DailyInsightsGenerator({ stage: 'production', date: '2026-12-02' });
+    expect(first.executionId).not.toBe(second.executionId);
+    vi.stubEnv('REPORT_EXECUTION_ID', 'manual-stable-window');
+    await new DailyInsightsGenerator({ stage: 'production', date: '2026-12-02' }).run();
+    h.report.mockRejectedValue(new Error('new counter query must not execute'));
+    await new DailyInsightsGenerator({ stage: 'production', date: '2026-12-02' }).run();
+    await expect(new DailyInsightsGenerator({ stage: 'production', date: '2026-12-03' }).run()).rejects.toMatchObject({
+      reason: 'execution_identity_conflict',
+    });
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.report).toHaveBeenCalledOnce();
+  });
+});

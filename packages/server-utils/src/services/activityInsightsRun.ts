@@ -5,6 +5,7 @@ import {
   PlatformAccounting,
   PlatformCompletionAccountingError,
   createPlatformAttribution,
+  platformEnvironmentForStage,
   createPlatformProviderCallId,
   type PlatformCompletionAccountingContext,
 } from '@bike4mind/services';
@@ -53,9 +54,14 @@ export function createActivityInsightsAccounting(
   payload: ActivityInsightsIntent,
   runtime: ActivityInsightsRuntime
 ): PlatformCompletionAccountingContext {
-  z.object({ executionId: z.string().min(1).max(128), reportType: z.enum(['daily', 'weekly']),
-    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  }).strict().parse(payload);
+  z.object({
+    executionId: z.string().min(1).max(128),
+    reportType: z.enum(['daily', 'weekly']),
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  })
+    .strict()
+    .parse(payload);
   if (!runtime.stage || !Number.isFinite(runtime.deadlineAt))
     throw new PlatformCompletionAccountingError('missing_execution_context');
   if (Date.now() >= runtime.deadlineAt - ACTIVITY_INSIGHTS_PERSISTENCE_RESERVE_MS)
@@ -63,14 +69,7 @@ export function createActivityInsightsAccounting(
   const identity = createHash('sha256')
     .update(JSON.stringify([runtime.stage, payload.executionId]))
     .digest('hex');
-  const environment =
-    runtime.stage === 'production' || runtime.stage === 'prod'
-      ? 'production'
-      : runtime.stage === 'dev' || runtime.stage === 'staging'
-        ? 'staging'
-        : runtime.stage === 'test'
-          ? 'test'
-          : 'development';
+  const environment = platformEnvironmentForStage(runtime.stage);
   return {
     accounting: new PlatformAccounting(platformAttemptRepository, usageEventRepository),
     attribution: createPlatformAttribution(

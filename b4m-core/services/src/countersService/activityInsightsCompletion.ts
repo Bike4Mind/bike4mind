@@ -158,80 +158,88 @@ export async function completeActivityInsights(
   const backend = {
     complete: async (_model, _messages, options, callback) => {
       let response: unknown;
-      if (provider === ModelBackend.OpenAI) {
-        const client = new OpenAI({ apiKey, maxRetries: 0, baseURL: 'https://api.openai.com/v1' });
-        const result = await client.chat.completions.create(
-          {
-            model,
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: userPrompt },
-            ],
-            ...(legacy
-              ? { reasoning_effort: 'low' as const, max_completion_tokens: 2000 }
-              : { temperature: 0.7, max_tokens: 500 }),
-            stream: false,
-            store: false,
-          },
-          { signal: options.abortSignal }
-        );
-        response = result;
-        content = result.choices[0]?.message?.content || null;
-        if (legacy && (!content || result.choices[0]?.finish_reason === 'length'))
-          Logger.globalInstance.warn('AI insights returned no usable content', {
-            model,
-            finishReason: result.choices[0]?.finish_reason,
-          });
-      } else if (provider === ModelBackend.Anthropic) {
-        const client = new Anthropic({ apiKey, maxRetries: 0, baseURL: 'https://api.anthropic.com' });
-        const result = await client.messages.create(
-          {
-            model,
-            max_tokens: 500,
-            temperature: 0.7,
-            messages: [{ role: 'user', content: `${systemPrompt}\n\n${userPrompt}` }],
-          },
-          { signal: options.abortSignal }
-        );
-        response = result;
-        content = result.content[0]?.type === 'text' ? result.content[0].text : null;
-      } else if (provider === ModelBackend.Bedrock) {
-        const client = new BedrockRuntimeClient({ region: 'us-east-1', ...bedrockClientConfig(), maxAttempts: 1 });
-        const body = model.includes('anthropic')
-          ? {
-              anthropic_version: 'bedrock-2023-05-31',
+      let outputFailed = false;
+      let outputError: unknown;
+      try {
+        if (provider === ModelBackend.OpenAI) {
+          const client = new OpenAI({ apiKey, maxRetries: 0, baseURL: 'https://api.openai.com/v1' });
+          const result = await client.chat.completions.create(
+            {
+              model,
+              messages: [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: userPrompt },
+              ],
+              ...(legacy
+                ? { reasoning_effort: 'low' as const, max_completion_tokens: 2000 }
+                : { temperature: 0.7, max_tokens: 500 }),
+              stream: false,
+              store: false,
+            },
+            { signal: options.abortSignal }
+          );
+          response = result;
+          content = result.choices[0]?.message?.content || null;
+          if (legacy && (!content || result.choices[0]?.finish_reason === 'length'))
+            Logger.globalInstance.warn('AI insights returned no usable content', {
+              model,
+              finishReason: result.choices[0]?.finish_reason,
+            });
+        } else if (provider === ModelBackend.Anthropic) {
+          const client = new Anthropic({ apiKey, maxRetries: 0, baseURL: 'https://api.anthropic.com' });
+          const result = await client.messages.create(
+            {
+              model,
               max_tokens: 500,
               temperature: 0.7,
               messages: [{ role: 'user', content: `${systemPrompt}\n\n${userPrompt}` }],
-            }
-          : {
-              inputText: `${systemPrompt}\n\n${userPrompt}`,
-              textGenerationConfig: { maxTokenCount: 500, temperature: 0.7 },
-            };
-        const result = await client.send(new InvokeModelCommand({ modelId: model, body: JSON.stringify(body) }), {
-          abortSignal: options.abortSignal,
-        });
-        const parsed = JSON.parse(new TextDecoder().decode(result.body));
-        response = parsed;
-        content = model.includes('anthropic')
-          ? parsed.content?.[0]?.text || null
-          : parsed.results?.[0]?.outputText || null;
-      } else {
-        const client = new GoogleGenAI({
-          apiKey,
-          vertexai: false,
-          httpOptions: {
-            baseUrl: 'https://generativelanguage.googleapis.com',
-            retryOptions: { attempts: 1 },
-          },
-        });
-        const result = await client.models.generateContent({
-          model,
-          contents: `${systemPrompt}\n\n${userPrompt}`,
-          config: { abortSignal: options.abortSignal },
-        });
-        response = result;
-        content = result.text ?? null;
+            },
+            { signal: options.abortSignal }
+          );
+          response = result;
+          content = result.content[0]?.type === 'text' ? result.content[0].text : null;
+        } else if (provider === ModelBackend.Bedrock) {
+          const client = new BedrockRuntimeClient({ region: 'us-east-1', ...bedrockClientConfig(), maxAttempts: 1 });
+          const body = model.includes('anthropic')
+            ? {
+                anthropic_version: 'bedrock-2023-05-31',
+                max_tokens: 500,
+                temperature: 0.7,
+                messages: [{ role: 'user', content: `${systemPrompt}\n\n${userPrompt}` }],
+              }
+            : {
+                inputText: `${systemPrompt}\n\n${userPrompt}`,
+                textGenerationConfig: { maxTokenCount: 500, temperature: 0.7 },
+              };
+          const result = await client.send(new InvokeModelCommand({ modelId: model, body: JSON.stringify(body) }), {
+            abortSignal: options.abortSignal,
+          });
+          const parsed = JSON.parse(new TextDecoder().decode(result.body));
+          response = parsed;
+          content = model.includes('anthropic')
+            ? parsed.content?.[0]?.text || null
+            : parsed.results?.[0]?.outputText || null;
+        } else {
+          const client = new GoogleGenAI({
+            apiKey,
+            vertexai: false,
+            httpOptions: {
+              baseUrl: 'https://generativelanguage.googleapis.com',
+              retryOptions: { attempts: 1 },
+            },
+          });
+          const result = await client.models.generateContent({
+            model,
+            contents: `${systemPrompt}\n\n${userPrompt}`,
+            config: { abortSignal: options.abortSignal },
+          });
+          response = result;
+          content = result.text ?? null;
+        }
+      } catch (error) {
+        if (response === undefined) throw error;
+        outputFailed = true;
+        outputError = error;
       }
       let usage: CompletionInfo;
       try {
@@ -241,6 +249,7 @@ export async function completeActivityInsights(
         throw error;
       }
       await callback([content], usage);
+      if (outputFailed) throw outputError;
       save = Promise.resolve()
         .then(() => context.onGenerated(content))
         .then(

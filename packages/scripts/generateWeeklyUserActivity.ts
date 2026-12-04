@@ -58,7 +58,8 @@ export class WeeklyInsightsGenerator {
   };
 
   constructor(options: { date?: string; stage: string; apiKey?: string }) {
-    if (options.stage !== Resource.App.stage) throw new Error('Activity report stage must match the configured runtime');
+    if (options.stage !== Resource.App.stage)
+      throw new Error('Activity report stage must match the configured runtime');
     this.options = options;
   }
 
