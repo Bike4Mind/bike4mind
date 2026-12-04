@@ -151,13 +151,22 @@ export function OpsSignalsView() {
     onRetry: () => void signals.refetch(),
   };
 
-  const deadLetters = data?.queues.items.reduce((sum, row) => sum + (row.deadLetters ?? 0), 0);
+  // A failed or missing section has no items, which would count as 0 and read as "all clear".
+  const known = (section: { error?: string; notConfigured?: true } | undefined, n: number | undefined) =>
+    section?.error || section?.notConfigured ? null : n;
+  const deadLetters = known(
+    data?.queues,
+    data?.queues.items.reduce((sum, row) => sum + (row.deadLetters ?? 0), 0)
+  );
   const oldest = data?.queues.items.reduce<number | null>(
     (max, row) => (row.oldestAgeSec === null ? max : Math.max(max ?? 0, row.oldestAgeSec)),
     null
   );
-  const openBreakers = data?.breakers.items.filter(row => row.state !== 'closed').length;
-  const unhealthyCrons = data?.crons.items.filter(row => row.status === 'stale' || row.status === 'failing').length;
+  const openBreakers = known(data?.breakers, data?.breakers.items.filter(row => row.state !== 'closed').length);
+  const unhealthyCrons = known(
+    data?.crons,
+    data?.crons.items.filter(row => row.status === 'stale' || row.status === 'failing').length
+  );
 
   const queueColumns: readonly DataColumn<OpsQueueSignal>[] = [
     { id: 'queue', label: 'Queue', render: row => <Name primary={row.displayName} secondary={row.label} /> },
@@ -318,7 +327,7 @@ export function OpsSignalsView() {
       <StatStrip aria-label="Ops signal key numbers">
         <StatTile label="Dead letters" value={value(deadLetters)} />
         <StatTile label="Oldest queued message" value={value(oldest, formatAge)} />
-        <StatTile label="Alarms firing" value={value(data?.alarms.notConfigured ? null : data?.alarms.items.length)} />
+        <StatTile label="Alarms firing" value={value(known(data?.alarms, data?.alarms.items.length))} />
         <StatTile label="Breakers not closed" value={value(openBreakers)} />
         <StatTile label="Scheduled jobs behind" value={value(unhealthyCrons)} />
       </StatStrip>

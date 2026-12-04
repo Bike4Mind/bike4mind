@@ -358,6 +358,32 @@ describe('StatusPageTab', () => {
     expect(screen.queryByTestId('status-incidents-card')).not.toBeInTheDocument();
   });
 
+  it('shows a dash, not 0, in a key number whose section did not load', async () => {
+    const failed = { items: [], error: 'could not be read' };
+    const others = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (url: string) =>
+      url === `${BASE}/ops-signals`
+        ? {
+            data: {
+              ...opsSignals,
+              queues: { items: [], notConfigured: true },
+              alarms: { ...failed, total: null },
+              breakers: failed,
+              crons: failed,
+            },
+          }
+        : others(url)
+    );
+    renderTab();
+    fireEvent.click(await screen.findByTestId('status-tab-view-ops'));
+
+    await screen.findByTestId('status-ops-alarms-error');
+    for (const label of ['Dead letters', 'Alarms firing', 'Breakers not closed', 'Scheduled jobs behind']) {
+      const tile = screen.getAllByTestId('admin-stat-tile').find(t => t.textContent?.startsWith(label));
+      expect(within(tile!).getByLabelText('None')).toBeInTheDocument();
+    }
+  });
+
   it('shows the error state when incidents fail to load', async () => {
     mockGets(() => {
       throw new Error('boom');
