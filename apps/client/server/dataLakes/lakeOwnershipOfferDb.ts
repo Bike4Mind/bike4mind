@@ -1,5 +1,6 @@
 import {
   dataLakeAccessGrantRepository,
+  dataLakeGrantOfferRepository,
   dataLakeOwnershipOfferRepository,
   dataLakeRepository,
   organizationRepository,
@@ -24,5 +25,6 @@ export const lakeOwnershipOfferDb = Object.freeze({
   users: userRepository,
   organizations: organizationRepository,
   ownershipOffers: dataLakeOwnershipOfferRepository,
+  grantOffers: dataLakeGrantOfferRepository,
   ...lakeConfigAuditDb,
 });

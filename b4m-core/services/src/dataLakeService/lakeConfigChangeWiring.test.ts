@@ -476,6 +476,7 @@ describe('transferLakeOwnership', () => {
   const transferDb = (existing: IDataLakeDocument) => ({
     dataLakes: { update: echoUpdate(existing) },
     dataLakeAccessGrants: { upsertGrant: vi.fn().mockResolvedValue({}) },
+    grantOffers: { findPendingFor: vi.fn().mockResolvedValue(null), resolve: vi.fn() },
     users: { findById: vi.fn().mockResolvedValue({ id: 'newOwner' }) },
     organizations: {
       findById: vi.fn().mockResolvedValue({

@@ -76,6 +76,11 @@ const JWT_ONLY_ROUTES = new Set([
   '[id]/research/configs/[configId]/sites.ts',
   '[id]/follow.ts',
   '[id]/feed.ts',
+  '[id]/grant-offers.ts',
+  '[id]/my-grant.ts',
+  'grant-offers/index.ts',
+  'grant-offers/[offerId]/accept.ts',
+  'grant-offers/[offerId]/decline.ts',
 ]);
 
 /**

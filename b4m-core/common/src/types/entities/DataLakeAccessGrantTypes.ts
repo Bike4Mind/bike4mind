@@ -63,6 +63,12 @@ export const DataLakeAccessGrant = z.object({
    * organizations (epic decision 12), so this is not a cross-org mechanism.
    */
   expiresAt: z.date().nullish(),
+  /**
+   * When the recipient agreed to hold this grant: set when they accept a grant offer, or choose to
+   * keep a grant from before offers existed. Absent on a cross-org grant means it was never agreed
+   * to, which is what the recipient's one-time notice lists.
+   */
+  recipientAcknowledgedAt: z.date().nullish(),
 });
 
 /**
@@ -165,6 +171,13 @@ export interface IDataLakeAccessGrantRepository extends IBaseRepository<IDataLak
   upsertGrant(input: IDataLakeAccessGrant): Promise<IDataLakeAccessGrantDocument>;
   /** Revoke a principal's grant on a lake. Returns whether a row was actually removed. */
   removeGrant(dataLakeId: string, principalType: DataLakePrincipalType, principalId: string): Promise<boolean>;
+  /** Stamp `recipientAcknowledgedAt` on an existing grant. Returns whether a row matched. */
+  acknowledgeGrant(
+    dataLakeId: string,
+    principalType: DataLakePrincipalType,
+    principalId: string,
+    at: Date
+  ): Promise<boolean>;
   /**
    * Cascade-remove every grant on a lake. The delete/teardown path must call this so a deleted
    * lake leaves no orphaned grants behind. Returns the number of rows removed.

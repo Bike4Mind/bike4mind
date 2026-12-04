@@ -30,6 +30,7 @@ import {
   LakeMembershipDecisionModel,
   DataLakeCorpusActionModel,
   DataLakeOwnershipOfferModel,
+  DataLakeGrantOfferModel,
   PublishedArtifact,
   PublishedArtifactReport,
   PublishedArtifactViewAuditModel,
@@ -181,6 +182,10 @@ const handler = baseApi({ auth: false }).delete(
       deleteFrom(
         'dataLakeOwnershipOffers',
         DataLakeOwnershipOfferModel.collection.deleteMany({ dataLakeId: { $in: lakeIdStrings } })
+      ),
+      deleteFrom(
+        'dataLakeGrantOffers',
+        DataLakeGrantOfferModel.collection.deleteMany({ dataLakeId: { $in: lakeIdStrings } })
       ),
     ]);
     await deleteFrom('dataLakes', DataLakeModel.collection.deleteMany({ createdByUserId: { $in: userIdStrings } }));
