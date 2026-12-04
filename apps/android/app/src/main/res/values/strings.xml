@@ -139,7 +139,7 @@
     <string name="media_export_write_failed">Couldn\'t save the file there. Try again or pick another place.</string>
     <string name="media_export_dismiss">Dismiss</string>
 
-    <!-- Studio region edit -->
+    <!-- Studio scenes -->
     <string name="scene_add_music">Add music</string>
     <string name="scene_put_on_video">Put on a video</string>
     <string name="scene_title">New Scene</string>
@@ -165,6 +165,8 @@
     <string name="scene_needs_video">Pick a video for the picture.</string>
     <string name="scene_needs_audio">Pick a music track for the soundtrack.</string>
     <string name="scene_title_too_long">Keep the title to at most %1$d characters.</string>
+
+    <!-- Studio region edit -->
     <string name="region_edit_title">Edit regions</string>
     <string name="region_edit_cancel">Cancel</string>
     <string name="region_edit_submit">Edit</string>

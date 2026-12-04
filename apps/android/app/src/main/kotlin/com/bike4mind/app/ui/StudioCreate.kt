@@ -399,7 +399,7 @@ private fun GenerationTile(
     val description = stringResource(R.string.studio_tile_description, kindTitle(generation.handle.kind), generation.handle.prompt, status)
     val canOpen = phase == GenerationPhase.Succeeded && generation.resultUrl != null && generation.resultFileId != null
     // Images and Scenes cannot stop once a provider has them; a queued one can still be withdrawn.
-    val canCancel = !phase.isTerminal && (generation.handle.kind != GenerationKind.IMAGE || phase == GenerationPhase.Queued)
+    val canCancel = !phase.isTerminal && (generation.handle.kind !in UNSTOPPABLE_KINDS || phase == GenerationPhase.Queued)
     Column(modifier = Modifier.width(TILE_SIZE)) {
         Box {
             Box(
@@ -566,6 +566,7 @@ internal fun submitErrorMessage(error: StudioSubmitError): String = when (error)
     is StudioSubmitError.Load -> errorMessage(error.error)
 }
 
+private val UNSTOPPABLE_KINDS = setOf(GenerationKind.IMAGE, GenerationKind.SCENE)
 private val BAR_ELEVATION = Spacing.xs / 2
 private val TILE_SIZE = Spacing.xxl * 2
 private const val PROMPT_MAX_LINES = 5
