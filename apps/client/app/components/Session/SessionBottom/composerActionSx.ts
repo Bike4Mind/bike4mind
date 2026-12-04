@@ -8,9 +8,10 @@ const shadeOfAccent = (theme: Theme, percent: number): string =>
  * Dark-mode fill for the composer's primary action slot (send, recording confirm, idle voice).
  * Joy's dark primary solidBg is its default blue, a second blue beside the accent, so these
  * buttons take the accent instead. Scoped to this slot rather than the theme so other solid
- * primary buttons keep their fill.
+ * primary buttons keep their fill. The glyph and spinner turn dark on that fill: Joy's white
+ * glyph only reaches 2.36:1 on the accent, below the 3:1 a control icon needs.
  *
- * Must stay in sync with the native sendButton role in
+ * Must stay in sync with the native sendButton and sendButtonGlyph roles in
  * packages/design-tokens/src/emitters/native/nativeTheme.ts.
  */
 export const composerActionDarkFill = (theme: Theme) => ({
@@ -18,6 +19,8 @@ export const composerActionDarkFill = (theme: Theme) => ({
     // Outranks Joy's own hover/active rules, so both are restated here.
     '&:not(:disabled)': {
       bgcolor: 'reading.accent',
+      color: 'background.body',
+      '--CircularProgress-progressColor': theme.vars.palette.background.body,
       '@media (hover: hover)': { '&:hover': { bgcolor: shadeOfAccent(theme, 88) } },
       '&:active': { bgcolor: shadeOfAccent(theme, 78) },
     },
