@@ -4,6 +4,7 @@ import { appHealthProbe } from './probes/appHealth';
 import { completionsHealthProbe } from './probes/completionsHealth';
 import { externalReachabilityProbe } from './probes/externalInput';
 import { createIntegrationProbe } from './probes/integrations';
+import { generationJobsProbe } from './probes/generationJobs';
 import { mailTransportProbe } from './probes/mailTransport';
 import { createOauthDiscoveryProbe, hasDiscoveryDocument, oauthProbeKey } from './probes/oauthDiscovery';
 import { selfhostWsProbe } from './probes/selfhostWs';
@@ -204,7 +205,7 @@ export function deriveCoreComponents(ctx: DeriveContext): StatusComponentDefinit
     rows.push(
       base(
         { key: 'media', name: 'Media generation', description: 'Image and music generation.', order: 700 },
-        { group: 'platform', visibility: 'admin', monitoring: 'manual' }
+        { group: 'platform', visibility: 'admin', monitoring: 'probed' }
       )
     );
   }
@@ -255,6 +256,7 @@ export function deriveCoreComponents(ctx: DeriveContext): StatusComponentDefinit
 export function deriveCoreProbes(ctx: DeriveContext): StatusProbe[] {
   const probes: StatusProbe[] = [appHealthProbe, serverStatusProbe, completionsHealthProbe, externalReachabilityProbe];
   if (ctx.selfHost) probes.push(selfhostWsProbe);
+  if (ctx.mediaConfigured) probes.push(generationJobsProbe);
   if (ctx.notificationsConfigured && ctx.mailProbed) probes.push(mailTransportProbe);
   for (const strategy of uniq(ctx.signInStrategies)) {
     if (STRATEGY_PATTERN.test(strategy) && hasDiscoveryDocument(strategy)) {
