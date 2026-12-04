@@ -139,6 +139,33 @@
     <string name="media_export_write_failed">Couldn\'t save the file there. Try again or pick another place.</string>
     <string name="media_export_dismiss">Dismiss</string>
 
+    <!-- Studio scenes -->
+    <string name="scene_add_music">Add music</string>
+    <string name="scene_put_on_video">Put on a video</string>
+    <string name="scene_title">New Scene</string>
+    <string name="scene_cancel">Cancel</string>
+    <string name="scene_compose">Compose</string>
+    <string name="scene_picture">Picture</string>
+    <string name="scene_soundtrack">Soundtrack</string>
+    <string name="scene_videos_failed">Couldn\'t load your videos</string>
+    <string name="scene_music_failed">Couldn\'t load your music</string>
+    <string name="scene_no_videos">No videos yet. Create one first.</string>
+    <string name="scene_no_music">No music yet. Create a song first.</string>
+    <string name="scene_music">Music</string>
+    <string name="scene_fit_trim">Trim to fit</string>
+    <string name="scene_fit_loop">Loop to fit</string>
+    <string name="scene_fit_trim_hint">The music is cut where the video ends.</string>
+    <string name="scene_fit_loop_hint">The music repeats until the video ends.</string>
+    <string name="scene_fade">Fade out at the end</string>
+    <string name="scene_cover">Cover art (optional)</string>
+    <string name="scene_cover_none">None</string>
+    <string name="scene_cover_item">Cover, %1$s</string>
+    <string name="scene_title_field">Title (optional)</string>
+    <string name="scene_footer">The Scene runs as long as the video. Composing is free.</string>
+    <string name="scene_needs_video">Pick a video for the picture.</string>
+    <string name="scene_needs_audio">Pick a music track for the soundtrack.</string>
+    <string name="scene_title_too_long">Keep the title to at most %1$d characters.</string>
+
     <!-- Studio region edit -->
     <string name="region_edit_title">Edit regions</string>
     <string name="region_edit_cancel">Cancel</string>
@@ -155,6 +182,7 @@
     <string name="studio_kind_image">Image</string>
     <string name="studio_kind_video">Video</string>
     <string name="studio_kind_music">Music</string>
+    <string name="studio_kind_scene">Scene</string>
     <string name="studio_prompt_image">Describe an image</string>
     <string name="studio_prompt_video">Describe a video</string>
     <string name="studio_prompt_music">Describe a song</string>
