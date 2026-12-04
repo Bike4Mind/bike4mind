@@ -9,7 +9,6 @@ import {
   UPCOMING_MAINTENANCE_DAYS,
   type DisplayState,
   type OverallImpact,
-  type ProbesTrigger,
   type ProjectedSnapshot,
   type ProjectionInput,
   type PublicStatusJson,
@@ -413,6 +412,37 @@ async function incidentsWithoutFile(ids: readonly string[]): Promise<string[]> {
   return ids.filter(id => !keys.has(incidentFileKey(id)));
 }
 
+/** The projection input a publish builds from the run state and the loaded inputs. */
+export function projectionInputFor(
+  runtime: Pick<PublishRuntime, 'page'>,
+  runState: Pick<
+    IStatusRunStateDoc,
+    'seq' | 'probesAsOf' | 'lastTrigger' | 'breakglassAppliedSeq' | 'externalIgnoredUntil'
+  >,
+  now: Date,
+  inputs: SnapshotInputs
+): ProjectionInput {
+  return {
+    now,
+    seq: runState.seq,
+    probesAsOf: runState.probesAsOf ?? new Date(0),
+    probesTrigger: runState.lastTrigger ?? null,
+    breakglassAppliedSeq: runState.breakglassAppliedSeq,
+    externalIgnoredUntil: runState.externalIgnoredUntil ?? null,
+    page: {
+      title: runtime.page.title,
+      appUrl: runtime.page.appUrl,
+      linkHosts: runtime.page.linkHosts,
+      supportEmail: runtime.page.supportEmail,
+    },
+    notice: inputs.notice,
+    groups: CORE_GROUPS,
+    components: inputs.components,
+    incidents: inputs.incidents,
+    uptime: inputs.uptime,
+  };
+}
+
 /**
  * Runs inside the publish lease. Every publisher is attempted in order and the first failure is
  * rethrown after all ran; probesAsOf is read from the run state, never written here.
@@ -435,8 +465,6 @@ export async function publishSnapshotInLease(
     .lean<{ generatedAt: Date }>();
   const since = stored?.generatedAt ?? null;
   const summaryIncidents = options.full || since === null ? [] : await loadSummaryIncidents(now);
-  const probesAsOf = runState.probesAsOf ?? new Date(0);
-  const trigger: ProbesTrigger | null = runState.lastTrigger ?? null;
   const build = async (fullRun: boolean, rewriteIds: readonly string[] = []) => {
     const inputs = await loadSnapshotInputs({
       now,
@@ -445,25 +473,7 @@ export async function publishSnapshotInLease(
       summaryIncidents,
     });
     return buildSnapshot(
-      {
-        now,
-        seq: runState.seq,
-        probesAsOf,
-        probesTrigger: trigger,
-        breakglassAppliedSeq: runState.breakglassAppliedSeq,
-        externalIgnoredUntil: runState.externalIgnoredUntil ?? null,
-        page: {
-          title: runtime.page.title,
-          appUrl: runtime.page.appUrl,
-          linkHosts: runtime.page.linkHosts,
-          supportEmail: runtime.page.supportEmail,
-        },
-        notice: inputs.notice,
-        groups: CORE_GROUPS,
-        components: inputs.components,
-        incidents: inputs.incidents,
-        uptime: inputs.uptime,
-      },
+      projectionInputFor(runtime, runState, now, inputs),
       inputs.retractedIds,
       runtime.page,
       fullRun
@@ -486,7 +496,7 @@ export async function publishSnapshotInLease(
   const ctx = {
     seq: runState.seq,
     now,
-    probesAsOf,
+    probesAsOf: runState.probesAsOf ?? new Date(0),
     deadlineAt: leaseHeldAt.getTime() + PUBLISH_WRITE_DEADLINE_MS,
     nowMs: () => runtime.clock().getTime(),
   };

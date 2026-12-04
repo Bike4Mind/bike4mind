@@ -7,6 +7,7 @@ import type { ChatMessage, ChatSession, ChatSessionSummary, CreationTool } from 
 import type { LoadedModelState } from '@shared/models';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EMPTY_STATE_ATTRIBUTE, useAmbientGlowPreference } from '../ambientGlow';
 import { desktopTheme } from '../theme';
 import { ChatShell } from './ChatShell';
 import { resetCreationToolsCache } from './useCreationTools';
@@ -199,6 +200,13 @@ async function openBlankSession(auth?: AuthState) {
   await act(async () => undefined);
 }
 
+/** The CSS emotion inserted for an element's classes: jsdom cannot compute a gradient background itself. */
+function emotionCssFor(selector: string): string {
+  const classes = [...(document.querySelector(selector)?.classList ?? [])];
+  const css = [...document.querySelectorAll('style')].map(style => style.textContent ?? '').join('\n');
+  return classes.flatMap(name => css.split('}').filter(rule => rule.includes(`.${name}`))).join('}');
+}
+
 const cards = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="chat-empty-suggestion-btn"]')];
 const composer = () => document.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer-input"]');
 
@@ -328,6 +336,32 @@ describe('the blank chat', () => {
     expect(document.querySelector('[data-testid="chat-empty-greeting"]')).toBeNull();
     expect(cards()).toHaveLength(0);
     expect(listCreationTools).not.toHaveBeenCalled();
+    expect(document.querySelector(`[${EMPTY_STATE_ATTRIBUTE}]`)).toBeNull();
+  });
+
+  // The thread region lights the full ambient glow while it holds an empty state (a CSS :has rule
+  // jsdom cannot match), so the marker is what has to come and go with the blank chat.
+  it('marks the blank chat as an empty state inside the thread region', async () => {
+    stubBridge({ tools: ALL_TOOLS });
+    await openBlankSession();
+
+    const region = document.querySelector('[data-testid="chat-thread-region"]');
+    expect(region?.querySelector(`[${EMPTY_STATE_ATTRIBUTE}]`)).not.toBeNull();
+  });
+
+  it('drops the shell wash and the empty-state glow when the ambient glow setting is off', async () => {
+    stubBridge({ tools: ALL_TOOLS });
+    await openBlankSession();
+    expect(emotionCssFor('[data-testid="chat-shell"]')).toContain('radial-gradient');
+    expect(emotionCssFor('[data-testid="chat-thread-region"]')).toContain('radial-gradient');
+
+    await act(async () => useAmbientGlowPreference.getState().setEnabled(false));
+    try {
+      expect(emotionCssFor('[data-testid="chat-shell"]')).not.toContain('radial-gradient');
+      expect(emotionCssFor('[data-testid="chat-thread-region"]')).not.toContain('radial-gradient');
+    } finally {
+      useAmbientGlowPreference.setState({ enabled: true });
+    }
   });
 
   it('leaves the Code blank state as it was', async () => {
@@ -339,6 +373,9 @@ describe('the blank chat', () => {
     expect(document.querySelector('[data-testid="chat-code-workspace-setup"]')?.textContent).toContain(
       'Set up this workspace'
     );
+    expect(
+      document.querySelector('[data-testid="chat-code-workspace-setup"]')?.hasAttribute(EMPTY_STATE_ATTRIBUTE)
+    ).toBe(true);
     expect(listCreationTools).not.toHaveBeenCalled();
   });
 });

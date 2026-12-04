@@ -13,7 +13,7 @@ import {
 import { StatusIncident } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
 import { probeFeedsComponent } from './componentState';
-import { mintPublicIncidentId, mintUpdateId, SYSTEM_AUTHOR_ID } from './incidents';
+import { mintUpdateId, SYSTEM_AUTHOR_ID, uniquePublicId } from './incidents';
 import type { SnapshotProbe } from './snapshot';
 
 export const AUTO_DRAFT_REPING_MINUTES = [10, 20] as const;
@@ -119,14 +119,6 @@ async function setStateMarker(incident: DraftIncident, body: string, at: Date): 
       arrayFilters: [{ 'state.authorId': SYSTEM_AUTHOR_ID, 'state.body': { $in: STATE_BODIES } }],
     }
   );
-}
-
-async function uniquePublicId(): Promise<string> {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const id = mintPublicIncidentId();
-    if (!(await StatusIncident.exists({ publicId: id }))) return id;
-  }
-  throw new Error('Could not mint an unused incident id');
 }
 
 function titleFor(names: readonly string[]): string {
@@ -287,8 +279,9 @@ export async function runAutoDrafts(input: AutoDraftInput, deps: AutoDraftDeps):
     if (recovered && marker === 'recovered') {
       const since = recoveredAt(incident);
       if (since && now.getTime() - since.getTime() >= AUTO_DRAFT_DISCARD_AFTER_RECOVERY_MS) {
+        // Version 1 means no admin has edited the draft; an edited one is theirs to publish or retract.
         const discarded = await StatusIncident.updateOne(
-          { _id: incident._id, published: false, retracted: { $exists: false } },
+          { _id: incident._id, published: false, retracted: { $exists: false }, version: 1 },
           {
             $set: {
               retracted: { at: now, by: SYSTEM_AUTHOR_ID, reason: 'Recovered with no update published; discarded.' },

@@ -217,6 +217,12 @@ export interface ChatToolCall {
   /** Set with `approvalId` when main will honour only an allow-once, so the card offers no "always". */
   approvalOnceOnly?: boolean;
   /**
+   * Set with `approvalId` when the card asks for a reason the user may not expect: a hard-floor
+   * stop (`floor`), the approval judge's own verdict (`judge`), or a judge that could not or would
+   * no longer rate the call (`unchecked`). `reason` is one sentence, ready to display.
+   */
+  approvalWhy?: { by: 'judge' | 'floor' | 'unchecked'; reason: string };
+  /**
    * Set with `approvalId` when the gate asks about this call in every mode because it acts as the
    * signed-in user (`askInFull`). Only the full app card may answer it, never the menu bar.
    */
@@ -320,6 +326,10 @@ export interface ChatToolCall {
 /** Why a call settled without anyone deciding it: the card was closed out from under it. */
 export type ChatApprovalSystemReason = 'stopped' | 'conversation-deleted' | 'app-quit' | 'moved-on' | 'error';
 
+/** The approval judge's rating of a call; approvalJudge.ts parses its replies into these. */
+export type ChatJudgeRisk = 'low' | 'medium' | 'high';
+export type ChatJudgeAuthorization = 'explicit' | 'implied' | 'none';
+
 /**
  * Who decided a gated call. Only `user` means a person clicked the card for THIS call; every
  * other kind ran or refused it on their behalf, which is what the transcript has to be able to
@@ -344,6 +354,22 @@ export type ChatApprovalDecidedBy =
   | { kind: 'mode'; mode: ChatApprovalMode }
   /** Refused before any card by the hard floor (main/chat/permissions/hardFloor.ts); `reason` says why. */
   | { kind: 'floor'; reason: string }
+  /** Let through unasked by the approval judge (main/chat/permissions/approvalJudge.ts), with its verdict. */
+  | {
+      kind: 'judge';
+      model: string;
+      risk: ChatJudgeRisk;
+      authorized: ChatJudgeAuthorization;
+      reason: string;
+      /** Wall clock of the judge call, 0 for a cached verdict. */
+      ms: number;
+      cached: boolean;
+      /**
+       * The rules the card's "Always allow" would have saved for this call, so the chat's
+       * "Approved for you" list can save them as ask rules instead. Absent when there are none.
+       */
+      rules?: string[];
+    }
   | { kind: 'system'; reason: ChatApprovalSystemReason; detail?: string };
 
 export interface ChatToolApproval {
@@ -453,6 +479,13 @@ export interface ChatApprovalAnswer {
   everywhere?: boolean;
   /** With decision 'always': also save the card's `approvalProjectRules` for its project. */
   project?: boolean;
+  /** With decision 'deny': what the user typed for the agent to do instead. Main trims and caps it. */
+  note?: string;
+  /**
+   * Set by a batched card on every answer one footer click sent, the same id on each, so the
+   * judge breaker counts that click as one denial rather than one per call.
+   */
+  batch?: string;
 }
 
 /**

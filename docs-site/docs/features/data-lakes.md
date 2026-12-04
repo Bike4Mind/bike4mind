@@ -47,7 +47,7 @@ action can hold a lake at a time.
 **A new Data Lake starts as `Draft`, and a draft lake is excluded from AI retrieval.** The assistant
 cannot find its files even after they finish uploading and indexing. Adding files does not take a
 lake live -- going live is a deliberate step, so that no lake starts grounding answers without someone
-choosing it. Use **Go live** in the Data Lakes list once the lake is ready.
+choosing it. Once the lake is ready, open it in the Data Lakes list and choose **More > Go live**.
 
 This holds for a lake the assistant creates from chat with the **Save to Data Lake** tool (see
 [Smart Tools](./smart-tools.md)) too: it starts as `Draft`, and saving files into it does not take it live.

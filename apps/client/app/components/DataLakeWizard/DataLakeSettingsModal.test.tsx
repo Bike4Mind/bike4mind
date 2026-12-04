@@ -1156,7 +1156,7 @@ describe('DataLakeSettingsModal - Spend tab visibility', () => {
     await user.click(screen.getByTestId('datalake-settings-tab-spend'));
 
     expect(screen.getByTestId('datalake-spend-panel')).toBeInTheDocument();
-    expect(screen.getByTestId('datalake-spend-lifetime')).toHaveTextContent('$5.00');
+    expect(screen.getByTestId('datalake-spend-summary')).toHaveTextContent('$5.00 lifetime');
   });
 
   it('hides the Settings form Save/Cancel actions while the Spend tab is open (nothing to save there)', async () => {
