@@ -358,6 +358,28 @@ describe('verifyJwtPayload', () => {
       expect(clientIdOf(done)).toBe('b4m-desktop');
     });
 
+    it('surfaces the session client on an impersonated session', async () => {
+      mockFindById.mockResolvedValue({ id: 'customer-1', tokenVersion: 0, isSystem: false });
+      mockFindSession.mockResolvedValue({
+        userId: 'customer-1',
+        impersonatedBy: 'admin-9',
+        expiresAt: new Date(Date.now() + 60_000),
+        impersonationExpiresAt: new Date(Date.now() + 60_000),
+        clientId: 'b4m-desktop',
+      });
+      const done = vi.fn();
+
+      await verifyJwtPayload(
+        { id: 'customer-1', sid: 'support-sid', tokenVersion: 0, impersonatedBy: 'admin-9' },
+        done
+      );
+
+      expect(done).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({ impersonatedBy: 'admin-9', clientId: 'b4m-desktop' })
+      );
+    });
+
     it('takes no client from a token claim when there is no session', async () => {
       const done = vi.fn();
 

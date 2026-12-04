@@ -76,8 +76,8 @@ declare global {
        * the access-token JWT (never persisted on the document): `sid` (session id, for per-device
        * logout), `mfaPending`, `impersonatedBy`, and `oauthGrant` (present ONLY for a relying-party
        * `kind:'oauth'` access token - the marker oauthRouteGate/admitsOptionalAuthUser default-deny
-       * on). All optional - API-key auth sets `user` without them, and legacy/mfaPending tokens omit
-       * `sid`.
+       * on). All optional - API-key auth sets `user` without them (it sets only `clientId: null`),
+       * and legacy/mfaPending tokens omit `sid`.
        *
        * `clientId` is the OAuth client the auth session was issued to (e.g. the Desktop app or a
        * headless host), read from the server-side session row. `null` means no known client: API-key
