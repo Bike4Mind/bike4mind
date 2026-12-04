@@ -187,6 +187,14 @@ class SessionListBodyTest {
     }
 
     @Test
+    fun aRateLimitedFailureSaysSoAndOffersTryAgain() {
+        show(SessionListState(loadFailed = true, failedOnFirstPage = true, loadError = ArtifactError.RateLimited))
+        compose.onNodeWithText("Too many requests. Try again in a moment.").assertIsDisplayed()
+        compose.onNodeWithText("Something went wrong on our side. Try again in a moment.").assertDoesNotExist()
+        compose.onNodeWithTag("sessions-retry-btn").assertIsDisplayed()
+    }
+
+    @Test
     fun anInlineFailureRetryingCannotFixOffersNoTryAgain() {
         show(SessionListState(sessions = sessions, loadFailed = true, failedOnFirstPage = true, loadError = ArtifactError.Unreadable))
         compose.onNodeWithTag("sessions-error-inline").assertIsDisplayed()
