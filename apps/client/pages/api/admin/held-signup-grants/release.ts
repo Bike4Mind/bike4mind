@@ -7,6 +7,7 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { csrfProtection } from '@server/middlewares/csrfProtection';
 import {
+  auditBalanceCapRefusal,
   denySelfAdminAction,
   isSelfOrImpersonator,
   loadCreditGrantPolicy,
@@ -67,7 +68,12 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { POST: 'credits:a
         : null;
       const result = await userService.bulkReleaseHeldGrants(
         { actorId: req.user.id, userIds },
-        { ...buildHeldGrantAdapters(req.logger), batches: heldGrantBatches }
+        {
+          ...buildHeldGrantAdapters(req.logger),
+          batches: heldGrantBatches,
+          onCapRefused: (userId, error) =>
+            auditBalanceCapRefusal(req, error, 'user.credits.adjusted', { targetUserId: userId }),
+        }
       );
       let policy: ReturnType<typeof loadCreditGrantPolicy> | undefined;
       for (const row of result.results) {

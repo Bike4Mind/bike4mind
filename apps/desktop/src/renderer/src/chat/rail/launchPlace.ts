@@ -77,6 +77,18 @@ export interface LaunchState {
   firstLaunch: boolean;
 }
 
+/** The shell screens a route outside the shell (Settings' rail) can open on the way home. */
+export type LaunchScreen = 'customize' | 'models';
+
+/**
+ * What another route asks the shell to open as it mounts: a rail place, or one of the account
+ * menu's shell screens. It outranks the launch-place setting, since the user just picked it.
+ */
+export interface LaunchRequest {
+  place?: Place;
+  screen?: LaunchScreen;
+}
+
 /**
  * Where the shell opens, from what it remembers and the user's preference.
  *

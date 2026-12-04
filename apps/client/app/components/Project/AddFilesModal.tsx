@@ -148,7 +148,11 @@ const ProjectAddFilesModal: FC<ProjectAddFilesModalProps> = ({ projectId, onAdd,
         })}
       >
         <Box display="flex" gap="10px" alignItems="center" className="test-add-files-modal-item-content">
-          <Checkbox checked={isSelected} className="test-add-files-modal-checkbox" />
+          <Checkbox
+            checked={isSelected}
+            className="test-add-files-modal-checkbox"
+            slotProps={{ input: { 'aria-label': file.fileName } }}
+          />
           <GetFileIcon file={file} size={18} previewSize={48} />
           <Box component="span" fontSize="14px" className="test-add-files-modal-filename">
             {file.fileName}

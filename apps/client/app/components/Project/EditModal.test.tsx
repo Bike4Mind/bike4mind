@@ -44,3 +44,14 @@ describe('ProjectEditModal name validation', () => {
     expect(updateProject.mock.calls[0][0]).toMatchObject({ id: 'proj-1', name: 'Atlas 2' });
   });
 });
+
+describe('ProjectEditModal dialog name', () => {
+  it('exposes the dialog under its visible title', () => {
+    render(
+      <TestWrapper>
+        <ProjectEditModal open setOpen={vi.fn()} project={existing} />
+      </TestWrapper>
+    );
+    expect(screen.getByRole('dialog', { name: 'Edit Project' })).toBeInTheDocument();
+  });
+});

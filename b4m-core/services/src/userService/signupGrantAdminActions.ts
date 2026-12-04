@@ -42,7 +42,9 @@ export async function releaseRemainingSignupGrant(
   const { dripCap } = await resolveDripLimits(adapters.db.adminSettings);
   const verdict = classifySignupGrantAction(user, 'release_remaining', dripCap);
   if (!verdict.eligible) return noop(verdict.reason);
-  const { creditsGranted } = await unlockSignupGrant(userId, 'admin', adapters);
+  // A release past the balance cap throws CreditBalanceCapExceededError and leaves the grant as it was, so an
+  // unpaid result here never hides a cap outcome.
+  const { creditsGranted } = await unlockSignupGrant(userId, 'admin', { ...adapters, onBalanceCapExceeded: 'refuse' });
   return creditsGranted > 0 ? { outcome: 'applied', credits: creditsGranted } : noop('not_paid');
 }
 
