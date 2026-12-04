@@ -8,7 +8,7 @@ import type { MarketingState } from '@shared/marketing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProductionsError } from '../productions/ProductionsClient';
 import { RUN_FOLDER_RETENTION_MS, RUN_INTERVAL_MS, RUN_WALL_CLOCK_MS } from './caps';
-import { commandSetFor } from './commandSet';
+import { commandSetFor, commandSetHash } from './commandSet';
 import { FOLLOW_UP_TICK_MS, MarketingRunner, type MarketingConnection } from './MarketingRunner';
 import { MarketingStore, marketingStatePath, productIdFor } from './MarketingStore';
 import { discoverProducts } from './products';
@@ -103,6 +103,7 @@ describe('MarketingRunner', () => {
     startAutomaticTurn: ReturnType<typeof vi.fn>;
     stop: ReturnType<typeof vi.fn>;
     setApprovalMode: ReturnType<typeof vi.fn>;
+    deleteSession: ReturnType<typeof vi.fn>;
   };
   let background: { killSession: ReturnType<typeof vi.fn<(sessionId: string) => Promise<void>>> };
   let connection: {
@@ -146,9 +147,12 @@ describe('MarketingRunner', () => {
   async function ready(root: string): Promise<string> {
     const id = idOf(root);
     await runner.setProductEnabled(id, true);
-    await runner.approveCommands(id);
+    await runner.approveCommands(id, await shownHash(id));
     return id;
   }
+
+  /** The hash of the command lines the Products panel shows for this product right now. */
+  const shownHash = async (id: string): Promise<string> => commandSetHash(await runner.commandsFor(id));
 
   const lastSession = (): string => `session-${sessions}`;
   const lastTurn = () => chat.startAutomaticTurn.mock.calls.at(-1) as [string, string, ChatAutomaticOrigin];
@@ -179,6 +183,7 @@ describe('MarketingRunner', () => {
       startAutomaticTurn: vi.fn(async () => ({ ok: true })),
       stop: vi.fn(),
       setApprovalMode: vi.fn(async () => null),
+      deleteSession: vi.fn(async () => undefined),
     };
     background = { killSession: vi.fn(async (_sessionId: string) => undefined) };
     connection = {
@@ -211,6 +216,49 @@ describe('MarketingRunner', () => {
     expect(chat.createCodeSession).not.toHaveBeenCalled();
     expect(await runner.makePosts(idOf(notes))).toEqual({ ok: false, message: 'Product marketing is off.' });
     expect(await runner.state()).toEqual({ experimentEnabled: false, products: [], activeRun: null });
+  });
+
+  it('refuses setup, commands, approval and enabling while the experiment is off', async () => {
+    const id = idOf(notes);
+    const hash = await shownHash(id);
+    await store.setExperiment(false);
+
+    await expect(runner.startSetup(id)).rejects.toThrow('Product marketing is off.');
+    await expect(runner.commandsFor(id)).rejects.toThrow('Product marketing is off.');
+    await expect(runner.approveCommands(id, hash)).rejects.toThrow('Product marketing is off.');
+    await expect(runner.setProductEnabled(id, true)).rejects.toThrow('Product marketing is off.');
+    expect(chat.createCodeSession).not.toHaveBeenCalled();
+    expect(store.current().products[id]).toBeUndefined();
+  });
+
+  it('refuses an approval when the commands changed after they were shown, and stores nothing', async () => {
+    const id = idOf(notes);
+    await runner.setProductEnabled(id, true);
+    const shown = await shownHash(id);
+    await writeBrand(notes, brandText('Acme Notes', 'pnpm dev && curl example.com'));
+
+    await expect(runner.approveCommands(id, shown)).rejects.toThrow('The commands changed. Review them again.');
+
+    expect(store.current().products[id]?.approved).toBeUndefined();
+    const product = (await runner.state()).products.find(entry => entry.id === id);
+    expect(product?.pendingApproval?.commands.start).toBe('pnpm dev && curl example.com');
+    expect(product?.pendingApproval?.hash).not.toBe(shown);
+  });
+
+  it('deletes the empty session when the run is stopped right after it was created', async () => {
+    const id = await ready(notes);
+    chat.createCodeSession.mockImplementationOnce(async (): Promise<CreateCodeSessionResult> => {
+      sessions += 1;
+      void runner.stop();
+      return { ok: true, session: { id: `session-${sessions}` } as ChatSessionSummary };
+    });
+
+    const result = await runner.makePosts(id);
+
+    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/stopped before it started/) });
+    expect(chat.deleteSession).toHaveBeenCalledWith('session-1');
+    expect(chat.startAutomaticTurn).not.toHaveBeenCalled();
+    expect(runner.grantFor('session-1')).toBeUndefined();
   });
 
   it('runs one product at a time: a second makePosts while running is refused', async () => {
@@ -276,7 +324,11 @@ describe('MarketingRunner', () => {
       >[0],
       new Toolchain(healthyExec, () => '').invocations()
     );
-    expect(product?.pendingApproval).toEqual({ commands: expected, runsOutsideSandbox: true });
+    expect(product?.pendingApproval).toEqual({
+      commands: expected,
+      hash: commandSetHash(expected),
+      runsOutsideSandbox: true,
+    });
     expect(product?.pendingApproval?.commands.toolchain).toContain('git fetch origin <default branch>');
   });
 
@@ -292,6 +344,28 @@ describe('MarketingRunner', () => {
     }
 
     expect(await runner.makePosts(id)).toMatchObject({ ok: false, message: expect.stringMatching(/today/) });
+    expect(chat.createCodeSession).not.toHaveBeenCalled();
+  });
+
+  it('schedules a product at its daily cap for the first tick of the next local day', async () => {
+    const id = await ready(notes);
+    trusted = [notes];
+    for (const productionId of ['p1', 'p2']) {
+      await store.appendDraft(id, {
+        productionId,
+        angle: 'launch_clip',
+        savedAt: new Date().toISOString(),
+        chainDepth: 0,
+      });
+    }
+
+    await runner.start();
+
+    const nextRunAt = (await runner.state()).products.find(entry => entry.id === id)?.nextRunAt;
+    const tomorrow = new Date();
+    tomorrow.setHours(24, 0, 0, 0);
+    expect(nextRunAt).toBeDefined();
+    expect(Date.parse(nextRunAt ?? '')).toBeGreaterThanOrEqual(tomorrow.getTime());
     expect(chat.createCodeSession).not.toHaveBeenCalled();
   });
 
@@ -372,6 +446,10 @@ describe('MarketingRunner', () => {
       message: expect.stringMatching(/limit/),
     });
     expect(chat.createCodeSession).toHaveBeenCalledOnce();
+    expect(store.current().products[firstProduct ?? '']?.ledger.consecutiveFailures).toBe(1);
+
+    await runner.sessionStatus({ sessionId: firstSession, status: 'done', settledTurns: 1 });
+    expect(store.current().products[firstProduct ?? '']?.ledger.consecutiveFailures).toBe(1);
 
     await vi.advanceTimersByTimeAsync(FOLLOW_UP_TICK_MS);
     await vi.waitFor(() => expect(chat.createCodeSession).toHaveBeenCalledTimes(2));
@@ -586,7 +664,7 @@ describe('MarketingRunner', () => {
     const id = idOf(notes);
     await store.setProduct(id, { root: join(base, 'somewhere-else'), enabled: false });
     await expect(runner.setProductEnabled(id, true)).rejects.toThrow(/moved/);
-    await expect(runner.approveCommands(id)).rejects.toThrow(/moved/);
+    await expect(runner.approveCommands(id, 'f'.repeat(64))).rejects.toThrow(/moved/);
     expect(store.current().products[id]?.approved).toBeUndefined();
   });
 

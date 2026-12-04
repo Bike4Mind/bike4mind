@@ -2,6 +2,7 @@ import type { IpcMain } from 'electron';
 import type { z } from 'zod';
 import { IPC_CHANNELS } from '@shared/ipc';
 import {
+  marketingApproveCommandsSchema,
   marketingDecisionSchema,
   marketingMakePostsSchema,
   marketingProductRefSchema,
@@ -78,8 +79,8 @@ export function registerMarketing(deps: {
   );
   value(IPC_CHANNELS.marketingStartSetup, marketingProductRefSchema, request => runner.startSetup(request.productId));
   value(IPC_CHANNELS.marketingCommands, marketingProductRefSchema, request => runner.commandsFor(request.productId));
-  value(IPC_CHANNELS.marketingApproveCommands, marketingProductRefSchema, request =>
-    runner.approveCommands(request.productId)
+  value(IPC_CHANNELS.marketingApproveCommands, marketingApproveCommandsSchema, request =>
+    runner.approveCommands(request.productId, request.hash)
   );
   result(IPC_CHANNELS.marketingMakePosts, marketingMakePostsSchema, request =>
     runner.makePosts(request.productId, request.note)

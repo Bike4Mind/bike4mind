@@ -77,7 +77,7 @@ describe('the main preload marketing bridge', () => {
     ['setProductEnabled', IPC_CHANNELS.marketingSetProduct, { productId: 'a1b2c3d4e5f6', enabled: true }],
     ['startSetup', IPC_CHANNELS.marketingStartSetup, { productId: 'a1b2c3d4e5f6' }],
     ['commandsFor', IPC_CHANNELS.marketingCommands, { productId: 'a1b2c3d4e5f6' }],
-    ['approveCommands', IPC_CHANNELS.marketingApproveCommands, { productId: 'a1b2c3d4e5f6' }],
+    ['approveCommands', IPC_CHANNELS.marketingApproveCommands, { productId: 'a1b2c3d4e5f6', hash: 'f'.repeat(64) }],
     ['makePosts', IPC_CHANNELS.marketingMakePosts, { productId: 'a1b2c3d4e5f6' }],
     ['redo', IPC_CHANNELS.marketingRedo, { productionId: 'a'.repeat(24), note: 'n' }],
     ['decide', IPC_CHANNELS.marketingDecide, { productionId: 'a'.repeat(24), decision: 'approve' }],

@@ -55,7 +55,7 @@ const VALUE_ACTIONS: [string, unknown, keyof MarketingIpcRunner][] = [
   [IPC_CHANNELS.marketingSetProduct, { productId: PRODUCT, enabled: true }, 'setProductEnabled'],
   [IPC_CHANNELS.marketingStartSetup, { productId: PRODUCT }, 'startSetup'],
   [IPC_CHANNELS.marketingCommands, { productId: PRODUCT }, 'commandsFor'],
-  [IPC_CHANNELS.marketingApproveCommands, { productId: PRODUCT }, 'approveCommands'],
+  [IPC_CHANNELS.marketingApproveCommands, { productId: PRODUCT, hash: 'f'.repeat(64) }, 'approveCommands'],
 ];
 
 describe('registerMarketing', () => {
@@ -82,17 +82,20 @@ describe('registerMarketing', () => {
     }
     expect(runner.redo).toHaveBeenCalledWith(PRODUCTION, 'faster hook');
     expect(runner.setProductEnabled).toHaveBeenCalledWith(PRODUCT, true);
+    expect(runner.approveCommands).toHaveBeenCalledWith(PRODUCT, 'f'.repeat(64));
   });
 
   it('refuses a request that does not match its schema', async () => {
     const { invoke, runner } = setup(true);
 
     await expect(invoke(IPC_CHANNELS.marketingMakePosts, { productId: '../etc' })).rejects.toThrow();
+    await expect(invoke(IPC_CHANNELS.marketingApproveCommands, { productId: PRODUCT })).rejects.toThrow();
     await expect(invoke(IPC_CHANNELS.marketingRedo, { productionId: PRODUCTION, note: '' })).rejects.toThrow();
     await expect(
       invoke(IPC_CHANNELS.marketingDecide, { productionId: PRODUCTION, decision: 'approve', extra: 1 })
     ).rejects.toThrow();
     expect(runner.makePosts).not.toHaveBeenCalled();
+    expect(runner.approveCommands).not.toHaveBeenCalled();
     expect(runner.redo).not.toHaveBeenCalled();
     expect(runner.decide).not.toHaveBeenCalled();
   });

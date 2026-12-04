@@ -73,7 +73,7 @@ export type MarketingConnection = {
 
 export type MarketingRunnerDeps = {
   store: MarketingStore;
-  chat: Pick<ChatService, 'createCodeSession' | 'startAutomaticTurn' | 'stop' | 'setApprovalMode'>;
+  chat: Pick<ChatService, 'createCodeSession' | 'startAutomaticTurn' | 'stop' | 'setApprovalMode' | 'deleteSession'>;
   background: Pick<BackgroundProcessRegistry, 'killSession'>;
   discover: () => Promise<DiscoveredProduct[]>;
   toolchain: Toolchain;
@@ -417,6 +417,10 @@ export class MarketingRunner implements MarketingGrants {
       ending: false,
     };
     if (starting.cancelled) {
+      // Nothing ran in it: remove the empty conversation rather than leave it in the sidebar.
+      await this.deps.chat
+        .deleteSession(sessionId)
+        .catch(error => this.deps.logger.warn(`MARKETING: could not remove the unused session: ${messageOf(error)}`));
       await this.record(request.productId, request.trigger, 'Desktop stopped the run before it started.');
       return refuse('The run was stopped before it started.');
     }
@@ -609,6 +613,7 @@ export class MarketingRunner implements MarketingGrants {
 
   /** An attended Code session on the product, seeded with the setup prompt. It never holds a grant. */
   async startSetup(productId: string): Promise<{ sessionId: string }> {
+    this.requireExperiment();
     const product = await this.requireProduct(productId);
     const realRoot = await this.verifiedRoot(productId, product.root, this.deps.store.current());
     const report = await this.deps.toolchain.preflight();
@@ -632,6 +637,7 @@ export class MarketingRunner implements MarketingGrants {
 
   /** The exact commands an approval would let a run execute, from the brand file as it is now. */
   async commandsFor(productId: string): Promise<MarketingCommandSet> {
+    this.requireExperiment();
     const product = await this.requireProduct(productId);
     const realRoot = await this.verifiedRoot(productId, product.root, this.deps.store.current());
     const loaded = await loadProductBrand(realRoot);
@@ -639,21 +645,31 @@ export class MarketingRunner implements MarketingGrants {
     return commandSetFor(loaded.brand, this.deps.toolchain.invocations());
   }
 
-  /** Records the command set and its hash, both computed from the brand file as it is now. */
-  async approveCommands(productId: string): Promise<MarketingState> {
+  /**
+   * Records the command set and its hash, both computed from the brand file as it is now, only when
+   * that hash is `shownHash`: the user approves the lines they were shown, never ones edited since.
+   */
+  async approveCommands(productId: string, shownHash: string): Promise<MarketingState> {
+    this.requireExperiment();
     const product = await this.requireProduct(productId);
     const realRoot = await this.verifiedRoot(productId, product.root, this.deps.store.current());
     const loaded = await loadProductBrand(realRoot);
     if (!loaded.ok) throw new Error(`Fix the brand file first: ${loaded.errors.join('; ')}`);
     const commands = commandSetFor(loaded.brand, this.deps.toolchain.invocations());
+    const hash = commandSetHash(commands);
+    if (hash !== shownHash) {
+      this.pushState();
+      throw new Error('The commands changed. Review them again.');
+    }
     await this.deps.store.setProduct(productId, {
       root: realRoot,
-      approved: { hash: commandSetHash(commands), commands, approvedAt: this.deps.now().toISOString() },
+      approved: { hash, commands, approvedAt: this.deps.now().toISOString() },
     });
     return this.stateAndPush();
   }
 
   async setProductEnabled(productId: string, enabled: boolean): Promise<MarketingState> {
+    this.requireExperiment();
     const product = await this.requireProduct(productId);
     const realRoot = await this.verifiedRoot(productId, product.root, this.deps.store.current());
     await this.deps.store.setProduct(productId, { root: realRoot, enabled });
@@ -689,6 +705,10 @@ export class MarketingRunner implements MarketingGrants {
   }
 
   // --- State ---
+
+  private requireExperiment(): void {
+    if (!this.experimentEnabled()) throw new Error(MARKETING_OFF_MESSAGE);
+  }
 
   private experimentEnabled(): boolean {
     return this.deps.store.current().experimentEnabled;
@@ -729,7 +749,7 @@ export class MarketingRunner implements MarketingGrants {
       enabled: record?.enabled ?? false,
       status,
       ...(record?.lastRun ? { lastRun: record.lastRun } : {}),
-      nextRunAt: status === 'ready' ? this.nextRunAt(ledger, now) : null,
+      nextRunAt: status === 'ready' ? this.nextRunAt(ledger, now, maxDraftsFor(brand)) : null,
       draftsWaiting: waiting.get(name) ?? 0,
       draftsToday: draftsToday(ledger, now),
       maxDraftsPerDay: maxDraftsFor(brand),
@@ -739,7 +759,7 @@ export class MarketingRunner implements MarketingGrants {
         ...(persistFailed ? [PERSIST_FAILED_MESSAGE] : []),
       ],
       ...(commands && (status === 'commands-unapproved' || status === 'commands-changed')
-        ? { pendingApproval: { commands, runsOutsideSandbox: true as const } }
+        ? { pendingApproval: { commands, hash: commandSetHash(commands), runsOutsideSandbox: true as const } }
         : {}),
     };
   }
@@ -763,12 +783,18 @@ export class MarketingRunner implements MarketingGrants {
     return 'ready';
   }
 
-  /** The first scheduled tick at which the interval and backoff caps let this product run; null when nothing is scheduled. */
-  private nextRunAt(ledger: ProductLedger, now: Date): string | null {
+  /**
+   * The first scheduled tick at which the interval, backoff and daily caps let this product run (at
+   * the daily cap, the first tick of the next local day); null when nothing is scheduled.
+   */
+  private nextRunAt(ledger: ProductLedger, now: Date, maxDraftsPerDay: number): string | null {
     if (!this.started || !this.nextTickAt) return null;
+    const nextLocalDay = new Date(now);
+    nextLocalDay.setHours(24, 0, 0, 0);
     const earliest = Math.max(
       ledger.lastAutomaticRunAt ? Date.parse(ledger.lastAutomaticRunAt) + RUN_INTERVAL_MS : 0,
       ledger.backoffUntil ? Date.parse(ledger.backoffUntil) : 0,
+      draftsToday(ledger, now) >= maxDraftsPerDay ? nextLocalDay.getTime() : 0,
       now.getTime()
     );
     const tick = this.nextTickAt.getTime();

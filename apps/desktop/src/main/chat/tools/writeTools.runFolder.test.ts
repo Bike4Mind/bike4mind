@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -60,6 +60,19 @@ describe('resolveWritablePath under the marketing run-folder carve-out', () => {
     await symlink(userData, join(runFolder, 'out'));
 
     await expect(resolveWritablePath(target, context(true))).rejects.toThrow(/protected location/);
+  });
+
+  it('re-checks at execution: a run folder replaced by a link to userData is no carve-out', async () => {
+    const approvedWith = context(true);
+    await expect(resolveWritablePath(join(runFolder, 'index.html'), approvedWith)).resolves.toBeDefined();
+
+    await rm(runFolder, { recursive: true });
+    await symlink(userData, runFolder);
+
+    await expect(resolveWritablePath(join(runFolder, 'marketing-state.json'), approvedWith)).rejects.toThrow(
+      /protected location/
+    );
+    await expect(resolveWritablePath(join(userData, 'x'), approvedWith)).rejects.toThrow(/protected location/);
   });
 
   it('re-checks at execution: a grant revoked after approval closes the folder', async () => {

@@ -88,17 +88,15 @@ export async function resolveWritablePath(
 
 /**
  * Whether every spelling of the target lies strictly inside one folder the session may write under
- * protectedPaths (ToolContext.writableUnderProtected). The folder is resolved here, on every call:
- * its real path is what a process outside the sandbox could have re-pointed since approval.
+ * protectedPaths (ToolContext.writableUnderProtected). Each folder is given as its real path and must
+ * still be one on this call: a folder since replaced by a link (a process outside the sandbox could
+ * do that after approval) is no carve-out at all.
  */
 async function allInsideCarveOut(context: ToolContext, candidates: readonly string[]): Promise<boolean> {
   for (const folder of context.writableUnderProtected?.() ?? []) {
     const real = await realpath(folder).catch(() => null);
-    if (real === null) continue;
-    const spellings = [...new Set([resolve(folder), real])];
-    const inside = (candidate: string) =>
-      spellings.some(spelling => candidate !== spelling && isWithin(spelling, candidate));
-    if (candidates.every(inside)) return true;
+    if (real === null || real !== resolve(folder)) continue;
+    if (candidates.every(candidate => candidate !== real && isWithin(real, candidate))) return true;
   }
   return false;
 }

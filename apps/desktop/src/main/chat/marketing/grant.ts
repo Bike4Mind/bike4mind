@@ -122,7 +122,9 @@ async function allInsideRunFolder(
 ): Promise<boolean> {
   if (paths.length === 0) return false;
   try {
+    // grant.runFolder is a real path; one that no longer is (replaced by a link) covers nothing.
     const root = await realpath(grant.runFolder);
+    if (root !== resolve(grant.runFolder)) return false;
     for (const path of paths) {
       const lexical = isAbsolute(path) ? resolve(path) : base ? resolve(base, path) : null;
       if (lexical === null) return false;

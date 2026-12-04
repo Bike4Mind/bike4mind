@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, realpath, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MAX_MUSIC_CALLS_PER_RUN } from './caps';
 import { marketingGrantCovers, recordGrantUse, type MarketingGrant } from './grant';
@@ -82,6 +82,15 @@ describe('marketingGrantCovers', () => {
         workingDirectory: runFolder,
       })
     ).toBe(true);
+  });
+
+  it('covers nothing once the run folder itself is replaced by a link', async () => {
+    const userData = dirname(dirname(dirname(runFolder)));
+    await rm(runFolder, { recursive: true });
+    await symlink(userData, runFolder);
+
+    expect(await covers('file_write', { path: join(runFolder, 'marketing-state.json'), content: '{}' })).toBe(false);
+    expect(await covers('file_write', { path: join(userData, 'x'), content: 'x' })).toBe(false);
   });
 
   it('does not follow a symlink out of the run folder', async () => {

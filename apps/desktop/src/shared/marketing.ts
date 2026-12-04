@@ -33,6 +33,8 @@ export interface MarketingProduct {
 
 export interface MarketingPendingApproval {
   commands: MarketingCommandSet;
+  /** The fingerprint of exactly `commands`; approveCommands takes it back and refuses any other. */
+  hash: string;
   /** Always true: the dev server, install and seed run outside the shell sandbox, as the user's own commands do. */
   runsOutsideSandbox: true;
 }
@@ -58,6 +60,11 @@ export const marketingProductIdSchema = z.string().regex(/^[a-f0-9]{12}$/);
 
 export const marketingProductRefSchema = z.object({ productId: marketingProductIdSchema }).strict();
 export type MarketingProductRef = z.infer<typeof marketingProductRefSchema>;
+
+export const marketingApproveCommandsSchema = z
+  .object({ productId: marketingProductIdSchema, hash: z.string().regex(/^[a-f0-9]{64}$/) })
+  .strict();
+export type MarketingApproveCommands = z.infer<typeof marketingApproveCommandsSchema>;
 
 export const marketingMakePostsSchema = z
   .object({ productId: marketingProductIdSchema, note: z.string().max(500).optional() })
@@ -92,7 +99,8 @@ export interface MarketingApi {
   setProductEnabled(request: MarketingSetProduct): Promise<MarketingState>;
   startSetup(request: MarketingProductRef): Promise<{ sessionId: string }>;
   commandsFor(request: MarketingProductRef): Promise<MarketingCommandSet>;
-  approveCommands(request: MarketingProductRef): Promise<MarketingState>;
+  /** `hash` is the pendingApproval hash the user was shown; refused if the commands changed since. */
+  approveCommands(request: MarketingApproveCommands): Promise<MarketingState>;
   makePosts(request: MarketingMakePosts): Promise<MarketingResult>;
   redo(request: MarketingRedo): Promise<MarketingResult>;
   decide(request: MarketingDecision): Promise<MarketingResult<{ folder?: string }>>;
