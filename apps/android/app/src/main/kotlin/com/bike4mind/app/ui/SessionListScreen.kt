@@ -218,7 +218,7 @@ internal fun SessionListBody(
             },
             modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.s).testTag("sessions-search-field"),
         )
-        // An empty list shows skeleton rows instead of the pull indicator.
+        // A list that has never loaded shows skeleton rows instead of the pull indicator.
         val loadingLabel = stringResource(R.string.sessions_loading)
         PullToRefreshBox(
             isRefreshing = state.refreshing && (state.sessions.isNotEmpty() || state.loaded),
