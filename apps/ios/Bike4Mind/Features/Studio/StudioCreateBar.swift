@@ -9,6 +9,7 @@ struct StudioCreateBar: View {
   @FocusState private var isFocused: Bool
   @State private var showsParams = false
   @ScaledMetric(relativeTo: .title) private var iconSize: CGFloat = 32
+  @ScaledMetric(relativeTo: .body) private var kindPickerWidth: CGFloat = 260
 
   var body: some View {
     VStack(alignment: .leading, spacing: Tokens.Spacing.s) {
@@ -17,7 +18,7 @@ struct StudioCreateBar: View {
           ForEach(GenerationKind.promptable, id: \.self) { kind in Text(kind.title).tag(kind) }
         }
         .pickerStyle(.segmented)
-        .frame(maxWidth: 260)
+        .frame(maxWidth: min(kindPickerWidth, 520))
         .accessibilityIdentifier("studio-create-kind")
         Spacer(minLength: 0)
         modelMenu
@@ -88,7 +89,7 @@ struct StudioCreateBar: View {
         }
         .buttonStyle(.plain)
         .frame(minHeight: 44)
-        .accessibilityLabel("Settings, \(model.paramsSummary ?? "model defaults")")
+        .accessibilityLabel("Settings, \(model.spokenParamsSummary ?? "model defaults")")
         .accessibilityIdentifier("studio-create-params")
       }
       Spacer(minLength: 0)

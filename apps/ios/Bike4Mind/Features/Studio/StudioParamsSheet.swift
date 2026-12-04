@@ -88,6 +88,7 @@ private struct ChoiceRow: View {
     if options.count == 1, control.defaultValue != nil, let only = options.first {
       Text(only.label)
         .foregroundStyle(Tokens.Palette.secondaryText)
+        .accessibilityLabel(control.spokenValue(for: only.value))
         .accessibilityIdentifier("studio-param-\(control.key.rawValue)")
     } else if options.count <= 4 && control.defaultValue != nil {
       picker.pickerStyle(.segmented)
@@ -103,7 +104,10 @@ private struct ChoiceRow: View {
         Text("Default").tag(ParamValue?.none)
       }
       ForEach(options, id: \.value) { option in
-        Text(option.value == control.defaultValue ? "\(option.label) (default)" : option.label)
+        let isDefault = option.value == control.defaultValue
+        let spoken = control.spokenValue(for: option.value)
+        Text(isDefault ? "\(option.label) (default)" : option.label)
+          .accessibilityLabel(isDefault ? "\(spoken), default" : spoken)
           .tag(Optional(option.value))
       }
     }

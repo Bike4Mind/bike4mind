@@ -11,7 +11,8 @@ public enum MediaAccessibility {
   }
 
   private static func clock(_ seconds: Double, showHours: Bool) -> String {
-    let total = Int(seconds.rounded(.down))
+    // Int(_:) traps at or past 2^63, which a corrupt but finite duration can reach.
+    let total = seconds < Double(Int.max) ? Int(seconds.rounded(.down)) : Int.max
     let hours = total / 3_600
     let minutes = (total % 3_600) / 60
     let secs = total % 60

@@ -19,7 +19,8 @@ struct GenerationTilesView: View {
           HStack(spacing: Tokens.Spacing.s) {
             ForEach(tracker.generations) { generation in
               GenerationTile(
-                generation: generation, summary: settings?.summary(of: generation.handle), exporter: exporter,
+                generation: generation, summary: settings?.summary(of: generation.handle),
+                spokenSummary: settings?.summary(of: generation.handle, spoken: true), exporter: exporter,
                 onOpen: generation.resultFileID.flatMap { fileID in onOpen.map { open in { open(fileID) } } },
                 onUseSettings: settings.map { create in { Task { await create.use(settingsOf: generation.handle) } } }
               ) {
@@ -51,6 +52,7 @@ private struct GenerationTile: View {
   let generation: TrackedGeneration
   /// The values it was made with that differ from the model defaults.
   let summary: String?
+  let spokenSummary: String?
   let exporter: MediaExportPresenter?
   /// Set once it succeeded with a saved file.
   let onOpen: (() -> Void)?
@@ -70,7 +72,8 @@ private struct GenerationTile: View {
       .accessibilityIdentifier("studio-generation-use-settings")
   }
 
-  private let side: CGFloat = 76
+  @ScaledMetric(relativeTo: .caption) private var scaledSide: CGFloat = 76
+  private var side: CGFloat { min(scaledSide, 152) }
   @State private var showsFailure = false
 
   var body: some View {
@@ -101,7 +104,11 @@ private struct GenerationTile: View {
       // A generation saved before settings were recorded has no model or values to restore.
       if let onUseSettings, generation.handle.modelID != nil {
         if let settingsHeader {
-          Section(settingsHeader) { useSettingsButton(onUseSettings) }
+          Section {
+            useSettingsButton(onUseSettings)
+          } header: {
+            Text(settingsHeader).accessibilityLabel(spokenSummary ?? settingsHeader)
+          }
         } else {
           useSettingsButton(onUseSettings)
         }

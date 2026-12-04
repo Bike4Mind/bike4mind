@@ -52,9 +52,27 @@ final class AccessibilityLabelTests: XCTestCase {
   func testOtherControlsSpeakTheirVisibleLabel() {
     let count = ParamControl(key: .count, title: "Images", kind: .range(min: 1, max: 4, step: 1), defaultValue: nil)
     XCTAssertEqual(count.spokenValue(for: .number(3)), "3 images")
-    let options = [ParamOption(value: .number(5), label: "Short")]
-    let durationChoice = ParamControl(key: .duration, title: "Duration", kind: .choice(options), defaultValue: nil)
-    XCTAssertEqual(durationChoice.spokenValue(for: .number(5)), "Short")
+    let resolution = ParamControl(
+      key: .resolution, title: "Resolution", kind: .choice([ParamOption(value: .text("720p"), label: "720p")]),
+      defaultValue: nil)
+    XCTAssertEqual(resolution.spokenValue(for: .text("720p")), "720p")
+  }
+
+  func testADiscreteDurationSpellsOutSecondsToo() throws {
+    let capabilities = ModelCapabilities.video(VideoCapabilities(duration: .discrete([1, 5]), defaultDuration: 5))
+    let duration = try XCTUnwrap(
+      ParamControls.controls(for: capabilities, params: GenerationParams()).first { $0.key == .duration })
+    XCTAssertEqual(duration.label(for: .number(5)), "5s", "the visible option label stays short")
+    XCTAssertEqual(duration.spokenValue(for: .number(5)), "5 seconds")
+    XCTAssertEqual(duration.spokenValue(for: .number(1)), "1 second")
+  }
+
+  func testASpokenSummarySpellsOutUnits() {
+    let duration = ParamControl(
+      key: .duration, title: "Duration", kind: .range(min: 1, max: 20, step: 1), defaultValue: nil)
+    let params = GenerationParams([.duration: .number(8)])
+    XCTAssertEqual(params.summary(controls: [duration]), "8s")
+    XCTAssertEqual(params.summary(controls: [duration], spoken: true), "8 seconds")
   }
 
   func testAScrubberPositionReadsAsElapsedOfTotal() {
@@ -70,5 +88,6 @@ final class AccessibilityLabelTests: XCTestCase {
     XCTAssertEqual(MediaAccessibility.positionValue(seconds: 5, duration: .nan), "0:00")
     XCTAssertEqual(MediaAccessibility.positionValue(seconds: 5, duration: 0), "0:00")
     XCTAssertEqual(MediaAccessibility.positionValue(seconds: .nan, duration: 60), "0:00 of 1:00")
+    XCTAssertEqual(MediaAccessibility.positionValue(seconds: 0, duration: 1e300), "0:00:00 of 2562047788015215:30:07")
   }
 }
