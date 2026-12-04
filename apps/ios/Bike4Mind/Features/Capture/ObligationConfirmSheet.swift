@@ -7,7 +7,7 @@ struct ObligationConfirmSheet: View {
   @Bindable var model: ObligationHandoffModel
   let onClose: () -> Void
 
-  /// "US dollars" rather than "USD", which VoiceOver spells out letter by letter.
+  /// "US Dollar" rather than "USD", which VoiceOver spells out letter by letter.
   private var currencyName: String {
     Locale.current.localizedString(forCurrencyCode: model.currency) ?? model.currency
   }

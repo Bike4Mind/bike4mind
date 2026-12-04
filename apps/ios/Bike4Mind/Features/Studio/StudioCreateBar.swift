@@ -9,7 +9,6 @@ struct StudioCreateBar: View {
   @FocusState private var isFocused: Bool
   @State private var showsParams = false
   @ScaledMetric(relativeTo: .title) private var iconSize: CGFloat = 32
-  @ScaledMetric(relativeTo: .body) private var kindPickerWidth: CGFloat = 260
 
   var body: some View {
     VStack(alignment: .leading, spacing: Tokens.Spacing.s) {
@@ -18,7 +17,8 @@ struct StudioCreateBar: View {
           ForEach(GenerationKind.promptable, id: \.self) { kind in Text(kind.title).tag(kind) }
         }
         .pickerStyle(.segmented)
-        .frame(maxWidth: min(kindPickerWidth, 520))
+        // Segmented control text does not grow with Dynamic Type, so a scaled width would only squeeze the model menu.
+        .frame(maxWidth: 260)
         .accessibilityIdentifier("studio-create-kind")
         Spacer(minLength: 0)
         modelMenu

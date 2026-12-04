@@ -93,8 +93,15 @@ private struct ChoiceRow: View {
     } else if options.count <= 4 && control.defaultValue != nil {
       picker.pickerStyle(.segmented)
     } else {
-      picker.pickerStyle(.menu)
+      // The collapsed menu button reads the selection's visible text, not the item's accessibilityLabel.
+      picker.pickerStyle(.menu).accessibilityValue(spokenSelection)
     }
+  }
+
+  private var spokenSelection: String {
+    guard let current = value ?? control.defaultValue else { return "Default" }
+    let spoken = control.spokenValue(for: current)
+    return current == control.defaultValue ? "\(spoken), default" : spoken
   }
 
   private var picker: some View {
