@@ -15,7 +15,11 @@ import {
   type IActivityInsightsResult,
 } from '@bike4mind/common';
 import { DELETED_USER_ID } from '../dataSubject/placeholder';
-import { admitActivityReportSubjects, releaseActivityReportSubjects } from './activityInsightsReportAdmission';
+import {
+  activityReportActiveSubjectFilter,
+  admitActivityReportSubjects,
+  releaseActivityReportSubjects,
+} from './activityInsightsReportAdmission';
 import {
   PlatformAccounting,
   PlatformCompletionAccountingError,
@@ -279,7 +283,7 @@ export class ActivityInsightsRun {
       .find(
         {
           _id: { $in: receipt.subjectIds.map(id => new mongoose.Types.ObjectId(id)) },
-          'deletion.purgeStartedAt': null,
+          ...activityReportActiveSubjectFilter,
         },
         { projection: { _id: 1 }, limit: ACTIVITY_INSIGHTS_MAX_SUBJECTS + 1 }
       )

@@ -599,6 +599,33 @@ async function eraseReportSubject(userId: string) {
 }
 
 describe('subject-aware activity report retention', () => {
+  it('rejects fresh paid work for a restored user fenced by account-file erasure', async () => {
+    const { bob } = await personalReport();
+    await User.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(bob) },
+      { $set: { 'accountFilePurge.startedAt': new Date() } }
+    );
+    await expect(run()).rejects.toMatchObject({ reason: 'report_subject_unavailable' });
+    expect(h.model).not.toHaveBeenCalled();
+    expect(h.provider).not.toHaveBeenCalled();
+    expect(h.slack).not.toHaveBeenCalled();
+  });
+  it('settles known cost before fencing saved output during restored-account erasure', async () => {
+    const { bob } = await personalReport();
+    vi.spyOn(usageEventRepository, 'recordPlatform').mockRejectedValueOnce(new Error('pending ledger'));
+    await expect(run()).rejects.toMatchObject({ reason: 'settlement_failed' });
+    await User.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(bob) },
+      { $set: { 'accountFilePurge.startedAt': new Date() } }
+    );
+    await expect(run()).rejects.toMatchObject({ reason: 'report_subject_unavailable' });
+    expect(await UsageEvent.countDocuments()).toBe(1);
+    expect(h.report).toHaveBeenCalledOnce();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.slack).not.toHaveBeenCalled();
+    expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+  });
+
   it.each([false, true])('never recreates a report erased between read and takeover (lost ACK: %s)', async lostAck => {
     const { bob } = await personalReport();
     h.slack.mockRejectedValueOnce(new Error('delivery failed'));
