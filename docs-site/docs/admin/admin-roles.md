@@ -26,7 +26,7 @@ Open **Admin > Roles** and choose **Create from a template** to start from one o
 | ----------------------- | ----------------------------------------------- |
 | Support (read-only)     | `support:read`                                  |
 | Support agent           | `support:read`, `users:moderate`                |
-| Billing                 | `support:read`, `credits:adjust`                |
+| Billing                 | `support:read`, `credits:adjust`, `analytics:read` |
 | Trust & Safety          | `support:read`, `users:moderate`, `keys:revoke` |
 | Platform settings       | `settings:manage`, `models:curate`              |
 | Incident communications | `support:read`, `status:manage`                 |

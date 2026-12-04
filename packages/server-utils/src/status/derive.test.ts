@@ -167,12 +167,25 @@ describe('rows that come from configuration start admin', () => {
     });
   });
 
-  it.each([
-    ['media', { mediaConfigured: true }],
-    ['billing', { billingConfigured: true }],
-  ] as const)('%s appears only when configured, as admin and manual', (key, overrides) => {
-    expect(byKey().has(key)).toBe(false);
-    expect(byKey(overrides).get(key)).toMatchObject({ visibility: 'admin', monitoring: 'manual', group: 'platform' });
+  it('billing appears only when configured, as admin and manual', () => {
+    expect(byKey().has('billing')).toBe(false);
+    expect(byKey({ billingConfigured: true }).get('billing')).toMatchObject({
+      visibility: 'admin',
+      monitoring: 'manual',
+      group: 'platform',
+    });
+  });
+
+  it('media appears only when configured, as admin and probed by the generation job probe', () => {
+    expect(byKey().has('media')).toBe(false);
+    expect(byKey({ mediaConfigured: true }).get('media')).toMatchObject({
+      visibility: 'admin',
+      monitoring: 'probed',
+      group: 'platform',
+    });
+    const probes = deriveCoreProbes({ ...EMPTY, mediaConfigured: true });
+    expect(probes.find(p => p.key === 'jobs.generation')).toMatchObject({ componentKey: 'media', tier: 'public' });
+    expect(deriveCoreProbes(EMPTY).map(p => p.key)).not.toContain('jobs.generation');
   });
 
   it('notifications appears only when mail is configured, as admin and probed', () => {
@@ -273,6 +286,7 @@ describe('probes line up with rows', () => {
     const ctx = {
       ...EMPTY,
       selfHost: true,
+      mediaConfigured: true,
       integrations: ['slack', 'github'],
       modelBackends: ['openai', 'xai'],
     };

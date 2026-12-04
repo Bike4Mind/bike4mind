@@ -2433,8 +2433,8 @@ export class ChatService {
   }
 
   /**
-   * Server run ids by local `rootRunId`, for a worker whose root no longer carries the policy (its
-   * orchestrate flag expired on restart) and whose own copy predates the id.
+   * Server run ids by local `rootRunId`, for a worker whose root no longer carries the policy (the
+   * user turned Orchestrate off) and whose own copy predates the id.
    */
   private serverRuns = new Map<string, ServerRun>();
 

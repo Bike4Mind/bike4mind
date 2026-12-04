@@ -12,6 +12,7 @@ export * from './DataLakeModel';
 export * from './DataLakeAccessGrantModel';
 export * from './LakeFollowModel';
 export * from './DataLakeOwnershipOfferModel';
+export * from './DataLakeGrantOfferModel';
 export * from './DataLakeHealthSnapshotModel';
 export * from './EmbedConversationModel';
 export * from './EmbeddingCacheModel';

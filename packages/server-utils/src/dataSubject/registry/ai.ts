@@ -114,6 +114,20 @@ export const aiHolders = {
     note: 'Aggregate health counters per lake and day; names no person.',
     unrelatedPaths: ['measuredMembers'],
   },
+  DataLakeGrantOffer: {
+    kind: 'holder',
+    references: [
+      { path: 'offeredByUserId', matchBy: 'userId', action: 'anonymize' },
+      { path: 'recipientUserId', matchBy: 'userId', action: 'deleteDocument' },
+      {
+        path: 'auditPrincipal.principalId',
+        matchBy: 'userId',
+        action: 'anonymize',
+        where: { 'auditPrincipal.principalKind': 'user' },
+      },
+      { path: 'auditPrincipal.onBehalfOfUserId', matchBy: 'userId', action: 'anonymize' },
+    ],
+  },
   DataLakeOwnershipOffer: {
     kind: 'holder',
     references: [
