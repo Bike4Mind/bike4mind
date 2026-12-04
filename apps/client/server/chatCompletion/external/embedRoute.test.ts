@@ -160,6 +160,7 @@ vi.mock('@bike4mind/server-utils/billing/userLimitEvents', () => ({ recordUserLi
 import { registerEmbedRoutes } from './embedRoute';
 import { spendCapExceededError } from '@bike4mind/common';
 import { toApiKeyAuthError } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
+import { CompletionUsageRecordingError } from '@bike4mind/common';
 import { UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
 
 const VALID_INFO = {
@@ -266,6 +267,18 @@ describe('POST /api/embed/chat', () => {
     expect(res.status).toBe(401);
     expect(mockExecuteCompletion).not.toHaveBeenCalled();
     expect(mockEmitProcessingFailed).not.toHaveBeenCalled();
+  });
+
+  it('uses a safe nonretrying HTTP conflict for accounting failures before streaming', async () => {
+    mockHydrate.mockImplementationOnce(() => {
+      throw new CompletionUsageRecordingError(new Error('private provider body'), new Error('private database detail'));
+    });
+    const response = await post(CHAT);
+    expect(response.status).toBe(409);
+    const text = await response.text();
+    expect(text).toContain('usage_recording_unconfirmed');
+    expect(text).not.toContain('private');
+    expect(mockExecuteCompletion).not.toHaveBeenCalled();
   });
 
   it('answers 503 server_error with Retry-After and no driver text when the database is unreachable', async () => {
@@ -1297,6 +1310,24 @@ describe('POST /api/embed/chat - identified mode', () => {
       { role: 'user', content: 'remember me' },
       { role: 'assistant', content: 'hello from the agent' },
     ]);
+  });
+
+  it('emits a safe terminal accounting code without DONE or successful history on failure', async () => {
+    const failure = new CompletionUsageRecordingError(
+      new Error('private provider body'),
+      new Error('private storage detail')
+    );
+    mockExecuteCompletion.mockImplementation(async params => {
+      await params.onChunk(['partial provider text']);
+      throw failure;
+    });
+    const text = await (await postIdentified(CHAT)).text();
+    expect(text).toContain('usage_recording_unconfirmed');
+    expect(text.match(/"type":"error"/g)).toHaveLength(1);
+    expect(text).not.toContain('private');
+    expect(text).not.toContain('[DONE]');
+    expect(mockEmbedConversationRepository.appendMessages).not.toHaveBeenCalled();
+    expect(mockExecuteCompletion).toHaveBeenCalledOnce();
   });
 
   it('does not persist a turn that produced no reply', async () => {

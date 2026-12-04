@@ -4538,7 +4538,8 @@ export interface components {
             | 'provider_error'
             | 'provider_rejected'
             | 'content_blocked'
-            | 'output_budget_exhausted';
+            | 'output_budget_exhausted'
+            | 'usage_recording_unconfirmed';
         };
     createCompletionResponse400: {
       error: string;
@@ -4988,7 +4989,8 @@ export interface components {
             | 'provider_error'
             | 'provider_rejected'
             | 'content_blocked'
-            | 'output_budget_exhausted';
+            | 'output_budget_exhausted'
+            | 'usage_recording_unconfirmed';
         };
     createSessionTurnResponse400: {
       error: string;
@@ -21031,7 +21033,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description Evaluation receipt already exists or another evaluation request remains unresolved. Recover the owner-scoped run evaluation receipts before continuing. */
+      /** @description Evaluation receipt already exists or another evaluation request remains unresolved. Recover the owner-scoped run evaluation receipts before continuing. A failure before SSE readiness with errorCode usage_recording_unconfirmed means usage persistence is unconfirmed; do not retry the completion. */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
