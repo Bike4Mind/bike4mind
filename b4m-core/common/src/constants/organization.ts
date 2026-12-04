@@ -1,6 +1,7 @@
 import {
   ORG_ROLE_PERMISSIONS,
   hasOrgPermission,
+  isPlatformRosterAdmin,
   orgMemberHasPermission,
   organizationMemberRole,
   type AssignableOrgRole,
@@ -162,8 +163,8 @@ export function canAdministerOrganization(actor: OrgAuthorityActor, organization
 
 /**
  * May this actor remove `targetUserId` from the organization? `manageMembers`, and only the billing
- * owner or a platform admin may remove anyone who holds a role: removal also clears the target's
- * role, and role holders are the owner's to change.
+ * owner or a platform roster admin (isPlatformRosterAdmin) may remove anyone who holds a role: removal
+ * also clears the target's role, and role holders are the owner's to change.
  *
  * Enforced by `organizationService.revokeAccess`; the client's Members tab
  * (components/organizations/Member.tsx) asks it per card so it never offers a refused Revoke.
@@ -174,7 +175,7 @@ export function canRevokeOrgMember(
   targetUserId: string
 ): boolean {
   if (!canAdministerOrganization(actor, organization)) return false;
-  if (isOrgOwnerOrPlatformAdmin(actor, organization)) return true;
+  if (isOrgOwnerOrPlatformAdmin(actor, organization) || isPlatformRosterAdmin(actor)) return true;
   // Keyed on the role lists rather than organizationMemberRole: a pending invitee has no users[] row
   // yet and stays revocable, while a stale list entry stays protected, as before roles existed.
   const privileged = [...(organization.adminUserIds ?? []), ...(organization.billingManagerUserIds ?? [])];
@@ -187,7 +188,7 @@ export function canRevokeOrgMember(
  *
  * - The target must be on the roster (an invitee has no role yet) and must not be the owner: Owner
  *   moves only through the ownership transfer.
- * - The owner or a platform admin may assign any assignable role.
+ * - The owner or a platform roster admin (isPlatformRosterAdmin) may assign any assignable role.
  * - Anyone else needs `manageMembers`, may change only a plain Member, and may hand out only a role
  *   whose permissions they hold themselves - so a Manager can make a Member a Manager, but cannot
  *   create a Billing manager or demote another Manager.
@@ -200,7 +201,7 @@ export function canAssignOrgRole(
 ): boolean {
   const currentRole = organizationMemberRole(organization, targetUserId);
   if (currentRole === null || currentRole === 'owner') return false;
-  if (isOrgOwnerOrPlatformAdmin(actor, organization)) return true;
+  if (isOrgOwnerOrPlatformAdmin(actor, organization) || isPlatformRosterAdmin(actor)) return true;
   if (!hasOrgPermission(actor, organization, 'manageMembers') || currentRole !== 'member') return false;
   return ORG_ROLE_PERMISSIONS[role].every(permission => orgMemberHasPermission(organization, actor.id, permission));
 }

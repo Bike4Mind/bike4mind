@@ -146,6 +146,15 @@ describe('canRevokeOrgMember', () => {
     expect(canRevokeOrgMember({ id: 'billing-id' }, withBilling, 'member-id')).toBe(false);
   });
 
+  it('lets an orgs:manage delegate remove role holders and members of an org it is not in', () => {
+    const delegate = { id: 'support-id', adminPermissions: ['orgs:manage'] };
+    expect(canRevokeOrgMember(delegate, org, 'mgr-id')).toBe(true);
+    expect(canRevokeOrgMember(delegate, org, 'member-id')).toBe(true);
+    expect(canRevokeOrgMember({ id: 'support-id', adminPermissions: ['users:moderate'] }, org, 'member-id')).toBe(
+      false
+    );
+  });
+
   it('lets a manager revoke a pending invitee, who has no users[] row yet', () => {
     expect(canRevokeOrgMember({ id: 'mgr-id' }, org, 'invitee-id')).toBe(true);
   });
@@ -178,6 +187,16 @@ describe('canAssignOrgRole', () => {
     ['a member', member, 'member', 'manager', false],
   ] as const)('%s giving %s the role %s -> %s', (_label, actor, target, role, expected) => {
     expect(canAssignOrgRole(actor, roles, target, role)).toBe(expected);
+  });
+
+  it('lets an orgs:manage delegate assign any assignable role, and no other delegate', () => {
+    const delegate = { id: 'outsider', adminPermissions: ['orgs:manage'] };
+    expect(canAssignOrgRole(delegate, roles, 'member', 'billingManager')).toBe(true);
+    expect(canAssignOrgRole(delegate, roles, 'manager-2', 'member')).toBe(true);
+    expect(canAssignOrgRole(delegate, roles, 'owner', 'member')).toBe(false);
+    expect(canAssignOrgRole({ id: 'outsider', adminPermissions: ['users:moderate'] }, roles, 'member', 'manager')).toBe(
+      false
+    );
   });
 
   it('never assigns a role to the owner or to someone off the roster', () => {

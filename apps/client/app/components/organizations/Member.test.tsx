@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -13,6 +13,7 @@ import en from '@client/app/locales/en.json';
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
+  invitesOptions: vi.fn(),
   put: vi.fn(),
   share: vi.fn(),
   confirm: vi.fn<(options: { onOk: () => Promise<void> }) => void>(),
@@ -74,7 +75,10 @@ vi.mock('@client/app/hooks/data/invites', () => ({
 }));
 vi.mock('@client/app/hooks/data/organizations', () => ({
   useOrganizationSeats: () => mocks.seats,
-  useOrganizationInvites: () => ({ data: mocks.invitations, isError: mocks.invitesError }),
+  useOrganizationInvites: (_organizationId: string, options: unknown) => {
+    mocks.invitesOptions(options);
+    return { data: mocks.invitations, isError: mocks.invitesError };
+  },
   useResendOrganizationInvite: () => ({ mutate: mocks.resend, isPending: false }),
   useSetMemberCreditDefault: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useRemoveMemberFromOrganization: () => ({ mutateAsync: mocks.removeMember }),
@@ -1083,5 +1087,28 @@ describe('OrganizationMembers MFA policy save ownership', () => {
     await user.click(screen.getByTestId('organization-mfa-save'));
     await waitFor(() => expect(mocks.put).toHaveBeenCalledTimes(2));
     expect(mocks.put).toHaveBeenLastCalledWith('/api/organizations/org1/mfa-policy', { required: false, graceDays: 7 });
+  });
+});
+
+describe('OrganizationMembers invites request', () => {
+  beforeEach(() => {
+    mocks.invitesOptions.mockClear();
+    mocks.members = [{ id: 'm1', name: 'Member One' }];
+  });
+
+  it('is skipped for a delegated admin who is not a member of the organization', () => {
+    mocks.viewer = { id: 'delegate', isAdmin: false };
+    renderMembers(buildOrg({}));
+    expect(mocks.invitesOptions).toHaveBeenLastCalledWith({ enabled: false });
+  });
+
+  it('is made for the owner and for a platform admin', () => {
+    mocks.viewer = { id: 'owner1', isAdmin: false };
+    renderMembers(buildOrg({}));
+    expect(mocks.invitesOptions).toHaveBeenLastCalledWith({ enabled: true });
+    cleanup();
+    mocks.viewer = { id: 'root', isAdmin: true };
+    renderMembers(buildOrg({}));
+    expect(mocks.invitesOptions).toHaveBeenLastCalledWith({ enabled: true });
   });
 });

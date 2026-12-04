@@ -702,7 +702,10 @@ interface OrganizationSeatsInfo {
   availableSeats: number;
 }
 
-export function useOrganizationInvites(organizationId: string | null | undefined) {
+export function useOrganizationInvites(
+  organizationId: string | null | undefined,
+  { enabled = true }: { enabled?: boolean } = {}
+) {
   return useQuery({
     queryKey: ['organizations', organizationId, 'invites'],
     queryFn: async () => {
@@ -711,14 +714,17 @@ export function useOrganizationInvites(organizationId: string | null | undefined
     },
     select: invites =>
       invites.filter(invite => invite.remaining > 0 && (!invite.expiresAt || new Date(invite.expiresAt) > new Date())),
-    enabled: !!organizationId,
+    enabled: !!organizationId && enabled,
   });
 }
 
-export const useOrganizationSeats = (organizationId?: string): OrganizationSeatsInfo => {
+export const useOrganizationSeats = (
+  organizationId?: string,
+  { canReadInvites = true }: { canReadInvites?: boolean } = {}
+): OrganizationSeatsInfo => {
   const { data: organization } = useGetOrganization(organizationId);
   const { data: users } = useGetOrganizationUsers(organizationId);
-  const { data: pendingInvites } = useOrganizationInvites(organizationId);
+  const { data: pendingInvites } = useOrganizationInvites(organizationId, { enabled: canReadInvites });
 
   const maxSeats = organization?.seats ?? 0;
   const pendingSeats =
@@ -846,7 +852,7 @@ export function useResendOrganizationInvite(organizationId: string) {
 }
 
 /** The user that holds the organization's org-owned API keys; null until one has been minted. */
-export const useAdminOrgServiceAccountId = (orgId: string) =>
+export const useAdminOrgServiceAccountId = (orgId: string, { enabled = true }: { enabled?: boolean } = {}) =>
   useQuery({
     queryKey: ['admin', 'organizations', orgId, 'service-account'],
     queryFn: async (): Promise<string | null> => {
@@ -855,4 +861,5 @@ export const useAdminOrgServiceAccountId = (orgId: string) =>
       );
       return response.data.serviceAccountId;
     },
+    enabled,
   });

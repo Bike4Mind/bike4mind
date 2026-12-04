@@ -13,6 +13,7 @@ export const ADMIN_PERMISSIONS = [
   'models:curate',
   'analytics:read',
   'status:manage',
+  'orgs:manage',
   'credits:self_grant',
   'credits:approve_self_grant',
 ] as const;

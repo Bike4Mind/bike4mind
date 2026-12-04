@@ -1,7 +1,7 @@
 // GET /api/organizations
 // Index route to get all organizations
 
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, hasAdminPermission } from '@bike4mind/common';
 import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -11,8 +11,8 @@ import { organizationRepository } from '@bike4mind/database/models/infra/admin/O
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { search as searchOrganizations } from '@bike4mind/services/organizationService/search';
 import { create as createOrganization } from '@bike4mind/services/organizationService/create';
-import { toSafeOrganization, toSafeOrganizations } from '@bike4mind/common';
-import { ensureAdmin } from '@bike4mind/server-utils/utils/errors';
+import { orgViewerOf, toSafeOrganization, toSafeOrganizations } from '@bike4mind/common';
+import { requireAdminPermission } from '@server/middlewares/adminApi';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { attachOrganizationLogos } from '@server/organizations/attachOrganizationLogos';
 import { recordOrganizationRead } from '@server/utils/orgReadAudit';
@@ -26,9 +26,9 @@ const handler = baseApi({
     const user = req.user;
 
     const params = qs.parse(req.query) as any;
-    // Scope non-admins to their own organizations so this search cannot enumerate
-    // other tenants. Admin org-management UIs may still query across tenants.
-    if (!user.isAdmin) {
+    // Scope callers without orgs:manage to their own organizations so this search cannot enumerate
+    // other tenants. The admin Organizations tab (full admins and orgs:manage delegates) lists across tenants.
+    if (!hasAdminPermission(user, 'orgs:manage')) {
       params.filters = { ...(params.filters ?? {}), userId: user.id };
     }
 
@@ -41,7 +41,7 @@ const handler = baseApi({
 
     return res.json({
       ...result,
-      data: await attachOrganizationLogos(toSafeOrganizations(result.data, { userId: user.id, isAdmin: user.isAdmin })),
+      data: await attachOrganizationLogos(toSafeOrganizations(result.data, orgViewerOf(user))),
     });
   })
   .post(async (req, res) => {
@@ -49,11 +49,11 @@ const handler = baseApi({
     assertApiKeyScope(req, [ApiKeyScope.ADMIN], 'This API key cannot create organizations; admin:* is required', {
       grandfatherLegacyKeys: true,
     });
-    // Admin-only: creating an org also re-points the caller's own billing/scope to it when they
+    // orgs:manage only: creating an org also re-points the caller's own billing/scope to it when they
     // have none (#1405), and this org starts at 0 credits (#1428). The only caller today is the
     // admin panel's Create Organization action; gate the route so a stray authenticated caller
     // can't create an org and silently move their own spend onto an unfunded balance.
-    ensureAdmin(req.user?.isAdmin);
+    requireAdminPermission(req, 'orgs:manage');
 
     const organization = await createOrganization(
       req.user,
@@ -76,7 +76,7 @@ const handler = baseApi({
       summary: `created organization ${organization.name}`,
     });
 
-    return res.status(201).json(toSafeOrganization(organization, { userId: req.user.id, isAdmin: req.user.isAdmin }));
+    return res.status(201).json(toSafeOrganization(organization, orgViewerOf(req.user)));
   });
 
 export const config = {

@@ -19,7 +19,7 @@ The table gives examples of current route coverage. A permission does not automa
 |------------|------------------|
 | `support:read` | Read admin reporting, audit, approval, security, and settings pages, and internal notes (see [Support reads](#support-reads)) |
 | `credits:adjust` | Manage signup grants, credit grants, organization credits and seats, and subscriptions, including Stripe cancel and resume; reset a data lake's embedding spend meter |
-| `users:moderate` | Suspend, restrict, and limit regular accounts; edit a regular account's name and username (changing its email also needs `users:impersonate`), and sign it out of a single session; manage abuse response, email verification, signup risk, published pages, internal notes, and organization membership |
+| `users:moderate` | Suspend, restrict, and limit regular accounts; edit a regular account's name and username (changing its email also needs `users:impersonate`), and sign it out of a single session; manage abuse response, email verification, signup risk, published pages, and internal notes |
 | `users:impersonate` | Start Login as User (MFA required), change a regular account's email together with `users:moderate`, and view a user's support access history |
 | `keys:revoke` | Revoke or restore a user's API keys, revoke all of them, and change API key trust. Rotating a key or generating one for a user also needs `users:impersonate`, because the response is a working secret. API keys with admin-provisioned scopes can only be generated, or such a scope granted on an existing key, by a full administrator |
 | `users:delete` | Schedule or cancel account deletion |
@@ -28,10 +28,11 @@ The table gives examples of current route coverage. A permission does not automa
 | `models:curate` | Publish curated model catalog versions |
 | `analytics:read` | Open the Dashboard, Revenue & payments, and Credits tabs and read the reports behind them, which include payer and subscriber names and emails (see [Analytics access](#analytics-access)) |
 | `status:manage` | Create, publish, update, resolve, reopen and annotate status page incidents, and pin or suppress a component's state or edit how it is shown. Changes to public output need a step-up verification that stays valid for an hour. Retracting an incident, correcting component history, lowering an incident's classification, and any public change to a security-classified incident need a full administrator. `support:read` can also read the status page, but not the drafts, internal notes or detection evidence of a security-classified incident |
+| `orgs:manage` | Create organizations, add an existing user to an organization directly, and manage any organization's members: add, remove, and change their roles, and manage its groups. On every organization this works like a manager's member management, and also lets you remove or reassign managers and billing managers. It does not cover billing, credits, API keys, integrations, team content, the audit trail, or owner actions such as transferring ownership or deleting the team. Also opens the Spaces admin page, which lists every Space with its members' email addresses, and lets you delete a Space or remove a member. Marked Sensitive |
 | `credits:self_grant` | Add credits to your own account, or an organization you belong to, without a second admin approving (see [Credit grants to your own account](#credit-grants-to-your-own-account)). Super Admins hold it |
 | `credits:approve_self_grant` | Approve credits another admin adds to their own account, or an organization they belong to. Super Admins hold it |
 
-Permissions are enforced per route. `users:delete`, `users:export`, `models:curate`, `status:manage`, `support:read`, `credits:adjust`, `users:moderate`, and `settings:manage` are enforced by `adminApi` middleware on their routes. `users:impersonate` and `keys:revoke` are enforced the same way. Listing a user's API keys needs `support:read`.
+Permissions are enforced per route. `users:delete`, `users:export`, `models:curate`, `status:manage`, `orgs:manage`, `support:read`, `credits:adjust`, `users:moderate`, and `settings:manage` are enforced by `adminApi` middleware on their routes. `users:impersonate` and `keys:revoke` are enforced the same way. Listing a user's API keys needs `support:read`.
 
 Neither permission lets a delegate log in as an account with admin access or change or issue its API keys: only a full administrator can do those. Impersonating an account with admin access also needs a second administrator's approval when approvals are enabled. Per-key rate limits require `users:moderate` and the same target safeguard.
 
@@ -87,7 +88,7 @@ A holder can grant `credits:approve_self_grant` to another account they control,
 
 Every grant to your own account, approved or exempt, is recorded in the audit log and flagged as a self-grant.
 
-Organization and user-profile tabs still require full admin access. Their delegated credit operations are available through their permission-gated APIs, while the Subscriptions and Held signup grants tabs provide the supported console entry points.
+The user-profile tab still requires full admin access, and the Organizations tab opens only with `orgs:manage` (see [Console tabs](#console-tabs)). Their delegated credit operations are available through their permission-gated APIs, while the Subscriptions and Held signup grants tabs provide the supported console entry points.
 
 ## Console tabs
 
@@ -100,14 +101,14 @@ Organization and user-profile tabs still require full admin access. Their delega
 | Held signup grants                                                                                                                                                                                                        | `credits:adjust`                    |
 | Tools, Gears, Stuck executions                                                                                                                                                                                            | `support:read` or `settings:manage` |
 | Email verification, Signup domain holds, Signup risk review, Rate limits, Published pages                                                                                                                                 | `support:read` or `users:moderate`  |
+| Organizations, Spaces                                                                                                                                                                                                     | `orgs:manage`                       |
 
-Other tabs require full admin access. Moderation review and Spaces stay full-admin even for `users:moderate`, because the incident view shows the flagged images and Spaces lists members' email addresses across organizations. Inside an open tab, an action the delegate cannot perform is disabled and names the permission it needs, such as "Missing permission: users:moderate". A link into a tab the delegate cannot open, such as **Open in Credits** on Analytics, is disabled the same way, with the reason on hover. A detail page under a tab the delegate cannot open, such as a user profile, shows "Full admin access required" in place of the page.
+Other tabs require full admin access. Moderation review stays full-admin even for `users:moderate`, because the incident view shows the flagged images. On Organizations, an `orgs:manage` delegate can list, create and open organizations and manage their members and groups; the credit, billing, segment, group type, API key, storage and profile edit controls need their own permissions or a full administrator, and are disabled or hidden otherwise. Inside an open tab, an action the delegate cannot perform is disabled and names the permission it needs, such as "Missing permission: users:moderate". A link into a tab the delegate cannot open, such as **Open in Credits** on Analytics, is disabled the same way, with the reason on hover. A detail page under a tab the delegate cannot open, such as a user profile, shows "Full admin access required" in place of the page.
 
 ## Full-admin-only actions
 
 Some actions have no delegated permission yet and require full admin access:
 
-- Creating an organization, or adding an existing user to an organization directly.
 - Editing an organization's credit balance through the organization edit form. Use the permission-gated credit APIs instead.
 - Adding, editing, importing, or deleting business links and their categories.
 - Giving a skill global read or write access, and reviewing legacy global skills.

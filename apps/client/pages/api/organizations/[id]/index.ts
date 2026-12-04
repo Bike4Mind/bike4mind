@@ -36,6 +36,7 @@ import {
   MAX_STORAGE_LIMIT_MB,
   resolveOrganizationStorageLimit,
   toSafeOrganization,
+  orgViewerOf,
   OrganizationSharingPolicySchema,
   orgDomainPathIdSchema,
 } from '@bike4mind/common';
@@ -168,7 +169,7 @@ const handler = baseApi({
       await recordOrganizationRead(req, [organization], { view: 'detail' });
 
       const [safeOrganization] = await attachOrganizationLogos([
-        toSafeOrganization(organization, { userId: req.user!.id, isAdmin: req.user!.isAdmin }),
+        toSafeOrganization(organization, orgViewerOf(req.user!)),
       ]);
       return res.status(200).json(safeOrganization);
     })
