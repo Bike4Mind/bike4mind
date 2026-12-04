@@ -36,8 +36,7 @@ const diffRuleFields = <T extends Partial<Record<RuleField, unknown>>>(
   });
 
 const handler = adminApi({
-  adminPermissions: { PUT: 'settings:manage', DELETE: 'settings:manage' },
-  fullAdminMethods: ['PUT'],
+  adminPermissions: { PUT: 'identity:manage', DELETE: 'settings:manage' },
   requiredScopes: [ApiKeyScope.ADMIN],
 })
   .put(

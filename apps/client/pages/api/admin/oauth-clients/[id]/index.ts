@@ -7,8 +7,7 @@ import { endKeyRealtimeConnections } from '@server/utils/adminApiKeyActions';
 import { ApiKeyScope, updateOAuthClientSchema } from '@bike4mind/common';
 
 const handler = adminApi({
-  adminPermissions: { PATCH: 'settings:manage' },
-  fullAdminMethods: ['PATCH'],
+  adminPermissions: { PATCH: 'identity:manage' },
   requiredScopes: [ApiKeyScope.ADMIN],
 }).patch(async (req, res) => {
   const { id } = req.query;

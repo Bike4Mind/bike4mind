@@ -27,8 +27,7 @@ function toBadRequest(error: unknown): never {
 }
 
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read', POST: 'settings:manage' },
-  fullAdminMethods: ['POST'],
+  adminPermissions: { GET: ['support:read', 'identity:manage'], POST: 'identity:manage' },
   requiredScopes: [ApiKeyScope.ADMIN],
 })
   .get(

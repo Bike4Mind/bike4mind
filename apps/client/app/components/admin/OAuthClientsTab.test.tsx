@@ -706,6 +706,23 @@ describe('OAuthClientsTab page frame', () => {
   });
 });
 
+describe('OAuthClientsTab for an identity:manage delegate', () => {
+  const expectOpen = (control: HTMLElement) => {
+    expect(control.closest('[data-testid="admin-missing-permission-action"]')).toBeNull();
+  };
+
+  it('enables register, edit, rotate and the active switch for an identity:manage delegate', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
+    renderTab();
+    expectOpen(await screen.findByTestId('oauth-client-add-btn'));
+    expectOpen(await screen.findByTestId(`oauth-client-toggle-${client.clientId}`));
+
+    fireEvent.click(await screen.findByTestId(`oauth-client-actions-${client.clientId}`));
+    expectOpen(await screen.findByTestId(`oauth-client-edit-${client.clientId}`));
+    expectOpen(screen.getByTestId(`oauth-client-rotate-${client.clientId}`));
+  });
+});
+
 describe('buildCreatePayload', () => {
   const form = {
     name: 'App',
@@ -1374,11 +1391,11 @@ describe('OAuthClientsTab for a delegated admin', () => {
   const expectBlocked = (control: HTMLElement) => {
     expect(control).toHaveProperty('disabled', true);
     expect(control.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
-      'Only full administrators can perform this action'
+      'Missing permission: identity:manage'
     );
   };
 
-  it('disables register, edit, rotate and the active switch, which need a full admin', async () => {
+  it('disables register, edit, rotate and the active switch, which need identity:manage', async () => {
     renderTab();
     expectBlocked(await screen.findByTestId('oauth-client-add-btn'));
     expectBlocked(await screen.findByTestId(`oauth-client-toggle-${client.clientId}`));
@@ -1389,7 +1406,16 @@ describe('OAuthClientsTab for a delegated admin', () => {
       expect(item.getAttribute('aria-disabled')).toBe('true');
       expect(item.closest('[data-testid="admin-missing-permission-action"]')).not.toBeNull();
     }
-    expect(screen.getByTestId(`oauth-client-usage-${client.clientId}`).getAttribute('aria-disabled')).not.toBe('true');
+    expect(screen.getByTestId(`oauth-client-usage-${client.clientId}`).getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('opens View usage only to a delegate who can open the Credits tab', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['identity:manage', 'analytics:read'] });
+    renderTab();
+    fireEvent.click(await screen.findByTestId(`oauth-client-actions-${client.clientId}`));
+    expect((await screen.findByTestId(`oauth-client-usage-${client.clientId}`)).getAttribute('aria-disabled')).not.toBe(
+      'true'
+    );
   });
 
   it('disables the empty-state register action', async () => {

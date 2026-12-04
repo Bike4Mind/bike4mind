@@ -41,6 +41,7 @@ import {
   type DataColumn,
 } from '../../shared';
 import { ADMIN_REGION_GAP } from '../../shared/adminStyles';
+import { AdminPermissionAction, useMissingAdminPermission } from '../../shared/MissingPermission';
 import PartnerSignupRuleFormDialog, { planLabelForPriceId } from '../../PartnerSignupRuleFormDialog';
 
 const QUERY_KEY = 'partner-signup-rules';
@@ -59,6 +60,7 @@ const none = (
 const plural = (count: number) => (count === 1 ? '' : 's');
 
 export default function PartnerRulesSection() {
+  const canManageIdentity = !useMissingAdminPermission('identity:manage');
   const queryClient = useQueryClient();
   // useDebounceValue owns the input state; `value` mirrors keystrokes, `debouncedValue` drives the query.
   const { value: searchInput, debouncedValue: search, setValue: setSearchInput } = useDebounceValue('');
@@ -223,17 +225,21 @@ export default function PartnerRulesSection() {
       render: rule => (
         // A disabled Switch ignores pointer events, so the click would reach the row and open a stale edit form.
         <Stack direction="row" alignItems="center" gap={1} onClick={e => e.stopPropagation()}>
-          <Tooltip title={rule.enabled ? 'Enabled - click to disable' : 'Disabled - click to enable'}>
-            <Switch
-              size="sm"
-              color={rule.enabled ? 'success' : 'neutral'}
-              checked={rule.enabled}
-              disabled={toggling(rule)}
-              onChange={() => toggleMutation.mutate(rule)}
-              slotProps={{ input: { 'aria-label': `Enable rule for ${rule.domain}` } }}
-              data-testid={`partner-rule-toggle-${rule.domain}`}
-            />
-          </Tooltip>
+          <AdminPermissionAction requirement="identity:manage">
+            {blocked => (
+              <Tooltip title={rule.enabled ? 'Enabled - click to disable' : 'Disabled - click to enable'}>
+                <Switch
+                  size="sm"
+                  color={rule.enabled ? 'success' : 'neutral'}
+                  checked={rule.enabled}
+                  disabled={blocked || toggling(rule)}
+                  onChange={() => toggleMutation.mutate(rule)}
+                  slotProps={{ input: { 'aria-label': `Enable rule for ${rule.domain}` } }}
+                  data-testid={`partner-rule-toggle-${rule.domain}`}
+                />
+              </Tooltip>
+            )}
+          </AdminPermissionAction>
           {!rule.enabled && <StatusChip tone="neutral" label="Disabled" />}
         </Stack>
       ),
@@ -250,29 +256,60 @@ export default function PartnerRulesSection() {
         <MoreHorizontal size={16} />
       </MenuButton>
       <Menu placement="bottom-end">
-        <MenuItem onClick={() => openForm(rule)} data-testid={`partner-rule-edit-${rule.domain}`}>
-          Edit rule
-        </MenuItem>
+        <AdminPermissionAction requirement="identity:manage">
+          {disabled => (
+            <MenuItem
+              disabled={disabled}
+              onClick={() => openForm(rule)}
+              data-testid={`partner-rule-edit-${rule.domain}`}
+            >
+              Edit rule
+            </MenuItem>
+          )}
+        </AdminPermissionAction>
         {rule.organizationId && (
-          <MenuItem onClick={() => setBackfillTarget(rule)} data-testid={`partner-rule-backfill-${rule.domain}`}>
-            Backfill into organization
-          </MenuItem>
+          <AdminPermissionAction requirement="identity:manage">
+            {disabled => (
+              <MenuItem
+                disabled={disabled}
+                onClick={() => setBackfillTarget(rule)}
+                data-testid={`partner-rule-backfill-${rule.domain}`}
+              >
+                Backfill into organization
+              </MenuItem>
+            )}
+          </AdminPermissionAction>
         )}
-        <MenuItem
-          color="danger"
-          onClick={() => setDeleteTarget(rule)}
-          data-testid={`partner-rule-delete-${rule.domain}`}
-        >
-          Delete rule
-        </MenuItem>
+        <AdminPermissionAction requirement="settings:manage">
+          {disabled => (
+            <MenuItem
+              color="danger"
+              disabled={disabled}
+              onClick={() => setDeleteTarget(rule)}
+              data-testid={`partner-rule-delete-${rule.domain}`}
+            >
+              Delete rule
+            </MenuItem>
+          )}
+        </AdminPermissionAction>
       </Menu>
     </Dropdown>
   );
 
   const addButton = (testId: string, label = 'Add rule', variant: 'solid' | 'outlined' = 'solid') => (
-    <Button variant={variant} startDecorator={<AddIcon />} onClick={() => openForm(null)} data-testid={testId}>
-      {label}
-    </Button>
+    <AdminPermissionAction requirement="identity:manage">
+      {disabled => (
+        <Button
+          variant={variant}
+          startDecorator={<AddIcon />}
+          disabled={disabled}
+          onClick={() => openForm(null)}
+          data-testid={testId}
+        >
+          {label}
+        </Button>
+      )}
+    </AdminPermissionAction>
   );
 
   const matched = backfillPreview?.matched ?? 0;
@@ -308,7 +345,7 @@ export default function PartnerRulesSection() {
         onRetry={() => void refetch()}
         testId="partner-rules-table"
         rowTestId={rule => `partner-rule-row-${rule.domain}`}
-        onRowActivate={rule => openForm(rule)}
+        onRowActivate={canManageIdentity ? rule => openForm(rule) : undefined}
         rowActions={rowActions}
         empty={
           search ? (

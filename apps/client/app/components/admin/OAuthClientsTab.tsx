@@ -69,7 +69,8 @@ import {
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
 import { RowActionsMenu } from './shared/RowActionsMenu';
 import { OAuthClientRolesSection } from './OAuthClientRolesSection';
-import { AdminPermissionAction, useFullAdminOnlyReason } from './shared/MissingPermission';
+import { AdminPermissionAction } from './shared/MissingPermission';
+import { AdminTabAction } from './Models/AdminTabAction';
 import { usersTabLinkSearch } from './Users/usersTabSearch';
 
 type FederatedForm = {
@@ -665,18 +666,16 @@ function ClientRowMenu({
   onRotate,
   onViewUsage,
   onManageRoles,
-  writeBlocked,
 }: {
   client: OAuthClientView;
   onEdit: () => void;
   onRotate: () => void;
   onViewUsage: () => void;
   onManageRoles: () => void;
-  writeBlocked: string | null;
 }) {
   return (
     <RowActionsMenu testId={`oauth-client-actions-${client.clientId}`} ariaLabel={`Actions for ${client.name}`}>
-      <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+      <AdminPermissionAction requirement="identity:manage">
         {disabled => (
           <MenuItem disabled={disabled} onClick={onEdit} data-testid={`oauth-client-edit-${client.clientId}`}>
             Edit client
@@ -686,11 +685,15 @@ function ClientRowMenu({
       <MenuItem onClick={onManageRoles} data-testid={`oauth-client-roles-${client.clientId}`}>
         Manage roles
       </MenuItem>
-      <MenuItem onClick={onViewUsage} data-testid={`oauth-client-usage-${client.clientId}`}>
-        View usage
-      </MenuItem>
+      <AdminTabAction tab={AdminTab.CreditAnalytics}>
+        {disabled => (
+          <MenuItem disabled={disabled} onClick={onViewUsage} data-testid={`oauth-client-usage-${client.clientId}`}>
+            View usage
+          </MenuItem>
+        )}
+      </AdminTabAction>
       {isConfidential(client) && (
-        <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+        <AdminPermissionAction requirement="identity:manage">
           {disabled => (
             <MenuItem disabled={disabled} onClick={onRotate} data-testid={`oauth-client-rotate-${client.clientId}`}>
               Rotate secret
@@ -704,7 +707,6 @@ function ClientRowMenu({
 
 export default function OAuthClientsTab() {
   const queryClient = useQueryClient();
-  const writeBlocked = useFullAdminOnlyReason();
   const navigate = useNavigate();
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState<CreateForm>(emptyCreateForm);
@@ -970,7 +972,7 @@ export default function OAuthClientsTab() {
       label: 'Active',
       width: '5rem',
       render: client => (
-        <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+        <AdminPermissionAction requirement="identity:manage">
           {disabled => (
             <Switch
               size="sm"
@@ -1006,7 +1008,7 @@ export default function OAuthClientsTab() {
           'Apps registered to use "Sign in with Bike4Mind". Each client authenticates at the token endpoint with its secret, and may only redirect to its registered URIs (exact match). Active users counts people who signed in through the app since sign-in tracking began, so it includes existing accounts.'
         }
         actions={
-          <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+          <AdminPermissionAction requirement="identity:manage">
             {disabled => (
               <Button
                 size="sm"
@@ -1046,7 +1048,7 @@ export default function OAuthClientsTab() {
               title="No OAuth clients registered yet"
               description="Register an app to let it offer Sign in with Bike4Mind."
               action={
-                <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+                <AdminPermissionAction requirement="identity:manage">
                   {disabled => (
                     <Button
                       size="sm"
@@ -1070,7 +1072,6 @@ export default function OAuthClientsTab() {
             onEdit={() => openEdit(client)}
             onRotate={() => setRotateTarget(client)}
             onManageRoles={() => setRolesTarget(client)}
-            writeBlocked={writeBlocked}
             onViewUsage={() => {
               useCreditAnalysisStore.getState().openSideApps(client.clientId);
               useAdminModal.getState().setActiveTab(AdminTab.CreditAnalytics);

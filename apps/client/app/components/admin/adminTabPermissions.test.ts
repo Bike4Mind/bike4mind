@@ -28,6 +28,7 @@ describe('canOpenAdminTab', () => {
   it('opens a mapped tab for a delegate holding its permission', () => {
     expect(canOpenAdminTab(delegate('settings:manage'), AdminTab.Modals)).toBe(true);
     expect(canOpenAdminTab(delegate('credits:adjust'), AdminTab.Waitlist)).toBe(true);
+    expect(canOpenAdminTab(delegate('identity:manage'), AdminTab.Waitlist)).toBe(true);
   });
 
   it('keeps unmapped tabs full-admin only, whatever the delegate holds', () => {
@@ -80,8 +81,17 @@ describe('canOpenAdminTab', () => {
     expect(DELEGATED_ADMIN_TAB_PERMISSIONS[AdminTab.Models]).toBe('support:read');
   });
 
+  it('opens Identity providers to a settings manager or an identity manager, and OAuth clients to the latter only', () => {
+    expect(canOpenAdminTab(delegate('identity:manage'), AdminTab.IdentityProviders)).toBe(true);
+    expect(canOpenAdminTab(delegate('support:read', 'users:moderate'), AdminTab.IdentityProviders)).toBe(false);
+    expect(DELEGATED_ADMIN_TAB_PERMISSIONS[AdminTab.IdentityProviders]).toEqual(['settings:manage', 'identity:manage']);
+    expect(canOpenAdminTab(delegate('identity:manage'), AdminTab.OAuthClients)).toBe(true);
+    expect(canOpenAdminTab(delegate('settings:manage', 'support:read'), AdminTab.OAuthClients)).toBe(false);
+    expect(DELEGATED_ADMIN_TAB_PERMISSIONS[AdminTab.OAuthClients]).toBe('identity:manage');
+  });
+
   it('opens the settings-managed operations tabs to a settings manager and not to a support reader', () => {
-    for (const tab of [AdminTab.SystemHealth, AdminTab.IdentityProviders, AdminTab.SlackWorkspaces, AdminTab.Team]) {
+    for (const tab of [AdminTab.SystemHealth, AdminTab.SlackWorkspaces, AdminTab.Team]) {
       expect(canOpenAdminTab(delegate('settings:manage'), tab)).toBe(true);
       expect(canOpenAdminTab(delegate('support:read', 'users:moderate', 'credits:adjust'), tab)).toBe(false);
     }
@@ -258,6 +268,17 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
   ],
   [AdminTab.IdentityProviders, ['GET admin/identity-providers/index.ts', 'GET admin/identity-providers/[id].ts']],
   [
+    AdminTab.OAuthClients,
+    [
+      'GET admin/oauth-clients/index.ts',
+      'GET admin/oauth-clients/stats.ts',
+      'POST admin/oauth-clients/index.ts',
+      'PATCH admin/oauth-clients/[id]/index.ts',
+      'POST admin/oauth-clients/[id]/rotate-secret.ts',
+      'GET admin/oauth-clients/[id]/roles/index.ts',
+    ],
+  ],
+  [
     AdminTab.SlackWorkspaces,
     [
       'GET admin/slack-workspaces.ts',
@@ -429,6 +450,42 @@ it.each(['GET admin/model-logs.ts', 'GET admin/model-logs/[id].ts'])(
     ).toBe(true);
   }
 );
+
+// The Invite Center shows an identity:manage delegate only the Partner signups section, so these two
+// reads must accept it even though the Waitlist tab maps other permissions too.
+it.each(['GET admin/partner-signup-rules/index.ts', 'GET admin/grant-packages/index.ts'])(
+  'serves the Partner signups section to identity:manage alone: %s',
+  entry => {
+    const [method, route] = entry.split(' ');
+    const source = routeSource(route);
+    const declared = declaredRequirement(source, method);
+    expect(declared).toBeDefined();
+    expect(fullAdminMethods(source)).not.toContain(method);
+    expect(fullAdminChecks(source, method)).toEqual([]);
+    expect(meetsAdminPermissionRequirement(delegate('identity:manage'), declared as AdminPermissionRequirement)).toBe(
+      true
+    );
+  }
+);
+
+// These controls are gated on settings:manage in the UI (OAuth role edits, deletes), a stronger permission
+// than their tab's identity:manage, so they are deliberately outside TAB_ROUTES.
+it.each([
+  'POST admin/oauth-clients/[id]/roles/index.ts',
+  'DELETE admin/oauth-clients/[id]/roles/[key].ts',
+  'DELETE admin/identity-providers/[id].ts',
+  'DELETE admin/partner-signup-rules/[id].ts',
+])('declares settings:manage for a control the UI gates on it: %s', entry => {
+  const [method, route] = entry.split(' ');
+  const declared = declaredRequirement(routeSource(route), method);
+  expect(declared).toBeDefined();
+  expect(meetsAdminPermissionRequirement(delegate('settings:manage'), declared as AdminPermissionRequirement)).toBe(
+    true
+  );
+  expect(meetsAdminPermissionRequirement(delegate('identity:manage'), declared as AdminPermissionRequirement)).toBe(
+    false
+  );
+});
 
 describe('canEnterAdminConsole', () => {
   it('admits a full admin and a delegate with a tab to open', () => {

@@ -5,8 +5,7 @@ import { rotateOAuthClientSecret } from '@bike4mind/database';
 import { ApiKeyScope } from '@bike4mind/common';
 
 const handler = adminApi({
-  adminPermissions: { POST: 'settings:manage' },
-  fullAdminMethods: ['POST'],
+  adminPermissions: { POST: 'identity:manage' },
   requiredScopes: [ApiKeyScope.ADMIN],
 }).post(async (req, res) => {
   const { id } = req.query;

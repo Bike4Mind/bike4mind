@@ -343,33 +343,68 @@ describe('IdentityProvidersTab', () => {
 describe('IdentityProvidersTab for a delegated admin', () => {
   beforeEach(() => {
     api.get.mockResolvedValue({ data: [samlIdp, oktaIdp] });
-    signInAs({ isAdmin: false, adminPermissions: ['settings:manage'] });
   });
 
   const expectBlocked = (control: HTMLElement) => {
     expect(control).toHaveProperty('disabled', true);
     expect(control.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
-      'Only full administrators can perform this action'
+      'Missing permission: identity:manage'
     );
   };
 
-  it('disables add and edit, which need a full admin, and keeps delete and SP metadata open', async () => {
-    renderTab();
-    expectBlocked(await screen.findByTestId('identity-provider-add-btn'));
+  describe('holding settings:manage only', () => {
+    beforeEach(() => signInAs({ isAdmin: false, adminPermissions: ['settings:manage'] }));
 
-    fireEvent.click(await screen.findByTestId(`identity-provider-actions-${samlIdp.id}`));
-    const edit = await screen.findByTestId(`identity-provider-edit-${samlIdp.id}`);
-    expect(edit.getAttribute('aria-disabled')).toBe('true');
-    expect(edit.closest('[data-testid="admin-missing-permission-action"]')).not.toBeNull();
-    expect(screen.getByTestId(`identity-provider-delete-${samlIdp.id}`).getAttribute('aria-disabled')).not.toBe('true');
-    expect(screen.getByTestId(`identity-provider-sp-metadata-${samlIdp.id}`).getAttribute('aria-disabled')).not.toBe(
-      'true'
-    );
+    it('disables add and edit, which need identity:manage, and keeps delete and SP metadata open', async () => {
+      renderTab();
+      expectBlocked(await screen.findByTestId('identity-provider-add-btn'));
+
+      fireEvent.click(await screen.findByTestId(`identity-provider-actions-${samlIdp.id}`));
+      const edit = await screen.findByTestId(`identity-provider-edit-${samlIdp.id}`);
+      expect(edit.getAttribute('aria-disabled')).toBe('true');
+      expect(edit.closest('[data-testid="admin-missing-permission-action"]')).not.toBeNull();
+      expect(screen.getByTestId(`identity-provider-delete-${samlIdp.id}`).getAttribute('aria-disabled')).not.toBe(
+        'true'
+      );
+      expect(screen.getByTestId(`identity-provider-sp-metadata-${samlIdp.id}`).getAttribute('aria-disabled')).not.toBe(
+        'true'
+      );
+    });
+
+    it('disables the empty-state add action', async () => {
+      api.get.mockResolvedValue({ data: [] });
+      renderTab();
+      expectBlocked(await screen.findByTestId('identity-provider-empty-add-btn'));
+    });
   });
 
-  it('disables the empty-state add action', async () => {
-    api.get.mockResolvedValue({ data: [] });
-    renderTab();
-    expectBlocked(await screen.findByTestId('identity-provider-empty-add-btn'));
+  describe('holding identity:manage', () => {
+    beforeEach(() => signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] }));
+
+    it('enables add and edit', async () => {
+      renderTab();
+      expect(await screen.findByTestId('identity-provider-add-btn')).toHaveProperty('disabled', false);
+
+      fireEvent.click(await screen.findByTestId(`identity-provider-actions-${samlIdp.id}`));
+      const edit = await screen.findByTestId(`identity-provider-edit-${samlIdp.id}`);
+      expect(edit.getAttribute('aria-disabled')).not.toBe('true');
+      expect(edit.closest('[data-testid="admin-missing-permission-action"]')).toBeNull();
+    });
+
+    it('enables the empty-state add action', async () => {
+      api.get.mockResolvedValue({ data: [] });
+      renderTab();
+      expect(await screen.findByTestId('identity-provider-empty-add-btn')).toHaveProperty('disabled', false);
+    });
+
+    it('blocks delete with a settings:manage reason', async () => {
+      renderTab();
+      fireEvent.click(await screen.findByTestId(`identity-provider-actions-${samlIdp.id}`));
+      const del = await screen.findByTestId(`identity-provider-delete-${samlIdp.id}`);
+      expect(del.getAttribute('aria-disabled')).toBe('true');
+      expect(del.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
+        'Missing permission: settings:manage'
+      );
+    });
   });
 });

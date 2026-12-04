@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { IPartnerSignupRuleDocument } from '@bike4mind/common';
+import { useUser } from '@client/app/contexts/UserContext';
 import { SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 
 const api = vi.hoisted(() => ({
@@ -60,7 +61,12 @@ const cappedPackage = {
   active: true,
 };
 
+type CurrentUser = ReturnType<typeof useUser.getState>['currentUser'];
+const signInAs = (user: { isAdmin: boolean; adminPermissions?: string[] }) =>
+  useUser.setState({ currentUser: user as CurrentUser });
+
 beforeEach(() => {
+  signInAs({ isAdmin: true });
   packageApi.fetchGrantPackages.mockResolvedValue({
     data: [cappedPackage],
     meta: { total: 1, page: 1, limit: 100, totalPages: 1 },
@@ -420,5 +426,65 @@ describe('PartnerRulesSection admin frame', () => {
     // userEvent refuses pointer-events:none targets; a real click on the disabled switch lands on its ancestors.
     fireEvent.click(screen.getByTestId('partner-rule-toggle-partner.com'));
     expect(screen.queryByTestId('partner-rule-modal')).not.toBeInTheDocument();
+  });
+});
+
+describe('PartnerRulesSection for a delegated admin', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.searchOrganizations.mockResolvedValue([]);
+    api.fetchPartnerSignupRules.mockResolvedValue(listOf([makeRule({ organizationId: 'org1' })]));
+  });
+
+  it('blocks create, edit, toggle and backfill without identity:manage', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['settings:manage', 'support:read'] });
+    renderTab();
+
+    expect(await screen.findByTestId('partner-rule-add-btn')).toHaveProperty('disabled', true);
+    expect(
+      (await screen.findByTestId('partner-rule-toggle-partner.com')).closest(
+        '[data-testid="admin-missing-permission-action"]'
+      )
+    ).not.toBeNull();
+    await openRowMenu('partner.com');
+    expect((await screen.findByTestId('partner-rule-edit-partner.com')).getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByTestId('partner-rule-backfill-partner.com').getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('enables create, edit and backfill with identity:manage', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
+    renderTab();
+
+    expect(await screen.findByTestId('partner-rule-add-btn')).toHaveProperty('disabled', false);
+    await openRowMenu('partner.com');
+    expect((await screen.findByTestId('partner-rule-edit-partner.com')).getAttribute('aria-disabled')).not.toBe('true');
+    expect(screen.getByTestId('partner-rule-backfill-partner.com').getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  it('blocks delete with a settings:manage reason but keeps the toggle enabled for identity:manage alone', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
+    renderTab();
+
+    const toggle = await screen.findByTestId('partner-rule-toggle-partner.com');
+    expect(toggle.closest('[data-testid="admin-missing-permission-action"]')).toBeNull();
+    await openRowMenu('partner.com');
+    const del = await screen.findByTestId('partner-rule-delete-partner.com');
+    expect(del.getAttribute('aria-disabled')).toBe('true');
+    expect(del.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
+      'Missing permission: settings:manage'
+    );
+  });
+
+  it('does not open the editor from a row click and leaves delete enabled for settings:manage alone', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['settings:manage'] });
+    renderTab();
+
+    const row = await screen.findByTestId('partner-rule-row-partner.com');
+    await userEvent.click(within(row).getByText('partner.com', { exact: true }));
+    expect(screen.queryByTestId('partner-rule-modal')).not.toBeInTheDocument();
+    await openRowMenu('partner.com');
+    expect((await screen.findByTestId('partner-rule-delete-partner.com')).getAttribute('aria-disabled')).not.toBe(
+      'true'
+    );
   });
 });

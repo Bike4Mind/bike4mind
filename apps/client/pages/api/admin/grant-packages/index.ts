@@ -57,7 +57,7 @@ async function withUsage(rows: ListedPackage[]) {
 }
 
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read', POST: 'settings:manage' },
+  adminPermissions: { GET: ['support:read', 'identity:manage'], POST: 'settings:manage' },
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
 })
