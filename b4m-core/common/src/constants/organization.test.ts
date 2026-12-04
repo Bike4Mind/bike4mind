@@ -189,14 +189,12 @@ describe('canAssignOrgRole', () => {
     expect(canAssignOrgRole(actor, roles, target, role)).toBe(expected);
   });
 
-  it('lets an orgs:manage delegate assign any assignable role, and no other delegate', () => {
+  it('lets an orgs:manage delegate assign no role, so it cannot hand out team permissions', () => {
     const delegate = { id: 'outsider', adminPermissions: ['orgs:manage'] };
-    expect(canAssignOrgRole(delegate, roles, 'member', 'billingManager')).toBe(true);
-    expect(canAssignOrgRole(delegate, roles, 'manager-2', 'member')).toBe(true);
-    expect(canAssignOrgRole(delegate, roles, 'owner', 'member')).toBe(false);
-    expect(canAssignOrgRole({ id: 'outsider', adminPermissions: ['users:moderate'] }, roles, 'member', 'manager')).toBe(
-      false
-    );
+    expect(canAssignOrgRole(delegate, roles, 'member', 'manager')).toBe(false);
+    expect(canAssignOrgRole(delegate, roles, 'member', 'billingManager')).toBe(false);
+    expect(canAssignOrgRole(delegate, roles, 'manager-2', 'member')).toBe(false);
+    expect(canAssignOrgRole({ ...delegate, id: 'member' }, roles, 'member', 'manager')).toBe(false);
   });
 
   it('never assigns a role to the owner or to someone off the roster', () => {

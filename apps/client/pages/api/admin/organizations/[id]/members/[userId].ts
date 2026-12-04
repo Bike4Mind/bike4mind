@@ -60,6 +60,8 @@ const loadMembership = async (organizationId: string, userId: string) => {
 const handler = adminApi({
   auth: 'jwtOnly',
   adminPermissions: { DELETE: 'orgs:manage', PATCH: 'orgs:manage' },
+  // A role grants the team's billing, keys or content, which orgs:manage alone must not hand out.
+  fullAdminMethods: ['PATCH'],
 })
   .delete(async (req, res) => {
     const { organizationId, userId } = readParams(req);

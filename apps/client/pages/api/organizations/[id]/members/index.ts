@@ -22,6 +22,7 @@ import {
   organizationRosterScope,
   toSafeUser,
   toSafeUsers,
+  orgViewerOf,
   toSafeOrganization,
   safeUserResponseSchema,
   safeUsersResponseSchema,
@@ -162,7 +163,7 @@ const handler = baseApi()
       { ability: req.ability, organizationAuditActorUserId: req.user.impersonatedBy ?? req.user.id }
     );
 
-    return res.json(toSafeOrganization(organization, { userId: req.user.id, isAdmin: req.user.isAdmin }));
+    return res.json(toSafeOrganization(organization, orgViewerOf(req.user)));
   });
 
 export const config = {

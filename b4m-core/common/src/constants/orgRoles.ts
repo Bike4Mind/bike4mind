@@ -116,11 +116,11 @@ export const orgMemberHasPermission = (org: OrgRoleSubject, userId: string, perm
 
 /**
  * Platform roster authority: a full admin, or a delegated admin holding `orgs:manage`. On every org it stands
- * in for `manageMembers` and for the owner's say over role holders (canRevokeOrgMember, canAssignOrgRole);
- * it never confers billing, keys, integrations, content, audit or the owner's own acts.
+ * in for `manageMembers`, and for the owner's say over removing role holders (canRevokeOrgMember). It never
+ * assigns roles, moves content, or confers billing, keys, integrations, audit or the owner's own acts; the
+ * `manageMembers` gates that would otherwise let it ask hasTeamOrgPermission instead.
  */
-export const isPlatformRosterAdmin = (actor: OrgPermissionActor): boolean =>
-  actor.isAdmin === true || hasAdminPermission(actor, 'orgs:manage');
+export const isPlatformRosterAdmin = (actor: OrgPermissionActor): boolean => hasAdminPermission(actor, 'orgs:manage');
 
 /**
  * May this actor exercise `permission` on the org? A platform admin holds every permission; an `orgs:manage`
@@ -130,3 +130,15 @@ export const hasOrgPermission = (actor: OrgPermissionActor, org: OrgRoleSubject,
   actor.isAdmin === true ||
   (permission === 'manageMembers' && isPlatformRosterAdmin(actor)) ||
   orgMemberHasPermission(org, actor.id, permission);
+
+/**
+ * hasOrgPermission without the `orgs:manage` arm: a full admin or the actor's own team role. For acts a
+ * `manageMembers` holder can do that reach past the roster (assigning roles, transferring a member's
+ * content, sharing projects into groups, domain claims), so a roster delegate cannot use them to give
+ * itself, or another account, more than membership.
+ */
+export const hasTeamOrgPermission = (
+  actor: OrgPermissionActor,
+  org: OrgRoleSubject,
+  permission: OrgPermission
+): boolean => actor.isAdmin === true || orgMemberHasPermission(org, actor.id, permission);

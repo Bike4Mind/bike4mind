@@ -206,6 +206,18 @@ describe('OrganizationProfileUpdated - orgs:manage delegate', () => {
     expect(screen.getByTestId('admin-missing-permission-state')).toBeInTheDocument();
   });
 
+  it('disables the profile and credits inputs, which only a full admin may change', () => {
+    renderModal(makeOrg({ currentCredits: 5 }));
+    for (const id of [
+      'org-profile-name-input',
+      'org-profile-billing-contact-input',
+      'org-profile-description-input',
+      'org-profile-credits-input',
+    ]) {
+      expect(screen.getByTestId(id)).toBeDisabled();
+    }
+  });
+
   it('disables the profile save and the credits adjustment', () => {
     renderModal(makeOrg({ currentCredits: 5 }));
     fireEvent.change(screen.getByTestId('org-profile-credits-input'), { target: { value: '9' } });

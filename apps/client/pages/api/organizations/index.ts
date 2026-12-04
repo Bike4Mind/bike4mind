@@ -1,7 +1,7 @@
 // GET /api/organizations
 // Index route to get all organizations
 
-import { ApiKeyScope, hasAdminPermission } from '@bike4mind/common';
+import { ApiKeyScope, ForbiddenError, hasAdminPermission, isFullAdmin } from '@bike4mind/common';
 import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -16,6 +16,8 @@ import { requireAdminPermission } from '@server/middlewares/adminApi';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { attachOrganizationLogos } from '@server/organizations/attachOrganizationLogos';
 import { recordOrganizationRead } from '@server/utils/orgReadAudit';
+
+const FULL_ADMIN_CREATE_FIELDS = ['seats', 'billingOwnerId', 'personal'] as const;
 
 const handler = baseApi({
   requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.ADMIN],
@@ -54,6 +56,11 @@ const handler = baseApi({
     // admin panel's Create Organization action; gate the route so a stray authenticated caller
     // can't create an org and silently move their own spend onto an unfunded balance.
     requireAdminPermission(req, 'orgs:manage');
+    // Seats are a credits:adjust decision, and a billing owner or personal org re-points another
+    // account's billing, so a delegate creates a plain organization it owns.
+    if (!isFullAdmin(req.user) && FULL_ADMIN_CREATE_FIELDS.some(field => req.body?.[field] !== undefined)) {
+      throw new ForbiddenError(`Only full administrators can set ${FULL_ADMIN_CREATE_FIELDS.join(', ')}`);
+    }
 
     const organization = await createOrganization(
       req.user,
