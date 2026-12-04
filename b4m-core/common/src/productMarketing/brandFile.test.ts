@@ -83,4 +83,36 @@ describe('ProductBrandFrontmatterSchema', () => {
   it('refuses a non-hex color', () => {
     expect(ProductBrandFrontmatterSchema.safeParse({ ...minimal, colors: { primary: 'red' } }).success).toBe(false);
   });
+
+  it.each(['https://attacker.example/login', '//attacker.example/login', 'login', '/\\attacker.example'])(
+    'refuses a login.path that can leave the run origin: %s',
+    path => {
+      const result = ProductBrandFrontmatterSchema.safeParse({
+        ...minimal,
+        login: { kind: 'form', path, userEnv: 'DEMO_USER', passwordEnv: 'DEMO_PASSWORD' },
+      });
+      expect(result.success).toBe(false);
+    }
+  );
+
+  it.each(['//host', 'https://attacker.example/health', '/\\host'])(
+    'refuses a run.readyPath that can leave the run origin: %s',
+    readyPath => {
+      expect(
+        ProductBrandFrontmatterSchema.safeParse({
+          ...minimal,
+          run: { start: 'pnpm dev', url: 'http://localhost:3000', readyPath },
+        }).success
+      ).toBe(false);
+    }
+  );
+
+  it('accepts same-origin paths for login.path and run.readyPath', () => {
+    const result = ProductBrandFrontmatterSchema.safeParse({
+      ...minimal,
+      run: { start: 'pnpm dev', url: 'http://localhost:3000', readyPath: '/health' },
+      login: { kind: 'form', path: '/login', userEnv: 'DEMO_USER', passwordEnv: 'DEMO_PASSWORD' },
+    });
+    expect(result.success).toBe(true);
+  });
 });

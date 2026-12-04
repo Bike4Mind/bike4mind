@@ -18,6 +18,13 @@ const commandSchema = z
   .max(500)
   .refine(value => !/[\r\n]/.test(value), 'Commands must be a single line');
 
+// Same-origin absolute path: one leading "/", no scheme-relative "//", no backslash (URL parsers treat it as "/").
+// Resolving it against run.url can therefore never leave the local origin.
+const sameOriginPathSchema = z
+  .string()
+  .max(300)
+  .regex(/^\/(?![/\\])[^\\]*$/, 'Must be an absolute path on the same origin, e.g. /login');
+
 const fontFamilySchema = z.string().min(1).max(100);
 
 // Repo-relative only: it is resolved against the product repo root.
@@ -48,7 +55,7 @@ const loginSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('none') }),
   z.strictObject({
     kind: z.literal('form'),
-    path: z.string().min(1).max(300),
+    path: sameOriginPathSchema,
     userEnv: z.string().regex(ENV_VAR_NAME, 'Name an environment variable, not a literal value'),
     passwordEnv: z.string().regex(ENV_VAR_NAME, 'Name an environment variable, not a literal value'),
   }),
@@ -90,7 +97,7 @@ export const ProductBrandFrontmatterSchema = z.strictObject({
     install: commandSchema.optional(),
     start: commandSchema,
     url: localUrlSchema,
-    readyPath: z.string().startsWith('/').max(300).optional(),
+    readyPath: sameOriginPathSchema.optional(),
     timeoutSec: z.number().int().min(5).max(600).default(120),
   }),
   login: loginSchema,
