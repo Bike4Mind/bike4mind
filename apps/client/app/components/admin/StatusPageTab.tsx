@@ -61,6 +61,15 @@ const VIEW_LABELS: Record<IncidentListState, string> = {
   all: 'All',
 };
 
+const EMPTY_TITLES: Record<IncidentListState, string> = {
+  active: 'No active incidents',
+  draft: 'No draft incidents',
+  scheduled: 'No scheduled incidents',
+  resolved: 'No resolved incidents',
+  retracted: 'No retracted incidents',
+  all: 'No incidents yet',
+};
+
 const ACTIONS_BY_LIFECYCLE: Record<IncidentLifecycle, readonly IncidentDialogMode[]> = {
   draft: ['publish', 'note', 'retract'],
   open: ['update', 'resolve', 'note', 'retract'],
@@ -366,7 +375,7 @@ export default function StatusPageTab() {
             rowActions={row => incidentMenu(row, 'status-incident-actions')}
             empty={
               <EmptyState
-                title={`No ${VIEW_LABELS[view].toLowerCase()} incidents`}
+                title={EMPTY_TITLES[view]}
                 action={
                   <AdminPermissionAction requirement="status:manage">
                     {disabled => (
