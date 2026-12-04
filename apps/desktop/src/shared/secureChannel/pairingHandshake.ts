@@ -26,19 +26,13 @@ function failClosed<T>(handshake: HandshakeState, step: () => T): T {
   }
 }
 
-function pairingHandshake(
-  initiator: boolean,
-  staticPrivateKey: Uint8Array,
-  psk: Uint8Array,
-  fixedEphemeralPrivateKeyForTesting: Uint8Array | undefined
-): HandshakeState {
+function pairingHandshake(initiator: boolean, staticPrivateKey: Uint8Array, psk: Uint8Array): HandshakeState {
   return new HandshakeState({
     pattern: 'XXpsk3',
     initiator,
     prologue: utf8(PAIRING_PROLOGUE),
     staticPrivateKey,
     psk,
-    fixedEphemeralPrivateKeyForTesting,
   });
 }
 
@@ -48,8 +42,6 @@ export type PairingInitiatorOptions = {
   psk: Uint8Array;
   /** The responder's public key as the pairing code states it (`k`). */
   expectedResponderKey: Uint8Array;
-  /** TESTS AND VECTORS ONLY. See `HandshakeOptions.fixedEphemeralPrivateKeyForTesting`. */
-  fixedEphemeralPrivateKeyForTesting?: Uint8Array;
 };
 
 export class PairingInitiatorHandshake {
@@ -61,12 +53,7 @@ export class PairingInitiatorHandshake {
     if (options.expectedResponderKey.byteLength !== KEY_BYTES)
       throw new TypeError('expectedResponderKey must be 32 bytes');
     this.expectedResponderKey = Uint8Array.from(options.expectedResponderKey);
-    this.handshake = pairingHandshake(
-      true,
-      options.staticPrivateKey,
-      options.psk,
-      options.fixedEphemeralPrivateKeyForTesting
-    );
+    this.handshake = pairingHandshake(true, options.staticPrivateKey, options.psk);
   }
 
   /** Message 1. */
@@ -109,8 +96,6 @@ export class PairingInitiatorHandshake {
 export type PairingResponderOptions = {
   staticPrivateKey: Uint8Array;
   psk: Uint8Array;
-  /** TESTS AND VECTORS ONLY. See `HandshakeOptions.fixedEphemeralPrivateKeyForTesting`. */
-  fixedEphemeralPrivateKeyForTesting?: Uint8Array;
 };
 
 /**
@@ -122,12 +107,7 @@ export class PairingResponderHandshake {
   private step: 'hello' | 'finish' | 'done' = 'hello';
 
   constructor(options: PairingResponderOptions) {
-    this.handshake = pairingHandshake(
-      false,
-      options.staticPrivateKey,
-      options.psk,
-      options.fixedEphemeralPrivateKeyForTesting
-    );
+    this.handshake = pairingHandshake(false, options.staticPrivateKey, options.psk);
   }
 
   /** Reads message 1 and returns message 2. */

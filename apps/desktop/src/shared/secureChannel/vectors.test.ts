@@ -30,6 +30,7 @@ import { CipherState, HandshakeState, type HandshakePattern } from './noise';
 import { PairingInitiatorHandshake, PairingResponderHandshake } from './pairingHandshake';
 import { relayPrologue, RelayClientHandshake, RelayHostHandshake, type HostTrust } from './relayHandshake';
 import { openSealedMessage, sealMessage } from './sealed';
+import { withFixedEphemeral } from './testing';
 
 function expectError(action: () => unknown, code: SecureChannelErrorCode): void {
   let caught: unknown;
@@ -61,29 +62,35 @@ function relayClient(
         ? undefined
         : bytes(vector.hostStaticPublic)
       : (overrides.pinnedHostKey ?? undefined);
-  return new RelayClientHandshake({
-    hostId: vector.hostId,
-    staticPrivateKey: bytes(vector.clientStatic),
-    deviceId: identity.deviceId,
-    deviceName: identity.deviceName,
-    pinnedHostKey: pinned,
-    intro:
-      vector.introSecretId && vector.introSecret
-        ? { introSecretId: vector.introSecretId, introSecret: bytes(vector.introSecret) }
-        : undefined,
-    versions: overrides.versions ?? vector.clientVersions,
-    fixedEphemeralPrivateKeyForTesting: bytes(vector.clientEphemeral),
-  });
+  return withFixedEphemeral(
+    bytes(vector.clientEphemeral),
+    () =>
+      new RelayClientHandshake({
+        hostId: vector.hostId,
+        staticPrivateKey: bytes(vector.clientStatic),
+        deviceId: identity.deviceId,
+        deviceName: identity.deviceName,
+        pinnedHostKey: pinned,
+        intro:
+          vector.introSecretId && vector.introSecret
+            ? { introSecretId: vector.introSecretId, introSecret: bytes(vector.introSecret) }
+            : undefined,
+        versions: overrides.versions ?? vector.clientVersions,
+      })
+  );
 }
 
 function relayHost(vector: RelayVector, hostId = vector.hostId): RelayHostHandshake {
-  return new RelayHostHandshake({
-    hostId,
-    staticPrivateKey: bytes(vector.hostStatic),
-    hostName: hostNameOf(vector),
-    versions: vector.hostVersions,
-    fixedEphemeralPrivateKeyForTesting: bytes(vector.hostEphemeral),
-  });
+  return withFixedEphemeral(
+    bytes(vector.hostEphemeral),
+    () =>
+      new RelayHostHandshake({
+        hostId,
+        staticPrivateKey: bytes(vector.hostStatic),
+        hostName: hostNameOf(vector),
+        versions: vector.hostVersions,
+      })
+  );
 }
 
 function hostIntroFor(vector: RelayVector, introSecretId: string | undefined): Uint8Array | undefined {
@@ -140,14 +147,17 @@ describe('secure channel vectors', () => {
         const pattern: HandshakePattern = vector.protocolName.includes('XXpsk3') ? 'XXpsk3' : 'XX';
         const make = (initiator: boolean): HandshakeState => {
           const psks = initiator ? vector.initPsks : vector.respPsks;
-          return new HandshakeState({
-            pattern,
-            initiator,
-            prologue: bytes(initiator ? vector.initPrologue : vector.respPrologue),
-            staticPrivateKey: bytes(initiator ? vector.initStatic : vector.respStatic),
-            psk: psks.length > 0 ? bytes(psks[0]) : undefined,
-            fixedEphemeralPrivateKeyForTesting: bytes(initiator ? vector.initEphemeral : vector.respEphemeral),
-          });
+          return withFixedEphemeral(
+            bytes(initiator ? vector.initEphemeral : vector.respEphemeral),
+            () =>
+              new HandshakeState({
+                pattern,
+                initiator,
+                prologue: bytes(initiator ? vector.initPrologue : vector.respPrologue),
+                staticPrivateKey: bytes(initiator ? vector.initStatic : vector.respStatic),
+                psk: psks.length > 0 ? bytes(psks[0]) : undefined,
+              })
+          );
         };
         const initiator = make(true);
         const responder = make(false);
@@ -186,17 +196,23 @@ describe('secure channel vectors', () => {
   describe('pairing handshakes', () => {
     it.each(vectors.pairingHandshakes.map(vector => [vector.id, vector] as const))('%s', (_id, vector) => {
       expect(text(vector.prologue)).toBe('b4m-pair/1');
-      const initiator = new PairingInitiatorHandshake({
-        staticPrivateKey: bytes(vector.initiatorStatic),
-        psk: bytes(vector.psk),
-        expectedResponderKey: bytes(vector.responderStaticPublic),
-        fixedEphemeralPrivateKeyForTesting: bytes(vector.initiatorEphemeral),
-      });
-      const responder = new PairingResponderHandshake({
-        staticPrivateKey: bytes(vector.responderStatic),
-        psk: bytes(vector.psk),
-        fixedEphemeralPrivateKeyForTesting: bytes(vector.responderEphemeral),
-      });
+      const initiator = withFixedEphemeral(
+        bytes(vector.initiatorEphemeral),
+        () =>
+          new PairingInitiatorHandshake({
+            staticPrivateKey: bytes(vector.initiatorStatic),
+            psk: bytes(vector.psk),
+            expectedResponderKey: bytes(vector.responderStaticPublic),
+          })
+      );
+      const responder = withFixedEphemeral(
+        bytes(vector.responderEphemeral),
+        () =>
+          new PairingResponderHandshake({
+            staticPrivateKey: bytes(vector.responderStatic),
+            psk: bytes(vector.psk),
+          })
+      );
       const message1 = initiator.writeHello();
       expect(hex(message1)).toBe(vector.messages[0].ciphertext);
       const message2 = responder.readHello(message1);
@@ -302,13 +318,14 @@ describe('secure channel vectors', () => {
 
   describe('sealed messages', () => {
     it.each(vectors.sealed.map(vector => [vector.id, vector] as const))('%s', (_id, vector) => {
-      const sealed = sealMessage({
-        hostId: vector.hostId,
-        hostStaticPrivateKey: bytes(vector.hostStatic),
-        recipientPublicKey: bytes(vector.recipientPublicKey),
-        plaintext: bytes(vector.plaintext),
-        fixedEphemeralPrivateKeyForTesting: bytes(vector.ephemeral),
-      });
+      const sealed = withFixedEphemeral(bytes(vector.ephemeral), () =>
+        sealMessage({
+          hostId: vector.hostId,
+          hostStaticPrivateKey: bytes(vector.hostStatic),
+          recipientPublicKey: bytes(vector.recipientPublicKey),
+          plaintext: bytes(vector.plaintext),
+        })
+      );
       expect(hex(sealed)).toBe(vector.sealed);
       const opened = openSealedMessage({
         hostId: vector.hostId,
@@ -325,17 +342,23 @@ describe('secure channel vectors', () => {
 
     it.each(vectors.failures.handshake.map(vector => [vector.id, vector] as const))('%s', (_id, failure) => {
       if (failure.handshake === 'pairing') {
-        const initiator = new PairingInitiatorHandshake({
-          staticPrivateKey: bytes(pairingVector.initiatorStatic),
-          psk: bytes(pairingVector.psk),
-          expectedResponderKey: bytes(failure.expectedResponderKey ?? pairingVector.responderStaticPublic),
-          fixedEphemeralPrivateKeyForTesting: bytes(pairingVector.initiatorEphemeral),
-        });
-        const responder = new PairingResponderHandshake({
-          staticPrivateKey: bytes(pairingVector.responderStatic),
-          psk: bytes(failure.responderPsk ?? pairingVector.psk),
-          fixedEphemeralPrivateKeyForTesting: bytes(pairingVector.responderEphemeral),
-        });
+        const initiator = withFixedEphemeral(
+          bytes(pairingVector.initiatorEphemeral),
+          () =>
+            new PairingInitiatorHandshake({
+              staticPrivateKey: bytes(pairingVector.initiatorStatic),
+              psk: bytes(pairingVector.psk),
+              expectedResponderKey: bytes(failure.expectedResponderKey ?? pairingVector.responderStaticPublic),
+            })
+        );
+        const responder = withFixedEphemeral(
+          bytes(pairingVector.responderEphemeral),
+          () =>
+            new PairingResponderHandshake({
+              staticPrivateKey: bytes(pairingVector.responderStatic),
+              psk: bytes(failure.responderPsk ?? pairingVector.psk),
+            })
+        );
         const message2 = responder.readHello(initiator.writeHello());
         if (failure.side === 'initiator') {
           expectError(() => initiator.readResponderHello(message2), failure.error!);

@@ -18,6 +18,10 @@ vectors for this suite after replaying each one through snow.
   JSON: message 1 (cleartext, hashed) `{v:[versions], introSecretId?}`; message 2
   `{v, hostName, introSecretId?, intro?}` (`intro` base64url, no padding); message 3
   `{deviceId, deviceName}`. Unknown fields are ignored.
+- `introSecretId` (cleartext in message 1) is sent while the client has not yet pinned this host,
+  or on exactly one retry after a `hostKeyChanged` failure, so a reinstalled host can present an
+  intro for its new key. The channel module sends it whenever its caller passes one; the client
+  callers (Desktop, iOS, Android) enforce the rule.
 - Trust: the client accepts the host key if it equals the pinned key, or if
   `intro == HMAC-SHA256(introSecret, "b4m-intro/1" || hostId || hostPublicKey)` for the intro it
   asked for. The host accepts the client key only if it equals the key stored for `deviceId`.
@@ -34,6 +38,10 @@ vectors for this suite after replaying each one through snow.
   cipher. The nonce is not reset.
 - Any failure on receive closes the channel; there is no resynchronisation.
 - Sealed message: see `sealed` below.
+- Ephemeral keys are always fresh random keys. Reproducing a vector needs the vector's fixed
+  ephemeral key; in the TypeScript implementation only the test-only `secureChannel/testing.ts`
+  (`withFixedEphemeral`) can supply one, and a guard test keeps it out of production code. Other
+  platforms should likewise keep that hook out of their public API.
 - All-zero X25519 outputs are refused everywhere.
 
 ## Conventions

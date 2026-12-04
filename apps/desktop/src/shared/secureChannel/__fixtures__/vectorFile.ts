@@ -9,6 +9,7 @@ import { SecureChannel } from '../channel';
 import type { SecureChannelErrorCode } from '../errors';
 import { CipherState, HandshakeState } from '../noise';
 import type { HostTrust } from '../relayHandshake';
+import { withFixedEphemeral } from '../testing';
 
 export type Message = { payload: string; ciphertext: string };
 export type PublishedVector = {
@@ -201,13 +202,16 @@ export function rawRelayChannels(vector: RelayVector): {
   hostReceive: CipherState;
 } {
   const make = (initiator: boolean): HandshakeState =>
-    new HandshakeState({
-      pattern: 'XX',
-      initiator,
-      prologue: bytes(vector.prologue),
-      staticPrivateKey: bytes(initiator ? vector.clientStatic : vector.hostStatic),
-      fixedEphemeralPrivateKeyForTesting: bytes(initiator ? vector.clientEphemeral : vector.hostEphemeral),
-    });
+    withFixedEphemeral(
+      bytes(initiator ? vector.clientEphemeral : vector.hostEphemeral),
+      () =>
+        new HandshakeState({
+          pattern: 'XX',
+          initiator,
+          prologue: bytes(vector.prologue),
+          staticPrivateKey: bytes(initiator ? vector.clientStatic : vector.hostStatic),
+        })
+    );
   const client = make(true);
   const host = make(false);
   host.readMessage(client.writeMessage(bytes(vector.messages[0].payload)));

@@ -108,8 +108,6 @@ export type RelayClientOptions = {
    */
   intro?: { introSecretId: string; introSecret: Uint8Array };
   versions?: readonly number[];
-  /** TESTS AND VECTORS ONLY. See `HandshakeOptions.fixedEphemeralPrivateKeyForTesting`. */
-  fixedEphemeralPrivateKeyForTesting?: Uint8Array;
 };
 
 export type RelayClientResult = {
@@ -140,7 +138,6 @@ export class RelayClientHandshake {
       initiator: true,
       prologue: relayPrologue(options.hostId),
       staticPrivateKey: options.staticPrivateKey,
-      fixedEphemeralPrivateKeyForTesting: options.fixedEphemeralPrivateKeyForTesting,
     });
   }
 
@@ -203,8 +200,6 @@ export type RelayHostOptions = {
   staticPrivateKey: Uint8Array;
   hostName: string;
   versions?: readonly number[];
-  /** TESTS AND VECTORS ONLY. See `HandshakeOptions.fixedEphemeralPrivateKeyForTesting`. */
-  fixedEphemeralPrivateKeyForTesting?: Uint8Array;
 };
 
 export type ClientHello = {
@@ -242,7 +237,6 @@ export class RelayHostHandshake {
       initiator: false,
       prologue: relayPrologue(options.hostId),
       staticPrivateKey: options.staticPrivateKey,
-      fixedEphemeralPrivateKeyForTesting: options.fixedEphemeralPrivateKeyForTesting,
     });
   }
 

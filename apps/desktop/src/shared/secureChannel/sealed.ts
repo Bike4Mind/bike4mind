@@ -13,6 +13,7 @@
  * Freshness (`at`) and duplicate (`hostId`, `itemId`) checks belong to the receiver's payload layer.
  */
 import { KEY_BYTES, SEALED_LABEL, SEALED_OVERHEAD_BYTES } from './constants';
+import { captureEphemeralSource } from './ephemeral';
 import { SecureChannelError } from './errors';
 import { hostIdBytes } from './intro';
 import {
@@ -20,7 +21,6 @@ import {
   aeadEncrypt,
   concatBytes,
   dh,
-  generateKeyPair,
   hkdfSha256,
   keyPairFromPrivateKey,
   utf8,
@@ -63,15 +63,11 @@ export type SealOptions = {
   hostStaticPrivateKey: Uint8Array;
   recipientPublicKey: Uint8Array;
   plaintext: Uint8Array;
-  /** TESTS AND VECTORS ONLY: reusing an ephemeral key with the same parties reuses the key and nonce. */
-  fixedEphemeralPrivateKeyForTesting?: Uint8Array;
 };
 
 export function sealMessage(options: SealOptions): Uint8Array {
   const host = keyPairFromPrivateKey(options.hostStaticPrivateKey);
-  const ephemeral: KeyPair = options.fixedEphemeralPrivateKeyForTesting
-    ? keyPairFromPrivateKey(options.fixedEphemeralPrivateKeyForTesting)
-    : generateKeyPair();
+  const ephemeral: KeyPair = captureEphemeralSource()();
   try {
     const key = sealedKey(
       options.hostId,

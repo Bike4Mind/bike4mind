@@ -12,13 +12,13 @@ import {
   PSK_BYTES,
   TAG_BYTES,
 } from './constants';
+import { captureEphemeralSource, type EphemeralKeySource } from './ephemeral';
 import { SecureChannelError } from './errors';
 import {
   aeadDecrypt,
   aeadEncrypt,
   concatBytes,
   dh,
-  generateKeyPair,
   keyPairFromPrivateKey,
   noiseHkdf,
   sha256,
@@ -180,11 +180,6 @@ export type HandshakeOptions = {
   staticPrivateKey: Uint8Array;
   /** Required for, and only accepted with, `XXpsk3`. */
   psk?: Uint8Array;
-  /**
-   * TESTS AND VECTORS ONLY: a fixed ephemeral private key. A reused ephemeral key breaks every
-   * security property of the handshake; production callers never pass it.
-   */
-  fixedEphemeralPrivateKeyForTesting?: Uint8Array;
 };
 
 export type TransportCiphers = {
@@ -207,7 +202,8 @@ export class HandshakeState {
   private readonly isPskHandshake: boolean;
   private readonly staticKey: KeyPair;
   private ephemeralKey: KeyPair | null = null;
-  private readonly fixedEphemeralPrivateKey: Uint8Array | null;
+  /** Fresh random keys in production; see `ephemeral.ts`. */
+  private readonly ephemeralSource: EphemeralKeySource;
   private remoteStatic: Uint8Array | null = null;
   private remoteEphemeral: Uint8Array | null = null;
   private messageIndex = 0;
@@ -224,9 +220,7 @@ export class HandshakeState {
     this.isPskHandshake = isPskHandshake;
     this.psk = options.psk ? Uint8Array.from(options.psk) : null;
     this.staticKey = keyPairFromPrivateKey(options.staticPrivateKey);
-    this.fixedEphemeralPrivateKey = options.fixedEphemeralPrivateKeyForTesting
-      ? Uint8Array.from(options.fixedEphemeralPrivateKeyForTesting)
-      : null;
+    this.ephemeralSource = captureEphemeralSource();
     this.symmetric = new SymmetricState(PROTOCOL_NAMES[options.pattern]);
     this.symmetric.mixHash(options.prologue);
   }
@@ -255,9 +249,7 @@ export class HandshakeState {
       const parts: Uint8Array[] = [];
       for (const token of this.pattern[this.messageIndex]) {
         if (token === 'e') {
-          this.ephemeralKey = this.fixedEphemeralPrivateKey
-            ? keyPairFromPrivateKey(this.fixedEphemeralPrivateKey)
-            : generateKeyPair();
+          this.ephemeralKey = this.ephemeralSource();
           parts.push(this.ephemeralKey.publicKey);
           this.symmetric.mixHash(this.ephemeralKey.publicKey);
           if (this.isPskHandshake) this.symmetric.mixKey(this.ephemeralKey.publicKey);
@@ -317,7 +309,7 @@ export class HandshakeState {
   destroy(): void {
     this.failed = true;
     this.symmetric.destroy();
-    zeroize(this.staticKey.privateKey, this.ephemeralKey?.privateKey, this.psk, this.fixedEphemeralPrivateKey);
+    zeroize(this.staticKey.privateKey, this.ephemeralKey?.privateKey, this.psk);
     this.ephemeralKey = null;
     if (this.result) {
       this.result.send.destroy();
@@ -359,7 +351,7 @@ export class HandshakeState {
       handshakeHash,
       remoteStaticKey: Uint8Array.from(this.remoteStatic),
     };
-    zeroize(this.staticKey.privateKey, this.ephemeralKey?.privateKey, this.psk, this.fixedEphemeralPrivateKey);
+    zeroize(this.staticKey.privateKey, this.ephemeralKey?.privateKey, this.psk);
     this.ephemeralKey = null;
   }
 
