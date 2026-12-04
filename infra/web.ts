@@ -60,6 +60,7 @@ import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliati
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
 import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
+import { dataRetentionEnforcementDeadLetter } from './dataRetentionEnforcement';
 import { businessMetricAlertsDLQ } from './businessMetricAlerts';
 import { sideAppHealthAlertsDLQ } from './sideAppHealthAlerts';
 import { statusTickDLQ } from './statusPage';
@@ -317,6 +318,9 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       ...(accountDeletionSweepDeadLetter && { 'account-deletion-sweep': accountDeletionSweepDeadLetter.queue.url }),
       ...(dlqTriageSweepDeadLetter && { 'dlq-triage-sweep': dlqTriageSweepDeadLetter.queue.url }),
       ...(organizationRetentionDeadLetter && { 'organization-retention': organizationRetentionDeadLetter.queue.url }),
+      ...(dataRetentionEnforcementDeadLetter && {
+        'data-retention-enforcement': dataRetentionEnforcementDeadLetter.queue.url,
+      }),
       ...(businessMetricAlertsDLQ && { 'business-metric-alerts': businessMetricAlertsDLQ.url }),
       ...(sideAppHealthAlertsDLQ && { 'side-app-health-alerts': sideAppHealthAlertsDLQ.url }),
       ...(statusTickDLQ && { 'status-tick': statusTickDLQ.url }),
