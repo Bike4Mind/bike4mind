@@ -26,10 +26,10 @@ import {
   type ClaudeCodeSourceView,
   PERMISSION_LISTS,
   type PermissionList,
-  type PermissionRuleLists,
   type PermissionRuleView,
   type PermissionScope,
   type PermissionsState,
+  ruleListsOf,
 } from '@shared/permissions';
 import { hostChat } from '../host/hostChat';
 import { ChevronIcon } from './icons';
@@ -52,12 +52,6 @@ export function permissionsSummary(state: PermissionsState | null): string {
     ? state.claudeCode.reduce((total, source) => total + source.rules.filter(rule => !rule.problem).length, 0)
     : 0;
   return `${own} desktop rule${own === 1 ? '' : 's'}${state.shareClaudeCode ? `, ${shared} shared from Claude Code` : ''}`;
-}
-
-function toLists(rules: readonly PermissionRuleView[]): PermissionRuleLists {
-  const lists: PermissionRuleLists = { allow: [], ask: [], deny: [] };
-  for (const { rule, list } of rules) if (!lists[list].includes(rule)) lists[list].push(rule);
-  return lists;
 }
 
 function shortPath(path: string): string {
@@ -316,7 +310,7 @@ export function PermissionsSettings({
   const save = useCallback(
     async (next: PermissionRuleView[], target: PermissionScope = scope) =>
       mutate(async () => {
-        const result = await window.b4m.permissions.setRules(target, toLists(next));
+        const result = await window.b4m.permissions.setRules(target, ruleListsOf(next));
         if (result.ok) {
           setError(null);
           onState(result.state);

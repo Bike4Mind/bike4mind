@@ -1,5 +1,6 @@
 import { IBaseRepository } from './BaseTypes';
 import { IMongoDocument } from './common';
+import type { LakeEventPageBefore } from './LakeMembershipChangeEventTypes';
 import { ChatModels } from '../../models';
 
 // -- Data Lake Research Runs -------------------------------------------------------------------
@@ -747,6 +748,8 @@ export interface IDataLakeResearchRunRepository extends IBaseRepository<IDataLak
   ): Promise<IDataLakeResearchRunDocument>;
   /** One lake's run history, newest first. */
   listByLake(dataLakeId: string, options?: ResearchKeysetPage): Promise<IDataLakeResearchRunDocument[]>;
+  /** Completed and failed runs strictly older than `before`, newest first by `createdAt`. */
+  listFinishedBefore(dataLakeId: string, page: LakeEventPageBefore): Promise<IDataLakeResearchRunDocument[]>;
   findByIdInLake(id: string, dataLakeId: string): Promise<IDataLakeResearchRunDocument | null>;
   /**
    * Atomically move a QUEUED run to `running`, returning null when it was not queued. The whole

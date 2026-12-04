@@ -39,6 +39,7 @@ vi.mock('@bike4mind/database', () => ({
     findAll: vi.fn().mockResolvedValue([]),
   },
   dataLakeBatchRepository: {},
+  dataLakeProposalRepository: { countPendingByLakes: vi.fn().mockResolvedValue({}) },
   fabFileRepository: { computeDataLakeStats: h.computeDataLakeStats },
   dataLakeAccessGrantRepository: {
     listByLake: vi.fn().mockResolvedValue([]),
@@ -67,6 +68,19 @@ vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => 
     lakeConfigChangeEventRepository: root.lakeConfigChangeEventRepository,
   };
 });
+vi.mock('@server/dataLakes/resolveLakeAccessReasonCaller', () => ({
+  resolveLakeAccessReasonCaller: vi.fn().mockResolvedValue({
+    caller: {
+      organizationIds: [],
+      userTags: [],
+      entitlementKeys: [],
+      grantedLakeIds: [],
+      orgGrantedLakes: {},
+      followedLakeIds: new Set(),
+    },
+    followedLakeIds: undefined,
+  }),
+}));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: h.toAccessContext }));
 vi.mock('@bike4mind/services', async () => {
   // Real redaction, stubbed gate: the point is the wiring between them.

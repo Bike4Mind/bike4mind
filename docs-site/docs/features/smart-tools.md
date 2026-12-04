@@ -82,7 +82,7 @@ Search your uploaded documents in the Knowledge Base. The AI can find and refere
 
 ### Save to Data Lake
 
-Save text the AI writes for you -- a summary, meeting notes, a table -- as a file in one of your [Data Lakes](./data-lakes.md). The AI saves only when you ask, lists the lakes you can add files to, and can create a new lake if you don't have one yet. A lake created from chat starts as a draft, so its files are not searchable until you use **Go live** on it.
+Save text the AI writes for you -- a summary, meeting notes, a table -- as a file in one of your [Data Lakes](./data-lakes.md). The AI saves only when you ask, lists the lakes you can add files to, and can create a new lake if you don't have one yet. A lake created from chat starts as a draft, so its files are not searchable until you use **More > Go live** on it.
 
 **Example prompts:**
 - "Save that summary to my Research data lake"

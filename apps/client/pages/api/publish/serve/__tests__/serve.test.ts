@@ -102,8 +102,12 @@ vi.mock('@bike4mind/database', () => ({
     findById: (...a: unknown[]) => ({ select: () => ({ lean: () => Promise.resolve(mockUserFindById(...a)) }) }),
   },
 }));
+vi.mock('@bike4mind/database/models/content/PublishedArtifactViewAuditModel', () => ({
+  publishedArtifactViewAuditRepository: { createLog: vi.fn() },
+}));
 vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: {
+    findById: (...a: unknown[]) => ({ select: () => ({ lean: () => Promise.resolve(mockUserFindById(...a)) }) }),
     exists: (...a: unknown[]) => mockUserExists(...a),
     find: (...a: unknown[]) => ({ lean: () => mockUserFind(...a) }),
   },

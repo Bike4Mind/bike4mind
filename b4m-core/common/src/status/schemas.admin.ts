@@ -59,6 +59,7 @@ export const StatusComponentAdminSchema = describes<StatusComponentDoc>()(
     hysteresis: z.object({ fail: z.number(), recover: z.number() }).optional(),
     retiredAt: date.optional(),
     parentKey: z.string().optional(),
+    version: z.number().optional(),
     createdAt: date,
     updatedAt: date,
   })

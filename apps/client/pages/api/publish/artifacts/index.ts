@@ -1,6 +1,8 @@
 import { ApiKeyScope } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
-import { Organization, PublishedArtifact, Project } from '@bike4mind/database';
+import { Organization } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
+import { Project } from '@bike4mind/database/models/content/ProjectModel';
 import {
   buildListVisibilityFilter,
   buildListQuery,

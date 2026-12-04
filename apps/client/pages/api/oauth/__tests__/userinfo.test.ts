@@ -13,6 +13,34 @@ const mockRefs = vi.hoisted(() => ({ options: null as unknown, recordRefusal: vi
 
 vi.mock('@bike4mind/server-utils/auth/sideAppRefusal', () => ({ recordSideAppRefusal: mockRefs.recordRefusal }));
 
+vi.mock('@bike4mind/database/models/auth/OAuthClientModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthClientRepository: root.oauthClientRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/OAuthClientRoleAssignmentModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthClientRoleAssignmentRepository: root.oauthClientRoleAssignmentRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/OAuthAuthorizationCodeModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthAuthorizationCodeRepository: root.oauthAuthorizationCodeRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/security/SystemSecretsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    systemSecretRepository: root.systemSecretRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   oauthClientRepository: {},
   oauthAuthorizationCodeRepository: {},

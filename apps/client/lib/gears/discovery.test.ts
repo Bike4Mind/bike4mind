@@ -122,13 +122,18 @@ describe('isDiscoverySkippedPath', () => {
     '/profile',
     '/Profile',
     '/profile/x',
+    '/spaces',
+    '/spaces/650000000000000000000aaa',
   ])('skips %s', path => {
     expect(isDiscoverySkippedPath(path)).toBe(true);
   });
 
-  it.each(['/', '/new', '/bobcat', '/administrator', '/notebooks/gears', '/profiles'])('allows %s', path => {
-    expect(isDiscoverySkippedPath(path)).toBe(false);
-  });
+  it.each(['/', '/new', '/bobcat', '/administrator', '/notebooks/gears', '/profiles', '/spacesuit'])(
+    'allows %s',
+    path => {
+      expect(isDiscoverySkippedPath(path)).toBe(false);
+    }
+  );
 });
 
 describe('campaign hold', () => {

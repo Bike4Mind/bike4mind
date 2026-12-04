@@ -341,6 +341,35 @@ const HOT_ROUTES: Array<[string, string[], FirstUseAllowance[]?]> = [
   ['apps/client/pages/api/analytics/log-event.ts', []],
   ['apps/client/pages/api/analytics/visit.ts', []],
   ['apps/client/pages/api/analytics/page.ts', []],
+  ['apps/client/pages/api/v1/sessions/index.ts', []],
+  ['apps/client/pages/api/sessions/[id]/agents.ts', []],
+  ['apps/client/pages/api/sessions/[id]/files.ts', []],
+  ['apps/client/pages/api/files/byIds.ts', []],
+  ['apps/client/pages/api/mcp-servers/index.ts', []],
+  ['apps/client/pages/api/mcp-connections/index.ts', []],
+  ['apps/client/pages/api/admin/llm-models/configurations.ts', []],
+  ['apps/client/pages/api/v1/image-jobs/[id]/index.ts', []],
+  ['apps/client/pages/api/publish/artifacts/index.ts', []],
+  ['apps/client/pages/api/skills/index.ts', []],
+  ['apps/client/pages/api/organizations/[id]/index.ts', []],
+  ['apps/client/pages/api/organizations/[id]/members/index.ts', []],
+  ['apps/client/pages/api/users/[id]/projects.ts', []],
+  ['apps/client/pages/api/v1/personas/index.ts', []],
+  ['apps/client/pages/api/quests/[id]/client-timing.ts', []],
+  ['apps/client/pages/api/v1/client-config/public.ts', []],
+  ['apps/client/pages/api/v1/whats-new/media/[id]/[asset].ts', []],
+  // Account and auth routes: MFA status, the lake list, token refresh and the key and usage pages.
+  ['apps/client/pages/api/auth/mfa/status.ts', []],
+  ['apps/client/pages/api/data-lakes/index.ts', []],
+  ['apps/client/pages/api/auth/refreshToken.ts', []],
+  ['apps/client/pages/api/oauth/refresh.ts', []],
+  ['apps/client/pages/api/oauth/code.ts', []],
+  ['apps/client/pages/api/oauth/device/token.ts', []],
+  ['apps/client/pages/api/v1/me.ts', []],
+  ['apps/client/pages/api/api-keys/index.ts', []],
+  ['apps/client/pages/api/user-api-keys/index.ts', []],
+  ['apps/client/pages/api/usage/index.ts', []],
+  ['apps/client/pages/api/referrals/summary.ts', []],
   // Shared modules that many routes import for one helper: the pinned fetch and the LLM backends load at first use.
   ['packages/server-utils/src/utils/ssrfProtection.ts', []],
   ['packages/server-utils/src/services/operationsModelService.ts', []],
@@ -371,6 +400,21 @@ describe.each(HOT_ROUTES)('%s root barrels', (entry, allowed, allowedFirstUse = 
     const barrels = reached(closure, path.join(REPO_ROOT, 'packages/database/src'), /^(models\/(.+\/)?)?index\.ts$/);
     const chains = barrels.map(file => describeChain(closure.files.get(file))).join('\n');
     expect(barrels, `import models from @bike4mind/database/models/<domain>/<Name>Model:${chains}`).toEqual([]);
+  });
+});
+
+// Routes that keep more than the shared lists off their static graph: write-path and Lambda clients behind lazy imports.
+const ROUTE_FORBIDDEN_PACKAGES: Array<[string, string[]]> = [
+  ['apps/client/pages/api/sessions/[id]/index.ts', [...WRITE_PATH_CLIENTS, '@aws-sdk/client-apigatewaymanagementapi']],
+  ['apps/client/pages/api/mcp-servers/index.ts', ['@aws-sdk/client-lambda']],
+];
+
+describe.each(ROUTE_FORBIDDEN_PACKAGES)('%s lazy clients', (entry, packages) => {
+  const closure = walk(entry);
+
+  it.each(packages)('does not load %s', pkg => {
+    const chain = closure.packages.get(pkg)?.[0];
+    expect(chain, `import it inside the handler that uses it; reached via:${describeChain(chain)}`).toBeUndefined();
   });
 });
 

@@ -34,6 +34,7 @@ import { admitPendingUploads, type PendingUploads } from '@server/files/pendingU
 import { respond } from '@server/utils/respond';
 import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
 import { assertDataLakeTagWriteScope } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
+import { lakeMembershipAuditDb } from '@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb';
 import { BadRequestError, ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { resolveBrowserUploadUrl } from '@server/utils/browserUploadUrl';
@@ -201,6 +202,7 @@ const handler = baseApi({ requiredScopes: FILES_WRITE_OR_RELEASE_NOTES_SCOPES })
             // authorized. Same shape as proposalAdmissionDeps.ts / dataLakeIngestDeps.ts.
             dataLakeAccessGrants: dataLakeAccessGrantRepository,
             scopedSettings: scopedSettingsRepository,
+            ...lakeMembershipAuditDb,
           },
           logger: req.logger,
           storage: {

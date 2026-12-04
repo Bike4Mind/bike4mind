@@ -1,5 +1,21 @@
 import { describe, it, expect } from 'vitest';
-import { resolveMementoGates } from './mementoGating';
+import { mementoRequestForSession, resolveMementoGates } from './mementoGating';
+
+describe('mementoRequestForSession', () => {
+  it('forces memory off for a temporary session, even when the request asks for it', () => {
+    expect(mementoRequestForSession({ retentionMode: 'temporary' }, true)).toBe(false);
+    expect(mementoRequestForSession({ retentionMode: 'temporary' }, undefined)).toBe(false);
+    expect(resolveMementoGates(mementoRequestForSession({ retentionMode: 'temporary' }, true), true, true)).toEqual({
+      v1: false,
+      v2: false,
+    });
+  });
+
+  it('passes the request through for any other session', () => {
+    expect(mementoRequestForSession({}, true)).toBe(true);
+    expect(mementoRequestForSession({ retentionMode: 'standard' }, undefined)).toBeUndefined();
+  });
+});
 
 describe('resolveMementoGates (#1319)', () => {
   describe('explicit false - the per-request opt-out', () => {

@@ -12,6 +12,7 @@ import {
   ISessionDocument,
   ISessionRepository,
   ISpaceDocument,
+  ISpaceAuditRepository,
   ISpaceRepository,
   IUserDocument,
   IUserRepository,
@@ -32,6 +33,7 @@ import {
   ForbiddenError,
   NotFoundError,
   secureParameters,
+  assertSessionNotTemporary,
 } from '@bike4mind/common';
 import { pendingOrgInviteRecipients, pendingSpaceInviteRecipients } from './orgSeatReservations';
 import { z } from 'zod';
@@ -75,6 +77,7 @@ interface CreateInviteAdapters {
     // TODO: Use Organization model create type def
     organizations: IOrganizationRepository;
     spaces: Pick<ISpaceRepository, 'findLiveById'>;
+    spaceAudit: Pick<ISpaceAuditRepository, 'record'>;
     // TODO: Use Group model create type def
     groups: {
       findById: (id: string) => Promise<IGroupDocument | null>;
@@ -124,6 +127,7 @@ export const createInvite = async (
       break;
     case InviteType.Session:
       doc = await db.sessions.shareable.findShareAccessById(user, id);
+      assertSessionNotTemporary(doc as ISessionDocument | null, 'share');
       name = doc?.name;
       break;
     case InviteType.Organization: {
@@ -400,6 +404,16 @@ export const createInvite = async (
   };
 
   const invite = await db.invites.create(build);
+
+  if (type === InviteType.Space) {
+    await db.spaceAudit.record({
+      spaceId: doc.id,
+      actorUserId: user.id,
+      action: isLinkInvite ? 'invite_link.created' : 'member.invited',
+      targetLinkId: invite.id,
+      metadata: isLinkInvite ? { available: resolvedAvailable } : { recipientCount: pending.length },
+    });
+  }
 
   return invite;
 };

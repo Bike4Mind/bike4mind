@@ -301,10 +301,12 @@ import {
   isLinkedChatBusy,
   isLinkedReplyRunning,
   isLinkedWebSession,
+  isUnsentWebChat,
   linkedSendBlocker,
   type LocalCopyReason,
   localCopyExplanation,
   localCopyTitle,
+  type NewWebChatRequest,
 } from '@shared/webLinkedChat';
 import { webQuestMessageId } from '@shared/claudeImport';
 import {
@@ -364,10 +366,14 @@ import {
   JudgeCache,
   buildJudgeInput,
   judgeFailed,
+  judgeSeesWholeCall,
+  onlyTheAppMayAnswer,
+  pickJudgeModel,
   runJudge,
   type ApprovalJudgeSetting,
   type JudgeRecord,
 } from './permissions/approvalJudge';
+import { JudgeBreaker, type JudgeEpoch } from './permissions/judgeBreaker';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
   CLAUDE_CODE_TOOLS,
@@ -816,6 +822,12 @@ export interface ChatServiceDeps {
    */
   skills?: SkillCatalog;
   /**
+   * Removes the empty web notebook behind a deleted synced chat that never got a message through
+   * (isUnsentWebChat), so a failed first send leaves nothing on the web. See
+   * ClaudeImportService.discardUnsentWebNotebook.
+   */
+  discardUnsentWebNotebook?: (notebookId: string) => Promise<void>;
+  /**
    * Tightens a turn's budget. Only tests set it: exercising a guard whose production values are
    * hundreds of rounds and half an hour of wall clock is not something a unit test can afford
    * to do at full size.
@@ -1237,6 +1249,8 @@ export class ChatService {
   private readonly suggesting = new Map<string, AbortController>();
   /** Allow verdicts of the approval judge, per chat; see JudgeCache. */
   private readonly judgeCache = new JudgeCache();
+  /** Where the judge stops deciding for the rest of a turn; see JudgeBreaker. */
+  private readonly judgeBreaker = new JudgeBreaker();
 
   /**
    * Spawned sessions with an autonomous turn running, and who to tell when it ends.
@@ -1697,6 +1711,20 @@ export class ChatService {
   async createSession(mode: Exclude<ChatSessionMode, 'code'> = 'chat'): Promise<ChatSessionSummary> {
     const catalog = await this.listModels();
     return this.deps.store.create(await this.startModel(catalog.models), mode === 'studio' ? { mode } : {});
+  }
+
+  /**
+   * Whether a new chat's first send can only run here (an attachment or a skill, which
+   * linkedSendBlocker would refuse in a synced chat), so the chat cannot start on the web. Read
+   * the way sendMessage reads a typed message; an unknown skill is left for sendMessage to name.
+   */
+  async firstSendStaysLocal(request: Pick<NewWebChatRequest, 'prompt' | 'attachments'>): Promise<boolean> {
+    if (request.attachments > 0) return true;
+    const skills = this.deps.skills;
+    if (!skills) return false;
+    if (parseSkillInvocation(request.prompt)) return true;
+    const inline = await resolveInlineSkills(request.prompt, skills, null);
+    return 'error' in inline || inline.note !== null;
   }
 
   /**
@@ -3653,7 +3681,9 @@ export class ChatService {
     const remove = async () => {
       if (this.deps.store.scopeKey() !== expectedScope) throw new Error('Account changed.');
       if (!removeWorktree) {
+        const unsentNotebook = await this.unsentWebNotebookOf(sessionId);
         await this.cleanupDeletedSession(sessionId, true, undefined, expectedScope);
+        if (unsentNotebook) this.discardUnsentWebNotebook(unsentNotebook);
         return;
       }
       await this.withWorkspaceBindings(() =>
@@ -3661,6 +3691,19 @@ export class ChatService {
       );
     };
     return this.studioWithSessionDeletion ? this.studioWithSessionDeletion(sessionId, remove) : remove();
+  }
+
+  private async unsentWebNotebookOf(sessionId: string): Promise<string | null> {
+    if (!this.deps.discardUnsentWebNotebook || !isValidSessionId(sessionId)) return null;
+    const session = await this.deps.store.get(sessionId).catch(() => null);
+    return session && isUnsentWebChat(session) ? (session.importOrigin?.sourceId ?? null) : null;
+  }
+
+  /** Best effort and after the local delete: the user's delete never waits on the server. */
+  private discardUnsentWebNotebook(notebookId: string): void {
+    void this.deps
+      .discardUnsentWebNotebook?.(notebookId)
+      .catch(error => this.deps.logger.warn(`CHAT: could not remove an unsent web notebook: ${String(error)}`));
   }
 
   /**
@@ -3773,6 +3816,7 @@ export class ChatService {
     this.livePlans.delete(sessionId);
     this.contextNotices.forget(sessionId);
     this.clientToolsNoticed.delete(sessionId);
+    this.judgeBreaker.forget(sessionId);
     // Ahead of stop(), so a spawn still preparing reads this as the delete it is.
     if (this.launching.has(sessionId)) this.launchInterrupts.set(sessionId, 'deleted');
     this.stop(sessionId);
@@ -7164,6 +7208,7 @@ export class ChatService {
             mcpHints: tool.mcpHints,
             judgeShadow: gated.judgeShadow,
             sandboxed: gated.sandboxed,
+            judge: gated.judge,
           });
         }
         if (gated.settled) return gated.settled;
@@ -9232,6 +9277,7 @@ export class ChatService {
       mcpHints?: McpToolHints;
       judgeShadow?: Promise<JudgeRecord | undefined>;
       sandboxed?: boolean;
+      judge?: JudgeRecord;
     }
   ): void {
     const log = this.deps.approvalLog;
@@ -9265,6 +9311,7 @@ export class ChatService {
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
         ...(judgeShadow ? { judgeShadow } : {}),
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
+        ...(details.judge ? { judge: details.judge } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));
@@ -9494,11 +9541,45 @@ export class ChatService {
     }
 
     // The judge's step: a call 'auto' would otherwise ask about that no rule, floor stop, loop or
-    // irreversible action holds. In shadow it runs beside the card and only its verdict is logged.
-    const judgeShadow =
-      mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible
-        ? this.shadowJudge(sessionId, call, context, prompt, signal)
-        : undefined;
+    // irreversible action holds. In shadow it runs beside the card and only its verdict is logged;
+    // when on, the card waits for it (bounded by JUDGE_TIMEOUT_MS) and an allow runs the call unasked.
+    const judgeEligible =
+      mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible && !onlyTheAppMayAnswer(prompt);
+    const judgeMode = judgeEligible ? await this.judgeSetting() : 'off';
+    const judgeShadow = judgeMode === 'shadow' ? this.judgeCall(sessionId, call, context, prompt, signal) : undefined;
+    let judge: JudgeRecord | undefined;
+    let approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
+    if (judgeMode === 'on') {
+      const epoch = await this.judgeEpoch(sessionId);
+      if (epoch === null || !judgeSeesWholeCall(call.input)) {
+        approvalWhy = { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
+      } else if (this.judgeBreaker.tripped(sessionId, epoch)) {
+        approvalWhy = { by: 'unchecked', reason: JUDGE_BREAKER_REASON };
+      } else {
+        // Counted before the await so parallel calls of one reply cannot all pass the cap together.
+        this.judgeBreaker.recordAllow(sessionId, epoch);
+        judge = await this.judgeCall(sessionId, call, context, prompt, signal);
+        // The same rules the card's "Always allow" would save, so "Ask next time" can save them as ask rules.
+        const decidedBy = judge
+          ? judgeDecider(judge, this.deps.permissions ? everySessionRules(asked.subject, asked.prompt) : [])
+          : null;
+        if (judge && decidedBy && !signal.aborted) {
+          return {
+            input: applyOption(call.input, runnable[0]),
+            approval: approvalRecord('allowed', decidedBy),
+            mode,
+            patterns,
+            reasonCodes,
+            judge,
+          };
+        }
+        this.judgeBreaker.releaseAllow(sessionId, epoch);
+        approvalWhy =
+          judge && !judge.failure
+            ? { by: 'judge', reason: judge.reason }
+            : { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
+      }
+    }
 
     const askedAlways = asked.prompt.always;
     // On a floor card "Allow in this chat" covers only this exact call (standingAnswer), so the card
@@ -9593,6 +9674,7 @@ export class ChatService {
             ...(prompt.diffs ? { approvalDiffs: prompt.diffs } : {}),
             ...(prompt.irreversible ? { approvalIrreversible: true } : {}),
             ...(prompt.allowOnce ? { approvalOnceOnly: true } : {}),
+            ...(approvalWhy ? { approvalWhy } : {}),
             ...(asked.prompt.askInFull ? { approvalInAppOnly: true } : {}),
             ...(alwaysScope
               ? {
@@ -9752,12 +9834,25 @@ export class ChatService {
         reasonCodes,
         judgeShadow,
         sandboxed,
+        judge,
       };
     }
 
     if (answer.decision === 'deny' || answer.decision === 'redirect') {
+      const byUser = answer.decision === 'deny' && decidedBy.kind === 'user';
+      if (byUser) {
+        const epoch = await this.judgeEpoch(sessionId);
+        const batch = typeof answer.batch === 'string' && answer.batch ? answer.batch.slice(0, 100) : undefined;
+        if (epoch !== null) this.judgeBreaker.recordDenial(sessionId, epoch, batch);
+      }
+      const note = byUser ? denyNote(answer.note) : '';
       const approval = approvalRecord('denied', decidedBy, card);
-      const denied: ChatToolCall = { ...call, status: 'denied', error: deniedMessage(decidedBy), approval };
+      const denied: ChatToolCall = {
+        ...call,
+        status: 'denied',
+        error: note ? notedDenialMessage(note) : deniedMessage(decidedBy),
+        approval,
+      };
       this.emit({ type: 'tool-end', sessionId, messageId, call: denied });
       return {
         settled: denied,
@@ -9769,6 +9864,7 @@ export class ChatService {
         reasonCodes,
         judgeShadow,
         sandboxed,
+        judge,
       };
     }
 
@@ -9781,6 +9877,7 @@ export class ChatService {
       reasonCodes,
       judgeShadow,
       sandboxed,
+      judge,
     };
   }
 
@@ -10185,15 +10282,30 @@ export class ChatService {
     return this.deps.modelSettings.get(model);
   }
 
+  /** The approval judge setting, read per call; `off` when it is not wired or cannot be read. */
+  private async judgeSetting(): Promise<ApprovalJudgeSetting> {
+    try {
+      return (await this.deps.approvalJudge?.()) ?? DEFAULT_APPROVAL_JUDGE;
+    } catch (error) {
+      this.deps.logger.warn(`PERMISSIONS: could not read the approval judge setting: ${String(error)}`);
+      return 'off';
+    }
+  }
+
+  /** The chat's latest user message id: a new or edited one starts a new judge epoch (JudgeCache, JudgeBreaker). */
+  private async judgeEpoch(sessionId: string): Promise<JudgeEpoch | null> {
+    const session = await this.deps.store.get(sessionId).catch(() => null);
+    return session ? latestUserMessageId(session) : null;
+  }
+
   /**
-   * Rates a call with the approval judge when the setting is `shadow` (or `on`, which acts as
-   * `shadow` until the verdict may decide a call). Resolves undefined when the judge is off, and
-   * never rejects: a failure is a record whose decision is `ask`. Nothing it returns changes the
-   * card the user is shown.
+   * Rates one call with the approval judge. Whether the verdict decides anything is the caller's
+   * choice (`shadow` only logs it, `on` acts on it). Never rejects: a failure is a record whose
+   * decision is `ask`, and undefined means the judge did not run at all.
    *
    * A conversation on a local model is never judged by a hosted one: its text stays on the machine.
    */
-  private async shadowJudge(
+  private async judgeCall(
     sessionId: string,
     call: ChatToolCall,
     context: ToolContext,
@@ -10201,17 +10313,16 @@ export class ChatService {
     signal: AbortSignal
   ): Promise<JudgeRecord | undefined> {
     try {
-      const setting = (await this.deps.approvalJudge?.()) ?? DEFAULT_APPROVAL_JUDGE;
-      if (setting === 'off') return undefined;
       const session = await this.deps.store.get(sessionId);
       if (!session) return undefined;
-      const epoch = session.messages.filter(message => message.role === 'user' && !message.system).length;
+      const epoch = latestUserMessageId(session);
+      if (epoch === null) return undefined;
       const key = JudgeCache.key(call, context.workingDirectory ?? null);
       const cached = this.judgeCache.get(sessionId, epoch, key);
       if (cached) return cached;
       const model = isLocalModel(session.model)
         ? null
-        : (pickSuggestionModel(this.deps.models?.cached() ?? (await this.listModels()).models)?.id ?? null);
+        : pickJudgeModel(this.deps.models?.cached() ?? (await this.listModels()).models);
       let attributed: AuxiliaryRun | undefined;
       try {
         attributed = model ? await this.auxiliaryRun(session, model, 'approval') : undefined;
@@ -11561,8 +11672,13 @@ interface ApprovalOutcome {
   judgeShadow?: Promise<JudgeRecord | undefined>;
   /** Set for a shell command when the sandbox setting is on: whether it was routed into the sandbox. For the approval log. */
   sandboxed?: boolean;
+  /** The judge's verdict when it was on: it ran the call (decidedBy `judge`) or the card asked. */
+  judge?: JudgeRecord;
 }
 
+/** approvalWhy on a card the judge would have rated, had the breaker not stopped it for this turn. */
+const JUDGE_BREAKER_REASON = 'Asking for the rest of this turn.';
+const JUDGE_UNCHECKED_REASON = "Couldn't check this automatically.";
 /** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */
 const SHELL_STATUS_LINE = /^\[(exit [^\]\n]*|timed out [^\n]*|killed by [^\n]*)\]$/gm;
 
@@ -11689,6 +11805,25 @@ function shownCard(
 ): { requestedAt: string; askedBecause?: string } | undefined {
   if (!answer.asked || !requestedAt) return undefined;
   return { requestedAt, ...(askedBecause ? { askedBecause } : {}) };
+}
+
+/** The decider for a judge allow, or null when the record does not allow the call. */
+function judgeDecider(record: JudgeRecord, rules: readonly string[]): ChatApprovalDecidedBy | null {
+  if (record.decision !== 'allow' || !record.model || !record.risk || !record.authorized) return null;
+  return {
+    kind: 'judge',
+    model: record.model,
+    risk: record.risk,
+    authorized: record.authorized,
+    reason: record.reason,
+    ms: record.ms,
+    cached: record.cached,
+    ...(rules.length > 0 ? { rules: [...rules] } : {}),
+  };
+}
+
+function latestUserMessageId(session: ChatSession): string | null {
+  return session.messages.findLast(message => message.role === 'user' && !message.system)?.id ?? null;
 }
 
 function ruleDecider(rule: CompiledRule): ChatApprovalDecidedBy {
@@ -11822,6 +11957,17 @@ function narrowToParts(prompt: ApprovalPrompt, subject: PermissionSubject, parts
 function closedBy(settledBy: ApprovalSettledBy, aborted: boolean): ChatApprovalSystemReason {
   if (settledBy === 'user' || settledBy === 'covered') return aborted ? 'stopped' : 'moved-on';
   return settledBy;
+}
+
+const MAX_DENY_NOTE_CHARS = 500;
+
+/** A deny answer's note, trimmed and capped; '' when there is none. The answer comes over IPC, so its type is checked. */
+function denyNote(note: unknown): string {
+  return typeof note === 'string' ? note.trim().slice(0, MAX_DENY_NOTE_CHARS).trim() : '';
+}
+
+function notedDenialMessage(note: string): string {
+  return `The user declined to run this and said: ${note}\nDo not run it again; follow their note.`;
 }
 
 /** What the model is told about a call that did not run. Only a user's own click is a refusal. */

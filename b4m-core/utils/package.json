@@ -429,6 +429,16 @@
         "types": "./dist/tokenCounting.d.cts",
         "default": "./dist/tokenCounting.cjs"
       }
+    },
+    "./circuitBreaker": {
+      "import": {
+        "types": "./dist/circuitBreaker.d.mts",
+        "default": "./dist/circuitBreaker.mjs"
+      },
+      "require": {
+        "types": "./dist/circuitBreaker.d.cts",
+        "default": "./dist/circuitBreaker.cjs"
+      }
     }
   },
   "files": [

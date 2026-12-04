@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { SQSRecord } from 'aws-lambda';
 import { platformAttemptRepository, usageEventRepository } from '@bike4mind/database';
-import { PlatformAccounting, createPlatformAttribution } from '@bike4mind/services';
+import { PlatformAccounting, createPlatformAttribution, platformEnvironmentForStage } from '@bike4mind/services';
 import {
   SreAccountingError,
   isSreAccountingError,
@@ -19,14 +19,7 @@ export function createSreQueueAccounting(
   const identity = createHash('sha256')
     .update(JSON.stringify([record.eventSourceARN, record.messageId]))
     .digest('hex');
-  const environment =
-    stage === 'production' || stage === 'prod'
-      ? 'production'
-      : stage === 'staging'
-        ? 'staging'
-        : stage === 'test'
-          ? 'test'
-          : 'development';
+  const environment = platformEnvironmentForStage(stage);
   return {
     accounting: new PlatformAccounting(platformAttemptRepository, usageEventRepository),
     attribution: createPlatformAttribution(

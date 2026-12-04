@@ -14,16 +14,22 @@ import {
   fabFileRepository,
   fabFileChunkRepository,
   adminSettingsRepository,
+  dataLakeProposalRepository,
 } from '@bike4mind/database';
 import { FabFileChunkSearchIndex } from '@bike4mind/fab-pipeline';
 import { selfHostOpenSearchEnabled } from '@bike4mind/db-core';
-import { UpdateDataLakeRequestInput, dataLakeResponseSchema } from '@bike4mind/common';
+import {
+  UpdateDataLakeRequestInput,
+  dataLakeResponseSchema,
+  dataLakeWithViewerResponseSchema,
+} from '@bike4mind/common';
 import { BadRequestError } from '@bike4mind/utils';
 import { Logger } from '@bike4mind/observability';
 import { Request } from 'express';
 import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { respond } from '@server/utils/respond';
+import { resolveLakeAccessReasonCaller } from '@server/dataLakes/resolveLakeAccessReasonCaller';
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
 import { isSessionActivatablePromptId } from '@bike4mind/server-utils/utils/sessionActivatablePrompts';
 import { disableDriveConnectionForLake } from '@bike4mind/server-utils/integrations/google/drive/common';
@@ -72,6 +78,13 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
       db: { dataLakeAccessGrants: dataLakeAccessGrantRepository },
     });
     const redacted = dataLakeService.redactLakeForActor(dataLake, ctx, grants);
+    // The admin list carries no access reason, so an admin skips the caller-side reads too.
+    const reasonInputs = ctx.isAdmin ? undefined : await resolveLakeAccessReasonCaller(ctx, readGateLogger);
+    const viewer = await dataLakeService.loadLakeViewer(dataLake, ctx, grants, {
+      proposals: dataLakeProposalRepository,
+      reasonCaller: reasonInputs?.caller,
+      followedLakeIds: reasonInputs?.followedLakeIds ? new Set(reasonInputs.followedLakeIds) : undefined,
+    });
 
     // A registry lake has no document, so it has no persisted `fileCount`/`totalSizeBytes` to
     // serialize - the fields were simply absent, while this same lake's /articles reported a real
@@ -96,14 +109,15 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
         });
       }
       if (stats) {
-        return respond(res, dataLakeResponseSchema, {
+        return respond(res, dataLakeWithViewerResponseSchema, {
           ...redacted,
           fileCount: stats.fileCount,
           totalSizeBytes: stats.totalSizeBytes,
+          viewer,
         });
       }
     }
-    return respond(res, dataLakeResponseSchema, redacted);
+    return respond(res, dataLakeWithViewerResponseSchema, { ...redacted, viewer });
   })
   // PUT /api/data-lakes/:id - update a data lake (metadata only; not lifecycle)
   .put(async (req: Request, res) => {

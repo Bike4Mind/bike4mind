@@ -5,7 +5,7 @@ import {
   stripSurfaceOwnedFields,
   type sessionGetContract,
 } from '@bike4mind/common';
-import * as sessionService from '@bike4mind/services/sessionService';
+import { getSession } from '@bike4mind/services/sessionService/get';
 import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { requesterScopedUsers } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
@@ -14,7 +14,7 @@ import type { ContractRequest } from '@server/middlewares/defineNextRoute';
 import type { Response } from 'express';
 
 export async function readSession(req: ContractRequest<typeof sessionGetContract>, res: Response) {
-  const session = await sessionService.getSession(
+  const session = await getSession(
     req.user!.id,
     { id: req.validatedParams.id },
     { db: { sessions: sessionRepository, users: requesterScopedUsers(req, userRepository) } }

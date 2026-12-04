@@ -35,13 +35,21 @@ vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: RouteHan
 vi.mock('@bike4mind/server-utils/utils/sessionAccess', () => ({ assertSessionAccess: mockRefs.assertSessionAccess }));
 vi.mock('@server/utils/refreshAgentAvatarUrls', () => ({ refreshAgentAvatarUrls: mockRefs.refreshAgentAvatarUrls }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
   sessionRepository: { getAttachedAgents: mockRefs.getAttachedAgents, findById: mockRefs.findSession },
+}));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({
   agentRepository: {
     shareable: { findAllAccessibleByIds: mockRefs.findAllAccessibleByIds },
   },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/UserModel')>()),
   userRepository: { findById: vi.fn(async (id: string) => ({ id, groups: [] })) },
-  sessionAgentConfigRepository: {},
+}));
+vi.mock('@bike4mind/database/models/ai/SessionAgentConfigModel', () => ({ sessionAgentConfigRepository: {} }));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   withTransaction: vi.fn(),
 }));
 

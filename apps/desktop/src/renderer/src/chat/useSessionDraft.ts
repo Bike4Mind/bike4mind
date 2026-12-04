@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { newSessionDefaultsSchema, type NewSessionDefaults } from '@shared/sessionDefaults';
 import type { ChatAttachment, ChatSession, ChatSessionMode, CreateCodeSessionRequest } from '@shared/chat';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
+import { draftCanStartOnWeb } from '@shared/webLinkedChat';
 import { hostChat, type SessionSettingsChange } from '../host/hostChat';
 import { hostRegistry, hostServes } from '../host/hostRegistry';
 import { sessionDirectory } from '../host/sessionDirectory';
@@ -247,7 +248,12 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
                     }
                   : {}),
               })
-            : await window.b4m.chat.createSession(section);
+            : await window.b4m.chat.createSession({
+                ...section,
+                ...(hostId === LOCAL_HOST_ID && draftCanStartOnWeb(draft)
+                  ? { web: { model: draft.model, prompt: text, attachments: attachments.length } }
+                  : {}),
+              });
         if (!('session' in created)) throw new Error(created.error);
         id = created.session.id;
         if (hostId !== LOCAL_HOST_ID) sessionDirectory.record(hostId, [id]);

@@ -121,6 +121,8 @@ function deciderLabel(entry: ApprovalLogEntry): string {
       return 'allowed earlier in this chat';
     case 'floor':
       return 'hard floor';
+    case 'judge':
+      return `judge: ${decidedBy.risk}/${decidedBy.authorized}`;
     case 'system':
       return `system: ${decidedBy.reason}`;
   }

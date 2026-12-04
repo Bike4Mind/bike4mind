@@ -38,7 +38,10 @@ vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
 vi.mock('@bike4mind/services', () => ({
   sharingService: { cancelInviteById, authorizeByInviteType, resolveRedeemableInvite, resolveAddressedInvite },
 }));
+const recordSpaceAudit = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('@bike4mind/database', () => ({
+  spaceAuditRepository: { record: recordSpaceAudit },
+  withTransaction: async (fn: () => unknown) => fn(),
   spaceRepository: {},
   adminSettingsRepository: {},
   Invite: { findById: vi.fn() },
@@ -110,6 +113,55 @@ describe('DELETE /api/invites/[id]', () => {
 
     expect(resolveAddressedInvite).not.toHaveBeenCalled();
     expect(cancelInviteById).toHaveBeenCalledOnce();
+  });
+
+  it('audits the revocation of a Space invite against its Space', async () => {
+    cancelInviteById.mockResolvedValue({
+      id: '507f1f77bcf86cd799439021',
+      type: 'Space',
+      documentId: 'space-1',
+      isLinkOnly: true,
+      remaining: 0,
+    });
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: '507f1f77bcf86cd799439021' } });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.deleteHandler!(req, res);
+
+    expect(recordSpaceAudit).toHaveBeenCalledWith({
+      spaceId: 'space-1',
+      actorUserId: 'u1',
+      action: 'invite_link.revoked',
+      targetLinkId: '507f1f77bcf86cd799439021',
+    });
+  });
+
+  it('audits the cancellation of a named Space invite as member.invite_cancelled', async () => {
+    cancelInviteById.mockResolvedValue({
+      id: '507f1f77bcf86cd799439021',
+      type: 'Space',
+      documentId: 'space-1',
+      isLinkOnly: false,
+      recipients: { pending: [], accepted: [], refused: [] },
+      remaining: 0,
+    });
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: '507f1f77bcf86cd799439021' } });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.deleteHandler!(req, res);
+
+    expect(recordSpaceAudit).toHaveBeenCalledWith({
+      spaceId: 'space-1',
+      actorUserId: 'u1',
+      action: 'member.invite_cancelled',
+      targetLinkId: '507f1f77bcf86cd799439021',
+    });
+  });
+
+  it('writes no Space audit row for a non-Space invite', async () => {
+    cancelInviteById.mockResolvedValue({ id: '507f1f77bcf86cd799439021', type: 'Project', documentId: 'p1' });
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: '507f1f77bcf86cd799439021' } });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.deleteHandler!(req, res);
+    expect(recordSpaceAudit).not.toHaveBeenCalled();
   });
 
   it('delegates to cancelInviteById with the invite id and returns the result', async () => {

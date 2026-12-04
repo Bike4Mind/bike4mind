@@ -55,6 +55,7 @@ import type { TerminalCreateRequest, TerminalDataEvent, TerminalsChangedEvent } 
 import type { SkinSummary, SoundPackSummary } from '@shared/mods';
 import type { UpdateState } from '@shared/update';
 import type { UsageWindowId } from '@shared/usage';
+import type { AmbientGlowChoice } from '@shared/appearance';
 import type { FleetState } from '@shared/fleet';
 import type { ModelCaptureRequestEvent, ModelStateUpdate, ModelVersionsUpdate } from '@shared/model3d';
 import type { SimulatorFrame, SimulatorPaneInput, SimulatorViewState } from '@shared/simulator';
@@ -277,6 +278,10 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.usageGetHistory, window, force ?? false),
     getLocal: (window: UsageWindowId, force?: boolean) =>
       ipcRenderer.invoke(IPC_CHANNELS.usageGetLocal, window, force ?? false),
+  },
+  appearance: {
+    recordAmbientGlowChoice: (choice: AmbientGlowChoice) =>
+      ipcRenderer.invoke(IPC_CHANNELS.appearanceRecordAmbientGlowChoice, choice),
   },
   fleet: {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.fleetGetState),

@@ -12,6 +12,7 @@ export const ADMIN_PERMISSIONS = [
   'users:export',
   'settings:manage',
   'models:curate',
+  'status:manage',
   'credits:self_grant',
   'credits:approve_self_grant',
 ] as const;
@@ -121,6 +122,9 @@ export const MODERATION_PAGE_READ = ['support:read', 'users:moderate'] as const 
 
 /** The same for credits: the credit, grant and subscription reads a `credits:adjust` delegate needs beside its writes. */
 export const CREDITS_PAGE_READ = ['support:read', 'credits:adjust'] as const satisfies readonly AdminPermissionId[];
+
+/** The reads of the status page admin: a `status:manage` delegate sees what a support reader sees. */
+export const STATUS_PAGE_READ = ['support:read', 'status:manage'] as const satisfies readonly AdminPermissionId[];
 
 /**
  * Settings that constrain delegated admins themselves, so `settings:manage` alone must not loosen them:

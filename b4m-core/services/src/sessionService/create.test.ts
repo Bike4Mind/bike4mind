@@ -7,7 +7,7 @@ vi.mock('../projectService', () => ({ addSessions: vi.fn() }));
 
 import { createSession } from './create';
 import type { CreateSessionAdapters } from './create';
-import type { IUserDocument } from '@bike4mind/common';
+import { ADMIN_ASSISTANT_SURFACE, type IUserDocument } from '@bike4mind/common';
 import { UnprocessableEntityError } from '@bike4mind/utils';
 
 /** Every id is readable: these suites are not about the added-id access filter. */
@@ -498,5 +498,46 @@ describe('createSession origin', () => {
     const params = { name: 'S', origin: { channel: 'web' } } as unknown as Parameters<typeof createSession>[1];
     await createSession(user, params, adapters);
     expect(create.mock.calls[0][0]).not.toHaveProperty('origin');
+  });
+});
+
+describe('createSession retention mode', () => {
+  const user = { id: 'u1' } as IUserDocument;
+  const makeAdapters = () => {
+    const create = vi.fn().mockResolvedValue({ id: 'session-1' });
+    const findAccessibleById = vi.fn().mockResolvedValue({ id: 'project-1', organizationId: 'org-1' });
+    return {
+      create,
+      findAccessibleById,
+      adapters: {
+        db: {
+          sessions: { create },
+          projects: { shareable: { findAccessibleById } },
+          fabFiles: { findAccessibleInIds: allowAllFiles },
+          agents: { shareable: { findAllAccessibleByIds: vi.fn() } },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- minimal adapter shape for this unit test
+        } as any,
+      },
+    };
+  };
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it('marks an admin-assistant session temporary and never attaches a project', async () => {
+    const { create, findAccessibleById, adapters } = makeAdapters();
+
+    await createSession(user, { name: 'S', surface: ADMIN_ASSISTANT_SURFACE, projectId: 'project-1' }, adapters);
+
+    expect(create.mock.calls[0][0].retentionMode).toBe('temporary');
+    expect(findAccessibleById).not.toHaveBeenCalled();
+    expect(create.mock.calls[0][0].organizationId).toBeUndefined();
+  });
+
+  it('leaves retentionMode unset on a normal surface', async () => {
+    const { create, adapters } = makeAdapters();
+
+    await createSession(user, { name: 'S' }, adapters);
+
+    expect(create.mock.calls[0][0]).not.toHaveProperty('retentionMode');
   });
 });

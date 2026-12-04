@@ -1,12 +1,10 @@
-import {
-  adminSettingsRepository,
-  fabFileRepository,
-  questRepository,
-  sessionRepository,
-  userRepository,
-} from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { questRepository } from '@bike4mind/database/models/content/QuestModel';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { listSessionFilesContract } from '@bike4mind/common';
-import { fabFilesService } from '@bike4mind/services';
+import { listFabFilesBySession } from '@bike4mind/services/fabFileService/listBySession';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { toObjectIdString } from '@bike4mind/server-utils/utils/objectId';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
@@ -28,7 +26,7 @@ export const sessionFilesHandler = ({ browser }: { browser: boolean }) =>
     const sessionId = toObjectIdString(req.validatedParams.id);
     if (!sessionId) throw new NotFoundError('Session not found');
 
-    const results = await fabFilesService.listFabFilesBySession(
+    const results = await listFabFilesBySession(
       req.user.id,
       { sessionId },
       {

@@ -17,6 +17,13 @@ export interface PermissionRuleLists {
   deny: string[];
 }
 
+/** A scope's rule views as the lists `setRules` replaces, each rule once. */
+export function ruleListsOf(rules: readonly PermissionRuleView[]): PermissionRuleLists {
+  const lists: PermissionRuleLists = { allow: [], ask: [], deny: [] };
+  for (const { rule, list } of rules) if (!lists[list].includes(rule)) lists[list].push(rule);
+  return lists;
+}
+
 /** Whose desktop rules: everything the user does, or one project (keyed by the folder they picked). */
 export type PermissionScope = { kind: 'user' } | { kind: 'project'; directory: string };
 

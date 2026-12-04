@@ -1,8 +1,15 @@
+import { anyTemporarySession } from '@bike4mind/server-utils/sessions/temporarySessionGuard';
 import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
 import { assertPublicationPublicLink } from '@server/services/publish/organizationPolicy';
 import { baseApi } from '@server/middlewares/baseApi';
 import { Quest, Session } from '@bike4mind/database';
-import { PublishReplyRequestSchema, type PublishResult, type CitableSource, visibleReplyText } from '@bike4mind/common';
+import {
+  PublishReplyRequestSchema,
+  type PublishResult,
+  type CitableSource,
+  visibleReplyText,
+  TEMPORARY_SESSION_REFUSAL,
+} from '@bike4mind/common';
 import { resolveVisibility, checkScopePermission, type PublishUser } from '@server/services/publish';
 import { settlePublication } from '@server/services/publish/settlePublication';
 import { unpublishUserArtifactsBySource } from '@bike4mind/server-utils/services/publish/purgeUserPublishedArtifacts';
@@ -93,6 +100,9 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
   }
   if (String(session.userId) !== userId && !req.user.isAdmin) {
     return res.status(403).json({ error: 'You can only publish your own replies' });
+  }
+  if (await anyTemporarySession([body.sessionId])) {
+    return res.status(403).json({ error: `${TEMPORARY_SESSION_REFUSAL} published.` });
   }
   const markdown = extractReplyMarkdown(quest);
   if (!markdown) {
