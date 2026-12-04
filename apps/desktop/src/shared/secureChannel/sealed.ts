@@ -50,10 +50,12 @@ function sealedKey(
   hostPublic: Uint8Array,
   recipientPublic: Uint8Array
 ): Uint8Array {
-  const info = concatBytes(utf8(SEALED_LABEL), hostIdBytes(hostId), ephemeralPublic, hostPublic, recipientPublic);
-  const key = hkdfSha256(inputKeyMaterial, info, KEY_BYTES);
-  zeroize(inputKeyMaterial);
-  return key;
+  try {
+    const info = concatBytes(utf8(SEALED_LABEL), hostIdBytes(hostId), ephemeralPublic, hostPublic, recipientPublic);
+    return hkdfSha256(inputKeyMaterial, info, KEY_BYTES);
+  } finally {
+    zeroize(inputKeyMaterial);
+  }
 }
 
 export type SealOptions = {

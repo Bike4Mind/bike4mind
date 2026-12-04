@@ -29,7 +29,10 @@ export const MAX_RECORD_PLAINTEXT_BYTES = MAX_NOISE_MESSAGE_BYTES - TAG_BYTES;
 export const MAX_RECORD_DATA_BYTES = MAX_RECORD_PLAINTEXT_BYTES - 1;
 export const RECORD_HEADER_MORE = 0x00;
 export const RECORD_HEADER_LAST = 0x01;
-/** Matches the host protocol's frame cap (`shared/hostProtocol/framing.ts`), counted in UTF-8 bytes. */
+/**
+ * Same 16 MiB figure as the host frame cap (`shared/hostProtocol/framing.ts`), but counted in UTF-8 bytes
+ * here and UTF-16 units there, so a capped frame with multibyte text can exceed it.
+ */
 export const MAX_ENVELOPE_BYTES = 16 * 1024 * 1024;
 /** Each direction calls Noise `Rekey()` after every this many records it has sent or received. */
 export const RECORDS_PER_REKEY = 65_536;

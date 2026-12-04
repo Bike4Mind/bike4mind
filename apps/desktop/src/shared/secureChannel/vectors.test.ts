@@ -409,6 +409,7 @@ describe('secure channel vectors', () => {
           deliver.push(clientSend.encryptWithAd(new Uint8Array(0), final));
         }
       }
+      expect(deliver.length).toBeGreaterThan(failure.failsAt);
       deliver.forEach((record, index) => {
         if (index < failure.failsAt) {
           host.decryptRecord(record);
