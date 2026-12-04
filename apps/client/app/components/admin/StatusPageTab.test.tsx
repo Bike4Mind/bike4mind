@@ -319,4 +319,24 @@ describe('StatusPageTab', () => {
 
     expect(await screen.findByText("Couldn't load incidents.")).toBeInTheDocument();
   });
+
+  it('words the empty incident list for each filter', async () => {
+    mockGets(() => []);
+    renderTab();
+
+    const card = () => within(screen.getByTestId('status-incidents-card'));
+    expect(await card().findByText('No active incidents')).toBeInTheDocument();
+
+    const expected = [
+      ['draft', 'No draft incidents'],
+      ['scheduled', 'No scheduled incidents'],
+      ['resolved', 'No resolved incidents'],
+      ['retracted', 'No retracted incidents'],
+      ['all', 'No incidents yet'],
+    ] as const;
+    for (const [id, title] of expected) {
+      fireEvent.click(screen.getByTestId(`status-incident-views-${id}-btn`));
+      expect(await card().findByText(title)).toBeInTheDocument();
+    }
+  });
 });
