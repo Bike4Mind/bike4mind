@@ -152,8 +152,9 @@ jobs:
       - name: Check desktop types
         run: pnpm --filter @bike4mind/desktop typecheck
       # ci.yml's "Run Tests (desktop 1/2)" and "Run Tests (desktop 2/2)" legs run the desktop
-      # suite on Linux. The macOS run also gates PRs, so a test that only fails on macOS blocks the
-      # PR instead of every main release. The local tool layer assumes a POSIX shell and paths, so
+      # suite on Linux. The macOS run also runs on PRs, so a test that only fails on macOS shows a red
+      # check on the PR instead of first breaking a main release. That check is not required, so it
+      # does not stop a merge on its own. The local tool layer assumes a POSIX shell and paths, so
       # Windows runs only the packaging script tests (the local package build and the bundled Node
       # runtime) until that layer is ported.
       - name: Test desktop
