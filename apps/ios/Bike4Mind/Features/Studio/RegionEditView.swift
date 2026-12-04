@@ -175,12 +175,14 @@ struct RegionEditView: View {
         .font(.caption.weight(.bold))
         .frame(minWidth: min(badgeSize, 48), minHeight: min(badgeSize, 48))
         .background(Tokens.Palette.groupedBackground, in: Circle())
+        .accessibilityHidden(true)
       TextField(
         "What should change here?",
         text: Binding(get: { region.prompt }, set: { model.setPrompt($0, for: region.id) })
       )
       .focused($focusedRegion, equals: region.id)
       .textFieldStyle(.roundedBorder)
+      .accessibilityLabel("What should change in region \(index + 1)")
       .accessibilityIdentifier("region-edit-prompt-\(index + 1)")
       Button(role: .destructive) {
         model.removeRegion(region.id)

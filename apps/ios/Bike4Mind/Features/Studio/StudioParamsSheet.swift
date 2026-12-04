@@ -125,11 +125,14 @@ private struct RangeRow: View {
       Stepper(value: number, in: bounds, step: step) {
         Text(control.label(for: .number(current)))
       }
+      .accessibilityLabel(control.title)
+      .accessibilityValue(control.spokenValue(for: .number(current)))
       .accessibilityIdentifier("studio-param-\(control.key.rawValue)")
     } else {
       VStack(alignment: .leading) {
         Text(control.label(for: .number(current)))
           .monospacedDigit()
+          .accessibilityHidden(true)
         Slider(value: number, in: bounds, step: step) {
           Text(control.title)
         } minimumValueLabel: {
@@ -137,6 +140,7 @@ private struct RangeRow: View {
         } maximumValueLabel: {
           Text(control.label(for: .number(bounds.upperBound))).font(Tokens.Typography.meta)
         }
+        .accessibilityValue(control.spokenValue(for: .number(current)))
       }
       .accessibilityIdentifier("studio-param-\(control.key.rawValue)")
     }

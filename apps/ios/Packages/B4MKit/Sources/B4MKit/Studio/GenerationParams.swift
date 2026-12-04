@@ -123,6 +123,15 @@ public struct ParamControl: Identifiable, Hashable, Sendable {
     }
   }
 
+  /// The value as VoiceOver should read it: `label(for:)` with abbreviated units spelled out.
+  public func spokenValue(for value: ParamValue) -> String {
+    if case .choice = kind { return label(for: value) }
+    if case (.duration, .number(let seconds)) = (key, value) {
+      return seconds == 1 ? "1 second" : "\(Self.format(seconds)) seconds"
+    }
+    return label(for: value)
+  }
+
   static func format(_ number: Double) -> String {
     number == number.rounded() ? String(Int(number)) : String(number)
   }

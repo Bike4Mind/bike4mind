@@ -60,8 +60,10 @@ struct ObligationConfirmSheet: View {
         HStack {
           TextField("Amount", text: $model.amountText)
             .keyboardType(.decimalPad)
+            .accessibilityLabel("Amount in \(model.currency)")
             .accessibilityIdentifier("obligation-amount-field")
           Text(model.currency).foregroundStyle(.secondary)
+            .accessibilityHidden(true)
         }
         if case .failure(let problem) = model.parsedAmount {
           Text(problem == .negative ? "The amount can't be negative." : "Enter a number, or leave it empty.")
