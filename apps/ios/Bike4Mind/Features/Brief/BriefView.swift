@@ -18,6 +18,7 @@ private struct BriefScreen: View {
   @State private var model: BriefViewModel
   @Environment(AppServices.self) private var services
   @Environment(\.openURL) private var openURL
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var editingFollowUp: BriefDecision?
   @State private var noMailApp = false
 
@@ -37,6 +38,7 @@ private struct BriefScreen: View {
         services.refreshWidgetPendingDecisions()
       }
       .onDisappear { model.cancel() }
+      .sensoryFeedback(trigger: model.hapticTrigger) { _, trigger in trigger?.haptic.feedback }
       .sheet(item: $editingFollowUp) { decision in
         FollowUpEditSheet(
           decision: decision, failure: { model.followUpFailure(for: decision) },
@@ -219,10 +221,14 @@ private struct BriefScreen: View {
               .font(Tokens.Typography.body)
               .foregroundStyle(Tokens.Palette.primaryText)
             if let approval = decision.approval {
-              approvalControls(decision, approval)
+              statusContainer { approvalControls(decision, approval) }
+                .animation(statusAnimation, value: model.approvalStates[decision.id])
+                .animation(statusAnimation, value: approval.state)
               openConversationButton(decision, sessionID: approval.sessionID)
             } else if let question = decision.question {
-              questionControls(decision, question)
+              statusContainer { questionControls(decision, question) }
+                .animation(statusAnimation, value: model.replyStates[decision.id])
+                .animation(statusAnimation, value: question.state)
               openConversationButton(decision, sessionID: question.sessionID)
             } else if let followUp = decision.followUp {
               followUpControls(decision, followUp)
@@ -446,8 +452,18 @@ private struct BriefScreen: View {
     }
   }
 
+  private var statusAnimation: Animation? { reduceMotion ? nil : .smooth(duration: 0.25) }
+
+  /// `.animation(_:value:)` on a bare view list attaches to each child, so a swapped-in branch is inserted
+  /// without it. One container carries the animation across the swap, as the generation tile's ZStack does.
+  private func statusContainer<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    VStack(alignment: .leading, spacing: Tokens.Spacing.s) { content() }
+      .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
   private func statusText(_ text: String, id: String) -> some View {
     Text(text)
+      .contentTransition(.opacity)
       .font(Tokens.Typography.caption)
       .foregroundStyle(Tokens.Palette.secondaryText)
       .accessibilityIdentifier(id)
