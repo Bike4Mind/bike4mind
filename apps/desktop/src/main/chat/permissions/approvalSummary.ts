@@ -126,7 +126,7 @@ function deciderLabel(entry: ApprovalLogEntry): string {
     case 'judge':
       return `judge: ${decidedBy.risk}/${decidedBy.authorized}`;
     case 'marketing-grant':
-      return `marketing run ${decidedBy.runId}`;
+      return 'marketing run';
     case 'system':
       return `system: ${decidedBy.reason}`;
   }

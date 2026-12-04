@@ -68,6 +68,22 @@ describe('marketingGrantCovers', () => {
     expect(await covers('apply_patch', { patchText: 'not a patch' })).toBe(false);
   });
 
+  it('covers a relative path only against the working directory the write tools use', async () => {
+    const projectless = (path: string) =>
+      marketingGrantCovers(grant, { sessionId: 'session-1', name: 'file_write', input: { path, content: 'x' } });
+    // With no working directory the tool resolves against process.cwd(), never the run folder.
+    expect(await projectless('comp/index.html')).toBe(false);
+    expect(await projectless(join(runFolder, 'comp', 'index.html'))).toBe(true);
+    expect(
+      await marketingGrantCovers(grant, {
+        sessionId: 'session-1',
+        name: 'file_write',
+        input: { path: 'comp/index.html' },
+        workingDirectory: runFolder,
+      })
+    ).toBe(true);
+  });
+
   it('does not follow a symlink out of the run folder', async () => {
     await symlink(outside, join(runFolder, 'escape'));
     expect(await covers('file_write', { path: join(runFolder, 'escape', 'x.txt'), content: 'x' })).toBe(false);
@@ -95,6 +111,9 @@ describe('marketingGrantCovers', () => {
     expect(await covers('browser_evaluate', { expression: '1' }, onApp)).toBe(false);
     expect(await covers('browser_tabs', { action: 'select', id: 2 }, onApp)).toBe(false);
     expect(await covers('browser_tabs', { action: 'list' }, onApp)).toBe(true);
+    // History can step off the origin, and a browser tool nobody listed is never covered.
+    expect(await covers('browser_back', {}, onApp)).toBe(false);
+    expect(await covers('browser_upload', { ref: 'e1' }, onApp)).toBe(false);
   });
 
   it('refuses browser coverage when the brand url is not local', async () => {

@@ -58,7 +58,8 @@ describe('marketing tools', () => {
   let services: MarketingServices;
   let page: BrowserPage;
   let pageUrl: string;
-  let background: Pick<BackgroundProcessRegistry, 'start' | 'kill' | 'tail'>;
+  let background: Pick<BackgroundProcessRegistry, 'start' | 'kill' | 'tail' | 'get'>;
+  let processStatus: string;
   let create: ReturnType<typeof vi.fn>;
 
   function context(overrides: Partial<ToolContext> = {}): ToolContext {
@@ -112,10 +113,12 @@ describe('marketing tools', () => {
     };
     pageUrl = `${TEST_APP_URL}/notes`;
     page = { currentUrl: () => pageUrl } as unknown as BrowserPage;
+    processStatus = 'running';
     background = {
       start: vi.fn(),
       kill: vi.fn(async () => null),
       tail: vi.fn(() => ''),
+      get: vi.fn(() => ({ status: processStatus }) as ReturnType<BackgroundProcessRegistry['get']>),
     };
   });
 
@@ -271,6 +274,18 @@ describe('marketing tools', () => {
       grant.counters.boots = 0;
       grant.state.bootedProcessId = 'proc-9';
       await expect(run('marketing_boot_app', {})).rejects.toThrow(/already running/);
+    });
+
+    it('boots again once the earlier app process has exited', async () => {
+      grant.state.bootedProcessId = 'proc-9';
+      processStatus = 'exited';
+      vi.mocked(bootProductApp).mockResolvedValue({ processId: 'proc-10', url: TEST_APP_URL });
+
+      await run('marketing_boot_app', {});
+
+      expect(background.get).toHaveBeenCalledWith('proc-9', 'session-1');
+      expect(vi.mocked(bootProductApp)).toHaveBeenCalledTimes(1);
+      expect(grant.state.bootedProcessId).toBe('proc-10');
     });
   });
 

@@ -10040,10 +10040,12 @@ export class ChatService {
     const sandboxed = prompt.sandboxed;
     const sandboxRoute = prompt.sandboxRoute;
     // A marketing run's grant, after the deny rules, the floor and a matching allow rule, and before any
-    // standing answer. It never answers past an ask rule, a floor stop or an irreversible call: those still get a card.
+    // standing answer. It never answers past an ask rule, a floor stop, an irreversible call or a repeated
+    // call (in any mode, since the grant stands in for the mode here): those still get a card.
     const allowedByRule = decision.verdict === 'allow' && verdict.decision === 'allow';
     const marketingGrant = allowedByRule ? undefined : this.deps.marketing?.grantFor(sessionId);
-    if (marketingGrant && !askedByRule && !floorHeld && !prompt.irreversible) {
+    const repeating = looping && !prompt.repeatSafe;
+    if (marketingGrant && !askedByRule && !floorHeld && !prompt.irreversible && !repeating) {
       const covered = await marketingGrantCovers(marketingGrant, {
         sessionId,
         name: call.name,

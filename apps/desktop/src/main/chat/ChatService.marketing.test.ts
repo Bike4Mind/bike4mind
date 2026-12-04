@@ -185,6 +185,30 @@ describe('ChatService marketing runs', () => {
     expect(await readFile(target, 'utf8')).toBe('<html></html>\n');
   });
 
+  it('stops a covered call repeated in a loop at the card', async () => {
+    const made = await harness(true);
+    const id = await askingSession(made, true);
+    // Fails each time (no such reason), so repeating it is a loop rather than progress.
+    const input = { skipped: [{ ref: 'abc', reason: 'bogus', note: 'n' }] };
+
+    await toolTurn(made, id, 'marketing_finish_run', input);
+    // The same failing call again on each follow-up request: the third in a row is a loop.
+    for (const request of [1, 2]) {
+      await vi.waitUntil(() => made.streams.length === request + 1, { timeout: 5000, interval: 10 });
+      const stream = made.streams[request];
+      stream?.write(
+        frame({
+          type: 'tool_use',
+          tools: [{ id: `c${request + 1}`, name: 'marketing_finish_run', arguments: JSON.stringify(input) }],
+        })
+      );
+      stream?.write(frame('[DONE]'));
+    }
+
+    await vi.waitUntil(() => callsWith(made, 'awaiting-approval')[0], { timeout: 5000, interval: 10 });
+    expect(callsWith(made, 'error')).toHaveLength(2);
+  });
+
   it('runs a marketing tool under the grant without a card', async () => {
     const made = await harness(true);
     const id = await askingSession(made, true);

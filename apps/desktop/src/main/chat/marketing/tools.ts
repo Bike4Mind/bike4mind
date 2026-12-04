@@ -267,12 +267,17 @@ export const marketingBootApp = marketingTool(
   async (input, marketing, context) => {
     parseInput(z.object({}).strict(), input);
     const { grant } = marketing;
+    // A dev server that has since exited is no longer running; the run may boot it again.
+    const booted = grant.state.bootedProcessId;
+    if (booted && context.background?.get(booted, grant.sessionId)?.status !== 'running') {
+      delete grant.state.bootedProcessId;
+    }
     if (grant.state.bootedProcessId) {
       throw new MarketingToolError(`The app is already running at ${grant.brand.run.url}.`);
     }
     if (!context.background) throw new MarketingToolError('Background processes are not available to this run.');
     claim(grant, 'boots', 1, MAX_BOOTS_PER_RUN, 'app boots');
-    const booted = await bootProductApp({
+    const started = await bootProductApp({
       root: grant.root,
       brand: grant.brand,
       commands: grant.commands,
@@ -281,9 +286,9 @@ export const marketingBootApp = marketingTool(
       runCommand: approvedCommandRunner(marketing),
       signal: context.signal,
     });
-    grant.state.bootedProcessId = booted.processId;
-    const signedIn = await signIn(marketing, context, booted.processId);
-    return `The app is running at ${booted.url}${signedIn ? ' and signed in' : ''}. Open its pages with browser_navigate, then capture them with marketing_capture.`;
+    grant.state.bootedProcessId = started.processId;
+    const signedIn = await signIn(marketing, context, started.processId);
+    return `The app is running at ${started.url}${signedIn ? ' and signed in' : ''}. Open its pages with browser_navigate, then capture them with marketing_capture.`;
   }
 );
 

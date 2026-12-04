@@ -110,13 +110,23 @@ function isStrictlyInside(root: string, candidate: string): boolean {
   return candidate.startsWith(root + sep);
 }
 
-/** Every target lands strictly inside the real run folder, each symlink (dangling ones too) followed. */
-async function allInsideRunFolder(grant: MarketingGrant, base: string, paths: readonly string[]): Promise<boolean> {
+/**
+ * Every target lands strictly inside the real run folder, each symlink (dangling ones too) followed.
+ * A relative path resolves against `base` exactly as resolveWithinRoots does; with no working
+ * directory the write tools would resolve against process.cwd(), so only absolute paths are covered.
+ */
+async function allInsideRunFolder(
+  grant: MarketingGrant,
+  base: string | undefined,
+  paths: readonly string[]
+): Promise<boolean> {
   if (paths.length === 0) return false;
   try {
     const root = await realpath(grant.runFolder);
     for (const path of paths) {
-      const physical = await physicalTarget(isAbsolute(path) ? path : resolve(base, path));
+      const lexical = isAbsolute(path) ? resolve(path) : base ? resolve(base, path) : null;
+      if (lexical === null) return false;
+      const physical = await physicalTarget(lexical);
       if (!isStrictlyInside(root, physical)) return false;
     }
     return true;
@@ -159,14 +169,23 @@ function navigationTarget(input: Record<string, unknown>): string | undefined {
   }
 }
 
-/** Browser tools that never ride the grant: script can reach anywhere, and a tab switch can land anywhere. */
-const UNCOVERED_BROWSER_TOOLS = new Set(['browser_evaluate']);
+/**
+ * The browser tools the grant may cover, by name. Not browser_evaluate (script can reach anywhere),
+ * browser_back (history can step off the origin) or any tool added later until it is listed here.
+ */
+const COVERED_PAGE_TOOLS = new Set([
+  'browser_snapshot',
+  'browser_click',
+  'browser_type',
+  'browser_press',
+  'browser_scroll',
+  'browser_screenshot',
+]);
 
 function coversBrowser(grant: MarketingGrant, call: GrantedCall): boolean {
-  if (UNCOVERED_BROWSER_TOOLS.has(call.name)) return false;
   if (call.name === 'browser_navigate') return onAppOrigin(grant, navigationTarget(call.input));
-  if (call.name === 'browser_tabs' && call.input.action !== 'list') return false;
-  return onAppOrigin(grant, call.currentPageUrl);
+  if (call.name === 'browser_tabs') return call.input.action === 'list' && onAppOrigin(grant, call.currentPageUrl);
+  return COVERED_PAGE_TOOLS.has(call.name) && onAppOrigin(grant, call.currentPageUrl);
 }
 
 /**
@@ -178,7 +197,7 @@ function coversBrowser(grant: MarketingGrant, call: GrantedCall): boolean {
 export async function marketingGrantCovers(grant: MarketingGrant, call: GrantedCall): Promise<boolean> {
   if (call.sessionId !== grant.sessionId) return false;
   if (isMarketingToolName(call.name)) return true;
-  const base = call.workingDirectory ?? grant.root;
+  const base = call.workingDirectory;
   switch (call.name) {
     case 'file_write':
     case 'file_edit':
@@ -190,7 +209,7 @@ export async function marketingGrantCovers(grant: MarketingGrant, call: GrantedC
     case 'generate_music':
       return grant.counters.music < MAX_MUSIC_CALLS_PER_RUN;
     default:
-      return call.name.startsWith('browser_') ? coversBrowser(grant, call) : false;
+      return coversBrowser(grant, call);
   }
 }
 
