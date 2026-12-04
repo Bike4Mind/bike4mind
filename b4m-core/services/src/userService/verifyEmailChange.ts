@@ -21,6 +21,19 @@ interface VerifyEmailChangeAdapters {
   };
 }
 
+/**
+ * The account's previous addresses plus the one it is leaving, normalised and without the new one,
+ * so a data subject request still reaches records keyed by an old address.
+ */
+export function withPreviousEmail(
+  previous: readonly string[] | undefined,
+  leaving: string | null,
+  next: string
+): string[] {
+  const normalised = [...(previous ?? []), ...(leaving ? [leaving] : [])].map(email => email.trim().toLowerCase());
+  return [...new Set(normalised)].filter(email => email.length > 0 && email !== next);
+}
+
 export const verifyEmailChange = async (
   params: VerifyEmailChangeParameters,
   { db }: VerifyEmailChangeAdapters
@@ -67,6 +80,7 @@ export const verifyEmailChange = async (
       // Single-use: burned in the same write that applies the change
       pendingEmailUsed: true,
       email: newEmail,
+      previousEmails: withPreviousEmail(user.previousEmails, user.email, newEmail),
       ...clearPending,
       // Since email changed, mark as verified with current timestamp
       emailVerified: true,

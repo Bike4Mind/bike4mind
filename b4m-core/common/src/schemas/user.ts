@@ -164,6 +164,7 @@ export const SELF_VIEW_PASSTHROUGH_FIELDS = {
   username: true,
   name: true,
   email: true,
+  previousEmails: true,
   hasUsablePassword: true,
   groups: true,
   isAdmin: true,

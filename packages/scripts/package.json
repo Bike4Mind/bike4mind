@@ -85,6 +85,7 @@
     "backfill:spend-rollups": "tsx src/backfill-spend-rollups.ts",
     "db:reapply-erasures": "tsx src/reapply-erasures.ts",
     "db:reapply-erasures:selfhost": "tsx --import ../../apps/client/server/chatCompletion/selfhostSstAlias.mjs src/reapply-erasures.ts",
+    "db:email-data-subject": "tsx src/email-data-subject.ts",
     "backfill:orphaned-published-artifacts": "tsx src/backfill-orphaned-published-artifacts.ts",
     "backfill:publish-thumbnails": "tsx src/backfill-publish-thumbnails.ts",
     "trim:ai-edit-versions": "tsx src/trim-ai-edit-versions.ts",

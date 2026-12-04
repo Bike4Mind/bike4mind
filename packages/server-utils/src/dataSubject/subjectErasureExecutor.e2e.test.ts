@@ -190,7 +190,7 @@ const raw = (model: { collection: mongoose.Collection }) => model.collection.fin
 async function seedPerson() {
   const me = await Person.create({ email: 'Me@Example.com' });
   const other = await Person.create({ email: 'them@example.com', invitedBy: me._id });
-  return { me, other, subject: { userId: me.id as string, email: 'me@example.com' } };
+  return { me, other, subject: { userId: me.id as string, emails: ['me@example.com'] } };
 }
 
 describe('SubjectErasureExecutor', () => {
@@ -286,7 +286,7 @@ describe('SubjectErasureExecutor', () => {
 
     await new SubjectErasureExecutor(first.subject, noLease, registry).run();
     await new SubjectErasureExecutor(
-      { userId: second.id as string, email: 'second@example.com' },
+      { userId: second.id as string, emails: ['second@example.com'] },
       noLease,
       registry
     ).run();
@@ -461,7 +461,7 @@ describe('SubjectErasureExecutor', () => {
 describe('SubjectErasureExecutor with viaParent children', () => {
   const me = new mongoose.Types.ObjectId();
   const other = new mongoose.Types.ObjectId();
-  const subject = { userId: me.toString(), email: null };
+  const subject = { userId: me.toString(), emails: [] };
 
   it('deletes children with their parent, anonymizes attribution and keeps a retained parent whole', async () => {
     const mine = await Notebook.create({ ownerId: me });
