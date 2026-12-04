@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { formatElapsed, getCallBarKind, getLiveState, type CallBarKind } from './callBarState';
 import { isCallActivePhase, useConversationalVoiceStore } from './useConversationalVoice';
+import { useStartVoiceCall } from './useStartVoiceCall';
 import { VoiceCallBar } from './VoiceCallBar';
 
 export const IN_CALL_PLACEHOLDER = 'Speak, or type a message';
@@ -67,9 +68,9 @@ export const ConversationalVoiceCallBar: React.FC<ConversationalVoiceCallBarProp
   const connectedAt = useConversationalVoiceStore(s => s.connectedAt);
   const setMuted = useConversationalVoiceStore(s => s.setMuted);
   const end = useConversationalVoiceStore(s => s.end);
-  const start = useConversationalVoiceStore(s => s.start);
   const dismissDropped = useConversationalVoiceStore(s => s.dismissDropped);
   const { data: models } = useModelInfo();
+  const { startCall, creditsModal } = useStartVoiceCall(currentSessionId, reasoningModelId);
   const kind = getCallBarKind(phase, dropped);
 
   // Ticks only while live, so reconnecting and dropped hold the time the connection was lost.
@@ -85,19 +86,22 @@ export const ConversationalVoiceCallBar: React.FC<ConversationalVoiceCallBarProp
   const modelName = reasoningModelId ? (models?.find(m => m.id === reasoningModelId)?.name ?? reasoningModelId) : null;
 
   return (
-    <VoiceCallBar
-      kind={kind}
-      liveState={getLiveState({ mode, isMuted, isGenerating })}
-      elapsed={connectedAt === null ? '' : formatElapsed(now - connectedAt)}
-      modelName={modelName}
-      isMuted={isMuted}
-      hasText={text.trim() !== ''}
-      compact={compact}
-      onToggleMute={() => setMuted(!isMuted)}
-      onEnd={() => void end()}
-      onSend={() => sendComposerTextIntoCall(text, onTextSent)}
-      onCallAgain={() => void start({ sessionId: currentSessionId ?? undefined, reasoningModelId })}
-      onDismiss={dismissDropped}
-    />
+    <>
+      <VoiceCallBar
+        kind={kind}
+        liveState={getLiveState({ mode, isMuted, isGenerating })}
+        elapsed={connectedAt === null ? '' : formatElapsed(now - connectedAt)}
+        modelName={modelName}
+        isMuted={isMuted}
+        hasText={text.trim() !== ''}
+        compact={compact}
+        onToggleMute={() => setMuted(!isMuted)}
+        onEnd={() => void end()}
+        onSend={() => sendComposerTextIntoCall(text, onTextSent)}
+        onCallAgain={startCall}
+        onDismiss={dismissDropped}
+      />
+      {creditsModal}
+    </>
   );
 };

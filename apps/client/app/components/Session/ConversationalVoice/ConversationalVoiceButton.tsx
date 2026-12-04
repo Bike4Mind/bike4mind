@@ -1,22 +1,17 @@
 import { Box, IconButton, Tooltip, Typography } from '@mui/joy';
 import GraphicEq from '@mui/icons-material/GraphicEq';
-import React, { useId, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import React, { useId } from 'react';
 import { estimateElevenLabsConversationalCost } from '@bike4mind/voice';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
-import { useUser } from '@client/app/contexts/UserContext';
-import CreditsModal from '@client/app/components/subscription/CreditsModal';
-import { MAX_SESSION_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
 import { visuallyHidden } from '@client/app/utils/a11yStyles';
 import { isCallActivePhase, useConversationalVoiceStore } from './useConversationalVoice';
+import { HOLD_CREDITS, useStartVoiceCall } from './useStartVoiceCall';
 import { toolbarIconSx } from '@client/app/components/Session/toolbarIconSx';
 
 // Same pricing POST /api/voice/v2/sessions reserves against and /end bills pro rata per second,
 // so the hint cannot drift from what a call costs.
 const CREDITS_PER_MINUTE = estimateElevenLabsConversationalCost(60).creditsToReserve;
 const VOICE_COST_HINT = `About ${CREDITS_PER_MINUTE.toLocaleString('en-US')} credits/min, billed by the second`;
-// The up-front hold POST /api/voice/v2/sessions takes (unused credits are refunded on end).
-const HOLD_CREDITS = estimateElevenLabsConversationalCost(MAX_SESSION_SECONDS).creditsToReserve;
 const VOICE_HOLD_HINT = `Voice calls need ${HOLD_CREDITS.toLocaleString('en-US')} credits to start. Unused credits are refunded.`;
 const START_LABEL = 'Voice (v2 \u2014 any model)';
 
@@ -74,40 +69,16 @@ const ConversationalVoiceButton: React.FC<ConversationalVoiceButtonProps> = ({
   reasoningModelId,
 }) => {
   const enabled = useGetSettingsValue('voiceV2Enabled');
-  const navigate = useNavigate();
   const phase = useConversationalVoiceStore(s => s.phase);
-  const start = useConversationalVoiceStore(s => s.start);
-  const enforceCredits = !!useGetSettingsValue('enforceCredits');
-  const { currentUser } = useUser();
-  const [creditsOpen, setCreditsOpen] = useState(false);
-  // The server charges the personal balance, so compare against that, not the selected account.
-  // An unloaded user is not "broke": don't gate, the server's insufficient-credits check is the backstop.
-  const needsCredits = enforceCredits && !!currentUser && (currentUser.currentCredits ?? 0) < HOLD_CREDITS;
+  const { needsCredits, startCall, creditsModal } = useStartVoiceCall(currentSessionId, reasoningModelId);
   const hint = needsCredits ? VOICE_HOLD_HINT : VOICE_COST_HINT;
 
   if (!enabled) return null;
 
-  const handleClick = () => {
-    if (needsCredits) {
-      setCreditsOpen(true);
-    } else {
-      void start({
-        sessionId: currentSessionId ?? undefined,
-        reasoningModelId,
-        onSessionResolved: (id, isNew) => {
-          // Redirect to the freshly-created session so the user lands on the
-          // notebook the call is attached to. The store (and the live call)
-          // survive this route remount.
-          if (isNew) navigate({ to: `/notebooks/${id}` });
-        },
-      });
-    }
-  };
-
   return (
     <>
-      {!isCallActivePhase(phase) && <VoiceStartButton hint={hint} onClick={handleClick} />}
-      <CreditsModal open={creditsOpen} onClose={() => setCreditsOpen(false)} />
+      {!isCallActivePhase(phase) && <VoiceStartButton hint={hint} onClick={startCall} />}
+      {creditsModal}
     </>
   );
 };

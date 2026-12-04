@@ -7,6 +7,15 @@ import { getThemeConfig } from '@client/app/utils/themes';
 vi.mock('@client/app/hooks/data/useModelInfo', () => ({
   useModelInfo: () => ({ data: [{ id: 'claude-x', name: 'Claude X' }] }),
 }));
+const settings: Record<string, boolean> = { voiceV2Enabled: true, enforceCredits: true };
+vi.mock('@client/app/hooks/data/settings', () => ({ useGetSettingsValue: (key: string) => settings[key] }));
+const userState = { currentUser: { currentCredits: 1_000_000 } };
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => userState }));
+vi.mock('@client/app/components/subscription/CreditsModal', () => ({
+  default: ({ open }: { open: boolean }) => (open ? <div data-testid="credits-modal" /> : null),
+}));
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
 
 import {
   ConversationalVoiceCallBar,
@@ -37,6 +46,8 @@ const T0 = new Date('2026-12-04T10:00:00Z').getTime();
 
 beforeEach(() => {
   defaults.onTextSent.mockClear();
+  navigate.mockClear();
+  userState.currentUser = { currentCredits: 1_000_000 };
   useConversationalVoiceStore.setState(initialState, true);
 });
 
@@ -107,9 +118,32 @@ describe('ConversationalVoiceCallBar', () => {
     useConversationalVoiceStore.setState({ phase: 'ended', dropped: true, start, dismissDropped });
     renderBar();
     fireEvent.click(screen.getByTestId('voice-call-again-btn'));
-    expect(start).toHaveBeenCalledWith({ sessionId: 'session-1', reasoningModelId: 'claude-x' });
+    expect(start).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      reasoningModelId: 'claude-x',
+      onSessionResolved: expect.any(Function),
+    });
     fireEvent.click(screen.getByTestId('voice-call-dismiss-btn'));
     expect(dismissDropped).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the credits modal instead of calling again when the balance is below the hold', () => {
+    const start = vi.fn();
+    userState.currentUser = { currentCredits: 0 };
+    useConversationalVoiceStore.setState({ phase: 'ended', dropped: true, start });
+    renderBar();
+    fireEvent.click(screen.getByTestId('voice-call-again-btn'));
+    expect(start).not.toHaveBeenCalled();
+    expect(screen.getByTestId('credits-modal')).toBeInTheDocument();
+  });
+
+  it('navigates to the notebook a call again created', () => {
+    const start = vi.fn();
+    useConversationalVoiceStore.setState({ phase: 'ended', dropped: true, start });
+    renderBar({ currentSessionId: null });
+    fireEvent.click(screen.getByTestId('voice-call-again-btn'));
+    start.mock.calls[0][0].onSessionResolved('new-session', true);
+    expect(navigate).toHaveBeenCalledWith({ to: '/notebooks/new-session' });
   });
 });
 
