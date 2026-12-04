@@ -398,6 +398,8 @@ export function PublishShareModal({
   // Set by a successful clear: the Clear button is gone by then, so focus moves on to Revoke, the
   // action the owner was after.
   const focusRevokeAfterClear = useRef(false);
+  // Set once the owner flips the agent-updates switch, so a seed read answered before that write cannot undo it.
+  const agentToggled = useRef(false);
   // Explicit acknowledgement of `incompleteWarning`; gates the publish button.
   const [incompleteAck, setIncompleteAck] = useState(false);
   // `resolvePublished` is in flight: hold the create button so a click can't race the lookup.
@@ -414,6 +416,7 @@ export function PublishShareModal({
       setCommentsOn(true);
       setDiscoverableOn(false);
       setAgentGrant(null);
+      agentToggled.current = false;
       setBusy(false);
       setExisting(null);
       setMode('new');
@@ -443,7 +446,7 @@ export function PublishShareModal({
       .then(state => {
         if (!active || revision !== gateRevision.current) return;
         setStoredAccess({ status: 'known', gate: state.accessGate?.kind ?? null });
-        setAgentGrant(state.agentUpdatePermission);
+        if (!agentToggled.current) setAgentGrant(state.agentUpdatePermission);
       })
       .catch(() => {
         if (!active || revision !== gateRevision.current) return;
@@ -714,6 +717,7 @@ export function PublishShareModal({
   const onToggleAgentUpdates = async (next: boolean) => {
     if (busy || !result) return;
     const prev = agentGrant;
+    agentToggled.current = true;
     setAgentGrant(next ? { visibility } : null);
     setBusy(true);
     try {
@@ -812,6 +816,8 @@ export function PublishShareModal({
     setShareBusy(true);
     try {
       const minted = await action();
+      // The server clears the agent grant when a page below public gets its first live link (shareLinks.ts).
+      if (minted && !shareToken && visibility !== 'public') setAgentGrant(null);
       setShareToken(minted?.shareToken ?? null);
       setShareExpiresAt(minted ? mintedExpiry(minted) : null);
       toast.success(successMsg);
@@ -1217,7 +1223,7 @@ export function PublishShareModal({
                 <FormLabel sx={{ mb: 0 }}>Let agents update this page</FormLabel>
                 <FormHelperText sx={{ color: 'text.tertiary' }} data-testid="publish-share-agent-updates-text">
                   {agentGrant && agentGrant.visibility !== visibility
-                    ? `Paused: you allowed this while the page was ${accessLabel(agentGrant.visibility)}. Turn it on again to allow it at ${accessLabel(visibility)}.`
+                    ? `Paused: you allowed this while the page was ${accessLabel(agentGrant.visibility)}, and it resumes if the page goes back. Turn it on again to allow it at ${accessLabel(visibility)}.`
                     : `Your API keys can republish, restore and comment without asking while the page stays ${accessLabel(visibility)}. Unpublishing, sharing and showing it to more people always ask.`}
                 </FormHelperText>
               </Box>

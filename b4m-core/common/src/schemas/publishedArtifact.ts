@@ -63,7 +63,10 @@ export const AgentUpdatePermissionSchema = z.object({
 });
 export type AgentUpdatePermission = z.infer<typeof AgentUpdatePermissionSchema>;
 
-/** True while the page sits at the visibility its standing agent permission was granted at. */
+/**
+ * True while the page sits at the visibility its standing agent permission was granted at. Not a lapse: the
+ * grant is honored again if the page returns to that visibility.
+ */
 export function isAgentUpdatePermissionLive(page: {
   visibility?: string | null;
   agentUpdatePermission?: { visibility: string } | null;
@@ -500,9 +503,10 @@ export const PublishedArtifactSchema = z.object({
    *  non-discoverable link previews correctly in chat without entering a search index. */
   discoverable: z.boolean().prefault(false),
 
-  /** The owner's standing permission for their API keys to republish, restore and comment on this page
-   *  without a browser confirmation. Honored only while the page is still at the visibility it was
-   *  granted at (see isAgentUpdatePermissionLive), so widening the page lapses it with no write.
+  /** The owner's standing permission for their own API keys to republish, restore and comment on this page
+   *  without a browser confirmation. Honored only while the page is at the visibility it was granted at
+   *  (see isAgentUpdatePermissionLive): a visibility change pauses it with no write, and returning to that
+   *  visibility resumes it. Below public, a page's first live share link clears it (shareLinks.ts).
    *  Set only through the session-only `/api/v1/published-pages/{public_id}/agent-permission` route. */
   agentUpdatePermission: AgentUpdatePermissionSchema.nullish(),
 

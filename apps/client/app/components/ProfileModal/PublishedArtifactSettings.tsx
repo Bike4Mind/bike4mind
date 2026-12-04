@@ -197,7 +197,7 @@ export function PublishedArtifactSettings({
         <Tooltip
           title={
             a.agentUpdatePermission && !isAgentUpdatePermissionLive(a)
-              ? 'Paused because the visibility changed. Turn it on again to allow it at the current visibility.'
+              ? 'Paused while the visibility differs from the one you allowed it at, and resumes if it goes back. Turn it on again to allow it at the current visibility.'
               : 'Your API keys can republish, restore and comment without asking while the visibility stays the same. Unpublishing, sharing and widening always ask.'
           }
         >

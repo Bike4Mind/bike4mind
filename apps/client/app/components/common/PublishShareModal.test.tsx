@@ -2223,24 +2223,27 @@ describe('PublishShareModal - standing permission for agent updates', () => {
   const permissionUrl = '/api/v1/published-pages/live-2/agent-permission';
   const toggle = () => screen.getByTestId('publish-share-agent-updates-toggle') as HTMLInputElement;
 
-  const renderWithGrant = async (agentUpdatePermission: { visibility: string } | null) => {
-    apiGet.mockReset().mockImplementation((url: string) =>
-      Promise.resolve(
-        url.endsWith('/share-token')
-          ? { data: { shareToken: null } }
-          : {
-              data: {
-                artifact: {
-                  visibility: 'organization',
-                  accessGate: null,
-                  commentPolicy: 'none',
-                  discoverable: false,
-                  agentUpdatePermission,
-                },
-              },
-            }
-      )
-    );
+  const manageState = (agentUpdatePermission: { visibility: string } | null) => ({
+    data: {
+      artifact: {
+        visibility: 'organization',
+        accessGate: null,
+        commentPolicy: 'none',
+        discoverable: false,
+        agentUpdatePermission,
+      },
+    },
+  });
+  // `seed` answers every manage-state read after the reopen's own, which is the share dialog's seed read.
+  const renderWithGrant = async (
+    agentUpdatePermission: { visibility: string } | null,
+    seed: () => Promise<unknown> = () => Promise.resolve(manageState(agentUpdatePermission))
+  ) => {
+    let manageReads = 0;
+    apiGet.mockReset().mockImplementation((url: string) => {
+      if (url.endsWith('/share-token')) return Promise.resolve({ data: { shareToken: null } });
+      return manageReads++ === 0 ? Promise.resolve(manageState(agentUpdatePermission)) : seed();
+    });
     apiPut.mockReset().mockResolvedValue({ data: {} });
     apiDelete.mockReset().mockResolvedValue({ data: {} });
     render(
@@ -2282,12 +2285,44 @@ describe('PublishShareModal - standing permission for agent updates', () => {
     expect(toggle().checked).toBe(false);
   });
 
-  it('rolls back and says so when the write fails', async () => {
+  it('shows the switch on while the write is out, then rolls back and says so when it fails', async () => {
     await renderWithGrant(null);
-    apiPut.mockRejectedValueOnce(new Error('nope'));
+    let reject!: (e: Error) => void;
+    apiPut.mockReturnValueOnce(new Promise((_, r) => (reject = r)));
     fireEvent.click(toggle());
+    expect(toggle().checked).toBe(true);
+    await act(async () => reject(new Error('nope')));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to update agent permission'));
     expect(toggle().checked).toBe(false);
+  });
+
+  it('keeps a toggle made before the seed read came back', async () => {
+    let answerSeed!: () => void;
+    const seedRead = new Promise(resolve => (answerSeed = () => resolve(manageState(null))));
+    await renderWithGrant(null, () => seedRead);
+    fireEvent.click(toggle());
+    await waitFor(() => expect(apiPut).toHaveBeenCalledWith(permissionUrl));
+    await act(async () => answerSeed());
+    expect(toggle().checked).toBe(true);
+  });
+
+  it('pauses a grant when the visibility changes in the same session', async () => {
+    await renderWithGrant({ visibility: 'organization' });
+    await waitFor(() => expect(toggle().checked).toBe(true));
+    fireEvent.click(screen.getByTestId('publish-share-visibility-private'));
+    await waitFor(() =>
+      expect(apiPatch).toHaveBeenCalledWith('/api/publish/artifacts/live-2', { visibility: 'private' })
+    );
+    expect(toggle().checked).toBe(false);
+    expect(screen.getByTestId('publish-share-agent-updates-text').textContent).toContain('Paused');
+  });
+
+  it('turns off when a share link is created, as the server clears it', async () => {
+    await renderWithGrant({ visibility: 'organization' });
+    await waitFor(() => expect(toggle().checked).toBe(true));
+    apiPost.mockResolvedValueOnce({ data: { shareToken: 'TOK', shareUrl: '/a/TOK', id: 'l1', shareLinks: [] } });
+    fireEvent.click(await screen.findByTestId('publish-share-token-create'));
+    await waitFor(() => expect(toggle().checked).toBe(false));
   });
 
   it('shows a grant from another visibility as paused, not on', async () => {

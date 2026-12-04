@@ -49,7 +49,7 @@ export interface ManagedArtifact {
    *  rows of `?mine=true` once a render has landed; unchanged across refetches within a 15-minute
    *  window, so the image stays cached. Absent means show the generated cover. */
   thumbnailUrl?: string;
-  /** Owner's standing permission for agent updates; live only while its visibility matches the page's. */
+  /** Owner's standing permission for agent updates; honored only while its visibility matches the page's. */
   agentUpdatePermission?: { visibility: string } | null;
 }
 

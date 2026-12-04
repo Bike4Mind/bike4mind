@@ -16,7 +16,9 @@ const TAGS = ['Published pages'];
 const DESCRIPTION =
   'While the page stays at the visibility it was granted at, a republish, restore or comment from your API ' +
   'keys that opens the page to no wider audience runs without asking you to confirm it in a browser. ' +
-  'Unpublishing, settings changes and share links always ask. Changing the page visibility lapses the permission. ' +
+  'Unpublishing, settings changes and share links always ask. The permission is honored only while the page is at ' +
+  'the visibility it was granted at: it pauses while the visibility differs, and resumes if it returns. Below ' +
+  "public, creating the page's first share link removes it. " +
   'Authenticate with a JWT access token of a signed-in manager of the page: an API key cannot set it.';
 
 const RESPONSES = {
