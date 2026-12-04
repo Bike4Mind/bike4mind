@@ -186,7 +186,9 @@ const FileBrowserContent = () => {
   // `data.total` is the filtered count, so with a filter active an empty result must not read as "no files".
   const searchTerm = filter.search ?? '';
   const emptyDescription = searchTerm
-    ? `No files match "${searchTerm}"`
+    ? searchTerm.trim()
+      ? `No files match "${searchTerm.trim()}"`
+      : 'No files match your search'
     : hasFilters
       ? 'No files match your filters'
       : 'You have no files';
