@@ -49,7 +49,7 @@ const get = vi.fn(async (url: string, config?: { params?: Record<string, unknown
 
 const post = vi.fn(async (_url: string, body: Body) => {
   await tick();
-  // Mirrors the unique artifact id: the route answers a taken id with 409 (or 200 for the owner).
+  // Mirrors the unique artifact id: the route answers a taken id with 409.
   if (store.rows.some(row => row.id === body.id)) {
     throw Object.assign(new Error('Conflict'), { response: { status: 409 } });
   }
@@ -233,6 +233,21 @@ describe('persistArtifacts - another client saved the same reply', () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(console.error).not.toHaveBeenCalled();
     expect(store.rows).toHaveLength(1);
+  });
+
+  it('still fails a 409 when the id never becomes readable', async () => {
+    vi.useFakeTimers();
+    const html = block('html', 'page', 'P1');
+    post.mockRejectedValueOnce(Object.assign(new Error('Conflict'), { response: { status: 409 } }));
+
+    const done = persistArtifacts([html], SESSION);
+    await vi.runAllTimersAsync();
+    await done;
+    vi.useRealTimers();
+
+    expect(get).toHaveBeenCalledWith(`/api/artifacts/${html.id}`);
+    expect(console.error).toHaveBeenCalled();
+    expect(store.rows).toHaveLength(0);
   });
 
   it('adds no version to a React row saved under its own id', async () => {

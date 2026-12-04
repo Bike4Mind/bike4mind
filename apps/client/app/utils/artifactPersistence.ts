@@ -5,6 +5,8 @@ import { isQuotaExceededError } from './localStorageUtils';
 const activePersistenceOps = new Map<string, Promise<void>>();
 // Whole persistArtifacts calls, including blocks still queued behind an earlier one.
 const activePersistenceBatches = new Set<Promise<unknown>>();
+// How long to wait before re-reading an artifact another client may still be saving (ms).
+const ALREADY_SAVED_RECHECK_MS = 1000;
 
 /**
  * Dispatched on window with `{ artifactId }` once a prompt has saved a new version of an
@@ -188,9 +190,18 @@ export async function persistArtifact(
         await api.post('/api/artifacts', createPayload);
       } catch (createError: unknown) {
         // 409: the id is already taken, normally because another open client saved this reply first.
+        // Confirm the row is readable (the other client may still be mid-write), so a half-written
+        // create or another user's id still fails loudly instead of passing as saved.
         if ((createError as { response?: { status?: number } })?.response?.status === 409) {
-          console.log(`[ARTIFACTS] ${artifact.id} was already saved, skipping`);
-          return;
+          let saved = await checkArtifactExists(artifact.id);
+          if (!saved) {
+            await new Promise(resolve => setTimeout(resolve, ALREADY_SAVED_RECHECK_MS));
+            saved = await checkArtifactExists(artifact.id);
+          }
+          if (saved) {
+            console.log(`[ARTIFACTS] ${artifact.id} was already saved, skipping`);
+            return;
+          }
         }
         throw createError;
       }
