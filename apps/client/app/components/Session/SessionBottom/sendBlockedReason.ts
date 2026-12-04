@@ -72,9 +72,9 @@ export function getBlockedSendToastLabel(reason: SendBlockedReason, t: TFunction
   return getSendBlockedLabel(reason, t);
 }
 
-// 'generating' and 'sending' are already obvious from the Stop button / spinner beside the composer,
-// and 'othersTurn' from the notice above it.
+// 'generating' and 'sending' are already obvious from the Stop button / spinner beside the composer.
 const COMPOSER_TOASTED_REASONS: ReadonlySet<SendBlockedReason> = new Set([
+  'othersTurn',
   'loadingModels',
   'modelsError',
   'noModels',
