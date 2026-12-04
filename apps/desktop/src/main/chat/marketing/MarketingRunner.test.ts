@@ -224,13 +224,18 @@ describe('MarketingRunner', () => {
       expect(openPath).not.toHaveBeenCalled();
     });
 
-    it('refuses a brand file that is a link pointing outside the product folder', async () => {
-      const outside = join(base, 'outside.md');
-      await writeFile(outside, 'x');
+    it.each([
+      ['a link to a file outside the product folder', 'outside.md', false],
+      ['a link to a script inside the product folder', 'scripts/launch.command', true],
+      ['a link to another markdown file inside the product folder', 'README.md', true],
+    ])('refuses a brand file that is %s, and opens nothing', async (_name, target, inside) => {
+      const targetPath = inside ? join(notes, target) : join(base, target);
+      await mkdir(dirname(targetPath), { recursive: true });
+      await writeFile(targetPath, 'x');
       await rm(join(notes, PRODUCT_BRAND_FILE_PATH));
-      await symlink(outside, join(notes, PRODUCT_BRAND_FILE_PATH));
+      await symlink(targetPath, join(notes, PRODUCT_BRAND_FILE_PATH));
       const result = await runner.openBrandFile(idOf(notes));
-      expect(result).toMatchObject({ ok: false, message: expect.stringContaining('outside the product folder') });
+      expect(result).toMatchObject({ ok: false, message: expect.stringContaining('was not opened') });
       expect(openPath).not.toHaveBeenCalled();
     });
 

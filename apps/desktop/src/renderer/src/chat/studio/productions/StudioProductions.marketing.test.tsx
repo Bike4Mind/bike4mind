@@ -290,8 +290,9 @@ describe('StudioProductions with product marketing', () => {
     await mount(api, marketing);
     const before = api.list.mock.calls.length;
     await act(async () => push(marketingState({ products: [product({ draftsWaiting: 4 })] })));
-    expect(api.list.mock.calls.length).toBeGreaterThan(before);
-    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({}));
+    const reloads = api.list.mock.calls.slice(before).map(([request]) => request);
+    expect(reloads).toContainEqual({});
+    expect(reloads).toContainEqual({ review: 'needs_review' });
   });
 
   it('keeps a pushed state over a slower reply to the first read', async () => {

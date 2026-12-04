@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { realpath } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
 import {
   PRODUCT_BRAND_FILE_PATH,
@@ -648,10 +648,17 @@ export class MarketingRunner implements MarketingGrants {
     try {
       const product = await this.requireProduct(productId);
       const realRoot = await this.verifiedRoot(productId, product.root, this.deps.store.current());
-      const file = await realpath(join(realRoot, PRODUCT_BRAND_FILE_PATH)).catch(() => null);
-      if (!file) return refuse('This product has no brand file yet. Use Set up to create one.');
-      if (!file.startsWith(`${realRoot}${sep}`))
+      const link = join(realRoot, PRODUCT_BRAND_FILE_PATH);
+      const entry = await lstat(link).catch(() => null);
+      if (!entry) return refuse('This product has no brand file yet. Use Set up to create one.');
+      // openPath launches scripts and apps, so only the brand file itself opens: never a link to anything.
+      if (entry.isSymbolicLink() || !entry.isFile()) {
+        return refuse('The brand file is a link or not a regular file, so it was not opened.');
+      }
+      const file = await realpath(link);
+      if (!file.startsWith(`${realRoot}${sep}`) || basename(file) !== basename(PRODUCT_BRAND_FILE_PATH)) {
         return refuse('The brand file is outside the product folder, so it was not opened.');
+      }
       const failure = await this.deps.openPath(file);
       return failure ? refuse(`The brand file could not be opened: ${failure}`) : { ok: true };
     } catch (error) {
