@@ -104,7 +104,7 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
             )
         },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).imePadding()) {
+        Column(modifier = Modifier.fillMaxSize().padding(padding).imePadding().readableWidth()) {
             if (state.loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             LazyColumn(
                 state = list,
