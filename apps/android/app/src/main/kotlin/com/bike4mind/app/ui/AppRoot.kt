@@ -138,63 +138,65 @@ fun AppRoot(
     }
 
     // The upgrade screen leaves the current screen's view models alone, so the user returns to them intact.
-    when {
-        upgrade != null -> UpgradeScreen(minimumVersion = upgrade?.minimumVersion, recheck = graph::recheckUpgrade)
-        !restored -> Unit
-        !signedIn && !onboardingCompleted -> OnboardingScreen(onFinish = app.onboarding::complete)
-        !signedIn -> ScreenScope(key = Screen.SignIn(graph)) {
-            SignInScreen(app = app, graph = graph, signInError = signInError)
-        }
-        deletion != null -> ScreenScope(key = Screen.Restore(graph)) {
-            AccountRestoreScreen(graph = graph, scheduledFor = deletion?.scheduledFor)
-        }
-        openSettings == DELETE_ACCOUNT -> ScreenScope(key = Screen.DeleteAccount(graph)) {
-            BackHandler { openSettings = SETTINGS }
-            DeleteAccountScreen(graph = graph, onBack = { openSettings = SETTINGS })
-        }
-        openSettings == SETTINGS -> ScreenScope(key = Screen.Settings(graph)) {
-            BackHandler { openSettings = null }
-            SettingsScreen(graph = graph, onBack = { openSettings = null }, onDeleteAccount = { openSettings = DELETE_ACCOUNT })
-        }
-        openBrief != null -> ScreenScope(key = Screen.Brief(graph, openBrief)) {
-            BackHandler { openBrief = null }
-            BriefScreen(
-                graph = graph,
-                briefId = openBrief.takeUnless { it == LATEST_BRIEF },
-                onBack = { openBrief = null },
-                onOpenSession = { showChat(it) },
-            )
-        }
-        openArtifacts -> ScreenScope(key = Screen.Artifacts(graph)) {
-            BackHandler { openArtifacts = false }
-            ArtifactListScreen(graph = graph, onBack = { openArtifacts = false })
-        }
-        openStudio -> ScreenScope(key = Screen.Studio(graph)) {
-            BackHandler { openStudio = false }
-            MediaGalleryScreen(graph = graph, onBack = { openStudio = false })
-        }
-        openChat != null -> ScreenScope(key = Screen.Chat(graph, openChat, chatLaunch)) {
-            // Keyed like the screen so its saved composer text starts over too.
-            key(openChat, chatLaunch) {
-                BackHandler { showChat(null) }
-                ChatScreen(
+    ProvideWidthClass {
+        when {
+            upgrade != null -> UpgradeScreen(minimumVersion = upgrade?.minimumVersion, recheck = graph::recheckUpgrade)
+            !restored -> Unit
+            !signedIn && !onboardingCompleted -> OnboardingScreen(onFinish = app.onboarding::complete)
+            !signedIn -> ScreenScope(key = Screen.SignIn(graph)) {
+                SignInScreen(app = app, graph = graph, signInError = signInError)
+            }
+            deletion != null -> ScreenScope(key = Screen.Restore(graph)) {
+                AccountRestoreScreen(graph = graph, scheduledFor = deletion?.scheduledFor)
+            }
+            openSettings == DELETE_ACCOUNT -> ScreenScope(key = Screen.DeleteAccount(graph)) {
+                BackHandler { openSettings = SETTINGS }
+                DeleteAccountScreen(graph = graph, onBack = { openSettings = SETTINGS })
+            }
+            openSettings == SETTINGS -> ScreenScope(key = Screen.Settings(graph)) {
+                BackHandler { openSettings = null }
+                SettingsScreen(graph = graph, onBack = { openSettings = null }, onDeleteAccount = { openSettings = DELETE_ACCOUNT })
+            }
+            openBrief != null -> ScreenScope(key = Screen.Brief(graph, openBrief)) {
+                BackHandler { openBrief = null }
+                BriefScreen(
                     graph = graph,
-                    sessionId = openChat.takeUnless { it == NEW_CHAT },
-                    onBack = { showChat(null) },
-                    composeDraft = composeDraft,
+                    briefId = openBrief.takeUnless { it == LATEST_BRIEF },
+                    onBack = { openBrief = null },
+                    onOpenSession = { showChat(it) },
                 )
             }
-        }
-        else -> ScreenScope(key = Screen.Sessions(graph)) {
-            SessionListScreen(
-                graph = graph,
-                onOpen = { showChat(it) },
-                onNewChat = { showChat(NEW_CHAT) },
-                onOpenBrief = { openBrief = LATEST_BRIEF },
-                onOpenStudio = { openStudio = true },
-                onOpenArtifacts = { openArtifacts = true },
-                onOpenSettings = { openSettings = SETTINGS },
-            )
+            openArtifacts -> ScreenScope(key = Screen.Artifacts(graph)) {
+                BackHandler { openArtifacts = false }
+                ArtifactListScreen(graph = graph, onBack = { openArtifacts = false })
+            }
+            openStudio -> ScreenScope(key = Screen.Studio(graph)) {
+                BackHandler { openStudio = false }
+                MediaGalleryScreen(graph = graph, onBack = { openStudio = false })
+            }
+            openChat != null -> ScreenScope(key = Screen.Chat(graph, openChat, chatLaunch)) {
+                // Keyed like the screen so its saved composer text starts over too.
+                key(openChat, chatLaunch) {
+                    BackHandler { showChat(null) }
+                    ChatScreen(
+                        graph = graph,
+                        sessionId = openChat.takeUnless { it == NEW_CHAT },
+                        onBack = { showChat(null) },
+                        composeDraft = composeDraft,
+                    )
+                }
+            }
+            else -> ScreenScope(key = Screen.Sessions(graph)) {
+                SessionListScreen(
+                    graph = graph,
+                    onOpen = { showChat(it) },
+                    onNewChat = { showChat(NEW_CHAT) },
+                    onOpenBrief = { openBrief = LATEST_BRIEF },
+                    onOpenStudio = { openStudio = true },
+                    onOpenArtifacts = { openArtifacts = true },
+                    onOpenSettings = { openSettings = SETTINGS },
+                )
+            }
         }
     }
 }
