@@ -1,5 +1,10 @@
-import { IFabFileRepository, IChatHistoryItemRepository, ISessionRepository } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
+import {
+  IFabFileRepository,
+  IChatHistoryItemRepository,
+  ISessionRepository,
+  NotFoundError,
+  secureParameters,
+} from '@bike4mind/common';
 import { z } from 'zod';
 import { getFabFile, GetFabFileAdapter } from './get';
 

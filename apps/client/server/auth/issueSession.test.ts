@@ -6,6 +6,27 @@ vi.mock('./withAccountNotPurging', () => ({
   withAccountNotPurging: (...args: Parameters<typeof guardedWrite>) => guardedWrite(...args),
 }));
 
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    User: root.User,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authSessionRepository: root.authSessionRepository,
+  };
+});
+vi.mock('@bike4mind/services/authSessionService', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    issueSession: root.authSessionService.issueSession,
+  };
+});
 vi.mock('@bike4mind/services', () => ({
   authSessionService: { issueSession: (...args: unknown[]) => issueSession(...args) },
 }));

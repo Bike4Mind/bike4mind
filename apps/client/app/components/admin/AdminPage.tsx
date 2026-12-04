@@ -15,6 +15,7 @@ import { NotebookFilepondProvider } from '@client/app/components/Session/Noteboo
 import { useGetSession } from '@client/app/hooks/data/sessions';
 import { useAdminChatLayout } from './useAdminChatLayout';
 import { useAdminAssistantSession } from './useAdminAssistantSession';
+import { AdminAssistantNewConversationButton } from './AdminAssistantNewConversationButton';
 import { useAdminAssistantChatContext } from './useAdminAssistantChatContext';
 import ModalsAdminTab from './AdminModalTab';
 import EmbedKeysTab from './EmbedKeysTab';
@@ -137,7 +138,11 @@ const AdminPage = ({ enableUserMigration }: AdminPageProps) => {
   useRecordAdminTabVisit(activeTab);
 
   // Admin Floating Chat (docked-session floating chat pattern)
-  const adminSessionId = useAdminAssistantSession(!!currentUser?.isAdmin);
+  const {
+    sessionId: adminSessionId,
+    startNewConversation,
+    isStartingNewConversation,
+  } = useAdminAssistantSession(!!currentUser?.isAdmin);
   useAdminAssistantChatContext(activeTab);
   const adminSession = useGetSession(adminSessionId);
 
@@ -354,6 +359,14 @@ const AdminPage = ({ enableUserMigration }: AdminPageProps) => {
               autoHideOnEmpty={false}
               floatingChatCloseToPill
               floatingChatDockable={false}
+              floatingChatHeaderActions={
+                <AdminAssistantNewConversationButton
+                  onClick={startNewConversation}
+                  disabled={!adminSessionId || isStartingNewConversation}
+                />
+              }
+              // The conversation is temporary: nothing in it may be shared, published or saved out.
+              disableExportActions
             />
           </Box>
         </NotebookFilepondProvider>

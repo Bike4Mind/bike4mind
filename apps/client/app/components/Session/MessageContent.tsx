@@ -48,6 +48,7 @@ import { useNavigate } from '@tanstack/react-router';
 import BugReportModal from '@client/app/components/BugReportModal';
 import EditNoteIcon from '@mui/icons-material/EditNote';
 import { CorrectionComposer } from './CorrectionComposer';
+import { useSessionExportActionsDisabled } from './SessionExportActionsContext';
 import { useSessionReadOnly } from './SessionReadOnlyContext';
 import { useSubscribeChatCompletion } from '@client/app/hooks/useSubscribeChatCompletion';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
@@ -311,6 +312,7 @@ const MessageContent: React.FC<ContentProps> = memo(
     const contextBreakdownAvailable = !!messageData.id && userSettings.contextTelemetryLevel !== 'none';
     const triggerEdit = useMessageEditMode(s => s.triggerEdit);
     const readOnly = useSessionReadOnly();
+    const exportActionsDisabled = useSessionExportActionsDisabled();
 
     const [isBugReportModalOpen, setIsBugReportModalOpen] = useState(false);
     const [isCorrecting, setIsCorrecting] = useState(false);
@@ -785,7 +787,7 @@ const MessageContent: React.FC<ContentProps> = memo(
               <ListItemDecorator>{messageData.pinned ? <PushPinIcon /> : <PushPinOutlinedIcon />}</ListItemDecorator>
               {messageData.pinned ? 'Unpin' : 'Pin'}
             </MenuItem>
-            {canUseAdminTools && (
+            {canUseAdminTools && !exportActionsDisabled && (
               <MenuItem onClick={() => handlePreviewAsBlog(messageData)}>
                 <ListItemDecorator>
                   <ArticleIcon />
@@ -793,13 +795,17 @@ const MessageContent: React.FC<ContentProps> = memo(
                 Publish
               </MenuItem>
             )}
-            {forkMenuItems}
-            <MenuItem data-testid="message-menu-quickstart" onClick={() => setShowSnipModal(true)}>
-              <ListItemDecorator>
-                <StartIcon />
-              </ListItemDecorator>
-              Quickstart
-            </MenuItem>
+            {!exportActionsDisabled && (
+              <>
+                {forkMenuItems}
+                <MenuItem data-testid="message-menu-quickstart" onClick={() => setShowSnipModal(true)}>
+                  <ListItemDecorator>
+                    <StartIcon />
+                  </ListItemDecorator>
+                  Quickstart
+                </MenuItem>
+              </>
+            )}
             <MenuItem
               data-testid="message-menu-try-again"
               onClick={() => onSendMessage(messageData, { isRetry: true })}
@@ -826,13 +832,15 @@ const MessageContent: React.FC<ContentProps> = memo(
           </ListItemDecorator>
           Toggle Code View
         </MenuItem>
-        <MenuItem onClick={() => handleSaveAsFile(messageData)}>
-          <ListItemDecorator>
-            <SaveIcon />
-          </ListItemDecorator>
-          Save as {detectChatContentType(messageData.replies?.[0] || '')}
-        </MenuItem>
-        {!readOnly && isFeatureEnabled('EnableDataLakes') && (
+        {!exportActionsDisabled && (
+          <MenuItem data-testid="message-menu-save-as-file" onClick={() => handleSaveAsFile(messageData)}>
+            <ListItemDecorator>
+              <SaveIcon />
+            </ListItemDecorator>
+            Save as {detectChatContentType(messageData.replies?.[0] || '')}
+          </MenuItem>
+        )}
+        {!readOnly && !exportActionsDisabled && isFeatureEnabled('EnableDataLakes') && (
           <MenuItem onClick={() => handleSendReplyToDataLake(messageData)} data-testid="message-send-to-datalake">
             <ListItemDecorator>
               <DataLakeIcon />
@@ -1255,7 +1263,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                   />
                   {!readOnly && reportButton}
                   {correctAndRetryButton}
-                  {!readOnly && hasShareableReply && shareButton}
+                  {!readOnly && !exportActionsDisabled && hasShareableReply && shareButton}
 
                   {/* Keep the modals */}
                   <BugReportModal
@@ -1332,7 +1340,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                             Correct and retry
                           </MenuItem>
                         )}
-                        {!readOnly && hasShareableReply && (
+                        {!readOnly && !exportActionsDisabled && hasShareableReply && (
                           <MenuItem data-testid="message-menu-share" onClick={handleShareReply}>
                             <ListItemDecorator>
                               <ShareOutlinedIcon />

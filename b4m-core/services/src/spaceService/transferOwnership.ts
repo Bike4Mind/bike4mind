@@ -4,6 +4,7 @@ import {
   ForbiddenError,
   IOrganizationRepository,
   ISpaceDocument,
+  ISpaceAuditRepository,
   ISpaceRepository,
   IUserDocument,
   IUserRepository,
@@ -25,6 +26,7 @@ type TransferOwnershipParameters = z.infer<typeof transferOwnershipSchema>;
 interface TransferOwnershipAdapters {
   db: {
     spaces: Pick<ISpaceRepository, 'findLiveById' | 'transferOwnership'>;
+    spaceAudit: Pick<ISpaceAuditRepository, 'record'>;
     organizations: Pick<IOrganizationRepository, 'findById'>;
     users: Pick<IUserRepository, 'findById'>;
   };
@@ -64,5 +66,12 @@ export async function transferOwnership(
 
   const updated = await db.spaces.transferOwnership(spaceId, user.id, newOwnerId, { clearParent });
   if (!updated) throw new ConflictError('The Space changed during the transfer. Reload and try again.');
+  await db.spaceAudit.record({
+    spaceId,
+    actorUserId: user.id,
+    action: 'ownership.transferred',
+    targetUserId: newOwnerId,
+    metadata: { parentCleared: clearParent },
+  });
   return updated;
 }

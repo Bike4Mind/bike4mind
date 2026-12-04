@@ -10,32 +10,32 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('sst', () => ({ Resource: new Proxy({}, { get: () => ({ value: 'test', name: 'test' }) }) }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: {
     find: (...args: unknown[]) => ({ limit: () => ({ lean: () => h.find(...args) }) }),
     updateOne: h.updateOne,
     findOneAndUpdate: (...args: unknown[]) => ({ lean: () => h.findOneAndUpdate(...args) }),
     countDocuments: vi.fn(),
   },
-  adminAuditLogRepository: {},
-  adminSettingsRepository: {},
-  authSessionRepository: {},
-  realtimeConnectionRepository: {},
   userRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminAuditLogModel', () => ({ adminAuditLogRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', () => ({ authSessionRepository: {} }));
+vi.mock('@bike4mind/database/models/social/realtimeConnectionRepository', () => ({
+  realtimeConnectionRepository: {},
 }));
 vi.mock('../entitlements/partnerRules', () => ({
   partnerSignupGrantForEmail: () => Promise.resolve({ matched: false }),
 }));
 const settingsValues = vi.hoisted(() => ({ values: {} as Record<string, unknown> }));
-vi.mock('@bike4mind/utils', () => ({
+vi.mock('@bike4mind/utils/settings', () => ({
   getSettingsMap: () => Promise.resolve({}),
   getSettingsValue: (name: string, _map: unknown, fallback: unknown) =>
     name in settingsValues.values ? settingsValues.values[name] : fallback,
 }));
-vi.mock('@bike4mind/services', () => ({
-  adminAuditService: { recordAdminAction: h.recordAdminAction },
-  userService: { revokeUserSessions: h.revokeUserSessions },
-}));
+vi.mock('@bike4mind/services/adminAuditService', () => ({ recordAdminAction: h.recordAdminAction }));
+vi.mock('@bike4mind/services/userService/revokeSessions', () => ({ revokeUserSessions: h.revokeUserSessions }));
 
 import { MintPersonaRequestSchema } from '@bike4mind/common';
 import { withholdAdminRole } from '../auth/apiKeyAdminScope';

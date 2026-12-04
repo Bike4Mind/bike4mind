@@ -133,6 +133,8 @@ export const USAGE_EVENT_OPERATIONS = [
   'delegated_item',
   'document_obligation',
   'org_feedback_summary',
+  'quest_export_summary',
+  'lake_inconsistency_detection',
 ] as const;
 
 export type UsageEventOperation = (typeof USAGE_EVENT_OPERATIONS)[number];

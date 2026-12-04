@@ -44,7 +44,7 @@ export interface PollInput {
   onScreen: boolean;
   /** Opened in some window since launch. */
   opened: boolean;
-  /** Any of auto-fix, auto-merge or auto-archive is on. */
+  /** Any of auto-fix, auto-merge, auto-archive or auto review is on. */
   armed: boolean;
   /** Checks running, or mergeability still being computed. */
   active: boolean;

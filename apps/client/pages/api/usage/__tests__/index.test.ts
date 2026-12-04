@@ -23,6 +23,27 @@ const mockSourceUsageForOwner = vi.fn();
 const mockUsageTotalForOwner = vi.fn();
 const mockFindByOrganizationId = vi.fn();
 const mockFindByUserId = vi.fn();
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    usageEventRepository: root.usageEventRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    creditTransactionRepository: root.creditTransactionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userApiKeyRepository: root.userApiKeyRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   usageEventRepository: { ownerUsageSummary: (...a: unknown[]) => mockOwnerUsageSummary(...a) },
   creditTransactionRepository: {

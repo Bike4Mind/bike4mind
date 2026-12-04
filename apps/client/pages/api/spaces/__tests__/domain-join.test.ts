@@ -36,6 +36,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   spaceRepository: {},
+  spaceAuditRepository: {},
   userRepository: { findById: mocks.findUser },
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));

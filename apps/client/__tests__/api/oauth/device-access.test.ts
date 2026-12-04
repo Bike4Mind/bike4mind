@@ -30,6 +30,27 @@ vi.mock('@server/utils/oauth/deviceAuthHelpers', () => ({
 }));
 vi.mock('@server/auth/issueSession', () => ({ issueSessionForRequest: mocks.issue }));
 vi.mock('@server/auth/tokenGenerator', () => ({ ACCESS_TOKEN_TTL_SECONDS: 1800 }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    cacheRepository: root.cacheRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/DeviceAuthorizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    deviceAuthorizationRepository: root.deviceAuthorizationRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userRepository: root.userRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   cacheRepository: {
     tryIncrementWithinLimitFixedWindow: async () => ({ success: true }),

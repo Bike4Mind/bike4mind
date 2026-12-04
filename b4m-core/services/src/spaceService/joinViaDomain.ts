@@ -1,6 +1,7 @@
 import {
   ConflictError,
   ForbiddenError,
+  ISpaceAuditRepository,
   ISpaceDocument,
   ISpaceRepository,
   IUserDocument,
@@ -15,7 +16,10 @@ const joinViaDomainSchema = z.object({ spaceId: z.string().min(1) });
 type JoinViaDomainParameters = z.infer<typeof joinViaDomainSchema>;
 
 interface JoinViaDomainAdapters {
-  db: { spaces: Pick<ISpaceRepository, 'findLiveById' | 'addMember'> };
+  db: {
+    spaces: Pick<ISpaceRepository, 'findLiveById' | 'addMember'>;
+    spaceAudit: Pick<ISpaceAuditRepository, 'record'>;
+  };
   limits: { spaceMaxMembers: number };
   /** The claim rule, owned by the app layer: the Space's own verified `suggest` claim or an inherited parent claim. */
   isDomainJoinable: (space: ISpaceDocument, email: string) => Promise<boolean>;
@@ -45,7 +49,17 @@ export async function joinViaDomain(
     { userId: user.id, role: 'member', joinedVia: 'domain', joinedAt: new Date() },
     { cap: limits.spaceMaxMembers, clearRemoved: false }
   );
-  if (added) return;
+  if (added) {
+    await db.spaceAudit.record({
+      spaceId,
+      actorUserId: user.id,
+      action: 'member.joined',
+      targetUserId: user.id,
+      newRole: 'member',
+      metadata: { via: 'domain' },
+    });
+    return;
+  }
 
   const current = await db.spaces.findLiveById(spaceId);
   if (!current) throw new NotFoundError('Space not found');

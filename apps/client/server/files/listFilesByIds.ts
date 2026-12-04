@@ -1,7 +1,9 @@
-import { fabFileRepository } from '@bike4mind/database/content';
-import { userRepository } from '@bike4mind/database/auth';
-import { lakeAccessEventRepository } from '@bike4mind/database';
-import { dataLakeService, fabFilesService } from '@bike4mind/services';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { lakeAccessEventRepository } from '@bike4mind/database/models/ai/LakeAccessEventModel';
+import { recordLakeAccessEvent } from '@bike4mind/services/dataLakeService/recordLakeAccessEvent';
+import { listFabFiles } from '@bike4mind/services/fabFileService/list';
+import { generateSignedUrl } from '@bike4mind/services/fabFileService/get';
 import { adminBypassLakeIds, grantingLakes, resolveAccessibleLakes } from '@bike4mind/server-utils/dataLakes/index';
 import { resolveAuditPrincipal } from '@bike4mind/server-utils/dataLakes/resolveAuditPrincipal';
 import {
@@ -11,7 +13,7 @@ import {
 } from '@bike4mind/server-utils/files/browserFileSigner';
 import { holdsDataLakeReadScope } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { normalizeId } from '@bike4mind/utils/normalizeId';
-import { adminSettingsRepository } from '@bike4mind/database/infra';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import type { IFabFileDocument } from '@bike4mind/common';
 import type { Request } from 'express';
 
@@ -37,7 +39,7 @@ export async function listFilesByIds(req: Request, ids: string[], { browser = fa
     },
   };
 
-  const results = await fabFilesService.listFabFiles(req.user, { ids }, adapter);
+  const results = await listFabFiles(req.user, { ids }, adapter);
 
   // Fallback for the ids the ACL list dropped: data-lake files are authorized by lake
   // tag/prefix, NOT by per-file ACL, so a shared lake's articles (owned by their curator)
@@ -66,14 +68,12 @@ export async function listFilesByIds(req: Request, ids: string[], { browser = fa
         .map(file => ({ file, grantors: grantingLakes(lakes, file.tags?.map(t => t.name) ?? []) }))
         .filter(({ grantors }) => grantors.length > 0);
       if (accessibleGrants.length > 0) {
-        results.push(
-          ...(await Promise.all(accessibleGrants.map(({ file }) => fabFilesService.generateSignedUrl(file, adapter))))
-        );
+        results.push(...(await Promise.all(accessibleGrants.map(({ file }) => generateSignedUrl(file, adapter)))));
         // One audit event for every lake-authorized file served here (twin of the files/[id] fallback);
         // strict for an admin-bypass read.
         const resolvedLakeIds = [...new Set(accessibleGrants.flatMap(({ grantors }) => grantors.map(l => l.id)))];
         const bypass = await adminBypassLakeIds(req, resolvedLakeIds);
-        await dataLakeService.recordLakeAccessEvent(
+        await recordLakeAccessEvent(
           lakeAccessEventRepository,
           {
             ...resolveAuditPrincipal(req.user, req.apiKeyInfo),

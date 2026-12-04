@@ -31,6 +31,13 @@ const mockFindById = vi.fn();
 const mockFindByIdWithMfaSecrets = vi.fn();
 const mockRecordFailedAttempt = vi.fn();
 const mockFindRoles = vi.fn();
+vi.mock('@bike4mind/database/models/auth/PasskeyCredentialModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    passkeyCredentialRepository: root.passkeyCredentialRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   userRepository: {
     findById: (...a: unknown[]) => mockFindById(...a),

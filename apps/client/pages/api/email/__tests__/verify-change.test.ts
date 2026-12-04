@@ -64,6 +64,7 @@ vi.mock('@bike4mind/database', () => ({
     update: vi.fn(),
   },
   spaceRepository: { name: 'spaceRepository' },
+  spaceAuditRepository: { name: 'spaceAuditRepository' },
 }));
 const mockIsDomainJoinable = vi.fn();
 vi.mock('@server/organizations/orgDomainClaims', () => ({
@@ -122,7 +123,7 @@ describe('POST /api/email/verify-change', () => {
       'user-1',
       { oldEmail: 'old@example.com', newEmail: 'new@example.com' },
       {
-        db: { spaces: { name: 'spaceRepository' } },
+        db: { spaces: { name: 'spaceRepository' }, spaceAudit: { name: 'spaceAuditRepository' } },
         isDomainJoinable: expect.any(Function),
       }
     );

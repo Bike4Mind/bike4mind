@@ -25,6 +25,7 @@ import {
   resolveSupportedMimeType,
 } from '@bike4mind/utils';
 import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
+import { lakeMembershipAuditDb } from '@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb';
 import { assertDataLakeTagWriteScope } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { createFabFile } from '@bike4mind/server-utils/managers/fabFileManager';
 import { consumeFileUploadBudget } from '@server/files/fileUploadBudget';
@@ -198,6 +199,10 @@ export async function createPresignedUpload<Params, ResBody, ReqBody, Query>(
     },
     req.ability!
   );
+  await dataLakeService.recordCreatedFileJoins(ctx, targetLakes, file, {
+    db: lakeMembershipAuditDb,
+    logger: req.logger,
+  });
 
   const expiresIn = provenance ? BARE_PRESIGNED_UPLOAD_EXPIRES_IN : PRESIGNED_UPLOAD_EXPIRES_IN;
   // The presigner leaves these headers unsigned by default, so they must be opted in for the bound

@@ -5,6 +5,7 @@ import {
   AdminPermissionsSchema,
   CREDITS_ANALYTICS_READ,
   HOLDER_GRANTED_ADMIN_PERMISSIONS,
+  STATUS_PAGE_READ,
   assertCanActOnAdminTarget,
   assertCanChangeHolderGrantedPermissions,
   assertCanGrantAdminAccess,
@@ -199,5 +200,30 @@ describe('admin permissions', () => {
     it('is not held by a support reader, so strict analytics routes refuse one', () => {
       expect(hasAdminPermission({ adminPermissions: ['support:read'] }, 'analytics:read')).toBe(false);
     });
+  });
+});
+
+describe('status:manage', () => {
+  it('is a delegated permission, never holder-granted', () => {
+    expect(ADMIN_PERMISSIONS).toContain('status:manage');
+    expect(HOLDER_GRANTED_ADMIN_PERMISSIONS as readonly string[]).not.toContain('status:manage');
+    expect(AdminPermissionsSchema.parse(['status:manage'])).toEqual(['status:manage']);
+  });
+
+  it('opens admin access on its own without being a full admin', () => {
+    const delegate = { adminPermissions: ['status:manage'] };
+    expect(canAccessAdmin(delegate)).toBe(true);
+    expect(isFullAdmin(delegate)).toBe(false);
+    expect(hasAdminPermission(delegate, 'support:read')).toBe(false);
+    expect(hasAdminPermission({ roleAdminPermissions: ['status:manage'] }, 'status:manage')).toBe(true);
+  });
+
+  it('lets support:read and status:manage readers into the status page reads, and nobody else', () => {
+    expect(STATUS_PAGE_READ).toEqual(['support:read', 'status:manage']);
+    for (const permission of STATUS_PAGE_READ) {
+      expect(meetsAdminPermissionRequirement({ adminPermissions: [permission] }, STATUS_PAGE_READ)).toBe(true);
+    }
+    expect(meetsAdminPermissionRequirement({ adminPermissions: ['settings:manage'] }, STATUS_PAGE_READ)).toBe(false);
+    expect(meetsAdminPermissionRequirement({ isAdmin: true }, STATUS_PAGE_READ)).toBe(true);
   });
 });

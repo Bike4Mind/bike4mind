@@ -17,6 +17,10 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class StudioWireTest {
     private val environment = ServerEnvironment.Custom("https://staging.example.test")
@@ -89,6 +93,38 @@ class StudioWireTest {
         assertEquals(JsonPrimitive(42L), body["seed"])
         assertEquals(JsonPrimitive(2), body["count"])
         assertEquals(JsonNull, body["organization_id"], "null bills personal credits; a missing key bills the home org")
+    }
+
+    @Test
+    fun aRegionEditSendsTheSourceAndOneEntryPerBoxInBflOrder() {
+        val regions = listOf(
+            EditRegion("r1", Box(0.1f, 0.2f, 0.5f, 0.6f), " a hat "),
+            EditRegion("r2", Box(0.5f, 0.5f, 0.75f, 1f), "a scarf"),
+        )
+        val body = StudioWire.editBody(ImageEditRequest("6560f1c2a1b2c3d4e5f60718", "flux-3-image", regions))
+
+        assertEquals(setOf("model", "mode", "prompt", "inputs", "edit_regions", "organization_id"), body.keys)
+        assertEquals(JsonPrimitive("edit"), body["mode"])
+        assertEquals(JsonPrimitive("a hat; a scarf"), body["prompt"])
+        val input = body["inputs"]!!.jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("edit_source"), input["role"])
+        assertEquals(JsonPrimitive("6560f1c2a1b2c3d4e5f60718"), input["file_id"])
+        val first = body["edit_regions"]!!.jsonArray.first().jsonObject
+        assertEquals(JsonPrimitive("a hat"), first["prompt"])
+        // [y_min, x_min, y_max, x_max]
+        assertEquals(listOf(0.2, 0.1, 0.6, 0.5), first["bbox"]!!.jsonArray.map { it.jsonPrimitive.double }.map { Math.round(it * 1000) / 1000.0 })
+        assertEquals(JsonNull, body["organization_id"])
+    }
+
+    @Test
+    fun aRegionEditReturnsItsJobUnderTheSummaryPrompt() = runTest {
+        var path: String? = null
+        val request = ImageEditRequest("f1", "flux-3-image", listOf(EditRegion("r1", Box(0f, 0f, 0.5f, 0.5f), "a hat")))
+        val handle = wire("""{"data":[{"id":"j9","state":"pending"}]}""", HttpStatusCode.Accepted) { path = it.url.encodedPath }
+            .editImage(request, startedAt = 7)
+
+        assertEquals("/api/v1/image-jobs", path)
+        assertEquals(GenerationHandle(GenerationKind.IMAGE, "j9", "a hat", 7, "flux-3-image"), handle)
     }
 
     @Test

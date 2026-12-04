@@ -16,13 +16,8 @@ import {
   RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT,
   RESEARCH_RUN_STALE_AFTER_MS,
 } from '@bike4mind/common';
-import {
-  DataLakeResearchPanel,
-  dropHintWorthShowing,
-  formatWhen,
-  runStatusColor,
-  runStatusWord,
-} from './DataLakeResearchPanel';
+import { DataLakeResearchPanel, formatWhen } from './DataLakeResearchPanel';
+import { dropHintWorthShowing, runStatusColor, runStatusWord } from './research/runVerdict';
 
 // The real picker pulls app-global hooks and contexts this suite does not provide.
 vi.mock('@client/app/components/Session/ModelSelection', () => ({

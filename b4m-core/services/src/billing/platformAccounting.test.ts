@@ -7,6 +7,7 @@ import {
 } from '@bike4mind/common';
 import {
   createPlatformAttribution,
+  platformEnvironmentForStage,
   pricePlatformUsage,
   PlatformAccounting,
   PlatformAccountingPendingError,
@@ -87,6 +88,17 @@ describe('platform usage pricing', () => {
     });
   });
 
+  it('omits an absent provider request id before persisting the fact as a Mixed document', () => {
+    expect(pricePlatformUsage(params)).not.toHaveProperty('providerRequestId');
+  });
+
+  it('retains a supplied provider request id', () => {
+    expect(pricePlatformUsage({ ...params, providerRequestId: 'request-1' })).toHaveProperty(
+      'providerRequestId',
+      'request-1'
+    );
+  });
+
   it('rejects missing counts, invalid caches, model mismatch and absent price provenance', () => {
     for (const changed of [
       { usage: { inputTokens: undefined, outputTokens: 0 } },
@@ -125,6 +137,26 @@ describe('platform usage pricing', () => {
     ).toThrow();
     expect(() =>
       createPlatformAttribution({ environment: 'test' }, { logicalJobId: '', executionId: 'exec' })
+    ).toThrow();
+  });
+});
+
+describe('platform operation attribution', () => {
+  it('creates actorless image resolver facts without changing legacy SRE attribution', () => {
+    const image = createPlatformAttribution(
+      { environment: 'test', operation: 'image_prompt_resolution' },
+      { logicalJobId: 'image-job', executionId: 'image-execution' }
+    );
+    const event = pricePlatformUsage({ ...params, attempt: { ...attempt, attribution: image } });
+    expect(event).toMatchObject({ attribution: image, source: 'system', creditsCharged: 0 });
+    expect(event).not.toHaveProperty('userId');
+    expect(event).not.toHaveProperty('ownerId');
+    expect(attribution.operation).toBe('sre_diagnosis');
+    expect(() =>
+      createPlatformAttribution(
+        { environment: 'test', operation: 'unknown' as 'image_prompt_resolution' },
+        { logicalJobId: 'job', executionId: 'execution' }
+      )
     ).toThrow();
   });
 });
@@ -241,5 +273,19 @@ describe('bounded platform recovery', () => {
       failed: [{ providerCallId: attempt.providerCallId, code: 'persistence_pending' }],
     });
     expect(markUnresolved).toHaveBeenCalledExactlyOnceWith(attempt.providerCallId, 'expired_intent', at);
+  });
+});
+
+describe('platform deployment environment', () => {
+  it.each([
+    ['production', 'production'],
+    ['prod', 'production'],
+    ['dev', 'staging'],
+    ['staging', 'staging'],
+    ['test', 'test'],
+    ['preview-example', 'development'],
+    ['local', 'development'],
+  ])('maps %s to %s', (stage, environment) => {
+    expect(platformEnvironmentForStage(stage)).toBe(environment);
   });
 });

@@ -9,6 +9,8 @@ import {
   organizationRepository,
   Group,
   spaceRepository,
+  spaceAuditRepository,
+  withTransaction,
 } from '@bike4mind/database';
 import {
   canViewInvite,
@@ -90,21 +92,32 @@ const handler = baseApi()
 
       if (await isDisabledSpaceInviteKey(id)) throw new NotFoundError('Invite not found');
 
-      const updatedInvite = await sharingService.cancelInviteById(
-        req.user,
-        { id },
-        {
-          db: {
-            invites: inviteRepository,
-            fabFiles: fabFileRepository,
-            sessions: sessionRepository,
-            projects: projectRepository,
-            organizations: organizationRepository,
-            groups: Group,
-            spaces: spaceRepository,
-          },
+      const updatedInvite = await withTransaction(async () => {
+        const cancelled = await sharingService.cancelInviteById(
+          req.user,
+          { id },
+          {
+            db: {
+              invites: inviteRepository,
+              fabFiles: fabFileRepository,
+              sessions: sessionRepository,
+              projects: projectRepository,
+              organizations: organizationRepository,
+              groups: Group,
+              spaces: spaceRepository,
+            },
+          }
+        );
+        if (cancelled?.type === InviteType.Space) {
+          await spaceAuditRepository.record({
+            spaceId: cancelled.documentId,
+            actorUserId: req.user.id,
+            action: isLinkOnlyInvite(cancelled) ? 'invite_link.revoked' : 'member.invite_cancelled',
+            targetLinkId: cancelled.id,
+          });
         }
-      );
+        return cancelled;
+      });
 
       const [view] = await toSharerInviteViews([updatedInvite], req.user);
       if (updatedInvite?.type === InviteType.Organization) {

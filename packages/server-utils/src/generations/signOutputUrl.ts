@@ -1,5 +1,5 @@
 import { isImageServeable } from '@bike4mind/common';
-import { fabFileRepository } from '@bike4mind/database';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
 import { isValidObjectId } from '../utils/objectId';
 import { getFilesStorage, getGeneratedImageStorage } from '../utils/storage/index';
 import type { SignOutputUrl, StoredOutputRef } from './signedOutput';

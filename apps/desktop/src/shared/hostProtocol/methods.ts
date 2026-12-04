@@ -122,6 +122,9 @@ export const hostMethods = {
       // and additive: this schema strips keys it does not know, as every host before 1.6 does,
       // so an older host ignores the field and sends nothing back.
       clientCapabilities: clientCapabilitiesSchema.optional(),
+      // The server the client is signed in to. A host that signs in by itself switches to it before
+      // answering, so its account can match the client's. Optional and additive, like the above.
+      environmentUrl: z.string().optional(),
     }),
     result: hostInfoSchema,
   },

@@ -84,6 +84,20 @@ const organizationRepository = vi.hoisted(() => ({
   findById: vi.fn(),
   findIdsAdministeredBy: vi.fn().mockResolvedValue([]),
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    organizationRepository: root.organizationRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userRepository: root.userRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({ organizationRepository, userRepository, agentRepository }));
 
 import { ConflictError, CreditHolderType } from '@bike4mind/common';

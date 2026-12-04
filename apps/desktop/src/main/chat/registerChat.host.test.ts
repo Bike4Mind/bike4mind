@@ -106,6 +106,7 @@ describe('registerChat composes the local host', () => {
       'attachments',
       'capabilities',
       'composerDrafts',
+      'discardUnsentWebNotebook',
       'history',
       'local',
       'mcp',

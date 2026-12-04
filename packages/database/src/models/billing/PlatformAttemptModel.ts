@@ -90,6 +90,15 @@ export const PlatformAttempt =
   (mongoose.models['PlatformAttempt'] as Model<IPlatformAttempt> | undefined) ??
   model<IPlatformAttempt>('PlatformAttempt', PlatformAttemptSchema);
 
+/** Older Mixed writes encoded an absent optional request id as BSON null. */
+function fromStoredAttempt(attempt: IPlatformAttempt): IPlatformAttempt {
+  const usage = attempt.usage;
+  const providerRequestId: unknown = usage?.providerRequestId;
+  if (!usage || providerRequestId !== null) return attempt;
+  const { providerRequestId: _absentRequestId, ...withoutRequestId } = usage;
+  return { ...attempt, usage: withoutRequestId };
+}
+
 export class PlatformAttemptRepository implements IPlatformAttemptRepository {
   constructor(private readonly model: Model<IPlatformAttempt>) {}
 
@@ -119,7 +128,8 @@ export class PlatformAttemptRepository implements IPlatformAttemptRepository {
   }
 
   async get(providerCallId: string): Promise<IPlatformAttempt | null> {
-    return this.model.findOne({ providerCallId }).lean<IPlatformAttempt>();
+    const stored = await this.model.findOne({ providerCallId }).lean<IPlatformAttempt>();
+    return stored ? fromStoredAttempt(stored) : null;
   }
 
   async claimDispatch(providerCallId: string, dispatchedAt: Date): Promise<boolean> {
@@ -159,7 +169,7 @@ export class PlatformAttemptRepository implements IPlatformAttemptRepository {
         { new: true, runValidators: true }
       )
       .lean<IPlatformAttempt>();
-    if (changed) return changed;
+    if (changed) return fromStoredAttempt(changed);
     const raced = await this.get(providerCallId);
     if (!raced?.usage || platformUsagePayload(raced.usage) !== platformUsagePayload(fact))
       throw new PlatformAccountingConflictError();
@@ -246,7 +256,7 @@ export class PlatformAttemptRepository implements IPlatformAttemptRepository {
 
   private page(rows: IPlatformAttempt[], limit: number): PlatformAttemptPage {
     return {
-      attempts: rows.slice(0, limit),
+      attempts: rows.slice(0, limit).map(fromStoredAttempt),
       ...(rows.length > limit ? { nextCursor: rows[limit - 1].providerCallId } : {}),
     };
   }

@@ -1,3 +1,4 @@
+import { assertNoTemporarySession } from '@bike4mind/server-utils/sessions/temporarySessionGuard';
 import type { PublishedArtifactResource } from '@bike4mind/common';
 import { artifactService } from '@bike4mind/services';
 import { ARTIFACT_DB, hideArtifactDenial } from '@bike4mind/server-utils/artifacts/artifactAccess';
@@ -13,6 +14,7 @@ export async function loadArtifactForPublish(userId: string, id: string) {
     artifactService.get(userId, { id, includeContent: true, includeVersions: false }, { db: ARTIFACT_DB })
   );
   if (result.access !== 'owner') throw new NotFoundError('Artifact not found');
+  await assertNoTemporarySession([result.artifact.sessionId], 'publish');
   const content = result.content?.content;
   if (!content) throw new UnprocessableEntityError('The artifact has no content to publish');
   return {

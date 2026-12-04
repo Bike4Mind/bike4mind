@@ -3,10 +3,10 @@
  * /api/v1/skills routes, so both validate and write identically.
  */
 import type { RequestHandler } from 'express';
-import { skillRepository } from '@bike4mind/database';
+import { skillRepository } from '@bike4mind/database/models/ai/SkillModel';
 import type { RepositoryUpdateOptions } from '@bike4mind/common';
 import type { ISkill, ISkillDocument } from '@bike4mind/common';
-import { BadRequestError } from '@bike4mind/utils';
+import { BadRequestError } from '@bike4mind/common';
 import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
 import { ensureAdmin } from '@bike4mind/server-utils/utils/errors';
 import { verifyOrgPermission } from '@bike4mind/server-utils/utils/orgAccess';
@@ -21,8 +21,6 @@ import {
   validateSkillClaudeCodeModel,
 } from '@server/utils/skillValidation';
 import { ShareableSkill, globalSkillScanFor } from '@server/utils/skillAccess';
-import { scanGlobalSkillUpdate } from '@server/skillMarket/globalSkillUpdate';
-import { getOperationsClassifierLlm } from '@server/skillMarket/classifySkill';
 
 /** Scope fields written to the new skill - exactly one is set (model invariant). */
 export type SkillScope = { userId: string } | { organizationId: string } | { isSystem: true };
@@ -104,6 +102,19 @@ export async function insertSkill(
   }
 }
 
+// The scan and its classifier bring the LLM backends, which only a global skill's update needs.
+// Concurrent updates share one in-flight load; a failed load is retried by the next update.
+let skillScanModules: ReturnType<typeof importSkillScan> | undefined;
+function importSkillScan() {
+  return Promise.all([import('@server/skillMarket/globalSkillUpdate'), import('@server/skillMarket/classifySkill')]);
+}
+function loadSkillScan() {
+  return (skillScanModules ??= importSkillScan().catch(error => {
+    skillScanModules = undefined;
+    throw error;
+  }));
+}
+
 /**
  * Validates `body` as a partial update of `skill` and writes it, running the global-skill content
  * scan when the skill is shared with everyone. The caller has already checked edit access.
@@ -133,6 +144,7 @@ export async function applySkillUpdate(
 
   const scanMode = globalSkillScanFor(skill, patch, actor);
   if (scanMode !== 'none') {
+    const [{ scanGlobalSkillUpdate }, { getOperationsClassifierLlm }] = await loadSkillScan();
     await scanGlobalSkillUpdate({ ...skill, ...patch }, scanMode, req, res, {
       getClassifier: () => getOperationsClassifierLlm(req.logger, actor.id),
       logger: req.logger,

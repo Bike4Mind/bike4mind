@@ -20,6 +20,7 @@ import {
   $createLineBreakNode,
   $getNodeByKey,
   EditorState,
+  ElementNode,
   LexicalEditor,
   LexicalNode,
   TextFormatType,
@@ -195,13 +196,46 @@ export function $hasInlineFormatting(root: LexicalNode): boolean {
   return found;
 }
 
+// Same fence the markdown path writes, so both paths send a code block identically.
+const $codeBlockToMarkdown = (node: CodeNode): string =>
+  CODE.export?.(node, child => child.getTextContent()) ?? node.getTextContent();
+
+/**
+ * The plain text of `root` with each code block written as a fenced block.
+ * Mirrors `ElementNode.getTextContent()` (a blank line between block children)
+ * so a message without code blocks is byte-identical to its plain text.
+ */
+function $getTextContentWithCodeFences(root: ElementNode): string {
+  const children = root.getChildren();
+  return children
+    .map((child, index) => {
+      const text = $isCodeNode(child) ? $codeBlockToMarkdown(child) : child.getTextContent();
+      const isBlockBeforeAnother = $isElementNode(child) && !child.isInline() && index < children.length - 1;
+      return isBlockBeforeAnother ? `${text}\n\n` : text;
+    })
+    .join('');
+}
+
+/**
+ * The value a send emits: markdown when the user applied inline formatting (see
+ * {@link $hasInlineFormatting}), otherwise the plain text unchanged except that
+ * code blocks keep their fences. A code block is a block node, not an inline
+ * format, so without this the ``` shortcut's block was sent as bare text.
+ * Must be called inside an editor read.
+ */
+export function $serializeChatValue(root: ElementNode): string {
+  return $hasInlineFormatting(root)
+    ? $convertToMarkdownString(CHAT_MARKDOWN_TRANSFORMERS)
+    : $getTextContentWithCodeFences(root);
+}
+
 export interface LexicalChatInputRef {
   getMarkdown: () => string;
   /**
    * Returns the value to send: markdown when the composer contains inline
    * formatting (so Ctrl+B / Ctrl+I round-trips), otherwise the plain text
-   * content unchanged (so literal markdown, slash-commands, and the char
-   * counter are unaffected). See {@link $hasInlineFormatting}.
+   * content with code blocks fenced (so literal markdown and slash-commands are
+   * unaffected). See {@link $serializeChatValue}.
    */
   getSerializedValue: () => string;
   /**
@@ -240,13 +274,7 @@ function EditorRefPlugin({
       getSerializedValue: () => {
         let value = '';
         editor.getEditorState().read(() => {
-          const root = $getRoot();
-          // Only serialize to markdown when the user actually applied inline
-          // formatting; otherwise emit plain text unchanged so literal markdown
-          // (e.g. `*foo*`) is not escaped to `\*foo\*`.
-          value = $hasInlineFormatting(root)
-            ? $convertToMarkdownString(CHAT_MARKDOWN_TRANSFORMERS)
-            : root.getTextContent();
+          value = $serializeChatValue($getRoot());
         });
         return value;
       },

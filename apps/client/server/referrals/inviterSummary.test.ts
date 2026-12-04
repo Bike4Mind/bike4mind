@@ -12,6 +12,43 @@ vi.mock('@bike4mind/common', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/common')>()),
   CreditHolderType: { User: 'User' },
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    CREDIT_BALANCE_EVENT_TYPES: root.CREDIT_BALANCE_EVENT_TYPES,
+    CreditTransaction: root.CreditTransaction,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/ReferralSubscriptionRewardModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    referralSubscriptionRewardRepository: root.referralSubscriptionRewardRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    User: root.User,
+  };
+});
+vi.mock('@bike4mind/utils/settings', async importOriginal => {
+  const root = await import('@bike4mind/utils');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    getSettingsMap: root.getSettingsMap,
+    getSettingsValue: root.getSettingsValue,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   CREDIT_BALANCE_EVENT_TYPES: [

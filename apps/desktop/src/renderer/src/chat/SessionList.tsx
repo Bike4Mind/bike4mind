@@ -402,6 +402,8 @@ interface RowProps extends NestProps {
   orchestrator?: boolean;
   /** What the automatic rule alone says, so the menu clears an override rather than setting a redundant one. */
   orchestratorAutomatic?: boolean;
+  /** Badge a remote session's host on the row; off inside a project group, whose header carries it. */
+  showHost?: boolean;
 }
 
 /** The right-aligned letter that runs a row menu item while the menu is open; see onRowMenuKeyDown. */
@@ -601,6 +603,7 @@ const SessionRow = memo(function SessionRow({
   refChip,
   orchestrator = false,
   orchestratorAutomatic = false,
+  showHost = false,
 }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuView, setMenuView] = useState<'main' | 'move'>('main');
@@ -616,8 +619,10 @@ const SessionRow = memo(function SessionRow({
   const { ref: titleRef, clipped } = useTitleClipped(session.title, editing);
   // The open conversation's draft is in the composer in front of the user; only others are marked.
   const showDraft = useHasComposerDraft(session.id) && !selected && !editing;
-  // Pin and Download are Desktop's own calls, so a session on another host offers neither.
-  const { desktopChat, sessionActions } = useHostSessionCapabilities(summaryHostId(session));
+  // Download is Desktop's own call, so only a local session offers it; Pin needs a host that serves
+  // session actions.
+  const hostId = summaryHostId(session);
+  const { desktopChat, sessionActions } = useHostSessionCapabilities(hostId);
 
   const onRenameDone = (next: string | null) => {
     setEditing(false);
@@ -908,6 +913,19 @@ const SessionRow = memo(function SessionRow({
             </Typography>
           )}
           {!editing && session.importOrigin && <ImportedBadge origin={session.importOrigin} />}
+          {showHost && !editing && hostId !== LOCAL_HOST_ID && (
+            // The badge opens the host panel: its clicks must not select the row, nor its arrows fold
+            // it. Other keys pass, so the window's sidebar shortcuts still work from the badge.
+            <Box
+              sx={{ display: 'flex', flexShrink: 0 }}
+              onClick={isolate}
+              onKeyDown={event => {
+                if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') event.stopPropagation();
+              }}
+            >
+              <HostBadge hostId={hostId} />
+            </Box>
+          )}
           {refChip && !editing && (
             <Box sx={{ flex: 1, display: 'flex', justifyContent: 'flex-end' }}>
               <Chip size="sm" variant="soft" color="primary" sx={{ flexShrink: 0 }} data-testid="chat-session-ref-chip">
@@ -1537,7 +1555,8 @@ export function SessionList({
     depth: number,
     first: boolean,
     last: boolean,
-    guides: string
+    guides: string,
+    showHost: boolean
   ): ReactNode[] => {
     const children = sections.children.get(session.id) ?? [];
     const under = descendants(session);
@@ -1566,15 +1585,17 @@ export function SessionList({
         hintTitle={hints.get(session.id)}
         orchestrator={orchestrators.shown.has(session.id)}
         orchestratorAutomatic={orchestrators.automatic.has(session.id)}
+        showHost={showHost}
       />,
       ...(folded
         ? []
         : children.flatMap((child, index) =>
-            tree(child, depth + 1, index === 0, index === children.length - 1, childGuides)
+            tree(child, depth + 1, index === 0, index === children.length - 1, childGuides, showHost)
           )),
     ];
   };
-  const row = (session: ChatSessionSummary) => tree(session, 0, false, false, '');
+  const row = (session: ChatSessionSummary) => tree(session, 0, false, false, '', true);
+  const groupedRow = (session: ChatSessionSummary) => tree(session, 0, false, false, '', false);
   const refRow = ({ session, match }: (typeof refHits)[number]) => (
     <SessionRow
       key={session.id}
@@ -1591,6 +1612,7 @@ export function SessionList({
       refChip={refLabel(match.ref)}
       orchestrator={orchestrators.shown.has(session.id)}
       orchestratorAutomatic={orchestrators.automatic.has(session.id)}
+      showHost
     />
   );
 
@@ -1940,7 +1962,7 @@ export function SessionList({
                     activeId={activeId}
                     statuses={statuses}
                     revealId={revealId}
-                    row={row}
+                    row={groupedRow}
                     descendants={descendants}
                   />
                 </>

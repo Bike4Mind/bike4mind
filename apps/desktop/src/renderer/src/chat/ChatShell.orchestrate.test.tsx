@@ -345,6 +345,7 @@ describe('orchestrate mode in the chat shell', () => {
       gh: 'ok',
       refreshing: false,
       autoFix: { status: 'off', attempts: 0, max: 5 },
+      autoReview: { status: 'off', attempts: 0, max: 5 },
       autoMerge: { mode: null },
     };
     const watch = vi.fn().mockResolvedValue(null);

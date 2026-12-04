@@ -49,6 +49,10 @@ const OUTSIDE_ADMIN_GATE = new Map<string, string>([
  */
 const PERMISSION_CHECKED_IN_HANDLER = new Map<string, string>([
   [
+    'admin/assistant/session.ts',
+    'isAdminAssistantGateOpen: full admin owning the session, the gate the assistant tools and session create use',
+  ],
+  [
     'admin/session-usage.ts',
     'org owner reads own org; otherwise requireAdminPermission support:read or analytics:read',
   ],

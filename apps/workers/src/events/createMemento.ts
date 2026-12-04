@@ -8,7 +8,7 @@ import {
 } from '@bike4mind/utils/embeddingProviders';
 import { withEventContext } from '@workers/utils/eventContext';
 import { LLMEvents } from '@bike4mind/server-utils/utils/eventBus';
-import { apiKeyRepository, adminSettingsRepository, Memento } from '@bike4mind/database';
+import { apiKeyRepository, adminSettingsRepository, Memento, sessionRepository } from '@bike4mind/database';
 import { getSettingsByNames } from '@bike4mind/utils';
 
 import {
@@ -18,6 +18,7 @@ import {
   toMementoVector,
   MementoTier,
   MementoType,
+  isTemporarySession,
 } from '@bike4mind/common';
 import { getAvailableModels } from '@bike4mind/llm-adapters';
 import { apiKeyService, mementoService } from '@bike4mind/services';
@@ -48,6 +49,13 @@ export const handler = withEventContext(async (event, logger) => {
 
   if (!writeV1 && !writeV2) {
     logger.info('Neither memento pipeline is enabled for this user, skipping');
+    return;
+  }
+
+  // Every memento write (chat, agent runs, Slack) arrives through this event, so this is where a
+  // temporary session is refused even if a publisher forgot to gate it.
+  if (sessionId && isTemporarySession(await sessionRepository.findById(sessionId))) {
+    logger.info('Temporary session, skipping memento extraction');
     return;
   }
 

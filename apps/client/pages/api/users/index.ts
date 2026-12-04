@@ -1,3 +1,5 @@
+import { ApiKeyScope } from '@bike4mind/common';
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { accessibleBy } from '@casl/mongoose';
 import { baseApi } from '@server/middlewares/baseApi';
 import { IUserObject, Project, User, projectRepository } from '@bike4mind/database';
@@ -77,7 +79,11 @@ const querySchema = z.object({
     .transform(val => val === 'true'),
 });
 
-const handler = baseApi().get<Request<{}, {}, {}, Record<string, string>>>(async (req, res) => {
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+}).get<Request<{}, {}, {}, Record<string, string>>>(async (req, res) => {
+  if (refuseExchangeKey(req, res)) return;
   try {
     const {
       page,

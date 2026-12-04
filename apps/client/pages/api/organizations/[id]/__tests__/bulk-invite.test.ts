@@ -50,6 +50,7 @@ vi.mock('@server/utils/mailer/inviteNotificationEmail', () => ({
   sendInviteNotificationEmails: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('@bike4mind/database', () => ({
+  spaceAuditRepository: { record: vi.fn(async () => undefined) },
   spaceRepository: {},
   adminSettingsRepository: {},
   cacheRepository: {

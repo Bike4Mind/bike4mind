@@ -15,6 +15,7 @@ import type { ApprovalLogEntry } from './permissions/ApprovalLog';
 import { summarizeApprovals } from './permissions/approvalSummary';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule, type RuleSource } from './permissions/rules';
 import type { AccessStore } from './tools/AccessStore';
+import { JudgeBreaker } from './permissions/judgeBreaker';
 import { ApprovalGate } from './tools/ApprovalGate';
 import { bashExecute } from './tools/shellTools';
 import * as shellScanner from './tools/shellScan';
@@ -311,6 +312,26 @@ describe('ChatService approval record', () => {
     const denied = await awaitCall('c1', 'denied');
     expect(denied.approval).toMatchObject({ outcome: 'denied', decidedBy: { kind: 'user', answer: 'deny' } });
     expect(denied.error).toContain('The user declined to run this');
+  });
+
+  it('passes the note a user denied with to the model, trimmed and capped', async () => {
+    await run('ask', 'touch made.txt');
+    const asked = await awaitCall('c1', 'awaiting-approval');
+    approvals.resolve(asked.approvalId!, { decision: 'deny', note: `  just push, no PR ${'x'.repeat(600)}` });
+    const denied = await awaitCall('c1', 'denied');
+    expect(denied.error).toMatch(
+      /^The user declined to run this and said: just push, no PR x+\nDo not run it again; follow their note\.$/
+    );
+    expect(denied.error!.length).toBeLessThan(600);
+  });
+
+  it('hands the breaker the batch a denial came from', async () => {
+    const recordDenial = vi.spyOn(JudgeBreaker.prototype, 'recordDenial');
+    const sessionId = await run('ask', 'touch made.txt');
+    const asked = await awaitCall('c1', 'awaiting-approval');
+    approvals.resolve(asked.approvalId!, { decision: 'deny', batch: 'b1' });
+    await awaitCall('c1', 'denied');
+    expect(recordDenial).toHaveBeenCalledExactlyOnceWith(sessionId, expect.any(String), 'b1');
   });
 
   it('records a stop as closing the card, not as the user declining', async () => {

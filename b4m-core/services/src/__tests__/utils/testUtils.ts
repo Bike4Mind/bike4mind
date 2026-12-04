@@ -229,6 +229,8 @@ export const createMockSessionRepository = (): MockedObject<ISessionRepository> 
     listChangesByUserId: vi.fn(),
     findRecentlyUpdatedByUserId: vi.fn(),
     findAllByIds: vi.fn(),
+    findLatestTemporaryByUserAndSurface: vi.fn(),
+    findExpiredTemporarySessionIds: vi.fn(),
     findPageByIds: vi.fn(),
     findSessionIdsByUserId: vi.fn(),
     attachAgent: vi.fn(),

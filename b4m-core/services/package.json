@@ -879,6 +879,336 @@
         "types": "./dist/dataLakeService/lakeMembership.d.cts",
         "default": "./dist/dataLakeService/lakeMembership.cjs"
       }
+    },
+    "./sessionService/get": {
+      "import": {
+        "types": "./dist/sessionService/get.d.mts",
+        "default": "./dist/sessionService/get.mjs"
+      },
+      "require": {
+        "types": "./dist/sessionService/get.d.cts",
+        "default": "./dist/sessionService/get.cjs"
+      }
+    },
+    "./organizationService/get": {
+      "import": {
+        "types": "./dist/organizationService/get.d.mts",
+        "default": "./dist/organizationService/get.mjs"
+      },
+      "require": {
+        "types": "./dist/organizationService/get.d.cts",
+        "default": "./dist/organizationService/get.cjs"
+      }
+    },
+    "./organizationService/delete": {
+      "import": {
+        "types": "./dist/organizationService/delete.d.mts",
+        "default": "./dist/organizationService/delete.mjs"
+      },
+      "require": {
+        "types": "./dist/organizationService/delete.d.cts",
+        "default": "./dist/organizationService/delete.cjs"
+      }
+    },
+    "./organizationService/getUsers": {
+      "import": {
+        "types": "./dist/organizationService/getUsers.d.mts",
+        "default": "./dist/organizationService/getUsers.mjs"
+      },
+      "require": {
+        "types": "./dist/organizationService/getUsers.d.cts",
+        "default": "./dist/organizationService/getUsers.cjs"
+      }
+    },
+    "./organizationService/addMember": {
+      "import": {
+        "types": "./dist/organizationService/addMember.d.mts",
+        "default": "./dist/organizationService/addMember.mjs"
+      },
+      "require": {
+        "types": "./dist/organizationService/addMember.d.cts",
+        "default": "./dist/organizationService/addMember.cjs"
+      }
+    },
+    "./organizationService/leave": {
+      "import": {
+        "types": "./dist/organizationService/leave.d.mts",
+        "default": "./dist/organizationService/leave.mjs"
+      },
+      "require": {
+        "types": "./dist/organizationService/leave.d.cts",
+        "default": "./dist/organizationService/leave.cjs"
+      }
+    },
+    "./llm/attachedAgents": {
+      "import": {
+        "types": "./dist/llm/attachedAgents.d.mts",
+        "default": "./dist/llm/attachedAgents.mjs"
+      },
+      "require": {
+        "types": "./dist/llm/attachedAgents.d.cts",
+        "default": "./dist/llm/attachedAgents.cjs"
+      }
+    },
+    "./llm/tools/mcpToolFetchCache": {
+      "import": {
+        "types": "./dist/llm/tools/mcpToolFetchCache.d.mts",
+        "default": "./dist/llm/tools/mcpToolFetchCache.mjs"
+      },
+      "require": {
+        "types": "./dist/llm/tools/mcpToolFetchCache.d.cts",
+        "default": "./dist/llm/tools/mcpToolFetchCache.cjs"
+      }
+    },
+    "./fabFileService/list": {
+      "import": {
+        "types": "./dist/fabFileService/list.d.mts",
+        "default": "./dist/fabFileService/list.mjs"
+      },
+      "require": {
+        "types": "./dist/fabFileService/list.d.cts",
+        "default": "./dist/fabFileService/list.cjs"
+      }
+    },
+    "./fabFileService/listBySession": {
+      "import": {
+        "types": "./dist/fabFileService/listBySession.d.mts",
+        "default": "./dist/fabFileService/listBySession.mjs"
+      },
+      "require": {
+        "types": "./dist/fabFileService/listBySession.d.cts",
+        "default": "./dist/fabFileService/listBySession.cjs"
+      }
+    },
+    "./dataLakeService/assertLakeAccess": {
+      "import": {
+        "types": "./dist/dataLakeService/assertLakeAccess.d.mts",
+        "default": "./dist/dataLakeService/assertLakeAccess.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/assertLakeAccess.d.cts",
+        "default": "./dist/dataLakeService/assertLakeAccess.cjs"
+      }
+    },
+    "./dataLakeService/authorizeLakeManage": {
+      "import": {
+        "types": "./dist/dataLakeService/authorizeLakeManage.d.mts",
+        "default": "./dist/dataLakeService/authorizeLakeManage.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/authorizeLakeManage.d.cts",
+        "default": "./dist/dataLakeService/authorizeLakeManage.cjs"
+      }
+    },
+    "./dataLakeService/recordLakeAccessEvent": {
+      "import": {
+        "types": "./dist/dataLakeService/recordLakeAccessEvent.d.mts",
+        "default": "./dist/dataLakeService/recordLakeAccessEvent.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/recordLakeAccessEvent.d.cts",
+        "default": "./dist/dataLakeService/recordLakeAccessEvent.cjs"
+      }
+    },
+    "./dataLakeService/createDataLake": {
+      "import": {
+        "types": "./dist/dataLakeService/createDataLake.d.mts",
+        "default": "./dist/dataLakeService/createDataLake.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/createDataLake.d.cts",
+        "default": "./dist/dataLakeService/createDataLake.cjs"
+      }
+    },
+    "./dataLakeService/listDataLakes": {
+      "import": {
+        "types": "./dist/dataLakeService/listDataLakes.d.mts",
+        "default": "./dist/dataLakeService/listDataLakes.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/listDataLakes.d.cts",
+        "default": "./dist/dataLakeService/listDataLakes.cjs"
+      }
+    },
+    "./dataLakeService/lakeMembershipScope": {
+      "import": {
+        "types": "./dist/dataLakeService/lakeMembershipScope.d.mts",
+        "default": "./dist/dataLakeService/lakeMembershipScope.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/lakeMembershipScope.d.cts",
+        "default": "./dist/dataLakeService/lakeMembershipScope.cjs"
+      }
+    },
+    "./dataLakeService/resolveFollowedLakeIds": {
+      "import": {
+        "types": "./dist/dataLakeService/resolveFollowedLakeIds.d.mts",
+        "default": "./dist/dataLakeService/resolveFollowedLakeIds.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/resolveFollowedLakeIds.d.cts",
+        "default": "./dist/dataLakeService/resolveFollowedLakeIds.cjs"
+      }
+    },
+    "./dataLakeService/resolveLakeReadAccess": {
+      "import": {
+        "types": "./dist/dataLakeService/resolveLakeReadAccess.d.mts",
+        "default": "./dist/dataLakeService/resolveLakeReadAccess.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/resolveLakeReadAccess.d.cts",
+        "default": "./dist/dataLakeService/resolveLakeReadAccess.cjs"
+      }
+    },
+    "./dataLakeService/narrowLakeAccessToSession": {
+      "import": {
+        "types": "./dist/dataLakeService/narrowLakeAccessToSession.d.mts",
+        "default": "./dist/dataLakeService/narrowLakeAccessToSession.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/narrowLakeAccessToSession.d.cts",
+        "default": "./dist/dataLakeService/narrowLakeAccessToSession.cjs"
+      }
+    },
+    "./dataLakeService/sessionLakeAdmission": {
+      "import": {
+        "types": "./dist/dataLakeService/sessionLakeAdmission.d.mts",
+        "default": "./dist/dataLakeService/sessionLakeAdmission.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/sessionLakeAdmission.d.cts",
+        "default": "./dist/dataLakeService/sessionLakeAdmission.cjs"
+      }
+    },
+    "./dataLakeService/vetPreauthorizedLakeIds": {
+      "import": {
+        "types": "./dist/dataLakeService/vetPreauthorizedLakeIds.d.mts",
+        "default": "./dist/dataLakeService/vetPreauthorizedLakeIds.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/vetPreauthorizedLakeIds.d.cts",
+        "default": "./dist/dataLakeService/vetPreauthorizedLakeIds.cjs"
+      }
+    },
+    "./dataLakeService/getDynamicDataLakeTags": {
+      "import": {
+        "types": "./dist/dataLakeService/getDynamicDataLakeTags.d.mts",
+        "default": "./dist/dataLakeService/getDynamicDataLakeTags.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/getDynamicDataLakeTags.d.cts",
+        "default": "./dist/dataLakeService/getDynamicDataLakeTags.cjs"
+      }
+    },
+    "./dataLakeService/reportKeptPersonalLakeShares": {
+      "import": {
+        "types": "./dist/dataLakeService/reportKeptPersonalLakeShares.d.mts",
+        "default": "./dist/dataLakeService/reportKeptPersonalLakeShares.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/reportKeptPersonalLakeShares.d.cts",
+        "default": "./dist/dataLakeService/reportKeptPersonalLakeShares.cjs"
+      }
+    },
+    "./dataLakeService/notifyKeptPersonalLakeShares": {
+      "import": {
+        "types": "./dist/dataLakeService/notifyKeptPersonalLakeShares.d.mts",
+        "default": "./dist/dataLakeService/notifyKeptPersonalLakeShares.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLakeService/notifyKeptPersonalLakeShares.d.cts",
+        "default": "./dist/dataLakeService/notifyKeptPersonalLakeShares.cjs"
+      }
+    },
+    "./userService/create": {
+      "import": {
+        "types": "./dist/userService/create.d.mts",
+        "default": "./dist/userService/create.mjs"
+      },
+      "require": {
+        "types": "./dist/userService/create.d.cts",
+        "default": "./dist/userService/create.cjs"
+      }
+    },
+    "./userService/revokeSessions": {
+      "import": {
+        "types": "./dist/userService/revokeSessions.d.mts",
+        "default": "./dist/userService/revokeSessions.mjs"
+      },
+      "require": {
+        "types": "./dist/userService/revokeSessions.d.cts",
+        "default": "./dist/userService/revokeSessions.cjs"
+      }
+    },
+    "./authSessionService/endRealtimeConnections": {
+      "import": {
+        "types": "./dist/authSessionService/endRealtimeConnections.d.mts",
+        "default": "./dist/authSessionService/endRealtimeConnections.mjs"
+      },
+      "require": {
+        "types": "./dist/authSessionService/endRealtimeConnections.d.cts",
+        "default": "./dist/authSessionService/endRealtimeConnections.cjs"
+      }
+    },
+    "./sessionService/create": {
+      "import": {
+        "types": "./dist/sessionService/create.d.mts",
+        "default": "./dist/sessionService/create.mjs"
+      },
+      "require": {
+        "types": "./dist/sessionService/create.d.cts",
+        "default": "./dist/sessionService/create.cjs"
+      }
+    },
+    "./sessionService/resolveLakeSessionDefaults": {
+      "import": {
+        "types": "./dist/sessionService/resolveLakeSessionDefaults.d.mts",
+        "default": "./dist/sessionService/resolveLakeSessionDefaults.mjs"
+      },
+      "require": {
+        "types": "./dist/sessionService/resolveLakeSessionDefaults.d.cts",
+        "default": "./dist/sessionService/resolveLakeSessionDefaults.cjs"
+      }
+    },
+    "./authSessionService": {
+      "import": {
+        "types": "./dist/authSessionService/index.d.mts",
+        "default": "./dist/authSessionService/index.mjs"
+      },
+      "require": {
+        "types": "./dist/authSessionService/index.d.cts",
+        "default": "./dist/authSessionService/index.cjs"
+      }
+    },
+    "./userService/riskEvidence": {
+      "import": {
+        "types": "./dist/userService/riskEvidence.d.mts",
+        "default": "./dist/userService/riskEvidence.mjs"
+      },
+      "require": {
+        "types": "./dist/userService/riskEvidence.d.cts",
+        "default": "./dist/userService/riskEvidence.cjs"
+      }
+    },
+    "./userService/signupRiskScore": {
+      "import": {
+        "types": "./dist/userService/signupRiskScore.d.mts",
+        "default": "./dist/userService/signupRiskScore.mjs"
+      },
+      "require": {
+        "types": "./dist/userService/signupRiskScore.d.cts",
+        "default": "./dist/userService/signupRiskScore.cjs"
+      }
+    },
+    "./userService/refreshSignupRiskScore": {
+      "import": {
+        "types": "./dist/userService/refreshSignupRiskScore.d.mts",
+        "default": "./dist/userService/refreshSignupRiskScore.mjs"
+      },
+      "require": {
+        "types": "./dist/userService/refreshSignupRiskScore.d.cts",
+        "default": "./dist/userService/refreshSignupRiskScore.cjs"
+      }
     }
   },
   "files": [

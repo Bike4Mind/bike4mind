@@ -17,7 +17,7 @@ const { mockOverrideRepo, mockHealthCheckRepo } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/integrations/IntegrationHealthCheckModel', () => ({
   integrationCircuitOverrideRepository: mockOverrideRepo,
   integrationHealthCheckRepository: mockHealthCheckRepo,
   INTEGRATION_HEALTH_THRESHOLDS: {
