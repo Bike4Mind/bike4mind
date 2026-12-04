@@ -94,6 +94,11 @@ vi.mock('@server/analytics/funnel', () => ({
 const mockReleasePending = vi.fn();
 const mockShouldBlockDisposableEmail = vi.fn();
 const mockAddCredits = vi.fn();
+/** A credit write that lands in full, answering as addCreditsWithLedgerRow does. */
+const landed =
+  (creditHolder: Record<string, unknown> = {}) =>
+  async ({ credits }: { credits: number }) => ({ creditHolder, creditsAdded: credits });
+
 const mockApplyPartnerRuleMembership = vi.fn();
 const mockRevokeAllUserSessions = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/services', async importOriginal => {
@@ -114,7 +119,7 @@ vi.mock('@bike4mind/services', async importOriginal => {
       claimRegistrationInvite: actual.userService.claimRegistrationInvite,
       redeemRegistrationInvite: actual.userService.redeemRegistrationInvite,
     },
-    creditService: { addCredits: (...args: unknown[]) => mockAddCredits(...args) },
+    creditService: { addCreditsWithLedgerRow: (...args: unknown[]) => mockAddCredits(...args) },
     organizationService: {
       applyPartnerRuleMembership: (...args: unknown[]) => mockApplyPartnerRuleMembership(...args),
     },
@@ -198,7 +203,7 @@ beforeEach(() => {
   mockShouldBlockDisposableEmail.mockReset();
   mockShouldBlockDisposableEmail.mockResolvedValue(false);
   mockAddCredits.mockReset();
-  mockAddCredits.mockResolvedValue({ currentCredits: 500 });
+  mockAddCredits.mockImplementation(landed({ currentCredits: 500 }));
   mockApplyPartnerRuleMembership.mockReset();
   mockApplyPartnerRuleMembership.mockResolvedValue({ added: true, reason: 'added' });
   mockPartnerGrant.mockReset();

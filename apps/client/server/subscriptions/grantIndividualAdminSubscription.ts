@@ -40,6 +40,9 @@ export type GrantIndividualAdminSubscriptionResult =
  *   fresh `admin_grant_<uuid>` (the admin route, where a human decides).
  *   (`addCredits` drops `transactionId` for `type: 'subscription'`, so the credit write cannot be
  *   the idempotency key.)
+ * - `onBalanceCapExceeded`: the credits are unpaid, so they never take the balance past
+ *   USER_CREDIT_BALANCE_CAP. An admin grant refuses (CreditBalanceCapExceededError, nothing written);
+ *   an automated grant clamps.
  */
 export async function grantIndividualAdminSubscription(params: {
   userId: string;
@@ -49,6 +52,7 @@ export async function grantIndividualAdminSubscription(params: {
   grantedReason?: string;
   skipIfAnyActiveIndividual?: boolean;
   subscriptionId?: string;
+  onBalanceCapExceeded: 'clamp' | 'refuse';
   /** Runs inside the grant transaction, so a throw rolls the grant back (used for strict audit writes). */
   onGranted?: (grant: {
     credits: number;
@@ -82,6 +86,7 @@ export async function grantIndividualAdminSubscription(params: {
   const subscriptionId = params.subscriptionId ?? `admin_grant_${randomUUID()}`;
 
   let currentCredits: number | null = null;
+  let creditsGranted = credits;
   let subscriptionRecordId = '';
   try {
     await withTransaction(async () => {
@@ -101,7 +106,11 @@ export async function grantIndividualAdminSubscription(params: {
       });
       subscriptionRecordId = String(created.id);
 
-      const { creditHolder: holder, creditTransactionId } = await creditService.addCreditsWithLedgerRow(
+      const {
+        creditHolder: holder,
+        creditTransactionId,
+        creditsAdded,
+      } = await creditService.addCreditsWithLedgerRow(
         {
           ownerId: userId,
           ownerType: CreditHolderType.User,
@@ -116,16 +125,28 @@ export async function grantIndividualAdminSubscription(params: {
           },
           creditHolderMethods: userRepository,
           lotFundingSource: 'granted',
+          balanceCap: 'enforce',
+          onBalanceCapExceeded: params.onBalanceCapExceeded,
         }
       );
       currentCredits = holder?.currentCredits ?? null;
+      // Below the plan's credits only when an automated grant was clamped at the balance cap.
+      creditsGranted = creditsAdded;
 
-      await params.onGranted?.({ credits, creditTransactionId, subscriptionId });
+      await params.onGranted?.({ credits: creditsAdded, creditTransactionId, subscriptionId });
     });
   } catch (error) {
     if (params.subscriptionId && isDuplicateKeyError(error)) return { status: 'already_granted' };
     throw error;
   }
 
-  return { status: 'granted', subscriptionId, subscriptionRecordId, priceId, periodEndsAt, credits, currentCredits };
+  return {
+    status: 'granted',
+    subscriptionId,
+    subscriptionRecordId,
+    priceId,
+    periodEndsAt,
+    credits: creditsGranted,
+    currentCredits,
+  };
 }
