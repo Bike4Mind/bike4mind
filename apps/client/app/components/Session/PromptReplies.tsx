@@ -48,6 +48,7 @@ import MermaidIcon from '@mui/icons-material/AccountTree';
 import InsertDriveFileOutlined from '@mui/icons-material/InsertDriveFileOutlined';
 import ImageDisplay from './ImageDisplay';
 import { InsufficientCreditsNotice } from './InsufficientCreditsNotice';
+import { AdminAiBudgetNotice } from './AdminAiBudgetNotice';
 import MementoIndicator from './MementoIndicator';
 import { agentAvatarFallbackSx } from '@client/app/components/Agent/AgentAvatar';
 import { assistantReplyRemarkPlugins, promoteInlineLatexDollars } from '@client/app/utils/remarkPlugins';
@@ -1626,6 +1627,9 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   // message (with the credit numbers).
   if (errorCode === 'insufficient_credits') {
     return <InsufficientCreditsNotice message={reply} />;
+  }
+  if (errorCode === 'admin_ai_budget_exhausted') {
+    return <AdminAiBudgetNotice message={reply} />;
   }
 
   return (

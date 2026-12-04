@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
-import type { ISessionDocument } from '@bike4mind/common';
+import { ADMIN_ASSISTANT_SURFACE, type ISessionDocument } from '@bike4mind/common';
 
 /**
  * The composer's tool indicators (the green primary-tool icons and the "+N" badge)
@@ -37,7 +37,11 @@ const mocks = vi.hoisted(() => {
   const mcpServers = { value: [] as Array<{ name: string; enabled: boolean }> };
   const adminFeatureFlags = { value: {} as Record<string, boolean> };
   const composerConnections = { value: [] as Array<{ id: string; slug: string }> };
+  const modelChipProps = { value: null as Record<string, unknown> | null };
+  const stalePromptRendered = { value: false };
   return {
+    modelChipProps,
+    stalePromptRendered,
     state,
     useLLM,
     toolAvailability,
@@ -82,7 +86,18 @@ vi.mock('./AISettings/useAdvancedAISettingsStore', () => ({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- same shape of test double as useLLM
   useAdvancedAISettings: (selector: any) => selector({ showAdvancedSettings: false, setShowAdvancedSettings: vi.fn() }),
 }));
-vi.mock('./AISettings/InspectableSettingsButton', () => ({ default: () => null }));
+vi.mock('./AISettings/InspectableSettingsButton', () => ({
+  default: (props: Record<string, unknown>) => {
+    mocks.modelChipProps.value = props;
+    return null;
+  },
+}));
+vi.mock('./AISettings/StaleModelPrompt', () => ({
+  default: () => {
+    mocks.stalePromptRendered.value = true;
+    return null;
+  },
+}));
 vi.mock('./AISettings/AdvancedAIModal', () => ({
   AdvancedAIModal: (props: Record<string, unknown>) => {
     mocks.modalProps.value = props;
@@ -152,6 +167,8 @@ beforeEach(() => {
   mocks.state.model = 'gpt-4o';
   mocks.adminFeatureFlags.value = {};
   mocks.composerConnections.value = [];
+  mocks.modelChipProps.value = null;
+  mocks.stalePromptRendered.value = false;
 });
 
 describe('AdvancedAISettings tool indicators vs availability', () => {
@@ -311,5 +328,25 @@ describe('AdvancedAISettings modal vs session-denied tools', () => {
     renderSettings(null);
     expect(mocks.modalProps.value).not.toBeNull();
     expect(mocks.modalProps.value?.disabledTools).toBeUndefined();
+  });
+});
+
+describe('AdvancedAISettings model chip on the admin assistant', () => {
+  const session = (surface?: string) => ({ surface }) as unknown as ISessionDocument;
+
+  it('shows the model chip and the stale-model prompt on an ordinary chat', () => {
+    renderSettings(session());
+    expect(mocks.modelChipProps.value?.modelName).toBe('GPT-4o');
+    expect(mocks.stalePromptRendered.value).toBe(true);
+  });
+
+  // The server runs the admin assistant on the model from the admin AI settings, so a chip naming
+  // the panel's model would be wrong and would open a picker the turn ignores.
+  it('renders neither the model chip nor the stale-model prompt on the admin assistant', () => {
+    renderSettings(session(ADMIN_ASSISTANT_SURFACE));
+    expect(mocks.modelChipProps.value).toBeNull();
+    expect(mocks.stalePromptRendered.value).toBe(false);
+    // Tools stay available: only the model is locked.
+    expect(mocks.toolsButtonProps.value).not.toBeNull();
   });
 });

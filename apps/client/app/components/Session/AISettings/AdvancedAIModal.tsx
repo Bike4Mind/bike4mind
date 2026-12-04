@@ -51,6 +51,7 @@ import {
   isKontextModel as isKontextImageModel,
   ADAPTIVE_THINKING_MAX_TOKENS_FLOOR,
 } from '@bike4mind/common';
+import { isModelLocked } from './modelLock';
 import { reasonsWithinOutputBudget, sentMaxTokensFor } from '@bike4mind/llm-adapters/model-sizing';
 import { INFINITE_VALUE } from '@client/app/components/FibonacciSlider';
 import { ResearchModeConfiguration, ResearchModeState } from '@client/app/types/ResearchMode';
@@ -1632,7 +1633,10 @@ export const AdvancedAIModal: React.FC<AdvancedAIModalProps> = ({
     return modelInfoRepo.find(m => m.id === model) ?? null;
   }, [model, modelInfoRepo]);
 
-  const { currentSessionId } = useSessions();
+  const { currentSessionId, currentSession } = useSessions();
+  // The platform picks the admin assistant's model and the server enforces it (chatPayer.ts), so the
+  // panel shows no picker that would only look like it works.
+  const modelLocked = isModelLocked(currentSession);
 
   const { data: stats, isLoading: metricsLoading } = useModelStats();
 
@@ -2048,7 +2052,17 @@ export const AdvancedAIModal: React.FC<AdvancedAIModalProps> = ({
 
                 {/* AI SETTINGS TAB */}
                 <TabPanel value="ai-settings" sx={{ p: 0, height: 'calc(100% - 37px)' }}>
-                  {activeTab === 'ai-settings' && (
+                  {activeTab === 'ai-settings' && modelLocked && (
+                    <Typography
+                      level="body-sm"
+                      textColor="text.secondary"
+                      sx={{ p: 2 }}
+                      data-testid="ai-settings-model-locked"
+                    >
+                      The admin assistant runs on the model set in the admin AI settings. It cannot be changed here.
+                    </Typography>
+                  )}
+                  {activeTab === 'ai-settings' && !modelLocked && (
                     <AISettingsTab
                       model={typedModel}
                       handleModelSelection={handleModelSelection}
