@@ -26,6 +26,7 @@ import PublicIcon from '@mui/icons-material/Public';
 import LinkIcon from '@mui/icons-material/Link';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import TravelExploreIcon from '@mui/icons-material/TravelExplore';
+import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import { isAxiosError } from 'axios';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -48,6 +49,7 @@ import {
   updatePublishedCommentPolicy,
   updatePublishedDiscoverable,
   updatePublishedAccessGate,
+  setAgentUpdatePermission,
   getPublishedManageState,
   getShareTokenState,
   isRevokeOrphanGateRefusal,
@@ -132,6 +134,7 @@ function shareExpiryIso(choice: ShareExpiryChoice): string | undefined {
 type MintedLink = { shareToken: string; shareLinks: ShareLink[]; id: string };
 const mintedExpiry = (minted: MintedLink) => minted.shareLinks?.find(l => l.id === minted.id)?.expiresAt ?? null;
 const newestExpiry = (links: ShareLink[] | undefined) => links?.[links.length - 1]?.expiresAt ?? null;
+const accessLabel = (v: string) => (PUBLISH_ACCESS_META[v as PublishAccess]?.label ?? v).toLowerCase();
 
 type VisibilityOption = { value: PublishVisibility; label: string; hint: string };
 
@@ -329,6 +332,8 @@ export function PublishShareModal({
   // Search-engine opt-IN, off by default. Publishing publicly must never imply
   // "list this in Google" - that has to be a deliberate click.
   const [discoverableOn, setDiscoverableOn] = useState(false);
+  // Standing permission for agent updates, as stored: pinned to the visibility it was granted at.
+  const [agentGrant, setAgentGrant] = useState<{ visibility: string } | null>(null);
   const [result, setResult] = useState<PublishResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [policyError, setPolicyError] = useState<string | null>(null);
@@ -408,6 +413,7 @@ export function PublishShareModal({
       setVisibility(defaultVisibility);
       setCommentsOn(true);
       setDiscoverableOn(false);
+      setAgentGrant(null);
       setBusy(false);
       setExisting(null);
       setMode('new');
@@ -437,6 +443,7 @@ export function PublishShareModal({
       .then(state => {
         if (!active || revision !== gateRevision.current) return;
         setStoredAccess({ status: 'known', gate: state.accessGate?.kind ?? null });
+        setAgentGrant(state.agentUpdatePermission);
       })
       .catch(() => {
         if (!active || revision !== gateRevision.current) return;
@@ -526,6 +533,7 @@ export function PublishShareModal({
         if (state) {
           setCommentsOn(state.commentPolicy === 'open' || state.commentPolicy === 'restricted');
           setDiscoverableOn(state.discoverable);
+          setAgentGrant(state.agentUpdatePermission);
           setGateKind(state.accessGate?.kind ?? 'none');
           setStoredGate(state.accessGate?.kind ?? null);
           if (state.accessGate?.kind === 'domain') setGateDomainsText(state.accessGate.allowedDomains.join(', '));
@@ -696,6 +704,24 @@ export function PublishShareModal({
     } catch {
       setDiscoverableOn(prev);
       toast.error('Failed to update search listing');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Grant or revoke the standing permission. Only offered once published; the server pins a grant to the
+  // visibility at grant time, so a later visibility change lapses it until the owner turns it on again.
+  const onToggleAgentUpdates = async (next: boolean) => {
+    if (busy || !result) return;
+    const prev = agentGrant;
+    setAgentGrant(next ? { visibility } : null);
+    setBusy(true);
+    try {
+      await setAgentUpdatePermission(result.publicId, next);
+      toast.success(next ? 'Agents can update this page' : 'Agent updates now ask you first');
+    } catch {
+      setAgentGrant(prev);
+      toast.error('Failed to update agent permission');
     } finally {
       setBusy(false);
     }
@@ -1179,6 +1205,32 @@ export function PublishShareModal({
             slotProps={{ input: { 'data-testid': 'publish-share-comments-toggle' } }}
           />
         </FormControl>
+
+        {phase === 'shared' && result && (
+          <FormControl
+            orientation="horizontal"
+            sx={{ mb: 2, justifyContent: 'space-between', alignItems: 'center', gap: 1 }}
+          >
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 0 }}>
+              <SmartToyOutlinedIcon fontSize="small" />
+              <Box>
+                <FormLabel sx={{ mb: 0 }}>Let agents update this page</FormLabel>
+                <FormHelperText sx={{ color: 'text.tertiary' }} data-testid="publish-share-agent-updates-text">
+                  {agentGrant && agentGrant.visibility !== visibility
+                    ? `Paused: you allowed this while the page was ${accessLabel(agentGrant.visibility)}. Turn it on again to allow it at ${accessLabel(visibility)}.`
+                    : `Your API keys can republish, restore and comment without asking while the page stays ${accessLabel(visibility)}. Unpublishing, sharing and showing it to more people always ask.`}
+                </FormHelperText>
+              </Box>
+            </Box>
+            <Switch
+              checked={!!agentGrant && agentGrant.visibility === visibility}
+              disabled={busy}
+              sx={{ flexShrink: 0 }}
+              onChange={e => void onToggleAgentUpdates(e.target.checked)}
+              slotProps={{ input: { 'data-testid': 'publish-share-agent-updates-toggle' } }}
+            />
+          </FormControl>
+        )}
 
         {phase === 'choose' && incompleteWarning && (
           <Alert

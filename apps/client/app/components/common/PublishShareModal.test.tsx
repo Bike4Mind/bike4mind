@@ -21,6 +21,7 @@ vi.mock('@client/app/contexts/ApiContext', () => ({
     get: vi.fn(),
     post: vi.fn().mockResolvedValue({ data: {} }),
     patch: vi.fn().mockResolvedValue({ data: {} }),
+    put: vi.fn().mockResolvedValue({ data: {} }),
     delete: vi.fn().mockResolvedValue({ data: {} }),
   },
 }));
@@ -2204,5 +2205,94 @@ describe('PublishShareModal - helper text contrast', () => {
 
     expectTokenDimmed(hint, 'tertiary');
     expectTokenDimmed(screen.getByTestId('publish-share-intro'), 'secondary');
+  });
+});
+
+describe('PublishShareModal - standing permission for agent updates', () => {
+  const live: PublishResult = {
+    publicId: 'live-2',
+    url: '/p/r/live-2',
+    tier: 'user',
+    scopeId: 'u1',
+    slug: 'r-live-2',
+    visibility: 'organization',
+    publishedAt: '2026-01-01T00:00:00.000Z',
+  };
+  const apiGet = api.get as unknown as ReturnType<typeof vi.fn>;
+  const apiPut = api.put as unknown as ReturnType<typeof vi.fn>;
+  const permissionUrl = '/api/v1/published-pages/live-2/agent-permission';
+  const toggle = () => screen.getByTestId('publish-share-agent-updates-toggle') as HTMLInputElement;
+
+  const renderWithGrant = async (agentUpdatePermission: { visibility: string } | null) => {
+    apiGet.mockReset().mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith('/share-token')
+          ? { data: { shareToken: null } }
+          : {
+              data: {
+                artifact: {
+                  visibility: 'organization',
+                  accessGate: null,
+                  commentPolicy: 'none',
+                  discoverable: false,
+                  agentUpdatePermission,
+                },
+              },
+            }
+      )
+    );
+    apiPut.mockReset().mockResolvedValue({ data: {} });
+    apiDelete.mockReset().mockResolvedValue({ data: {} });
+    render(
+      <Wrapper>
+        <PublishShareModal
+          open
+          onClose={() => {}}
+          publish={vi.fn()}
+          title="A page"
+          resolvePublished={() => Promise.resolve(live)}
+        />
+      </Wrapper>
+    );
+    await screen.findByTestId('publish-share-url');
+  };
+
+  it('is not offered before the page is published', () => {
+    render(
+      <Wrapper>
+        <PublishShareModal open onClose={() => {}} publish={noopPublish} title="Draft" />
+      </Wrapper>
+    );
+    expect(screen.queryByTestId('publish-share-agent-updates-toggle')).toBeNull();
+  });
+
+  it('turning it on grants at the current visibility', async () => {
+    await renderWithGrant(null);
+    expect(toggle().checked).toBe(false);
+    fireEvent.click(toggle());
+    await waitFor(() => expect(apiPut).toHaveBeenCalledWith(permissionUrl));
+    expect(toggle().checked).toBe(true);
+  });
+
+  it('turning it off revokes', async () => {
+    await renderWithGrant({ visibility: 'organization' });
+    await waitFor(() => expect(toggle().checked).toBe(true));
+    fireEvent.click(toggle());
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledWith(permissionUrl));
+    expect(toggle().checked).toBe(false);
+  });
+
+  it('rolls back and says so when the write fails', async () => {
+    await renderWithGrant(null);
+    apiPut.mockRejectedValueOnce(new Error('nope'));
+    fireEvent.click(toggle());
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to update agent permission'));
+    expect(toggle().checked).toBe(false);
+  });
+
+  it('shows a grant from another visibility as paused, not on', async () => {
+    await renderWithGrant({ visibility: 'private' });
+    await waitFor(() => expect(screen.getByTestId('publish-share-agent-updates-text').textContent).toContain('Paused'));
+    expect(toggle().checked).toBe(false);
   });
 });
