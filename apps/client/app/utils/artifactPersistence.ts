@@ -5,8 +5,8 @@ import { isQuotaExceededError } from './localStorageUtils';
 const activePersistenceOps = new Map<string, Promise<void>>();
 // Whole persistArtifacts calls, including blocks still queued behind an earlier one.
 const activePersistenceBatches = new Set<Promise<unknown>>();
-// How long to wait before re-reading an artifact another client may still be saving (ms).
-const ALREADY_SAVED_RECHECK_MS = 1000;
+// Waits before each re-read of an artifact another client may still be saving (ms).
+const ALREADY_SAVED_RECHECK_MS = [1000, 2000];
 
 /**
  * Dispatched on window with `{ artifactId }` once a prompt has saved a new version of an
@@ -194,8 +194,9 @@ export async function persistArtifact(
         // create or another user's id still fails loudly instead of passing as saved.
         if ((createError as { response?: { status?: number } })?.response?.status === 409) {
           let saved = await checkArtifactExists(artifact.id);
-          if (!saved) {
-            await new Promise(resolve => setTimeout(resolve, ALREADY_SAVED_RECHECK_MS));
+          for (const delay of ALREADY_SAVED_RECHECK_MS) {
+            if (saved) break;
+            await new Promise(resolve => setTimeout(resolve, delay));
             saved = await checkArtifactExists(artifact.id);
           }
           if (saved) {

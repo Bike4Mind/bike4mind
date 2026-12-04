@@ -250,6 +250,21 @@ describe('persistArtifacts - another client saved the same reply', () => {
     expect(store.rows).toHaveLength(0);
   });
 
+  it('treats a 409 as saved when the other client finishes after the first re-check', async () => {
+    vi.useFakeTimers();
+    const html = block('html', 'page', 'P1');
+    post.mockRejectedValueOnce(Object.assign(new Error('Conflict'), { response: { status: 409 } }));
+    setTimeout(() => seed({ id: html.id, type: 'html', identifier: 'page', content: 'P1' }), 2500);
+
+    const done = persistArtifacts([html], SESSION);
+    await vi.runAllTimersAsync();
+    await done;
+    vi.useRealTimers();
+
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
   it('adds no version to a React row saved under its own id', async () => {
     const app = block('react', 'app', 'A1');
     seed({ id: app.id, type: 'react', identifier: 'app', content: 'A1' });
