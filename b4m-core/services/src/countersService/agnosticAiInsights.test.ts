@@ -85,6 +85,7 @@ describe('generateAgnosticAiInsights on Bedrock', () => {
 describe('generateAgnosticAiInsights on OpenAI', () => {
   it('opts out of OpenAI-side storage', async () => {
     openAiCreate.mockResolvedValue({
+      model: 'gpt-4o',
       choices: [{ message: { content: 'insight' } }],
       usage: { prompt_tokens: 10, completion_tokens: 3 },
     });

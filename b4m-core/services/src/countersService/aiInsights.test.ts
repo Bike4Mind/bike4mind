@@ -16,6 +16,7 @@ import { generateAIInsights } from './aiInsights';
 describe('generateAIInsights', () => {
   it('opts out of OpenAI-side storage', async () => {
     openAiCreate.mockResolvedValue({
+      model: ChatModels.GPT6_LUNA,
       choices: [{ message: { content: 'insight' } }],
       usage: { prompt_tokens: 10, completion_tokens: 3 },
     });
@@ -36,6 +37,7 @@ describe('generateAIInsights', () => {
   it('warns with the model and finish_reason when the reply is empty', async () => {
     const warn = vi.spyOn(Logger.globalInstance, 'warn').mockImplementation(() => undefined);
     openAiCreate.mockResolvedValue({
+      model: ChatModels.GPT6_LUNA,
       choices: [{ message: { content: '' }, finish_reason: 'length' }],
       usage: { prompt_tokens: 10, completion_tokens: 3 },
     });

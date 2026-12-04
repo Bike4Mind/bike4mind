@@ -8,6 +8,8 @@ import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/d
 
 const h = vi.hoisted(() => ({
   provider: vi.fn(),
+  anthropic: vi.fn(),
+  gemini: vi.fn(),
   report: vi.fn(),
   slack: vi.fn(),
   settings: vi.fn(),
@@ -17,6 +19,16 @@ const h = vi.hoisted(() => ({
 vi.mock('../../../../b4m-core/services/node_modules/openai/index.mjs', () => ({
   default: class {
     chat = { completions: { create: h.provider } };
+  },
+}));
+vi.mock('../../../../b4m-core/services/node_modules/@anthropic-ai/sdk/index.mjs', () => ({
+  Anthropic: class {
+    messages = { create: h.anthropic };
+  },
+}));
+vi.mock('../../../../b4m-core/services/node_modules/@google/genai/dist/node/index.mjs', () => ({
+  GoogleGenAI: class {
+    models = { generateContent: h.gemini };
   },
 }));
 vi.mock('sst', () => ({
@@ -124,6 +136,8 @@ beforeEach(async () => {
     choices: [{ message: { content: 'paid insights' } }],
     usage: { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 10 } },
   });
+  h.anthropic.mockReset();
+  h.gemini.mockReset();
   h.report.mockReset().mockResolvedValue({ logs: [], metrics: {} });
   h.settings.mockReset().mockResolvedValue({});
   h.slack.mockReset().mockResolvedValue({ ok: true, status: 200 });
@@ -232,7 +246,7 @@ describe('activity reports native accounting and delivery', () => {
     expect(h.slack).toHaveBeenCalledOnce();
   });
   it('keeps absent paid usage unresolved without publishing or repurchasing', async () => {
-    h.provider.mockResolvedValue({ choices: [{ message: { content: 'not safe to publish' } }] });
+    h.provider.mockResolvedValue({ model: model.id, choices: [{ message: { content: 'not safe to publish' } }] });
     await expect(run()).rejects.toMatchObject({ reason: 'provider_usage_unresolved' });
     await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
     expect(h.provider).toHaveBeenCalledOnce();
@@ -414,4 +428,79 @@ describe('activity reports native accounting and delivery', () => {
     expect(h.provider).toHaveBeenCalledOnce();
     expect(h.report).toHaveBeenCalledOnce();
   });
+  it.each(['matching', 'missing'])(
+    'records Gemini usage only for exact modelVersion or omitted native-target identity (%s)',
+    async identity => {
+      const gemini = { ...model, id: ChatModels.GEMINI_4_NEON, backend: ModelBackend.Gemini };
+      h.model.mockResolvedValue({ modelInfo: gemini });
+      h.gemini.mockResolvedValue({
+        modelVersion: identity === 'matching' ? gemini.id : undefined,
+        text: 'paid insights',
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 },
+      });
+      await run();
+      await run();
+      expect(h.gemini).toHaveBeenCalledOnce();
+      expect(await UsageEvent.findOne().lean()).toMatchObject({
+        provider: ModelBackend.Gemini,
+        model: gemini.id,
+        providerInputTokens: 10,
+        providerOutputTokens: 2,
+        status: 'ok',
+      });
+      expect(await PlatformAttempt.countDocuments({ state: 'recorded' })).toBe(1);
+      expect(h.slack).toHaveBeenCalledOnce();
+    }
+  );
+  it.each(
+    [ModelBackend.OpenAI, ModelBackend.Anthropic, ModelBackend.Gemini].flatMap(provider =>
+      ['contradictory-model', null, 42, ...(provider === ModelBackend.Gemini ? [] : [undefined])].map(
+        identity => [provider, identity] as const
+      )
+    )
+  )(
+    'durably fences %s identity %s without a priced ledger fact or second provider call',
+    async (provider, identity) => {
+      const selected = {
+        ...model,
+        backend: provider,
+        id:
+          provider === ModelBackend.Gemini
+            ? ChatModels.GEMINI_4_NEON
+            : provider === ModelBackend.Anthropic
+              ? ChatModels.CLAUDE_5_5_HAIKU
+              : model.id,
+      };
+      h.model.mockResolvedValue({ modelInfo: selected });
+      const sdk =
+        provider === ModelBackend.OpenAI ? h.provider : provider === ModelBackend.Anthropic ? h.anthropic : h.gemini;
+      sdk.mockResolvedValue(
+        provider === ModelBackend.OpenAI
+          ? {
+              model: identity,
+              choices: [{ message: { content: 'untrusted output' } }],
+              usage: { prompt_tokens: 10, completion_tokens: 2 },
+            }
+          : provider === ModelBackend.Anthropic
+            ? {
+                model: identity,
+                content: [{ type: 'text', text: 'untrusted output' }],
+                usage: { input_tokens: 10, output_tokens: 2 },
+              }
+            : {
+                modelVersion: identity,
+                text: 'untrusted output',
+                usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 },
+              }
+      );
+      await expect(run()).rejects.toMatchObject({ reason: 'provider_usage_unresolved' });
+      await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+      expect(sdk).toHaveBeenCalledOnce();
+      expect(h.slack).not.toHaveBeenCalled();
+      expect(await UsageEvent.countDocuments()).toBe(0);
+      expect(await PlatformAttempt.countDocuments({ state: 'unresolved' })).toBe(1);
+      expect(await cacheRepository.readDedup(key())).toMatchObject({ state: 'retryable' });
+      expect(await cacheRepository.readDedup(key())).not.toHaveProperty('result');
+    }
+  );
 });

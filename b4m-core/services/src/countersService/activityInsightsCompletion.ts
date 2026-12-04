@@ -46,7 +46,11 @@ function optionalCount(value: unknown): number {
 
 export function activityInsightsUsage(provider: ModelBackend, envelope: unknown, model: string): CompletionInfo {
   const response = record(envelope);
-  if (response.model !== undefined && response.model !== model) throw new Error('Unexpected provider model');
+  const requiresModel = provider === ModelBackend.OpenAI || provider === ModelBackend.Anthropic;
+  if ((requiresModel || response.model !== undefined) && response.model !== model)
+    throw new Error('Unexpected provider model');
+  if (provider === ModelBackend.Gemini && response.modelVersion !== undefined && response.modelVersion !== model)
+    throw new Error('Unexpected provider model version');
   if (provider === ModelBackend.OpenAI) {
     const usage = record(response.usage);
     const details = usage.prompt_tokens_details === undefined ? undefined : record(usage.prompt_tokens_details);

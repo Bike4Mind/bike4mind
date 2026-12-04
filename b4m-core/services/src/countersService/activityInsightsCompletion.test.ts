@@ -174,7 +174,7 @@ describe('activity insights provider boundary', () => {
     { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cache_write_tokens: 10 } },
   ])('durably fences missing/invalid usage %#', async usage => {
     const { context, repository } = insightsHarness();
-    h.openai.mockResolvedValue({ choices: [{ message: { content: 'insight' } }], usage });
+    h.openai.mockResolvedValue({ model: 'test-model', choices: [{ message: { content: 'insight' } }], usage });
     await expect(
       completeActivityInsights('system', 'user', 'test-key', ModelBackend.OpenAI, 'test-model', context)
     ).rejects.toMatchObject({ reason: 'provider_usage_unresolved' });
@@ -304,6 +304,68 @@ describe('activity insights provider boundary', () => {
     expect(usage.recordPlatform).toHaveBeenCalledWith(expect.objectContaining({ status: 'ok' }));
     expect(h.openai).toHaveBeenCalledOnce();
   });
+  it.each(
+    [ModelBackend.OpenAI, ModelBackend.Anthropic].flatMap(provider =>
+      [undefined, null, '', 42, 'unverified-executed-model'].map(identity => [provider, identity] as const)
+    )
+  )('keeps %s usage unresolved for missing, malformed or contradictory identity %s', async (provider, identity) => {
+    const { context, repository, usage } = insightsHarness(provider);
+    const sdk = provider === ModelBackend.OpenAI ? h.openai : h.anthropic;
+    sdk.mockResolvedValue(
+      provider === ModelBackend.OpenAI
+        ? {
+            model: identity,
+            choices: [{ message: { content: 'insight' } }],
+            usage: { prompt_tokens: 10, completion_tokens: 2 },
+          }
+        : {
+            model: identity,
+            content: [{ type: 'text', text: 'insight' }],
+            usage: { input_tokens: 10, output_tokens: 2 },
+          }
+    );
+    await expect(
+      completeActivityInsights('system', 'user', 'test-key', provider, 'test-model', context)
+    ).rejects.toMatchObject({ reason: 'provider_usage_unresolved' });
+    expect(repository.markUnresolved).toHaveBeenCalledOnce();
+    expect(usage.recordPlatform).not.toHaveBeenCalled();
+    expect(context.onGenerated).not.toHaveBeenCalled();
+    expect(sdk).toHaveBeenCalledOnce();
+  });
+  it.each(['test-model', undefined])(
+    'accepts Gemini exact modelVersion or native target when identity is omitted (%s)',
+    async modelVersion => {
+      const { context, usage } = insightsHarness(ModelBackend.Gemini);
+      h.gemini.mockResolvedValue({
+        modelVersion,
+        text: 'insight',
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 },
+      });
+      expect(
+        await completeActivityInsights('system', 'user', 'test-key', ModelBackend.Gemini, 'test-model', context)
+      ).toBe('insight');
+      expect(usage.recordPlatform).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: ModelBackend.Gemini, model: 'test-model', status: 'ok' })
+      );
+    }
+  );
+  it.each(['unverified-executed-model', null, '', 42])(
+    'fences contradictory or malformed Gemini modelVersion %s',
+    async modelVersion => {
+      const { context, repository, usage } = insightsHarness(ModelBackend.Gemini);
+      h.gemini.mockResolvedValue({
+        modelVersion,
+        text: 'insight',
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 },
+      });
+      await expect(
+        completeActivityInsights('system', 'user', 'test-key', ModelBackend.Gemini, 'test-model', context)
+      ).rejects.toMatchObject({ reason: 'provider_usage_unresolved' });
+      expect(repository.markUnresolved).toHaveBeenCalledOnce();
+      expect(usage.recordPlatform).not.toHaveBeenCalled();
+      expect(context.onGenerated).not.toHaveBeenCalled();
+    }
+  );
   it('keeps generic admission strict for Gemini and Bedrock', async () => {
     for (const provider of [ModelBackend.Gemini, ModelBackend.Bedrock]) {
       const { context, repository } = insightsHarness(provider);
@@ -322,7 +384,7 @@ describe('activity insights provider boundary', () => {
   });
   it('accepts exact zero usage without estimating a request', async () => {
     const { context, usage } = insightsHarness();
-    h.openai.mockResolvedValue({ choices: [], usage: { prompt_tokens: 0, completion_tokens: 0 } });
+    h.openai.mockResolvedValue({ model: 'test-model', choices: [], usage: { prompt_tokens: 0, completion_tokens: 0 } });
     expect(
       await completeActivityInsights('system', 'user', 'test-key', ModelBackend.OpenAI, 'test-model', context)
     ).toBeNull();
@@ -347,6 +409,7 @@ describe('provider usage partitions', () => {
       activityInsightsUsage(
         ModelBackend.Anthropic,
         {
+          model: 'test',
           usage: {
             input_tokens: 1,
             output_tokens: 2,
