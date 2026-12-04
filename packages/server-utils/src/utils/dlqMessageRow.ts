@@ -157,7 +157,7 @@ export type DlqMessageRow = {
   queueLabel: string;
   messageId: string;
   body: string;
-  /** body is '' because the queue's bodies are restricted to full admins. */
+  /** body is '' because the queue's bodies are restricted and the caller may not read this one. */
   bodyWithheld?: true;
   entity: DlqMessageEntity | null;
   sentTimestamp?: string;
@@ -281,7 +281,7 @@ export function toDlqMessageRow(
     replayAttempts: number | undefined;
     schedule?: DlqScheduleFacts;
     targetLogs?: DlqFunctionLogs;
-    /** True only for a full admin; a restrictedBody queue's body is withheld otherwise. */
+    /** Whether the caller may read this message's body; a restrictedBody queue's body is withheld otherwise. */
     revealRestrictedBody?: boolean;
   }
 ): DlqMessageRow {

@@ -6,6 +6,8 @@ import {
   CREDITS_ANALYTICS_READ,
   CREDITS_PAGE_READ,
   meetsAdminPermissionRequirement,
+  MODEL_LOGS_READ,
+  MODERATION_INCIDENTS_READ,
   MODERATION_PAGE_READ,
   SETTINGS_PAGE_READ,
   STATUS_PAGE_READ,
@@ -119,12 +121,20 @@ describe('canOpenAdminTab', () => {
     expect(canOpenAdminTab({ isAdmin: false, adminPermissions: [] }, AdminTab.StatusPage)).toBe(false);
   });
 
-  it('keeps Moderation review and Spaces full-admin, even for a moderator', () => {
-    for (const tab of [AdminTab.ModerationIncidents, AdminTab.Spaces]) {
-      expect(canOpenAdminTab(admin, tab)).toBe(true);
-      expect(
-        canOpenAdminTab(delegate('users:moderate', 'support:read', 'settings:manage', 'credits:adjust'), tab)
-      ).toBe(false);
+  it('keeps Spaces full-admin, even for a moderator', () => {
+    expect(canOpenAdminTab(admin, AdminTab.Spaces)).toBe(true);
+    expect(
+      canOpenAdminTab(
+        delegate('users:moderate', 'support:read', 'settings:manage', 'credits:adjust', 'logs:read_restricted'),
+        AdminTab.Spaces
+      )
+    ).toBe(false);
+  });
+
+  it('opens Model logs and Moderation review to logs:read_restricted and not to a support reader or moderator', () => {
+    for (const tab of [AdminTab.ModelLogs, AdminTab.ModerationIncidents]) {
+      expect(canOpenAdminTab(delegate('logs:read_restricted'), tab)).toBe(true);
+      expect(canOpenAdminTab(delegate('support:read', 'users:moderate', 'settings:manage'), tab)).toBe(false);
     }
   });
 
@@ -135,13 +145,21 @@ describe('canOpenAdminTab', () => {
 });
 
 // Admission counts mapped tabs; the console then falls back to the first sidebar tab it can draw.
-// A mapped tab that is gated or off the sidebar would admit a delegate to a console with no tab.
-it('maps only ungated sidebar tabs', () => {
+// A mapped tab off the sidebar (Model logs, reached by link) is fine only while its permission also
+// opens an ungated sidebar tab, or it would admit a delegate to a console with no tab.
+it('maps only tabs whose permission opens an ungated sidebar tab', () => {
   const ungatedSidebarTabs = SIDEBAR_SECTIONS.flatMap(section => section.items)
     .filter(item => !item.gate)
     .map(item => item.tab);
-  for (const tab of Object.keys(DELEGATED_ADMIN_TAB_PERMISSIONS).map(Number)) {
-    expect(ungatedSidebarTabs).toContain(tab);
+  const entries = Object.entries(DELEGATED_ADMIN_TAB_PERMISSIONS).map(([tab, requirement]) => [
+    Number(tab),
+    requirement,
+  ]);
+  for (const [tab, requirement] of entries) {
+    if (ungatedSidebarTabs.includes(tab as AdminTab)) continue;
+    expect(entries.some(([other, req]) => req === requirement && ungatedSidebarTabs.includes(other as AdminTab))).toBe(
+      true
+    );
   }
 });
 
@@ -150,6 +168,8 @@ const NAMED_REQUIREMENTS: Record<string, AdminPermissionRequirement> = {
   SETTINGS_PAGE_READ,
   MODERATION_PAGE_READ,
   CREDITS_PAGE_READ,
+  MODEL_LOGS_READ,
+  MODERATION_INCIDENTS_READ,
   ANALYTICS_PAGE_READ,
   CREDITS_ANALYTICS_READ,
   STATUS_PAGE_READ,
@@ -287,6 +307,14 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
       'GET admin/rapid-reply/metrics.ts',
     ],
   ],
+  [
+    AdminTab.ModerationIncidents,
+    [
+      'GET admin/moderation-incidents/index.ts',
+      'GET admin/moderation-incidents/summary.ts',
+      'GET admin/moderation-incidents/[id]/view.ts',
+    ],
+  ],
   [AdminTab.ModelMetrics, ['GET admin/analytics.ts', 'GET admin/model-metrics.ts', 'GET admin/spend.ts']],
   [AdminTab.SlackMetrics, ['GET admin/event-metrics.ts']],
   [
@@ -374,10 +402,25 @@ describe.each(TAB_ROUTES)('tab %s', (tab, routes) => {
   });
 });
 
-// Unmapped on purpose: these routes declare users:moderate, then refuse delegates in the handler. If
-// that check goes, the tab can be mapped.
+// The model log routes keep per-row full-admin checks (a log whose owner is unresolved, logs owned by
+// admins), so they are checked for their declared requirement only.
+it.each(['GET admin/model-logs.ts', 'GET admin/model-logs/[id].ts'])(
+  'Model logs: %s admits its mapped permission',
+  entry => {
+    const requirement = DELEGATED_ADMIN_TAB_PERMISSIONS[AdminTab.ModelLogs] as AdminPermissionRequirement;
+    const [method, route] = entry.split(' ');
+    const source = routeSource(route);
+    const declared = declaredRequirement(source, method);
+    expect(declared).toBeDefined();
+    expect(fullAdminMethods(source)).not.toContain(method);
+    expect(
+      meetsAdminPermissionRequirement(delegate(requirement as string), declared as AdminPermissionRequirement)
+    ).toBe(true);
+  }
+);
+
+// Unmapped on purpose: these routes refuse delegates in the handler. If that check goes, the tab can be mapped.
 it.each([
-  ['Moderation review', 'GET admin/moderation-incidents/[id]/view.ts', AdminTab.ModerationIncidents],
   ['Spaces', 'GET admin/spaces/index.ts', AdminTab.Spaces],
   ['Spaces', 'GET admin/spaces/[id]/index.ts', AdminTab.Spaces],
   ['Spaces', 'DELETE admin/spaces/[id]/index.ts', AdminTab.Spaces],
@@ -393,6 +436,7 @@ describe('canEnterAdminConsole', () => {
     expect(canEnterAdminConsole(admin)).toBe(true);
     expect(canEnterAdminConsole(delegate('settings:manage'))).toBe(true);
     expect(canEnterAdminConsole(delegate('support:read'))).toBe(true);
+    expect(canEnterAdminConsole(delegate('logs:read_restricted'))).toBe(true);
   });
 
   it('turns away a delegate whose permissions open no tab', () => {
