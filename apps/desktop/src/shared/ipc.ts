@@ -147,6 +147,7 @@ import type {
 } from './models';
 import type { AccountUsageResult, LocalUsageResult, UsageWindowId } from './usage';
 import type { FleetState } from './fleet';
+import type { AmbientGlowChoice } from './appearance';
 import type { LaunchSignals } from './launchSignals';
 import type {
   ModelBuildReport,
@@ -240,6 +241,7 @@ export const IPC_CHANNELS = {
   accountSelectionChanged: 'account:selection-changed',
   usageGetHistory: 'usage:get-history',
   usageGetLocal: 'usage:get-local',
+  appearanceRecordAmbientGlowChoice: 'appearance:record-ambient-glow-choice',
   fleetGetState: 'fleet:get-state',
   fleetRefresh: 'fleet:refresh',
   fleetSetConsent: 'fleet:set-consent',
@@ -977,6 +979,10 @@ export interface DesktopApi {
      * main from the sessions stored on this device; nothing is requested from any server.
      */
     getLocal(window: UsageWindowId, force?: boolean): Promise<LocalUsageResult>;
+  };
+  appearance: {
+    /** Sent to analytics only when signed in to the hosted server; anything else records nothing. */
+    recordAmbientGlowChoice(choice: AmbientGlowChoice): Promise<void>;
   };
   fleet: {
     getState(): Promise<FleetState>;

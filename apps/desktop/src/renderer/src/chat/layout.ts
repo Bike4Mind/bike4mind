@@ -17,13 +17,13 @@ export const COLUMN_LAYOUT_TRANSITION = '180ms ease-out';
  * The chat window's root: exactly the viewport, never scrolled as a whole (enforced by viewport.css).
  * `clip` rather than `hidden`, which is still a scroll container that a `scrollIntoView` could shift with no scrollbar.
  */
-export const chatShellRootSx: SxProps = {
+export const chatShellRootSx = {
   position: 'relative',
   display: 'flex',
   height: '100vh',
   overflow: 'clip',
   bgcolor: 'background.body',
-};
+} satisfies SxProps;
 
 /** contentColumnSx's horizontal padding, in theme spacing units (`px: 3`). */
 const COLUMN_PADDING_UNITS = 3;
