@@ -99,6 +99,7 @@ describe('UserCreditsManager', () => {
     renderManager();
     expect(screen.getByTestId('admin-empty-state')).toHaveTextContent('The user list needs full admin access');
     expect(screen.queryByTestId('credits-user-empty-action')).toBeNull();
+    expect(screen.queryByTestId('credits-refresh-btn')).toBeNull();
   });
 
   it('retains online, recent activity and admin status', () => {
