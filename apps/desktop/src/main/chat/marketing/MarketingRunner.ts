@@ -1,0 +1,807 @@
+import { randomBytes } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
+import { basename } from 'node:path';
+import {
+  PRODUCT_MARKETING_DEFAULT_MAX_DRAFTS_PER_DAY,
+  type ProductBrandFrontmatter,
+  type StudioCompositionResponse,
+} from '@bike4mind/common';
+import type { ChatSessionStatusEvent, ChatSessionSummary } from '@shared/chat';
+import type {
+  MarketingCommandSet,
+  MarketingProduct,
+  MarketingProductStatus,
+  MarketingResult,
+  MarketingState,
+} from '@shared/marketing';
+import type { ChatService } from '../ChatService';
+import type { FilesApiClient } from '../files/FilesApiClient';
+import type { MediaApiClient } from '../media/MediaApiClient';
+import { ProductionsError, type ProductionsClient } from '../productions/ProductionsClient';
+import type { BackgroundProcessRegistry } from '../tools/BackgroundProcessRegistry';
+import { saveApprovedFiles } from './approvedFiles';
+import { loadProductBrand } from './brand';
+import {
+  MAX_DID_YOU_KNOW_PER_DAY,
+  MAX_REDOS,
+  RUN_INTERVAL_MS,
+  RUN_WALL_CLOCK_MS,
+  automaticRunAllowed,
+  didYouKnowToday,
+  draftsToday,
+  manualRunAllowed,
+  redoAllowed,
+  type LedgerDraft,
+  type ProductLedger,
+} from './caps';
+import { commandSetFor, commandSetHash } from './commandSet';
+import { emptyRunScratch, type MarketingGrant, type MarketingGrants, type MarketingServices } from './grant';
+import { productIdFor, type MarketingRunRecord, type MarketingStore, type MarketingStoreState } from './MarketingStore';
+import type { DiscoveredProduct } from './products';
+import { readProjectEnv } from './projectEnv';
+import { redoPrompt, runPrompt, setupPrompt } from './prompts';
+import { copyPreviousAssets, createRunFolder, pruneRunFolders } from './runFolders';
+import { decideCursor } from './saveDraft';
+import type { ExecFn, Toolchain } from './toolchain';
+
+/**
+ * After a run ends, the next tick comes this soon (ms) rather than a full interval later, so the
+ * other products are not starved (a tick that found a run going starts nothing); the per-product
+ * interval cap still holds.
+ */
+export const FOLLOW_UP_TICK_MS = 60_000;
+const WAITING_PAGE_SIZE = 50;
+
+export const MARKETING_OFF_MESSAGE = 'Product marketing is off.';
+const BUSY_MESSAGE = 'Another marketing run is in progress. Try again when it finishes.';
+const SIGNED_OUT_MESSAGE = 'Sign in to Bike4Mind first.';
+const PERSIST_FAILED_MESSAGE =
+  'Desktop could not save the marketing state, so automatic runs wait until it can. Check free disk space.';
+
+const CAP_MESSAGES = {
+  'daily-cap': "This product already has today's drafts.",
+  backoff: 'The last run failed; automatic runs are waiting before trying again.',
+  interval: 'This product had an automatic run recently.',
+} as const;
+
+/** The signed-in services a run and a review decision need. */
+export type MarketingConnection = {
+  files: Pick<FilesApiClient, 'upload' | 'get'>;
+  productions: Pick<ProductionsClient, 'create' | 'update' | 'get' | 'list'>;
+  media: Pick<MediaApiClient, 'synthesizeSpeech' | 'openVideoDownload'>;
+};
+
+export type MarketingRunnerDeps = {
+  store: MarketingStore;
+  chat: Pick<ChatService, 'createCodeSession' | 'startAutomaticTurn' | 'stop' | 'setApprovalMode'>;
+  background: Pick<BackgroundProcessRegistry, 'killSession'>;
+  discover: () => Promise<DiscoveredProduct[]>;
+  toolchain: Toolchain;
+  exec: ExecFn;
+  /** `<userData>/marketing`: run folders live in `<productId>/<runId>/` under it. */
+  runFolderRoot: string;
+  downloadsDirectory: () => string;
+  reveal: (path: string) => void;
+  now: () => Date;
+  setTimer: typeof setTimeout;
+  clearTimer: typeof clearTimeout;
+  onState: (state: MarketingState) => void;
+  /** Null while signed out. */
+  connection: () => MarketingConnection | null;
+  logger: { warn(message: string): void };
+};
+
+type RunTrigger = 'automatic' | 'manual';
+
+type RedoRequest = { production: StudioCompositionResponse; entry: LedgerDraft; note: string };
+
+type RunRequest = { productId: string; trigger: RunTrigger; note?: string; redo?: RedoRequest };
+
+type PreparedRun = {
+  request: RunRequest;
+  realRoot: string;
+  brand: ProductBrandFrontmatter;
+  brandBody: string;
+  commands: MarketingCommandSet;
+  ledger: ProductLedger;
+  maxDraftsPerDay: number;
+};
+
+type ActiveRun = {
+  productId: string;
+  sessionId: string;
+  startedAt: Date;
+  trigger: RunTrigger;
+  redo: boolean;
+  grant: MarketingGrant;
+  wallClock?: ReturnType<typeof setTimeout>;
+  credits?: number;
+  ending: boolean;
+};
+
+type StartingLock = { kind: 'starting'; cancelled: boolean };
+type RunLock = StartingLock | { kind: 'running'; run: ActiveRun };
+
+const refuse = (message: string): { ok: false; message: string } => ({ ok: false, message });
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function newRunId(now: Date): string {
+  return `${now
+    .toISOString()
+    .replace(/[^0-9]/g, '')
+    .slice(0, 14)}-${randomBytes(3).toString('hex')}`;
+}
+
+function maxDraftsFor(brand: ProductBrandFrontmatter | undefined): number {
+  return brand?.cadence?.maxDraftsPerDay ?? PRODUCT_MARKETING_DEFAULT_MAX_DRAFTS_PER_DAY;
+}
+
+function emptyLedger(): ProductLedger {
+  return { drafts: [], consecutiveFailures: 0 };
+}
+
+/**
+ * The product marketing scheduler and run lifecycle, and the MarketingGrants ChatService asks.
+ * One run at a time across all products. Each run is a fresh Code session on the product holding
+ * a grant for exactly its run folder and its approved commands; the run's end (the session's
+ * turn settling, the wall-clock cap, a stop, sign-out or quit) always goes through `endRun`,
+ * the only caller of MarketingStore.recordRun.
+ */
+export class MarketingRunner implements MarketingGrants {
+  private lock: RunLock | null = null;
+  private readonly grants = new Map<string, MarketingGrant>();
+  private started = false;
+  private tickTimer: ReturnType<typeof setTimeout> | undefined;
+  private nextTickAt: Date | null = null;
+  private toolchainProblems: string[] = [];
+
+  constructor(private readonly deps: MarketingRunnerDeps) {}
+
+  // --- MarketingGrants ---
+
+  grantFor(sessionId: string): MarketingGrant | undefined {
+    return this.grants.get(sessionId);
+  }
+
+  services(): MarketingServices | undefined {
+    const connection = this.deps.connection();
+    if (!connection) return undefined;
+    return {
+      files: connection.files,
+      productions: connection.productions,
+      media: connection.media,
+      store: this.deps.store,
+      toolchain: this.deps.toolchain,
+      exec: this.deps.exec,
+      readEnv: readProjectEnv,
+      sessionCredits: () => this.activeRun()?.credits,
+      now: this.deps.now,
+    };
+  }
+
+  // --- Scheduler ---
+
+  /** No-op unless the experiment is on. Prunes old run folders, runs a catch-up tick, then ticks every interval. */
+  async start(): Promise<void> {
+    if (!this.experimentEnabled() || this.started) return;
+    this.started = true;
+    await this.tick();
+  }
+
+  /** Clears the timers and ends the active run as failed, revoking its grant and stopping its processes. */
+  async stop(): Promise<void> {
+    this.started = false;
+    this.disarm();
+    const lock = this.lock;
+    if (lock?.kind === 'starting') lock.cancelled = true;
+    if (lock?.kind === 'running') {
+      this.deps.chat.stop(lock.run.sessionId);
+      await this.endRun(lock.run, 'Desktop stopped the run before it finished.');
+    }
+    this.pushState();
+  }
+
+  private disarm(): void {
+    if (this.tickTimer !== undefined) this.deps.clearTimer(this.tickTimer);
+    this.tickTimer = undefined;
+    this.nextTickAt = null;
+  }
+
+  private arm(delayMs: number): void {
+    this.disarm();
+    this.nextTickAt = new Date(this.deps.now().getTime() + delayMs);
+    this.tickTimer = this.deps.setTimer(() => void this.tick(), delayMs);
+  }
+
+  private async tick(): Promise<void> {
+    if (!this.started) return;
+    this.arm(RUN_INTERVAL_MS);
+    try {
+      const active = this.activeRun();
+      await pruneRunFolders(this.deps.runFolderRoot, this.deps.now(), active ? [active.grant.runFolder] : [], message =>
+        this.deps.logger.warn(message)
+      );
+      await this.runNextAutomatic();
+    } catch (error) {
+      this.deps.logger.warn(`MARKETING: the scheduled run failed to start: ${messageOf(error)}`);
+    }
+    this.pushState();
+  }
+
+  /** Starts the first product whose automatic run is allowed, least recently run first. */
+  private async runNextAutomatic(): Promise<void> {
+    if (this.lock || !this.experimentEnabled()) return;
+    if (this.deps.store.lastWriteFailed()) {
+      await this.deps.store.retryPersist();
+      if (this.deps.store.lastWriteFailed()) {
+        this.deps.logger.warn('MARKETING: skipping automatic runs until the marketing state can be saved');
+        return;
+      }
+    }
+    const stored = this.deps.store.current();
+    const lastRun = (id: string) => stored.products[id]?.ledger.lastAutomaticRunAt ?? '';
+    const products = (await this.deps.discover())
+      .filter(product => stored.products[product.id]?.enabled)
+      .sort((left, right) => lastRun(left.id).localeCompare(lastRun(right.id)));
+    for (const product of products) {
+      const result = await this.startRun({ productId: product.id, trigger: 'automatic' });
+      if (result.ok || this.lock) return;
+    }
+  }
+
+  // --- Runs ---
+
+  async makePosts(productId: string, note?: string): Promise<MarketingResult> {
+    if (!this.experimentEnabled()) return refuse(MARKETING_OFF_MESSAGE);
+    return this.startRun({ productId, trigger: 'manual', ...(note?.trim() ? { note } : {}) });
+  }
+
+  async redo(productionId: string, note: string): Promise<MarketingResult> {
+    if (!this.experimentEnabled()) return refuse(MARKETING_OFF_MESSAGE);
+    const connection = this.deps.connection();
+    if (!connection) return refuse(SIGNED_OUT_MESSAGE);
+    let production: StudioCompositionResponse;
+    try {
+      production = await connection.productions.get(productionId);
+    } catch (error) {
+      if (error instanceof ProductionsError && error.kind === 'not-found') {
+        return refuse('That draft no longer exists, so it cannot be redone.');
+      }
+      return refuse(messageOf(error));
+    }
+    if (!production.source) return refuse('Only a product marketing draft can be redone.');
+    const located = this.ledgerEntry(productionId);
+    if (!located) return refuse('This draft was not made on this computer, so it cannot be redone here.');
+    if (!redoAllowed(located.entry.chainDepth)) {
+      return refuse(`This draft has already been redone ${MAX_REDOS} times, the most allowed.`);
+    }
+    return this.startRun({
+      productId: located.productId,
+      trigger: 'manual',
+      redo: { production, entry: located.entry, note },
+    });
+  }
+
+  private ledgerEntry(productionId: string): { productId: string; entry: LedgerDraft } | undefined {
+    for (const [productId, record] of Object.entries(this.deps.store.current().products)) {
+      const entry = record.ledger.drafts.find(draft => draft.productionId === productionId);
+      if (entry) return { productId, entry };
+    }
+    return undefined;
+  }
+
+  private async startRun(request: RunRequest): Promise<MarketingResult> {
+    if (this.lock) return refuse(BUSY_MESSAGE);
+    const starting: StartingLock = { kind: 'starting', cancelled: false };
+    this.lock = starting;
+    try {
+      const prepared = await this.prepareRun(request);
+      if (!prepared.ok) return prepared;
+      if (starting.cancelled) return refuse('The run was stopped before it started.');
+      return await this.launch(prepared.run, starting);
+    } catch (error) {
+      this.deps.logger.warn(`MARKETING: a run could not start: ${messageOf(error)}`);
+      return refuse(`The run could not start: ${messageOf(error)}`);
+    } finally {
+      if (this.lock === starting) this.lock = null;
+    }
+  }
+
+  /** Every check a run must pass before anything is created: nothing here starts a process or a session. */
+  private async prepareRun(
+    request: RunRequest
+  ): Promise<{ ok: true; run: PreparedRun } | { ok: false; message: string }> {
+    const stored = this.deps.store.current();
+    if (!stored.experimentEnabled) return refuse(MARKETING_OFF_MESSAGE);
+    const record = stored.products[request.productId];
+    if (!record) return refuse('This product is not set up for marketing yet.');
+    if (!record.enabled) return refuse('Product marketing is paused for this product.');
+    const product = (await this.deps.discover()).find(candidate => candidate.id === request.productId);
+    if (!product) return refuse('This product is no longer a trusted project with a brand file.');
+    const realRoot = await this.verifiedRoot(request.productId, product.root, stored);
+    const loaded = await loadProductBrand(realRoot);
+    if (!loaded.ok) return refuse(`Fix the brand file first: ${loaded.errors.join('; ')}`);
+
+    // Recomputed from the brand file as it is now; the stored hash alone proves nothing about it.
+    const commands = commandSetFor(loaded.brand, this.deps.toolchain.invocations());
+    const approval = record.approved;
+    if (!approval) return refuse("Approve this product's commands before it can run.");
+    if (commandSetHash(commands) !== approval.hash || commandSetHash(approval.commands) !== approval.hash) {
+      return refuse("This product's commands changed since you approved them. Review and approve them again.");
+    }
+
+    if (request.trigger === 'automatic' && this.deps.store.lastWriteFailed()) return refuse(PERSIST_FAILED_MESSAGE);
+    const maxDraftsPerDay = maxDraftsFor(loaded.brand);
+    const now = this.deps.now();
+    const caps =
+      request.trigger === 'automatic'
+        ? automaticRunAllowed(record.ledger, now, maxDraftsPerDay)
+        : manualRunAllowed(record.ledger, now, maxDraftsPerDay);
+    if (!caps.ok) return refuse(CAP_MESSAGES[caps.reason]);
+
+    const report = await this.deps.toolchain.preflight();
+    this.toolchainProblems = report.ok ? [] : report.problems;
+    if (!report.ok) return refuse(`The video toolchain is not ready: ${report.problems.join(' ')}`);
+
+    return {
+      ok: true,
+      run: {
+        request,
+        realRoot,
+        brand: loaded.brand,
+        brandBody: loaded.body,
+        commands,
+        ledger: record.ledger,
+        maxDraftsPerDay,
+      },
+    };
+  }
+
+  private async launch(prepared: PreparedRun, starting: StartingLock): Promise<MarketingResult> {
+    const { request, brand } = prepared;
+    const startedAt = this.deps.now();
+    const runId = newRunId(startedAt);
+    const runFolder = await createRunFolder(this.deps.runFolderRoot, request.productId, runId);
+    const previousCopied = request.redo
+      ? await copyPreviousAssets(
+          this.deps.runFolderRoot,
+          request.productId,
+          request.redo.production.source?.runId ?? '',
+          runFolder
+        )
+      : false;
+
+    const created = await this.deps.chat.createCodeSession({ directory: prepared.realRoot, workspace: false });
+    if (!created.ok) {
+      await this.record(request.productId, request.trigger, `The run's session could not be created: ${created.error}`);
+      return refuse(`The run could not start: ${created.error}`);
+    }
+    const sessionId = created.session.id;
+    // Explicitly 'ask': the grant is the only standing approval, never the user's auto mode.
+    await this.deps.chat.setApprovalMode(sessionId, 'ask');
+
+    const productName = brand.name.slice(0, 80);
+    const grant: MarketingGrant = {
+      sessionId,
+      productId: request.productId,
+      productName,
+      runId,
+      root: prepared.realRoot,
+      runFolder,
+      brand,
+      commands: prepared.commands,
+      counters: { boots: 0, captures: 0, voice: 0, renders: 0, music: 0 },
+      state: {
+        ...emptyRunScratch(),
+        ...(request.redo
+          ? {
+              supersedes: {
+                id: request.redo.production.id,
+                depth: request.redo.entry.chainDepth,
+                note: request.redo.note,
+              },
+            }
+          : {}),
+      },
+    };
+    const run: ActiveRun = {
+      productId: request.productId,
+      sessionId,
+      startedAt,
+      trigger: request.trigger,
+      redo: request.redo !== undefined,
+      grant,
+      ending: false,
+    };
+    if (starting.cancelled) {
+      await this.record(request.productId, request.trigger, 'Desktop stopped the run before it started.');
+      return refuse('The run was stopped before it started.');
+    }
+    this.grants.set(sessionId, grant);
+    this.lock = { kind: 'running', run };
+    run.wallClock = this.deps.setTimer(() => void this.expire(run), RUN_WALL_CLOCK_MS);
+    this.pushState();
+
+    const text = request.redo
+      ? this.redoText(prepared, request.redo, runFolder, previousCopied)
+      : runPrompt({
+          productName,
+          brandBody: prepared.brandBody,
+          remainingDrafts: prepared.maxDraftsPerDay - draftsToday(prepared.ledger, startedAt),
+          didYouKnowLeft: didYouKnowToday(prepared.ledger, startedAt) < MAX_DID_YOU_KNOW_PER_DAY,
+          ...(request.note ? { note: request.note } : {}),
+          runFolder,
+        });
+    const summary = request.redo ? `${productName}, redo of "${request.redo.production.title}"` : productName;
+    const accepted = await this.deps.chat.startAutomaticTurn(sessionId, text, {
+      kind: 'marketing-run',
+      productId: request.productId,
+      runId,
+      summary,
+    });
+    if (!accepted.ok) {
+      await this.endRun(run, `The run could not start: ${accepted.error}`);
+      return refuse(`The run could not start: ${accepted.error}`);
+    }
+    // Stopped while the turn was being accepted: the stop came too early to reach the reply.
+    if (run.ending) this.deps.chat.stop(sessionId);
+    return { ok: true };
+  }
+
+  private redoText(prepared: PreparedRun, redo: RedoRequest, runFolder: string, previousCopied: boolean): string {
+    const { production, entry } = redo;
+    const source = production.source;
+    const prompt = redoPrompt({
+      productName: prepared.brand.name,
+      previous: {
+        id: production.id,
+        title: production.title,
+        angle: source?.angle ?? entry.angle,
+        source: source ? { ...source } : {},
+        ...(entry.feature ? { featureName: entry.feature } : {}),
+      },
+      note: redo.note,
+      runFolder,
+    });
+    if (previousCopied) return prompt;
+    return (
+      `${prompt}\n\nNote: the earlier draft's files are no longer on this computer, so \`previous/\` is ` +
+      'empty. Rebuild what the note needs from the product itself.'
+    );
+  }
+
+  /** The session's settled turn ends the run; a 'done' before its first settled turn is not the run's. */
+  sessionStatus(event: ChatSessionStatusEvent): void {
+    const run = this.activeRun();
+    if (!run || event.sessionId !== run.sessionId) return;
+    if (event.status === 'done' && (event.settledTurns ?? 0) > 0) void this.endRun(run);
+  }
+
+  /** Keeps the active run's spent credits current, for the draft's cost line. */
+  sessionSummary(summary: Pick<ChatSessionSummary, 'id' | 'totalCredits'>): void {
+    const run = this.activeRun();
+    if (run && summary.id === run.sessionId) run.credits = summary.totalCredits;
+  }
+
+  private async expire(run: ActiveRun): Promise<void> {
+    if (run.ending) return;
+    this.deps.chat.stop(run.sessionId);
+    await this.endRun(run, `The run reached its ${RUN_WALL_CLOCK_MS / 60_000}-minute limit and was stopped.`);
+  }
+
+  /**
+   * The single teardown: revoke the grant, stop the session's background processes, record the
+   * outcome (backoff on failure, cursor only on success), release the lock. `failure` forces a
+   * failed outcome; without it the run's scratch decides.
+   */
+  private async endRun(run: ActiveRun, failure?: string): Promise<void> {
+    if (run.ending) return;
+    run.ending = true;
+    if (run.wallClock !== undefined) this.deps.clearTimer(run.wallClock);
+    this.grants.delete(run.sessionId);
+    try {
+      await this.deps.background.killSession(run.sessionId);
+    } catch (error) {
+      this.deps.logger.warn(`MARKETING: could not stop the run's processes: ${messageOf(error)}`);
+    }
+    try {
+      await this.deps.store.recordRun(run.productId, this.outcomeOf(run, failure));
+    } catch (error) {
+      this.deps.logger.warn(`MARKETING: could not record the run: ${messageOf(error)}`);
+    }
+    if (this.lock?.kind === 'running' && this.lock.run === run) this.lock = null;
+    if (this.started) this.arm(FOLLOW_UP_TICK_MS);
+    this.pushState();
+  }
+
+  private outcomeOf(run: ActiveRun, failure: string | undefined): MarketingRunRecord {
+    const base = { at: this.deps.now().toISOString(), trigger: run.trigger };
+    if (failure !== undefined) return { ...base, kind: 'failed', message: failure };
+    const { state } = run.grant;
+    if (run.redo) {
+      return state.savedAny
+        ? { ...base, kind: 'saved' }
+        : { ...base, kind: 'failed', message: 'The redo ended without saving a draft.' };
+    }
+    const { cursorSha } = decideCursor({
+      ...(state.headSha === undefined ? {} : { headSha: state.headSha }),
+      commitCandidatesNewestFirst: (state.candidates ?? []).flatMap(candidate =>
+        candidate.kind === 'commit' ? [candidate.sha] : []
+      ),
+      savedShas: state.savedShas,
+      skipped: state.skipped,
+    });
+    const cursor = cursorSha === undefined ? {} : { cursorSha };
+    if (state.savedAny) return { ...base, kind: 'saved', ...cursor };
+    if (state.headSha !== undefined && cursorSha === state.headSha) {
+      return { ...base, kind: 'skipped', ...cursor, message: `${state.skipped.length} item(s) skipped, none saved.` };
+    }
+    return {
+      ...base,
+      kind: 'failed',
+      message: 'The run ended without saving a draft or giving a reason to skip every candidate.',
+    };
+  }
+
+  /** A failed outcome for a run that never got a session: same writer, same backoff. */
+  private async record(productId: string, trigger: RunTrigger, message: string): Promise<void> {
+    try {
+      await this.deps.store.recordRun(productId, {
+        at: this.deps.now().toISOString(),
+        trigger,
+        kind: 'failed',
+        message,
+      });
+    } catch (error) {
+      this.deps.logger.warn(`MARKETING: could not record the run: ${messageOf(error)}`);
+    }
+  }
+
+  private activeRun(): ActiveRun | undefined {
+    return this.lock?.kind === 'running' ? this.lock.run : undefined;
+  }
+
+  // --- Review ---
+
+  async decide(
+    productionId: string,
+    decision: 'approve' | 'reject',
+    note?: string
+  ): Promise<MarketingResult<{ folder?: string }>> {
+    if (!this.experimentEnabled()) return refuse(MARKETING_OFF_MESSAGE);
+    const connection = this.deps.connection();
+    if (!connection) return refuse(SIGNED_OUT_MESSAGE);
+    let production: StudioCompositionResponse;
+    try {
+      production = await connection.productions.get(productionId);
+      await connection.productions.update(
+        productionId,
+        {
+          review: {
+            status: decision === 'approve' ? 'approved' : 'rejected',
+            ...(note?.trim() ? { note } : {}),
+            decidedAt: this.deps.now(),
+          },
+        },
+        decision === 'approve' ? 'Approving the draft' : 'Rejecting the draft'
+      );
+    } catch (error) {
+      if (error instanceof ProductionsError && error.kind === 'not-found')
+        return refuse('That draft no longer exists.');
+      return refuse(messageOf(error));
+    } finally {
+      this.pushState();
+    }
+    if (decision === 'reject') return { ok: true };
+    try {
+      const folder = await saveApprovedFiles(connection, production, this.deps.downloadsDirectory());
+      this.deps.reveal(folder);
+      return { ok: true, value: { folder } };
+    } catch (error) {
+      return refuse(`The draft is approved, but its files could not be saved: ${messageOf(error)}`);
+    }
+  }
+
+  // --- Setup and approval ---
+
+  /** An attended Code session on the product, seeded with the setup prompt. It never holds a grant. */
+  async startSetup(productId: string): Promise<{ sessionId: string }> {
+    const product = await this.requireProduct(productId);
+    const realRoot = await this.verifiedRoot(productId, product.root, this.deps.store.current());
+    const report = await this.deps.toolchain.preflight();
+    this.toolchainProblems = report.ok ? [] : report.problems;
+    const created = await this.deps.chat.createCodeSession({ directory: realRoot, workspace: false });
+    if (!created.ok) throw new Error(`The setup session could not be created: ${created.error}`);
+    const sessionId = created.session.id;
+    const name = product.brand?.name ?? basename(realRoot);
+    const accepted = await this.deps.chat.startAutomaticTurn(
+      sessionId,
+      setupPrompt({
+        ...(product.brand ? { productName: product.brand.name } : {}),
+        root: realRoot,
+        toolchainProblems: this.toolchainProblems,
+      }),
+      { kind: 'marketing-run', productId, runId: 'setup', summary: `Set up ${name} for marketing` }
+    );
+    if (!accepted.ok) this.deps.logger.warn(`MARKETING: the setup session did not start: ${accepted.error}`);
+    return { sessionId };
+  }
+
+  /** The exact commands an approval would let a run execute, from the brand file as it is now. */
+  async commandsFor(productId: string): Promise<MarketingCommandSet> {
+    const product = await this.requireProduct(productId);
+    const realRoot = await this.verifiedRoot(productId, product.root, this.deps.store.current());
+    const loaded = await loadProductBrand(realRoot);
+    if (!loaded.ok) throw new Error(`Fix the brand file first: ${loaded.errors.join('; ')}`);
+    return commandSetFor(loaded.brand, this.deps.toolchain.invocations());
+  }
+
+  /** Records the command set and its hash, both computed from the brand file as it is now. */
+  async approveCommands(productId: string): Promise<MarketingState> {
+    const product = await this.requireProduct(productId);
+    const realRoot = await this.verifiedRoot(productId, product.root, this.deps.store.current());
+    const loaded = await loadProductBrand(realRoot);
+    if (!loaded.ok) throw new Error(`Fix the brand file first: ${loaded.errors.join('; ')}`);
+    const commands = commandSetFor(loaded.brand, this.deps.toolchain.invocations());
+    await this.deps.store.setProduct(productId, {
+      root: realRoot,
+      approved: { hash: commandSetHash(commands), commands, approvedAt: this.deps.now().toISOString() },
+    });
+    return this.stateAndPush();
+  }
+
+  async setProductEnabled(productId: string, enabled: boolean): Promise<MarketingState> {
+    const product = await this.requireProduct(productId);
+    const realRoot = await this.verifiedRoot(productId, product.root, this.deps.store.current());
+    await this.deps.store.setProduct(productId, { root: realRoot, enabled });
+    const run = this.activeRun();
+    if (!enabled && run?.productId === productId) {
+      this.deps.chat.stop(run.sessionId);
+      await this.endRun(run, 'You paused product marketing for this product.');
+    }
+    return this.stateAndPush();
+  }
+
+  private async requireProduct(productId: string): Promise<DiscoveredProduct> {
+    const product = (await this.deps.discover()).find(candidate => candidate.id === productId);
+    if (!product) throw new Error('This product is no longer a trusted project with a brand file.');
+    return product;
+  }
+
+  /**
+   * The product's real root, refused unless it is the root `productId` names: an id is the digest
+   * of its real root, and a stored product never changes root (a move is a new product, set up and
+   * approved again).
+   */
+  private async verifiedRoot(productId: string, root: string, stored: MarketingStoreState): Promise<string> {
+    const realRoot = await realpath(root);
+    if (productIdFor(realRoot) !== productId) {
+      throw new Error('This product is not where it was set up. Set it up again from its new place.');
+    }
+    const existing = stored.products[productId];
+    if (existing && existing.root !== realRoot) {
+      throw new Error('This product moved since it was set up. Set it up again from its new place.');
+    }
+    return realRoot;
+  }
+
+  // --- State ---
+
+  private experimentEnabled(): boolean {
+    return this.deps.store.current().experimentEnabled;
+  }
+
+  async state(): Promise<MarketingState> {
+    const stored = this.deps.store.current();
+    const run = this.activeRun();
+    const activeRun = run
+      ? { productId: run.productId, sessionId: run.sessionId, startedAt: run.startedAt.toISOString() }
+      : null;
+    if (!stored.experimentEnabled) return { experimentEnabled: false, products: [], activeRun };
+    const [discovered, waiting] = await Promise.all([this.deps.discover(), this.waitingCounts()]);
+    return {
+      experimentEnabled: true,
+      products: discovered.map(product => this.describe(product, stored, waiting)),
+      activeRun,
+    };
+  }
+
+  private describe(
+    product: DiscoveredProduct,
+    stored: MarketingStoreState,
+    waiting: ReadonlyMap<string, number>
+  ): MarketingProduct {
+    const record = stored.products[product.id];
+    const { brand } = product;
+    const ledger = record?.ledger ?? emptyLedger();
+    const now = this.deps.now();
+    const name = brand?.name ?? basename(product.root);
+    const commands = brand ? commandSetFor(brand, this.deps.toolchain.invocations()) : undefined;
+    const status = this.statusOf(product, record, commands, now);
+    const persistFailed = this.deps.store.lastWriteFailed();
+    return {
+      id: product.id,
+      root: product.root,
+      name,
+      enabled: record?.enabled ?? false,
+      status,
+      ...(record?.lastRun ? { lastRun: record.lastRun } : {}),
+      nextRunAt: status === 'ready' ? this.nextRunAt(ledger, now) : null,
+      draftsWaiting: waiting.get(name) ?? 0,
+      draftsToday: draftsToday(ledger, now),
+      maxDraftsPerDay: maxDraftsFor(brand),
+      setupErrors: [
+        ...product.brandErrors,
+        ...this.toolchainProblems,
+        ...(persistFailed ? [PERSIST_FAILED_MESSAGE] : []),
+      ],
+      ...(commands && (status === 'commands-unapproved' || status === 'commands-changed')
+        ? { pendingApproval: { commands, runsOutsideSandbox: true as const } }
+        : {}),
+    };
+  }
+
+  private statusOf(
+    product: DiscoveredProduct,
+    record: MarketingStoreState['products'][string] | undefined,
+    commands: MarketingCommandSet | undefined,
+    now: Date
+  ): MarketingProductStatus {
+    if (!commands) return 'needs-setup';
+    const approval = record?.approved;
+    if (!record || !approval) return 'commands-unapproved';
+    if (commandSetHash(commands) !== approval.hash || commandSetHash(approval.commands) !== approval.hash) {
+      return 'commands-changed';
+    }
+    if (this.activeRun()?.productId === product.id) return 'running';
+    if (!record.enabled) return 'paused';
+    const backoff = record.ledger.backoffUntil ? Date.parse(record.ledger.backoffUntil) : NaN;
+    if (backoff > now.getTime()) return 'backing-off';
+    return 'ready';
+  }
+
+  /** The first scheduled tick at which the interval and backoff caps let this product run; null when nothing is scheduled. */
+  private nextRunAt(ledger: ProductLedger, now: Date): string | null {
+    if (!this.started || !this.nextTickAt) return null;
+    const earliest = Math.max(
+      ledger.lastAutomaticRunAt ? Date.parse(ledger.lastAutomaticRunAt) + RUN_INTERVAL_MS : 0,
+      ledger.backoffUntil ? Date.parse(ledger.backoffUntil) : 0,
+      now.getTime()
+    );
+    const tick = this.nextTickAt.getTime();
+    const ticksToWait = earliest > tick ? Math.ceil((earliest - tick) / RUN_INTERVAL_MS) : 0;
+    return new Date(tick + ticksToWait * RUN_INTERVAL_MS).toISOString();
+  }
+
+  /** Drafts waiting for review per product name, from the server's needs_review list; empty when it cannot answer. */
+  private async waitingCounts(): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    const connection = this.deps.connection();
+    if (!connection) return counts;
+    try {
+      const rows = await connection.productions.list({ limit: WAITING_PAGE_SIZE, skip: 0, review: 'needs_review' });
+      for (const row of rows) {
+        const product = row.source?.product;
+        if (product) counts.set(product, (counts.get(product) ?? 0) + 1);
+      }
+    } catch (error) {
+      this.deps.logger.warn(`MARKETING: could not count drafts waiting for review: ${messageOf(error)}`);
+    }
+    return counts;
+  }
+
+  private async stateAndPush(): Promise<MarketingState> {
+    const state = await this.state();
+    this.deps.onState(state);
+    return state;
+  }
+
+  private pushState(): void {
+    void this.state()
+      .then(state => this.deps.onState(state))
+      .catch(error => this.deps.logger.warn(`MARKETING: could not publish the state: ${messageOf(error)}`));
+  }
+}

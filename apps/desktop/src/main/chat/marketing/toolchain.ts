@@ -51,6 +51,10 @@ export class Toolchain {
       `npx ${hyperframesArgs(['render']).join(' ')}`,
       'ffprobe',
       'ffmpeg',
+      // What marketing_candidates runs (candidates.ts), as git arguments, never through a shell.
+      'git fetch origin <default branch>',
+      'git log --first-parent origin/<default branch>',
+      'git show --stat <commit>',
     ];
   }
 

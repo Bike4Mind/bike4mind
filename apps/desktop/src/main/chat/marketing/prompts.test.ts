@@ -192,6 +192,14 @@ describe('bundled marketing prompts', () => {
     expect(setupPrompt(setupInput)).toContain('this product');
   });
 
+  it('names the product "this product" when nothing of its name survives sanitising', () => {
+    // Escapes, not literal characters: added lines must stay ASCII.
+    const name = '\u30e1\u30e2\u5e33 \u2014 \u{1f4dd}';
+    expect(runPrompt({ ...runInput, productName: name })).toContain('# Product marketing run for this product');
+    expect(redoPrompt({ ...redoInput, productName: name })).toContain('# Redo a draft for this product');
+    expect(setupPrompt({ ...setupInput, productName: name })).toContain('# Set up this product for marketing');
+  });
+
   it('redo prompt targets one step and keeps the earlier draft data fenced', () => {
     const rendered = redoPrompt({
       ...redoInput,

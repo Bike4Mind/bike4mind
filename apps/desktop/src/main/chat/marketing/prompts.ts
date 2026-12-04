@@ -68,13 +68,17 @@ function inline(text: string, limit = MAX_FIELD_CHARS): string {
   return printable.join('').trim().slice(0, limit);
 }
 
-/** A heading-safe product name: letters, digits, space, dot, underscore and dash only. */
+const UNNAMED_PRODUCT = 'this product';
+
+/** A heading-safe product name: letters, digits, space, dot, underscore and dash only; never empty. */
 function headingName(text: string): string {
-  return text
+  const safe = text
     .replace(/[^A-Za-z0-9 ._-]/g, ' ')
     .replace(/ {2,}/g, ' ')
     .trim()
-    .slice(0, MAX_NAME_CHARS);
+    .slice(0, MAX_NAME_CHARS)
+    .trim();
+  return safe || UNNAMED_PRODUCT;
 }
 
 function runFolderSentence(runFolder: string | undefined): string {
@@ -123,7 +127,7 @@ export function redoPrompt(input: RedoPromptInput): string {
 export function setupPrompt(input: SetupPromptInput): string {
   const problems = input.toolchainProblems.map(problem => `- ${inline(problem, 400)}`);
   return fill(setupTemplate, {
-    PRODUCT_LABEL: input.productName ? headingName(input.productName) : 'this product',
+    PRODUCT_LABEL: headingName(input.productName ?? ''),
     ROOT: inline(input.root, 500),
     TOOLCHAIN_BLOCK: problems.length > 0 ? problems.join('\n') : '- None found.',
   });

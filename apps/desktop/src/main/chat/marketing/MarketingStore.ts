@@ -163,6 +163,11 @@ export class MarketingStore extends PreferenceFile<MarketingStoreState> {
     return this.withProduct(productId, { ...product, lastRun, ledger });
   }
 
+  /** Writes the in-memory state again, after a failed write left the file behind it. */
+  retryPersist(): Promise<MarketingStoreState> {
+    return this.replace(this.current());
+  }
+
   private requireProduct(productId: string): MarketingProductRecord {
     const product = this.current().products[productId];
     if (!product) throw new Error(`Unknown marketing product: ${productId}`);

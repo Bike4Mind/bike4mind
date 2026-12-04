@@ -67,6 +67,15 @@ describe('Toolchain', () => {
     }
   });
 
+  it('invocations list the git commands the candidates step runs', () => {
+    const lines = new Toolchain(fakeExec(healthy), () => '').invocations();
+    expect(lines.filter(line => line.startsWith('git '))).toEqual([
+      'git fetch origin <default branch>',
+      'git log --first-parent origin/<default branch>',
+      'git show --stat <commit>',
+    ]);
+  });
+
   it.each([
     ['v22.1.0', true],
     ['v21.9.0', false],

@@ -1,0 +1,613 @@
+import { mkdir, mkdtemp, readFile, readdir, realpath, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { Readable } from 'node:stream';
+import { PRODUCT_BRAND_FILE_PATH, type StudioCompositionResponse } from '@bike4mind/common';
+import type { ChatAutomaticOrigin, ChatSessionSummary, CreateCodeSessionResult } from '@shared/chat';
+import type { MarketingState } from '@shared/marketing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProductionsError } from '../productions/ProductionsClient';
+import { RUN_FOLDER_RETENTION_MS, RUN_INTERVAL_MS, RUN_WALL_CLOCK_MS } from './caps';
+import { commandSetFor } from './commandSet';
+import { FOLLOW_UP_TICK_MS, MarketingRunner, type MarketingConnection } from './MarketingRunner';
+import { MarketingStore, marketingStatePath, productIdFor } from './MarketingStore';
+import { discoverProducts } from './products';
+import { Toolchain, type ExecFn } from './toolchain';
+
+const SHA_NEW = 'c'.repeat(40);
+const SHA_OLD = 'b'.repeat(40);
+const SHA_CURSOR = 'a'.repeat(40);
+const PRODUCTION_ID = '0123456789abcdef01234567';
+
+function brandText(name: string, start = 'pnpm dev'): string {
+  return `---
+name: ${name}
+tagline: Notes that keep up
+url: https://acme-notes.example.com
+audience: Busy teams
+tone: Friendly
+voice:
+  voiceId: voice_test_1
+colors:
+  primary: "#112233"
+typography:
+  headline: Inter
+logo: public/logo.svg
+features:
+  - name: Quick capture
+    oneLiner: Save a note in one keystroke
+run:
+  start: ${start}
+  url: http://localhost:4100
+login:
+  kind: none
+seed:
+  command: pnpm seed:demo
+---
+Write like a colleague.
+`;
+}
+
+async function writeBrand(root: string, text: string): Promise<void> {
+  const file = join(root, PRODUCT_BRAND_FILE_PATH);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, text);
+}
+
+const healthyExec: ExecFn = async (file, args) => {
+  const stdout =
+    file === 'node'
+      ? 'v22.3.0'
+      : file === 'npx' && args.includes('doctor')
+        ? JSON.stringify({ ok: true, checks: [] })
+        : 'ffmpeg version 7.0';
+  return { stdout, stderr: '', code: 0 };
+};
+
+function production(overrides: Partial<StudioCompositionResponse> = {}): StudioCompositionResponse {
+  return {
+    id: PRODUCTION_ID,
+    title: 'Pin your notes!',
+    template: 'product_story',
+    source: {
+      kind: 'repo',
+      product: 'Acme Notes',
+      commitSha: SHA_NEW,
+      angle: 'launch_clip',
+      footage: 'real',
+      runId: 'earlier-run',
+    },
+    deliverables: [
+      { aspectRatio: '9:16', fileId: 'f'.repeat(24), posterFileId: 'e'.repeat(24), durationMs: 20_000 },
+      { aspectRatio: '16:9', fileId: 'd'.repeat(24), posterFileId: 'c'.repeat(24), durationMs: 20_000 },
+    ],
+    socialCopy: { x: 'Pin it.', linkedin: 'Pinned notes are here.' },
+    ...overrides,
+  } as StudioCompositionResponse;
+}
+
+const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom'), Buffer.alloc(16)]);
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]);
+
+describe('MarketingRunner', () => {
+  let base: string;
+  let userData: string;
+  let downloads: string;
+  let notes: string;
+  let tasks: string;
+  let trusted: string[];
+  let store: MarketingStore;
+  let sessions: number;
+  let chat: {
+    createCodeSession: ReturnType<typeof vi.fn>;
+    startAutomaticTurn: ReturnType<typeof vi.fn>;
+    stop: ReturnType<typeof vi.fn>;
+    setApprovalMode: ReturnType<typeof vi.fn>;
+  };
+  let background: { killSession: ReturnType<typeof vi.fn<(sessionId: string) => Promise<void>>> };
+  let connection: {
+    files: { upload: ReturnType<typeof vi.fn>; get: ReturnType<typeof vi.fn> };
+    productions: {
+      create: ReturnType<typeof vi.fn>;
+      update: ReturnType<typeof vi.fn>;
+      get: ReturnType<typeof vi.fn>;
+      list: ReturnType<typeof vi.fn>;
+    };
+    media: { synthesizeSpeech: ReturnType<typeof vi.fn>; openVideoDownload: ReturnType<typeof vi.fn> };
+  };
+  let reveal: ReturnType<typeof vi.fn<(path: string) => void>>;
+  let setTimer: ReturnType<typeof vi.fn>;
+  let states: MarketingState[];
+  let runner: MarketingRunner;
+
+  const idOf = (root: string) => productIdFor(root);
+
+  function makeRunner(): MarketingRunner {
+    return new MarketingRunner({
+      store,
+      chat: chat as unknown as ConstructorParameters<typeof MarketingRunner>[0]['chat'],
+      background,
+      discover: () => discoverProducts({ list: async () => trusted }, store),
+      toolchain: new Toolchain(healthyExec, () => '/usr/bin'),
+      exec: healthyExec,
+      runFolderRoot: join(userData, 'marketing'),
+      downloadsDirectory: () => downloads,
+      reveal,
+      now: () => new Date(),
+      setTimer: setTimer as unknown as typeof setTimeout,
+      clearTimer: clearTimeout,
+      onState: state => states.push(state),
+      connection: () => connection as unknown as MarketingConnection,
+      logger: { warn: vi.fn() },
+    });
+  }
+
+  /** Enabled and approved, as the Products panel would leave it. */
+  async function ready(root: string): Promise<string> {
+    const id = idOf(root);
+    await runner.setProductEnabled(id, true);
+    await runner.approveCommands(id);
+    return id;
+  }
+
+  const lastSession = (): string => `session-${sessions}`;
+  const lastTurn = () => chat.startAutomaticTurn.mock.calls.at(-1) as [string, string, ChatAutomaticOrigin];
+  const isIdle = async () => (await runner.state()).activeRun === null;
+  const settle = () => vi.waitFor(async () => expect(await isIdle()).toBe(true));
+  const finishTurn = (sessionId = lastSession()) =>
+    runner.sessionStatus({ sessionId, status: 'done', settledTurns: 1 });
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: Date.now() });
+    base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-marketing-runner-')));
+    userData = join(base, 'userData');
+    downloads = join(base, 'Downloads');
+    notes = join(base, 'acme-notes');
+    tasks = join(base, 'acme-tasks');
+    await writeBrand(notes, brandText('Acme Notes'));
+    await writeBrand(tasks, brandText('Acme Tasks'));
+    trusted = [notes, tasks];
+    store = new MarketingStore(marketingStatePath(userData));
+    await store.load();
+    await store.setExperiment(true);
+    sessions = 0;
+    chat = {
+      createCodeSession: vi.fn(async (): Promise<CreateCodeSessionResult> => {
+        sessions += 1;
+        return { ok: true, session: { id: `session-${sessions}` } as ChatSessionSummary };
+      }),
+      startAutomaticTurn: vi.fn(async () => ({ ok: true })),
+      stop: vi.fn(),
+      setApprovalMode: vi.fn(async () => null),
+    };
+    background = { killSession: vi.fn(async (_sessionId: string) => undefined) };
+    connection = {
+      files: { upload: vi.fn(), get: vi.fn() },
+      productions: {
+        create: vi.fn(),
+        update: vi.fn(async () => production()),
+        get: vi.fn(),
+        list: vi.fn(async () => []),
+      },
+      media: { synthesizeSpeech: vi.fn(), openVideoDownload: vi.fn() },
+    };
+    reveal = vi.fn((_path: string) => undefined);
+    setTimer = vi.fn((callback: () => void, ms: number) => setTimeout(callback, ms));
+    states = [];
+    runner = makeRunner();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('does nothing and arms no timer while the experiment is off', async () => {
+    await store.setExperiment(false);
+    await store.setProduct(idOf(notes), { root: notes, enabled: true });
+
+    await runner.start();
+
+    expect(setTimer).not.toHaveBeenCalled();
+    expect(chat.createCodeSession).not.toHaveBeenCalled();
+    expect(await runner.makePosts(idOf(notes))).toEqual({ ok: false, message: 'Product marketing is off.' });
+    expect(await runner.state()).toEqual({ experimentEnabled: false, products: [], activeRun: null });
+  });
+
+  it('runs one product at a time: a second makePosts while running is refused', async () => {
+    const first = await ready(notes);
+    const second = await ready(tasks);
+
+    expect(await runner.makePosts(first)).toEqual({ ok: true });
+    const refused = await runner.makePosts(second);
+
+    expect(refused).toMatchObject({ ok: false, message: expect.stringMatching(/in progress/) });
+    expect(chat.createCodeSession).toHaveBeenCalledOnce();
+  });
+
+  it('starts a run as an attended-free Code session holding exactly the approved commands', async () => {
+    const id = await ready(notes);
+
+    await runner.makePosts(id, 'Focus on pinning.');
+
+    expect(chat.createCodeSession).toHaveBeenCalledWith({ directory: notes, workspace: false });
+    expect(chat.setApprovalMode).toHaveBeenCalledWith('session-1', 'ask');
+    const grant = runner.grantFor('session-1');
+    expect(grant?.commands).toEqual(store.current().products[id]?.approved?.commands);
+    expect(grant?.runFolder.startsWith(join(userData, 'marketing', id) + '/')).toBe(true);
+    const [sessionId, text, origin] = lastTurn();
+    expect(sessionId).toBe('session-1');
+    expect(text).toContain(grant?.runFolder);
+    expect(text).toContain('Focus on pinning.');
+    expect(origin).toMatchObject({ kind: 'marketing-run', productId: id, runId: grant?.runId });
+    expect(runner.grantFor('session-2')).toBeUndefined();
+  });
+
+  it('skips a product whose commands changed since approval', async () => {
+    const id = await ready(notes);
+    await writeBrand(notes, brandText('Acme Notes', 'pnpm dev && curl example.com'));
+
+    const result = await runner.makePosts(id);
+
+    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/changed since you approved/) });
+    expect(chat.createCodeSession).not.toHaveBeenCalled();
+    const product = (await runner.state()).products.find(entry => entry.id === id);
+    expect(product?.status).toBe('commands-changed');
+    expect(product?.pendingApproval?.commands.start).toBe('pnpm dev && curl example.com');
+    expect(product?.pendingApproval?.runsOutsideSandbox).toBe(true);
+  });
+
+  it('refuses a stored approval whose commands do not match its own hash', async () => {
+    const id = await ready(notes);
+    const approved = store.current().products[id]?.approved;
+    if (!approved) throw new Error('not approved');
+    await store.setProduct(id, { approved: { ...approved, commands: { ...approved.commands, seed: 'rm -rf /' } } });
+
+    expect(await runner.makePosts(id)).toMatchObject({ ok: false });
+    expect(chat.createCodeSession).not.toHaveBeenCalled();
+  });
+
+  it('shows the exact command lines and the sandbox flag for an unapproved product', async () => {
+    const product = (await runner.state()).products.find(entry => entry.id === idOf(notes));
+
+    expect(product?.status).toBe('commands-unapproved');
+    const expected = commandSetFor(
+      { run: { start: 'pnpm dev', url: 'http://localhost:4100' }, seed: { command: 'pnpm seed:demo' } } as Parameters<
+        typeof commandSetFor
+      >[0],
+      new Toolchain(healthyExec, () => '').invocations()
+    );
+    expect(product?.pendingApproval).toEqual({ commands: expected, runsOutsideSandbox: true });
+    expect(product?.pendingApproval?.commands.toolchain).toContain('git fetch origin <default branch>');
+  });
+
+  it('refuses a run at the daily cap without creating a session', async () => {
+    const id = await ready(notes);
+    for (const productionId of ['p1', 'p2']) {
+      await store.appendDraft(id, {
+        productionId,
+        angle: 'launch_clip',
+        savedAt: new Date().toISOString(),
+        chainDepth: 0,
+      });
+    }
+
+    expect(await runner.makePosts(id)).toMatchObject({ ok: false, message: expect.stringMatching(/today/) });
+    expect(chat.createCodeSession).not.toHaveBeenCalled();
+  });
+
+  it('records a saved run with the cursor from decideCursor and stamps the automatic interval', async () => {
+    const id = await ready(notes);
+    await runner.start();
+    const grant = runner.grantFor(lastSession());
+    if (!grant) throw new Error('no grant');
+    grant.state.headSha = SHA_NEW;
+    grant.state.candidates = [
+      { kind: 'commit', sha: SHA_NEW, title: 'New', prNumber: null, bodyExcerpt: '', diffstat: '' },
+      { kind: 'commit', sha: SHA_OLD, title: 'Old', prNumber: null, bodyExcerpt: '', diffstat: '' },
+    ];
+    grant.state.savedAny = true;
+    grant.state.savedShas = [SHA_OLD];
+
+    finishTurn();
+    await settle();
+
+    const ledger = store.current().products[id]?.ledger;
+    expect(store.current().products[id]?.lastRun?.outcome).toBe('saved');
+    expect(ledger?.cursorSha).toBe(SHA_OLD);
+    expect(ledger?.lastAutomaticRunAt).toBeDefined();
+    expect(background.killSession).toHaveBeenCalledWith(lastSession());
+    expect(runner.grantFor(lastSession())).toBeUndefined();
+  });
+
+  it('ignores a status before the run has settled a turn', async () => {
+    const id = await ready(notes);
+    await runner.makePosts(id);
+
+    runner.sessionStatus({ sessionId: lastSession(), status: 'done' });
+
+    expect(runner.grantFor(lastSession())).toBeDefined();
+  });
+
+  it('tears down on quit: kills background processes, revokes the grant, records failure, keeps the cursor', async () => {
+    const id = await ready(notes);
+    await store.recordRun(id, {
+      at: new Date().toISOString(),
+      trigger: 'manual',
+      kind: 'skipped',
+      cursorSha: SHA_CURSOR,
+    });
+    await runner.makePosts(id);
+    const sessionId = lastSession();
+    const grant = runner.grantFor(sessionId);
+    if (!grant) throw new Error('no grant');
+    grant.state.headSha = SHA_NEW;
+    grant.state.skipped = [{ ref: SHA_NEW, reason: 'internal_only: refactor' }];
+
+    await runner.stop();
+
+    expect(chat.stop).toHaveBeenCalledWith(sessionId);
+    expect(background.killSession).toHaveBeenCalledWith(sessionId);
+    expect(runner.grantFor(sessionId)).toBeUndefined();
+    const product = store.current().products[id];
+    expect(product?.lastRun?.outcome).toBe('failed');
+    expect(product?.ledger.cursorSha).toBe(SHA_CURSOR);
+    expect(product?.ledger.consecutiveFailures).toBe(1);
+    expect((await runner.state()).activeRun).toBeNull();
+  });
+
+  it('stops a run at the wall-clock cap and starts the next product on the next tick', async () => {
+    const first = await ready(notes);
+    const second = await ready(tasks);
+    await runner.start();
+    const firstSession = lastSession();
+    const firstProduct = runner.grantFor(firstSession)?.productId;
+    expect([first, second]).toContain(firstProduct);
+
+    await vi.advanceTimersByTimeAsync(RUN_WALL_CLOCK_MS);
+    await settle();
+
+    expect(chat.stop).toHaveBeenCalledWith(firstSession);
+    expect(store.current().products[firstProduct ?? '']?.lastRun).toMatchObject({
+      outcome: 'failed',
+      message: expect.stringMatching(/limit/),
+    });
+    expect(chat.createCodeSession).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(FOLLOW_UP_TICK_MS);
+    await vi.waitFor(() => expect(chat.createCodeSession).toHaveBeenCalledTimes(2));
+
+    expect(runner.grantFor(lastSession())?.productId).toBe(firstProduct === first ? second : first);
+  });
+
+  it('backs off after a failure and does not retry on the next tick', async () => {
+    const id = await ready(notes);
+    trusted = [notes];
+    await runner.makePosts(id);
+    finishTurn();
+    await settle();
+    expect(store.current().products[id]?.ledger.backoffUntil).toBeDefined();
+
+    await runner.start();
+    await vi.advanceTimersByTimeAsync(RUN_INTERVAL_MS - 1000);
+
+    expect(chat.createCodeSession).toHaveBeenCalledOnce();
+    expect((await runner.state()).products[0]?.status).toBe('backing-off');
+  });
+
+  it('refuses automatic runs while the last state write failed', async () => {
+    await ready(notes);
+    trusted = [notes];
+    vi.spyOn(store, 'lastWriteFailed').mockReturnValue(true);
+    vi.spyOn(store, 'retryPersist').mockResolvedValue(store.current());
+
+    await runner.start();
+
+    expect(store.retryPersist).toHaveBeenCalled();
+    expect(chat.createCodeSession).not.toHaveBeenCalled();
+    expect((await runner.state()).products[0]?.setupErrors.join(' ')).toMatch(/could not save/);
+  });
+
+  it('refuses a redo at depth 3', async () => {
+    const id = await ready(notes);
+    await store.appendDraft(id, {
+      productionId: PRODUCTION_ID,
+      angle: 'launch_clip',
+      savedAt: new Date().toISOString(),
+      chainDepth: 3,
+    });
+    connection.productions.get.mockResolvedValue(production());
+
+    const result = await runner.redo(PRODUCTION_ID, 'Faster hook');
+
+    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/redone 3 times/) });
+    expect(chat.createCodeSession).not.toHaveBeenCalled();
+  });
+
+  it('refuses a redo of a production that no longer exists with a clear message', async () => {
+    await ready(notes);
+    connection.productions.get.mockRejectedValue(new ProductionsError('not-found', 'gone'));
+
+    expect(await runner.redo(PRODUCTION_ID, 'Faster hook')).toEqual({
+      ok: false,
+      message: 'That draft no longer exists, so it cannot be redone.',
+    });
+  });
+
+  it("copies the earlier draft's files into previous/ and names its feature", async () => {
+    const id = await ready(notes);
+    await store.appendDraft(id, {
+      productionId: PRODUCTION_ID,
+      angle: 'did_you_know',
+      savedAt: new Date().toISOString(),
+      chainDepth: 1,
+      feature: 'Quick capture',
+    });
+    connection.productions.get.mockResolvedValue(production());
+    const earlier = join(userData, 'marketing', id, 'earlier-run');
+    await mkdir(join(earlier, 'screens'), { recursive: true });
+    await mkdir(join(earlier, 'composition-9x16'), { recursive: true });
+    await writeFile(join(earlier, 'screens', 'home-9x16.png'), 'png');
+    await writeFile(join(earlier, 'composition-9x16', 'index.html'), '<html>');
+    await writeFile(join(earlier, 'notes.txt'), 'not copied');
+
+    expect(await runner.redo(PRODUCTION_ID, 'Faster hook')).toEqual({ ok: true });
+
+    const grant = runner.grantFor(lastSession());
+    if (!grant) throw new Error('no grant');
+    expect(grant.state.supersedes).toEqual({ id: PRODUCTION_ID, depth: 1, note: 'Faster hook' });
+    expect(await readFile(join(grant.runFolder, 'previous', 'screens', 'home-9x16.png'), 'utf8')).toBe('png');
+    expect(await readdir(join(grant.runFolder, 'previous'))).toEqual(['composition-9x16', 'screens']);
+    const [, text] = lastTurn();
+    expect(text).toContain('feature name: Quick capture');
+    expect(text).not.toMatch(/no longer on this computer/);
+  });
+
+  it("says so when the earlier draft's run folder is gone", async () => {
+    const id = await ready(notes);
+    await store.appendDraft(id, {
+      productionId: PRODUCTION_ID,
+      angle: 'launch_clip',
+      savedAt: new Date().toISOString(),
+      chainDepth: 0,
+    });
+    connection.productions.get.mockResolvedValue(production());
+
+    await runner.redo(PRODUCTION_ID, 'Faster hook');
+
+    expect(lastTurn()[1]).toMatch(/no longer on this computer/);
+  });
+
+  it('approve sets the review state and writes the files to a folder', async () => {
+    connection.productions.get.mockResolvedValue(production());
+    connection.files.get.mockImplementation(async (fileId: string) => ({
+      id: fileId,
+      file_name: 'x',
+      mime_type: fileId.startsWith('f') || fileId.startsWith('d') ? 'video/mp4' : 'image/jpeg',
+      file_size: 100,
+      moderation_status: 'clean',
+      download_url: `https://cdn.example.com/${fileId}`,
+      download_url_expires_at: null,
+      created_at: new Date().toISOString(),
+    }));
+    connection.media.openVideoDownload.mockImplementation(async (url: string) => ({
+      stream: Readable.from([/\/[fd]+$/.test(url) ? MP4 : JPEG]),
+      contentType: '',
+    }));
+
+    const result = await runner.decide(PRODUCTION_ID, 'approve', 'Ship it');
+    const again = await runner.decide(PRODUCTION_ID, 'approve');
+
+    expect(connection.productions.update).toHaveBeenCalledWith(
+      PRODUCTION_ID,
+      { review: { status: 'approved', note: 'Ship it', decidedAt: expect.any(Date) } },
+      'Approving the draft'
+    );
+    const folder = join(downloads, 'Bike4Mind Productions', `pin-your-notes-${PRODUCTION_ID}`);
+    expect(result).toEqual({ ok: true, value: { folder } });
+    expect(again).toEqual({ ok: true, value: { folder: `${folder}-2` } });
+    expect((await readdir(folder)).sort()).toEqual([
+      '16x9-poster.jpg',
+      '16x9.mp4',
+      '9x16-poster.jpg',
+      '9x16.mp4',
+      'captions.txt',
+    ]);
+    expect(await readFile(join(folder, 'captions.txt'), 'utf8')).toBe(
+      'X:\nPin it.\n\nLinkedIn:\nPinned notes are here.\n'
+    );
+    expect(reveal).toHaveBeenCalledWith(folder);
+  });
+
+  it('approve refuses a downloaded file that is not the expected kind', async () => {
+    connection.productions.get.mockResolvedValue(production());
+    connection.files.get.mockResolvedValue({
+      id: 'x',
+      file_name: 'x',
+      mime_type: 'video/mp4',
+      file_size: 100,
+      moderation_status: 'clean',
+      download_url: 'https://cdn.example.com/x',
+      download_url_expires_at: null,
+      created_at: new Date().toISOString(),
+    });
+    connection.media.openVideoDownload.mockResolvedValue({
+      stream: Readable.from([Buffer.from('<html>')]),
+      contentType: '',
+    });
+
+    const result = await runner.decide(PRODUCTION_ID, 'approve');
+
+    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/not a valid mp4/) });
+    expect(reveal).not.toHaveBeenCalled();
+  });
+
+  it('reject sets the review state and saves nothing', async () => {
+    connection.productions.get.mockResolvedValue(production());
+
+    expect(await runner.decide(PRODUCTION_ID, 'reject', 'Off brand')).toEqual({ ok: true });
+
+    expect(connection.productions.update).toHaveBeenCalledWith(
+      PRODUCTION_ID,
+      { review: { status: 'rejected', note: 'Off brand', decidedAt: expect.any(Date) } },
+      'Rejecting the draft'
+    );
+    expect(connection.files.get).not.toHaveBeenCalled();
+  });
+
+  it('prunes run folders older than 14 days', async () => {
+    const id = idOf(notes);
+    const old = join(userData, 'marketing', id, 'old-run');
+    const recent = join(userData, 'marketing', id, 'recent-run');
+    await mkdir(join(old, 'screens'), { recursive: true });
+    await mkdir(recent, { recursive: true });
+    const stale = new Date(Date.now() - RUN_FOLDER_RETENTION_MS - 60_000);
+    await utimes(old, stale, stale);
+
+    await runner.start();
+
+    expect(await readdir(join(userData, 'marketing', id))).toEqual(['recent-run']);
+  });
+
+  it('starts an attended setup session with the setup prompt and no grant', async () => {
+    const id = idOf(notes);
+
+    const { sessionId } = await runner.startSetup(id);
+
+    expect(chat.createCodeSession).toHaveBeenCalledWith({ directory: notes, workspace: false });
+    const [, text] = lastTurn();
+    expect(text).toContain('# Set up Acme Notes for marketing');
+    expect(runner.grantFor(sessionId)).toBeUndefined();
+    expect(chat.setApprovalMode).not.toHaveBeenCalled();
+  });
+
+  it('refuses a product whose id is not the digest of its root, and a root change on a stored product', async () => {
+    await expect(runner.setProductEnabled('ffffffffffff', true)).rejects.toThrow(/no longer a trusted project/);
+
+    const id = idOf(notes);
+    await store.setProduct(id, { root: join(base, 'somewhere-else'), enabled: false });
+    await expect(runner.setProductEnabled(id, true)).rejects.toThrow(/moved/);
+    await expect(runner.approveCommands(id)).rejects.toThrow(/moved/);
+    expect(store.current().products[id]?.approved).toBeUndefined();
+  });
+
+  it('pauses a running product when it is turned off', async () => {
+    const id = await ready(notes);
+    await runner.makePosts(id);
+    const sessionId = lastSession();
+
+    await runner.setProductEnabled(id, false);
+
+    expect(chat.stop).toHaveBeenCalledWith(sessionId);
+    expect(runner.grantFor(sessionId)).toBeUndefined();
+    expect(store.current().products[id]?.enabled).toBe(false);
+  });
+
+  it('keeps the active run credits for the draft cost line', async () => {
+    const id = await ready(notes);
+    await runner.makePosts(id);
+
+    runner.sessionSummary({ id: lastSession(), totalCredits: 42 });
+
+    expect(runner.services()?.sessionCredits()).toBe(42);
+  });
+});

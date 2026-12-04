@@ -24,6 +24,17 @@ export interface MarketingProduct {
   draftsToday: number;
   maxDraftsPerDay: number;
   setupErrors: string[];
+  /**
+   * Set while the product's current command set is not approved (status 'commands-unapproved' or
+   * 'commands-changed'): the exact lines an approval would let a run execute.
+   */
+  pendingApproval?: MarketingPendingApproval;
+}
+
+export interface MarketingPendingApproval {
+  commands: MarketingCommandSet;
+  /** Always true: the dev server, install and seed run outside the shell sandbox, as the user's own commands do. */
+  runsOutsideSandbox: true;
 }
 
 /** The exact commands a marketing run may execute, shown to the user before they approve them. */

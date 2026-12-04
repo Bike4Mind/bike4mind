@@ -1,7 +1,7 @@
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RUN_INTERVAL_MS } from './caps';
 import { LEDGER_DRAFTS_KEPT, MarketingStore, marketingStatePath, productIdFor } from './MarketingStore';
 
@@ -25,6 +25,27 @@ async function storeWithProduct(file?: string): Promise<{ store: MarketingStore;
 }
 
 describe('MarketingStore', () => {
+  it('reports a failed write until a later write succeeds', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const folder = join(await mkdtemp(join(tmpdir(), 'b4m-marketing-store-')), 'locked');
+    await mkdir(folder);
+    const store = new MarketingStore(marketingStatePath(folder));
+    await store.load();
+    await chmod(folder, 0o500);
+    try {
+      await store.setExperiment(true);
+      expect(store.lastWriteFailed()).toBe(true);
+    } finally {
+      await chmod(folder, 0o700);
+    }
+
+    await store.retryPersist();
+
+    expect(store.lastWriteFailed()).toBe(false);
+    expect(JSON.parse(await readFile(marketingStatePath(folder), 'utf8')).experimentEnabled).toBe(true);
+    vi.restoreAllMocks();
+  });
+
   it('starts with the experiment off', async () => {
     const store = new MarketingStore(await stateFile());
 
