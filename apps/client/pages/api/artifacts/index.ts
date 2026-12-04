@@ -18,6 +18,7 @@ import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeySco
 import { resolveUserArtifactGate } from '@bike4mind/server-utils/utils/artifactGate';
 import { createArtifactSourceRefsGuard } from '@bike4mind/server-utils/utils/artifactSourceRefsGuards';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
+import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
 import type { Request } from 'express';
 import { z } from 'zod';
 import qs from 'qs';
@@ -169,9 +170,7 @@ const handler = baseApi({
       } catch (err: unknown) {
         // Every open client of a notebook saves the same reply under the same id (see
         // getArtifactTimestamp), so a duplicate id means another client already saved it.
-        const isDuplicate =
-          typeof err === 'object' && err !== null && 'code' in err && (err as { code: unknown }).code === 11000;
-        if (!isDuplicate || !validatedData.id) {
+        if (!isDuplicateKeyError(err) || !validatedData.id) {
           throw err;
         }
         const existing = await artifactRepository.findOne({ id: validatedData.id });

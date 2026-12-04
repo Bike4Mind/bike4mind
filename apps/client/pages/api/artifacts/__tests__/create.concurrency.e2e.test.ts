@@ -107,7 +107,7 @@ describe('POST /api/artifacts concurrent creates with one id', () => {
 
     const responses = await Promise.all([postCreate(body), postCreate(body)]);
 
-    const statuses = responses.map(res => res._getStatusCode()).sort();
+    const statuses = responses.map(res => res._getStatusCode()).sort((a, b) => b - a);
     expect(statuses[0]).toBe(201);
     // The loser gets 200 when the winner's artifact row is already in, else 409. Both mean saved.
     expect([200, 409]).toContain(statuses[1]);

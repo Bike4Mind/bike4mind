@@ -1,5 +1,5 @@
 import { cpuUsage } from 'node:process';
-import { beforeAll, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeAll, describe, it, expect, vi } from 'vitest';
 import {
   convertCodeBlocksToArtifacts as coreConvertCodeBlocksToArtifacts,
   parseArtifacts as coreParseArtifacts,
@@ -1479,6 +1479,10 @@ describe('convertCodeBlocksToArtifacts - server-marked tool output', () => {
 describe('getArtifactTimestamp', () => {
   const questId = '65f1a2b3c4d5e6f708091a2b';
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('derives the same value from an ObjectId on every call and every fresh module load', async () => {
     const first = getArtifactTimestamp(questId);
     expect(getArtifactTimestamp(questId)).toBe(first);
@@ -1501,6 +1505,5 @@ describe('getArtifactTimestamp', () => {
     vi.spyOn(Date, 'now').mockReturnValueOnce(1234);
     expect(getArtifactTimestamp('temp-quest-id')).toBe(1234);
     expect(getArtifactTimestamp('temp-quest-id')).toBe(1234);
-    vi.restoreAllMocks();
   });
 });
