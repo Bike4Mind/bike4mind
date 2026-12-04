@@ -84,7 +84,7 @@ const AnnotationSchema = new Schema(
 // Render a thread: every non-deleted annotation on an artifact, oldest first.
 AnnotationSchema.index({ publicId: 1, deletedAt: 1, createdAt: 1 });
 // Owner comment inbox across pages: { publicId: { $in } } paged by updated time, so `since` catches edits.
-AnnotationSchema.index({ publicId: 1, deletedAt: 1, updatedAt: 1 });
+AnnotationSchema.index({ publicId: 1, deletedAt: 1, updatedAt: 1, _id: 1 });
 // Filter an artifact's annotations by kind (comments vs approvals vs signatures).
 AnnotationSchema.index({ publicId: 1, kind: 1, deletedAt: 1 });
 // A user's authored annotations, recency-ordered - backs the per-author
