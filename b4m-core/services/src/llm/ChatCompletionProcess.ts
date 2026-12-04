@@ -3039,6 +3039,11 @@ export class ChatCompletionProcess {
           Object.assign(quest.promptMeta.model, buildPromptMetaModel(requestedModelInfo));
         }
       }
+      // A platform-paid turn answers on the configured model (set over params.model above), so the reply's
+      // model chip names it. Not a redirect: no redirectedFrom, so no "unavailable" status either.
+      if (adminAssistantBudget && quest.promptMeta?.model) {
+        Object.assign(quest.promptMeta.model, buildPromptMetaModel(requestedModelInfo));
+      }
       if (quest.promptMeta?.redirectedFrom) {
         this.sendStatusUpdate(
           quest,
@@ -7389,7 +7394,8 @@ export class ChatCompletionProcess {
           // Adapter telemetry can omit delivered calls or be replaced by a text-only callback.
           const toolCreditsUsed = this.chargedToolCredits();
           const totalCreditsUsed = textCreditsUsed + toolCreditsUsed;
-          quest.creditsUsed = totalCreditsUsed;
+          // What the payer was debited, which the reply footer shows: nothing on a platform-paid turn.
+          quest.creditsUsed = payer.kind === 'platform' ? 0 : totalCreditsUsed;
 
           // Clamp computed BEFORE the usage event so the event can carry the
           // written-off portion; summing creditsCharged alone would over-count
@@ -8389,7 +8395,7 @@ export class ChatCompletionProcess {
     });
     if (debt) this.recordSettlementEvent(logger, ownerType, 'balance_debt', priced[0]?.ledgerModelInfo?.id, debt);
     this.reservedCreditHolder = null;
-    quest.creditsUsed = totalCredits;
+    quest.creditsUsed = payer.kind === 'platform' ? 0 : totalCredits;
 
     // The same aggregate tool_usage row the main settlement writes; each tool's own usage event was
     // recorded when it ran (ToolBuilder). Before the text rows, as in the main settlement: the platform

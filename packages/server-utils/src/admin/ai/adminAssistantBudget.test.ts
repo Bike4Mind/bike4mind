@@ -166,6 +166,26 @@ describe('createAdminAssistantBudget', () => {
     expect(attempts).toEqual([]);
   });
 
+  it('flags a limit smaller than the least one turn must hold', async () => {
+    const reserve = vi.fn().mockRejectedValue(new AdminAiSkip('budget', { limit: 'actor_daily', resetsAt: RESETS }));
+    const { budget } = setup(enabledConfig({ perAdminDailyBudgetUsd: 0.1 }), reserve);
+    const plan = await budget.open({ userId: 'admin-1' });
+    await expect(plan!.reserve({ preferredUsd: 0.9, minimumUsd: 0.3 })).resolves.toEqual({
+      refused: true,
+      limit: 'actor_daily',
+      resetsAt: RESETS,
+      belowOneTurn: { limitUsd: 0.1, turnUsd: 0.3 },
+    });
+  });
+
+  it('does not flag a limit that one turn fits once the window resets', async () => {
+    const reserve = vi.fn().mockRejectedValue(new AdminAiSkip('budget', { limit: 'actor_daily', resetsAt: RESETS }));
+    const { budget } = setup(enabledConfig({ perAdminDailyBudgetUsd: 1 }), reserve);
+    const plan = await budget.open({ userId: 'admin-1' });
+    const refusal = await plan!.reserve({ preferredUsd: 0.9, minimumUsd: 0.3 });
+    expect(refusal).toEqual({ refused: true, limit: 'actor_daily', resetsAt: RESETS });
+  });
+
   it('keeps the whole hold of an abandoned turn and records it with its cost unknown', async () => {
     const held = reservation();
     const { budget, attempts } = setup(enabledConfig(), vi.fn().mockResolvedValue(held));

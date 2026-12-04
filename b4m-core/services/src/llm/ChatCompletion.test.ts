@@ -7997,6 +7997,19 @@ describe('ChatCompletionProcess', () => {
         expect(usageEventsRecord).toHaveBeenCalledWith(expect.objectContaining({ model: ChatModels.GPT4 }));
       });
 
+      it('labels the reply with the configured model and the 0 credits the admin was charged', async () => {
+        arrangeUsageEventScenario({ enforceCredits: true, primaryComplete: answers });
+        arrangePlatformPlan();
+        // What ChatCompletionInvoke stamps for the client's pick, before the platform override.
+        mockQuest.promptMeta.model = { name: ChatModels.GPT4_1, backend: ModelBackend.OpenAI };
+
+        await service.process({ body: platformBody(), logger: mockLogger });
+
+        expect(mockQuest.promptMeta.model.name).toBe(ChatModels.GPT4);
+        expect(mockQuest.promptMeta.redirectedFrom).toBeUndefined();
+        expect(mockQuest.creditsUsed).toBe(0);
+      });
+
       const failingPrimary = async () => {
         throw new Error('Model overloaded');
       };

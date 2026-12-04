@@ -413,6 +413,18 @@ describe('admin assistant platform payer', () => {
     expect(held.settle).toHaveBeenCalledWith(expect.objectContaining({ costUsd: 12 / CREDITS_PER_USD_COST }));
   });
 
+  it('says a limit is below one turn rather than used up', () => {
+    expect(
+      buildAdminAiBudgetRefusalMessage({
+        limit: 'actor_daily',
+        resetsAt: new Date('2026-12-05T05:05:00Z'),
+        belowOneTurn: { limitUsd: 0.1, turnUsd: 0.3412 },
+      })
+    ).toBe(
+      'Your daily admin assistant budget ($0.10) is below what one turn can cost (up to $0.34). Raise it in the admin AI settings (adminAiConfig) to use the assistant.'
+    );
+  });
+
   it('names a limit configured to 0 instead of a reset time', () => {
     expect(buildAdminAiBudgetRefusalMessage({ limit: 'monthly', resetsAt: null })).toBe(
       'The monthly admin AI budget is used up: it is set to 0 in the admin AI settings (adminAiConfig). Raise it there to use the assistant.'
