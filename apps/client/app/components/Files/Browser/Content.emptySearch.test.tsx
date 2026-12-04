@@ -147,6 +147,15 @@ describe('FileBrowserContent - no-match search empty state', () => {
     expect(screen.queryByText(/You have no files/)).not.toBeInTheDocument();
   });
 
+  it('does not quote a whitespace-only search and still offers Clear search', async () => {
+    renderContent();
+
+    await search('   ');
+
+    expect(screen.getByTestId('file-browser-empty-state')).toHaveTextContent('No files match your search');
+    expect(screen.getByTestId('file-browser-clear-search-btn')).toBeInTheDocument();
+  });
+
   it('Clear search restores the list, the search box and the total', async () => {
     renderContent();
     await search('zzqq');
