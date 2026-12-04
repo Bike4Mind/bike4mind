@@ -29,8 +29,8 @@ const DATA_DIRECTORY = '/home/rider/.b4m/host';
 const uid = process.getuid?.() ?? 1000;
 const never = () => new AbortController().signal;
 
-// Linux only, like defaultSecretKeyStore in HeadlessHostAuth.ts: on the macOS release runner the
-// fake bus's beforeEach never settles, which blocked every main release.
+// Linux only, like defaultSecretKeyStore in HeadlessHostAuth.ts. On the macOS release runner the
+// fake bus's setup never settled; serveFakeSecretService now fails fast if that recurs.
 describe.skipIf(process.platform !== 'linux')('createSecretServiceKeyStore', () => {
   let fake: FakeSecretService;
   let served: Awaited<ReturnType<typeof serveFakeSecretService>>;
