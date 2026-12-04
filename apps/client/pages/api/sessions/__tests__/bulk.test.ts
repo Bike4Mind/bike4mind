@@ -349,13 +349,22 @@ describe('POST /api/sessions/bulk - favorite', () => {
     });
   });
 
-  it('keeps bulk favorites open to a key without notebooks:write', async () => {
-    withScopes([]);
+  it('keeps bulk favorites open to a notebooks:read key without notebooks:write', async () => {
+    withScopes(['notebooks:read']);
     const { req, res } = fireWith('POST', { action: 'favorite', add: [id(1)], remove: [] });
     await handler(req, res);
 
     expect(res._getStatusCode()).toBe(200);
     expect(mockFav.add).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses bulk favorites for a current key with no notebook scope', async () => {
+    withScopes(['files:read']);
+    const { req, res } = fireWith('POST', { action: 'favorite', add: [id(1)], remove: [] });
+    await handler(req, res);
+
+    expect(res._getStatusCode()).toBe(403);
+    expect(mockFav.add).not.toHaveBeenCalled();
   });
 
   it('fails an inaccessible or malformed id without failing the request', async () => {
@@ -526,7 +535,7 @@ describe('POST /api/sessions/bulk - tags', () => {
   });
 
   it.each(['addTags', 'generateTags'])('refuses %s for an API key without notebooks:write', async action => {
-    withScopes([]);
+    withScopes(['notebooks:read']);
     const { req, res } = fireWith('POST', { action, sessionIds: [id(1)], tags: ['t'] });
     await handler(req, res);
 

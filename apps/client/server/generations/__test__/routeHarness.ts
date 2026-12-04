@@ -84,6 +84,11 @@ export const sceneJobsServiceMock = async (orig: ImportOriginal) => ({
   createSceneCompositionJob: (...a: unknown[]) => h.createSceneCompositionJob(...a),
 });
 
+const generationJobRepository = {
+  listByRequester: (...a: unknown[]) => h.listByRequester(...a),
+  findById: (...a: unknown[]) => h.findById(...a),
+};
+
 export const databaseMock = async (orig: ImportOriginal) => {
   const actual = await orig<ModuleExports>();
   const RealUser = actual.User as Record<string, unknown>;
@@ -98,12 +103,15 @@ export const databaseMock = async (orig: ImportOriginal) => {
       findById: (...a: unknown[]) => h.orgFindById(...a),
       shareable: { findAccessibleById: (...a: unknown[]) => h.orgFindAccessibleById(...a) },
     }),
-    generationJobRepository: {
-      listByRequester: (...a: unknown[]) => h.listByRequester(...a),
-      findById: (...a: unknown[]) => h.findById(...a),
-    },
+    generationJobRepository,
   };
 };
+
+// The single-job lookup imports the repository from its model file, past the databaseMock above.
+export const generationJobModelMock = async (orig: ImportOriginal) => ({
+  ...(await orig<ModuleExports>()),
+  generationJobRepository,
+});
 
 // The org gate and billing-org resolvers import the repository from its model file, past the databaseMock above.
 export const organizationModelMock = async (orig: ImportOriginal) => {

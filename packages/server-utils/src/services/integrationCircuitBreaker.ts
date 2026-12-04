@@ -3,7 +3,7 @@ import {
   integrationHealthCheckRepository,
   integrationCircuitOverrideRepository,
   INTEGRATION_HEALTH_THRESHOLDS,
-} from '@bike4mind/database';
+} from '@bike4mind/database/models/infra/integrations/IntegrationHealthCheckModel';
 import type { IntegrationName, CircuitBreakerMode } from '@bike4mind/database';
 import { createApplicationCache } from '@bike4mind/utils/cache/ApplicationCache';
 import { Logger } from '@bike4mind/observability';

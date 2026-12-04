@@ -42,7 +42,12 @@ import { sessionScopeForChat, sessionScopeKey } from '../main/chat/sessionScope'
 import { SessionEventLog } from '../main/chat/SessionEventLog';
 import { SessionStore } from '../main/chat/SessionStore';
 import { TurnExtensionsPreference } from '../main/chat/TurnExtensionsPreference';
-import { ApprovalJudgePreference, parseApprovalJudgeOverride } from '../main/chat/permissions/approvalJudge';
+import {
+  ApprovalJudgePreference,
+  defaultApprovalJudge,
+  parseApprovalJudgeOverride,
+} from '../main/chat/permissions/approvalJudge';
+import { BUILD_CHANNEL } from '../main/buildChannel';
 import { ShellSandboxPreference } from '../main/chat/ShellSandboxPreference';
 import { AccessStore } from '../main/chat/tools/AccessStore';
 import { ApprovalGate } from '../main/chat/tools/ApprovalGate';
@@ -223,6 +228,7 @@ export class HostRuntime {
     this.turnExtensions = new TurnExtensionsPreference(join(dataDirectory, 'turn-extensions.json'));
     const approvalJudge = new ApprovalJudgePreference(
       join(dataDirectory, 'approval-judge.json'),
+      defaultApprovalJudge(BUILD_CHANNEL),
       APPROVAL_JUDGE_OVERRIDE
     );
     this.shellSandbox = new ShellSandboxPreference(join(dataDirectory, 'shell-sandbox.json'));
@@ -436,7 +442,15 @@ export class HostRuntime {
 
   /** Archiving a parent with sub-sessions needs `decision.confirmed`; without it the result carries the question. */
   setSessionArchived(sessionId: string, archived: boolean, decision?: ArchiveDecision): Promise<SessionArchiveResult> {
-    return archiveFromSidebar(this.service, this.store, sessionId, archived, decision);
+    const reviews = this.pullRequests?.().reviews;
+    return archiveFromSidebar(
+      this.service,
+      this.store,
+      sessionId,
+      archived,
+      decision,
+      reviews && (id => reviews.recordOf(id))
+    );
   }
 
   /** `allowDiscard` only from a client that showed what cleanup discards; see ChatService.deleteSession. */

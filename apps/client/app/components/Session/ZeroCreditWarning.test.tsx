@@ -8,7 +8,11 @@ import { getThemeConfig } from '@client/app/utils/themes';
 
 const { state, navigate, post, gearsSignal } = vi.hoisted(() => ({
   state: {
-    currentUser: { emailVerified: true, tags: [] as string[] } as { emailVerified: boolean; tags: string[] },
+    currentUser: { emailVerified: true, tags: [] as string[] } as {
+      emailVerified: boolean;
+      tags: string[];
+      signupGrantHeldReason?: string;
+    },
     selectedAccount: null as { personal: boolean } | null,
     claimableCount: 0,
   },
@@ -70,6 +74,33 @@ describe('ZeroCreditWarning', () => {
     expect(screen.getByTestId('credits-warning-reason')).toHaveTextContent("You've used all of your credits.");
     expect(screen.queryByTestId('credits-warning-free-routes')).toBeNull();
     expect(screen.getByTestId('credit-offer-actions')).toBeInTheDocument();
+  });
+
+  it('says the grant is on hold, not used up, for a verified account under risk review', () => {
+    state.currentUser = { emailVerified: true, tags: [PENDING_FREE_CREDITS_TAG], signupGrantHeldReason: 'risk_review' };
+    renderWarning();
+    expect(screen.getByTestId('credits-warning-reason')).toHaveTextContent(
+      'Your free credits are on hold while we review your signup.'
+    );
+    expect(screen.queryByTestId('credits-warning-verify-btn')).toBeNull();
+  });
+
+  it('names the email domain for a verified account under a domain hold', () => {
+    state.currentUser = { emailVerified: true, tags: [PENDING_FREE_CREDITS_TAG] };
+    renderWarning();
+    expect(screen.getByTestId('credits-warning-reason')).toHaveTextContent(
+      /review new signups from your email domain/i
+    );
+  });
+
+  it('still says the credits are used up when the daily budget pause holds the grant', () => {
+    state.currentUser = {
+      emailVerified: true,
+      tags: [PENDING_FREE_CREDITS_TAG],
+      signupGrantHeldReason: 'budget_exhausted',
+    };
+    renderWarning();
+    expect(screen.getByTestId('credits-warning-reason')).toHaveTextContent("You've used all of your credits.");
   });
 
   it('offers a claimable Gears reward and opens Gears', () => {

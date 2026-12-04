@@ -120,6 +120,32 @@ vi.mock('@bike4mind/database', async orig => {
     },
   };
 });
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/content/QuestModel', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    questRepository: {
+      ...(actual.questRepository as object),
+      getMostRecentChatHistory: (...a: unknown[]) => mockGetRecentHistory(...a),
+      armCallback: (...a: unknown[]) => mockArmCallback(...a),
+      findCallbackById: (...a: unknown[]) => mockFindCallbackById(...a),
+      // Short-circuits dispatchQuestCallback (called from armGenerationCallback) so it never
+      // reaches SQS/sst - dispatch mechanics are covered by dispatchQuestCallback.test.ts.
+      claimCallbackDispatch: (...a: unknown[]) => mockClaimCallbackDispatch(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CompletionRunModel', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    completionRunRepository: {
+      ...(actual.completionRunRepository as object),
+      findById: (...a: unknown[]) => mockRunFindById(...a),
+    },
+  };
+});
 vi.mock('@bike4mind/database/connect', () => ({
   connectDB: vi.fn().mockResolvedValue(undefined),
 }));
@@ -267,6 +293,46 @@ describe('POST /api/v1/image-generations (integration - contract auth + validati
     mockArmCallback.mockResolvedValue(undefined);
     mockFindCallbackById.mockResolvedValue(null);
   });
+
+  it.each([true, false])(
+    'threads a fresh server resolver intent for API-key auth=%s without changing image billing',
+    async useKey => {
+      validateWithScopes([ApiKeyScope.AI_GENERATE], {
+        billingOwnerType: CreditHolderType.Organization,
+        organizationId: HOME_ORG,
+      });
+      const options = { apiKey: useKey ? VALID_KEY : null };
+      const first = fire(options);
+      await handler(first.req, first.res);
+      const a = mockResolveImagePrompt.mock.calls[0][0];
+      const second = fire(options);
+      await handler(second.req, second.res);
+      const b = mockResolveImagePrompt.mock.calls[1][0];
+      expect(first.res._getStatusCode()).toBe(200);
+      expect(second.res._getStatusCode()).toBe(200);
+      expect(a).toMatchObject({
+        endUserId: useKey ? USER.id : JWT_USER.id,
+        execution: { id: expect.any(String), stage: expect.any(String) },
+      });
+      expect(a.execution.id).not.toBe(b.execution.id);
+      expect(mockInvoke.mock.calls[0][0].body.organizationId).toBe(useKey ? HOME_ORG : null);
+    }
+  );
+
+  it.each(['settlement_failed', 'unresolved_persistence_failed', 'recovery_pending'])(
+    'does not enqueue or charge the image after resolver %s',
+    async reason => {
+      validateWithScopes([ApiKeyScope.AI_GENERATE]);
+      mockResolveImagePrompt.mockRejectedValueOnce(
+        Object.assign(new Error('Image prompt accounting failed'), { reason })
+      );
+      const { req, res } = fire();
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(500);
+      expect(mockInvoke).not.toHaveBeenCalled();
+      expect(mockArmCallback).not.toHaveBeenCalled();
+    }
+  );
 
   it('rejects a key lacking ai:generate (403) before enqueuing generation', async () => {
     validateWithScopes([ApiKeyScope.READ_FILES]);

@@ -103,6 +103,7 @@ import type {
   ChatChildWaiting,
   EventCursor,
   ContinueAsLocalCopyResult,
+  WebUploadProgress,
 } from '@shared/chat';
 import { pendingCallsIn } from '@shared/needsYou';
 import { approvalSummary } from '@shared/watch';
@@ -159,6 +160,7 @@ import {
 } from '@shared/mcp';
 import { activeTodos, latestTodos, TODO_TOOL_NAME, todoProgress } from '@shared/todos';
 import { autoFixToolRefusal } from '../pr/autoFix';
+import { autoReviewToolRefusal } from '../pr/autoReview';
 import type { PrMonitor } from '../pr/PrMonitor';
 import type { ArtifactPublisher } from './artifacts/ArtifactPublisher';
 import type { CapabilityLedger } from './capabilities/CapabilityLedger';
@@ -299,9 +301,12 @@ import {
   isLinkedChatBusy,
   isLinkedReplyRunning,
   isLinkedWebSession,
+  isUnsentWebChat,
   linkedSendBlocker,
+  type LocalCopyReason,
   localCopyExplanation,
   localCopyTitle,
+  type NewWebChatRequest,
 } from '@shared/webLinkedChat';
 import { webQuestMessageId } from '@shared/claudeImport';
 import {
@@ -311,6 +316,7 @@ import {
   stopSessionTurn,
   streamSessionTurn,
 } from './webLinkedTurn';
+import { deleteWebFile, uploadWebFile, type WebUploadRefusal, type WebUploadResult } from './webFileUpload';
 import { webChatModelRefusal } from './webChatModels';
 import {
   deriveTitle,
@@ -360,10 +366,14 @@ import {
   JudgeCache,
   buildJudgeInput,
   judgeFailed,
+  judgeSeesWholeCall,
+  onlyTheAppMayAnswer,
+  pickJudgeModel,
   runJudge,
   type ApprovalJudgeSetting,
   type JudgeRecord,
 } from './permissions/approvalJudge';
+import { JudgeBreaker, type JudgeEpoch } from './permissions/judgeBreaker';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
   CLAUDE_CODE_TOOLS,
@@ -539,13 +549,13 @@ const CLOSED_TASK_NOTE =
 
 /**
  * Whether a turn is the user's own: typed, queued from the composer, run from a suggestion card,
- * or an auto-fix prompt the user enabled for this session's PR. Only these may run after a task
+ * or an auto-fix or auto review prompt the user enabled for this session's PR. Only these may run after a task
  * is canceled; cancellation stays terminal for relays, wakes, loops and spawn seeds.
  */
 function isUserFollowUp(options: SendOptions): boolean {
   const { released } = options;
   if (options.spawnSeed || options.loop || options.seedHops !== undefined || released?.relay) return false;
-  return !released?.automatic || released.automatic.kind === 'auto-fix';
+  return !released?.automatic || released.automatic.kind === 'auto-fix' || released.automatic.kind === 'auto-review';
 }
 
 /** Something that reached a running turn between rounds; see takeArrivals. */
@@ -685,6 +695,9 @@ export interface ChatServiceDeps {
   access: AccessStore;
   /** Owns attachment bytes. Absent in tests that never attach anything. */
   attachments?: AttachmentStore;
+  /** Uploads a synced web chat's attachments to the web files store. Replaced in tests. */
+  uploadWebFile?: typeof uploadWebFile;
+  deleteWebFile?: typeof deleteWebFile;
   /** Unsent composer text; a deleted conversation's draft goes with it. Absent in tests. */
   composerDrafts?: Pick<ComposerDraftStore, 'forget'>;
   logger: ChatServiceLogger;
@@ -752,7 +765,7 @@ export interface ChatServiceDeps {
   /**
    * Which tools that need a connected app window (the screen) a turn may offer. Without it every
    * tool whose dependency is present is offered; with it, one the app does not offer is left out
-   * of the turn and the user is told once.
+   * of the turn, and the user is told once only when a window that served it is gone.
    */
   clientTools?: Pick<ClientRequestRouter, 'availability'>;
   /**
@@ -808,6 +821,12 @@ export interface ChatServiceDeps {
    * with a slash is sent to the model verbatim, exactly as before skills existed.
    */
   skills?: SkillCatalog;
+  /**
+   * Removes the empty web notebook behind a deleted synced chat that never got a message through
+   * (isUnsentWebChat), so a failed first send leaves nothing on the web. See
+   * ClaudeImportService.discardUnsentWebNotebook.
+   */
+  discardUnsentWebNotebook?: (notebookId: string) => Promise<void>;
   /**
    * Tightens a turn's budget. Only tests set it: exercising a guard whose production values are
    * hundreds of rounds and half an hour of wall clock is not something a unit test can afford
@@ -947,7 +966,18 @@ export type AutomaticTurnResult = { ok: true } | { ok: false; busy: boolean; err
 
 /** What a linked web turn tells the send waiting on it (ChatService.sendLinkedTurn). */
 type LinkedTurnReport =
-  { kind: 'started'; replyId: string } | { kind: 'refused'; error: string } | { kind: 'text'; text: string };
+  | { kind: 'started'; replyId: string }
+  | { kind: 'refused'; error: string; localCopy?: LocalCopyReason }
+  | { kind: 'text'; text: string };
+
+/** Upper bound on remembered attachment uploads; the oldest is forgotten first. */
+const WEB_FILE_ID_CACHE_LIMIT = 200;
+const RESUMABLE_UPLOAD_REFUSALS: ReadonlySet<WebUploadRefusal> = new Set([
+  'cancelled',
+  'timeout',
+  'offline',
+  'rate-limited',
+]);
 
 export class ChatService {
   studioDisposed?: () => void;
@@ -1147,6 +1177,12 @@ export class ChatService {
 
   /** One in-flight reply per session; the value aborts it. */
   private readonly active = new Map<string, AbortController>();
+  /**
+   * `${sessionId}:${attachmentId}` -> web file id, so a send retried after a failure (or after a
+   * refused upload of a sibling file) does not upload the same bytes again. `scanned` is false for
+   * bytes that landed before a Stop or timeout; `offered` once the id went out in a turn request.
+   */
+  private readonly webFileIds = new Map<string, { id: string; scanned: boolean; offered: boolean }>();
 
   /**
    * Set by dispose(). dispose() aborts only the replies already in `active`, so a turn that was
@@ -1213,6 +1249,8 @@ export class ChatService {
   private readonly suggesting = new Map<string, AbortController>();
   /** Allow verdicts of the approval judge, per chat; see JudgeCache. */
   private readonly judgeCache = new JudgeCache();
+  /** Where the judge stops deciding for the rest of a turn; see JudgeBreaker. */
+  private readonly judgeBreaker = new JudgeBreaker();
 
   /**
    * Spawned sessions with an autonomous turn running, and who to tell when it ends.
@@ -1284,6 +1322,9 @@ export class ChatService {
 
   /** Sessions whose running turn auto-fix started; their tool calls go through autoFixToolRefusal. */
   private readonly autoFixTurns = new Set<string>();
+
+  /** Sessions whose running turn auto review started; their tool calls go through autoReviewToolRefusal. */
+  private readonly autoReviewTurns = new Set<string>();
 
   /**
    * Spawned sessions whose running turn the user typed, so someone is there to answer a card.
@@ -1673,6 +1714,20 @@ export class ChatService {
   }
 
   /**
+   * Whether a new chat's first send can only run here (an attachment or a skill, which
+   * linkedSendBlocker would refuse in a synced chat), so the chat cannot start on the web. Read
+   * the way sendMessage reads a typed message; an unknown skill is left for sendMessage to name.
+   */
+  async firstSendStaysLocal(request: Pick<NewWebChatRequest, 'prompt' | 'attachments'>): Promise<boolean> {
+    if (request.attachments > 0) return true;
+    const skills = this.deps.skills;
+    if (!skills) return false;
+    if (parseSkillInvocation(request.prompt)) return true;
+    const inline = await resolveInlineSkills(request.prompt, skills, null);
+    return 'error' in inline || inline.note !== null;
+  }
+
+  /**
    * Copy a synced web chat into a new local conversation with the same history, for what only
    * this machine can do (attachments, skills, folders, rewinds). The synced chat is not touched,
    * so it keeps following its web notebook. Refused while a reply is still being written, which
@@ -1706,7 +1761,44 @@ export class ChatService {
       this.deps.logger.warn(`CHAT: local copy of ${sessionId} could not take its attachments: ${String(cause)}`);
       return { ok: false, error: 'The attachments could not be copied. Remove them and try again.' };
     }
+    this.releaseWebUploads(session, attachmentIds, false);
     return { ok: true, session: copy };
+  }
+
+  /**
+   * A refused synced send can leave some of its files already uploaded; once its files move to a
+   * local copy no retry will reuse them, so they come off the user's web storage. Best effort.
+   */
+  private releaseWebUploads(session: ChatSession, attachmentIds: readonly string[], keepOffered: boolean): void {
+    // A file a stored prompt carries went out with that turn and stays on the web.
+    const sent = new Set(session.messages.flatMap(message => message.attachments?.map(file => file.id) ?? []));
+    for (const attachmentId of attachmentIds) {
+      const key = `${session.id}:${attachmentId}`;
+      const cached = this.webFileIds.get(key);
+      if (!cached || sent.has(attachmentId) || (keepOffered && cached.offered)) continue;
+      this.webFileIds.delete(key);
+      this.removeWebFile(cached.id);
+    }
+  }
+
+  private removeWebFile(fileId: string): void {
+    const api = this.deps.getApiClient();
+    if (!api) return;
+    const remove = this.deps.deleteWebFile ?? deleteWebFile;
+    remove(api.getAxiosInstance(), fileId).catch((err: unknown) =>
+      this.deps.logger.debug(
+        `CHAT: unsent web file cleanup failed: ${err instanceof Error ? err.message : String(err)}`
+      )
+    );
+  }
+
+  private cacheWebFile(key: string, entry: { id: string; scanned: boolean; offered: boolean }): void {
+    this.webFileIds.delete(key);
+    if (this.webFileIds.size >= WEB_FILE_ID_CACHE_LIMIT) {
+      const oldest = this.webFileIds.keys().next().value;
+      if (oldest !== undefined) this.webFileIds.delete(oldest);
+    }
+    this.webFileIds.set(key, entry);
   }
 
   /** The model a new conversation would start on, for a session the Claude importer writes. */
@@ -3589,7 +3681,9 @@ export class ChatService {
     const remove = async () => {
       if (this.deps.store.scopeKey() !== expectedScope) throw new Error('Account changed.');
       if (!removeWorktree) {
+        const unsentNotebook = await this.unsentWebNotebookOf(sessionId);
         await this.cleanupDeletedSession(sessionId, true, undefined, expectedScope);
+        if (unsentNotebook) this.discardUnsentWebNotebook(unsentNotebook);
         return;
       }
       await this.withWorkspaceBindings(() =>
@@ -3597,6 +3691,19 @@ export class ChatService {
       );
     };
     return this.studioWithSessionDeletion ? this.studioWithSessionDeletion(sessionId, remove) : remove();
+  }
+
+  private async unsentWebNotebookOf(sessionId: string): Promise<string | null> {
+    if (!this.deps.discardUnsentWebNotebook || !isValidSessionId(sessionId)) return null;
+    const session = await this.deps.store.get(sessionId).catch(() => null);
+    return session && isUnsentWebChat(session) ? (session.importOrigin?.sourceId ?? null) : null;
+  }
+
+  /** Best effort and after the local delete: the user's delete never waits on the server. */
+  private discardUnsentWebNotebook(notebookId: string): void {
+    void this.deps
+      .discardUnsentWebNotebook?.(notebookId)
+      .catch(error => this.deps.logger.warn(`CHAT: could not remove an unsent web notebook: ${String(error)}`));
   }
 
   /**
@@ -3709,6 +3816,7 @@ export class ChatService {
     this.livePlans.delete(sessionId);
     this.contextNotices.forget(sessionId);
     this.clientToolsNoticed.delete(sessionId);
+    this.judgeBreaker.forget(sessionId);
     // Ahead of stop(), so a spawn still preparing reads this as the delete it is.
     if (this.launching.has(sessionId)) this.launchInterrupts.set(sessionId, 'deleted');
     this.stop(sessionId);
@@ -3733,6 +3841,9 @@ export class ChatService {
     this.deps.sessionClosed?.(sessionId);
     await this.deps.browser?.closeSession(sessionId);
     await this.deps.attachments?.deleteSession(sessionId);
+    for (const key of [...this.webFileIds.keys()]) {
+      if (key.startsWith(`${sessionId}:`)) this.webFileIds.delete(key);
+    }
     // The generated media goes with it: nothing else references those files once the
     // conversation that displayed them is gone, and they are the largest thing this app writes.
     // Video polling stops first, so a download landing afterwards cannot recreate the folder.
@@ -3941,7 +4052,11 @@ export class ChatService {
         automated: !!released || !!options.loop || !!options.spawnSeed || options.seedHops !== undefined,
       });
       if (localCopy) return { ok: false, error: localCopyExplanation(localCopy), localCopy };
-      return this.sendLinkedTurn(existing, prompt);
+      // The turn contract needs message text; files alone have nothing to ride on.
+      if (attachments.length > 0 && !prompt.trim()) {
+        return { ok: false, error: 'Add a message to send files to the web chat.' };
+      }
+      return this.sendLinkedTurn(existing, prompt, attachments);
     }
 
     /**
@@ -4015,7 +4130,11 @@ export class ChatService {
    * A failure before the quest exists stores nothing, since the web session has no such turn: the
    * send resolves `ok: false`, so the renderer drops the optimistic prompt and keeps the text.
    */
-  private async sendLinkedTurn(session: ChatSession, prompt: string): Promise<SendMessageResult> {
+  private async sendLinkedTurn(
+    session: ChatSession,
+    prompt: string,
+    attachments: readonly ChatAttachment[]
+  ): Promise<SendMessageResult> {
     const sessionId = session.id;
     if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     if (this.isBusy(sessionId)) return { ok: false, busy: true, error: 'This conversation is still replying.' };
@@ -4027,17 +4146,19 @@ export class ChatService {
 
     const controller = new AbortController();
     this.active.set(sessionId, controller);
-    this.deps.activity?.replyStarted(sessionId);
+    // With files the row shows 'uploading' (and its Stop) until uploadLinkedAttachments hands over to the reply.
+    if (attachments.length > 0) this.deps.activity?.preparingStarted(sessionId, 'uploading');
+    else this.deps.activity?.replyStarted(sessionId);
     let answer: (result: SendMessageResult) => void = () => undefined;
     const answered = new Promise<SendMessageResult>(resolve => (answer = resolve));
     let replyText = '';
     let refused = false;
-    void this.runLinkedTurn(session, prompt, api, controller, report => {
+    void this.runLinkedTurn(session, prompt, attachments, api, controller, report => {
       if (report.kind === 'started') answer({ ok: true, messageId: report.replyId });
       else if (report.kind === 'text') replyText = report.text;
       else {
         refused = true;
-        answer({ ok: false, error: report.error });
+        answer({ ok: false, error: report.error, ...(report.localCopy ? { localCopy: report.localCopy } : {}) });
       }
     })
       .catch(error => {
@@ -4049,6 +4170,8 @@ export class ChatService {
         answer({ ok: true, messageId: randomUUID() });
         if (this.active.get(sessionId) !== controller) return;
         this.active.delete(sessionId);
+        // Covers a turn that failed before its upload step could end the preparing state.
+        this.deps.activity?.preparingEnded(sessionId);
         // A refused send has no reply to read: the composer shows its error instead.
         this.deps.activity?.replyEnded(sessionId, !refused && endsUnread(outcome, replyText));
         // The same end-of-turn hand-off as a local turn. relayMessage refuses a synced chat, so
@@ -4062,6 +4185,7 @@ export class ChatService {
   private async runLinkedTurn(
     session: ChatSession,
     prompt: string,
+    attachments: readonly ChatAttachment[],
     api: AuthenticatedApiClient,
     controller: AbortController,
     report: (report: LinkedTurnReport) => void
@@ -4113,6 +4237,15 @@ export class ChatService {
       if (!sourceId) throw new Error('This chat is not linked to a web session.');
       const { endpoint } = await this.resolveServerConfig(api);
       const { organization_id: organizationId } = await currentBillingPayer();
+      const uploaded = await this.uploadLinkedAttachments(session, attachments, api, stream.signal);
+      if (!uploaded.ok) {
+        report({
+          kind: 'refused',
+          error: uploaded.error,
+          ...(uploaded.localCopy ? { localCopy: uploaded.localCopy } : {}),
+        });
+        return 'failed';
+      }
       posted = true;
       await streamSessionTurn(
         api.getAxiosInstance(),
@@ -4122,6 +4255,7 @@ export class ChatService {
           message: prompt,
           model: session.model,
           ...(organizationId ? { organization_id: organizationId } : {}),
+          ...(uploaded.fileIds.length > 0 ? { message_file_ids: uploaded.fileIds } : {}),
           client_submitted_at: Date.parse(promptAt),
         },
         event => {
@@ -4133,6 +4267,8 @@ export class ChatService {
                 role: 'user',
                 content: prompt,
                 createdAt: promptAt,
+                // Keeps the bytes referenced, so the attachment prune does not reclaim them.
+                ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
               });
               begin(webQuestMessageId(questId, 'r'));
               if (controller.signal.aborted) stream.abort();
@@ -4200,6 +4336,88 @@ export class ChatService {
       await storeReply({ error: reason }, !settled);
       this.emit({ type: 'error', sessionId, messageId: replyId, message: reason });
       return 'failed';
+    }
+  }
+
+  /**
+   * Upload a synced send's attachments one at a time (the server caps pending uploads), reusing ids
+   * from an earlier attempt. A refusal names its cause and offers a local copy; a Stop does not.
+   */
+  private async uploadLinkedAttachments(
+    session: ChatSession,
+    attachments: readonly ChatAttachment[],
+    api: AuthenticatedApiClient,
+    signal: AbortSignal
+  ): Promise<{ ok: true; fileIds: string[] } | { ok: false; error: string; localCopy?: LocalCopyReason }> {
+    const sessionId = session.id;
+    // Files an earlier refused attempt uploaded and the user then removed (Keep synced, then
+    // remove) are not in this send, and no retry will reuse them.
+    const sending = new Set(attachments.map(attachment => attachment.id));
+    const prefix = `${sessionId}:`;
+    const dropped = [...this.webFileIds.keys()]
+      .filter(key => key.startsWith(prefix) && !sending.has(key.slice(prefix.length)))
+      .map(key => key.slice(prefix.length));
+    this.releaseWebUploads(session, dropped, true);
+    if (attachments.length === 0) return { ok: true, fileIds: [] };
+    const upload = this.deps.uploadWebFile ?? uploadWebFile;
+    const fileIds: string[] = [];
+    try {
+      for (const attachment of attachments) {
+        const key = `${sessionId}:${attachment.id}`;
+        const progress = (state: WebUploadProgress) =>
+          this.emit({ type: 'web-upload', sessionId, attachmentId: attachment.id, state });
+        const cached = this.webFileIds.get(key);
+        if (cached?.scanned) {
+          progress('sent');
+          fileIds.push(cached.id);
+          continue;
+        }
+        progress(cached ? 'scanning' : 'uploading');
+        // A resumed file only waits for its scan, so it needs no local bytes.
+        const bytes = cached ? Buffer.alloc(0) : await this.deps.attachments?.read(sessionId, attachment.id);
+        const result = bytes
+          ? await upload(
+              api.getAxiosInstance(),
+              { name: attachment.name, mediaType: attachment.mediaType, bytes },
+              {
+                signal,
+                existingId: cached?.id,
+                onState: state => {
+                  if (state === 'scanning') progress('scanning');
+                  else if (state === 'done') progress('sent');
+                },
+              }
+            )
+          : ({
+              ok: false,
+              refusal: 'failed',
+              detail: 'The file is no longer on this computer.',
+            } satisfies WebUploadResult);
+        if (!result.ok) {
+          // Bytes that landed before the refusal: a retry resumes a Stop, timeout or dropped connection
+          // by waiting for the scan (a local copy releases it); a blocked or gone file is never usable.
+          if (result.id && RESUMABLE_UPLOAD_REFUSALS.has(result.refusal)) {
+            this.cacheWebFile(key, { id: result.id, scanned: false, offered: false });
+          } else if (result.id) {
+            this.webFileIds.delete(key);
+            this.removeWebFile(result.id);
+          }
+          if (result.refusal === 'cancelled') return { ok: false, error: 'Upload cancelled.' };
+          this.deps.logger.warn(`CHAT: linked attachment upload refused: ${result.refusal}`);
+          return { ok: false, error: localCopyExplanation('attachment', result.detail), localCopy: 'attachment' };
+        }
+        this.cacheWebFile(key, { id: result.id, scanned: true, offered: false });
+        fileIds.push(result.id);
+      }
+      for (const attachment of attachments) {
+        const cached = this.webFileIds.get(`${sessionId}:${attachment.id}`);
+        if (cached) cached.offered = true;
+      }
+      return { ok: true, fileIds };
+    } finally {
+      // Reply before ending the preparing step, so the row never flashes 'done' in between.
+      this.deps.activity?.replyStarted(sessionId);
+      this.deps.activity?.preparingEnded(sessionId);
     }
   }
 
@@ -4407,6 +4625,8 @@ export class ChatService {
 
     if (released?.automatic?.kind === 'auto-fix') this.autoFixTurns.add(sessionId);
     else this.autoFixTurns.delete(sessionId);
+    if (released?.automatic?.kind === 'auto-review') this.autoReviewTurns.add(sessionId);
+    else this.autoReviewTurns.delete(sessionId);
     // A relay, an automatic turn and a spawn's seed prompt all start a turn nobody typed here.
     if (!released?.relay && !released?.automatic && !options.loop && seedHops === undefined) {
       this.attendedTurns.add(sessionId);
@@ -4934,6 +5154,7 @@ export class ChatService {
         if (this.active.get(sessionId) !== controller) return;
         this.active.delete(sessionId);
         this.autoFixTurns.delete(sessionId);
+        this.autoReviewTurns.delete(sessionId);
         this.attendedTurns.delete(sessionId);
         // Backstop for a turn that ended without a 'done'/'error' (its own bookkeeping threw).
         if (this.livePlans.delete(sessionId)) void this.pushStoredSummary(sessionId);
@@ -6821,7 +7042,11 @@ export class ChatService {
           return unknown;
         }
 
-        const refusal = this.autoFixTurns.has(sessionId) ? autoFixToolRefusal(request.name, call.input) : null;
+        const refusal = this.autoFixTurns.has(sessionId)
+          ? autoFixToolRefusal(request.name, call.input)
+          : this.autoReviewTurns.has(sessionId)
+            ? autoReviewToolRefusal(request.name, call.input)
+            : null;
         if (refusal) {
           const refused: ChatToolCall = { ...call, status: 'denied', error: refusal };
           this.emit({ type: 'tool-start', sessionId, messageId, call });
@@ -6983,6 +7208,7 @@ export class ChatService {
             mcpHints: tool.mcpHints,
             judgeShadow: gated.judgeShadow,
             sandboxed: gated.sandboxed,
+            judge: gated.judge,
           });
         }
         if (gated.settled) return gated.settled;
@@ -9051,6 +9277,7 @@ export class ChatService {
       mcpHints?: McpToolHints;
       judgeShadow?: Promise<JudgeRecord | undefined>;
       sandboxed?: boolean;
+      judge?: JudgeRecord;
     }
   ): void {
     const log = this.deps.approvalLog;
@@ -9084,6 +9311,7 @@ export class ChatService {
         ...(details.mcpHints ? { mcpHints: details.mcpHints } : {}),
         ...(judgeShadow ? { judgeShadow } : {}),
         ...(details.sandboxed !== undefined ? { sandboxed: details.sandboxed } : {}),
+        ...(details.judge ? { judge: details.judge } : {}),
         approval,
       });
     })().catch((error: unknown) => this.deps.logger.warn(`PERMISSIONS: could not log an approval: ${String(error)}`));
@@ -9313,11 +9541,45 @@ export class ChatService {
     }
 
     // The judge's step: a call 'auto' would otherwise ask about that no rule, floor stop, loop or
-    // irreversible action holds. In shadow it runs beside the card and only its verdict is logged.
-    const judgeShadow =
-      mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible
-        ? this.shadowJudge(sessionId, call, context, prompt, signal)
-        : undefined;
+    // irreversible action holds. In shadow it runs beside the card and only its verdict is logged;
+    // when on, the card waits for it (bounded by JUDGE_TIMEOUT_MS) and an allow runs the call unasked.
+    const judgeEligible =
+      mode === 'auto' && !askedByRule && !floorHeld && !stuck && !prompt.irreversible && !onlyTheAppMayAnswer(prompt);
+    const judgeMode = judgeEligible ? await this.judgeSetting() : 'off';
+    const judgeShadow = judgeMode === 'shadow' ? this.judgeCall(sessionId, call, context, prompt, signal) : undefined;
+    let judge: JudgeRecord | undefined;
+    let approvalWhy: ChatToolCall['approvalWhy'] = floorHeld ? { by: 'floor', reason: floorStops[0][1] } : undefined;
+    if (judgeMode === 'on') {
+      const epoch = await this.judgeEpoch(sessionId);
+      if (epoch === null || !judgeSeesWholeCall(call.input)) {
+        approvalWhy = { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
+      } else if (this.judgeBreaker.tripped(sessionId, epoch)) {
+        approvalWhy = { by: 'unchecked', reason: JUDGE_BREAKER_REASON };
+      } else {
+        // Counted before the await so parallel calls of one reply cannot all pass the cap together.
+        this.judgeBreaker.recordAllow(sessionId, epoch);
+        judge = await this.judgeCall(sessionId, call, context, prompt, signal);
+        // The same rules the card's "Always allow" would save, so "Ask next time" can save them as ask rules.
+        const decidedBy = judge
+          ? judgeDecider(judge, this.deps.permissions ? everySessionRules(asked.subject, asked.prompt) : [])
+          : null;
+        if (judge && decidedBy && !signal.aborted) {
+          return {
+            input: applyOption(call.input, runnable[0]),
+            approval: approvalRecord('allowed', decidedBy),
+            mode,
+            patterns,
+            reasonCodes,
+            judge,
+          };
+        }
+        this.judgeBreaker.releaseAllow(sessionId, epoch);
+        approvalWhy =
+          judge && !judge.failure
+            ? { by: 'judge', reason: judge.reason }
+            : { by: 'unchecked', reason: JUDGE_UNCHECKED_REASON };
+      }
+    }
 
     const askedAlways = asked.prompt.always;
     // On a floor card "Allow in this chat" covers only this exact call (standingAnswer), so the card
@@ -9412,6 +9674,7 @@ export class ChatService {
             ...(prompt.diffs ? { approvalDiffs: prompt.diffs } : {}),
             ...(prompt.irreversible ? { approvalIrreversible: true } : {}),
             ...(prompt.allowOnce ? { approvalOnceOnly: true } : {}),
+            ...(approvalWhy ? { approvalWhy } : {}),
             ...(asked.prompt.askInFull ? { approvalInAppOnly: true } : {}),
             ...(alwaysScope
               ? {
@@ -9571,12 +9834,25 @@ export class ChatService {
         reasonCodes,
         judgeShadow,
         sandboxed,
+        judge,
       };
     }
 
     if (answer.decision === 'deny' || answer.decision === 'redirect') {
+      const byUser = answer.decision === 'deny' && decidedBy.kind === 'user';
+      if (byUser) {
+        const epoch = await this.judgeEpoch(sessionId);
+        const batch = typeof answer.batch === 'string' && answer.batch ? answer.batch.slice(0, 100) : undefined;
+        if (epoch !== null) this.judgeBreaker.recordDenial(sessionId, epoch, batch);
+      }
+      const note = byUser ? denyNote(answer.note) : '';
       const approval = approvalRecord('denied', decidedBy, card);
-      const denied: ChatToolCall = { ...call, status: 'denied', error: deniedMessage(decidedBy), approval };
+      const denied: ChatToolCall = {
+        ...call,
+        status: 'denied',
+        error: note ? notedDenialMessage(note) : deniedMessage(decidedBy),
+        approval,
+      };
       this.emit({ type: 'tool-end', sessionId, messageId, call: denied });
       return {
         settled: denied,
@@ -9588,6 +9864,7 @@ export class ChatService {
         reasonCodes,
         judgeShadow,
         sandboxed,
+        judge,
       };
     }
 
@@ -9600,6 +9877,7 @@ export class ChatService {
       reasonCodes,
       judgeShadow,
       sandboxed,
+      judge,
     };
   }
 
@@ -10004,15 +10282,30 @@ export class ChatService {
     return this.deps.modelSettings.get(model);
   }
 
+  /** The approval judge setting, read per call; `off` when it is not wired or cannot be read. */
+  private async judgeSetting(): Promise<ApprovalJudgeSetting> {
+    try {
+      return (await this.deps.approvalJudge?.()) ?? DEFAULT_APPROVAL_JUDGE;
+    } catch (error) {
+      this.deps.logger.warn(`PERMISSIONS: could not read the approval judge setting: ${String(error)}`);
+      return 'off';
+    }
+  }
+
+  /** The chat's latest user message id: a new or edited one starts a new judge epoch (JudgeCache, JudgeBreaker). */
+  private async judgeEpoch(sessionId: string): Promise<JudgeEpoch | null> {
+    const session = await this.deps.store.get(sessionId).catch(() => null);
+    return session ? latestUserMessageId(session) : null;
+  }
+
   /**
-   * Rates a call with the approval judge when the setting is `shadow` (or `on`, which acts as
-   * `shadow` until the verdict may decide a call). Resolves undefined when the judge is off, and
-   * never rejects: a failure is a record whose decision is `ask`. Nothing it returns changes the
-   * card the user is shown.
+   * Rates one call with the approval judge. Whether the verdict decides anything is the caller's
+   * choice (`shadow` only logs it, `on` acts on it). Never rejects: a failure is a record whose
+   * decision is `ask`, and undefined means the judge did not run at all.
    *
    * A conversation on a local model is never judged by a hosted one: its text stays on the machine.
    */
-  private async shadowJudge(
+  private async judgeCall(
     sessionId: string,
     call: ChatToolCall,
     context: ToolContext,
@@ -10020,17 +10313,16 @@ export class ChatService {
     signal: AbortSignal
   ): Promise<JudgeRecord | undefined> {
     try {
-      const setting = (await this.deps.approvalJudge?.()) ?? DEFAULT_APPROVAL_JUDGE;
-      if (setting === 'off') return undefined;
       const session = await this.deps.store.get(sessionId);
       if (!session) return undefined;
-      const epoch = session.messages.filter(message => message.role === 'user' && !message.system).length;
+      const epoch = latestUserMessageId(session);
+      if (epoch === null) return undefined;
       const key = JudgeCache.key(call, context.workingDirectory ?? null);
       const cached = this.judgeCache.get(sessionId, epoch, key);
       if (cached) return cached;
       const model = isLocalModel(session.model)
         ? null
-        : (pickSuggestionModel(this.deps.models?.cached() ?? (await this.listModels()).models)?.id ?? null);
+        : pickJudgeModel(this.deps.models?.cached() ?? (await this.listModels()).models);
       let attributed: AuxiliaryRun | undefined;
       try {
         attributed = model ? await this.auxiliaryRun(session, model, 'approval') : undefined;
@@ -11380,8 +11672,13 @@ interface ApprovalOutcome {
   judgeShadow?: Promise<JudgeRecord | undefined>;
   /** Set for a shell command when the sandbox setting is on: whether it was routed into the sandbox. For the approval log. */
   sandboxed?: boolean;
+  /** The judge's verdict when it was on: it ran the call (decidedBy `judge`) or the card asked. */
+  judge?: JudgeRecord;
 }
 
+/** approvalWhy on a card the judge would have rated, had the breaker not stopped it for this turn. */
+const JUDGE_BREAKER_REASON = 'Asking for the rest of this turn.';
+const JUDGE_UNCHECKED_REASON = "Couldn't check this automatically.";
 /** A status line bash_execute appends after the command's output (shellTools.ts `formatSections`). */
 const SHELL_STATUS_LINE = /^\[(exit [^\]\n]*|timed out [^\n]*|killed by [^\n]*)\]$/gm;
 
@@ -11508,6 +11805,25 @@ function shownCard(
 ): { requestedAt: string; askedBecause?: string } | undefined {
   if (!answer.asked || !requestedAt) return undefined;
   return { requestedAt, ...(askedBecause ? { askedBecause } : {}) };
+}
+
+/** The decider for a judge allow, or null when the record does not allow the call. */
+function judgeDecider(record: JudgeRecord, rules: readonly string[]): ChatApprovalDecidedBy | null {
+  if (record.decision !== 'allow' || !record.model || !record.risk || !record.authorized) return null;
+  return {
+    kind: 'judge',
+    model: record.model,
+    risk: record.risk,
+    authorized: record.authorized,
+    reason: record.reason,
+    ms: record.ms,
+    cached: record.cached,
+    ...(rules.length > 0 ? { rules: [...rules] } : {}),
+  };
+}
+
+function latestUserMessageId(session: ChatSession): string | null {
+  return session.messages.findLast(message => message.role === 'user' && !message.system)?.id ?? null;
 }
 
 function ruleDecider(rule: CompiledRule): ChatApprovalDecidedBy {
@@ -11641,6 +11957,17 @@ function narrowToParts(prompt: ApprovalPrompt, subject: PermissionSubject, parts
 function closedBy(settledBy: ApprovalSettledBy, aborted: boolean): ChatApprovalSystemReason {
   if (settledBy === 'user' || settledBy === 'covered') return aborted ? 'stopped' : 'moved-on';
   return settledBy;
+}
+
+const MAX_DENY_NOTE_CHARS = 500;
+
+/** A deny answer's note, trimmed and capped; '' when there is none. The answer comes over IPC, so its type is checked. */
+function denyNote(note: unknown): string {
+  return typeof note === 'string' ? note.trim().slice(0, MAX_DENY_NOTE_CHARS).trim() : '';
+}
+
+function notedDenialMessage(note: string): string {
+  return `The user declined to run this and said: ${note}\nDo not run it again; follow their note.`;
 }
 
 /** What the model is told about a call that did not run. Only a user's own click is a refusal. */
@@ -12060,6 +12387,8 @@ function automaticDisplay(automatic: ChatAutomaticOrigin): string {
       return `Agents finished: ${automatic.summary}`;
     case 'auto-fix':
       return `Auto-fix: ${automatic.summary}`;
+    case 'auto-review':
+      return `Auto review: ${automatic.summary}`;
   }
 }
 

@@ -47,9 +47,24 @@ export const SECTION_INTRO: Record<Exclude<SettingsSection, 'permissions'>, stri
  * SettingsPanel.test.tsx fails on one that is missing, and the screen shows a stray one on Advanced.
  */
 export const PAGE_ENTRIES = {
-  general: ['launch-place', 'appearance', 'menu-bar', 'prompt-suggestions', 'nested-sessions', 'pr-attention-sort'],
+  general: [
+    'launch-place',
+    'appearance',
+    'ambient-glow',
+    'menu-bar',
+    'prompt-suggestions',
+    'nested-sessions',
+    'pr-attention-sort',
+  ],
   notifications: ['notify-scope', 'orchestrator-sound', 'orchestrator-sound-mix'],
-  agents: ['spawn-location', 'worktree-default', 'autofix-attempts', 'turn-extensions', 'orchestration-policy'],
+  agents: [
+    'spawn-location',
+    'worktree-default',
+    'pr-automation-defaults',
+    'autofix-attempts',
+    'turn-extensions',
+    'orchestration-policy',
+  ],
   models: ['reply-stats', 'local-context', 'curated-list', 'model-servers'],
   connections: ['connections'],
   permissions: ['shell-sandbox', 'permissions'],
@@ -76,6 +91,7 @@ export function sectionOfSetting(id: string): SettingsSection | undefined {
 export const SETTING_KEYWORDS: Record<SettingId, string> = {
   'launch-place': 'startup open launch start studio code chat',
   appearance: 'theme dark light mode color colour',
+  'ambient-glow': 'glow gradient background black oled plain',
   'menu-bar': 'tray status bar menubar quick approvals tavern',
   'prompt-suggestions': 'suggestion next prompt autocomplete follow up',
   'nested-sessions': 'nest group tree children sub sessions sidebar',
@@ -85,6 +101,7 @@ export const SETTING_KEYWORDS: Record<SettingId, string> = {
   'orchestrator-sound-mix': 'volume chime audio sound pack events',
   'spawn-location': 'worktree branch folder new session spawn handoff',
   'worktree-default': 'worktree branch folder git',
+  'pr-automation-defaults': 'pull request pr auto fix merge archive review reviewer default automation',
   'autofix-attempts': 'auto fix autofix ci retries pull request',
   'turn-extensions': 'long running turn budget credits extend',
   'orchestration-policy': 'worker models orchestrate orchestration upgrade helper',

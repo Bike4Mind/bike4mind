@@ -11,8 +11,8 @@ const h = vi.hoisted(() => ({
   remove: vi.fn(async () => undefined),
 }));
 
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/McpOAuthClientRegistrationModel', () => ({
   mcpOAuthClientRegistrationRepository: {
     findByIssuerAndRedirect: vi.fn(async () => h.rows[0] ?? null),
     findByIdWithCredentials: h.byId,
@@ -20,7 +20,7 @@ vi.mock('@bike4mind/database', () => ({
     delete: h.remove,
   },
 }));
-vi.mock('@bike4mind/utils', () => ({
+vi.mock('@bike4mind/utils/settings', () => ({
   getSettingsMap: async () => ({}),
   getSettingsValue: () => h.settings,
 }));

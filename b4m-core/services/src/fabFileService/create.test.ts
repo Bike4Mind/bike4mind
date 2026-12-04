@@ -659,8 +659,8 @@ describe('createFabFile - lake fallback-tag stamp at create time (#2397)', () =>
     ]);
   });
 
-  // The upload and Slack doors record no membership event, so diffLakeMembership reads the join
-  // time off this stamp; a create that inherited an older time would count as having sat through.
+  // diffLakeMembership reads the join time off this stamp for files with no join event; a create
+  // that inherited an older time would count as having sat through.
   it('stamps createdAt at the moment of a lake create', async () => {
     vi.useFakeTimers({ now: new Date('2026-06-10T12:00:00Z'), toFake: ['Date'] });
     try {
@@ -687,6 +687,73 @@ describe('createFabFile - lake fallback-tag stamp at create time (#2397)', () =>
 
     expect(result.tags).toBeUndefined();
     expect(adapters.db.dataLakes.findByDatalakeTag).not.toHaveBeenCalled();
+  });
+});
+
+describe('createFabFile - join event at create', () => {
+  const lake = {
+    id: 'lake1',
+    name: 'Project Docs',
+    fileTagPrefix: 'proj:',
+    datalakeTag: 'datalake:project-docs',
+    createdByUserId: 'u1',
+  };
+
+  const withEvents = (record: Mock) =>
+    ({
+      db: {
+        fabFiles: { create: vi.fn().mockImplementation(async data => ({ id: 'fab-1', ...data })) },
+        adminSettings: { findAll: vi.fn().mockResolvedValue([]), findBySettingNames: vi.fn().mockResolvedValue([]) },
+        users: { findById: vi.fn().mockResolvedValue({ id: 'u1', isAdmin: false }) },
+        dataLakes: { findByDatalakeTag: vi.fn().mockResolvedValue(lake), find: vi.fn().mockResolvedValue([]) },
+        lakeMembershipChangeEvents: { record },
+      },
+      logger: { warn: vi.fn(), error: vi.fn() },
+      storage: { generateSignedUrl: vi.fn().mockResolvedValue('url'), upload: vi.fn() },
+    }) as unknown as CreateFabFileAdapters;
+
+  const params = { ...base, fileName: 'notes.txt', mimeType: 'text/plain' };
+
+  it('records one added event for a create carrying a lake tag', async () => {
+    const record = vi.fn().mockResolvedValue({});
+    await createFabFile(
+      'u1',
+      { ...params, tags: [{ name: 'datalake:project-docs', strength: 1 }] },
+      withEvents(record)
+    );
+
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        dataLakeId: 'lake1',
+        fabFileId: 'fab-1',
+        action: 'added',
+        origin: 'person',
+        principalKind: 'user',
+        principalId: 'u1',
+      })
+    );
+  });
+
+  it('records nothing for a create with no lake tag', async () => {
+    const record = vi.fn().mockResolvedValue({});
+    await createFabFile('u1', { ...params, tags: [{ name: 'notes', strength: 1 }] }, withEvents(record));
+
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('still creates the file when the event write fails', async () => {
+    const record = vi.fn().mockRejectedValue(new Error('audit down'));
+    const adapters = withEvents(record);
+    const created = await createFabFile(
+      'u1',
+      { ...params, tags: [{ name: 'datalake:project-docs', strength: 1 }] },
+      adapters
+    );
+
+    expect(created.id).toBe('fab-1');
+    expect(adapters.db.fabFiles.create).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledTimes(1);
   });
 });
 

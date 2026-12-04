@@ -24,6 +24,27 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({ rateLimit: () => () => undefined }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    cacheRepository: root.cacheRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/DeviceAuthorizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    deviceAuthorizationRepository: root.deviceAuthorizationRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userRepository: root.userRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   deviceAuthorizationRepository: {
     findByDeviceCode: h.findByDeviceCode,

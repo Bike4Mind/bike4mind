@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { isLocalModel, OPTIMISTIC_ID_PREFIX, type ChatSession } from './chat';
 import { isImportedMessageId, type ChatImportOrigin } from './claudeImport';
 
@@ -43,6 +44,39 @@ export function isLinkedWebSession(session: LinkedSessionFields): boolean {
   );
 }
 
+/**
+ * A synced chat that has no message yet: one Desktop started as a web notebook whose first send
+ * never got through. The sync never writes an empty notebook, so only Desktop makes these.
+ */
+export function isUnsentWebChat(session: LinkedSessionFields): boolean {
+  return isLinkedWebSession(session) && session.messages.length === 0;
+}
+
+/**
+ * A chat draft's first send, which main may start as a web notebook rather than a local chat; see
+ * ClaudeImportService.createWebChat. The prompt is read only for skills, which run locally.
+ */
+export const newWebChatRequestSchema = z.object({
+  model: z.string().min(1),
+  prompt: z.string(),
+  attachments: z.number().int().nonnegative(),
+});
+export type NewWebChatRequest = z.infer<typeof newWebChatRequestSchema>;
+
+/**
+ * Whether a chat draft could start synced with the web, as far as its own settings go. Main still
+ * decides: web sync, sign-in, skills and the server's model list are its to check.
+ */
+export function draftCanStartOnWeb(
+  draft: Pick<ChatSession, 'mode' | 'orchestrate' | 'grantedDirectories' | 'project' | 'model' | 'generation'>
+): boolean {
+  if (draft.mode !== 'chat' || draft.orchestrate || draft.project) return false;
+  if (draft.grantedDirectories?.length) return false;
+  // A web turn runs on the server's sampling defaults, so overrides set here would be ignored.
+  if (draft.generation && Object.keys(draft.generation).length > 0) return false;
+  return !!draft.model && !isLocalModel(draft.model);
+}
+
 /** What about one send decides whether the server can run it. */
 export interface LinkedSendRequest {
   attachments: number;
@@ -85,7 +119,6 @@ export function linkedSendBlocker(
   if (request.automated) return 'automated';
   if (request.replaces) return 'edit';
   if (request.skill) return 'skill';
-  if (request.attachments > 0) return 'attachment';
   if (request.notes) return 'notes';
   if (!session.model || isLocalModel(session.model)) return 'local-model';
   return null;
@@ -101,7 +134,7 @@ export function isLinkedWebSend(session: LinkedSessionFields, request: LinkedSen
 }
 
 const LOCAL_COPY_WHY: Record<LocalCopyReason, string> = {
-  attachment: "Attachments only work on this computer, so this message can't go to the web chat.",
+  attachment: "These files couldn't be uploaded to the web chat.",
   skill: "Skills run on this computer, so this message can't go to the web chat.",
   notes: "Notes only work on this computer, so this message can't go to the web chat.",
   edit: 'Editing a sent message rewrites the history, which the web chat keeps as it is.',
@@ -117,9 +150,10 @@ const LOCAL_COPY_WHY: Record<LocalCopyReason, string> = {
 /** The composer's note while a synced web chat cannot reach the web; Send waits for the connection. */
 export const LINKED_OFFLINE_REASON = "You're offline. Reconnect to send to the web chat.";
 
-/** The local copy dialog's explanation: why, then what a copy does and leaves alone. */
-export function localCopyExplanation(reason: LocalCopyReason): string {
-  return `${LOCAL_COPY_WHY[reason]} A local copy takes the history with it. The web chat stays as it is and keeps syncing.`;
+/** The local copy dialog's explanation: why, the specific cause when known, then what a copy does. */
+export function localCopyExplanation(reason: LocalCopyReason, detail?: string): string {
+  const why = detail ? `${LOCAL_COPY_WHY[reason]} ${detail}` : LOCAL_COPY_WHY[reason];
+  return `${why} A local copy takes the history with it. The web chat stays as it is and keeps syncing.`;
 }
 
 /** The title a local copy of a synced chat starts with, so the two rows tell apart in the sidebar. */

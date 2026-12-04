@@ -35,6 +35,7 @@ const RECORDED_RESEARCH = {
   sources: [
     {
       url: 'https://example.com',
+      type: 'web_url',
       title: 'Example',
       description: 'An example source',
       status: 'complete' as const,

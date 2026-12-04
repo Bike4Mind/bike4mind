@@ -5,7 +5,6 @@ import {
   sessionGetContract,
   sessionUpdateContract,
 } from '@bike4mind/common';
-import * as sessionService from '@bike4mind/services/sessionService';
 import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
 import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
@@ -16,11 +15,10 @@ import { withTransaction } from '@bike4mind/db-core';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
-import { buildSessionUpdateAdapters } from '@server/sessions/sessionUpdateAdapters';
-import { unpublishUserArtifactsBySource } from '@bike4mind/server-utils/services/publish/purgeUserPublishedArtifacts';
-import { purgeDeletedNotebookMedia } from '@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia';
-import { rescopeUserSubscriptions } from '@server/websocket/rescopeUserSubscriptions';
 import { readSession } from '@server/sessions/readSession';
+
+// The write verbs load the session service and their cleanup here, so a GET never loads the S3, SQS,
+// CloudFront, EventBridge and WebSocket clients they reach.
 
 // Each verb's auth mode, required scope, and path/body validation come from its contract
 // (sessionGetContract, sessionUpdateContract, sessionDeleteContract), the single source of truth
@@ -30,6 +28,18 @@ const getHandler = nextRouteForContract(sessionGetContract).get(readSession);
 const deleteHandler = nextRouteForContract(sessionDeleteContract).delete(async (req, res) => {
   const { id } = req.validatedParams;
   const userId = req.user!.id;
+  // Loaded before the delete commits, so the cleanup after it cannot fail to load.
+  const [
+    sessionService,
+    { rescopeUserSubscriptions },
+    { unpublishUserArtifactsBySource },
+    { purgeDeletedNotebookMedia },
+  ] = await Promise.all([
+    import('@bike4mind/services/sessionService'),
+    import('@server/websocket/rescopeUserSubscriptions'),
+    import('@bike4mind/server-utils/services/publish/purgeUserPublishedArtifacts'),
+    import('@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia'),
+  ]);
   // deleteSession rewrites grant rows across every file this session touched before it tombstones
   // anything, and takes a version-guarded write on each. Without a transaction a
   // ConcurrencyConflictError partway through leaves some files rewritten and some not, with the
@@ -83,6 +93,10 @@ const deleteHandler = nextRouteForContract(sessionDeleteContract).delete(async (
 // See sessionUpdateContract's `scopes` comment for why that changed.
 const putHandler = nextRouteForContract(sessionUpdateContract).put(async (req, res) => {
   const { id } = req.validatedParams;
+  const [sessionService, { buildSessionUpdateAdapters }] = await Promise.all([
+    import('@bike4mind/services/sessionService'),
+    import('@server/sessions/sessionUpdateAdapters'),
+  ]);
 
   const updatedSession = await sessionService.updateSession(
     req.user!,

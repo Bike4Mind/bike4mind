@@ -30,6 +30,19 @@ vi.mock('@server/middlewares/defineNextRoute', () => ({
 }));
 vi.mock('@server/middlewares/perUserRateLimit', () => ({ perUserRateLimit: () => vi.fn() }));
 vi.mock('@bike4mind/database', () => ({ completionRunRepository, userRepository, adminSettingsRepository }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/billing/CompletionRunModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    completionRunRepository: root.completionRunRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    userRepository: root.userRepository,
+  };
+});
 vi.mock('@bike4mind/server-utils/utils/resolveActiveOrg', () => ({ resolveActiveOrg }));
 
 import handler from '../completion-runs';

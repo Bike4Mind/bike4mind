@@ -6,6 +6,11 @@
 set -eu
 
 REPO="${B4M_RELEASE_REPOSITORY:-Bike4Mind/desktop-releases}"
+# Filled in by `scripts/distribution.py bake-install` when a release is assembled; empty in a source
+# checkout. This copy ships with the release it checks; see "Release integrity" in
+# apps/desktop/README.md.
+RELEASE_KEY=''
+MAC_REQUIREMENT=''
 
 say() { printf '%s\n' "$*"; }
 fail() {
@@ -19,6 +24,23 @@ sha256() {
   else
     shasum -a 256 "$1" | cut -d' ' -f1
   fi
+}
+
+# The checksum list must carry an ECDSA P-256 signature from the release key, which is held only in
+# the signing environment. openssl, not a newer tool, because macOS ships LibreSSL.
+verify_checksums() {
+  [ -n "$RELEASE_KEY" ] || return 0
+  command -v openssl >/dev/null 2>&1 || fail "openssl is required to verify release $tag"
+  curl -fsSL --retry 3 --proto '=https' -o "$work/SHA256SUMS.txt.sig" "$base/SHA256SUMS.txt.sig" ||
+    fail "release $tag has no SHA256SUMS.txt signature"
+  {
+    echo '-----BEGIN PUBLIC KEY-----'
+    printf '%s\n' "$RELEASE_KEY" | fold -w 64
+    echo '-----END PUBLIC KEY-----'
+  } >"$work/release-key.pem"
+  openssl dgst -sha256 -verify "$work/release-key.pem" -signature "$work/SHA256SUMS.txt.sig" \
+    "$work/SHA256SUMS.txt" >/dev/null 2>&1 ||
+    fail "the checksum list of release $tag is not signed by the Bike4Mind release key"
 }
 
 resolve_tag() {
@@ -55,10 +77,16 @@ install_mac() {
   hdiutil detach "$mount" -quiet || true
   # curl never quarantines a download; clear the flag in case a proxy or MDM policy added one.
   xattr -dr com.apple.quarantine "$staged" 2>/dev/null || true
-  codesign --verify --deep --strict "$staged" || {
+  verified=yes
+  if [ -n "$MAC_REQUIREMENT" ]; then
+    codesign --verify --deep --strict -R "=$MAC_REQUIREMENT" "$staged" || verified=no
+  else
+    codesign --verify --deep --strict "$staged" || verified=no
+  fi
+  if [ "$verified" = no ]; then
     rm -rf "$staged"
     fail "the downloaded app failed signature verification"
-  }
+  fi
   dest="$dir/Bike4Mind.app"
   running=no
   if pgrep -f "$dest/Contents/MacOS/Bike4Mind" >/dev/null 2>&1; then running=yes; fi
@@ -127,6 +155,7 @@ main() {
 
   curl -fsSL --retry 3 --proto '=https' -o "$work/SHA256SUMS.txt" "$base/SHA256SUMS.txt" ||
     fail "release $tag was not found"
+  verify_checksums
   expected=$(awk -v n="$name" '$2 == n { print $1 }' "$work/SHA256SUMS.txt")
   [ -n "$expected" ] || fail "$name is not part of release $tag"
   say "Downloading Bike4Mind $version..."

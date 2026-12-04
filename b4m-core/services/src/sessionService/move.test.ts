@@ -99,4 +99,13 @@ describe('moveSession', () => {
     ).rejects.toBeInstanceOf(ForbiddenError);
     expect(sessions.update).not.toHaveBeenCalled();
   });
+
+  it('403s moving a temporary session and writes nothing', async () => {
+    const { sessions, ...adapters } = makeAdapters({ id: 's1', userId: 'u1', retentionMode: 'temporary' });
+
+    await expect(moveSession('u1', { id: 's1', targetSurface: OPTI_SURFACE }, adapters)).rejects.toMatchObject({
+      additionalInfo: { reason: 'temporary_session', action: 'move' },
+    });
+    expect(sessions.update).not.toHaveBeenCalled();
+  });
 });

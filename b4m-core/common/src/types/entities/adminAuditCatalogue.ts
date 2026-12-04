@@ -2,7 +2,8 @@
 export const ADMIN_AUDIT_DEFAULT_CRITICAL_GRANT_CREDITS = 50_000;
 export const ADMIN_AUDIT_DEFAULT_DAILY_GRANT_CREDITS = 200_000;
 
-export type AdminAuditCategory = 'credits' | 'access' | 'identity' | 'account' | 'org' | 'settings' | 'support';
+export type AdminAuditCategory =
+  'credits' | 'access' | 'identity' | 'account' | 'org' | 'settings' | 'support' | 'status';
 export type AdminAuditSeverity = 'info' | 'notice' | 'critical';
 
 export type AdminAuditCatalogueEntry = {
@@ -496,6 +497,25 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'admin.role.created': { category: 'access', severity: 'notice', write: 'strict' },
   'admin.role.updated': { category: 'access', severity: 'critical', write: 'strict' },
   'admin.role.deleted': { category: 'access', severity: 'notice', write: 'strict' },
+  // Status page (pages/api/admin/status-page). strict: each changes public output; notes stay bestEffort.
+  'status.incident.created': { category: 'status', severity: 'info', write: 'strict' },
+  'status.incident.published': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.incident.updated': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.incident.corrected': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.incident.resolved': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.incident.reopened': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.incident.retracted': { category: 'status', severity: 'critical', write: 'strict' },
+  'status.incident.classification_raised': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.incident.classification_lowered': { category: 'status', severity: 'critical', write: 'strict' },
+  'status.incident.note_added': { category: 'status', severity: 'info', write: 'bestEffort' },
+  'status.incident.postmortem_attached': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.component.pinned': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.component.unpinned': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.component.suppressed': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.component.edited': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.component.published': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.component.history_corrected': { category: 'status', severity: 'critical', write: 'strict' },
+  'status.snapshot.force_published': { category: 'status', severity: 'notice', write: 'strict' },
 } as const satisfies Record<string, AdminAuditCatalogueEntry>;
 
 export type AdminAuditAction = keyof typeof ADMIN_AUDIT_CATALOGUE;

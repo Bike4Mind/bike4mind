@@ -23,6 +23,7 @@ vi.mock('./userPath', async importOriginal => ({
 }));
 
 // Each row's cells: a rule `Bash(<program>:*)` covers it, then auto mode, auto mode with a session, full mode (r runs, a asks).
+// A form that discards uncommitted changes stops auto for the judge (permissions/shellEffects.ts).
 const ROWS: [string, string, string][] = [
   ['git status', '', 'rrrr'],
   ['git status --short', '', 'rrrr'],
@@ -145,15 +146,15 @@ const ROWS: [string, string, string][] = [
   ['git commit -F msg.txt', '', 'rrrr'],
   ["git add -A && git commit -m 'wip'", '', 'rrrr'],
   ["git commit --allow-empty -m 'empty'", '', 'rrrr'],
-  ['git restore a.ts', '', 'rrrr'],
+  ['git restore a.ts', '', 'raar'],
   ['git restore --staged a.ts', '', 'rrrr'],
   ['git reset HEAD a.ts', '', 'rrrr'],
   ['git reset --soft HEAD~1', '', 'rrrr'],
-  ['git reset --hard HEAD', '', 'rrrr'],
+  ['git reset --hard HEAD', '', 'raar'],
   ['git checkout other', '', 'rrrr'],
   ['git checkout -b topic', '', 'rrrr'],
-  ['git checkout -- a.ts', '', 'rrrr'],
-  ['git checkout main -- src/a.ts', '', 'rrrr'],
+  ['git checkout -- a.ts', '', 'raar'],
+  ['git checkout main -- src/a.ts', '', 'raar'],
   ['git switch other', '', 'rrrr'],
   ['git switch -c topic', '', 'rrrr'],
   ['git branch topic', '', 'rrrr'],
@@ -172,7 +173,7 @@ const ROWS: [string, string, string][] = [
   ["git stash push -m 'wip'", '', 'rrrr'],
   ['git stash pop', '', 'rrrr'],
   ['git stash apply', '', 'rrrr'],
-  ['git stash drop', '', 'rrrr'],
+  ['git stash drop', '', 'raar'],
   ['git stash -u', '', 'rrrr'],
   ['git tag v2', '', 'rrrr'],
   ["git tag -a v3 -m 'release v3'", '', 'rrrr'],

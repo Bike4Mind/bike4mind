@@ -47,6 +47,7 @@ import {
   recordProfileUpdate,
 } from '@server/users/profileUpdateAudit';
 import {
+  auditBalanceCapRefusal,
   isSameUserId,
   isSelfOrImpersonator,
   parseAdminActionReason,
@@ -222,7 +223,10 @@ function adminEditSessionEndReason(
   return undefined;
 }
 
-const handler = baseApi().put(
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+}).put(
   asyncHandler<{}, unknown, unknown, { id?: string }>(async (req, res) => {
     const { id: rawUserId } = idParamSchema.parse(req.query);
     const userId = normalizeTelemetryUserId(rawUserId);
@@ -504,7 +508,10 @@ const handler = baseApi().put(
             const reason = adminEditSessionEndReason(typeof body.password === 'string', snapshot, updated);
             return reason && { userId, reason, actorUserId: currentUser.id !== userId ? currentUser.id : undefined };
           }
-        );
+        ).catch(async (error: unknown) => {
+          await auditBalanceCapRefusal(req, error, 'user.credits.adjusted');
+          throw error;
+        });
       } finally {
         await releaseCreditGrant();
       }

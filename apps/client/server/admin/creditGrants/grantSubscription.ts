@@ -7,7 +7,13 @@ import {
 } from '@bike4mind/database';
 import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { organizationService, creditService } from '@bike4mind/services';
-import { type AdminApproval, ConflictError, CreditHolderType, IOrganizationDocument } from '@bike4mind/common';
+import {
+  type AdminApproval,
+  assertWithinCreditBalanceCap,
+  ConflictError,
+  CreditHolderType,
+  IOrganizationDocument,
+} from '@bike4mind/common';
 import { ORGANIZATION_SUBSCRIPTION_PRICE_ID } from '@bike4mind/server-utils/lib/subscriptions/constants';
 import { getTeamPlanSettings } from '@bike4mind/server-utils/services/teamPlanSettings';
 import { priceAffectsEntitlements } from '@bike4mind/server-utils/entitlements/paidStanding';
@@ -16,6 +22,7 @@ import { grantIndividualAdminSubscription } from '@server/subscriptions/grantInd
 import { subscriptionRepository } from '@bike4mind/server-utils/models/Subscription';
 import { sendToClient } from '@bike4mind/server-utils/websocket/utils';
 import {
+  auditBalanceCapRefusal,
   isSelfOrImpersonator,
   recordAdminActionFromRequest,
   type AdminAuditWriter,
@@ -148,6 +155,15 @@ export async function checkGrantSubscriptionCap(
  * checked here, so a grant run on approval is held to it too, and stays reserved until the grant is done.
  */
 export async function grantSubscription(req: Request, params: GrantSubscriptionParams, approval?: AdminApproval) {
+  try {
+    return await grantSubscriptionUnaudited(req, params, approval);
+  } catch (error) {
+    await auditBalanceCapRefusal(req, error, 'user.subscription.granted', { targetUserId: params.userId });
+    throw error;
+  }
+}
+
+async function grantSubscriptionUnaudited(req: Request, params: GrantSubscriptionParams, approval?: AdminApproval) {
   const teamPlan = await getTeamPlanSettings();
   const credits = grantSubscriptionCredits(params, teamPlan);
   if (params.creditsAtRequest !== undefined && credits !== params.creditsAtRequest) {
@@ -226,6 +242,7 @@ export async function runGrantSubscription(
       durationMonths,
       grantedBy: req.user!.id,
       grantedReason: reason,
+      onBalanceCapExceeded: 'refuse',
       onGranted: async ({ credits, creditTransactionId, subscriptionId }) => {
         await recordAdminActionFromRequest(req, {
           action: 'user.subscription.granted',
@@ -309,6 +326,13 @@ export async function runGrantSubscription(
 
       targetOrganization = existingOrg;
     } else {
+      // Checked before the org is created: it is written outside the grant transaction below.
+      assertWithinCreditBalanceCap({
+        ownerType: CreditHolderType.Organization,
+        ownerId: null,
+        balance: 0,
+        credits: grantSubscriptionCredits(params, teamPlan),
+      });
       // Create new organization
       targetOrganization = await organizationService.create(
         user,
@@ -382,6 +406,8 @@ export async function runGrantSubscription(
           },
           creditHolderMethods: organizationRepository,
           lotFundingSource: 'granted',
+          balanceCap: 'enforce',
+          onBalanceCapExceeded: 'refuse',
         }
       );
 

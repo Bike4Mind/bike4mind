@@ -120,6 +120,7 @@ export * from './LakeConfigChangeEventTypes';
 export * from './LakeConfigSnapshotTypes';
 export * from './LakeConfigUndoClaimTypes';
 export * from './LakeMembershipChangeEventTypes';
+export * from './LakeFeedTypes';
 export * from './LakeMembershipDiffTypes';
 export * from './LakeConfigHistoryTypes';
 export * from './DataLakeSpendNotificationTypes';

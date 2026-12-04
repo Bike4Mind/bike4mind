@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatSessionSummary } from '@shared/chat';
+import type { ReviewRecord } from '@shared/reviewStatus';
 import {
   archiveConfirmationDialog,
   archiveDecisionFrom,
@@ -196,5 +197,98 @@ describe('confirmArchiveFromIpc', () => {
 
   it('returns null when the user cancels', async () => {
     expect(await confirmArchiveFromIpc(question, async () => ({ response: 1, checkboxChecked: true }))).toBeNull();
+  });
+});
+
+describe('archiving a review sub-session whose review was never posted', () => {
+  const record = (number: number, failure?: string): ReviewRecord => ({
+    target: {
+      owner: 'acme',
+      repo: 'app',
+      number,
+      url: `https://github.com/acme/app/pull/${number}`,
+      startedAt: '2026-12-01T00:00:00.000Z',
+      source: 'posted',
+    },
+    ...(failure && { failure: { reason: failure, at: '2026-12-01T01:00:00.000Z' } }),
+  });
+
+  function reviewSetup(records: Record<string, ReviewRecord>, extra: ChatSessionSummary[] = []) {
+    const child = session('child', 'root');
+    const service = {
+      listSessions: vi.fn(async () => [child, ...extra]),
+      childArchiveStatus: vi.fn((): 'finished' | 'running' | 'waiting' => 'finished'),
+      setSessionArchived: vi.fn(async () => child),
+      archiveFinishedChildren: vi.fn(async () => undefined),
+    };
+    const store = { scopeKey: () => 'scope' };
+    const reviewOf = async (id: string) => records[id] ?? null;
+    return {
+      service,
+      archive: (decision?: ArchiveDecision) => archiveFromSidebar(service, store, 'child', true, decision, reviewOf),
+    };
+  }
+
+  it('asks first, with the unposted review in the question', async () => {
+    const { service, archive } = reviewSetup({ child: record(9337) });
+    const first = await archive();
+    expect(service.setSessionArchived).not.toHaveBeenCalled();
+    expect(first.confirmationRequired).toEqual({
+      parentTitle: 'child',
+      review: { number: 9337, repo: 'acme/app', state: 'unposted' },
+      finished: [],
+      kept: [],
+    });
+    const dialog = archiveConfirmationDialog(first.confirmationRequired!);
+    expect(dialog.buttons).toEqual(['Archive anyway', 'Cancel']);
+    expect(dialog.detail).toContain(
+      'Its review was never posted. GitHub has no review from you on #9337 since this agent started.'
+    );
+    expect(dialog.checkboxLabel).toBeUndefined();
+    expect(archiveDecisionFrom(first.confirmationRequired!, { response: 0, checkboxChecked: false })).toEqual({
+      confirmed: true,
+      archiveChildIds: [],
+    });
+    await archive({ confirmed: true });
+    expect(service.setSessionArchived).toHaveBeenCalledWith('child', true);
+  });
+
+  it('names a failed post with its reason', async () => {
+    const { archive } = reviewSetup({ child: record(5, 'Can not approve your own pull request') });
+    const first = await archive();
+    expect(archiveConfirmationDialog(first.confirmationRequired!).detail).toContain(
+      'Posting its review failed: Can not approve your own pull request'
+    );
+  });
+
+  it('archives at once when the review is on GitHub', async () => {
+    const posted: ReviewRecord = {
+      ...record(5),
+      github: { fetchedAt: 1, review: { state: 'approved', submittedAt: '2026-12-01T02:00:00.000Z' } },
+    };
+    const { service, archive } = reviewSetup({ child: posted });
+    expect((await archive()).confirmationRequired).toBeUndefined();
+    expect(service.setSessionArchived).toHaveBeenCalledWith('child', true);
+  });
+
+  it("names unposted review children in a parent's question", async () => {
+    const { service } = setup(['finished']);
+    const reviewOf = async (id: string) => (id === 'finished' ? record(77) : null);
+    const first = await archiveFromSidebar(service, { scopeKey: () => 'scope' }, 'parent', true, {}, reviewOf);
+    expect(first.confirmationRequired?.finished).toEqual([
+      { id: 'finished', title: 'finished', review: { number: 77, repo: 'acme/app', state: 'unposted' } },
+    ]);
+    expect(archiveConfirmationDialog(first.confirmationRequired!).detail).toContain(
+      'Finished: finished - review not posted (#77)'
+    );
+  });
+
+  it('accepts the review facts over the IPC schema', async () => {
+    const show = vi.fn(async () => ({ response: 0, checkboxChecked: false }));
+    const answer = await confirmArchiveFromIpc(
+      { parentTitle: 'child', review: { number: 1, repo: 'a/b', state: 'unposted' }, finished: [], kept: [] },
+      show
+    );
+    expect(answer).toEqual({ confirmed: true, archiveChildIds: [] });
   });
 });

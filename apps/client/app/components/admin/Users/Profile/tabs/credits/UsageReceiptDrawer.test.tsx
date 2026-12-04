@@ -79,6 +79,8 @@ describe('UsageReceiptDrawer', () => {
   it.each([
     ['notebook_naming', 'Notebook naming'],
     ['org_feedback_summary', 'Feedback summary'],
+    ['quest_export_summary', 'Quest export summary'],
+    ['lake_inconsistency_detection', 'Lake inconsistency detection'],
   ] as const)('labels the %s background job by its operation', (operation, label) => {
     mocks.receipt.mockReturnValue({
       data: receiptOf([{ ...cappedCall, feature: 'operations', source: 'system', operation }]),

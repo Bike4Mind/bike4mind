@@ -1,8 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getThemeConfig } from '@client/app/utils/themes';
-import type { IssueFilingStatus } from '@client/app/hooks/data/admin';
+import type { IssueFilingRun, IssueFilingStatus } from '@client/app/hooks/data/admin';
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn() }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mocks.navigate }));
@@ -102,7 +102,9 @@ describe('IssueFilingStatusLine', () => {
       expect(screen.getByTestId('security-issue-filing-status-on-chip')).toHaveTextContent('Filing on');
       expect(screen.queryByTestId('security-issue-filing-status-dry-run-chip')).not.toBeInTheDocument();
       expect(line()).toHaveTextContent('High and above, up to 20 issues per scan');
-      expect(screen.getByTestId('security-issue-filing-status-last-run')).toHaveTextContent(/^Last run /);
+      expect(screen.getByTestId('security-issue-filing-status-last-run')).toHaveTextContent(
+        /^Last filed: Cloud scans, .+, no changes$/
+      );
 
       const github = screen.getByTestId('security-issue-filing-status-github-link');
       expect(github).toHaveTextContent('Open issues in GitHub');
@@ -121,6 +123,53 @@ describe('IssueFilingStatusLine', () => {
       renderLine(status({ dryRun: true, severityThreshold: 'critical', maxIssuesPerScan: 1 }));
       expect(screen.getByTestId('security-issue-filing-status-dry-run-chip')).toHaveTextContent('Dry run');
       expect(line()).toHaveTextContent('Critical only, up to 1 issue per scan');
+    });
+
+    describe('last run', () => {
+      const filed = (overrides: Partial<IssueFilingRun> = {}): IssueFilingRun => ({
+        scanSource: 'active-defense',
+        status: 'completed',
+        dryRun: false,
+        findingCount: 2,
+        startedAt: '2026-11-02T21:00:00.000Z',
+        ...overrides,
+      });
+      const lastRun = () => screen.getByTestId('security-issue-filing-status-last-run');
+      const changes = { created: 0, updated: 0, reopened: 0, closed: 0, suppressed: 0, belowThreshold: 0, overCap: 0 };
+
+      beforeEach(() => {
+        vi.useFakeTimers({ now: new Date('2026-11-03T12:00:00.000Z'), toFake: ['Date'] });
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('names the scan, when it ran and that nothing changed', () => {
+        renderLine(status({ recentRuns: [filed({ counts: changes })] }));
+        expect(lastRun()).toHaveTextContent(/^Last filed: Active defense, 15 hours ago, no changes$/);
+      });
+
+      it('lists the issue changes the run made', () => {
+        renderLine(
+          status({ recentRuns: [filed({ scanSource: 'web-owasp', counts: { ...changes, created: 2, closed: 1 } })] })
+        );
+        expect(lastRun()).toHaveTextContent(/^Last filed: Website, 15 hours ago, 2 created, 1 closed$/);
+      });
+
+      it('says a failed run was an attempt, not a filing', () => {
+        renderLine(status({ recentRuns: [filed({ scanSource: 'cloud', status: 'failed' })] }));
+        expect(lastRun()).toHaveTextContent(/^Last attempt: Cloud scans, 15 hours ago, failed$/);
+      });
+
+      it('marks a dry run', () => {
+        renderLine(status({ dryRun: true, recentRuns: [filed({ dryRun: true, counts: { ...changes, created: 3 } })] }));
+        expect(lastRun()).toHaveTextContent(/^Last dry run: Active defense, 15 hours ago, 3 created$/);
+      });
+
+      it('falls back to the newest run per source when no recent run is listed', () => {
+        renderLine(status({ latestRunPerSource: [filed({ scanSource: 'web-owasp' }), filed()] }));
+        expect(lastRun()).toHaveTextContent(/^Last filed: Website, 15 hours ago, no changes$/);
+      });
     });
 
     it('drops the GitHub link without a repository and the last run without runs', () => {

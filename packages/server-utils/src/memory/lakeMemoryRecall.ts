@@ -1,4 +1,6 @@
-import { dataLakeRepository, fabFileRepository, organizationRepository } from '@bike4mind/database';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import type { RetrievalExclusionOptions } from '@bike4mind/utils/retrievalExclusion';
 import { resolveEffectiveEmbeddingModel } from '../embeddings/effectiveEmbeddingModel';
 import { recallLakeMemory, type AccessibleLake, type LakeBeliefRecall } from './recallLakeMemory';

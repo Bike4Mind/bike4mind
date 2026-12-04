@@ -3,7 +3,7 @@ import {
   GITHUB_REPOSITORY_FULL_NAME_PATTERN,
   GITHUB_SELECTED_REPOSITORIES_ENV_KEY,
 } from '@bike4mind/mcp/github/constants';
-import { userRepository } from '@bike4mind/database';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { AtlassianTokenManager, AtlassianReconnectRequiredError } from '../integrations/jira/atlassianTokenManager';
 import { decryptEnvVariables } from '../security/tokenEncryption';
 import { Logger } from '@bike4mind/observability';

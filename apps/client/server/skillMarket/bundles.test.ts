@@ -44,6 +44,22 @@ vi.mock('@bike4mind/database/infra', () => ({
     findById: h.orgFindById,
   },
 }));
+// The market helpers import these from the model subpaths; they have to see the same mocks as bundles.ts.
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async () => ({
+  organizationRepository: (await import('@bike4mind/database/infra')).organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', async () => ({
+  spaceRepository: (await import('@bike4mind/database')).spaceRepository,
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => ({
+  adminSettingsRepository: (await import('@bike4mind/database')).adminSettingsRepository,
+}));
+vi.mock('@bike4mind/database/models/social/InboxModel', async () => ({
+  inboxRepository: (await import('@bike4mind/database')).inboxRepository,
+}));
+vi.mock('@bike4mind/database/models/ai/SkillListingModel', async () => ({
+  SkillListing: (await import('@bike4mind/database')).SkillListing,
+}));
 
 import { createBundle, deleteBundle, listBundles, updateBundle } from './bundles';
 

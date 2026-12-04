@@ -44,6 +44,13 @@ describe('DataLakeProposalRepository', () => {
     await DataLakeProposalModel.ensureIndexes();
   });
 
+  it('declares the admitted-file index as partial on a string pointer, not sparse', async () => {
+    const indexes = await DataLakeProposalModel.collection.indexes();
+    const index = indexes.find(i => JSON.stringify(i.key) === JSON.stringify({ dataLakeId: 1, admittedFabFileId: 1 }));
+    expect(index?.partialFilterExpression).toEqual({ admittedFabFileId: { $type: 'string' } });
+    expect(index?.sparse).toBeUndefined();
+  });
+
   describe('countDecisionsByHost', () => {
     const rule = async (
       url: string,

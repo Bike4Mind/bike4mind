@@ -332,6 +332,8 @@ export async function adminUpdateUser(
     const creditAdapters = {
       db: { creditTransactions: db.creditTransactions },
       creditHolderMethods: db.users,
+      balanceCap: 'enforce' as const,
+      onBalanceCapExceeded: 'refuse' as const,
     };
     const { creditTransactionId } =
       creditDelta > 0

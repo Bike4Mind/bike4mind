@@ -2,6 +2,27 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 
 const { mockRevokeSession } = vi.hoisted(() => ({ mockRevokeSession: vi.fn() }));
 
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authSessionRepository: root.authSessionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/social/realtimeConnectionRepository', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    realtimeConnectionRepository: root.realtimeConnectionRepository,
+  };
+});
+vi.mock('@bike4mind/services/authSessionService', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    revokeSession: root.authSessionService.revokeSession,
+  };
+});
 vi.mock('@bike4mind/database', () => ({ authSessionRepository: {}, realtimeConnectionRepository: {} }));
 vi.mock('@bike4mind/services', () => ({
   authSessionService: { revokeSession: (...a: unknown[]) => mockRevokeSession(...a) },

@@ -47,6 +47,7 @@ import { parseAdminSearch } from './components/admin/adminTabParams';
 import { legacyUserLinkRedirect, parseUserProfileSearch } from './components/admin/Users/Profile/userProfileSearch';
 import { parseSubscriptionDetailSearch } from './components/admin/Subscriptions/Detail/subscriptionDetailSearch';
 import { parseModelDetailSearch } from './components/admin/Models/modelDetailSearch';
+import { parseLakePageSearch } from './components/DataLakeWizard/lakePage/lakePageSearch';
 import { optionalStringSearchValue } from './utils/optionalStringSearchValue';
 import {
   isIntegrationsPageSource,
@@ -70,6 +71,7 @@ const BillingDeepLinkModals = lazy(() => import('./components/subscription/Billi
 const AgentsPage = lazy(() => import('./routes/agents'));
 const NewAgentPage = lazy(() => import('./routes/agents/new'));
 const AgentDetailPage = lazy(() => import('./routes/agents/$id'));
+const LakePage = lazy(() => import('./routes/lakes/$lakeId'));
 const EditAgentPage = lazy(() => import('./routes/agents/$id/edit'));
 const SkillsPage = lazy(() => import('./routes/skills'));
 const NewSkillPage = lazy(() => import('./routes/skills/new'));
@@ -695,6 +697,19 @@ const agentDetailRoute = createRoute({
         <AgentDetailPage />
       </Suspense>
     </ExperimentalFeatureGate>
+  ),
+});
+
+// One lake's page. `$lakeId` is the lake id, never a slug (slugs are unique only per organization);
+// the page itself checks EnableDataLakes so a flag-off build renders not-found.
+const lakePageRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/lakes/$lakeId',
+  validateSearch: parseLakePageSearch,
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <LakePage />
+    </Suspense>
   ),
 });
 
@@ -1599,6 +1614,7 @@ const routeTree = rootRoute.addChildren([
     agentsRoute,
     newAgentRoute,
     agentDetailRoute,
+    lakePageRoute,
     editAgentRoute,
     skillsRoute,
     newSkillRoute,

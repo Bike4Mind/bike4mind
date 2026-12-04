@@ -1,7 +1,11 @@
 import type { AccessContext } from '@bike4mind/common';
-import { adminSettingsRepository, dataLakeAccessGrantRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
 import type { Logger } from '@bike4mind/observability';
-import { dataLakeService } from '@bike4mind/services';
+import {
+  grantedLakeReachFor,
+  resolveEnforceReadGrantsResult,
+} from '@bike4mind/services/dataLakeService/resolveLakeReadAccess';
 import type { LakeAccessReasonCaller } from './lakeAccessReason';
 import { resolveCallerFollowedLakeIds } from './resolveCallerFollowedLakeIds';
 
@@ -14,15 +18,9 @@ export async function resolveLakeAccessReasonCaller(
   ctx: AccessContext,
   logger: Logger
 ): Promise<{ caller: LakeAccessReasonCaller; followedLakeIds: string[] | undefined }> {
-  const includeReaders = (await dataLakeService.resolveEnforceReadGrantsResult(adminSettingsRepository, logger))
-    .enforced;
+  const includeReaders = (await resolveEnforceReadGrantsResult(adminSettingsRepository, logger)).enforced;
   const [reach, followedLakeIds] = await Promise.all([
-    dataLakeService.grantedLakeReachFor(
-      ctx.userId,
-      ctx.organizationIds ?? [],
-      dataLakeAccessGrantRepository,
-      includeReaders
-    ),
+    grantedLakeReachFor(ctx.userId, ctx.organizationIds ?? [], dataLakeAccessGrantRepository, includeReaders),
     resolveCallerFollowedLakeIds(ctx.userId, logger),
   ]);
   return {

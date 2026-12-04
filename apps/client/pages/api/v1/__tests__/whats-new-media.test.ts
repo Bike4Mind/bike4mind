@@ -49,8 +49,10 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
     return (_req: unknown, _res: unknown, next: () => void) => next();
   },
 }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/content/ReleaseNoteModel', () => ({
   releaseNoteRepository: { findPublishedById: mockFindPublishedById },
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
   FabFile: {
     findOne: (filter: unknown) => ({
       setOptions: (options: unknown) => {

@@ -10,6 +10,13 @@ const { createLog, getClientIp, recordSessionReuseRevoked, recordSessionRecovere
 }));
 
 vi.mock('@bike4mind/observability', () => ({ Logger: logger }));
+vi.mock('@bike4mind/database/models/auth/UserAuthAuditLogModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userAuthAuditLogRepository: root.userAuthAuditLogRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({ userAuthAuditLogRepository: { createLog } }));
 vi.mock('@bike4mind/server-utils/utils/ip', () => ({ getClientIp }));
 vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({ recordSessionReuseRevoked, recordSessionRecovered }));

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { adminCreditGrant, adminUpdateUser, adminUpdateUserSchema } from './adminUpdate';
 import { updateUserSchema } from './update';
 import { checkStorageLimit } from '@bike4mind/utils';
-import { CreditHolderType } from '@bike4mind/common';
+import { cappedCreditAddition, CreditBalanceCapExceededError, CreditHolderType } from '@bike4mind/common';
 
 vi.mock('@bike4mind/db-core', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
@@ -35,6 +35,23 @@ function makeAdapters(startingCredits: number) {
     target.currentCredits += delta;
     return { id: TARGET_ID, currentCredits: target.currentCredits };
   });
+  // Same contract as the repository's: what fits under the cap, all or nothing when refusing.
+  const incrementCreditsCapped = vi
+    .fn()
+    .mockImplementation(
+      async (
+        ownerId: string,
+        credits: number,
+        cap: number,
+        { mode, ...options }: { mode: 'clamp' | 'refuse'; updateLastCreditsPurchasedAt?: boolean }
+      ) => {
+        const balanceBefore = target.currentCredits;
+        const fits = cappedCreditAddition(balanceBefore, credits, cap);
+        const creditsAdded = mode === 'refuse' && fits < credits ? 0 : fits;
+        const holder = creditsAdded > 0 ? await incrementCredits(ownerId, creditsAdded, options) : { ...target };
+        return { holder, creditsAdded, balanceBefore };
+      }
+    );
   const update = vi.fn().mockResolvedValue(undefined);
   // No purchase on the ledger unless a test says otherwise.
   const findUnreversedPurchase = vi.fn().mockResolvedValue(null);
@@ -52,6 +69,7 @@ function makeAdapters(startingCredits: number) {
       setModerationStatus: vi.fn().mockResolvedValue(undefined),
       setRiskReviewState: vi.fn().mockResolvedValue(true),
       incrementCredits,
+      incrementCreditsCapped,
     },
     organizations: { findById: vi.fn(), update: vi.fn() },
     friendship: {},
@@ -74,6 +92,40 @@ function makeAdapters(startingCredits: number) {
 
 describe('adminUpdateUser — audited credit adjustments', () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it('refuses a grant that would cross the user balance cap, with the room left, before any user write', async () => {
+    const { adapters, incrementCredits, update } = makeAdapters(1_600_000);
+
+    await expect(
+      adminUpdateUser(ADMIN_ID, { id: TARGET_ID, creditDelta: 100_000, creditReason: 'Goodwill' }, adapters)
+    ).rejects.toThrow(
+      new CreditBalanceCapExceededError({
+        ownerType: CreditHolderType.User,
+        ownerId: TARGET_ID,
+        balance: 1_600_000,
+        cap: 1_666_667,
+        requestedCredits: 100_000,
+      }).message
+    );
+    expect(incrementCredits).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('grants up to the cap exactly', async () => {
+    const { adapters, target } = makeAdapters(1_600_000);
+
+    await adminUpdateUser(ADMIN_ID, { id: TARGET_ID, creditDelta: 66_667, creditReason: 'Goodwill' }, adapters);
+
+    expect(target.currentCredits).toBe(1_666_667);
+  });
+
+  it('still deducts from a balance over the cap', async () => {
+    const { adapters, target } = makeAdapters(2_000_000);
+
+    await adminUpdateUser(ADMIN_ID, { id: TARGET_ID, creditDelta: -500_000, creditReason: 'Cleanup' }, adapters);
+
+    expect(target.currentCredits).toBe(1_500_000);
+  });
 
   it('routes a credit increase through a generic_add transaction recording actor, delta, and reason', async () => {
     const { adapters, createTransaction, incrementCredits } = makeAdapters(100);
