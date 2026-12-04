@@ -68,6 +68,23 @@ describe('VoiceCallBar', () => {
     expect(props.onEnd).toHaveBeenCalledOnce();
   });
 
+  it('a re-arm cut short by typing again never blocks Cancel or Give up', () => {
+    const { rerender } = renderBar({ kind: 'live', hasText: true });
+    rerender(bar({ kind: 'live', hasText: false }));
+    rerender(bar({ kind: 'live', hasText: true }));
+    rerender(bar({ kind: 'reconnecting', hasText: true }));
+    fireEvent.click(screen.getByTestId('voice-call-end-btn'));
+    expect(props.onEnd).toHaveBeenCalledOnce();
+  });
+
+  it('re-arm never blocks the End shown while connecting', () => {
+    const { rerender } = renderBar({ kind: 'live', hasText: true });
+    rerender(bar({ kind: 'live', hasText: false }));
+    rerender(bar({ kind: 'connecting', hasText: false }));
+    fireEvent.click(screen.getByTestId('voice-call-end-btn'));
+    expect(props.onEnd).toHaveBeenCalledOnce();
+  });
+
   it('labels the live state and shows elapsed time', () => {
     renderBar({ kind: 'live', liveState: 'thinking', elapsed: '02:14' });
     expect(screen.getByTestId('voice-call-state')).toHaveTextContent('Thinking');

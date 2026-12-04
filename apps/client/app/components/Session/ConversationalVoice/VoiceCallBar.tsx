@@ -117,7 +117,10 @@ export function VoiceCallBar({
     if (!swappedBack) return;
     setRearming(true);
     const timer = setTimeout(() => setRearming(false), END_REARM_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      setRearming(false);
+    };
   }, [hasText]);
 
   const orbState: OrbState = kind === 'live' ? liveState : kind;
@@ -242,7 +245,7 @@ export function VoiceCallBar({
               color="danger"
               sx={{ width: 36, height: 36 }}
               onClick={() => {
-                if (!rearming) onEnd();
+                if (!(kind === 'live' && rearming)) onEnd();
               }}
             >
               <CallEnd />
