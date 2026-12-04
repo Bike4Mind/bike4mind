@@ -32,7 +32,12 @@ import {
   type ICompletionBackend,
 } from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
-import { apiKeyService, PlatformCompletionMeter, isPlatformCompletionAccountingError } from '@bike4mind/services';
+import {
+  apiKeyService,
+  PlatformCompletionMeter,
+  isAuditedProviderRoute,
+  isPlatformCompletionAccountingError,
+} from '@bike4mind/services';
 import { WhatsNewHighlightsPayloadSchema } from '@bike4mind/server-utils/whatsNew/whatsNewHighlights.types';
 import {
   HighlightsRun,
@@ -370,14 +375,8 @@ async function processHighlightsGeneration(
     llmModel = DEFAULT_LLM_MODEL;
   }
 
-  const directProvider = modelInfo.backend === 'openai' || modelInfo.backend === 'anthropic';
-  const supportedFamily =
-    !modelInfo.adapterFamily ||
-    (modelInfo.backend === 'openai' && ['openai-chat', 'openai-responses'].includes(modelInfo.adapterFamily)) ||
-    (modelInfo.backend === 'anthropic' && modelInfo.adapterFamily === 'anthropic-messages');
   if (
-    !directProvider ||
-    !supportedFamily ||
+    !isAuditedProviderRoute(modelInfo) ||
     federatedSharedKeyProviders(apiKeyTable)?.[modelInfo.backend as 'openai' | 'anthropic']
   ) {
     throw new UnsupportedHighlightsTransportError(llmModel);

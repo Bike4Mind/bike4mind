@@ -10,7 +10,7 @@ const mailConfig = vi.hoisted(
 vi.mock('../utils/config', () => ({ Config: mailConfig }));
 vi.mock('sst', () => ({ Resource: {} }));
 
-import { buildPageConfig, createStatusEnvironment, resetS3Publishers, s3Publishers } from './environment';
+import { buildPageConfig, createStatusEnvironment, resetS3Publishers, s3Publishers, siteTarget } from './environment';
 
 describe('buildPageConfig', () => {
   const env = { APP_URL: 'https://app.example.com/', STATUS_PAGE_URL: 'https://status.example.com' };
@@ -96,6 +96,39 @@ describe('mail probe target', () => {
     expect(target({ MAIL_STATUS_TRANSPORT: 'ses' }, { MAIL_FROM: 'noreply@example.test' })?.kind).toBe('ses');
     expect(target({ MAIL_TRANSPORT: 'ses' }, { MAIL_FROM: 'noreply@example.test' })?.kind).toBe('ses');
     expect(target({ MAIL_STATUS_TRANSPORT: 'ses' }, {})).toBeNull();
+  });
+});
+
+describe('site probe targets', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('needs both the address and the marker', () => {
+    expect(siteTarget('website', { WEBSITE_URL: 'https://www.example.test', STATUS_WEBSITE_MARKER: ' ok ' })).toEqual({
+      url: 'https://www.example.test/',
+      marker: 'ok',
+    });
+    expect(siteTarget('docs', { DOCS_URL: 'https://docs.example.test/intro', STATUS_DOCS_MARKER: 'm' })).toEqual({
+      url: 'https://docs.example.test/intro',
+      marker: 'm',
+    });
+    expect(siteTarget('website', { WEBSITE_URL: 'https://www.example.test' })).toBeNull();
+    expect(siteTarget('website', { WEBSITE_URL: '', STATUS_WEBSITE_MARKER: 'ok' })).toBeNull();
+    expect(siteTarget('docs', { DOCS_URL: 'https://docs.example.test', STATUS_DOCS_MARKER: '  ' })).toBeNull();
+  });
+
+  it('refuses an address that is not http(s)', () => {
+    expect(siteTarget('website', { WEBSITE_URL: 'not a url', STATUS_WEBSITE_MARKER: 'ok' })).toBeNull();
+    expect(siteTarget('website', { WEBSITE_URL: 'file:///etc/hosts', STATUS_WEBSITE_MARKER: 'ok' })).toBeNull();
+  });
+
+  it('the deployed environment probes only the configured sites', async () => {
+    vi.stubEnv('WEBSITE_URL', 'https://www.example.test');
+    vi.stubEnv('STATUS_WEBSITE_MARKER', 'ok');
+    vi.stubEnv('DOCS_URL', 'https://docs.example.test');
+    vi.stubEnv('STATUS_DOCS_MARKER', '');
+    const sites = createStatusEnvironment().probes().sites;
+    expect(sites.website).toEqual({ url: 'https://www.example.test/', marker: 'ok' });
+    expect(sites.docs).toBeNull();
   });
 });
 
