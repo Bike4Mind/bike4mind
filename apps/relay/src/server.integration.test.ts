@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { connect as connectTcp } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { CloseCode, RELAY_SUBPROTOCOL, prefixChannel } from './protocol.ts';
@@ -36,7 +37,43 @@ describe('health', () => {
   });
 });
 
+/** Sends a raw HTTP upgrade request and resolves with the status line the relay answers. */
+const rawUpgrade = (port: number, path: string) =>
+  new Promise<string>((resolve, reject) => {
+    const socket = connectTcp(port, '127.0.0.1', () => {
+      socket.write(
+        `GET ${path} HTTP/1.1\r\nHost: relay\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+          'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'
+      );
+    });
+    let received = '';
+    socket.on('data', chunk => {
+      received += chunk.toString('latin1');
+    });
+    socket.on('close', () => resolve(received.split('\r\n')[0] ?? ''));
+    socket.on('error', reject);
+  });
+
 describe('upgrade authentication', () => {
+  it('answers 400 to an unparseable request path and keeps serving', async () => {
+    const h = await start();
+    for (const path of ['//', '//[', '//a%20b']) {
+      expect(await rawUpgrade(h.port, path)).toBe('HTTP/1.1 400 Bad Request');
+    }
+    expect((await fetch(`http://127.0.0.1:${h.port}/health`)).status).toBe(200);
+  });
+
+  it('routes host ids case-insensitively', async () => {
+    const h = await start();
+    const hostId = randomUUID();
+    const host = await h.host(USER, hostId.toUpperCase());
+    await h.client(USER, hostId);
+    expect(await host.nextControl()).toMatchObject({ t: 'open', ch: 1 });
+    const client = await h.client(USER, hostId);
+    client.sendControl({ t: 'presence', hostIds: [hostId.toUpperCase()] });
+    expect(await client.nextControl()).toEqual({ t: 'presence', online: [hostId] });
+  });
+
   it('refuses unknown paths, including the not-yet-served pairing endpoint', async () => {
     const h = await start();
     const hostId = randomUUID();
@@ -332,6 +369,53 @@ describe('limits', () => {
     expect((await slow.closed).code).toBe(CloseCode.backpressure);
   });
 
+  it('closes the sending channel, not the host, when the host does not drain (4413)', async () => {
+    const h = await start({ maxQueuedBytesPerSocket: 256 * 1024 });
+    const hostId = randomUUID();
+    const host = await h.host(USER, hostId);
+    const fast = await h.client(USER, hostId);
+    await host.nextControl();
+    host.ws.pause();
+    const chunk = Buffer.alloc(60_000);
+    for (let i = 0; i < 2_000; i += 1) fast.ws.send(chunk);
+    expect((await fast.closed).code).toBe(CloseCode.backpressure);
+    host.ws.resume();
+    expect(host.ws.readyState).toBe(WebSocket.OPEN);
+    host.sendControl({ t: 'ping' });
+    let message = await host.next(5_000);
+    while (message.binary) message = await host.next(5_000);
+    expect(JSON.parse(message.data.toString())).toEqual({ t: 'close', ch: 1, code: CloseCode.backpressure });
+  });
+
+  it('does not count a refused socket against its device', async () => {
+    const h = await start({ maxClientSocketsPerDevice: 2 });
+    const hostId = randomUUID();
+    const deviceId = randomUUID();
+    await h.host(USER, hostId);
+    await h.client(USER, hostId, deviceId);
+    await h.client(USER, hostId, deviceId);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const refused = await h.client(USER, hostId, deviceId);
+      expect(await refused.closed).toEqual({ code: CloseCode.limit });
+    }
+  });
+
+  it('closes a peer that sends a control message over the size cap (1009)', async () => {
+    const h = await start({ maxControlMessageBytes: 1024 });
+    const host = await h.host(USER, randomUUID());
+    host.sendControl({ t: 'reauth', ticket: 'x'.repeat(2048) });
+    expect(await host.closed).toEqual({ code: CloseCode.tooBig });
+  });
+
+  it('closes a peer that sends invalid UTF-8 as text (1007)', async () => {
+    const h = await start();
+    const host = await h.host(USER, randomUUID());
+    host.ws.send(Buffer.from([0xff, 0xfe]), { binary: false });
+    expect(await host.closed).toEqual({ code: CloseCode.invalidPayload });
+    await until(() => h.logs.some(event => event.event === 'disconnect'));
+    expect(h.logs).toContainEqual(expect.objectContaining({ event: 'disconnect', code: CloseCode.invalidPayload }));
+  });
+
   it('closes a socket that floods control messages (4429)', async () => {
     const h = await start({ controlMessagesPerSocket: { burst: 5, refillPerSecond: 0.001 } });
     const host = await h.host(USER, randomUUID());
@@ -436,6 +520,14 @@ describe('reauth', () => {
     expect(await client.closed).toEqual({ code: CloseCode.unauthorized });
   });
 
+  it('asks a socket to come back later when the ticket store is full (1013)', async () => {
+    const h = await start({ maxTrackedTicketIds: 1 });
+    const hostId = randomUUID();
+    const host = await h.host(USER, hostId);
+    host.sendControl({ t: 'reauth', ticket: h.ticket({ sub: USER, role: 'host', hostId }) });
+    expect(await host.closed).toEqual({ code: CloseCode.tryAgainLater });
+  });
+
   it('refuses a reauth ticket that was already used', async () => {
     const h = await start();
     const hostId = randomUUID();
@@ -455,6 +547,7 @@ describe('shutdown', () => {
     const host = await h.host(USER, hostId);
     const client = await h.client(USER, hostId);
     const stopping = h.relay.shutdown();
+    expect((await fetch(`http://127.0.0.1:${h.port}/health`)).status).toBe(503);
     expect((await host.closed).code).toBe(CloseCode.goingAway);
     expect((await client.closed).code).toBe(CloseCode.goingAway);
     await stopping;

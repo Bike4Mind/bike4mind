@@ -1,6 +1,6 @@
 import { type KeyObject, verify as verifySignature } from 'node:crypto';
 import { z } from 'zod';
-import { UUID_PATTERN } from './protocol.ts';
+import { uuidSchema } from './protocol.ts';
 
 /**
  * Relay tickets: compact JWS, ES256, minted by the backend with a key only it holds. The relay holds
@@ -14,8 +14,6 @@ const ES256_SIGNATURE_BYTES = 64;
 
 export const TICKET_ROLES = ['host', 'client', 'pair'] as const;
 export type TicketRole = (typeof TICKET_ROLES)[number];
-
-const uuidSchema = z.string().regex(UUID_PATTERN);
 
 const headerSchema = z
   .looseObject({

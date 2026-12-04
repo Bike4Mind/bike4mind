@@ -108,8 +108,24 @@ function toBuffer(data: RawData): Buffer {
 }
 
 function rejectUpgrade(socket: Duplex, status: number): void {
+  // Destroy only once the status line is flushed, or the peer sees a reset instead of the status.
+  socket.once('finish', () => socket.destroy());
   socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status] ?? ''}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
-  socket.destroy();
+}
+
+/** Close codes ws sends when it fails a connection for a peer's protocol violation. */
+function closeCodeForWsError(code: string | undefined): number {
+  if (code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH') return CloseCode.tooBig;
+  if (code === 'WS_ERR_INVALID_UTF8') return CloseCode.invalidPayload;
+  return CloseCode.protocolError;
+}
+
+function parseRequestUrl(raw: string | undefined): URL | undefined {
+  try {
+    return new URL(raw ?? '/', 'http://relay.invalid');
+  } catch {
+    return undefined;
+  }
 }
 
 export function createRelayServer(options: RelayServerOptions): RelayServer {
@@ -164,14 +180,15 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
     if (draining) return { ok: false, status: 503, reason: 'draining' };
     if (conns.size >= limits.maxConnections) return { ok: false, status: 503, reason: 'atCapacity' };
 
-    const url = new URL(req.url ?? '/', 'http://relay.invalid');
+    const url = parseRequestUrl(req.url);
+    if (!url) return { ok: false, status: 400, reason: 'badRequest' };
     let expectedHostId: string | undefined;
     let role: SocketRole;
     if (url.pathname === '/v1/host') {
       role = 'host';
     } else if (url.pathname === '/v1/client') {
       role = 'client';
-      expectedHostId = url.searchParams.get('hostId') ?? undefined;
+      expectedHostId = url.searchParams.get('hostId')?.toLowerCase();
       if (!expectedHostId || !UUID_PATTERN.test(expectedHostId))
         return { ok: false, status: 400, reason: 'badRequest' };
     } else {
@@ -236,7 +253,8 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
   // ---- lifecycle ----
 
   function closeConn(conn: Conn, code: number): void {
-    if (conn.closing) return;
+    // A socket the peer is already closing finishes on its own; onClose records the peer's code.
+    if (conn.closing || conn.ws.readyState !== conn.ws.OPEN) return;
     conn.closing = { code };
     detach(conn);
     conn.ws.close(code);
@@ -304,9 +322,7 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
     // ws reports a peer protocol violation (oversized or malformed frame) as an error, then closes.
     ws.on('error', (error: Error & { code?: string }) => {
       if (conn.closing) return;
-      conn.closing = {
-        code: error.code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH' ? CloseCode.tooBig : CloseCode.protocolError,
-      };
+      conn.closing = { code: closeCodeForWsError(error.code) };
       detach(conn);
     });
     ws.on('close', (peerCode: number) => onClose(conn, peerCode));
@@ -470,9 +486,10 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
       (claims.hostId ?? '') === conn.hostId &&
       claims.deviceId === conn.deviceId;
     if (!sameIdentity) return closeConn(conn, CloseCode.unauthorized);
-    if (replayGuard.consume(claims.jti, verifier.forgetAfterMs(claims)) !== 'ok') {
-      return closeConn(conn, CloseCode.unauthorized);
-    }
+    const consumed = replayGuard.consume(claims.jti, verifier.forgetAfterMs(claims));
+    if (consumed === 'replayed') return closeConn(conn, CloseCode.unauthorized);
+    // A full store is transient, not a verdict on the socket's identity.
+    if (consumed === 'full') return closeConn(conn, CloseCode.tryAgainLater);
     conn.reauthDeadline = now() + limits.reauthIntervalMs;
     send(conn, outbound.reauthOk());
   }

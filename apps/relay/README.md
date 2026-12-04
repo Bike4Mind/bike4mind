@@ -29,11 +29,13 @@ per account, or too many open sockets for the account), 503 (draining or at capa
 Compact JWS signed ES256 by the backend. The relay holds public keys only (one or more, for
 rotation). Claims: `sub` (account), `role` (`host` | `client` | `pair`), `hostId`, `deviceId`
 (client), `env` (must equal `RELAY_ENV`), `exp` (at most 60 s ahead), `jti` (single use), optional
-`nbf`. Client tickets must name the `hostId` in the query and carry a `deviceId`.
+`nbf`. Client tickets must name the `hostId` in the query and carry a `deviceId`. Host and device
+ids are UUIDs, compared case-insensitively.
 
 Each socket must send `{"t":"reauth","ticket":"..."}` with a fresh ticket for the same `sub`,
 `role`, `hostId` and `deviceId` at least every 25 minutes (answered with `{"t":"reauthOk"}`), or it
-is closed with 4401. That is how sign-out and account changes reach live sockets: the backend
+is closed with 4401 (or 1013, try again later, when the relay cannot record the ticket id right
+now). That is how sign-out and account changes reach live sockets: the backend
 stops minting.
 
 ## Messages

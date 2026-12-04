@@ -15,8 +15,10 @@ export const CloseCode = {
   normal: 1000,
   goingAway: 1001,
   protocolError: 1002,
+  invalidPayload: 1007,
   tooBig: 1009,
   internalError: 1011,
+  tryAgainLater: 1013,
   /** Reauth missing, late, invalid, or for another identity. */
   unauthorized: 4401,
   /** The host this client asked for is not connected, or left. */
@@ -36,7 +38,11 @@ export const MAX_CHANNEL_ID = 0xffff_ffff;
 const channelIdSchema = z.number().int().min(1).max(MAX_CHANNEL_ID);
 /** Lowercase or uppercase hex UUID, as `crypto.randomUUID()` and the backend produce. */
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const uuidSchema = z.string().regex(UUID_PATTERN);
+// Normalized to lowercase so routing keys and comparisons never depend on the sender's casing.
+export const uuidSchema = z
+  .string()
+  .regex(UUID_PATTERN)
+  .transform(value => value.toLowerCase());
 
 const pingMessage = z.object({ t: z.literal('ping') }).strict();
 const reauthMessage = z.object({ t: z.literal('reauth'), ticket: z.string().min(1) }).strict();
