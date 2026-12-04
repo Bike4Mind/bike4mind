@@ -1,13 +1,14 @@
 import { beforeAll, afterAll, beforeEach, describe, expect, it } from 'vitest';
 import mongoose from 'mongoose';
 import { KnowledgeType } from '@bike4mind/common';
-import { createMongoReplSet } from '../../__test__/createMongoServer';
+import { createMongoReplSet, settleAutoIndexBuilds } from '../../__test__/createMongoServer';
 import { FabFile, FabFileChunk, fabFileRepository, fabFileChunkRepository } from './FabFileModel';
 
 let server: Awaited<ReturnType<typeof createMongoReplSet>>;
 beforeAll(async () => {
   server = await createMongoReplSet();
   await mongoose.connect(server.getUri());
+  await settleAutoIndexBuilds(mongoose);
 });
 afterAll(async () => {
   await mongoose.disconnect();

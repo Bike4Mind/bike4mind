@@ -16,6 +16,7 @@ import { configureSecretsAtRest } from '@bike4mind/utils/security';
 import {
   createMongoReplSet,
   settleAutoIndexBuilds,
+  MONGO_TEST_TIMEOUT_MS,
 } from '../../../../packages/database/src/__test__/createMongoServer';
 
 const h = vi.hoisted(() => ({
@@ -74,7 +75,7 @@ let ownerId: string;
 let lakeId: string;
 configureSecretsAtRest(undefined);
 process.env.MEMORY_KEY_SECRET = 'fixture-memory-secret';
-vi.setConfig({ testTimeout: 60000, hookTimeout: 60000 });
+vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 beforeAll(async () => {
   server = await createMongoReplSet();
   await mongoose.connect(server.getUri());
