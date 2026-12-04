@@ -37,6 +37,7 @@ private struct BriefScreen: View {
         services.refreshWidgetPendingDecisions()
       }
       .onDisappear { model.cancel() }
+      .sensoryFeedback(trigger: model.hapticTrigger) { _, trigger in trigger?.haptic.feedback }
       .sheet(item: $editingFollowUp) { decision in
         FollowUpEditSheet(
           decision: decision, failure: { model.followUpFailure(for: decision) },

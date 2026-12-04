@@ -272,6 +272,7 @@ final class ChatViewModelApprovalTests: XCTestCase {
     XCTAssertFalse(state.offersDecision)
     let calls = await pending.calls
     XCTAssertEqual(calls.map(\.0), [expected])
+    XCTAssertEqual(model.hapticTrigger?.haptic, .finished)
   }
 
   func testAnExpiredAnswerIsFinalAndKeepsNoButtons() async {
@@ -280,6 +281,7 @@ final class ChatViewModelApprovalTests: XCTestCase {
     let state = model.approvalState(for: action, questID: "quest-1")
     XCTAssertEqual(state, .failed(.expired))
     XCTAssertFalse(state.offersDecision)
+    XCTAssertEqual(model.hapticTrigger?.haptic, .failed)
   }
 
   func testAnAlreadyResolvedAnswerIsFinal() async {
@@ -306,6 +308,7 @@ final class ChatViewModelApprovalTests: XCTestCase {
     await model.respond(to: action, questID: "quest-1", decision: .deny)
     let calls = await pending.calls
     XCTAssertEqual(calls.count, 1)
+    XCTAssertEqual(model.hapticTrigger?.sequence, 1, "a refused second answer does not tick again")
   }
 
   func testAReplacementActionStartsOpen() async {
@@ -320,5 +323,6 @@ final class ChatViewModelApprovalTests: XCTestCase {
     XCTAssertFalse(model.canAnswerApprovals)
     await model.respond(to: action, questID: "quest-1", decision: .approve)
     XCTAssertEqual(model.approvalState(for: action, questID: "quest-1"), .open)
+    XCTAssertNil(model.hapticTrigger)
   }
 }

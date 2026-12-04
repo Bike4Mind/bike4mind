@@ -335,6 +335,7 @@ final class BriefViewModelDecisionTests: XCTestCase {
     let fetchCount = await api.fetchCount
     XCTAssertEqual(fetchCount, 2)
     XCTAssertEqual(model.brief?.decisions.first?.approval?.state, .approved)
+    XCTAssertEqual(model.hapticTrigger?.haptic, .finished)
   }
 
   func testExpiredRefetchesAndShowsLapsedInsteadOfAFailure() async {
@@ -517,6 +518,7 @@ final class BriefViewModelOwnershipTests: XCTestCase {
     await first.value
     XCTAssertEqual(model.brief?.id, "b2")
     XCTAssertNil(model.approvalStates[decision.id])
+    XCTAssertNil(model.hapticTrigger, "a stale brief's answer does not tick")
     let fetches = await api.fetchCount
     XCTAssertEqual(fetches, 0)
   }

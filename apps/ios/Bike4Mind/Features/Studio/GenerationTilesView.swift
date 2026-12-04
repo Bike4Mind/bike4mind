@@ -43,6 +43,7 @@ struct GenerationTilesView: View {
       .padding(.vertical, Tokens.Spacing.s)
       .background(.bar)
       .accessibilityIdentifier("studio-generations")
+      .sensoryFeedback(trigger: tracker.completionTrigger) { _, trigger in trigger?.haptic.feedback }
     }
   }
 }

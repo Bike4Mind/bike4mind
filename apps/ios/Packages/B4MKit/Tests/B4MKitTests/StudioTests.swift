@@ -535,6 +535,27 @@ final class GenerationTrackerTests: XCTestCase {
     tracker.dismiss("v1")
     tracker.dismiss("img")
     XCTAssertEqual(tracker.generations.map(\.id), ["img"], "a running generation cannot be dismissed")
+    XCTAssertNil(tracker.completionTrigger, "a cancel does not tick")
+  }
+
+  func testCompletionTicksOnceWhenAGenerationSettles() {
+    let tracker = GenerationTracker(
+      api: FakeStudioAPI(), realtime: nil, store: MemoryGenerationStore(),
+      sleep: { _ in try await Task.sleep(for: .seconds(3600)) })
+    tracker.track(handle("v1"))
+    tracker.track(handle("v2"))
+
+    tracker.apply(GenerationStatus(phase: .running(progress: 0.3)), to: "v1")
+    tracker.apply(GenerationStatus(phase: .running(progress: 0.7)), to: "v1")
+    XCTAssertNil(tracker.completionTrigger, "progress is not a tick")
+
+    tracker.apply(GenerationStatus(phase: .succeeded), to: "v1")
+    XCTAssertEqual(tracker.completionTrigger, HapticTrigger(haptic: .finished, sequence: 1))
+    tracker.apply(GenerationStatus(phase: .succeeded), to: "v1")
+    XCTAssertEqual(tracker.completionTrigger?.sequence, 1, "a repeated terminal frame does not tick again")
+
+    tracker.apply(GenerationStatus(phase: .failed(.insufficientCredits)), to: "v2")
+    XCTAssertEqual(tracker.completionTrigger, HapticTrigger(haptic: .failed, sequence: 2))
   }
 
   func testAMissingGenerationIsForgotten() async {

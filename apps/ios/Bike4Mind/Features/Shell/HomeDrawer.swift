@@ -50,6 +50,7 @@ struct HomeDrawer: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
     .animation(.snappy(duration: 0.28), value: services.navigator.isDrawerOpen)
+    .sensoryFeedback(Haptic.tap.feedback, trigger: services.navigator.isDrawerOpen) { old, new in !old && new }
   }
 
   /// The edge grab strip would sit on top of pushed screens, where the left edge belongs to Back.
