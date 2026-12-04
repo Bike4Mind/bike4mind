@@ -5,6 +5,7 @@ import type { AppMenuAction, RendererErrorReport } from '@shared/appShell';
 import type { SpawnLocation } from '@shared/spawnLocation';
 import type { AccountSelection } from '@shared/account';
 import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth';
+import type { InstalledAppsSnapshot } from '@shared/installedApps';
 import type {
   ChatArtifactPublishProgress,
   ChatArtifactListQuery,
@@ -239,6 +240,17 @@ const api: DesktopApi = {
       const handler = (_event: unknown, serverId: string) => listener(serverId);
       ipcRenderer.on(IPC_CHANNELS.modelsInstalledChanged, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.modelsInstalledChanged, handler);
+    },
+  },
+  installedApps: {
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsList),
+    refresh: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsRefresh),
+    open: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsOpen, appId),
+    uninstall: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsUninstall, appId),
+    onChanged: listener => {
+      const handler = (_event: unknown, snapshot: InstalledAppsSnapshot) => listener(snapshot);
+      ipcRenderer.on(IPC_CHANNELS.installedAppsChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.installedAppsChanged, handler);
     },
   },
   auth: {

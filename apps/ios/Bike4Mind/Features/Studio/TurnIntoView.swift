@@ -175,6 +175,7 @@ private struct FrameGrabView: View {
         if duration > 0 {
           Slider(value: $position, in: 0...duration)
             .accessibilityLabel("Frame position")
+            .accessibilityValue(MediaAccessibility.positionValue(seconds: position, duration: duration))
             .accessibilityIdentifier("frame-grab-slider")
             .padding(.horizontal, Tokens.Spacing.m)
         }

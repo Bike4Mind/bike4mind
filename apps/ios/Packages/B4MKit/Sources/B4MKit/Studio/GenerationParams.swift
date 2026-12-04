@@ -123,6 +123,15 @@ public struct ParamControl: Identifiable, Hashable, Sendable {
     }
   }
 
+  /// The value as VoiceOver should read it: `label(for:)` with abbreviated units spelled out. Covers a discrete
+  /// duration too, whose options are labelled "<n>s" by `ParamControls`.
+  public func spokenValue(for value: ParamValue) -> String {
+    if case (.duration, .number(let seconds)) = (key, value) {
+      return seconds == 1 ? "1 second" : "\(Self.format(seconds)) seconds"
+    }
+    return label(for: value)
+  }
+
   static func format(_ number: Double) -> String {
     number == number.rounded() ? String(Int(number)) : String(number)
   }
@@ -171,8 +180,11 @@ public struct GenerationParams: Hashable, Codable, Sendable {
   }
 
   /// "16:9 \u{00B7} 8s \u{00B7} 1080p \u{00B7} seed 42" for the changed values, in panel order; nil when nothing changed.
-  public func summary(controls: [ParamControl]) -> String? {
-    let parts = controls.compactMap { control in values[control.key].map { control.label(for: $0) } }
+  /// `spoken` builds it from `spokenValue(for:)` instead, for VoiceOver.
+  public func summary(controls: [ParamControl], spoken: Bool = false) -> String? {
+    let parts = controls.compactMap { control in
+      values[control.key].map { spoken ? control.spokenValue(for: $0) : control.label(for: $0) }
+    }
     return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
   }
 }
