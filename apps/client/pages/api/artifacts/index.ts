@@ -156,14 +156,31 @@ const handler = baseApi({
         return res.status(403).json({ error: ARTIFACTS_DISABLED_ERROR });
       }
 
-      const result = await artifactService.create(userId, validatedData, {
-        assertSourceRefsAccessible: createArtifactSourceRefsGuard(user),
-        db: {
-          artifacts: artifactRepository as any,
-          artifactContents: artifactContentRepository as any,
-          artifactVersions: artifactVersionRepository as any,
-        },
-      });
+      let result;
+      try {
+        result = await artifactService.create(userId, validatedData, {
+          assertSourceRefsAccessible: createArtifactSourceRefsGuard(user),
+          db: {
+            artifacts: artifactRepository as any,
+            artifactContents: artifactContentRepository as any,
+            artifactVersions: artifactVersionRepository as any,
+          },
+        });
+      } catch (err: unknown) {
+        // Every open client of a notebook saves the same reply under the same id (see
+        // getArtifactTimestamp), so a duplicate id means another client already saved it.
+        const isDuplicate =
+          typeof err === 'object' && err !== null && 'code' in err && (err as { code: unknown }).code === 11000;
+        if (!isDuplicate || !validatedData.id) {
+          throw err;
+        }
+        const existing = await artifactRepository.findOne({ id: validatedData.id });
+        if (existing && existing.userId === userId && !existing.deletedAt) {
+          return res.status(200).json({ artifact: existing });
+        }
+        // Someone else's row, or the winning write has not reached the artifact row yet.
+        return res.status(409).json({ error: 'An artifact with this id already exists' });
+      }
 
       return res.status(201).json(result);
     })
