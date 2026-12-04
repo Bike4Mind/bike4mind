@@ -792,6 +792,7 @@ export function useSendMessage({
       skipAutoOffers,
       activeSurface: sessionToSend?.surface,
       deniedTools: effectiveDisabledTools(currentSession),
+      sessionId: sessionToSend?.id,
     });
     if (refused) {
       setSubmitting(false);
