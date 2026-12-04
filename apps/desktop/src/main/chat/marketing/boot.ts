@@ -75,6 +75,19 @@ async function probe(fetchImpl: typeof fetch, url: string, signal: AbortSignal):
   }
 }
 
+/** A failed kill must not replace the boot error that caused it, so it is only logged. */
+async function killQuietly(
+  background: Pick<BackgroundProcessRegistry, 'kill'>,
+  processId: string,
+  sessionId: string
+): Promise<void> {
+  try {
+    await background.kill(processId, sessionId);
+  } catch {
+    console.warn(`MARKETING: could not stop the app process ${processId}`);
+  }
+}
+
 function lastLines(text: string, count: number): string {
   return text.trimEnd().split(/\r?\n/).slice(-count).join('\n');
 }
@@ -123,11 +136,11 @@ export async function bootProductApp(input: BootProductAppInput): Promise<Booted
       signal.throwIfAborted();
     }
   } catch (error) {
-    await background.kill(processId, sessionId);
+    await killQuietly(background, processId, sessionId);
     throw error;
   }
   if (!ready) {
-    await background.kill(processId, sessionId);
+    await killQuietly(background, processId, sessionId);
     const tail = lastLines(background.tail(processId, sessionId, TAIL_CHARS) ?? '', TAIL_LINES);
     throw new Error(
       [`The app did not answer at ${readyUrl} within ${timeoutSec} s; it was stopped.`, tail]

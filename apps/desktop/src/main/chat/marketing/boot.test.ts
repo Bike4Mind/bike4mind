@@ -168,6 +168,22 @@ describe('bootProductApp', () => {
     expect(runCommand).not.toHaveBeenCalledWith('pnpm seed:demo', expect.anything(), expect.anything());
   });
 
+  it('keeps the original error when killing the process also fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { input, background, runCommand } = harness({ answersFromProbe: 2 });
+    runCommand.mockImplementation(async (command: string) => {
+      if (command === COMMANDS.seed) throw new Error('seed exited with 1');
+    });
+    background.kill.mockRejectedValue(new Error('kill failed'));
+
+    await expect(bootProductApp(input)).rejects.toThrow('seed exited with 1');
+    const timeout = harness({ output: 'last words' });
+    timeout.background.kill.mockRejectedValue(new Error('kill failed'));
+    await expect(bootProductApp(timeout.input)).rejects.toThrow(/did not answer[\s\S]*last words/);
+    expect(warn).toHaveBeenCalledWith('MARKETING: could not stop the app process p1');
+    warn.mockRestore();
+  });
+
   it('kills the process when the seed fails', async () => {
     const { input, background, runCommand } = harness({ answersFromProbe: 2 });
     runCommand.mockImplementation(async (command: string) => {
@@ -263,7 +279,7 @@ function textOutsideFill(page: LoginPage): string {
 describe('performFormLogin', () => {
   const login = { appUrl: APP_URL, path: '/login', user: USER, password: PASSWORD };
 
-  it('passes credentials as script arguments, never inside the script text', async () => {
+  it('hands the values only to fill, never to navigate, evaluate or press', async () => {
     const page = loginPage({ afterSubmit: `${APP_URL}/notes` });
 
     await performFormLogin(page, login);

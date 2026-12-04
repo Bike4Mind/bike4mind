@@ -163,6 +163,8 @@ class ElectronPage implements BrowserPage {
   private fixedViewport: ViewportSize | null = null;
   /** Where the pane last asked for this page, so releasing a fixed viewport can put it back. */
   private placement: { window: BrowserWindow; bounds: BrowserPaneBounds } | undefined;
+  /** A pane hold that arrived (or was in force) during a fixed viewport, re-applied when it is released. */
+  private holdDeferred = false;
   /**
    * Live screenshots using the debugger, and whether they own its attachment. A timeout
    * releases only its own use so overlapping captures can finish within their deadlines.
@@ -322,6 +324,7 @@ class ElectronPage implements BrowserPage {
   showIn(window: BrowserWindow, bounds: BrowserPaneBounds): void {
     if (this.gone || window.isDestroyed()) return;
     this.placement = { window, bounds };
+    this.holdDeferred = false;
     // A capture at a fixed size owns the view until setViewport(null); the pane gets it back then.
     if (this.fixedViewport) return;
     this.moveTo(window);
@@ -335,7 +338,11 @@ class ElectronPage implements BrowserPage {
    * to the parked viewport and back for every menu, and {@link still} captures it as it looked.
    */
   hold(): void {
-    if (this.gone || this.fixedViewport) return;
+    if (this.gone) return;
+    if (this.fixedViewport) {
+      this.holdDeferred = true;
+      return;
+    }
     this.view.setVisible(false);
     this.held = true;
   }
@@ -343,6 +350,7 @@ class ElectronPage implements BrowserPage {
   /** Take the view back out of the app window, at the size every tool has always seen. */
   park(): void {
     this.held = false;
+    this.holdDeferred = false;
     this.placement = undefined;
     if (this.host.isDestroyed()) {
       this.detach();
@@ -358,6 +366,7 @@ class ElectronPage implements BrowserPage {
   async setViewport(size: ViewportSize | null): Promise<void> {
     if (this.gone) return;
     if (size) {
+      if (!this.fixedViewport) this.holdDeferred = this.held;
       this.fixedViewport = { width: size.width, height: size.height };
       this.held = false;
       this.moveTo(this.host);
@@ -368,7 +377,9 @@ class ElectronPage implements BrowserPage {
     this.fixedViewport = null;
     const placement = this.placement;
     if (placement) {
+      const hold = this.holdDeferred;
       this.showIn(placement.window, placement.bounds);
+      if (hold) this.hold();
       return;
     }
     this.view.setBounds({ x: 0, y: 0, ...VIEWPORT });

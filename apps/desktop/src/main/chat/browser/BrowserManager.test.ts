@@ -1538,4 +1538,17 @@ describe('BrowserManager fixed viewport', () => {
     expect(window.children.has(view)).toBe(true);
     expect(view?.bounds).toEqual({ ...paneBounds, width: 600 });
   });
+
+  it('keeps a pane hold that arrived during the fixed viewport once it is released', async () => {
+    const window = new BrowserWindow();
+    const tab = await openTab();
+    const view = contents.views.at(-1);
+    manager.setPane(window, 's', paneBounds);
+
+    await tab.setViewport({ width: 1080, height: 1920 });
+    manager.setPane(window, 's', null);
+    await tab.setViewport(null);
+
+    expect(view).toMatchObject({ visible: false, bounds: paneBounds });
+  });
 });
