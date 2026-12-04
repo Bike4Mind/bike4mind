@@ -101,3 +101,6 @@ onlyBuiltDependencies:
 patchedDependencies:
   "@mui/joy@5.0.0-beta.52": "patches/@mui__joy@5.0.0-beta.52.patch"
   "@serwist/turbopack@9.5.3": "patches/@serwist__turbopack@9.5.3.patch"
+  # Next sends body-parse errors (bad JSON, oversize body) as plain text; this makes them the
+  # shared JSON error envelope. See b4m-core/common/src/api-contract/CONVENTIONS.md.
+  "next@16.4.5": "patches/next@16.4.5.patch"
