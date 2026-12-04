@@ -813,8 +813,12 @@ export function PublishShareModal({
 
   const reloadAgentGrant = async (publicId: string): Promise<void> => {
     const toggles = agentToggles.current;
+    const revision = gateRevision.current;
     const state = await getPublishedManageState(publicId).catch(() => null);
-    if (state && toggles === agentToggles.current) setAgentGrant(state.agentUpdatePermission);
+    // A flip or a reopen that landed while this read was out is newer than what it returned.
+    if (state && toggles === agentToggles.current && revision === gateRevision.current) {
+      setAgentGrant(state.agentUpdatePermission);
+    }
   };
 
   // No-sign-in link (`/a/<token>`): mint on demand, rotate (revokes old links), or revoke.

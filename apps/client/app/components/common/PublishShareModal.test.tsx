@@ -2246,19 +2246,21 @@ describe('PublishShareModal - standing permission for agent updates', () => {
     });
     apiPut.mockReset().mockResolvedValue({ data: {} });
     apiDelete.mockReset().mockResolvedValue({ data: {} });
-    render(
-      <Wrapper>
-        <PublishShareModal
-          open
-          onClose={() => {}}
-          publish={vi.fn()}
-          title="A page"
-          resolvePublished={() => Promise.resolve(live)}
-        />
-      </Wrapper>
-    );
+    const view = render(modal(true));
     await screen.findByTestId('publish-share-url');
+    return view;
   };
+  const modal = (open: boolean) => (
+    <Wrapper>
+      <PublishShareModal
+        open={open}
+        onClose={() => {}}
+        publish={vi.fn()}
+        title="A page"
+        resolvePublished={() => Promise.resolve(live)}
+      />
+    </Wrapper>
+  );
 
   it('is not offered before the page is published', () => {
     render(
@@ -2343,6 +2345,43 @@ describe('PublishShareModal - standing permission for agent updates', () => {
       expect(apiGet.mock.calls.filter(([url]) => !String(url).endsWith('/share-token'))).toHaveLength(3)
     );
     expect(toggle().checked).toBe(true);
+  });
+
+  // Seed read grants at organization; the post-mint read waits on `answer`; any later read has no grant.
+  const heldMintRead = () => {
+    let answer!: () => void;
+    let reads = 0;
+    const held = new Promise(resolve => (answer = () => resolve(manageState({ visibility: 'organization' }))));
+    const seed = () => {
+      reads += 1;
+      if (reads === 1) return Promise.resolve(manageState({ visibility: 'organization' }));
+      return reads === 2 ? held : Promise.resolve(manageState(null));
+    };
+    return { seed, answer: () => answer() };
+  };
+
+  it('keeps a flip made while the post-mint read was out', async () => {
+    const { seed, answer } = heldMintRead();
+    await renderWithGrant({ visibility: 'organization' }, seed);
+    await waitFor(() => expect(toggle().checked).toBe(true));
+    await mintLink();
+    fireEvent.click(toggle());
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledWith(permissionUrl));
+    await act(async () => answer());
+    expect(toggle().checked).toBe(false);
+  });
+
+  it('drops a post-mint read that a reopen overtook', async () => {
+    const { seed, answer } = heldMintRead();
+    const { rerender } = await renderWithGrant({ visibility: 'organization' }, seed);
+    await waitFor(() => expect(toggle().checked).toBe(true));
+    await mintLink();
+    rerender(modal(false));
+    rerender(modal(true));
+    await screen.findByTestId('publish-share-url');
+    await waitFor(() => expect(toggle().checked).toBe(false));
+    await act(async () => answer());
+    expect(toggle().checked).toBe(false);
   });
 
   it("shows the server's reason when it refuses a grant", async () => {
