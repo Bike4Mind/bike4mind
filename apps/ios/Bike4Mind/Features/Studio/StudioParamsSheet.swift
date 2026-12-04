@@ -91,9 +91,10 @@ private struct ChoiceRow: View {
         .accessibilityLabel(control.spokenValue(for: only.value))
         .accessibilityIdentifier("studio-param-\(control.key.rawValue)")
     } else if options.count <= 4 && control.defaultValue != nil {
-      picker.pickerStyle(.segmented)
+      // UIKit-backed segments and the collapsed menu button read the visible option text, not the
+      // item's accessibilityLabel, so both carry the spoken selection as their value.
+      picker.pickerStyle(.segmented).accessibilityValue(spokenSelection)
     } else {
-      // The collapsed menu button reads the selection's visible text, not the item's accessibilityLabel.
       picker.pickerStyle(.menu).accessibilityValue(spokenSelection)
     }
   }
