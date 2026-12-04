@@ -2063,7 +2063,7 @@ describe('POST /api/chat (integration - wait path promptDetails exposure)', () =
       const { req, res } = fire({ body: { message: 'hello', sessionId: 'sess-1', wait: true } });
       await handler(req, res);
       expectTimeoutResponse(res);
-      expect(mockReleaseReservedCredits).toHaveBeenCalledWith('quest-2', expect.anything());
+      expect(mockReleaseReservedCredits).toHaveBeenCalledWith('quest-2', expect.anything(), 'abandoned');
       expect(mockSendStatusUpdate).toHaveBeenCalledWith(
         expect.objectContaining({ status: 'done' }),
         null,

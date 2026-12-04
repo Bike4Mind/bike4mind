@@ -82,8 +82,13 @@ export type AdminAssistantBudgetHold = {
   holdUsd: number;
   /** Charges the turn's actual cost (at most the hold), releases the rest and records the turn. */
   settle(usage: AdminAssistantTurnUsage): Promise<void>;
-  /** Nothing was spent: releases the whole hold and the turn's call. */
+  /** Nothing reached the provider: releases the whole hold and the turn's call. */
   release(): Promise<void>;
+  /**
+   * A provider call may have run but the turn ends without settling (a stuck or failed turn): keeps the
+   * whole hold charged and records the turn with its cost unknown, so the spend can only be over-counted.
+   */
+  abandon(): Promise<void>;
 };
 
 export type AdminAssistantBudgetPlan = {
@@ -104,6 +109,12 @@ export type AdminAssistantBudget = {
   /** Null when the platform does not pay for the assistant (adminAiConfig): the turn bills as usual. */
   open(input: { userId: string }): Promise<AdminAssistantBudgetPlan | null>;
 };
+
+/**
+ * Why a hold is freed without settling: `unspent` when no provider call can have run, `abandoned` when
+ * one may have (the platform then keeps the whole hold, since it has nothing to bill a late settlement to).
+ */
+export type ChatHoldRelease = 'unspent' | 'abandoned';
 
 /** What a payer refuses a turn with: the message shown in the reply, and the quest error code it lands with. */
 export type ChatPayerRefusal = { message: string; code: QuestErrorCode };
@@ -154,7 +165,7 @@ type ChatPayerOperations = {
    * The turn ends without settling (refunded, aborted, refused after checkCanAfford): frees anything
    * checkCanAfford held outside the balance. Called after the balance refund; a no-op for credit payers.
    */
-  releaseHold(): Promise<void>;
+  releaseHold(release: ChatHoldRelease): Promise<void>;
 };
 
 export type ChatPayerDeps = {
@@ -376,8 +387,10 @@ function platformPayer(deps: ChatPayerDeps, plan: AdminAssistantBudgetPlan): Pla
         questId: entry.questId,
       });
     },
-    releaseHold: async () => {
-      await takeHold()?.release();
+    releaseHold: async release => {
+      const releasing = takeHold();
+      if (!releasing) return;
+      await (release === 'unspent' ? releasing.release() : releasing.abandon());
     },
   };
 }

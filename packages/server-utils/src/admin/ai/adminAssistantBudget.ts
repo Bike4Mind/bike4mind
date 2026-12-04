@@ -141,5 +141,16 @@ function holdFor(
       });
     },
     release: () => reservation.refund(),
+    abandon: async () => {
+      await reservation.fail();
+      await record({
+        outcome: 'turn',
+        calls: 1,
+        knownCostUsd: 0,
+        costUnknown: true,
+        startedAt,
+        finishedAt: new Date(),
+      });
+    },
   };
 }
