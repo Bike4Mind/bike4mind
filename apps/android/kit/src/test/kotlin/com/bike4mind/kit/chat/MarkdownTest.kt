@@ -9,6 +9,7 @@ import com.bike4mind.kit.chat.MarkdownBlock.ListMarker
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class MarkdownTest {
     private fun split(source: String) = MarkdownBlock.split(source)
@@ -117,6 +118,57 @@ class MarkdownTest {
             "//example.com",
             "/relative",
             "https://exa mple.com",
+            "https://user@",
+            "https://example.com:8o80/",
+            "https://[::1/",
         ).forEach { assertNull(MarkdownInline.webPage(it), it) }
+    }
+
+    @Test
+    fun webPageAcceptsHostsJavaNetUriRejects() {
+        listOf(
+            "https://my_host.example.com/a",
+            "https://b\u00fccher.example/",
+            "https://example.com/a|b",
+            "https://user@example.com:8080/x",
+            "https://[::1]:8080/",
+        ).forEach { assertEquals(it, MarkdownInline.webPage(it), it) }
+    }
+
+    @Test
+    fun aDelimiterInsideALinkTargetDoesNotCloseEmphasis() =
+        assertEquals(
+            listOf(Italic(listOf(Text("see "), Link(listOf(Text("x")), "https://a.com/p*q")))),
+            MarkdownInline.parse("*see [x](https://a.com/p*q)*"),
+        )
+
+    @Test
+    fun aCodeSpanBindsTighterThanALink() =
+        assertEquals(listOf(Text("[a "), Code("b](https://a.com) c")), MarkdownInline.parse("[a `b](https://a.com) c`"))
+
+    @Test
+    fun unclosedOpenersParseInLinearSteps() {
+        listOf("*a ", "_a ", "**a ", "[", "[a](", "`a ", "``a`", "[a]", "*[a](").forEach { unit ->
+            val small = MarkdownInline.parseCountingSteps(unit.repeat(2_000))
+            val large = MarkdownInline.parseCountingSteps(unit.repeat(16_000))
+            val length = unit.length * 16_000
+            // 8x the input: quadratic parsing takes about 64x the steps, linear about 8x at a few steps a char.
+            assertTrue(large.second <= small.second * 10, "'$unit': ${small.second} -> ${large.second} steps")
+            assertTrue(large.second <= 30L * length, "'$unit': ${large.second} steps for $length chars")
+        }
+    }
+
+    @Test
+    fun deepNestingIsCappedRatherThanRecursedWithoutBound() {
+        fun depth(spans: List<InlineSpan>): Int = spans.maxOfOrNull { span ->
+            when (span) {
+                is Bold -> 1 + depth(span.children)
+                is Italic -> 1 + depth(span.children)
+                is Link -> 1 + depth(span.label)
+                else -> 0
+            }
+        } ?: 0
+        val spans = MarkdownInline.parse("[".repeat(20_000) + "a" + "](https://a.com)".repeat(20_000))
+        assertEquals(MarkdownInline.MAX_NESTING + 1, depth(spans))
     }
 }

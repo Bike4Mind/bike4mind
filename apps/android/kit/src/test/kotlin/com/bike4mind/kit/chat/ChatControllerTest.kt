@@ -283,6 +283,48 @@ class ChatControllerTest {
     }
 
     @Test
+    fun aRefusedTurnRetryStaysRetryable() = runTest {
+        val backend = FakeBackend().apply {
+            transcript = listOf(failedTurn())
+            receipt = ChatReceipt.Refused("insufficient_credits", "Out of credits")
+        }
+        val chat = controller(backend, sessionId = "s1")
+        runCurrent()
+
+        chat.retryTurn("q-failed")
+        runCurrent()
+        assertEquals(ChatError.Refused("insufficient_credits", "Out of credits"), chat.state.value.error)
+        assertTrue(chat.state.value.retriedTurnIds.isEmpty())
+        assertTrue(chat.state.value.canRetryTurn("q-failed"))
+
+        backend.receipt = ChatReceipt.Accepted("q2", "s1")
+        chat.retryTurn("q-failed")
+        runCurrent()
+        assertEquals(listOf("Hi", "Hi"), backend.sent.map { it.first })
+        assertEquals(listOf("q-failed", "q2"), chat.state.value.turns.map { it.id })
+        assertFalse(chat.state.value.canRetryTurn("q-failed"))
+    }
+
+    @Test
+    fun aFailedAgentRunIsNotRetriedAsAChatTurn() = runTest {
+        val backend = FakeBackend().apply { polled = Quest("q-run", "s1", "Audit this", null, QuestStatus.STOPPED, "message", null) }
+        val chat = agentController(backend, FakeRuns(), "s1")
+
+        chat.setSendsAsAgentRun(true)
+        chat.send("Audit this")
+        runCurrent()
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertTrue(chat.state.value.turns.single().failed)
+        assertFalse(chat.state.value.canRetryTurn("q-run"))
+
+        chat.retryTurn("q-run")
+        runCurrent()
+        assertTrue(backend.sent.isEmpty())
+        assertEquals(listOf("q-run"), chat.state.value.turns.map { it.id })
+    }
+
+    @Test
     fun aRetriedTurnThatCannotBeSentBecomesAFailedSend() = runTest {
         val backend = FakeBackend().apply {
             transcript = listOf(failedTurn())

@@ -1,5 +1,9 @@
 package com.bike4mind.app.ui
 
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ResolveInfo
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,6 +19,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.text.LinkAnnotation
 import com.bike4mind.kit.chat.ChatState
 import com.bike4mind.kit.chat.FailedSend
@@ -27,6 +32,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -147,6 +154,29 @@ class ChatTurnTest {
         compose.onNodeWithTag("chat-failed-send-retry-btn").performClick()
 
         assertEquals(1, retries)
+    }
+
+    @Test
+    fun aReplyLinkTappedInATurnOpensInTheBrowser() {
+        val app = RuntimeEnvironment.getApplication()
+        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
+        val browser = ResolveInfo().apply { activityInfo = ActivityInfo().apply { packageName = "com.example.browser"; name = "Browser" } }
+        shadowOf(app.packageManager).addResolveInfoForIntent(probe, browser)
+        show(quest(prompt = "Docs?", reply = "See [the docs](https://example.com/docs)."))
+
+        compose.onNode(inAssistant("See the docs")).performFirstLinkClick()
+
+        val opened = shadowOf(app).nextStartedActivity
+        assertEquals(Uri.parse("https://example.com/docs"), opened.data)
+        assertEquals("com.example.browser", opened.`package`)
+    }
+
+    @Test
+    fun aFailedAgentRunTurnOffersNoRetry() {
+        show(failedTurn(), ChatState(sessionId = "s1", agentRunTurnIds = setOf("q1")))
+
+        compose.onNodeWithTag("chat-failed-turn").assertExists()
+        compose.onAllNodesWithTag("chat-failed-turn-retry-btn").assertCountEquals(0)
     }
 
     @Test

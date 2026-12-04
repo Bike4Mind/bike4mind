@@ -53,7 +53,7 @@ import com.bike4mind.kit.chat.MarkdownInline
 @Composable
 fun MarkdownReply(source: String, modifier: Modifier = Modifier, onOpenLink: ((String) -> Unit)? = null) {
     val context = LocalContext.current
-    val open = onOpenLink ?: { url: String -> openInCustomTab(context, url) }
+    val open = remember(onOpenLink, context) { onOpenLink ?: { url: String -> openInCustomTab(context, url) } }
     val blocks = remember(source) { MarkdownBlock.split(source) }
     val dark = isSystemInDarkTheme()
     val colors = BrandTokens.Colors
@@ -61,14 +61,27 @@ fun MarkdownReply(source: String, modifier: Modifier = Modifier, onOpenLink: ((S
     val accent = colors.accent.pick(dark)
     val codeFill = colors.codeSurface.pick(dark)
     val body = MaterialTheme.typography.bodyLarge.copy(color = ink)
-    fun inline(text: String) = inlineText(MarkdownInline.parse(text), accent, codeFill, open)
+    // Parsed once per reply text and theme rather than on every recomposition.
+    val inlines = remember(blocks, accent, codeFill, open) {
+        blocks.map { block ->
+            val text = when (block) {
+                is MarkdownBlock.Prose -> block.text
+                is MarkdownBlock.Heading -> block.text
+                is MarkdownBlock.ListItem -> block.text
+                is MarkdownBlock.Quote -> block.text
+                MarkdownBlock.Rule, is MarkdownBlock.Code -> null
+            }
+            text?.let { inlineText(MarkdownInline.parse(it), accent, codeFill, open) }
+        }
+    }
+    fun inline(index: Int) = inlines[index] ?: AnnotatedString("")
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-        for (block in blocks) {
+        for ((index, block) in blocks.withIndex()) {
             when (block) {
-                is MarkdownBlock.Prose -> Text(inline(block.text), style = body)
+                is MarkdownBlock.Prose -> Text(inline(index), style = body)
                 is MarkdownBlock.Heading -> Text(
-                    inline(block.text),
+                    inline(index),
                     style = headingStyle(block.level).copy(color = ink, fontWeight = FontWeight.SemiBold),
                     modifier = Modifier.semantics { heading() }.testTag("message-heading"),
                 )
@@ -81,11 +94,11 @@ fun MarkdownReply(source: String, modifier: Modifier = Modifier, onOpenLink: ((S
                         is MarkdownBlock.ListMarker.Number -> m.label
                     }
                     Text(marker, style = body)
-                    Text(inline(block.text), style = body)
+                    Text(inline(index), style = body)
                 }
                 is MarkdownBlock.Quote -> Row(modifier = Modifier.height(IntrinsicSize.Min).testTag("message-quote")) {
                     Box(Modifier.width(3.dp).fillMaxHeight().background(colors.divider.pick(dark)))
-                    Text(inline(block.text), style = body.copy(fontStyle = FontStyle.Italic), modifier = Modifier.padding(start = Spacing.m))
+                    Text(inline(index), style = body.copy(fontStyle = FontStyle.Italic), modifier = Modifier.padding(start = Spacing.m))
                 }
                 MarkdownBlock.Rule -> HorizontalDivider(color = colors.divider.pick(dark))
                 is MarkdownBlock.Code -> Surface(

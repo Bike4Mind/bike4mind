@@ -134,7 +134,7 @@ internal fun Turn(
                 reason = turn.errorCode?.let { stringResource(R.string.chat_reply_failed_code, it) } ?: stringResource(R.string.chat_reply_failed),
                 retryEnabled = !chat.sending,
                 // Retry resends the prompt, so a failed turn without one has nothing to send.
-                onRetry = onRetry.takeIf { !turn.prompt.isNullOrBlank() && turn.id !in chat.retriedTurnIds },
+                onRetry = onRetry.takeIf { !turn.prompt.isNullOrBlank() && chat.canRetryTurn(turn.id) },
                 modifier = Modifier.testTag("chat-failed-turn"),
                 retryTag = "chat-failed-turn-retry-btn",
             )

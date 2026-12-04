@@ -1,7 +1,5 @@
 package com.bike4mind.kit.chat
 
-import java.net.URI
-import java.net.URISyntaxException
 
 /**
  * A reply split into block constructs (headings, list items, quotes, rules, fenced code) so each renders as its own
@@ -173,174 +171,300 @@ sealed interface InlineSpan {
 }
 
 object MarkdownInline {
-    fun parse(text: String): List<InlineSpan> = parse(text, 0, text.length)
+    /** Spans nested deeper than this render as literal text, bounding the recursion here and in any renderer. */
+    internal const val MAX_NESTING = 16
+
+    fun parse(text: String): List<InlineSpan> = Parser(text).parse(0, text.length, 0)
+
+    /** [parse] plus the number of parser steps it took, for the linear-time test. */
+    internal fun parseCountingSteps(text: String): Pair<List<InlineSpan>, Long> {
+        val parser = Parser(text)
+        return parser.parse(0, text.length, 0) to parser.steps
+    }
 
     /**
      * The link target to open, or null when the link must not open at all. Model output is steerable by whatever
      * content the model read and link text hides the target, so only http/https pages with a host open; every other
      * scheme (javascript:, intent:, file:, mailto:, ...) renders as its label only. Twin of iOS TranscriptLinkPolicy.
+     * The authority is read by hand: java.net.URI reports no host for underscores or non-ASCII names and rejects
+     * characters such as `|` that browsers accept.
      */
     fun webPage(url: String): String? {
-        val uri = try {
-            URI(url.trim())
-        } catch (malformed: URISyntaxException) {
-            return null
-        }
-        val scheme = uri.scheme?.lowercase() ?: return null
+        val target = url.trim()
+        if (target.any { it.isWhitespace() || it.isISOControl() }) return null
+        val colon = target.indexOf(':')
+        if (colon <= 0) return null
+        val scheme = target.substring(0, colon).lowercase()
         if (scheme != "http" && scheme != "https") return null
-        return if (uri.host.isNullOrEmpty()) null else uri.toString()
-    }
-
-    private fun parse(s: String, start: Int, end: Int): List<InlineSpan> {
-        val spans = mutableListOf<InlineSpan>()
-        val buf = StringBuilder()
-        fun flush() {
-            if (buf.isNotEmpty()) spans += InlineSpan.Text(buf.toString())
-            buf.clear()
-        }
-        var i = start
-        while (i < end) {
-            val c = s[i]
-            when {
-                c == '\\' && i + 1 < end && s[i + 1] in ESCAPABLE -> {
-                    buf.append(s[i + 1])
-                    i += 2
-                }
-                c == '`' -> {
-                    val run = s.runLength(i, end, '`')
-                    val close = findRun(s, i + run, end, '`', run)
-                    if (close < 0) {
-                        buf.append(s, i, i + run)
-                        i += run
-                    } else {
-                        flush()
-                        val body = s.substring(i + run, close)
-                        val padded = body.length >= 2 && body.startsWith(' ') && body.endsWith(' ') && body.isNotBlank()
-                        spans += InlineSpan.Code(if (padded) body.substring(1, body.length - 1) else body)
-                        i = close + run
-                    }
-                }
-                c == '[' -> {
-                    val link = link(s, i, end)
-                    if (link == null) {
-                        buf.append(c)
-                        i++
-                    } else {
-                        flush()
-                        spans += InlineSpan.Link(parse(s, i + 1, link.labelEnd), link.url)
-                        i = link.next
-                    }
-                }
-                c == '*' || c == '_' -> {
-                    val width = if (i + 1 < end && s[i + 1] == c) 2 else 1
-                    val close = emphasisClose(s, i, end, c, width)
-                    if (close < 0) {
-                        buf.append(s, i, i + width)
-                        i += width
-                    } else {
-                        flush()
-                        val inner = parse(s, i + width, close)
-                        spans += if (width == 2) InlineSpan.Bold(inner) else InlineSpan.Italic(inner)
-                        i = close + width
-                    }
-                }
-                else -> {
-                    buf.append(c)
-                    i++
-                }
+        if (!target.startsWith("//", colon + 1)) return null
+        val authorityStart = colon + 3
+        val authorityEnd = target.indexOfAny(charArrayOf('/', '?', '#'), authorityStart).let { if (it < 0) target.length else it }
+        val authority = target.substring(authorityStart, authorityEnd)
+        if ('\\' in authority) return null
+        val hostAndPort = authority.substringAfterLast('@')
+        val host = if (hostAndPort.startsWith("[")) {
+            hostAndPort.substringBefore(']', missingDelimiterValue = "").removePrefix("[").also {
+                val rest = hostAndPort.substringAfter(']', missingDelimiterValue = "")
+                if (rest.isNotEmpty() && !rest.matches(PORT)) return null
             }
+        } else {
+            val portAt = hostAndPort.lastIndexOf(':')
+            if (portAt >= 0 && !hostAndPort.substring(portAt).matches(PORT)) return null
+            if (portAt >= 0) hostAndPort.substring(0, portAt) else hostAndPort
         }
-        flush()
-        return spans
+        return if (host.isEmpty()) null else target
     }
 
     private class LinkMatch(val labelEnd: Int, val url: String, val next: Int)
 
-    /** `[label](url)` or `[label](url "title")`; nested brackets in the label are balanced. */
-    private fun link(s: String, open: Int, end: Int): LinkMatch? {
-        var depth = 0
-        var i = open
-        var labelEnd = -1
-        while (i < end) {
-            when (s[i]) {
-                '\\' -> i++
-                '[' -> depth++
-                ']' -> if (--depth == 0) {
-                    labelEnd = i
-                    break
-                }
-            }
-            i++
-        }
-        if (labelEnd < 0 || labelEnd + 1 >= end || s[labelEnd + 1] != '(') return null
-        // Balanced parentheses stay in the target, as in https://en.wikipedia.org/wiki/Bike_(disambiguation).
-        var parens = 0
-        var close = -1
-        for (j in labelEnd + 2 until end) {
-            if (s[j] == '(') parens++
-            if (s[j] == ')' && parens-- == 0) {
-                close = j
-                break
-            }
-        }
-        if (close < 0) return null
-        val target = s.substring(labelEnd + 2, close).trim().split(' ', '\t').first().removeSurrounding("<", ">")
-        if (target.isEmpty()) return null
-        return LinkMatch(labelEnd, target, close + 1)
-    }
-
     /**
-     * The index of the closing delimiter, or -1. The opener must not be followed by whitespace and the closer must not
-     * follow it; `_` must not sit inside a word on either side, so snake_case stays literal.
+     * Linear in the text. Escapes, code spans and bracket and paren pairs are resolved in one pass up front; within each
+     * nesting level a next-closer table per delimiter answers every emphasis opener in O(1), so an unclosed `*`, `[`
+     * or `[x](` never rescans the rest of the text. Nesting stops at [MAX_NESTING] levels.
      */
-    private fun emphasisClose(s: String, open: Int, end: Int, c: Char, width: Int): Int {
-        val first = open + width
-        if (first >= end || s[first].isWhitespace()) return -1
-        if (c == '_' && open > 0 && s[open - 1].isLetterOrDigit()) return -1
-        var j = first + 1
-        while (j <= end - width) {
-            when {
-                s[j] == '\\' -> j += 2
-                s[j] == '`' -> {
-                    val run = s.runLength(j, end, '`')
-                    val skip = findRun(s, j + run, end, '`', run)
-                    j = if (skip < 0) j + run else skip + run
+    private class Parser(private val s: String) {
+        var steps = 0L
+        private val n = s.length
+
+        /** Exclusive end of the escape pair or code span starting at an index, else 0. */
+        private val atomEnd = IntArray(n)
+        private val bracketClose = IntArray(n) { -1 }
+        private val parenClose = IntArray(n) { -1 }
+
+        init {
+            // Starts of every maximal backtick run, by length, ascending; a code span closes on the next run of its length.
+            val runsByLength = HashMap<Int, MutableList<Int>>()
+            var k = 0
+            while (k < n) {
+                steps++
+                if (s[k] == '`') {
+                    val run = runLength(k, n, '`')
+                    runsByLength.getOrPut(run) { mutableListOf() }.add(k)
+                    k += run
+                } else {
+                    k++
                 }
-                s[j] == c -> {
-                    val run = s.runLength(j, end, c)
-                    // A run of three closes both levels, as in ***both***: the outer delimiter takes its tail.
-                    val fits = run == width || run == 3
-                    val closesHere = fits && !s[j - 1].isWhitespace() &&
-                        (c != '_' || j + run >= end || !s[j + run].isLetterOrDigit())
-                    if (closesHere) return j + run - width
-                    j += run
+            }
+            val cursors = HashMap<Int, Int>()
+            val brackets = ArrayList<Int>()
+            val parens = ArrayList<Int>()
+            var i = 0
+            while (i < n) {
+                steps++
+                when (s[i]) {
+                    '\\' -> if (i + 1 < n && s[i + 1] in ESCAPABLE) {
+                        atomEnd[i] = i + 2
+                        i += 2
+                    } else {
+                        i++
+                    }
+                    '`' -> {
+                        val run = runLength(i, n, '`')
+                        val close = runsByLength[run]?.let { nextRun(it, cursors, run, i + run) } ?: -1
+                        if (close >= 0) atomEnd[i] = close + run
+                        i = if (close >= 0) close + run else i + run
+                    }
+                    '[' -> {
+                        brackets += i
+                        i++
+                    }
+                    ']' -> {
+                        if (brackets.isNotEmpty()) bracketClose[brackets.removeAt(brackets.lastIndex)] = i
+                        i++
+                    }
+                    '(' -> {
+                        parens += i
+                        i++
+                    }
+                    ')' -> {
+                        if (parens.isNotEmpty()) parenClose[parens.removeAt(parens.lastIndex)] = i
+                        i++
+                    }
+                    else -> i++
                 }
-                else -> j++
             }
         }
-        return -1
-    }
 
-    private fun String.runLength(from: Int, end: Int, c: Char): Int {
-        var n = 0
-        while (from + n < end && this[from + n] == c) n++
-        return n
-    }
-
-    /** The start of the next run of exactly [length] [c] characters at or after [from], or -1. */
-    private fun findRun(s: String, from: Int, end: Int, c: Char, length: Int): Int {
-        var j = from
-        while (j < end) {
-            if (s[j] == c) {
-                val run = s.runLength(j, end, c)
-                if (run == length) return j
-                j += run
-            } else {
-                j++
+        /** The first start in [starts] at or after [from]. Queries per length only move forward, so the cursor never rewinds. */
+        private fun nextRun(starts: List<Int>, cursors: HashMap<Int, Int>, length: Int, from: Int): Int {
+            var at = cursors[length] ?: 0
+            while (at < starts.size && starts[at] < from) {
+                steps++
+                at++
             }
+            cursors[length] = at
+            return if (at < starts.size) starts[at] else -1
         }
-        return -1
+
+        fun parse(start: Int, end: Int, depth: Int): List<InlineSpan> {
+            if (depth > MAX_NESTING) return listOf(InlineSpan.Text(s.substring(start, end)))
+            val runs = delimiterRuns(start, end)
+            val closers = arrayOfNulls<IntArray>(4)
+            val spans = mutableListOf<InlineSpan>()
+            val buf = StringBuilder()
+            fun flush() {
+                if (buf.isNotEmpty()) spans += InlineSpan.Text(buf.toString())
+                buf.clear()
+            }
+            var i = start
+            var nextRunIndex = 0
+            var run = -1
+            while (i < end) {
+                steps++
+                val c = s[i]
+                val atom = atomEnd[i]
+                when {
+                    atom > 0 && c == '\\' -> {
+                        buf.append(s[i + 1])
+                        i = atom
+                    }
+                    atom > 0 -> {
+                        flush()
+                        val fence = runLength(i, atom, '`')
+                        val body = s.substring(i + fence, atom - fence)
+                        val padded = body.length >= 2 && body.startsWith(' ') && body.endsWith(' ') && body.isNotBlank()
+                        spans += InlineSpan.Code(if (padded) body.substring(1, body.length - 1) else body)
+                        i = atom
+                    }
+                    c == '`' -> {
+                        val tick = runLength(i, end, '`')
+                        buf.append(s, i, i + tick)
+                        i += tick
+                    }
+                    c == '[' -> {
+                        val link = link(i, end)
+                        if (link == null) {
+                            buf.append(c)
+                            i++
+                        } else {
+                            flush()
+                            spans += InlineSpan.Link(parse(i + 1, link.labelEnd, depth + 1), link.url)
+                            i = link.next
+                        }
+                    }
+                    c == '*' || c == '_' -> {
+                        if (nextRunIndex < runs.count && runs.start(nextRunIndex) == i) run = nextRunIndex++
+                        val width = if (runs.end(run) - i >= 2) 2 else 1
+                        val closer = if (opens(i, width, end, c)) {
+                            val key = (if (c == '*') 0 else 2) + width - 1
+                            val table = closers[key] ?: closerTable(runs, end, c, width).also { closers[key] = it }
+                            table[run + 1]
+                        } else {
+                            -1
+                        }
+                        if (closer < 0) {
+                            buf.append(s, i, i + width)
+                            i += width
+                        } else {
+                            flush()
+                            val after = runs.end(closer)
+                            val inner = parse(i + width, after - width, depth + 1)
+                            spans += if (width == 2) InlineSpan.Bold(inner) else InlineSpan.Italic(inner)
+                            i = after
+                            nextRunIndex = closer + 1
+                        }
+                    }
+                    else -> {
+                        buf.append(c)
+                        i++
+                    }
+                }
+            }
+            flush()
+            return spans
+        }
+
+        /**
+         * Starts of the `*` and `_` runs this level's loop in [parse] reaches, walking exactly as it does: escapes, code
+         * spans and links are skipped whole, so a delimiter inside a link target never closes emphasis outside it.
+         */
+        private fun delimiterRuns(start: Int, end: Int): Runs {
+            val bounds = ArrayList<Int>()
+            var i = start
+            while (i < end) {
+                steps++
+                val c = s[i]
+                i = when {
+                    atomEnd[i] > 0 -> atomEnd[i]
+                    c == '`' -> i + runLength(i, end, '`')
+                    c == '[' -> link(i, end)?.next ?: (i + 1)
+                    c == '*' || c == '_' -> {
+                        val after = i + runLength(i, end, c)
+                        bounds += i
+                        bounds += after
+                        after
+                    }
+                    else -> i + 1
+                }
+            }
+            return Runs(bounds.toIntArray())
+        }
+
+        /** Delimiter runs as start/end pairs, ends exclusive and bounded by the level's end. */
+        private class Runs(private val bounds: IntArray) {
+            val count get() = bounds.size / 2
+            fun start(index: Int) = bounds[2 * index]
+            fun end(index: Int) = bounds[2 * index + 1]
+        }
+
+        /**
+         * For each run index, the first run at or after it that closes a [c] opener of [width], or -1. A closer is a run of
+         * exactly [width] (or three, closing both levels as in `***both***`) not preceded by whitespace; a `_` closer must
+         * not be followed by a letter or digit, so snake_case stays literal.
+         */
+        private fun closerTable(runs: Runs, end: Int, c: Char, width: Int): IntArray {
+            val table = IntArray(runs.count + 1)
+            table[runs.count] = -1
+            for (r in runs.count - 1 downTo 0) {
+                steps++
+                val at = runs.start(r)
+                val after = runs.end(r)
+                val length = after - at
+                val closes = s[at] == c && (length == width || length == 3) && at > 0 && !s[at - 1].isWhitespace() &&
+                    (c != '_' || after >= end || !s[after].isLetterOrDigit())
+                table[r] = if (closes) r else table[r + 1]
+            }
+            return table
+        }
+
+        /** An opener must not be followed by whitespace, and `_` must not sit inside a word. */
+        private fun opens(open: Int, width: Int, end: Int, c: Char): Boolean {
+            val first = open + width
+            if (first >= end || s[first].isWhitespace()) return false
+            return c != '_' || open == 0 || !s[open - 1].isLetterOrDigit()
+        }
+
+        /** `[label](url)` or `[label](url "title")`; brackets in the label and parens in the target stay balanced. */
+        private fun link(open: Int, end: Int): LinkMatch? {
+            val labelEnd = bracketClose[open]
+            if (labelEnd < 0 || labelEnd + 1 >= end || s[labelEnd + 1] != '(') return null
+            // Balanced parentheses stay in the target, as in https://en.wikipedia.org/wiki/Bike_(disambiguation).
+            val close = parenClose[labelEnd + 1]
+            if (close < 0 || close >= end) return null
+            var from = labelEnd + 2
+            while (from < close && s[from].isWhitespace()) {
+                steps++
+                from++
+            }
+            var to = from
+            while (to < close && !s[to].isWhitespace()) {
+                steps++
+                to++
+            }
+            val target = s.substring(from, to).removeSurrounding("<", ">")
+            return if (target.isEmpty()) null else LinkMatch(labelEnd, target, close + 1)
+        }
+
+        private fun runLength(from: Int, end: Int, c: Char): Int {
+            var length = 0
+            while (from + length < end && s[from + length] == c) {
+                steps++
+                length++
+            }
+            return length
+        }
     }
 
+    private val PORT = Regex(":[0-9]*")
     private const val ESCAPABLE = "\\`*_{}[]()#+-.!>~|"
 }
