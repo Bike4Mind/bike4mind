@@ -158,13 +158,13 @@ fun AppRoot(
         )
         SideEffect { live?.let(stores::retainOnly) }
         // Like the view models, the next account never sees this one's draft or search.
-        val panes = rememberPaneState(forget = live != null && accountScreenUp)
+        val panes = rememberPaneState(owner = graph, forget = live != null && accountScreenUp)
 
         @Composable
         fun Sessions() = ScreenScope(key = Screen.Sessions(graph)) {
             SessionListScreen(
                 graph = graph,
-                onOpen = { showChat(it) },
+                onOpen = { if (it != startedChat) showChat(it) },
                 onNewChat = {
                     chatLaunch++
                     showChat(NEW_CHAT)

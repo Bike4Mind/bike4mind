@@ -158,7 +158,7 @@ class AdaptiveLayoutTest {
         var covered by mutableStateOf(false)
         var forget by mutableStateOf(false)
         compose.setContent {
-            val panes = rememberPaneState(forget = forget)
+            val panes = rememberPaneState(owner = Unit, forget = forget)
             if (covered) Text("overlay") else panes.Panes { Counter("chat") }
         }
         compose.onNodeWithTag("chat").performClick()

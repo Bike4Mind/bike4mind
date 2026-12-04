@@ -13,6 +13,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.CompositionLocalProvider
@@ -87,8 +88,8 @@ internal fun ListDetailLayout(twoPane: Boolean, list: @Composable () -> Unit, de
  * overlay returns to the chat as it was; [forget] drops it.
  */
 @Composable
-internal fun rememberPaneState(forget: Boolean): SaveableStateHolder {
-    val holder = rememberSaveableStateHolder()
+internal fun rememberPaneState(owner: Any, forget: Boolean): SaveableStateHolder {
+    val holder = key(owner) { rememberSaveableStateHolder() }
     SideEffect { if (forget) holder.removeState(PANES_STATE) }
     return holder
 }
