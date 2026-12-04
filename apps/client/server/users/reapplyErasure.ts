@@ -17,6 +17,7 @@ import { purgeDeletedUserData } from '@bike4mind/server-utils/services/purgeDele
 import { purgeAccountContent } from '@bike4mind/server-utils/users/purgeAccountContent';
 import { purgeAccountFiles } from '@bike4mind/server-utils/users/purgeAccountFiles';
 import { erasureRegistry } from '@bike4mind/server-utils/dataSubject/erasureRegistry';
+import { accountDataSubject } from '@bike4mind/server-utils/dataSubject/dataSubject';
 import { assertContributedRegistryValid } from '@bike4mind/server-utils/dataSubject/registry/index';
 
 type ReapplyLogger = Pick<Logger, 'info' | 'warn' | 'error'>;
@@ -50,11 +51,12 @@ export async function reapplyErasure(
 ): Promise<{ ownedOrganizationIds: string[] }> {
   const owned = await Organization.find({ userId, deletedAt: null, personal: { $ne: true } }, { _id: 1 }).lean();
   const writeRecord = () => erasureRecordRepository.record(record);
-  const restored = await User.findById(userId, { email: 1, deletion: 1 }).lean<{
+  const restored = await User.findById(userId, { email: 1, previousEmails: 1, deletion: 1 }).lean<{
     email?: string | null;
+    previousEmails?: string[];
     deletion?: { source?: string; erasureScope?: unknown } | null;
   }>();
-  const subject = { userId, email: restored?.email ?? null };
+  const subject = accountDataSubject({ id: userId, email: restored?.email, previousEmails: restored?.previousEmails });
   const adminErasure = restored?.deletion?.source === 'admin' || restored?.deletion?.erasureScope != null;
   // Fail before deleting the retry anchor if realtime invalidation cannot complete. Unlike the
   // best-effort revoke service, replay must report a partial erasure as a failure.
