@@ -12,4 +12,7 @@ export * from './linkPolicy';
 export * from './templates';
 export * from './uptimeDisplay';
 export * from './sizeLadder';
+export * from './registry';
+export * from './schemas.ecosystem';
+export * from './projectEcosystem';
 export { PUBLIC_SNAPSHOT_KEY_PATHS } from './publicKeyPaths';
