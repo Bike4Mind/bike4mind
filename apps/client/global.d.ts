@@ -2,6 +2,7 @@ import { Ability } from '@bike4mind/server-utils/auth/ability';
 import {
   ApiKeyBillingOwnerType,
   ApiKeyCompletionSource,
+  ApiKeyExposureCeiling,
   ApiKeyScopeValue,
   IUserApiKeyRateLimit,
   IUserDocument,
@@ -45,6 +46,8 @@ declare global {
       oauthExchangeClientId?: string;
       /** An MCP key: admitted only on routes naming a scope it holds. */
       explicitScopeOnly?: boolean;
+      /** Widest audience the key may publish or share to before the owner must confirm (MCP keys). */
+      exposureCeiling?: ApiKeyExposureCeiling;
       /** The exchange key owner's paid standing at mint; absent when the mint could not read it. */
       payerStanding?: PayerStanding;
     }

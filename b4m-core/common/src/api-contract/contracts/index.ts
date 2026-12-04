@@ -22,6 +22,12 @@ import { getMeContract } from './me.contract';
 import { getClientConfigContract, getPublicClientConfigContract } from './clientConfig.contract';
 import { approvePendingActionContract, denyPendingActionContract } from './pendingActions.contract';
 import {
+  approveMcpConfirmationContract,
+  denyMcpConfirmationContract,
+  getMcpConfirmationContract,
+  withdrawMcpConfirmationContract,
+} from './mcpConfirmations.contract';
+import {
   composeBriefContract,
   composeFollowUpBriefContract,
   listBriefsContract,
@@ -286,6 +292,10 @@ export const CONTRACTS: readonly EndpointContract[] = [
   getPublicClientConfigContract,
   approvePendingActionContract,
   denyPendingActionContract,
+  getMcpConfirmationContract,
+  withdrawMcpConfirmationContract,
+  approveMcpConfirmationContract,
+  denyMcpConfirmationContract,
   composeBriefContract,
   composeFollowUpBriefContract,
   listBriefsContract,

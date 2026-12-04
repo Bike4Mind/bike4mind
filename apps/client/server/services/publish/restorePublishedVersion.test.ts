@@ -6,6 +6,11 @@ const mockUpdateOne = vi.fn();
 const mockDownload = vi.fn();
 const mockUpload = vi.fn();
 const refund = vi.fn();
+const mockConsume = vi.fn(async () => ({ refund }));
+const mockCreateConfirmation = vi.fn(async (_input: Record<string, unknown>) => ({
+  _id: 'conf-1',
+  expiresAt: new Date('2026-01-01T01:00:00Z'),
+}));
 
 vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: {
@@ -13,6 +18,8 @@ vi.mock('@bike4mind/database', () => ({
     findOneAndUpdate: (...a: unknown[]) => Promise.resolve(mockFindOneAndUpdate(...a)),
     updateOne: (...a: unknown[]) => Promise.resolve(mockUpdateOne(...a)),
   },
+  liveShareTokens: (a: { shareTokens?: { token?: string }[] }) => (a.shareTokens ?? []).filter(t => t.token),
+  mcpConfirmationRepository: { create: (input: Record<string, unknown>) => mockCreateConfirmation(input) },
 }));
 vi.mock('@bike4mind/server-utils/services/publish/currentIndex', () => ({
   downloadPublishedIndex: async () => Buffer.from('<p>current</p>'),
@@ -29,7 +36,7 @@ vi.mock('@server/services/publish', () => ({
   invalidatePublishCdn: async () => undefined,
   toCacheTarget: (a: unknown) => a,
   checkInPlaceRewriteQuota: async () => ({ ok: true }),
-  consumePublishAction: async () => ({ refund }),
+  consumePublishAction: () => mockConsume(),
 }));
 vi.mock('@server/services/publish/planPublishVersions', () => ({
   planPublishVersions: () => ({ versionsToPush: [] }),
@@ -121,5 +128,49 @@ describe('restorePublishedVersion', () => {
     mockUpload.mockRejectedValue(new Error('s3 down'));
     await expect(restorePublishedVersion(base)).rejects.toThrow('s3 down');
     expect(refund).toHaveBeenCalled();
+  });
+});
+
+describe('restorePublishedVersion exposure ceiling', () => {
+  const key = (exposureCeiling: string, extra: Record<string, unknown> = {}) =>
+    ({ billingOrganizationId: null, keyId: 'k1', exposureCeiling, ...extra }) as never;
+
+  beforeEach(() => {
+    vi.stubEnv('APP_URL', 'https://app.test');
+    mockLoad.mockResolvedValue(artifact({ visibility: 'public' }));
+  });
+
+  it('holds a restore of a page seen more widely than the ceiling, writing and counting nothing', async () => {
+    await expect(restorePublishedVersion({ ...base, credential: key('organization') })).rejects.toMatchObject({
+      statusCode: 202,
+      additionalInfo: { status: 'needs_confirmation', confirmation_id: 'conf-1' },
+    });
+    expect(mockCreateConfirmation).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'restore', credentialKeyId: 'k1', publicId: 'pub1' })
+    );
+    expect(mockFindOneAndUpdate).not.toHaveBeenCalled();
+    expect(mockUpload).not.toHaveBeenCalled();
+    expect(mockConsume).not.toHaveBeenCalled();
+  });
+
+  it('restores within the ceiling without asking', async () => {
+    await expect(restorePublishedVersion({ ...base, credential: key('public') })).resolves.toMatchObject({
+      restoredFrom: 'old',
+    });
+    expect(mockCreateConfirmation).not.toHaveBeenCalled();
+  });
+
+  it('refuses a replay once the page moved to another version', async () => {
+    await expect(restorePublishedVersion({ ...base, credential: key('private') })).rejects.toMatchObject({
+      statusCode: 202,
+    });
+    const { operation, frozen } = mockCreateConfirmation.mock.calls[0][0];
+    const confirmation = { id: 'conf-1', operation, frozen };
+
+    mockLoad.mockResolvedValue(artifact({ visibility: 'public', sha256Index: 'newer' }));
+    await expect(
+      restorePublishedVersion({ ...base, credential: key('private', { confirmation }) })
+    ).rejects.toMatchObject({ statusCode: 409, additionalInfo: { errorCode: 'confirmation_stale' } });
+    expect(mockFindOneAndUpdate).not.toHaveBeenCalled();
   });
 });

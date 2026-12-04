@@ -329,7 +329,7 @@ describe('published-pages routes', () => {
     await createUpload();
     await finalize();
     await patchPage({ visibility: 'public' });
-    const credential = { billingOrganizationId: null };
+    const credential = { billingOrganizationId: null, keyId: 'k1' };
     expect(mockCreateUpload).toHaveBeenCalledWith(expect.objectContaining({ credential }));
     expect(mockFinalize).toHaveBeenCalledWith(expect.objectContaining({ credential }));
     expect(mockUpdatePage).toHaveBeenCalledWith(expect.objectContaining({ credential }));

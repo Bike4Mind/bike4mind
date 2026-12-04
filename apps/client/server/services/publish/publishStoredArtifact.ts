@@ -33,6 +33,7 @@ import { absolutePublishUrl, LATEST_PAGE_FIRST } from './publishedPageUrl';
 import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
 import { planVersionedPublish, versionsPushUpdate } from './planPublishVersions';
 import { consumePublishAction } from './publishRateLimit';
+import { enforceExposureCeiling, pageAudience } from './exposureCeiling';
 import { renderArtifactIndexHtml } from './renderArtifactHtml';
 import { resolveVisibility } from './resolveVisibility';
 import {
@@ -83,7 +84,9 @@ export interface PublishedPage {
   publishedAt: Date;
 }
 
-type StoredAccessGate = { kind: 'passphrase'; passphraseHash: string } | { kind: 'domain'; allowedDomains: string[] };
+/** The gate as stored; a confirmed action replays it in this form, so its passphrase is never kept in plain text. */
+export type StoredAccessGate =
+  { kind: 'passphrase'; passphraseHash: string } | { kind: 'domain'; allowedDomains: string[] };
 
 interface PreviousPage {
   publicId: string;
@@ -154,7 +157,8 @@ async function renderPage(artifact: StoredArtifactToPublish, content: string) {
   return { buffer, sha256: createHash('sha256').update(buffer).digest('hex') };
 }
 
-async function buildAccessGate(gate: PublishAccessGateRequest): Promise<StoredAccessGate> {
+async function buildAccessGate(gate: PublishAccessGateRequest | StoredAccessGate): Promise<StoredAccessGate> {
+  if ('passphraseHash' in gate || 'allowedDomains' in gate) return gate;
   if (gate.kind === 'passphrase') {
     return { kind: 'passphrase', passphraseHash: await bcrypt.hash(gate.passphrase, 10) };
   }
@@ -167,6 +171,11 @@ async function buildAccessGate(gate: PublishAccessGateRequest): Promise<StoredAc
     );
   }
   return { kind: 'domain', allowedDomains: [...new Set(entries)] };
+}
+
+/** The stored content a confirmed publish must still find, so an edit after confirmation is not published unseen. */
+function contentState(artifact: StoredArtifactToPublish, content: string) {
+  return { version: artifact.version, contentSha256: createHash('sha256').update(content).digest('hex') };
 }
 
 function findPreviousPage(artifactId: string, userId: string) {
@@ -359,7 +368,7 @@ export async function publishStoredArtifact(
   input: PublishCommon & {
     slug?: string;
     visibility: PublishVisibility;
-    accessGate?: PublishAccessGateRequest;
+    accessGate?: PublishAccessGateRequest | StoredAccessGate;
   }
 ): Promise<PublishedPage> {
   const { user, artifact, content, logger } = input;
@@ -403,6 +412,18 @@ export async function publishStoredArtifact(
     throw new ConflictError('This slug is used by another of your pages');
   }
 
+  await enforceExposureCeiling({
+    credential: input.credential,
+    userId: user.id,
+    operation: 'publishStored',
+    to: viz.visibility,
+    summary: { title: artifact.title },
+    frozen: {
+      params: { artifactId: artifact.id, slug, visibility: viz.visibility, accessGate },
+      ...contentState(artifact, content),
+    },
+  });
+
   const page = await renderPage(artifact, content);
   return writePage({
     user,
@@ -419,6 +440,20 @@ export async function republishStoredArtifact(input: PublishCommon): Promise<Pub
   const { user, artifact } = input;
   const previous = await findPreviousPage(artifact.id, user.id);
   if (!previous) throw new NotFoundError('Artifact is not published');
+  await enforceExposureCeiling({
+    credential: input.credential,
+    userId: user.id,
+    operation: 'republishStored',
+    publicId: previous.publicId,
+    to: () => pageAudience(previous),
+    summary: { title: artifact.title, from: previous.visibility },
+    frozen: {
+      params: { artifactId: artifact.id },
+      ...contentState(artifact, input.content),
+      pageSha256Index: previous.sha256Index ?? null,
+      visibility: previous.visibility,
+    },
+  });
   // A republish can push new content to a page that is public or reachable through a live share link.
   if (previous.visibility === 'public' || liveShareTokens(previous).length > 0) {
     await assertPublicationPublicLink({
@@ -437,6 +472,7 @@ export async function unpublishStoredArtifact(input: {
   user: PublishUser;
   artifactId: string;
   logger: PublishLogger;
+  credential?: PublicationCredential;
 }): Promise<void> {
   const { user, artifactId, logger } = input;
   const page = await PublishedArtifact.findOne({
@@ -447,6 +483,14 @@ export async function unpublishStoredArtifact(input: {
     deletedAt: null,
   });
   if (!page) throw new NotFoundError('Artifact is not published');
+  await enforceExposureCeiling({
+    credential: input.credential,
+    userId: user.id,
+    operation: 'unpublishStored',
+    publicId: page.publicId,
+    summary: { title: page.title, from: page.visibility as PublishVisibility },
+    frozen: { params: { artifactId }, publicId: page.publicId },
+  });
   const wasPublic = page.visibility === 'public';
   await page.softDelete(user.id);
   // The CDN would otherwise keep serving a taken-down public page until its TTL.

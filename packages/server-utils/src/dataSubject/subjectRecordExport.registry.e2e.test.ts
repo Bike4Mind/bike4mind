@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   accountDeletionNoticeRepository,
+  mcpConfirmationRepository,
   mongoose,
   oauthClientSignInRepository,
   PlatformAttempt,
@@ -194,6 +195,42 @@ describe('SubjectRecordExport over the real registry', () => {
       unrelated.push(record);
     }
     expect(unrelated).toEqual([]);
+  });
+
+  it('withholds frozen passphrase hashes and share-link URLs from an exported confirmation', async () => {
+    const userId = new mongoose.Types.ObjectId().toString();
+    const base = { userId, credentialKeyId: 'key-1', publicId: 'pg1', summary: { to: 'public' } };
+    await mcpConfirmationRepository.create({
+      ...base,
+      operation: 'publishStored',
+      frozen: { params: { slug: 'notes', accessGate: { kind: 'passphrase', passphraseHash: 'HASH-STORED' } } },
+    });
+    await mcpConfirmationRepository.create({
+      ...base,
+      operation: 'updateSettings',
+      frozen: { params: { patch: { accessGate: { kind: 'passphrase', passphraseHash: 'HASH-PATCH' } } } },
+    });
+    const shared = await mcpConfirmationRepository.create({
+      ...base,
+      operation: 'createShareLink',
+      frozen: { params: { regenerate: false } },
+    });
+    await mongoose.connection
+      .collection('mcpconfirmations')
+      .updateOne(
+        { _id: shared._id as never },
+        { $set: { result: { share_link_id: 'l1', share_url: 'https://x/s/TOKEN' } } }
+      );
+
+    const records: Record<string, unknown>[] = [];
+    for await (const record of new SubjectRecordExport({ userId, email: null }).records('McpConfirmation')) {
+      records.push(record);
+    }
+    expect(records).toHaveLength(3);
+    const text = JSON.stringify(records);
+    for (const secret of ['HASH-STORED', 'HASH-PATCH', 'TOKEN']) expect(text).not.toContain(secret);
+    expect(text).toContain('"kind":"passphrase"');
+    expect(text).toContain('"share_link_id":"l1"');
   });
 
   it('exports the apps the subject signed in to, and not another user rows', async () => {

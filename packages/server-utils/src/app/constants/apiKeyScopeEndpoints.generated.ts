@@ -501,6 +501,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'GET|PATCH|DELETE /api/publish/artifacts/:id',
     'POST|DELETE /api/v1/artifacts/:id/publish',
     'POST /api/v1/artifacts/:id/republish',
+    'GET|DELETE /api/v1/mcp-confirmations/:id',
     'GET /api/v1/published-pages',
     'GET|PATCH|DELETE /api/v1/published-pages/:public_id',
     'GET|POST /api/v1/published-pages/:public_id/comments',
