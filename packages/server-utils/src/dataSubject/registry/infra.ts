@@ -299,6 +299,7 @@ export const infraHolders = {
     unrelatedPaths: ['decidedBy'],
   },
   ActivityInsightsReport: {
+    beforeErasure: ['purgeActivityReportAdmissions'],
     kind: 'holder',
     references: [{ path: 'subjectIds', matchBy: 'userId', action: 'deleteDocument' }],
     secretPaths: ['ownerToken'],

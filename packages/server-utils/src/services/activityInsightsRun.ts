@@ -15,6 +15,7 @@ import {
   type IActivityInsightsResult,
 } from '@bike4mind/common';
 import { DELETED_USER_ID } from '../dataSubject/placeholder';
+import { admitActivityReportSubjects, releaseActivityReportSubjects } from './activityInsightsReportAdmission';
 import {
   PlatformAccounting,
   PlatformCompletionAccountingError,
@@ -158,6 +159,7 @@ export class ActivityInsightsRun {
     }
     const receipt: Receipt = {
       ...previous,
+      reportId: previous?.reportId ?? new mongoose.Types.ObjectId().toString(),
       ownerToken: randomUUID(),
       intentHash,
       state: 'running',
@@ -166,10 +168,13 @@ export class ActivityInsightsRun {
       admissionGeneration: generation,
       leaseExpiresAt: runtime.deadlineAt + 60_000,
     };
-    const claimed = await activityInsightsReportRepository.claim(key, receipt, ACTIVITY_INSIGHTS_RECEIPT_RETENTION_MS);
+    const claimed = previous
+      ? { claimed: await activityInsightsReportRepository.replaceOwned(key, previous.ownerToken, receipt) }
+      : await activityInsightsReportRepository.claim(key, receipt, ACTIVITY_INSIGHTS_RECEIPT_RETENTION_MS);
+    if (previous && !claimed.claimed) throw new PlatformCompletionAccountingError('report_artifact_unavailable');
     let active = receipt;
     if (!claimed.claimed) {
-      const existing = receiptSchema.parse(claimed.existingData);
+      const existing = receiptSchema.parse('existingData' in claimed ? claimed.existingData : undefined);
       if (existing.intentHash !== intentHash)
         throw new PlatformCompletionAccountingError('execution_identity_conflict');
       if (existing.state === 'completed') {
@@ -256,7 +261,10 @@ export class ActivityInsightsRun {
       subjects.some(id => typeof id !== 'string' || !/^[a-f\d]{24}$/i.test(id))
     )
       throw new PlatformCompletionAccountingError('invalid_subject_provenance');
+    await this.assertOwned();
+    await admitActivityReportSubjects(this.receipt.reportId, subjects);
     await this.replace({ ...this.receipt, subjectIds: subjects, subjectsBound: true });
+    await releaseActivityReportSubjects(this.receipt.reportId, subjects);
   }
 
   async assertProviderReady(): Promise<void> {
@@ -277,7 +285,7 @@ export class ActivityInsightsRun {
       )
       .toArray();
     if (users.length !== receipt.subjectIds.length) {
-      await activityInsightsReportRepository.deleteOwned(this.key, receipt.ownerToken);
+      await activityInsightsReportRepository.deleteOwned(this.key, receipt.ownerToken, receipt.reportId);
       throw new PlatformCompletionAccountingError('report_subject_unavailable');
     }
   }
@@ -353,8 +361,8 @@ export class ActivityInsightsRun {
         try {
           await this.assertSubjectsActive(next);
         } catch (subjectError) {
-          await activityInsightsReportRepository.deleteOwned(this.key, next.ownerToken);
-          await activityInsightsReportRepository.deleteOwned(this.key, previous.ownerToken);
+          await activityInsightsReportRepository.deleteOwned(this.key, next.ownerToken, next.reportId);
+          await activityInsightsReportRepository.deleteOwned(this.key, previous.ownerToken, previous.reportId);
           if (!(
             subjectError instanceof PlatformCompletionAccountingError &&
             subjectError.reason === 'report_subject_unavailable'
@@ -362,7 +370,7 @@ export class ActivityInsightsRun {
             throw new AggregateError([error, subjectError], 'Activity report write and privacy verification failed');
         }
       } else if (error instanceof PlatformCompletionAccountingError && error.reason === 'report_subject_unavailable') {
-        await activityInsightsReportRepository.deleteOwned(this.key, previous.ownerToken);
+        await activityInsightsReportRepository.deleteOwned(this.key, previous.ownerToken, previous.reportId);
       }
       throw error;
     }
@@ -370,7 +378,7 @@ export class ActivityInsightsRun {
       try {
         await this.assertSubjectsActive(next);
       } catch (error) {
-        await activityInsightsReportRepository.deleteOwned(this.key, next.ownerToken);
+        await activityInsightsReportRepository.deleteOwned(this.key, next.ownerToken, next.reportId);
         throw error;
       }
     }

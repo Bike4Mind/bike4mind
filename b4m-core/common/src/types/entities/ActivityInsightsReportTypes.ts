@@ -11,6 +11,7 @@ export const ActivityInsightsResult = z
   .strict();
 export const ActivityInsightsReceipt = z
   .object({
+    reportId: z.string().regex(/^[a-f\d]{24}$/),
     ownerToken: z.string().min(1),
     intentHash: z.string().length(64),
     state: z.enum(['running', 'retryable', 'completed']),

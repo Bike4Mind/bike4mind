@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ActivityInsightsReceipt, ACTIVITY_INSIGHTS_MAX_SUBJECTS } from '../types/entities/ActivityInsightsReportTypes';
 const base = {
+  reportId: 'a'.repeat(24),
   ownerToken: 'owner',
   intentHash: 'a'.repeat(64),
   state: 'running',

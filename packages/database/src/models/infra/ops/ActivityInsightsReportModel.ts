@@ -13,6 +13,7 @@ interface Report extends IActivityInsightsReceipt {
 const schema = new mongoose.Schema<Report>(
   {
     key: { type: String, required: true },
+    reportId: { type: String, required: true },
     ownerToken: { type: String, required: true },
     intentHash: { type: String, required: true },
     state: { type: String, enum: ['running', 'retryable', 'completed'], required: true },
@@ -67,17 +68,15 @@ export const activityInsightsReportRepository = {
     ttlMs: number
   ): Promise<{ claimed: boolean; existingData?: IActivityInsightsReceipt }> {
     const parsed = ActivityInsightsReceipt.parse(value);
-    const now = new Date();
-    const replacement = { key, ...parsed, expiresAt: new Date(now.getTime() + ttlMs) };
-    if (
-      await ActivityInsightsReport.findOneAndReplace({ key, expiresAt: { $lte: now } }, replacement, {
-        new: true,
-        runValidators: true,
-      })
-    )
-      return { claimed: true };
+    if (parsed.subjectsBound || parsed.subjectIds.length || parsed.result)
+      throw new Error('Fresh activity report must be an empty unbound placeholder');
     try {
-      await ActivityInsightsReport.create({ key, ...parsed, expiresAt: new Date(Date.now() + ttlMs) });
+      await ActivityInsightsReport.create({
+        _id: new mongoose.Types.ObjectId(parsed.reportId),
+        key,
+        ...parsed,
+        expiresAt: new Date(Date.now() + ttlMs),
+      });
       return { claimed: true };
     } catch (error) {
       if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 11000) throw error;
@@ -89,13 +88,19 @@ export const activityInsightsReportRepository = {
   async replaceOwned(key: string, ownerToken: string, value: IActivityInsightsReceipt): Promise<boolean> {
     const parsed = ActivityInsightsReceipt.parse(value);
     const result = await ActivityInsightsReport.updateOne(
-      { key, ownerToken, expiresAt: { $gt: new Date() } },
+      {
+        _id: new mongoose.Types.ObjectId(parsed.reportId),
+        key,
+        ownerToken,
+        expiresAt: { $gt: new Date() },
+        subjectIds: { $not: { $elemMatch: { $nin: parsed.subjectIds } } },
+      },
       { $set: parsed },
       { runValidators: true }
     );
     return result.matchedCount === 1;
   },
-  async deleteOwned(key: string, ownerToken: string): Promise<void> {
-    await ActivityInsightsReport.deleteOne({ key, ownerToken });
+  async deleteOwned(key: string, ownerToken: string, reportId: string): Promise<void> {
+    await ActivityInsightsReport.deleteOne({ _id: new mongoose.Types.ObjectId(reportId), key, ownerToken });
   },
 };

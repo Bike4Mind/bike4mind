@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { ActivityInsightsReport, defineAbilitiesFor as defineDatabaseAbilities } from '@bike4mind/database';
-import type { IUserDocument } from '@bike4mind/common';
+import { redactUserSecretsForSelf, type IUserDocument } from '@bike4mind/common';
+import { User } from '@bike4mind/database';
+import { userService } from '@bike4mind/services';
 import defineHttpAbilities from './ability';
 
 describe('activity report internal access boundary', () => {
+  it('excludes admission state from self serialization and both public mutation schemas', () => {
+    const input = { id: 'a'.repeat(24), activityInsightsReportAdmissions: ['b'.repeat(24)] };
+    expect(redactUserSecretsForSelf(input as IUserDocument)).not.toHaveProperty('activityInsightsReportAdmissions');
+    expect(userService.updateUserSchema.parse(input)).not.toHaveProperty('activityInsightsReportAdmissions');
+    expect(userService.adminUpdateUserSchema.parse(input)).not.toHaveProperty('activityInsightsReportAdmissions');
+  });
   it.each([
     ['anonymous', undefined],
     ['member', { id: 'aaaaaaaaaaaaaaaaaaaaaaaa', isAdmin: false, tags: [] }],
@@ -17,6 +25,8 @@ describe('activity report internal access boundary', () => {
     });
     for (const define of [defineHttpAbilities, defineDatabaseAbilities]) {
       const ability = define(user);
+      expect(ability.can('read', User, 'activityInsightsReportAdmissions')).toBe(false);
+      expect(ability.can('update', User, 'activityInsightsReportAdmissions')).toBe(false);
       for (const operation of ['create', 'read', 'update', 'delete', 'manage']) {
         expect(ability.can(operation, ActivityInsightsReport)).toBe(false);
         expect(ability.can(operation, report)).toBe(false);

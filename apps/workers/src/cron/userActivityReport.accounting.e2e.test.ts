@@ -97,6 +97,12 @@ import { WeeklyInsightsGenerator } from '../../../../packages/scripts/generateWe
 
 import { SubjectRecordExport } from '@bike4mind/server-utils/dataSubject/subjectRecordExport';
 import { SubjectErasureExecutor } from '@bike4mind/server-utils/dataSubject/subjectErasureExecutor';
+import {
+  admitActivityReportSubjects,
+  releaseActivityReportSubjects,
+  purgeActivityReportAdmissions,
+} from '@bike4mind/server-utils/services/activityInsightsReportAdmission';
+import { erasureRegistry, BEFORE_ERASURE_HOOKS } from '@bike4mind/server-utils/dataSubject/erasureRegistry';
 import { infraHolders } from '@bike4mind/server-utils/dataSubject/registry/infra';
 import {
   formatCustomSlackMessage,
@@ -588,10 +594,159 @@ async function eraseReportSubject(userId: string) {
     { _id: new mongoose.Types.ObjectId(userId) },
     { $set: { 'deletion.purgeStartedAt': new Date() } }
   );
+  await purgeActivityReportAdmissions(userId);
   await new SubjectErasureExecutor({ userId, email: null }, async () => {}, privacyRegistry).run();
 }
 
 describe('subject-aware activity report retention', () => {
+  it.each([false, true])('never recreates a report erased between read and takeover (lost ACK: %s)', async lostAck => {
+    const { bob } = await personalReport();
+    h.slack.mockRejectedValueOnce(new Error('delivery failed'));
+    await expect(run()).rejects.toThrow('delivery failed');
+    const read = activityInsightsReportRepository.read.bind(activityInsightsReportRepository);
+    let erased = false;
+    vi.spyOn(activityInsightsReportRepository, 'read').mockImplementation(async key => {
+      const stored = await read(key);
+      if (!erased && stored?.result) {
+        erased = true;
+        await eraseReportSubject(bob);
+      }
+      return stored;
+    });
+    if (lostAck) {
+      const replace = activityInsightsReportRepository.replaceOwned.bind(activityInsightsReportRepository);
+      vi.spyOn(activityInsightsReportRepository, 'replaceOwned').mockImplementationOnce(async (...args) => {
+        await replace(...args);
+        expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+        throw new Error('takeover acknowledgment lost');
+      });
+    }
+    if (lostAck) await expect(run()).rejects.toThrow('takeover acknowledgment lost');
+    else await expect(run()).rejects.toMatchObject({ reason: 'report_artifact_unavailable' });
+    expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+    expect(h.provider).toHaveBeenCalledOnce();
+  });
+  it('keeps a crashed binder fenced when erasure deletes its admitted placeholder before the binding CAS', async () => {
+    const { bob } = await personalReport();
+    const run = await ActivityInsightsRun.acquire(intent, runtime());
+    const stored = (await activityInsightsReportRepository.read(key()))!;
+    await admitActivityReportSubjects(stored.reportId, [bob]);
+    await eraseReportSubject(bob);
+    const late = { ...stored, subjectsBound: true, subjectIds: [bob] };
+    expect(await activityInsightsReportRepository.replaceOwned(key(), stored.ownerToken, late)).toBe(false);
+    expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+    expect(run.result).toBeUndefined();
+  });
+  it('hands off acknowledged binding to subject scan before admission release', async () => {
+    const { bob } = await personalReport();
+    const owned = await ActivityInsightsRun.acquire(intent, runtime());
+    await owned.bindSubjects([bob]);
+    const user = await User.collection.findOne({ _id: new mongoose.Types.ObjectId(bob) });
+    expect(user?.activityInsightsReportAdmissions).toEqual([]);
+    await eraseReportSubject(bob);
+    expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+  });
+  it('keeps the durable handoff safe if the writer dies after binding and never runs a postcheck', async () => {
+    const { bob } = await personalReport();
+    await ActivityInsightsRun.acquire(intent, runtime());
+    const stored = (await activityInsightsReportRepository.read(key()))!;
+    await admitActivityReportSubjects(stored.reportId, [bob]);
+    expect(
+      await activityInsightsReportRepository.replaceOwned(key(), stored.ownerToken, {
+        ...stored,
+        subjectsBound: true,
+        subjectIds: [bob],
+      })
+    ).toBe(true);
+    await releaseActivityReportSubjects(stored.reportId, [bob]);
+    await eraseReportSubject(bob);
+    expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+  });
+  it('retains durable admission when binding committed but the acknowledgment was lost', async () => {
+    const { bob } = await personalReport();
+    const owned = await ActivityInsightsRun.acquire(intent, runtime());
+    const replace = activityInsightsReportRepository.replaceOwned.bind(activityInsightsReportRepository);
+    vi.spyOn(activityInsightsReportRepository, 'replaceOwned').mockImplementationOnce(async (...args) => {
+      await replace(...args);
+      throw new Error('lost binding ACK');
+    });
+    await expect(owned.bindSubjects([bob])).rejects.toThrow('lost binding ACK');
+    const user = await User.collection.findOne({ _id: new mongoose.Types.ObjectId(bob) });
+    expect(user?.activityInsightsReportAdmissions).toHaveLength(1);
+    await eraseReportSubject(bob);
+    expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+  });
+  it('retains partial multi-subject admission and rejects a later purging subject', async () => {
+    const { alice, bob } = await personalReport();
+    await ActivityInsightsRun.acquire(intent, runtime());
+    const stored = (await activityInsightsReportRepository.read(key()))!;
+    await User.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(bob) },
+      { $set: { 'deletion.purgeStartedAt': new Date() } }
+    );
+    await expect(admitActivityReportSubjects(stored.reportId, [alice, bob])).rejects.toMatchObject({
+      reason: 'report_subject_unavailable',
+    });
+    const user = await User.collection.findOne({ _id: new mongoose.Types.ObjectId(alice) });
+    expect(user?.activityInsightsReportAdmissions).toEqual([stored.reportId]);
+    await eraseReportSubject(alice);
+    expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+  });
+  it('enforces bounded admissions and prunes only report IDs proven absent', async () => {
+    const { bob } = await personalReport();
+    await ActivityInsightsRun.acquire(intent, runtime());
+    const stored = (await activityInsightsReportRepository.read(key()))!;
+    const ids = Array.from({ length: 64 }, () => new mongoose.Types.ObjectId());
+    await ActivityInsightsReport.collection.insertMany(
+      ids.map(_id => ({ _id, key: String(_id), expiresAt: new Date(Date.now() + 60_000) }))
+    );
+    await User.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(bob) },
+      { $set: { activityInsightsReportAdmissions: ids.map(String) } }
+    );
+    await expect(admitActivityReportSubjects(stored.reportId, [bob])).rejects.toMatchObject({
+      reason: 'report_subject_unavailable',
+    });
+    await ActivityInsightsReport.collection.deleteOne({ _id: ids[0] });
+    await admitActivityReportSubjects(stored.reportId, [bob]);
+    const user = await User.collection.findOne({ _id: new mongoose.Types.ObjectId(bob) });
+    expect(user?.activityInsightsReportAdmissions).toHaveLength(64);
+    expect(user?.activityInsightsReportAdmissions).toContain(stored.reportId);
+    expect(user?.activityInsightsReportAdmissions).not.toContain(String(ids[0]));
+  });
+  it('retains purge authority/admissions and stops the real registry when placeholder cleanup fails', async () => {
+    const { bob } = await personalReport();
+    await ActivityInsightsRun.acquire(intent, runtime());
+    const stored = (await activityInsightsReportRepository.read(key()))!;
+    await admitActivityReportSubjects(stored.reportId, [bob]);
+    await User.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(bob) },
+      { $set: { 'deletion.purgeStartedAt': new Date() } }
+    );
+    for (const name of Object.keys(BEFORE_ERASURE_HOOKS))
+      if (name !== 'purgeActivityReportAdmissions') vi.spyOn(BEFORE_ERASURE_HOOKS, name).mockResolvedValue(undefined);
+    vi.spyOn(ActivityInsightsReport.collection, 'deleteMany').mockRejectedValueOnce(new Error('cleanup unavailable'));
+    await expect(erasureRegistry.erase({ userId: bob, email: null }, async () => {}, 'beforeDelete')).rejects.toThrow(
+      'cleanup unavailable'
+    );
+    const user = await User.collection.findOne({ _id: new mongoose.Types.ObjectId(bob) });
+    expect(user?.deletion?.purgeStartedAt).toBeInstanceOf(Date);
+    expect(user?.activityInsightsReportAdmissions).toEqual([stored.reportId]);
+    expect(await ActivityInsightsReport.countDocuments()).toBe(1);
+    await eraseReportSubject(bob);
+    expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+  });
+  it('rejects removal of a durable subject reference after admission handoff', async () => {
+    const { bob } = await personalReport();
+    const owned = await ActivityInsightsRun.acquire(intent, runtime());
+    await owned.bindSubjects([bob]);
+    const stored = (await activityInsightsReportRepository.read(key()))!;
+    expect(
+      await activityInsightsReportRepository.replaceOwned(key(), stored.ownerToken, { ...stored, subjectIds: [] })
+    ).toBe(false);
+    expect((await activityInsightsReportRepository.read(key()))?.subjectIds).toEqual([bob]);
+  });
+
   it('preserves the ordinary Slack message byte-for-byte without storing personal report text in Cache', async () => {
     const { report } = await personalReport();
     await run();
@@ -731,7 +886,7 @@ describe('subject-aware activity report retention', () => {
       }
       return replace(...args);
     });
-    await expect(run()).rejects.toMatchObject({ reason: 'report_subject_unavailable' });
+    await expect(run()).rejects.toMatchObject({ reason: 'execution_claim_lost' });
     expect(await ActivityInsightsReport.countDocuments()).toBe(0);
     expect(h.provider).not.toHaveBeenCalled();
     expect(h.model).not.toHaveBeenCalled();
