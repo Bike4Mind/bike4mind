@@ -54,7 +54,7 @@ export interface ICounterLogRepository {
    * @param startDate - Optional start date for weekly reports
    * @returns A promise that resolves to faceted results
    */
-  metricsByDate: (date: string, startDate?: string) => Promise<FacetResults[]>;
+  metricsByDate: (date: string, startDate?: string, privacySubjectLimit?: number) => Promise<FacetResults[]>;
 
   /**
    * Find all counter logs with associated user data for a specific date

@@ -1047,7 +1047,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   hostedOnly(
     'schedule:infra/cron.ts:dailyUserActivityReport',
-    '402d4691dd9149747082df7c58dc3cb83cbda67d103c3a7b174dbaac7c9892ab',
+    '1e9b27474272df92cf558eadd3bff130926dc2129b3d4a48cd76c339abea5327',
     'Hosted production analytics report; not applicable to a portable deployment.'
   ),
   wired(
@@ -1367,7 +1367,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   hostedOnly(
     'schedule:infra/cron.ts:weeklyUserActivityReport',
-    '67f870169819d7feac2fe8ea83500e05406d9f2bb0fa332c522c1135d6b5e9bf',
+    '1fde1d506e7ccd6e5513a29036c6a21eeaddc3e21cb5491f6b6d08c45f015e7f',
     'Hosted production analytics report; not applicable to a portable deployment.'
   ),
   gap(

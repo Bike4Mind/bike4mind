@@ -129,7 +129,15 @@ const dailyUserActivityReport = runsScheduledJobs
       // Expressions are in UTC+0. We want to run it every day at 00:00 CST.
       schedule: 'cron(0 5 * * ? *)',
       job: userActivityReportFunction.arn,
-      event: { reportType: 'daily' },
+      transform: {
+        target: args => {
+          args.input = undefined;
+          args.inputTransformer = {
+            inputPaths: { eventId: '$.id', scheduledAt: '$.time' },
+            inputTemplate: '{"reportType":"daily","eventId":<eventId>,"scheduledAt":<scheduledAt>}',
+          };
+        },
+      },
       enabled: $app.stage === 'production',
     })
   : undefined;
@@ -139,7 +147,15 @@ const weeklyUserActivityReport = runsScheduledJobs
   ? new sst.aws.Cron('weeklyUserActivityReport', {
       schedule: 'cron(0 5 ? * MON *)',
       job: userActivityReportFunction.arn,
-      event: { reportType: 'weekly' },
+      transform: {
+        target: args => {
+          args.input = undefined;
+          args.inputTransformer = {
+            inputPaths: { eventId: '$.id', scheduledAt: '$.time' },
+            inputTemplate: '{"reportType":"weekly","eventId":<eventId>,"scheduledAt":<scheduledAt>}',
+          };
+        },
+      },
       enabled: $app.stage === 'production',
     })
   : undefined;

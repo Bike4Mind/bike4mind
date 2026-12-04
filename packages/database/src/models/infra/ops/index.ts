@@ -40,3 +40,4 @@ export * from './TeamMetricsCacheModel';
 export * from './TelemetryAuditLogModel';
 export * from './TelemetryDryRunResultModel';
 export * from './BusinessMetricStateModel';
+export * from './ActivityInsightsReportModel';

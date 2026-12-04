@@ -5,8 +5,25 @@ const h = vi.hoisted(() => ({
   generateDailyReport: vi.fn(),
   formatWeeklySlackMessage: vi.fn(),
   fetch: vi.fn(),
+  acquire: vi.fn(),
+  run: {
+    result: undefined as undefined | { message: string },
+    completed: false,
+    context: {},
+    callKey: 'generate',
+    refreshProviderDeadline: vi.fn(),
+    bindSubjects: vi.fn(),
+    assertProviderReady: vi.fn(),
+    assertDeliverable: vi.fn(),
+    saveFallback: vi.fn(),
+    retryable: vi.fn(),
+    complete: vi.fn(),
+  },
 }));
 
+vi.mock('@bike4mind/server-utils/services/activityInsightsRun', () => ({
+  ActivityInsightsRun: { acquire: h.acquire },
+}));
 vi.mock('sst', () => ({ Resource: { App: { stage: 'production' } } }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 'mongodb://x/%STAGE%' } }));
 vi.mock('@bike4mind/database', () => ({
@@ -15,6 +32,7 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
 }));
 vi.mock('@bike4mind/services', () => ({
+  isPlatformCompletionAccountingError: (error: unknown) => !!error && typeof error === 'object' && 'reason' in error,
   counterService: {
     generateDailyReport: h.generateDailyReport,
     generateAgnosticAiInsights: vi.fn().mockResolvedValue(null),
@@ -33,7 +51,12 @@ vi.mock('@bike4mind/server-utils/integrations/slack/slack', () => ({
 
 import { handler, previousIsoWeek } from './userActivityReport';
 
-const context = { awsRequestId: 'req', functionName: 'fn', functionVersion: '1' } as Parameters<typeof handler>[1];
+const context = {
+  awsRequestId: 'req',
+  functionName: 'fn',
+  functionVersion: '1',
+  getRemainingTimeInMillis: () => 300_000,
+} as Parameters<typeof handler>[1];
 
 describe('previousIsoWeek', () => {
   it.each([
@@ -47,6 +70,12 @@ describe('previousIsoWeek', () => {
 
 describe('weekly user activity report handler', () => {
   beforeEach(() => {
+    h.run.result = undefined;
+    h.run.completed = false;
+    h.acquire.mockResolvedValue(h.run);
+    h.run.saveFallback.mockImplementation(async result => {
+      h.run.result = result;
+    });
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-10-26T05:00:00Z'));
     h.generateDailyReport.mockResolvedValue({ metrics: {}, userActivity: undefined });
@@ -61,7 +90,10 @@ describe('weekly user activity report handler', () => {
   });
 
   it('reports the week that just ended, not the one that started at midnight', async () => {
-    const result = await handler({ reportType: 'weekly' }, context);
+    const result = await handler(
+      { reportType: 'weekly', eventId: 'event-one', scheduledAt: '2026-10-26T05:00:00Z' },
+      context
+    );
 
     expect(h.generateDailyReport).toHaveBeenCalledWith(
       { date: '2026-10-19', startDate: '2026-10-19', endDate: '2026-10-25' },
@@ -75,7 +107,7 @@ describe('weekly user activity report handler', () => {
   });
 
   it('posts the formatted message to the Slack webhook as JSON', async () => {
-    await handler({ reportType: 'weekly' }, context);
+    await handler({ reportType: 'weekly', eventId: 'event-one', scheduledAt: '2026-10-26T05:00:00Z' }, context);
 
     expect(h.fetch).toHaveBeenCalledTimes(1);
     expect(h.fetch).toHaveBeenCalledWith('https://hooks.example.com/x', {
@@ -85,19 +117,60 @@ describe('weekly user activity report handler', () => {
     });
   });
 
-  it('returns an error result when the Slack post fails', async () => {
+  it('rejects when the Slack post fails so the schedule retries', async () => {
     h.fetch.mockRejectedValue(new Error('webhook down'));
 
-    const result = await handler({ reportType: 'weekly' }, context);
-
-    expect(result).toMatchObject({ status: 'error', reason: 'Error posting report to Slack' });
+    await expect(
+      handler({ reportType: 'weekly', eventId: 'event-one', scheduledAt: '2026-10-26T05:00:00Z' }, context)
+    ).rejects.toThrow();
+    expect(h.run.retryable).toHaveBeenCalledOnce();
   });
 
-  it('returns an error result when Slack answers with an error status', async () => {
+  it('rejects when Slack answers with an error status', async () => {
     h.fetch.mockResolvedValue({ ok: false, status: 500 });
 
-    const result = await handler({ reportType: 'weekly' }, context);
+    await expect(
+      handler({ reportType: 'weekly', eventId: 'event-one', scheduledAt: '2026-10-26T05:00:00Z' }, context)
+    ).rejects.toThrow();
+    expect(h.run.retryable).toHaveBeenCalledOnce();
+  });
+});
 
-    expect(result).toMatchObject({ status: 'error', reason: 'Error posting report to Slack' });
+describe('scheduled report recovery', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+  it('keeps the original daily period across a midnight retry', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-27T00:01:00Z'));
+    h.run.result = undefined;
+    h.acquire.mockResolvedValue(h.run);
+    h.run.saveFallback.mockImplementation(async result => {
+      h.run.result = result;
+    });
+    h.generateDailyReport.mockResolvedValue({ logs: [], metrics: {} });
+    h.fetch.mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', h.fetch);
+    await handler({ reportType: 'daily', eventId: 'original', scheduledAt: '2026-10-26T23:59:00Z' }, context);
+    expect(h.generateDailyReport).toHaveBeenCalledWith({ date: '2026-10-26' }, expect.anything());
+    expect(h.acquire).toHaveBeenCalledWith(
+      expect.objectContaining({ executionId: 'original', startDate: '2026-10-26' }),
+      expect.anything()
+    );
+  });
+  it('delivers the saved message without generating another report', async () => {
+    h.run.result = { message: 'saved historical report' };
+    h.acquire.mockResolvedValue(h.run);
+    h.fetch.mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', h.fetch);
+    await handler({ reportType: 'daily', eventId: 'original', scheduledAt: '2026-10-26T23:59:00Z' }, context);
+    expect(h.generateDailyReport).not.toHaveBeenCalled();
+    expect(h.fetch.mock.calls[0][1].body).toBe(JSON.stringify({ text: 'saved historical report' }));
+  });
+  it('rejects a schedule without durable event identity before generating a report', async () => {
+    await expect(handler({ reportType: 'daily' } as never, context)).rejects.toThrow('original event identity');
+    expect(h.generateDailyReport).not.toHaveBeenCalled();
   });
 });

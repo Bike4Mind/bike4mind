@@ -2469,6 +2469,12 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
       default: undefined,
       select: false,
     },
+    activityInsightsReportAdmissions: {
+      type: [String],
+      default: undefined,
+      select: false,
+      validate: (ids: string[]) => ids.length <= 64,
+    },
     accountDataExportLease: {
       type: new Schema(
         {
