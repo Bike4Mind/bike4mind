@@ -273,8 +273,7 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
             attachments.map(attachment => attachment.id)
           );
         }
-        // History, delegation and shared folders are still Desktop's own, so only a local draft
-        // carries them.
+        // History, delegation and shared folders are applied to a local draft only.
         if (hostId === LOCAL_HOST_ID) {
           const requireSaved = (value: unknown) => {
             if (!value) throw new Error('Could not apply the draft settings.');

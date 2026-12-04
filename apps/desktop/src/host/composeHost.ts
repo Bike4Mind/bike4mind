@@ -189,7 +189,7 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
 
   const control = createHostControl({
     ...options.control,
-    // A host whose index could not open withdraws `history`, so a client hides its controls.
+    // A host whose index could not open withdraws `history`, so a client can tell.
     capabilities: availableCapabilities(options.control.capabilities, native, logger).filter(
       capability => capability !== 'history' || history !== undefined
     ),
@@ -213,6 +213,7 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
       void runtime.uploads?.dispose();
       skills.dispose();
       permissions.dispose();
+      history?.close();
     },
   };
 }

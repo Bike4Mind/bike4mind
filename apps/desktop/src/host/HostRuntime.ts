@@ -526,8 +526,13 @@ export class HostRuntime {
     return this.availableHistory().clear();
   }
 
+  /** False when the index could not open; the history methods then answer capabilityUnavailable. */
+  get hasHistory(): boolean {
+    return this.history !== undefined;
+  }
+
   private availableHistory(): NonNullable<HostCollaborators['history']> {
-    if (!this.history) throw new Error('Local history is unavailable. Restart the app and try again.');
+    if (!this.history) throw new Error('Local history is unavailable.');
     return this.history;
   }
 

@@ -82,6 +82,7 @@ export type HostServerRuntime = Pick<
   | 'setSessionHistory'
   | 'searchHistory'
   | 'historyState'
+  | 'hasHistory'
   | 'clearHistory'
   | 'actOnTask'
   | 'readAttachment'
@@ -440,14 +441,29 @@ export class HostServer {
 
   private historyHandlers(): Pick<Handlers, Extract<ServedHostMethod, `history/${string}`>> {
     const runtime = this.runtime;
+    const requireHistory = () => {
+      if (!runtime.hasHistory) {
+        throw new HostMethodError(HOST_ERROR_CODES.capabilityUnavailable, 'Local history is unavailable on this host.');
+      }
+    };
     return {
-      'history/state': () => ({ state: runtime.historyState() }),
+      'history/state': () => {
+        requireHistory();
+        return { state: runtime.historyState() };
+      },
       'history/setForSession': async ({ sessionId, enabled }) => {
         requireIds(sessionId);
+        if (enabled) requireHistory();
         return { summary: await runtime.setSessionHistory(sessionId, enabled) };
       },
-      'history/search': ({ query, limit }) => ({ results: runtime.searchHistory(query, limit) }),
-      'history/clear': () => ({ state: runtime.clearHistory() }),
+      'history/search': ({ query, limit }) => {
+        requireHistory();
+        return { results: runtime.searchHistory(query, limit) };
+      },
+      'history/clear': () => {
+        requireHistory();
+        return { state: runtime.clearHistory() };
+      },
     };
   }
 

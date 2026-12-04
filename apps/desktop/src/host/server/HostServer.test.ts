@@ -124,6 +124,7 @@ function fakeRuntime(eventLog = new SessionEventLog({ epoch: 'epoch-1' })) {
         capturedAt: 't',
       },
     ]),
+    hasHistory: true,
     historyState: vi.fn(() => ({ entries: 7 })),
     clearHistory: vi.fn(() => ({ entries: 0 })),
     queuedMessages: vi.fn(async (sessionId: string) => [{ id: 'q1', sessionId }]),
@@ -382,14 +383,22 @@ describe('HostServer', () => {
       expect(resultOf(await call('history/clear'))).toEqual({ state: { entries: 0 } });
     });
 
-    it('answers an unavailable index with the host error, not an empty result', async () => {
+    it('answers an unavailable index with capabilityUnavailable, not an empty result', async () => {
       const runtime = fakeRuntime();
-      runtime.historyState.mockImplementation(() => {
-        throw new Error('Local history is unavailable. Restart the app and try again.');
+      runtime.hasHistory = false;
+      const { call } = serve(runtime).client();
+      for (const [method, params] of [
+        ['history/state', undefined],
+        ['history/search', { query: 'moon' }],
+        ['history/clear', undefined],
+        ['history/setForSession', { sessionId: 's1', enabled: true }],
+      ] as const) {
+        expect(errorOf(await call(method, params)).code).toBe(HOST_ERROR_CODES.capabilityUnavailable);
+      }
+      expect(runtime.setSessionHistory).not.toHaveBeenCalled();
+      expect(resultOf(await call('history/setForSession', { sessionId: 's1', enabled: false }))).toMatchObject({
+        summary: { id: 's1' },
       });
-      const response = await serve(runtime).client().call('history/state');
-      expect(errorOf(response)).toMatchObject({ code: HOST_ERROR_CODES.internalError });
-      expect(errorOf(response).message).toContain('Local history is unavailable');
     });
 
     it('tells every connection the index as it now stands, and survives one it cannot read', () => {

@@ -7,7 +7,7 @@ import type { HostServer } from '../server';
 import type { HostRuntime } from '../HostRuntime';
 import { join } from 'node:path';
 import { LocalHistory } from '../../main/chat/LocalHistory';
-import { sessionScopeForChat, sessionScopeKey } from '../../main/chat/sessionScope';
+import { sessionScopeKeyForChat } from '../../main/chat/sessionScope';
 import { composeHost } from '../composeHost';
 import { loadHostId } from '../hostIdentity';
 import type { HostLogger } from './logging';
@@ -60,12 +60,6 @@ const noWindowSink: HostEventSink = {
   taskDecisions: () => undefined,
   loopChanged: () => undefined,
 };
-
-/** The index is kept per account and server, like the sessions it was built from. */
-function historyScopeKey(auth: Pick<HeadlessHostAuth, 'getState'>): string | null {
-  const scope = sessionScopeForChat(auth.getState());
-  return scope ? sessionScopeKey(scope) : null;
-}
 
 /**
  * Builds the host runtime with no Electron and serves it over the host protocol. Composed:
@@ -130,7 +124,11 @@ export async function composeHeadlessHost(options: HeadlessHostOptions): Promise
     events: noWindowSink,
     optional: {
       history: changed =>
-        new LocalHistory(join(dataDirectory, 'local-history.sqlite'), () => historyScopeKey(auth), changed),
+        new LocalHistory(
+          join(dataDirectory, 'local-history.sqlite'),
+          () => sessionScopeKeyForChat(auth.getState()),
+          changed
+        ),
     },
   });
 

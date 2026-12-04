@@ -85,7 +85,7 @@ const auth = {
 } as unknown as HostAuth;
 
 const simulator = { driver: {}, view: {} } as unknown as NonNullable<HostMachineTools['simulator']>;
-const fakeHistory = {} as unknown as LocalHistory;
+const fakeHistory = { close: vi.fn() } as unknown as LocalHistory;
 
 async function compose(overrides: Partial<ComposeHostOptions> & { platform?: NodeJS.Platform } = {}) {
   const directory = await root();

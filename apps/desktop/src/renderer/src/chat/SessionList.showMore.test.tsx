@@ -411,4 +411,18 @@ describe('SessionList local history', () => {
     root = null;
     expect(unsubscribe).toHaveBeenCalledOnce();
   });
+
+  it("does not search again for another host's index change", async () => {
+    const bridge = chatBackedHostBridge({ remote: { hostId: 'devbox' } });
+    Object.assign(window, { b4m: { host: bridge, chat: { searchHistory } } });
+    searchHistory.mockResolvedValue([]);
+    render({ sessions: projectSessions(1) });
+    await search('needle');
+    expect(searchHistory).toHaveBeenCalledTimes(1);
+    act(() => bridge.remote?.notify('history/changed', { state: { entries: 3 } }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120);
+    });
+    expect(searchHistory).toHaveBeenCalledTimes(1);
+  });
 });
