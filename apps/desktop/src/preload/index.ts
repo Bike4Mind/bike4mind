@@ -59,6 +59,7 @@ import type { UpdateState } from '@shared/update';
 import type { UsageWindowId } from '@shared/usage';
 import type { AmbientGlowChoice } from '@shared/appearance';
 import type { FleetState } from '@shared/fleet';
+import type { MarketingState } from '@shared/marketing';
 import type { ModelCaptureRequestEvent, ModelStateUpdate, ModelVersionsUpdate } from '@shared/model3d';
 import type { SimulatorFrame, SimulatorPaneInput, SimulatorViewState } from '@shared/simulator';
 
@@ -169,6 +170,22 @@ const api: DesktopApi = {
   productionDirect: {
     state: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectState, ref),
     start: request => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectStart, request),
+  },
+  marketing: {
+    state: () => ipcRenderer.invoke(IPC_CHANNELS.marketingState),
+    setExperimentEnabled: request => ipcRenderer.invoke(IPC_CHANNELS.marketingSetExperiment, request),
+    setProductEnabled: request => ipcRenderer.invoke(IPC_CHANNELS.marketingSetProduct, request),
+    startSetup: request => ipcRenderer.invoke(IPC_CHANNELS.marketingStartSetup, request),
+    commandsFor: request => ipcRenderer.invoke(IPC_CHANNELS.marketingCommands, request),
+    approveCommands: request => ipcRenderer.invoke(IPC_CHANNELS.marketingApproveCommands, request),
+    makePosts: request => ipcRenderer.invoke(IPC_CHANNELS.marketingMakePosts, request),
+    redo: request => ipcRenderer.invoke(IPC_CHANNELS.marketingRedo, request),
+    decide: request => ipcRenderer.invoke(IPC_CHANNELS.marketingDecide, request),
+    onState: listener => {
+      const handler = (_event: unknown, state: MarketingState) => listener(state);
+      ipcRenderer.on(IPC_CHANNELS.marketingStateChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.marketingStateChanged, handler);
+    },
   },
   studio: {
     get: sessionId => ipcRenderer.invoke(IPC_CHANNELS.studioGet, sessionId),

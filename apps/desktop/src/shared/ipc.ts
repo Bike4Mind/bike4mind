@@ -6,6 +6,7 @@ import type { SkinSummary, SoundPackSummary } from './mods';
 import type { StudioApi } from './studioIpc';
 import type { LibraryApi } from './library';
 import type { ProductionDirectApi, ProductionsApi, ProductionsEditingApi } from './productions';
+import type { MarketingApi } from './marketing';
 import type { RolePolicy } from './orchestration';
 import type { AppWorktree, SessionWorktreeRemoval, WorktreeSweepItem } from './worktreeRemoval';
 import type { RunSpend } from './runSpend';
@@ -238,6 +239,16 @@ export const IPC_CHANNELS = {
   productionsAsset: 'productions:asset',
   productionsSpeechScript: 'productions:speech-script',
   productionsChanged: 'productions:changed',
+  marketingState: 'marketing:state',
+  marketingSetExperiment: 'marketing:set-experiment',
+  marketingSetProduct: 'marketing:set-product',
+  marketingStartSetup: 'marketing:start-setup',
+  marketingCommands: 'marketing:commands',
+  marketingApproveCommands: 'marketing:approve-commands',
+  marketingMakePosts: 'marketing:make-posts',
+  marketingRedo: 'marketing:redo',
+  marketingDecide: 'marketing:decide',
+  marketingStateChanged: 'marketing:state-changed',
   getAppInfo: 'app:get-info',
   setTheme: 'app:set-theme',
   authGetState: 'auth:get-state',
@@ -886,6 +897,7 @@ export interface DesktopApi {
   library: LibraryApi;
   productions: ProductionsApi & ProductionsEditingApi;
   productionDirect: ProductionDirectApi;
+  marketing: MarketingApi;
   getAppInfo(): Promise<AppInfo>;
   /** App-menu items (Cmd+N, Cmd+,) that act on the renderer's views. */
   appMenu: {
