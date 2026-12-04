@@ -133,7 +133,7 @@ public final class BriefViewModel {
       let approval = decision.approval, approval.state == .pending,
       answer == .deny ? local?.offersDeny ?? true : local?.offersDecision ?? true
     else { return }
-    approvalStates[decision.id] = .submitting(answer)
+    setApprovalState(.submitting(answer), for: decision.id)
     do {
       let result = try await pendingActions.respond(to: approval.target, decision: answer)
       guard self.brief?.id == brief.id else { return }

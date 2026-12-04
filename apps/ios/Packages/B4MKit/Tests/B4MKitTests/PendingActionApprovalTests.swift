@@ -281,7 +281,7 @@ final class ChatViewModelApprovalTests: XCTestCase {
     let state = model.approvalState(for: action, questID: "quest-1")
     XCTAssertEqual(state, .failed(.expired))
     XCTAssertFalse(state.offersDecision)
-    XCTAssertEqual(model.hapticTrigger?.haptic, .failed)
+    XCTAssertNil(model.hapticTrigger, "a lapsed approval is settled, not an error")
   }
 
   func testAnAlreadyResolvedAnswerIsFinal() async {
@@ -296,6 +296,7 @@ final class ChatViewModelApprovalTests: XCTestCase {
     let state = model.approvalState(for: action, questID: "quest-1")
     XCTAssertEqual(state, .failed(.api(.offline)))
     XCTAssertTrue(state.offersDecision)
+    XCTAssertEqual(model.hapticTrigger?.haptic, .failed)
 
     await model.respond(to: action, questID: "quest-1", decision: .approve)
     let calls = await pending.calls

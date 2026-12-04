@@ -37,17 +37,18 @@ final class HapticTests: XCTestCase {
 
   func testApprovalTicksWhenTheAnswerLandsOrIsRefused() {
     let answered = ApprovalCardState.answered(PendingActionResult(decision: .approve))
-    let refused = ApprovalCardState.failed(.alreadyResolved)
+    let refused = ApprovalCardState.failed(.refused("This action cannot be confirmed."))
     XCTAssertEqual(Haptic.approval(from: .submitting(.approve), to: answered), .finished)
     XCTAssertEqual(Haptic.approval(from: nil, to: answered), .finished)
     XCTAssertEqual(Haptic.approval(from: .open, to: answered), .finished)
     XCTAssertEqual(Haptic.approval(from: .submitting(.deny), to: refused), .failed)
     XCTAssertEqual(Haptic.approval(from: answered, to: refused), .failed)
+    XCTAssertEqual(Haptic.approval(from: .submitting(.approve), to: .failed(.api(.offline))), .failed)
   }
 
   func testApprovalStaysSilentOtherwise() {
     let answered = ApprovalCardState.answered(PendingActionResult(decision: .approve))
-    let refused = ApprovalCardState.failed(.expired)
+    let refused = ApprovalCardState.failed(.notFound)
     XCTAssertNil(Haptic.approval(from: answered, to: answered))
     XCTAssertNil(Haptic.approval(from: refused, to: refused))
     XCTAssertNil(Haptic.approval(from: .submitting(.approve), to: nil))
@@ -55,5 +56,8 @@ final class HapticTests: XCTestCase {
     XCTAssertNil(Haptic.approval(from: .open, to: .submitting(.deny)))
     XCTAssertNil(Haptic.approval(from: refused, to: .open))
     XCTAssertNil(Haptic.approval(from: nil, to: nil))
+    for settled in [PendingActionFailure.replaced, .expired, .alreadyResolved] {
+      XCTAssertNil(Haptic.approval(from: .submitting(.approve), to: .failed(settled)), "\(settled) is not an error")
+    }
   }
 }

@@ -21,8 +21,9 @@ public enum Haptic: Hashable, Sendable {
     }
   }
 
-  /// The tick (if any) for a generation moving from `old` to `new`. A nil `old` is a row restored
-  /// from a fetch, not news; an already-terminal `old` has ticked once already. A cancel is silent.
+  /// The tick (if any) for a generation moving from `old` to `new`. A nil `old` means the phase was
+  /// never observed this launch (`GenerationTracker` resumed the row), so its first status is not news;
+  /// an already-terminal `old` has ticked once already. A cancel is silent.
   public static func generation(from old: GenerationPhase?, to new: GenerationPhase) -> Haptic? {
     guard let old, !old.isTerminal else { return nil }
     switch new {
@@ -33,12 +34,15 @@ public enum Haptic: Hashable, Sendable {
   }
 
   /// The tick (if any) for an approval card moving from `old` to `new`: the answer landing, or the
-  /// server refusing it. Clearing the card (nil) is silent.
+  /// server refusing it. Clearing the card (nil) is silent, and so is an approval that was replaced,
+  /// lapsed or answered elsewhere: chat shows those as a settled card, Brief clears it.
   public static func approval(from old: ApprovalCardState?, to new: ApprovalCardState?) -> Haptic? {
     switch new {
     case .answered:
       if case .answered = old { return nil }
       return .finished
+    case .failed(.replaced), .failed(.expired), .failed(.alreadyResolved):
+      return nil
     case .failed:
       if case .failed = old { return nil }
       return .failed

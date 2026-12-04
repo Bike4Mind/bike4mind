@@ -558,6 +558,22 @@ final class GenerationTrackerTests: XCTestCase {
     XCTAssertEqual(tracker.completionTrigger, HapticTrigger(haptic: .failed, sequence: 2))
   }
 
+  func testAResumedGenerationsFirstStatusDoesNotTick() {
+    let now = Date()
+    let store = MemoryGenerationStore([handle("done", startedAt: now), handle("live", startedAt: now)])
+    let tracker = GenerationTracker(
+      api: FakeStudioAPI(), realtime: nil, store: store, sleep: { _ in try await Task.sleep(for: .seconds(3600)) },
+      now: { now })
+    tracker.resume()
+
+    tracker.apply(GenerationStatus(phase: .succeeded), to: "done")
+    XCTAssertNil(tracker.completionTrigger, "finished while the app was closed is not news")
+
+    tracker.apply(GenerationStatus(phase: .running(progress: 0.4)), to: "live")
+    tracker.apply(GenerationStatus(phase: .succeeded), to: "live")
+    XCTAssertEqual(tracker.completionTrigger, HapticTrigger(haptic: .finished, sequence: 1))
+  }
+
   func testAMissingGenerationIsForgotten() async {
     let api = FakeStudioAPI()
     await api.script("gone", [.failure(.notFound)])
