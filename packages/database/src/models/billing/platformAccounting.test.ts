@@ -81,20 +81,23 @@ afterAll(async () => {
 });
 
 describe('platform accounting prerequisites', () => {
-  it('roundtrips image resolver attribution and idempotent zero-credit settlement', async () => {
-    const image = { ...attribution, operation: 'image_prompt_resolution' as const };
-    await platformAttemptRepository.register({ ...registration(), attribution: image });
-    expect(await platformAttemptRepository.claimDispatch('call-1', at)).toBe(true);
-    const event = { ...fact(), attribution: image };
-    await accounting().settle('call-1', event);
-    await accounting().settle('call-1', event);
-    expect((await platformAttemptRepository.get('call-1'))?.state).toBe('recorded');
-    const stored = await usageEventRepository.findPlatformCall('call-1');
-    expect(stored).toMatchObject({ attribution: image, source: 'system', creditsCharged: 0 });
-    expect(stored).not.toHaveProperty('userId');
-    expect(stored).not.toHaveProperty('ownerId');
-    expect(await UsageEvent.countDocuments()).toBe(1);
-  });
+  it.each(['image_prompt_resolution', 'release_highlights', 'release_note_generation'] as const)(
+    'roundtrips %s attribution and idempotent zero-credit settlement',
+    async operation => {
+      const image = { ...attribution, operation };
+      await platformAttemptRepository.register({ ...registration(), attribution: image });
+      expect(await platformAttemptRepository.claimDispatch('call-1', at)).toBe(true);
+      const event = { ...fact(), attribution: image };
+      await accounting().settle('call-1', event);
+      await accounting().settle('call-1', event);
+      expect((await platformAttemptRepository.get('call-1'))?.state).toBe('recorded');
+      const stored = await usageEventRepository.findPlatformCall('call-1');
+      expect(stored).toMatchObject({ attribution: image, source: 'system', creditsCharged: 0 });
+      expect(stored).not.toHaveProperty('userId');
+      expect(stored).not.toHaveProperty('ownerId');
+      expect(await UsageEvent.countDocuments()).toBe(1);
+    }
+  );
 
   it('validates a distinct actorless platform variant and keeps legacy ownership mandatory', () => {
     const input = { ...fact(), createdAt: new Date(), updatedAt: new Date() };

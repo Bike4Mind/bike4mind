@@ -38,6 +38,19 @@ vi.mock('@bike4mind/database', () => ({
   sessionRepository: { findAllWithKnowledgeId: h.sessionsWithKnowledgeId, update: vi.fn() },
   userRepository: { findById: h.userRepoFindById },
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/ai/LakeMembershipChangeEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    lakeMembershipChangeEventRepository: root.lakeMembershipChangeEventRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/MemoryLedgerEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    memoryLedgerRepository: root.memoryLedgerRepository,
+  };
+});
 // storageCharge reads these through their model subpaths; it gets the same stand-ins.
 vi.mock('@bike4mind/database/models/auth/UserModel', async () => {
   const db = await import('@bike4mind/database');

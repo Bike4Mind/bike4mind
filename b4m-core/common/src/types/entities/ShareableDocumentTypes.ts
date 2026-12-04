@@ -113,13 +113,14 @@ export interface IShareableStaticMethods<DocType> {
    *
    * @param user - The user doc
    * @param ids - The document IDs
-   * @param options - `includeDeleted` also returns soft-deleted documents the user can read
+   * @param options - `includeDeleted` also returns soft-deleted documents the user can read;
+   *   `includeTemporary` also returns temporary sessions (see sessionRetention.ts)
    * @returns The documents
    */
   findAllAccessibleByIds: (
     user: Pick<IUserDocument, 'id' | 'groups'>,
     ids: string[],
-    options?: { includeDeleted?: boolean }
+    options?: { includeDeleted?: boolean; includeTemporary?: boolean }
   ) => Promise<DocType[]>;
 
   /**

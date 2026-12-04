@@ -113,6 +113,7 @@ const probeEnvironment = (): ReturnType<StatusEnvironment['probes']> => ({
   chatCompletionBaseUrl: null,
   wsGatewayHealthUrl: null,
   external: null,
+  mail: null,
   latestIntegrationHealth: async () => null,
 });
 
@@ -1702,6 +1703,22 @@ describe('auto-drafts', () => {
     await run({}, { catalog: catalog() });
     const draft = await StatusIncident.findOne({ source: 'auto_draft' }).lean();
     expect(draft?.retracted).toMatchObject({ by: 'system' });
+  });
+
+  it('leaves a draft an admin has edited for them to publish or retract', async () => {
+    failing();
+    await run({}, { catalog: catalog() });
+    delete outcomes['web-app'];
+    delete outcomes.files;
+    advance(60_000);
+    await run({}, { catalog: catalog() });
+    await StatusIncident.updateOne({ source: 'auto_draft' }, { $set: { title: 'Edited' }, $inc: { version: 1 } });
+
+    advance(61 * 60_000);
+    await run({}, { catalog: catalog() });
+    const draft = await StatusIncident.findOne({ source: 'auto_draft' }).lean();
+    expect(draft).toMatchObject({ title: 'Edited', version: 2 });
+    expect(draft?.retracted).toBeUndefined();
   });
 });
 

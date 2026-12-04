@@ -17,7 +17,7 @@ import type {
   LakeSupersessionPressure,
 } from '@bike4mind/common';
 import { orgAclRowConfersMembership } from '@bike4mind/common';
-import { normalizeId } from '@bike4mind/utils';
+import { normalizeId } from '@bike4mind/utils/normalizeId';
 
 /** Default cap on audit events read for the history aggregation - see `historyTruncated`. */
 export const LAKE_ACCESS_VIEW_HISTORY_LIMIT = 2000;

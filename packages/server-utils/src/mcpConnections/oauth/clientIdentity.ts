@@ -5,7 +5,8 @@ import {
   type IMcpConnectionDocument,
   type McpOAuthClientMode,
 } from '@bike4mind/common';
-import { adminSettingsRepository, mcpOAuthClientRegistrationRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { mcpOAuthClientRegistrationRepository } from '@bike4mind/database/models/ai/McpOAuthClientRegistrationModel';
 import {
   chooseClientAuthMethod,
   registerRemoteMcpClient,
@@ -13,7 +14,7 @@ import {
   type RemoteMcpOAuthDiscovery,
 } from '@bike4mind/mcp/remote';
 import { decryptToken, encryptToken } from '../../security/tokenEncryption';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { isLocalAppUrl } from '../../utils/validators';
 import { clientMetadataUrl } from './redirectUri';

@@ -106,6 +106,12 @@ export const ADMIN_ROLE_TEMPLATES = [
     description: 'Manage platform settings and curate the model list.',
     permissions: ['settings:manage', 'models:curate'],
   },
+  {
+    id: 'incident-communications',
+    name: 'Incident communications',
+    description: 'Support lookups plus publishing and updating status page incidents.',
+    permissions: ['support:read', 'status:manage'],
+  },
 ] as const satisfies readonly AdminRoleTemplate[];
 
 export type AdminRoleTemplateId = (typeof ADMIN_ROLE_TEMPLATES)[number]['id'];

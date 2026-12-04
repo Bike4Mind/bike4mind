@@ -61,6 +61,19 @@ vi.mock('@bike4mind/database', () => ({
     findAll: vi.fn().mockResolvedValue([]),
   },
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  adminSettingsRepository: {
+    getSettingsValue: vi.fn().mockResolvedValue(false),
+    findBySettingNames: vi.fn().mockResolvedValue([]),
+    findAll: vi.fn().mockResolvedValue([]),
+  },
+}));
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  lakeConfigChangeEventRepository: { record: vi.fn().mockResolvedValue({}) },
+}));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: h.toAccessContext }));
 // Real allowlist predicate on purpose - the whole point is which ids pass.
 vi.mock('@bike4mind/services', () => ({

@@ -6,7 +6,7 @@
  */
 
 import { CreditHolderType, getMeContract, pendingCreditExpiries } from '@bike4mind/common';
-import { creditLotRepository } from '@bike4mind/database';
+import { creditLotRepository } from '@bike4mind/database/models/billing/CreditLotModel';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { getUserEntitlements, toEntitlementUser } from '@bike4mind/server-utils/entitlements/index';
 import { getRequestActiveSubscriptions } from '@bike4mind/server-utils/entitlements/activeSubscriptions';

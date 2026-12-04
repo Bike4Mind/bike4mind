@@ -22,7 +22,7 @@ const logger = { warn: vi.fn(), updateMetadata: vi.fn() };
 const run = (...bodies: string[]) =>
   dispatch(
     { Records: bodies.map((body, i) => ({ body, messageId: `m${i}` })) } as never,
-    { getRemainingTimeInMillis: () => 300_000 } as never,
+    { getRemainingTimeInMillis: () => 210_000 } as never,
     logger as never
   );
 
@@ -55,13 +55,17 @@ describe('whatsNewJob dispatch', () => {
   });
 
   it('routes highlights only to the highlights job', async () => {
+    const before = Date.now();
     await run(JSON.stringify(highlights));
     expect(h.runHighlightsJob).toHaveBeenCalledTimes(1);
     expect(h.runHighlightsJob).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'highlights', correlationId: 'c1' }),
-      logger
+      logger,
+      expect.objectContaining({ stage: 'test', deadlineAt: expect.any(Number) })
     );
     expect(h.runHighlightsJob.mock.calls[0][1]).toBe(logger);
+    expect(h.runHighlightsJob.mock.calls[0][2].deadlineAt).toBeGreaterThanOrEqual(before + 210_000);
+    expect(h.runHighlightsJob.mock.calls[0][2].deadlineAt).toBeLessThanOrEqual(Date.now() + 210_000);
     expect(h.runReleaseNotesJob).not.toHaveBeenCalled();
     expect(logger.updateMetadata).toHaveBeenCalledWith({ kind: 'highlights' });
   });

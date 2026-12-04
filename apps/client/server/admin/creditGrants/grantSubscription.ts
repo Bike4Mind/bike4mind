@@ -7,7 +7,13 @@ import {
 } from '@bike4mind/database';
 import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { organizationService, creditService } from '@bike4mind/services';
-import { type AdminApproval, ConflictError, CreditHolderType, IOrganizationDocument } from '@bike4mind/common';
+import {
+  type AdminApproval,
+  assertWithinCreditBalanceCap,
+  ConflictError,
+  CreditHolderType,
+  IOrganizationDocument,
+} from '@bike4mind/common';
 import { ORGANIZATION_SUBSCRIPTION_PRICE_ID } from '@bike4mind/server-utils/lib/subscriptions/constants';
 import { getTeamPlanSettings } from '@bike4mind/server-utils/services/teamPlanSettings';
 import { priceAffectsEntitlements } from '@bike4mind/server-utils/entitlements/paidStanding';
@@ -15,7 +21,11 @@ import { SubscriptionOwnerType, SubscriptionSource } from '@bike4mind/server-uti
 import { grantIndividualAdminSubscription } from '@server/subscriptions/grantIndividualAdminSubscription';
 import { subscriptionRepository } from '@bike4mind/server-utils/models/Subscription';
 import { sendToClient } from '@bike4mind/server-utils/websocket/utils';
-import { isSelfOrImpersonator, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import {
+  auditBalanceCapRefusal,
+  isSelfOrImpersonator,
+  recordAdminActionFromRequest,
+} from '@bike4mind/server-utils/utils/adminAudit';
 import { assertDelegateCanCreditUser, organizationMemberIds } from './delegateTargets';
 import { assertApproverOutsideTargets, isApprovedSelfGrant } from './selfGrant';
 import { dayjs } from '@bike4mind/common';
@@ -93,6 +103,15 @@ export async function grantSubscriptionTargetIds({
 
 /** Grants the subscription as `req.user`; shared by the route and the approval executor. */
 export async function grantSubscription(req: Request, params: GrantSubscriptionParams, approval?: AdminApproval) {
+  try {
+    return await grantSubscriptionUnaudited(req, params, approval);
+  } catch (error) {
+    await auditBalanceCapRefusal(req, error, 'user.subscription.granted', { targetUserId: params.userId });
+    throw error;
+  }
+}
+
+async function grantSubscriptionUnaudited(req: Request, params: GrantSubscriptionParams, approval?: AdminApproval) {
   const teamPlan = await getTeamPlanSettings();
   const {
     userId,
@@ -134,6 +153,7 @@ export async function grantSubscription(req: Request, params: GrantSubscriptionP
       durationMonths,
       grantedBy: req.user!.id,
       grantedReason: reason,
+      onBalanceCapExceeded: 'refuse',
       onGranted: async ({ credits, creditTransactionId, subscriptionId }) => {
         await recordAdminActionFromRequest(req, {
           action: 'user.subscription.granted',
@@ -217,6 +237,13 @@ export async function grantSubscription(req: Request, params: GrantSubscriptionP
 
       targetOrganization = existingOrg;
     } else {
+      // Checked before the org is created: it is written outside the grant transaction below.
+      assertWithinCreditBalanceCap({
+        ownerType: CreditHolderType.Organization,
+        ownerId: null,
+        balance: 0,
+        credits: grantSubscriptionCredits(params, teamPlan),
+      });
       // Create new organization
       targetOrganization = await organizationService.create(
         user,
@@ -290,6 +317,8 @@ export async function grantSubscription(req: Request, params: GrantSubscriptionP
           },
           creditHolderMethods: organizationRepository,
           lotFundingSource: 'granted',
+          balanceCap: 'enforce',
+          onBalanceCapExceeded: 'refuse',
         }
       );
 

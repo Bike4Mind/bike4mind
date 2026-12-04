@@ -3,7 +3,12 @@ import { admitRequestCompletion } from '@bike4mind/server-utils/utils/untrustedC
 import { baseApi } from '@server/middlewares/baseApi';
 import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { transformBatchRepository } from '@bike4mind/database';
-import { AnthropicBatchService, getAvailableModels, type BatchTransformRequest } from '@bike4mind/llm-adapters';
+import {
+  AnthropicBatchService,
+  getAvailableModels,
+  supportsAnthropicEffort,
+  type BatchTransformRequest,
+} from '@bike4mind/llm-adapters';
 import { ApiKeyScope, BadRequestError, ModelBackend, type IMessage, type ModelInfo } from '@bike4mind/common';
 import {
   completionCeilingUsd,
@@ -62,6 +67,11 @@ const BatchSubmitSchema = z.object({
         max_tokens: z.number().int().positive().max(200000),
         system: z.string().optional(),
         messages: z.array(MessageSchema).min(1),
+        // Must stay in sync with ANTHROPIC_EFFORT_LEVELS in @bike4mind/llm-adapters.
+        output_config: z
+          .object({ effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']) })
+          .strict()
+          .optional(),
       })
     )
     .min(1)
@@ -133,6 +143,9 @@ const handler = baseApi({
       maxTokens: runLimit ? Math.min(r.max_tokens, runLimit) : r.max_tokens,
       system: r.system,
       messages: r.messages as MessageParam[],
+      // A substitute that takes no effort parameter would 400 the whole batch, so it runs at its default.
+      ...(r.output_config &&
+        (!run || supportsAnthropicEffort(run.id, run)) && { effort: r.output_config.effort }),
     };
   });
 

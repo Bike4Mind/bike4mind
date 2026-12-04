@@ -3,7 +3,7 @@ import { IntegrationAuditLogger, IntegrationAuditContext } from './integrationAu
 
 const mockCreateLog = vi.fn();
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/integrations/IntegrationAuditLogModel', () => ({
   integrationAuditLogRepository: {
     createLog: (...args: unknown[]) => mockCreateLog(...args),
   },

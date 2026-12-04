@@ -118,6 +118,14 @@ export const infraHolders = {
       { path: 'targetId', matchBy: 'userId', action: 'retain', ...AUDIT_LOG, where: { action: 'member.removed' } },
     ],
   },
+  // Append-only, like OrganizationAuditEvent: the model rejects every update, so references are retained.
+  SpaceAuditEvent: {
+    kind: 'holder',
+    references: [
+      { path: 'actorUserId', matchBy: 'userId', action: 'retain', ...AUDIT_LOG },
+      { path: 'targetUserId', matchBy: 'userId', action: 'retain', ...AUDIT_LOG },
+    ],
+  },
   // Platform-level admin roles; the only personal reference is the admin who created the role.
   AdminRole: {
     kind: 'holder',

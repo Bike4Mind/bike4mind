@@ -483,4 +483,22 @@ describe('snipSession', () => {
     expect(db.organizations.findById).toHaveBeenCalledWith('org-1');
     expect(db.sessions.create.mock.calls[0][0].organizationId).toBeUndefined();
   });
+
+  it('refuses a temporary source session and writes nothing', async () => {
+    const { db } = makeAdapters();
+    db.sessions.findByIdAndUserId.mockResolvedValueOnce({
+      id: 'session-1',
+      name: 'Original',
+      knowledgeIds: [],
+      tags: [],
+      retentionMode: 'temporary',
+    });
+
+    await expect(
+      snipSession('caller-1', { sessionId: 'session-1', messageId: 'm1' }, { db, workspaceSessionSettings: {} })
+    ).rejects.toMatchObject({ additionalInfo: { reason: 'temporary_session', action: 'copy' } });
+
+    expect(db.sessions.create).not.toHaveBeenCalled();
+    expect(db.chatHistories.create).not.toHaveBeenCalled();
+  });
 });

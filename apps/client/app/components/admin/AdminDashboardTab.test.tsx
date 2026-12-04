@@ -5,16 +5,18 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { AdminTab } from './adminSidebarConfig';
 
-const { useAnalyticsOverview, useSpend, useSpendFeatures, useAdminRevenueTrend, pulseSpy } = vi.hoisted(() => {
-  const idle = () => ({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() });
-  return {
-    useAnalyticsOverview: vi.fn(idle),
-    useSpend: vi.fn(idle),
-    useSpendFeatures: vi.fn(idle),
-    useAdminRevenueTrend: vi.fn(idle),
-    pulseSpy: vi.fn(),
-  };
-});
+const { useAnalyticsOverview, useAnalyticsByCountry, useSpend, useSpendFeatures, useAdminRevenueTrend, pulseSpy } =
+  vi.hoisted(() => {
+    const idle = () => ({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() });
+    return {
+      useAnalyticsOverview: vi.fn(idle),
+      useAnalyticsByCountry: vi.fn(idle),
+      useSpend: vi.fn(idle),
+      useSpendFeatures: vi.fn(idle),
+      useAdminRevenueTrend: vi.fn(idle),
+      pulseSpy: vi.fn(),
+    };
+  });
 
 vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: (select?: (state: unknown) => unknown) => {
@@ -23,6 +25,7 @@ vi.mock('@client/app/contexts/UserContext', () => ({
   },
 }));
 vi.mock('./Analytics/useAnalyticsOverview', () => ({ useAnalyticsOverview }));
+vi.mock('./Analytics/useAnalyticsByCountry', () => ({ useAnalyticsByCountry }));
 vi.mock('./ModelMetrics/hooks/useSpend', () => ({ useSpend }));
 vi.mock('./SpendExplorer/useFeatureCost', () => ({ useSpendFeatures }));
 vi.mock('./Revenue/useAdminRevenue', () => ({ useAdminRevenueTrend }));
@@ -57,6 +60,9 @@ vi.mock('./Dashboard/UsageBreakdowns', () => ({
 vi.mock('./Dashboard/HealthAndRevenue', () => ({
   PlatformHealthCard: () => <div data-testid="admin-dashboard-health" />,
   RevenueMovementCard: () => <div data-testid="admin-dashboard-revenue" />,
+}));
+vi.mock('./Dashboard/WhereUsersAreCard', () => ({
+  WhereUsersAreCard: () => <div data-testid="admin-dashboard-countries" />,
 }));
 
 import AdminDashboardTab from './AdminDashboardTab';
@@ -93,6 +99,7 @@ describe('AdminDashboardTab', () => {
       'admin-dashboard-accounts',
       'admin-dashboard-health',
       'admin-dashboard-revenue',
+      'admin-dashboard-countries',
       'admin-dashboard-signups-tile',
     ].map(id => screen.getByTestId(id));
     order.slice(1).forEach((node, index) => {
@@ -114,11 +121,13 @@ describe('AdminDashboardTab', () => {
       expect.objectContaining({ range: '7d', accounts: 'external' })
     );
     expect(pulseSpy).toHaveBeenLastCalledWith('7d');
+    expect(useAnalyticsByCountry).toHaveBeenLastCalledWith(expect.objectContaining({ range: '7d', measure: 'active' }));
 
     fireEvent.click(screen.getByTestId('admin-dashboard-range-28d'));
 
     expect(useAnalyticsOverview).toHaveBeenLastCalledWith(expect.objectContaining({ range: '28d' }));
     expect(pulseSpy).toHaveBeenLastCalledWith('28d');
+    expect(useAnalyticsByCountry).toHaveBeenLastCalledWith(expect.objectContaining({ range: '28d' }));
     const [spendWindow] = useSpend.mock.lastCall as unknown as [{ dateFrom: string; dateTo: string }];
     const days = (Date.parse(spendWindow.dateTo) - Date.parse(spendWindow.dateFrom)) / 86_400_000;
     expect(days).toBe(28);

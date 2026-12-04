@@ -42,6 +42,7 @@ import { useHostEntries, useRemoteHostIds, useServingHostIds } from '../host/hos
 import { receiveRows, sessionDirectory, summaryHostId, withHostStamp } from '../host/sessionDirectory';
 import { sessionListCache } from '../host/sessionListCache';
 import { sessionHostMemory } from '../host/sessionHostMemory';
+import { lastSeenTranscripts } from '../host/lastSeenTranscripts';
 import { useHostResync } from '../host/useSessionEvents';
 import { useSettledTurns } from './useSettledTurns';
 import { SESSION_PAGE_MAX_LIMIT, SESSION_PAGE_SIZE, SESSION_SEARCH_LIMIT } from '@shared/sessionPage';
@@ -480,6 +481,7 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
       sessionListCache.forget(hostId);
       sessionHostMemory.forgetHost(hostId);
       sessionDirectory.forgetHost(hostId);
+      lastSeenTranscripts.forgetHost(hostId);
       setRowsByHost(current => {
         const next = new Map(current);
         next.delete(hostId);
@@ -519,7 +521,8 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
     [reloadServing]
   );
 
-  // A resync or a reconnect may have skipped a summary or spawn push, so that host is read again.
+  // A resync may have skipped a summary or spawn push, so that host is read again. A host that
+  // reconnects is listed again by the effect above.
   useHostResync(reloadServing);
 
   // Patched in place rather than moved to the front, the way pinning is: a generated title does
@@ -634,9 +637,8 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
     async (session: ChatSessionSummary) => {
       const updated = await hostChat.setSessionPinned(session.id, !session.pinned);
       if (!updated) return;
-      editHostSessions(summaryHostId(session), current =>
-        current.map(entry => (entry.id === updated.id ? updated : entry))
-      );
+      const row = stamped(updated);
+      editHostSessions(summaryHostId(row), current => current.map(entry => (entry.id === row.id ? row : entry)));
     },
     [editHostSessions]
   );
@@ -646,9 +648,8 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
     async (session: ChatSessionSummary, label: OrchestratorLabel) => {
       const updated = await window.b4m.chat.setSessionOrchestratorLabel(session.id, label);
       if (!updated) return;
-      editHostSessions(summaryHostId(session), current =>
-        current.map(entry => (entry.id === updated.id ? updated : entry))
-      );
+      const row = stamped(updated);
+      editHostSessions(summaryHostId(row), current => current.map(entry => (entry.id === row.id ? row : entry)));
     },
     [editHostSessions]
   );
@@ -1059,6 +1060,9 @@ export interface LocalCopyRequest {
   restore?: () => void;
 }
 
+/** Why the open chat's read failed: the error's own words, shown only while its host is connected. */
+export type OpenFailure = { sessionId: string; detail: string };
+
 export interface ConversationController {
   session: ChatSession | null;
   /** A local copy waiting on the user's answer; see LocalCopyDialog. */
@@ -1086,8 +1090,11 @@ export interface ConversationController {
   /** A first turn waiting on its worktree, before `turn` exists. Null otherwise. */
   preparing: WorkspaceProgress | null;
   sendError: string | null;
-  /** The chat whose read failed, so the shell stops treating it as opening; null otherwise. */
-  openFailedFor: string | null;
+  /**
+   * The chat whose read failed and why, so the shell stops treating it as opening; null otherwise.
+   * A remote chat this window showed before is kept on screen from lastSeenTranscripts meanwhile.
+   */
+  openFailure: OpenFailure | null;
   /** One-shot message about something main changed while accepting a turn. Not a failure. */
   notice: string | null;
   dismissNotice: () => void;
@@ -1191,7 +1198,7 @@ export function useConversation(
   const [phase, setPhase] = useState<ModelPhase | null>(null);
   const [preparing, setPreparing] = useState<WorkspaceProgress | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
-  const [openFailedFor, setOpenFailedFor] = useState<string | null>(null);
+  const [openFailure, setOpenFailure] = useState<OpenFailure | null>(null);
   const [notices, setNotices] = useState<ContextNotice[]>([]);
   const notice = useMemo(() => noticeText(notices), [notices]);
   const setNotice = useCallback((text: string | null) => setNotices(text ? [{ message: text }] : []), []);
@@ -1219,8 +1226,9 @@ export function useConversation(
   // change: a rebuild between 'start' and the first 'delta' would drop tokens.
   const activeSessionId = useRef<string | null>(sessionId);
 
-  // A reconnect may have missed a held notice being set or withdrawn, and notices are not replayed
-  // with the session's events, so the open session's are read again.
+  // A resync may have missed a held notice being set or withdrawn, and notices are not replayed
+  // with the session's events, so the open session's are read again. After a reconnect the
+  // session's own resync handler reads them, with the rest of the session.
   useHostResync(hostId => {
     const id = activeSessionId.current;
     if (!id || hostId !== hostForSession(id)) return;
@@ -1275,7 +1283,7 @@ export function useConversation(
 
   useEffect(() => {
     setSendError(null);
-    setOpenFailedFor(null);
+    setOpenFailure(null);
     setNotices(backgroundNotices.get(sessionId ?? '') ?? []);
     if (sessionId) backgroundNotices.delete(sessionId);
     setProjectError(null);
@@ -1338,12 +1346,13 @@ export function useConversation(
         if (historyBeforeRead !== historyVersion.current) return load();
         if (read.stale) return load();
         if (openRead.current === read) openRead.current = null;
-        setSendError(`Could not open this conversation. ${ipcErrorDetail(error)}`);
-        setSession(null);
-        setMessages([]);
+        // What this window last showed of it stays readable; the shell keeps it read-only.
+        const lastSeen = lastSeenTranscripts.recall(sessionId);
+        setSession(lastSeen?.session ?? null);
+        setMessages(lastSeen ? [...lastSeen.messages] : []);
         setStreaming(false);
         setTurn(null);
-        setOpenFailedFor(sessionId);
+        setOpenFailure({ sessionId, detail: ipcErrorDetail(error) });
       };
       void hostChat
         .readSession(sessionId)
@@ -1362,6 +1371,7 @@ export function useConversation(
             return load();
           }
           if (openRead.current === read) openRead.current = null;
+          setOpenFailure(null);
           setSession(loaded);
           // The read is the only way back to a held notice this window missed, as after a reconnect.
           setNotices(list => withHeldNotices(list, held));
@@ -1386,9 +1396,13 @@ export function useConversation(
     // Read rather than derived: main owns the queue, and a window opening onto a session that
     // was queued into from another one has witnessed no push for it.
     const readQueue = (): void => {
-      void hostChat.getQueuedMessages(sessionId).then(pending => {
-        if (current) setQueued(pending);
-      });
+      // A host that is not connected has no queue to read; the reread on its return brings it.
+      void hostChat
+        .getQueuedMessages(sessionId)
+        .then(pending => {
+          if (current) setQueued(pending);
+        })
+        .catch((error: unknown) => console.warn(`Could not read the queue of ${sessionId}`, error));
     };
     // Subscribed before the read, so the read's cursor is at or past the subscription's and the
     // gate can cut between them. A resync means events were lost: the snapshot is read again.
@@ -1414,7 +1428,17 @@ export function useConversation(
     };
   }, [sessionId]);
 
-  const followsImport = !!session && isUntouchedImport(session);
+  // Kept as shown, so the chat can still be read after its host drops; see lastSeenTranscripts.
+  // Not while another chat opens: the state is still the previous one's and may take edits meant
+  // for the new one until its read lands.
+  useEffect(() => {
+    if (!session || session.id !== sessionId) return;
+    const hostId = hostForSession(session.id);
+    if (hostId !== LOCAL_HOST_ID) lastSeenTranscripts.remember({ hostId, session, messages });
+  }, [session, messages, sessionId]);
+
+  // A copy shown after a failed open is not refreshed: its host is not answering.
+  const followsImport = !!session && isUntouchedImport(session) && openFailure?.sessionId !== sessionId;
   useEffect(() => {
     if (!sessionId || !followsImport) return;
     let current = true;
@@ -2521,7 +2545,7 @@ export function useConversation(
     phase,
     preparing,
     sendError,
-    openFailedFor,
+    openFailure,
     notice,
     dismissNotice,
     send,

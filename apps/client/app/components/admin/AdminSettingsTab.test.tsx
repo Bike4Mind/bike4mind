@@ -649,3 +649,48 @@ describe('AdminSettingsTab abuse controls', () => {
     expect(screen.queryByTestId('generic-setting-enforceMFA')).toBeNull();
   });
 });
+
+describe('AdminSettingsTab deep link', () => {
+  const scrollIntoView = vi.fn();
+  beforeEach(() => {
+    scrollIntoView.mockReset();
+    Element.prototype.scrollIntoView = scrollIntoView;
+  });
+
+  it('opens the linked setting in its section, scrolls to it and highlights it', () => {
+    router.search = { tab: 'admin-settings', section: usersTab!.id, setting: 'turnstileEnabled' };
+    renderSettings();
+
+    const anchor = screen.getByTestId('admin-setting-anchor-turnstileEnabled');
+    expect(anchor).toHaveAttribute('data-highlighted', 'true');
+    expect(anchor).toContainElement(screen.getByTestId('generic-setting-turnstileEnabled'));
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+    expect(scrollIntoView.mock.instances[0]).toBe(anchor);
+  });
+
+  it('scrolls to the linked setting once, not again on return to its section', () => {
+    router.search = { tab: 'admin-settings', section: usersTab!.id, setting: 'turnstileEnabled' };
+    // A fresh element each time, so React re-renders and re-reads the mocked search.
+    const tree = () => (
+      <CssVarsProvider theme={appTheme}>
+        <AdminSettingsTab />
+      </CssVarsProvider>
+    );
+    const { rerender } = render(tree());
+    router.search = { ...router.search, section: aiTab!.id };
+    rerender(tree());
+    router.search = { ...router.search, section: usersTab!.id };
+    rerender(tree());
+
+    expect(screen.getByTestId('admin-setting-anchor-turnstileEnabled')).toHaveAttribute('data-highlighted', 'true');
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+  });
+
+  it('highlights nothing without a setting param', () => {
+    router.search = { tab: 'admin-settings', section: usersTab!.id };
+    renderSettings();
+
+    expect(screen.getByTestId('admin-setting-anchor-turnstileEnabled')).not.toHaveAttribute('data-highlighted');
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+});

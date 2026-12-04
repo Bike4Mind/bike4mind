@@ -62,9 +62,11 @@ describe('signup protection and credit boundary', () => {
       expect(await protectSignupCredits(user.id, fixture.db)).toBe(false);
     }
     const user = fixture.user(5);
-    const add = vi
-      .spyOn(creditService, 'addCredits')
-      .mockResolvedValue({ currentCredits: 25 } as Awaited<ReturnType<typeof creditService.addCredits>>);
+    const add = vi.spyOn(creditService, 'addCreditsWithLedgerRow').mockResolvedValue({
+      creditHolder: { currentCredits: 25 },
+      creditTransactionId: 'tx-1',
+      creditsAdded: 25,
+    } as Awaited<ReturnType<typeof creditService.addCreditsWithLedgerRow>>);
     const adapters = { db: fixture.db, reason: 'test', logger: { error: vi.fn() } };
     const pending = { ...user, tags: [PENDING_FREE_CREDITS_TAG], pendingCreditGrant: 25 };
     expect(await releasePendingFreeCredits(pending, adapters)).toMatchObject({ released: false, patch: {} });

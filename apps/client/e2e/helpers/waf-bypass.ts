@@ -6,7 +6,55 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 // Playwright's own default for APIRequestContext calls.
 const DEFAULT_MAX_REDIRECTS = 20;
 
+const IMMUTABLE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+
 type FetchOptions = NonNullable<Parameters<APIRequestContext['fetch']>[1]>;
+
+type CachedResponse = { status: number; headers: Record<string, string>; body: Buffer };
+
+/** Byte-capped map that evicts the oldest entries first; an entry over the cap is not kept. */
+export function createImmutableCache(maxBytes: number) {
+  const entries = new Map<string, CachedResponse>();
+  let bytes = 0;
+  return {
+    get: (url: string) => entries.get(url),
+    set(url: string, entry: CachedResponse): void {
+      if (entry.body.length > maxBytes) return;
+      const previous = entries.get(url);
+      if (previous) {
+        bytes -= previous.body.length;
+        entries.delete(url);
+      }
+      for (const [key, old] of entries) {
+        if (bytes + entry.body.length <= maxBytes) break;
+        bytes -= old.body.length;
+        entries.delete(key);
+      }
+      entries.set(url, entry);
+      bytes += entry.body.length;
+    },
+    clear(): void {
+      entries.clear();
+      bytes = 0;
+    },
+    get size(): number {
+      return bytes;
+    },
+  };
+}
+
+// Module state, so it lives as long as the Playwright worker and is shared by every test in it.
+// Playwright turns the HTTP cache off while routing, so without this each test refetches every
+// content-hashed asset.
+const immutableCache = createImmutableCache(IMMUTABLE_CACHE_MAX_BYTES);
+
+export function clearImmutableCache(): void {
+  immutableCache.clear();
+}
+
+function isCacheable(status: number, headers: Record<string, string>): boolean {
+  return status === 200 && /\bimmutable\b/i.test(headers['cache-control'] ?? '');
+}
 
 /** CDP Network.emulateNetworkConditions units: latency in ms, throughput in bytes per second. */
 export type SlowLink = { latency: number; downloadThroughput: number };
@@ -80,7 +128,13 @@ async function continueWithBypass(
   let method = request.method();
   let headers: Record<string, string> = { ...request.headers(), ...bypass };
   let postData: Buffer | undefined = request.postDataBuffer() ?? undefined;
+  const cacheKey = method === 'GET' && !request.isNavigationRequest() ? url : undefined;
   try {
+    const hit = cacheKey ? immutableCache.get(cacheKey) : undefined;
+    if (hit) {
+      if (pace) await pace(hit.body.length);
+      return await route.fulfill({ status: hit.status, headers: hit.headers, body: hit.body });
+    }
     for (let followed = 0; ; followed++) {
       const response = await paced(route.fetch({ url, method, headers, postData, maxRedirects: 0, timeout: 0 }), pace);
       const status = response.status();
@@ -91,6 +145,15 @@ async function continueWithBypass(
         request.isNavigationRequest() ||
         followed >= DEFAULT_MAX_REDIRECTS
       ) {
+        if (cacheKey && followed === 0 && isCacheable(status, response.headers())) {
+          // The body is already decoded, so the transfer framing headers no longer describe it.
+          const cachedHeaders = withoutHeaders(response.headers(), [
+            'content-encoding',
+            'content-length',
+            'transfer-encoding',
+          ]) as Record<string, string>;
+          immutableCache.set(cacheKey, { status, headers: cachedHeaders, body: await response.body() });
+        }
         return await route.fulfill({ response });
       }
       const next = new URL(location, url);

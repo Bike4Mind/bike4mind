@@ -16,6 +16,7 @@ const EMPTY: DeriveContext = {
   billingConfigured: false,
   mediaConfigured: false,
   notificationsConfigured: false,
+  mailProbed: false,
 };
 
 const derive = (overrides: Partial<DeriveContext> = {}) => deriveCoreComponents({ ...EMPTY, ...overrides });
@@ -80,18 +81,107 @@ describe('rows that come from configuration start admin', () => {
     expect(rows.get('sign-in-google')).toMatchObject({
       visibility: 'admin',
       parentKey: 'sign-in',
-      monitoring: 'manual',
+      monitoring: 'probed',
     });
     expect(rows.get('sign-in')?.visibility).toBe('public');
   });
 
+  describe('sign-in monitoring', () => {
+    it('stays manual with no strategy and no mail', () => {
+      expect(byKey().get('sign-in')).toMatchObject({ monitoring: 'manual', probeKeys: [] });
+      expect(deriveCoreProbes(EMPTY).map(p => p.key)).not.toContain('mail.transport');
+    });
+
+    it('a strategy with a discovery document is probed, one without stays manual', () => {
+      const rows = byKey({ signInStrategies: ['google', 'github', 'apple'] });
+      expect(rows.get('sign-in-google')).toMatchObject({ monitoring: 'probed', probeKeys: ['oauth.google'] });
+      expect(rows.get('sign-in-apple')).toMatchObject({ monitoring: 'probed', probeKeys: ['oauth.apple'] });
+      expect(rows.get('sign-in-github')).toMatchObject({ monitoring: 'manual', probeKeys: [] });
+      expect(rows.get('sign-in')).toMatchObject({ monitoring: 'probed', probeKeys: ['oauth.google', 'oauth.apple'] });
+    });
+
+    it('only github configured leaves the parent manual', () => {
+      expect(byKey({ signInStrategies: ['github'] }).get('sign-in')).toMatchObject({
+        monitoring: 'manual',
+        probeKeys: [],
+      });
+    });
+
+    it('the parent lists only the oauth probes, never mail', () => {
+      const rows = byKey({ signInStrategies: ['google'], notificationsConfigured: true, mailProbed: true });
+      expect(rows.get('sign-in')).toMatchObject({ monitoring: 'probed', probeKeys: ['oauth.google'] });
+      expect(byKey({ notificationsConfigured: true, mailProbed: true }).get('sign-in')).toMatchObject({
+        monitoring: 'manual',
+        probeKeys: [],
+      });
+    });
+
+    it('a probed mail backend adds an email sub-row fed by mail.transport at a fixed order', () => {
+      const rows = byKey({ signInStrategies: ['google'], notificationsConfigured: true, mailProbed: true });
+      expect(rows.get('sign-in-email')).toMatchObject({
+        visibility: 'admin',
+        parentKey: 'sign-in',
+        monitoring: 'probed',
+        probeKeys: ['mail.transport'],
+        order: 650,
+      });
+      expect(rows.get('notifications')).toMatchObject({ monitoring: 'probed', probeKeys: ['mail.transport'] });
+      expect(byKey({ signInStrategies: ['google'] }).has('sign-in-email')).toBe(false);
+    });
+
+    it('configured mail with an unknown backend keeps notifications and the email row manual, with no mail probe', () => {
+      const ctx = { ...EMPTY, signInStrategies: ['google'], notificationsConfigured: true };
+      const rows = byKey(ctx);
+      expect(rows.get('notifications')).toMatchObject({ monitoring: 'manual', probeKeys: [] });
+      expect(rows.get('sign-in-email')).toMatchObject({ monitoring: 'manual', probeKeys: [] });
+      expect(deriveCoreProbes(ctx).map(p => p.key)).not.toContain('mail.transport');
+    });
+
+    it('registers one probe per probed strategy and one mail probe, each on its own row', () => {
+      const probes = deriveCoreProbes({
+        ...EMPTY,
+        signInStrategies: ['google', 'github', 'apple'],
+        notificationsConfigured: true,
+        mailProbed: true,
+      });
+      const find = (key: string) => probes.find(p => p.key === key);
+      expect(find('oauth.google')?.componentKey).toBe('sign-in-google');
+      expect(find('oauth.apple')?.componentKey).toBe('sign-in-apple');
+      expect(find('oauth.github')).toBeUndefined();
+      expect(find('mail.transport')?.componentKey).toBe('notifications');
+    });
+
+    it('every probe a row lists exists, and every sub-row probe is registered', () => {
+      const ctx = {
+        ...EMPTY,
+        signInStrategies: ['google', 'github', 'apple'],
+        notificationsConfigured: true,
+        mailProbed: true,
+      };
+      const keys = new Set(deriveCoreProbes(ctx).map(p => p.key));
+      for (const row of deriveCoreComponents(ctx).filter(
+        r => r.key.startsWith('sign-in') || r.key === 'notifications'
+      )) {
+        for (const probeKey of row.probeKeys) expect(keys.has(probeKey)).toBe(true);
+      }
+    });
+  });
+
   it.each([
     ['media', { mediaConfigured: true }],
-    ['notifications', { notificationsConfigured: true }],
     ['billing', { billingConfigured: true }],
   ] as const)('%s appears only when configured, as admin and manual', (key, overrides) => {
     expect(byKey().has(key)).toBe(false);
     expect(byKey(overrides).get(key)).toMatchObject({ visibility: 'admin', monitoring: 'manual', group: 'platform' });
+  });
+
+  it('notifications appears only when mail is configured, as admin and probed', () => {
+    expect(byKey().has('notifications')).toBe(false);
+    expect(byKey({ notificationsConfigured: true, mailProbed: true }).get('notifications')).toMatchObject({
+      visibility: 'admin',
+      monitoring: 'probed',
+      group: 'platform',
+    });
   });
 
   it('billing carries the payments processor as its upstream notice', () => {

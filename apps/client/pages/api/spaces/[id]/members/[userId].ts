@@ -1,5 +1,11 @@
 // DELETE/PATCH /api/spaces/:id/members/:userId - remove a member; change a member's role (owner only).
-import { inviteRepository, spaceRepository, userRepository, withTransaction } from '@bike4mind/database';
+import {
+  inviteRepository,
+  spaceAuditRepository,
+  spaceRepository,
+  userRepository,
+  withTransaction,
+} from '@bike4mind/database';
 import { spaceService } from '@bike4mind/services';
 import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
@@ -19,7 +25,14 @@ const handler = baseApi({ auth: 'jwtOnly' })
         spaceService.removeMember(
           req.user!,
           { spaceId: req.query.id ?? '', userId: req.query.userId ?? '' },
-          { db: { spaces: spaceRepository, invites: inviteRepository, users: userRepository } }
+          {
+            db: {
+              spaces: spaceRepository,
+              spaceAudit: spaceAuditRepository,
+              invites: inviteRepository,
+              users: userRepository,
+            },
+          }
         )
       );
       res.status(204).end();
@@ -32,7 +45,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
         spaceService.setMemberRole(
           req.user!,
           { spaceId: req.query.id ?? '', userId: req.query.userId ?? '', role },
-          { db: { spaces: spaceRepository } }
+          { db: { spaces: spaceRepository, spaceAudit: spaceAuditRepository } }
         )
       );
       res.json(await loadSpaceView(req.user!, req.query.id));

@@ -11,6 +11,7 @@ import { fabFilesService } from '@bike4mind/services';
 import type { dataLakeService } from '@bike4mind/services';
 import type { AccessContext } from '@bike4mind/common';
 import { getFilesStorage } from '../utils/storage/index';
+import { lakeMembershipAuditDb } from './lakeMembershipAuditDb';
 
 /**
  * Binds the acquisition queue's approval step to the ORDINARY URL ingestion door (#1671): the same
@@ -73,6 +74,7 @@ export function admitProposedSource(
         // prediction stops matching what the chunker will do for a reviewer holding an owner-scoped
         // `DefaultChunkSize` - so content that violates the target can be admitted as compliant.
         scopedSettings: scopedSettingsRepository,
+        ...lakeMembershipAuditDb,
       },
       storage: {
         upload: async (filepath, content, option) => {

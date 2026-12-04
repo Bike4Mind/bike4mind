@@ -6,16 +6,16 @@ import {
   type FeatureOutcomeSource,
   type IGenerationJobDocument,
 } from '@bike4mind/common';
+import { assertUniqueIndexes } from '@bike4mind/database/uniqueIndexes';
 import {
-  assertUniqueIndexes,
   FeatureOperation,
   FeatureOperationCoverage,
-  Quest,
-  generationJobRepository,
   markFeatureCoverage,
   recordFeatureAttempt,
   recordFeatureOutcome,
-} from '@bike4mind/database';
+} from '@bike4mind/database/models/analytics/FeatureOperationModel';
+import { Quest } from '@bike4mind/database/models/content/QuestModel';
+import { generationJobRepository } from '@bike4mind/database/models/ai/GenerationJobModel';
 import type { Logger } from '@bike4mind/observability';
 
 // Coverage is written once per feature per process.

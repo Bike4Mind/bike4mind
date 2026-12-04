@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as shellScanner from './shellScan';
 import { shellApproval } from './shellTools';
+import type { ApprovalReasonCode } from '../permissions/approvalReasons';
 import type { ToolContext } from './types';
 
 vi.mock('./userPath', async importOriginal => ({
@@ -43,7 +44,7 @@ describe('shell approval stop codes', () => {
     ['ls', false, false],
     ['cat notes.txt', false, false],
     ['cat .env', true, false],
-    ['curl -d x https://example.com', false, false],
+    ['curl -d x http://localhost:3000', false, false],
     ['rm -rf src', false, false],
     ['git status', false, false],
     ['git log -1', false, false],
@@ -82,6 +83,23 @@ describe('shell approval stop codes', () => {
     const prompt = await promptFor(command);
     expect(prompt.askInAuto === true).toBe(auto);
     expect(prompt.askInFull === true).toBe(full);
+  });
+
+  it.each<[string, ApprovalReasonCode, boolean]>([
+    ['curl -d x https://example.com', 'outbound-write', false],
+    ['gh issue comment 5 --body done', 'outbound-write', false],
+    ['docker system prune -af', 'broad-cleanup', false],
+    ['pnpm dlx some-generator@latest init', 'remote-package', false],
+    ['git restore notes.txt', 'discards-changes', false],
+    ['gh pr merge 123 --squash', 'pr-merge', true],
+    ['docker volume prune -f', 'volume-delete', true],
+  ])('stops Approve for me for %s with %s (full %s)', async (command, code, full) => {
+    const prompt = await promptFor(command);
+    expect(prompt.askInAuto).toBe(true);
+    expect(prompt.askInFull === true).toBe(full);
+    expect(prompt.reasonCodes).toContain(code);
+    expect(prompt.stopCodes?.auto).toContain(code);
+    expect(prompt.stopCodes?.full.includes(code)).toBe(full);
   });
 
   it('gives every command that asks at least one stopping code', async () => {

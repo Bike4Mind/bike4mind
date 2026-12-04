@@ -58,6 +58,32 @@ describe('classifyScopePosture', () => {
     }
   });
 
+  it('credits a hand-mounted key shim built with a scope list', () => {
+    const scoped = [
+      'const shim = apiKeyAuth([S], undefined, { grandfatherLegacyKeys: true }); baseApi({ auth: false });',
+      'baseApi({ auth: false }).use(createOptionalAuth([S])).get(h);',
+    ];
+    for (const source of scoped) {
+      expect(classifyScopePosture(analysis({ auth: ['optional'] }), source)).toEqual({ kind: 'scoped' });
+    }
+    const mixed = 'baseApi({ auth: false }).use(createOptionalAuth([S])).use(optionalAuth).get(h);';
+    expect(classifyScopePosture(analysis({ auth: ['optional'] }), mixed)).toEqual({ kind: 'unscoped' });
+    const unscoped = [
+      'baseApi({ auth: false }).use(createOptionalAuth()).get(h);',
+      'baseApi({ auth: false }).use(createOptionalAuth(undefined)).get(h);',
+      'baseApi({ auth: false }).use(createOptionalAuth([S])).post(optionalAuth, h);',
+      'baseApi({ auth: false }).use(createOptionalAuth([S])).use([optionalAuth]).get(h);',
+      'const a = apiKeyAuth([S]); const b = apiKeyAuth(undefined, [T]); baseApi({ auth: false });',
+      'baseApi({ auth: false }).use(createOptionalAuth([])).get(h);',
+    ];
+    for (const source of unscoped) {
+      expect(classifyScopePosture(analysis({ auth: ['optional'] }), source)).toEqual({ kind: 'unscoped' });
+    }
+    const commentOnly =
+      '// optionalAuth used to be here\nbaseApi({ auth: false }).use(createOptionalAuth([S])).get(h);';
+    expect(classifyScopePosture(analysis({ auth: ['optional'] }), commentOnly)).toEqual({ kind: 'scoped' });
+  });
+
   it('counts generic baseApi calls when checking for several routers', () => {
     for (const requestType of ['Request', 'Request & { callback: () => void }']) {
       const source = `baseApi<Request, Response>({ requiredScopes: [S] }); baseApi<${requestType}, Response>();`;

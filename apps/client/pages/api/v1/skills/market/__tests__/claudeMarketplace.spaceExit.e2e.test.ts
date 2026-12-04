@@ -24,6 +24,7 @@ import {
   UserApiKey,
   inviteRepository,
   orgDomainClaimRepository,
+  spaceAuditRepository,
   spaceRepository,
 } from '@bike4mind/database';
 import { userRepository } from '@bike4mind/database/auth';
@@ -70,7 +71,7 @@ const { default: reviewQueueHandler } = await import('@pages/api/v1/skills/marke
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const exitAdapters = {
-  db: { spaces: spaceRepository, invites: inviteRepository, users: userRepository },
+  db: { spaces: spaceRepository, spaceAudit: spaceAuditRepository, invites: inviteRepository, users: userRepository },
 };
 const removeAdapters = {
   db: { spaces: spaceRepository, invites: inviteRepository, orgDomainClaims: orgDomainClaimRepository },
@@ -246,7 +247,11 @@ describe('skills:read key after its owner exits a Space', () => {
     [
       'leaves',
       async (_owner: unknown, memberId: string, spaceId: string) =>
-        spaceService.leave((await User.findById(memberId))!, { spaceId }, { db: { spaces: spaceRepository } }),
+        spaceService.leave(
+          (await User.findById(memberId))!,
+          { spaceId },
+          { db: { spaces: spaceRepository, spaceAudit: spaceAuditRepository } }
+        ),
     ],
     [
       'loses the Space to deletion',

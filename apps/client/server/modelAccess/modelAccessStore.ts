@@ -1,5 +1,8 @@
-import { AdminSettings, assertUniqueIndexes, Cache, cacheRepository, withTransaction } from '@bike4mind/database';
-import { invalidateSettingsCache } from '@bike4mind/utils';
+import { AdminSettings } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { assertUniqueIndexes } from '@bike4mind/database/uniqueIndexes';
+import { Cache, cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import { withTransaction } from '@bike4mind/db-core';
+import { invalidateSettingsCache } from '@bike4mind/utils/settings';
 import { recordAdminSettingChange } from '@bike4mind/server-utils/utils/adminSettingsAudit';
 import {
   ACCESS_SETTING_NAME,

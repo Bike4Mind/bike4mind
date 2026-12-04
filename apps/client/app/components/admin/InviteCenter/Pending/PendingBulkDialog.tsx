@@ -15,6 +15,14 @@ import {
 
 const plural = (count: number) => `${count.toLocaleString()} account${count === 1 ? '' : 's'}`;
 
+/** The first refusal's message is shown as is; the rest are counted, since each names its own room left. */
+const refusedCopy = (refused: PendingBulkOutcome['refused']) => {
+  const [first, ...rest] = refused;
+  const head = `${plural(refused.length)} not released, still held.`;
+  const detail = first.message ? ` ${first.message}` : '';
+  return `${head}${detail}${rest.length > 0 ? ` ${rest.length.toLocaleString()} more were also refused.` : ''}`;
+};
+
 const COPY: Readonly<
   Record<PendingBulkKind, { label: string; done: string; description: string; presets: readonly string[] }>
 > = {
@@ -65,6 +73,9 @@ export function PendingBulkDialog({
       onDone(outcome);
       onClose();
       if (outcome.failedIds.length > 0) toast.warning(`${plural(outcome.failedIds.length)} could not be changed.`);
+      if (outcome.refused.length > 0) toast.warning(refusedCopy(outcome.refused));
+      if (outcome.capped > 0)
+        toast.warning(`${plural(outcome.capped)} reached the credit balance cap, so no credits were paid.`);
       const pendingUndo = outcome.undo;
       if (!pendingUndo) {
         toast.info('No accounts were changed.');

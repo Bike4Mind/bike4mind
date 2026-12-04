@@ -7,7 +7,12 @@ import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
 import { ChatShell } from './ChatShell';
-import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
+import { lastSeenTranscripts } from '../host/lastSeenTranscripts';
+import {
+  chatBackedHostBridge,
+  type ChatBackedHostBridge,
+  type FakeRemoteHostOptions,
+} from '../__fixtures__/chatBackedHostBridge';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -79,6 +84,27 @@ function recordingBridge(namespace: string, overrides: Record<string, unknown> =
 }
 
 let root: Root | null = null;
+let namespaces: Record<string, unknown> = {};
+let hostBridge: ChatBackedHostBridge;
+
+/** Serves the remote host with `options` over the defaults; call before renderShell. */
+function serveRemote(options: Partial<FakeRemoteHostOptions> = {}): void {
+  hostBridge = chatBackedHostBridge({
+    remote: {
+      hostId: 'devbox',
+      label: 'Devbox',
+      sessions: [REMOTE],
+      answer: method =>
+        method === 'session/get'
+          ? { session: sessionOf(REMOTE), cursor: { epoch: 'test', seq: 0 } }
+          : method === 'queue/list'
+            ? { queued: [] }
+            : undefined,
+      ...options,
+    },
+  });
+  namespaces.host = hostBridge;
+}
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -95,20 +121,7 @@ beforeEach(() => {
       }
     }
   );
-  const namespaces: Record<string, unknown> = {
-    host: chatBackedHostBridge({
-      remote: {
-        hostId: 'devbox',
-        label: 'Devbox',
-        sessions: [REMOTE],
-        answer: method =>
-          method === 'session/get'
-            ? { session: sessionOf(REMOTE), cursor: { epoch: 'test', seq: 0 } }
-            : method === 'queue/list'
-              ? { queued: [] }
-              : undefined,
-      },
-    }),
+  namespaces = {
     getAppInfo: async () => ({ homeDirectory: '/home/test' }),
     chat: recordingBridge('chat', {
       listSessions: async () => [LOCAL],
@@ -119,6 +132,7 @@ beforeEach(() => {
     }),
     sidebar: recordingBridge('sidebar', { getSections: async () => EMPTY_SIDEBAR_SECTIONS }),
   };
+  serveRemote();
   (window as unknown as { b4m: unknown }).b4m = new Proxy(namespaces, {
     get(target, name: string | symbol) {
       if (typeof name !== 'string') return undefined;
@@ -131,6 +145,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
+  lastSeenTranscripts.forgetHost('devbox');
   document.body.innerHTML = '';
   vi.unstubAllGlobals();
 });
@@ -216,5 +231,127 @@ describe('a session on another host in the shell', () => {
 
     const withRemoteId = ipcCalls.filter(call => JSON.stringify(call.args).includes(REMOTE.id));
     expect(withRemoteId.map(call => `${call.namespace}.${call.method}`)).toEqual([]);
+  });
+});
+
+describe('a session whose host is not connected', () => {
+  const finished = {
+    id: 'r2',
+    role: 'assistant',
+    content: 'Finished while you were away.',
+    createdAt: REMOTE.updatedAt,
+  } as unknown as ChatSession['messages'][number];
+  const composer = () => find('chat-composer-input') as HTMLTextAreaElement;
+  const banners = () => document.querySelectorAll('[data-testid="composer-blocked-reason"]');
+  const expectOneOfflineBannerWithReconnect = () => {
+    expect(find('chat-send-error')).toBeNull();
+    expect(find('chat-open-error')).toBeNull();
+    expect(banners()).toHaveLength(1);
+    expect(banners()[0].textContent).toContain('Devbox is not connected');
+    expect(find('composer-blocked-action-btn')?.textContent).toBe('Reconnect');
+  };
+
+  it('keeps the transcript it last showed, read-only, under one offline banner with Reconnect', async () => {
+    await renderShell();
+    await open(REMOTE.title);
+    expect(document.body.textContent).toContain('hello');
+    await open(LOCAL.title);
+    await act(async () => hostBridge.remote?.setConnected(false));
+
+    await open(REMOTE.title);
+
+    expect(find('chat-session-title')?.textContent).toBe(REMOTE.title);
+    expect(find('chat-conversation-column')?.textContent).toContain('hello');
+    expect(find('chat-thread-empty')).toBeNull();
+    expectOneOfflineBannerWithReconnect();
+    expect(composer().disabled).toBe(true);
+  });
+
+  it('leaves a session that was open when its host dropped editable, its draft kept for the host', async () => {
+    await renderShell();
+    await open(REMOTE.title);
+
+    await act(async () => hostBridge.remote?.setConnected(false));
+
+    expect(find('chat-conversation-column')?.textContent).toContain('hello');
+    expect(find('chat-open-error')).toBeNull();
+    expect(banners()).toHaveLength(1);
+    expect(banners()[0].textContent).toContain('Your message is kept');
+    expect(composer().disabled).toBe(false);
+  });
+
+  it('says plainly that nothing is held for a session first opened while offline', async () => {
+    await renderShell();
+    await act(async () => hostBridge.remote?.setConnected(false));
+
+    await open(REMOTE.title);
+
+    expect(find('chat-session-title')?.textContent).toBe(REMOTE.title);
+    expect(find('chat-thread-host-offline')).not.toBeNull();
+    expect(find('chat-thread-empty')).toBeNull();
+    expect(document.body.textContent).not.toContain('No conversation open');
+    expectOneOfflineBannerWithReconnect();
+    expect(composer().disabled).toBe(true);
+  });
+
+  it('reloads by itself when the host connects again, with what the host did meanwhile', async () => {
+    let caughtUp = false;
+    serveRemote({
+      answer: method =>
+        method === 'session/get'
+          ? {
+              session: caughtUp
+                ? { ...sessionOf(REMOTE), messages: [...sessionOf(REMOTE).messages, finished] }
+                : sessionOf(REMOTE),
+              cursor: { epoch: 'test', seq: 0 },
+            }
+          : method === 'queue/list'
+            ? { queued: [] }
+            : undefined,
+    });
+    await renderShell();
+    await open(REMOTE.title);
+    await open(LOCAL.title);
+    await act(async () => hostBridge.remote?.setConnected(false));
+    await open(REMOTE.title);
+    expect(composer().disabled).toBe(true);
+
+    caughtUp = true;
+    await act(async () => hostBridge.remote?.setConnected(true));
+    await act(async () => undefined);
+
+    expect(find('chat-conversation-column')?.textContent).toContain('Finished while you were away');
+    expect(banners()).toHaveLength(0);
+    expect(find('chat-open-error')).toBeNull();
+    expect(composer().disabled).toBe(false);
+  });
+
+  it('opens a session whose read failed once its host has dropped and come back', async () => {
+    const failing = ['session/get'];
+    serveRemote({ failing });
+    await renderShell();
+    await open(REMOTE.title);
+    expect(find('chat-open-error')).not.toBeNull();
+
+    failing.length = 0;
+    await act(async () => hostBridge.remote?.setConnected(false));
+    await act(async () => hostBridge.remote?.setConnected(true));
+    await act(async () => undefined);
+
+    expect(find('chat-open-error')).toBeNull();
+    expect(banners()).toHaveLength(0);
+    expect(composer().disabled).toBe(false);
+  });
+
+  it('still reports a failed open, and no offline banner, while the host is connected', async () => {
+    serveRemote({ failing: ['session/get'] });
+    await renderShell();
+
+    await open(REMOTE.title);
+
+    expect(find('chat-open-error')?.textContent).toBe('Could not open this conversation. session/get failed');
+    expect(banners()).toHaveLength(0);
+    expect(find('chat-thread-host-offline')).toBeNull();
+    expect(composer().placeholder).toBe('This conversation could not be opened');
   });
 });

@@ -93,7 +93,7 @@ const ACTION_LABEL: Record<LakeConfigChangeAction, string> = {
  * "Live" there (the Go live action, the draft notices), so the raw enum would read as a
  * different state.
  */
-const STATUS_LABEL: Record<DataLakeStatus, string> = {
+export const STATUS_LABEL: Record<DataLakeStatus, string> = {
   draft: 'Draft',
   active: 'Live',
   archiving: 'Archiving',

@@ -36,6 +36,8 @@ export type ApprovalLogEntry = {
   judgeShadow?: JudgeRecord;
   /** Shell commands only, while the sandbox setting is on: whether this one was routed into the sandbox. */
   sandboxed?: boolean;
+  /** The approval judge's verdict when it was on and so decided: an allow ran the call, anything else asked. */
+  judge?: JudgeRecord;
   approval: ChatToolApproval;
 };
 

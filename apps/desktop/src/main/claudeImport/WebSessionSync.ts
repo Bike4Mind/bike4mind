@@ -40,6 +40,47 @@ export interface WebApi {
   get<T>(url: string): Promise<T>;
 }
 
+/** What starting and discarding a Desktop-born notebook needs on top of reading. */
+export interface WebNotebookApi extends WebApi {
+  post<T>(url: string, data?: unknown): Promise<T>;
+  delete<T>(url: string): Promise<T>;
+}
+
+/**
+ * Starts an empty web notebook (POST /api/v1/sessions) and returns its id. `name` is stamped as the
+ * auto-name placeholder too, so the server still names the notebook after its first turn
+ * (hasAutoNamePlaceholderName in @bike4mind/common) and the sync brings that name here.
+ */
+export async function createWebNotebook(
+  api: WebNotebookApi,
+  notebook: { name: string; model: string }
+): Promise<string> {
+  const created = await api.post(NOTEBOOK_LIST_PATH, {
+    name: notebook.name,
+    autoNamePlaceholder: notebook.name,
+    lastUsedModel: notebook.model,
+  });
+  const id = sourceIdOf(created);
+  if (!id) throw new Error('Invalid notebook in create response');
+  return id;
+}
+
+/**
+ * Deletes a notebook Desktop started, but only while it is still empty: a message typed on the web
+ * since then makes it the user's conversation, which a failed send here must not take away.
+ */
+export async function discardEmptyWebNotebook(api: WebNotebookApi, notebookId: string): Promise<boolean> {
+  const { quests } = await fetchQuests(api, notebookId);
+  if (quests.length > 0) return false;
+  try {
+    await api.delete(`${LIST_PATH}/${encodeURIComponent(notebookId)}`);
+  } catch (error) {
+    if (isAxiosError(error) && error.response?.status === 404) return false;
+    throw error;
+  }
+  return true;
+}
+
 export interface WebSyncDeps {
   api: WebApi;
   store: Pick<SessionStore, 'getImported' | 'putImported'>;
@@ -361,6 +402,9 @@ export async function importNotebook(
   const { messages, settled } = mapQuests(quests, notebook.updatedAt);
   const version = settled && !truncated ? notebook.version : '';
   if (messages.length === 0) {
+    // A copy with nothing in it is a chat Desktop just started, whose first turn has not reached the
+    // notebook yet: keep it, still counted as imported so a local delete is not undone by a sync.
+    if (existing && existing.messages.length === 0) return { sessionId, version: '', status: 'imported' };
     // Emptied on the web: drop the untouched copy so it does not keep stale messages.
     if (existing) {
       const outcome = await deps.deleteImported(sessionId, deps.scopeKey);

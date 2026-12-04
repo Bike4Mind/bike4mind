@@ -40,7 +40,10 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         });
         break;
       case 'highlights':
-        await runHighlightsJob(message, logger);
+        await runHighlightsJob(message, logger, {
+          stage: Config.STAGE,
+          deadlineAt: Date.now() + context.getRemainingTimeInMillis(),
+        });
         break;
       default: {
         // Exhaustiveness guard - a new kind must be wired here explicitly.

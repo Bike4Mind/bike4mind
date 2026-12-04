@@ -59,6 +59,15 @@ vi.mock('@bike4mind/database', async orig => {
 vi.mock('@bike4mind/database/connect', () => ({
   connectDB: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock('@bike4mind/database/models/ai/SkillModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  skillRepository: {
+    findById: (...a: unknown[]) => h.findById(...a),
+    create: (...a: unknown[]) => h.create(...a),
+    updateIfNonGlobal: (...a: unknown[]) => h.update(...a),
+    searchAccessible: (...a: unknown[]) => h.search(...a),
+  },
+}));
 vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
   const actual = await orig<Record<string, unknown>>();
   const RealUser = actual.User as Record<string, unknown>;

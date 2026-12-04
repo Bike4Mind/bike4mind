@@ -1,6 +1,6 @@
 import { hasDeveloperUserTag, settingsMap } from '@bike4mind/common';
-import { adminSettingsRepository } from '@bike4mind/database';
-import { getSettingByName } from '@bike4mind/utils';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { getSettingByName } from '@bike4mind/utils/settings';
 import type { ApiKeyScopeAccess } from '@bike4mind/server-utils/app/constants/apiKeyScopes';
 import { isSettingEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import {

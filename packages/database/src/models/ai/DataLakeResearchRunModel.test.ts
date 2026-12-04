@@ -515,4 +515,30 @@ describe('DataLakeResearchRunRepository', () => {
       expect((await repo.findByIdInLake(run.id, LAKE))?.feedBacklog).toBe(0);
     });
   });
+
+  describe('listFinishedBefore', () => {
+    const settle = (id: string, status: 'completed' | 'failed') =>
+      repo.settleRun(id, { status, completedAt: new Date(), spentMicroUsd: 0, totals: emptyResearchRunTotals() });
+
+    it('returns only finished runs of this lake, newest first by createdAt, paged before the cursor', async () => {
+      const oldest = await repo.createRun(input());
+      await settle(oldest.id, 'failed');
+      await tick();
+      await repo.createRun(input());
+      await tick();
+      const newest = await repo.createRun(input());
+      await settle(newest.id, 'completed');
+      const other = await repo.createRun(input({ dataLakeId: 'lake-2' }));
+      await settle(other.id, 'completed');
+
+      const all = await repo.listFinishedBefore(LAKE, { limit: 10 });
+      expect(all.map(r => r.id)).toEqual([newest.id, oldest.id]);
+
+      const rest = await repo.listFinishedBefore(LAKE, {
+        limit: 10,
+        before: { createdAt: all[0].createdAt, id: all[0].id },
+      });
+      expect(rest.map(r => r.id)).toEqual([oldest.id]);
+    });
+  });
 });

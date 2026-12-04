@@ -378,6 +378,8 @@ export function DataTable<Row>({
               outline: '2px solid var(--joy-palette-admin-accent)',
               outlineOffset: -2,
             },
+            // Tripled so the open row keeps its fill under the pointer, where the skin paints the hover fill.
+            '&&& tbody tr[aria-current="true"] > td': { backgroundColor: 'var(--TableCell-selectedBackground)' },
             '& [data-row-actions]': { opacity: 0, transition: 'opacity 120ms' },
             '& tr:hover [data-row-actions], & tr:focus-within [data-row-actions]': { opacity: 1 },
             '@media (hover: none)': { '& [data-row-actions]': { opacity: 1 } },

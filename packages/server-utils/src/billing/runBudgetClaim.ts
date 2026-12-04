@@ -1,5 +1,5 @@
 import { RUN_BUDGET_EXHAUSTED_ERROR_CODE, UnprocessableEntityError, type RunBudgetClaim } from '@bike4mind/common';
-import { completionRunRepository } from '@bike4mind/database';
+import { completionRunRepository } from '@bike4mind/database/models/billing/CompletionRunModel';
 
 /**
  * The deterministic refusal a client shows when a run has no headroom left; no model call writes it.

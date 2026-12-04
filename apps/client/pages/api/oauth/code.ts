@@ -11,7 +11,7 @@
 import { z } from 'zod';
 import { baseApi } from '@server/middlewares/baseApi';
 import { OAUTH_ROLES_SCOPE } from '@bike4mind/common';
-import { oauthGrantRepository } from '@bike4mind/database';
+import { oauthGrantRepository } from '@bike4mind/database/models/auth/OAuthGrantModel';
 import { generateAuthCode, validateClient } from '@server/auth/oauthServer';
 import { PKCE_S256_CHALLENGE_RE } from '@server/auth/pkce';
 import { decideConsent } from '@server/auth/oauthConsent';

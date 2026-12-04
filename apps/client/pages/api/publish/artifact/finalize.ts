@@ -1,3 +1,4 @@
+import { anyTemporarySession } from '@bike4mind/server-utils/sessions/temporarySessionGuard';
 import {
   downloadPublishedIndex,
   deleteRetiredPublishedIndex,
@@ -21,6 +22,7 @@ import {
   type ValidationViolation,
   normalizePublishTags,
   ApiKeyScope,
+  TEMPORARY_SESSION_REFUSAL,
 } from '@bike4mind/common';
 import {
   validateBundle,
@@ -131,6 +133,9 @@ const handler = baseApi({
   // 2. Re-check permission (defense in depth)
   if (manifest.createdBy !== String(req.user.id) && !req.user.isAdmin) {
     return res.status(403).json({ error: 'You did not create this draft' });
+  }
+  if (await anyTemporarySession([manifest.source.sessionId])) {
+    return res.status(403).json({ error: `${TEMPORARY_SESSION_REFUSAL} published.` });
   }
   const publishUser: PublishUser = {
     id: String(req.user.id),

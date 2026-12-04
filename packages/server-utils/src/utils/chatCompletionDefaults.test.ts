@@ -22,13 +22,10 @@ vi.mock('./eventBus', async importOriginal => {
 const runDecisionToolMock = vi.hoisted(() => vi.fn());
 vi.mock('../decisions/runDecisionTool', () => ({ runDecisionTool: runDecisionToolMock }));
 
-vi.mock('@bike4mind/services', async importOriginal => {
-  const actual = await importOriginal<typeof import('@bike4mind/services')>();
-  return {
-    ...actual,
-    apiKeyService: { ...actual.apiKeyService, getEffectiveLLMApiKeys: getEffectiveLLMApiKeysMock },
-  };
-});
+vi.mock('@bike4mind/auth/apiKeyService', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/auth/apiKeyService')>()),
+  getEffectiveLLMApiKeys: getEffectiveLLMApiKeysMock,
+}));
 
 vi.mock('@bike4mind/llm-adapters', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/llm-adapters')>();

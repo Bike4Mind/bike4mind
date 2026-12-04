@@ -5,7 +5,8 @@ import {
   NotFoundError,
   type AdminApproval,
 } from '@bike4mind/common';
-import { organizationRepository, userRepository } from '@bike4mind/database';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { SubscriptionOwnerType, type ISubscription } from '@bike4mind/server-utils/lib/subscriptions/types';
 import { isSelfOrImpersonator } from '@bike4mind/server-utils/utils/adminAudit';
 

@@ -4,7 +4,7 @@ import {
   IntegrationAuditIntegrationName,
   IntegrationAuditOutcome,
   CreateIntegrationAuditLogInput,
-} from '@bike4mind/database';
+} from '@bike4mind/database/models/infra/integrations/IntegrationAuditLogModel';
 import { Logger } from '@bike4mind/observability';
 import type { IncomingMessage } from 'http';
 import { getClientIp } from '../utils/ip';

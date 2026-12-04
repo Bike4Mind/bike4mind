@@ -27,7 +27,8 @@ import { useAppVersion } from '@client/app/hooks/useAppVersion';
 import { useDesktopPromoEnabled } from '@client/app/hooks/useDesktopPromoEnabled';
 import { usePreferenceArenaEnabled } from '@client/app/hooks/usePreferenceArenaEnabled';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
-import { useIsTablet } from '@client/app/hooks/useIsMobile';
+import { useIsMobile, useIsTablet } from '@client/app/hooks/useIsMobile';
+import { VIEWPORT_ABOVE_COOKIE_BANNER } from '@client/app/utils/cookieBannerSpace';
 import { useEntitlements } from '@client/app/hooks/data/entitlements';
 import { filterVisiblePremiumNavItems } from '@client/app/utils/premiumNav';
 import { premiumNavItems } from '@client/app/premium-generated/premiumNavItems.generated';
@@ -260,6 +261,11 @@ export const AccountCard = ({ name, typeLabel, credits, selected, onSelect, bare
   </Box>
 );
 
+const MORE_CHEVRON_ROTATION = {
+  phone: { open: 'rotate(90deg)', closed: 'rotate(-90deg)' },
+  side: { open: 'rotate(0deg)', closed: 'rotate(180deg)' },
+} as const;
+
 /**
  * Bottom-of-sidebar profile control: an always-visible card (avatar + name + account type) that
  * expands upward into the account switcher and account menu (Profile, Teams, Invite, Billing,
@@ -271,6 +277,7 @@ const ProfileMenu = () => {
   const navigate = useNavigate();
   const pathname = useLocation({ select: location => location.pathname });
   const isOverlay = useIsTablet();
+  const isPhone = useIsMobile();
   const setOpenSideNav = useNotebookLayout(s => s.setOpenSideNav);
   const theme = useTheme();
   const { setMode } = useColorScheme();
@@ -459,6 +466,9 @@ const ProfileMenu = () => {
             left: 0,
             right: 0,
             zIndex: 10001,
+            // The inline More list adds several rows; scroll rather than push the top off a short screen.
+            // 96px clears the 8px gap, the 56px account chip and the footer's bottom padding (24px in a PWA).
+            ...(isPhone && { maxHeight: `calc(${VIEWPORT_ABOVE_COOKIE_BANNER} - 96px)`, overflowY: 'auto' }),
           })}
         >
           <Stack sx={{ gap: 1, p: 0.5 }}>
@@ -711,8 +721,8 @@ const ProfileMenu = () => {
                     fontSize: '18px',
                     color: 'text.tertiary',
                     transition: 'transform 0.2s ease',
-                    // Points right when closed; rotates to the open (left) state on expand.
-                    transform: moreOpen ? 'rotate(0deg)' : 'rotate(180deg)',
+                    // Desktop: points right, turning left on expand. Phone: the list expands inline, so down/up.
+                    transform: MORE_CHEVRON_ROTATION[isPhone ? 'phone' : 'side'][moreOpen ? 'open' : 'closed'],
                   }}
                 />
               }
@@ -727,14 +737,13 @@ const ProfileMenu = () => {
                 aria-label={t('common.more', 'More')}
                 onKeyDown={handleFlyoutKeyDown}
                 sx={theme2 => ({
-                  // 12px, one step softer than the main panel's 8px: the flyout floats clear of
-                  // the panel rather than reading as part of it.
+                  // 12px, one step softer than the main panel's 8px, so the flyout reads as its own
+                  // surface whether it floats beside the panel or sits inline inside it on a phone.
                   ...menuSurfaceSx(theme2, '12px'),
-                  position: 'absolute',
-                  left: 'calc(100% + 16px)',
-                  bottom: 0,
-                  minWidth: 220,
-                  zIndex: 10002,
+                  // Beside the panel it needs ~580px, so on a phone it expands inline under More instead.
+                  ...(isPhone
+                    ? { position: 'static', mt: 0.5 }
+                    : { position: 'absolute', left: 'calc(100% + 16px)', bottom: 0, minWidth: 220, zIndex: 10002 }),
                 })}
               >
                 <MenuRow
