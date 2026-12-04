@@ -22,7 +22,7 @@ to the Next.js or Lambda bundles.
 Every WebSocket offers two subprotocols, `b4m-relay.v1` and `ticket.<jws>`; the relay echoes only
 `b4m-relay.v1`. A refused upgrade gets a bare HTTP status: 400 (bad query), 401 (no or invalid
 ticket, or a reused one), 403 (ticket for another role or host), 404, 429 (connection attempts
-per account), 503 (draining or at capacity).
+per account, or too many open sockets for the account), 503 (draining or at capacity).
 
 ## Tickets
 
@@ -64,6 +64,7 @@ All in [`src/limits.ts`](src/limits.ts), each covered by a test:
 | Control message size | 16 KiB | close 1009 |
 | Channels per host | 32 | close 4429 |
 | Client sockets per (account, device) | 8 | close 4429 |
+| Sockets per account | 256 | HTTP 429 |
 | Queued bytes per socket | 4 MiB | that channel closes with 4413; clients resume by cursor |
 | Connection attempts per account | burst 30, then 1 per 2 s | HTTP 429 |
 | Control messages per socket | burst 64, then 10/s | close 4429 |

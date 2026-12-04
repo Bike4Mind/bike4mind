@@ -128,6 +128,7 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
 
   const hosts = new Map<string, HostConn>();
   const deviceSockets = new Map<string, number>();
+  const accountSockets = new Map<string, number>();
   const conns = new Set<Conn>();
   const replayGuard = new TicketReplayGuard(limits.maxTrackedTicketIds);
   const connectLimiter = new KeyedRateLimiter(limits.connectAttemptsPerAccount);
@@ -190,6 +191,9 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
     );
     if (!bound.ok) return { ok: false, status: 403, reason: bound.reason, userId: claims.sub };
 
+    if ((accountSockets.get(claims.sub) ?? 0) >= limits.maxSocketsPerAccount) {
+      return { ok: false, status: 429, reason: 'accountLimit', userId: claims.sub };
+    }
     const at = now();
     if (!connectLimiter.take(claims.sub, at))
       return { ok: false, status: 429, reason: 'rateLimited', userId: claims.sub };
@@ -292,6 +296,7 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
         : { ...base, role: 'client', deviceId: claims.deviceId ?? '', host: undefined, channelId: 0 };
 
     conns.add(conn);
+    accountSockets.set(conn.userId, (accountSockets.get(conn.userId) ?? 0) + 1);
     ws.on('message', (data, isBinary) => onMessage(conn, toBuffer(data), isBinary));
     ws.on('pong', () => {
       conn.missedPings = 0;
@@ -361,6 +366,9 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
 
   function onClose(conn: Conn, peerCode: number): void {
     conns.delete(conn);
+    const accountCount = (accountSockets.get(conn.userId) ?? 1) - 1;
+    if (accountCount > 0) accountSockets.set(conn.userId, accountCount);
+    else accountSockets.delete(conn.userId);
     const initiator = conn.closing ? 'relay' : 'peer';
     if (!conn.closing) conn.closing = { code: peerCode };
     detach(conn);

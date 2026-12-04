@@ -13,6 +13,7 @@ const relay = createRelayServer({
   env: 'capacity',
   limits: {
     maxConnections: 1_000_000,
+    maxSocketsPerAccount: 1_000_000,
     connectAttemptsPerAccount: { burst: 1_000_000, refillPerSecond: 1_000_000 },
   },
   logger: () => {},

@@ -15,6 +15,8 @@ export type RelayLimits = {
   maxChannelsPerHost: number;
   /** Client sockets one device may hold open at once, across all of the account's hosts. */
   maxClientSocketsPerDevice: number;
+  /** Host and client sockets one account may hold open at once on this task. */
+  maxSocketsPerAccount: number;
   /** A send that would push a socket's queued bytes past this closes the channel with 4413. */
   maxQueuedBytesPerSocket: number;
   /** Total sockets this task accepts; further upgrades get 503. */
@@ -50,6 +52,7 @@ export const DEFAULT_LIMITS: Readonly<RelayLimits> = Object.freeze({
   maxControlMessageBytes: 16 * 1024,
   maxChannelsPerHost: 32,
   maxClientSocketsPerDevice: 8,
+  maxSocketsPerAccount: 256,
   maxQueuedBytesPerSocket: 4 * 1024 * 1024,
   maxConnections: 20_000,
   pingIntervalMs: 25_000,

@@ -29,7 +29,14 @@ export type DisconnectEvent = Identity & {
 };
 
 export type RejectReason =
-  TicketFailureReason | 'unknownPath' | 'badRequest' | 'noTicket' | 'rateLimited' | 'atCapacity' | 'draining';
+  | TicketFailureReason
+  | 'unknownPath'
+  | 'badRequest'
+  | 'noTicket'
+  | 'rateLimited'
+  | 'accountLimit'
+  | 'atCapacity'
+  | 'draining';
 
 /** An upgrade refused before a socket existed. `userId` only once the ticket has verified. */
 export type RejectEvent = {

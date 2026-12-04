@@ -121,6 +121,19 @@ describe('upgrade authentication', () => {
     await h.host(OTHER_USER, randomUUID());
   });
 
+  it('caps open sockets per account with 429 and frees the slot on close', async () => {
+    const h = await start({ maxSocketsPerAccount: 2 });
+    const first = await h.host(USER, randomUUID());
+    await h.host(USER, randomUUID());
+    const ticket = h.ticket({ sub: USER, role: 'host', hostId: randomUUID() });
+    expect(await h.connect('/v1/host', [RELAY_SUBPROTOCOL, `ticket.${ticket}`])).toEqual({ ok: false, status: 429 });
+    await h.host(OTHER_USER, randomUUID());
+    first.ws.close(1000);
+    await first.closed;
+    await until(() => h.relay.stats().sockets === 2);
+    await h.host(USER, randomUUID());
+  });
+
   it('refuses upgrades beyond the per-task connection cap with 503', async () => {
     const h = await start({ maxConnections: 1 });
     await h.host(USER, randomUUID());

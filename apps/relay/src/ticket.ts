@@ -27,7 +27,8 @@ const headerSchema = z
   .refine(header => !('crit' in header), { message: 'crit' });
 
 const claimsSchema = z.object({
-  sub: z.string().min(1).max(128),
+  // Printable ASCII only: the relay joins ids into routing keys with a NUL separator.
+  sub: z.string().regex(/^[\x21-\x7e]{1,128}$/),
   role: z.enum(TICKET_ROLES),
   hostId: uuidSchema.optional(),
   deviceId: uuidSchema.optional(),

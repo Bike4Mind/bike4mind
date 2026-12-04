@@ -109,6 +109,7 @@ describe('TicketVerifier.verify', () => {
     ['non-uuid hostId', { hostId: 'not-a-uuid' }],
     ['short jti', { jti: 'short' }],
     ['missing sub', { sub: undefined }],
+    ['a sub with a control character', { sub: 'user\u0000x' }],
     ['fractional exp', { exp: NOW / 1000 + 30.5 }],
   ])('refuses claims with %s', (_label, claims) => {
     expect(verifier.verify(mint({ claims }))).toEqual({ ok: false, reason: 'claims' });
