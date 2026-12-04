@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
+import { ANALYTICS_PAGE_READ } from '@bike4mind/common';
 
 const mocks = vi.hoisted(() => ({ overview: vi.fn(), adminOptions: vi.fn(), used: vi.fn() }));
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -38,8 +39,8 @@ describe('analytics overview route', () => {
     mocks.overview.mockResolvedValue({ window: { range: '28d' } });
   });
 
-  it('gates GET on a JWT session with the support:read admin permission', () => {
-    expect(declaredOptions).toMatchObject({ auth: 'jwtOnly', adminPermissions: { GET: 'support:read' } });
+  it('gates GET on a JWT session with the support:read or analytics:read admin permission', () => {
+    expect(declaredOptions).toMatchObject({ auth: 'jwtOnly', adminPermissions: { GET: ANALYTICS_PAGE_READ } });
   });
 
   it('rate limits the route in its own bucket', () => {

@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/client",
-  "version": "0.1.117",
+  "version": "0.1.118",
   "private": true,
   "scripts": {
     "postinstall": "node scripts/copy-tavern-assets.mjs && node scripts/copy-pdf-worker.mjs && node scripts/copy-highs-wasm.mjs && node scripts/generate-premium-glue.mjs",
@@ -126,7 +126,7 @@
     "dexie-react-hooks": "^1.1.7",
     "diff": "^9.0.0",
     "docx": "^9.7.1",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.4.18",
     "emoji-picker-react": "^4.22.2",
     "express": "^4.19.2",
     "filepond": "^4.32.12",

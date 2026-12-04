@@ -162,6 +162,32 @@ describe('DataLakeViewer tree counts', () => {
   });
 });
 
+describe('DataLakeViewer header', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useDataLakeFiles.mockReturnValue({ data: { data: [] }, isLoading: false, isError: false });
+  });
+
+  it('titles the lake by default', () => {
+    render(
+      <TestWrapper>
+        <DataLakeViewer dataLakeId="lk1" dataLakeName="Sales" tagPrefix="sales:" />
+      </TestWrapper>
+    );
+    expect(screen.getByTestId('datalake-viewer-header')).toHaveTextContent('Sales');
+  });
+
+  it('drops its own title when the host already shows one', () => {
+    render(
+      <TestWrapper>
+        <DataLakeViewer dataLakeId="lk1" dataLakeName="Sales" tagPrefix="sales:" showHeader={false} />
+      </TestWrapper>
+    );
+    expect(screen.queryByTestId('datalake-viewer-header')).toBeNull();
+    expect(screen.getByTestId('datalake-viewer')).toBeTruthy();
+  });
+});
+
 describe('DataLakeViewer file content', () => {
   beforeEach(() => {
     vi.clearAllMocks();

@@ -154,11 +154,11 @@ export const useAddSessionsToProject = (callbacks?: {
     onSuccess: (value: ISessionDocument[]) => {
       queryClient.invalidateQueries({ queryKey: ['projects', 'search'] });
       queryClient.invalidateQueries({ queryKey: fabFileKeys.own });
-      if (!callbacks?.silent) toast.success('Sessions added to project successfully');
+      if (!callbacks?.silent) toast.success('Notebooks added to project successfully');
       callbacks?.onSuccess?.();
     },
     onError: error => {
-      if (!callbacks?.silent) toast.error(serverErrorMessage(error, 'Failed to add sessions to project'));
+      if (!callbacks?.silent) toast.error(serverErrorMessage(error, 'Failed to add notebooks to project'));
       callbacks?.onError?.();
     },
   });
@@ -261,11 +261,11 @@ export const useRemoveSessionsFromProject = (callbacks?: { onSuccess?: () => voi
       queryClient.invalidateQueries({ queryKey: fabFileKeys.own });
       queryClient.invalidateQueries({ queryKey: ['activities'] });
       updateAllQueryData(queryClient, 'projects', 'write', project);
-      toast.success('Sessions removed from project successfully');
+      toast.success('Notebooks removed from project successfully');
       callbacks?.onSuccess?.();
     },
     onError: () => {
-      toast.error('Failed to remove sessions from project');
+      toast.error('Failed to remove notebooks from project');
       callbacks?.onError?.();
     },
   });

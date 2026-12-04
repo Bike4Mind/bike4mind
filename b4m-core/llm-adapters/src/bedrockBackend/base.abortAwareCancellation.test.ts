@@ -3,7 +3,7 @@ import { BedrockRuntimeClient, ConverseCommand, InvokeModelCommand } from '@aws-
 import { ChatModels, type IMessage } from '@bike4mind/common';
 import { BaseBedrockBackend } from './base';
 import { ConverseBedrockBackend } from './converse';
-import { ChoiceEndReason, ChoiceStatus, type ICompletionResponseChunk } from '../backend';
+import { ChoiceEndReason, ChoiceStatus, type ICompletionResponseChunk, type ICompletionOptions } from '../backend';
 
 const model = ChatModels.NOVA_PRO_BEDROCK;
 const messages: IMessage[] = [{ role: 'user', content: 'hello' }];
@@ -134,6 +134,82 @@ describe.each([
     );
   });
 
+  it('accepts single-attempt mode without changing its canonical usage or client isolation', async () => {
+    const backend = create();
+    backend.harness.send.mockResolvedValue(response());
+    const callback = vi.fn(async () => {});
+    await backend.complete(
+      model,
+      messages,
+      {
+        stream: false,
+        retryMode: 'single-attempt',
+        abortSignal: new AbortController().signal,
+      },
+      callback
+    );
+    const [client] = backend.harness.clients;
+    expect(await client.config.maxAttempts()).toBe(1);
+    expect(await client.config.retryStrategy()).toMatchObject({ mode: 'standard' });
+    expect(client.config.requestHandler).not.toBe(backend.initialClient.config.requestHandler);
+    expect(await backend.initialClient.config.maxAttempts()).toBe(6);
+    expect(callback).toHaveBeenCalledExactlyOnceWith(
+      ['completed'],
+      expect.objectContaining({
+        inputTokens: 12,
+        outputTokens: 4,
+        cacheReadInputTokens: 5,
+        cacheCreationInputTokens: 3,
+      })
+    );
+    expect(backend.harness.send).toHaveBeenCalledOnce();
+    expect(backend.harness.destroy).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { stream: false },
+    { stream: true, abortSignal: new AbortController().signal },
+    {
+      stream: false,
+      tools: [{ toolSchema: { name: 'tool', description: 'tool' } }],
+      abortSignal: new AbortController().signal,
+    },
+    {
+      stream: false,
+      responseFormat: { type: 'json_schema', json_schema: { name: 'output', schema: {} } },
+      abortSignal: new AbortController().signal,
+    },
+    { stream: false, _internal: { evaluation: true }, abortSignal: new AbortController().signal },
+  ])('rejects invalid single-attempt admission before dispatch: %o', async options => {
+    const backend = create();
+    await expect(
+      backend.complete(
+        model,
+        messages,
+        { ...options, retryMode: 'single-attempt' } as Partial<ICompletionOptions>,
+        async () => {}
+      )
+    ).rejects.toThrow();
+    expect(backend.harness.clients).toHaveLength(0);
+    expect(backend.harness.send).not.toHaveBeenCalled();
+  });
+
+  it('rejects an already-aborted single-attempt request before client creation', async () => {
+    const backend = create();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      backend.complete(
+        model,
+        messages,
+        { stream: false, retryMode: 'single-attempt', abortSignal: controller.signal },
+        async () => {}
+      )
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(backend.harness.clients).toHaveLength(0);
+    expect(backend.harness.send).not.toHaveBeenCalled();
+  });
+
   it('preserves six-attempt adaptive clients for legacy calls', async () => {
     const backend = create();
     backend.harness.send.mockResolvedValue(response());
@@ -206,7 +282,12 @@ describe.each([
     expect(backend.harness.destroy).toHaveBeenCalledOnce();
   });
 
-  it.each([true, false])('awaits actual late transport settlement before cancellation (usage=%s)', async withUsage => {
+  it.each([
+    ['abort-aware', true],
+    ['abort-aware', false],
+    ['single-attempt', true],
+    ['single-attempt', false],
+  ] as const)('joins late transport in %s mode (usage=%s)', async (retryMode, withUsage) => {
     const backend = create();
     const controller = new AbortController();
     const deferred = Promise.withResolvers<unknown>();
@@ -215,7 +296,7 @@ describe.each([
     const completion = backend.complete(
       model,
       messages,
-      { stream: false, retryMode: 'abort-aware', abortSignal: controller.signal },
+      { stream: false, retryMode, abortSignal: controller.signal },
       callback
     );
     let settled = false;
@@ -253,28 +334,31 @@ describe.each([
     expect(backend.harness.send).toHaveBeenCalledOnce();
   });
 
-  it('preserves an actual transport abort error after deferred cleanup', async () => {
-    const backend = create();
-    const controller = new AbortController();
-    const deferred = Promise.withResolvers<unknown>();
-    const error = Object.assign(new Error('request aborted'), { name: 'AbortError' });
-    backend.harness.send.mockReturnValue(deferred.promise);
-    const callback = vi.fn(async () => {});
-    const completion = backend.complete(
-      model,
-      messages,
-      { stream: false, retryMode: 'abort-aware', abortSignal: controller.signal },
-      callback
-    );
-    const rejected = expect(completion).rejects.toBe(error);
-    controller.abort();
-    await new Promise(resolve => setImmediate(resolve));
-    expect(backend.harness.destroy).not.toHaveBeenCalled();
-    deferred.reject(error);
-    await rejected;
-    expect(callback).not.toHaveBeenCalled();
-    expect(backend.harness.destroy).toHaveBeenCalledOnce();
-  });
+  it.each(['abort-aware', 'single-attempt'] as const)(
+    'preserves the joined transport abort error in %s mode',
+    async retryMode => {
+      const backend = create();
+      const controller = new AbortController();
+      const deferred = Promise.withResolvers<unknown>();
+      const error = Object.assign(new Error('request aborted'), { name: 'AbortError' });
+      backend.harness.send.mockReturnValue(deferred.promise);
+      const callback = vi.fn(async () => {});
+      const completion = backend.complete(
+        model,
+        messages,
+        { stream: false, retryMode, abortSignal: controller.signal },
+        callback
+      );
+      const rejected = expect(completion).rejects.toBe(error);
+      controller.abort();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(backend.harness.destroy).not.toHaveBeenCalled();
+      deferred.reject(error);
+      await rejected;
+      expect(callback).not.toHaveBeenCalled();
+      expect(backend.harness.destroy).toHaveBeenCalledOnce();
+    }
+  );
 
   it.each([
     { name: 'TimeoutError', attempts: 3 },
@@ -300,27 +384,25 @@ describe.each([
     expect(backend.harness.destroy).toHaveBeenCalledOnce();
   });
 
-  it('propagates cancellation during the final callback without reporting usage twice', async () => {
-    const backend = create();
-    const controller = new AbortController();
-    const reason = new Error('completion cancelled');
-    backend.harness.send.mockResolvedValue(response());
-    const callback = vi.fn(async () => {
-      controller.abort(reason);
-    });
-    await expect(
-      backend.complete(
-        model,
-        messages,
-        { stream: false, retryMode: 'abort-aware', abortSignal: controller.signal },
-        callback
-      )
-    ).rejects.toBe(reason);
-    expect(callback).toHaveBeenCalledExactlyOnceWith(
-      ['completed'],
-      expect.objectContaining({ inputTokens: 12, outputTokens: 4 })
-    );
-    expect(backend.harness.send).toHaveBeenCalledOnce();
-    expect(backend.harness.destroy).toHaveBeenCalledOnce();
-  });
+  it.each(['abort-aware', 'single-attempt'] as const)(
+    'propagates callback cancellation once in %s mode',
+    async retryMode => {
+      const backend = create();
+      const controller = new AbortController();
+      const reason = new Error('completion cancelled');
+      backend.harness.send.mockResolvedValue(response());
+      const callback = vi.fn(async () => {
+        controller.abort(reason);
+      });
+      await expect(
+        backend.complete(model, messages, { stream: false, retryMode, abortSignal: controller.signal }, callback)
+      ).rejects.toBe(reason);
+      expect(callback).toHaveBeenCalledExactlyOnceWith(
+        ['completed'],
+        expect.objectContaining({ inputTokens: 12, outputTokens: 4 })
+      );
+      expect(backend.harness.send).toHaveBeenCalledOnce();
+      expect(backend.harness.destroy).toHaveBeenCalledOnce();
+    }
+  );
 });

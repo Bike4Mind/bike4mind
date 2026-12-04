@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { SQSRecord } from 'aws-lambda';
 import { platformAttemptRepository, usageEventRepository } from '@bike4mind/database';
-import { PlatformAccounting, createPlatformAttribution, platformEnvironmentForStage } from '@bike4mind/services';
+import {
+  PlatformAccounting,
+  createPlatformAttribution,
+  platformEnvironmentForStage,
+  platformPersistenceReserveMs,
+} from '@bike4mind/services';
 import {
   SreAccountingError,
   isSreAccountingError,
@@ -40,7 +45,7 @@ export async function recoverSreQueueAccounting(context: SreAccountingContext): 
   let failed = false;
   try {
     for (let page = 0; page < 20; page++) {
-      if (Date.now() >= context.deadlineAt - (context.persistenceReserveMs ?? 5000)) {
+      if (Date.now() >= context.deadlineAt - platformPersistenceReserveMs(context)) {
         throw new SreAccountingError('recovery_deadline');
       }
       const recovered = await context.accounting.recover({

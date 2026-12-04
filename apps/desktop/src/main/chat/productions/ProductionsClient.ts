@@ -11,7 +11,9 @@ import {
   type StudioRenderJob,
   type StudioTimeline,
 } from '@bike4mind/common';
+import type { BillingPayer } from '@shared/account';
 import type { ProductionsErrorKind } from '@shared/productions';
+import { currentBillingPayer } from '../../account/billingPayer';
 
 const ItemResponseSchema = z.object({ composition: StudioCompositionResponseSchema });
 const ListResponseSchema = z.object({ data: z.array(StudioCompositionSummaryResponseSchema) });
@@ -70,7 +72,11 @@ export function toProductionsError(error: unknown, action: string, route: 'list'
 
 /** The compositions and renders routes, each response checked against the shared schema. */
 export class ProductionsClient {
-  constructor(private readonly api: AuthenticatedApiClient) {}
+  /** `getPayer` is read per render, so a payer switch applies to the very next export. */
+  constructor(
+    private readonly api: AuthenticatedApiClient,
+    private readonly getPayer: () => BillingPayer | Promise<BillingPayer> = currentBillingPayer
+  ) {}
 
   async list(query: { limit: number; skip: number }): Promise<StudioCompositionSummaryResponse[]> {
     try {
@@ -117,9 +123,11 @@ export class ProductionsClient {
 
   async render(id: string, outputIds: string[]): Promise<StudioRenderJob[]> {
     try {
+      // Null is stated, never omitted: an omitted payer bills the active organization, not the Personal pick.
+      const { organization_id } = await this.getPayer();
       const response = await this.api.post<unknown>(
         `${itemPath(id)}/renders`,
-        { outputIds },
+        { outputIds, organization_id },
         { timeout: TIMEOUT_MS.write }
       );
       return StudioRenderCreateResponseSchema.parse(response).jobs;

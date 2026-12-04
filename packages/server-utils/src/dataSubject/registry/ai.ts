@@ -102,6 +102,11 @@ export const aiHolders = {
       { path: 'principal.onBehalfOfUserId', matchBy: 'userId', action: 'anonymize' },
     ],
   },
+  LakeMemorySourceCoverage: {
+    kind: 'holder',
+    secretPaths: ['token'],
+    references: [{ path: 'ownerUserId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
   DataLakeFinding: {
     kind: 'holder',
     references: [

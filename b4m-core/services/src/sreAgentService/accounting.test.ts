@@ -17,7 +17,7 @@ const messages = [{ role: 'user' as const, content: 'diagnose' }];
 const measured: CompletionInfo = { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 10 };
 function harness() {
   const accounting = {
-    diagnostics: vi.fn().mockResolvedValue({ attempts: [], total: 0, byState: {} }),
+    get: vi.fn().mockResolvedValue(null),
     register: vi.fn(async input => ({ ...input, state: 'registered', createdAt: new Date(), updatedAt: new Date() })),
     claimDispatch: vi.fn().mockResolvedValue(true),
     settle: vi.fn().mockResolvedValue(undefined),
@@ -233,11 +233,7 @@ describe('SRE provider accounting', () => {
     await h.meter.complete(h.backend, model(), messages, {}, h.text);
     const registered = h.accounting.register.mock.calls[0][0];
     const originalLease = new Date(Date.now() + 30_000);
-    h.accounting.diagnostics.mockResolvedValue({
-      total: 1,
-      byState: {},
-      attempts: [{ ...registered, state: 'registered', leaseExpiresAt: originalLease }],
-    });
+    h.accounting.get.mockResolvedValue({ ...registered, state: 'registered', leaseExpiresAt: originalLease });
     await new SreCompletionMeter(h.context).complete(h.backend, model(), messages, {}, h.text);
     expect(h.accounting.register.mock.calls[1][0].leaseExpiresAt).toEqual(originalLease);
   });
