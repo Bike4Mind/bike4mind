@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HostConnectionState, HostInstallResult } from '@shared/hostConnection';
+import type { HostConnectionState, HostInstallResult, HostUninstallResult } from '@shared/hostConnection';
 import { act } from 'react';
 import { chatBackedHostBridge, fakeHostInfo } from '../__fixtures__/chatBackedHostBridge';
 import {
@@ -188,15 +188,92 @@ describe('Connections page', () => {
   });
 
   it.each<[string, HostConnectionState, string[]]>([
-    ['connected', current, ['reconnect', 'disconnect']],
+    ['connected', current, ['reconnect', 'disconnect', 'uninstall']],
     ['needs install', { status: 'needsInstall' }, ['install', 'remove']],
-    ['needs sign-in', { status: 'needsSignIn' }, ['signIn', 'disconnect', 'remove']],
-    ['offline', { status: 'offline', reason: 'unreachable', lastSeenAt: null }, ['reconnect', 'remove']],
-    ['failed', { status: 'failed', failure }, ['reconnect', 'remove']],
+    ['needs sign-in', { status: 'needsSignIn' }, ['signIn', 'disconnect', 'uninstall', 'remove']],
+    ['offline', { status: 'offline', reason: 'unreachable', lastSeenAt: null }, ['reconnect', 'uninstall', 'remove']],
+    ['failed', { status: 'failed', failure }, ['reconnect', 'uninstall', 'remove']],
     ['connecting', { status: 'connecting' }, ['disconnect']],
   ])('renders the right actions for a %s host', async (_name, state, expected) => {
     await mountWith(state);
     expect(actionsShown()).toEqual(expected);
+  });
+
+  describe('uninstall', () => {
+    const busy: HostUninstallResult = {
+      status: 'confirmationRequired',
+      work: { kind: 'sessions', sessions: [{ sessionId: 's1', status: 'processing', backgroundJobs: 0 }] },
+    };
+
+    it('asks first, and cancelling uninstalls nothing', async () => {
+      const bridge = await mountWith(current);
+      await click('connections-action-uninstall-btn');
+      expect(textOf('host-uninstall-confirm')).toContain('Uninstall from devbox?');
+      expect(textOf('host-uninstall-confirm')).toContain('~/.b4m/host');
+      await click('host-uninstall-cancel-btn');
+      expect(byTestId('host-uninstall-confirm')).toBeNull();
+      expect(bridge.management.uninstalls).toEqual([]);
+    });
+
+    it('keeps the dialog open while the uninstall runs, since cancelling could not stop it', async () => {
+      const bridge = await mountWith(current);
+      let finish: (result: HostUninstallResult) => void = () => {};
+      bridge.uninstall = () => new Promise(resolve => (finish = resolve));
+      await click('connections-action-uninstall-btn');
+      await click('host-uninstall-confirm-btn');
+      expect(byTestId('host-uninstall-cancel-btn')?.hasAttribute('disabled')).toBe(true);
+      await click('host-uninstall-cancel-btn');
+      expect(byTestId('host-uninstall-confirm')).not.toBeNull();
+      await act(async () => finish({ status: 'uninstalled' }));
+      expect(byTestId('host-uninstall-confirm')).toBeNull();
+    });
+
+    it('uninstalls on yes and closes the dialog', async () => {
+      const bridge = await mountWith(current);
+      await click('connections-action-uninstall-btn');
+      await click('host-uninstall-confirm-btn');
+      expect(bridge.management.uninstalls).toEqual([{ hostId: HOST_ID, force: false }]);
+      expect(byTestId('host-uninstall-confirm')).toBeNull();
+    });
+
+    it('shows the work it would stop and forces only on a second yes', async () => {
+      const bridge = await mountWith(current);
+      bridge.management.uninstallResults = [busy, { status: 'uninstalled' }];
+      await click('connections-action-uninstall-btn');
+      await click('host-uninstall-confirm-btn');
+      expect(textOf('host-uninstall-confirm-work')).toContain('1 session is running on it. Uninstalling stops them.');
+      await click('host-uninstall-confirm-btn');
+      expect(bridge.management.uninstalls).toEqual([
+        { hostId: HOST_ID, force: false },
+        { hostId: HOST_ID, force: true },
+      ]);
+      expect(byTestId('host-uninstall-confirm')).toBeNull();
+    });
+
+    it('shows a failure with the command that removes the install by hand', async () => {
+      const bridge = await mountWith(current);
+      const detail =
+        "Could not stop the host on devbox, so its files were left in place. To remove it by hand, run: ssh devbox 'rm'";
+      bridge.management.uninstallResults = [
+        { status: 'failed', failure: { kind: 'installFailed', detail, stderrTail: '' } },
+      ];
+      await click('connections-action-uninstall-btn');
+      await click('host-uninstall-confirm-btn');
+      expect(byTestId('host-uninstall-confirm')).toBeNull();
+      expect(textOf('connections-host-operation-title')).toBe('Uninstalling the host program failed');
+      expect(textOf('connections-host-operation-message')).toContain('To remove it by hand');
+      await act(async () => hostOperations.dismiss(HOST_ID));
+    });
+
+    it('does not take over an update parked elsewhere as its own confirmation', async () => {
+      const bridge = await mountWith(current);
+      bridge.management.updateResults = [{ status: 'confirmationRequired', work: { kind: 'unknown' } }];
+      await act(async () => hostOperations.update(HOST_ID, false));
+      await click('connections-action-uninstall-btn');
+      expect(byTestId('host-uninstall-confirm-work')).toBeNull();
+      await click('host-uninstall-confirm-btn');
+      expect(bridge.management.uninstalls).toEqual([{ hostId: HOST_ID, force: false }]);
+    });
   });
 
   it('offers an update when the host program differs from this Desktop', async () => {
@@ -209,7 +286,7 @@ describe('Connections page', () => {
 
   it('draws no filled action for a connected host with nothing to update', async () => {
     await mountWith(current);
-    expect(actionsShown()).toEqual(['reconnect', 'disconnect']);
+    expect(actionsShown()).toEqual(['reconnect', 'disconnect', 'uninstall']);
     expect(primaryShown()).toEqual([]);
   });
 
@@ -407,7 +484,7 @@ describe('Connections page', () => {
     expect(textOf('connections-host-detail')).toBe(
       `This machine has a different build of ${DESKTOP_VERSION} (${DIFFERENT_BUILD}). This Desktop is ${DESKTOP_VERSION}.`
     );
-    expect(actionsShown()).toEqual(['installDesktopBuild', 'reconnect', 'disconnect']);
+    expect(actionsShown()).toEqual(['installDesktopBuild', 'reconnect', 'disconnect', 'uninstall']);
     expect(textOf('connections-action-installDesktopBuild-btn')).toBe("Install this Desktop's version");
   });
 
@@ -429,7 +506,7 @@ describe('Connections page', () => {
     await act(async () => bridge.remote?.setState(current));
     await settle();
     expect(byTestId('connections-host-detail')).toBeNull();
-    expect(actionsShown()).toEqual(['reconnect', 'disconnect']);
+    expect(actionsShown()).toEqual(['reconnect', 'disconnect', 'uninstall']);
   });
 
   it("reads as Installing, not Updating, while it puts this Desktop's version on the machine", async () => {
@@ -445,7 +522,7 @@ describe('Connections page', () => {
 
   it('offers no install over a host whose release is newer, whatever its channel', async () => {
     await mountWith({ ...current, info: { ...current.info, hostVersion: '3.0.0-dev.g1a2b3c4.dirty' } });
-    expect(actionsShown()).toEqual(['reconnect', 'disconnect']);
+    expect(actionsShown()).toEqual(['reconnect', 'disconnect', 'uninstall']);
     expect(textOf('connections-host-detail')).toContain('newer than this Desktop');
   });
 

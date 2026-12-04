@@ -8,6 +8,7 @@ import type {
   HostKeyOffer,
   HostInstallProgressEvent,
   HostInstallResult,
+  HostUninstallResult,
   ManualHostAddState,
   SshAliasDescription,
   SshAliasEntry,
@@ -61,7 +62,8 @@ const unfinishedProgress = new Map<string, HostInstallProgressEvent>();
 
 /** Sends install progress for any host, the local one included, to every window. */
 export function broadcastInstallProgress(event: HostInstallProgressEvent): void {
-  if (event.progress.phase === 'done' || event.progress.phase === 'confirmationRequired') {
+  const { phase } = event.progress;
+  if (phase === 'done' || phase === 'confirmationRequired' || phase === 'removed') {
     unfinishedProgress.delete(event.hostId);
   } else unfinishedProgress.set(event.hostId, event);
   for (const window of appWindows()) {
@@ -150,6 +152,8 @@ export function registerSshHosts(manager: ConnectionManager, options: SshHostsOp
       setInstallConsent: (hostId, consent) => directory.setInstallConsent(hostId, consent),
     },
     reconnect: hostId => manager.connect(hostId),
+    disconnect: hostId => manager.disconnect(hostId),
+    forget: async hostId => manager.remove(hostId),
     runningWork: alias =>
       queryRunningWork(() => openTransport(alias), client, DEFAULT_HOST_LINK_TUNING.requestTimeoutMs, log),
     onProgress: broadcastInstallProgress,
@@ -256,6 +260,16 @@ export function registerSshHosts(manager: ConnectionManager, options: SshHostsOp
       if (valid === LOCAL_HOST_ID && options.localProvisioner) return options.localProvisioner.update(valid, parsed);
       await loaded;
       return provisioner.update(valid, parsed);
+    }
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.hostUninstall,
+    async (_event, hostId: unknown, uninstallOptions: unknown): Promise<HostUninstallResult> => {
+      const valid = hostIdInput.parse(hostId);
+      const parsed = updateOptionsInput.parse(uninstallOptions);
+      if (valid === LOCAL_HOST_ID) throw new Error('The local host is part of Desktop and cannot be uninstalled');
+      await loaded;
+      return provisioner.uninstall(valid, parsed);
     }
   );
   return directory;

@@ -195,6 +195,7 @@ export const IPC_CHANNELS = {
   hostSshTrustKey: 'host:ssh-trust-key',
   hostInstall: 'host:install',
   hostUpdate: 'host:update',
+  hostUninstall: 'host:uninstall',
   /** main -> renderer: one step of an install or update of a remote host program. */
   hostInstallProgress: 'host:install-progress',
   /** Each host's latest unfinished install step, for a renderer that starts listening late. */
