@@ -9,16 +9,18 @@ export type { GetAppBundleAdapters } from './getBundle';
 export {
   buildAppBundle,
   releaseAppBundle,
+  repinInstall,
   purgeOwnerBundleFiles,
   bundleFileKey,
   ownerFileKey,
   ownerFilesPrefix,
+  generationFilesPrefix,
   runtimeFileKey,
   deriveAppManifest,
   APP_ENTRY_PATH,
   APP_BUNDLE_MAX_TOTAL_BYTES,
 } from './bundle';
-export type { BuildAppBundleAdapters, ReleaseAppBundleAdapters } from './bundle';
+export type { AppBundleInput, BuildAppBundleAdapters, ReleaseAppBundleAdapters } from './bundle';
 export { installedAppsGate, enforceInstalledAppsSetting, applyInstalledAppsGate } from './featureGate';
 export type { InstalledAppsGate, InstalledAppsSettingReason } from './featureGate';
 export { mayGrantMachineCapabilities } from './capabilityPolicy';

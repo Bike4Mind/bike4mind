@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   APP_BRIDGE_API_VERSION,
   AppIdSchema,
@@ -242,6 +242,31 @@ describe('installedAppRepository', () => {
     expect(await installedAppRepository.findByAppId(live.app_id)).not.toBeNull();
   });
 
+  it('repins a record and its consent only from the hash it still pins', async () => {
+    const app = record();
+    await installedAppRepository.insert(app);
+    const next = `sha256:${'c'.repeat(64)}` as const;
+    const later = new Date(AT.getTime() + 1000);
+
+    expect(await installedAppRepository.repinBundle(app.app_id, next, HASH, later)).toBe(false);
+    expect(await installedAppRepository.repinBundle(app.app_id, HASH, next, later)).toBe(true);
+    const repinned = await installedAppRepository.findByAppId(app.app_id);
+    expect(repinned).toMatchObject({ bundle_hash: next, updated_at: later.toISOString() });
+    expect(repinned?.grants.map(grant => grant.bundle_hash)).toEqual([next]);
+    expect(repinned?.declined.map(decline => decline.bundle_hash)).toEqual([next]);
+    expect(await installedAppRepository.repinBundle(app.app_id, HASH, next, later)).toBe(false);
+  });
+
+  it('deletes one record by app id, freeing the live slot for a fresh install', async () => {
+    const app = record({ artifact_id: 'slot' });
+    await installedAppRepository.insert(app);
+    expect(await installedAppRepository.insert(record({ artifact_id: 'slot' }))).toBe('duplicate');
+
+    expect(await installedAppRepository.deleteByAppId(app.app_id)).toBe(true);
+    expect(await installedAppRepository.deleteByAppId(app.app_id)).toBe(false);
+    expect(await installedAppRepository.insert(record({ artifact_id: 'slot' }))).toBe('created');
+  });
+
   it('fails loudly on a stored record that no longer matches the contract', async () => {
     const app = record();
     await installedAppRepository.insert(app);
@@ -263,42 +288,106 @@ describe('installedAppBundleRepository', () => {
   };
   const source = { ownerId: OWNER, artifactId: 'artifact_html_app_1_1', artifactVersion: 1 };
 
-  async function stored() {
-    return { hash: await computeAppBundleHash(content), content, runtimePaths: [] };
+  async function stored(generation = 'gen1') {
+    return { hash: await computeAppBundleHash(content), content, runtimePaths: [], generation };
   }
 
-  it('stores one bundle per owner and version, also under concurrent writes, and returns it unchanged', async () => {
+  it('stores one bundle per owner and version, also under concurrent writes, and returns it ready', async () => {
     const bundle = await stored();
-    await Promise.all(Array.from({ length: 4 }, () => installedAppBundleRepository.insertIfAbsent(source, bundle, AT)));
-    await installedAppBundleRepository.insertIfAbsent({ ...source, ownerId: OTHER }, bundle, AT);
+    const results = await Promise.all(
+      Array.from({ length: 4 }, (_, index) =>
+        installedAppBundleRepository.insertIfAbsent(source, { ...bundle, generation: `gen${index}` }, AT)
+      )
+    );
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await installedAppBundleRepository.insertIfAbsent({ ...source, ownerId: OTHER }, bundle, AT)).toBe(true);
 
     expect(await InstalledAppBundleModel.countDocuments({ hash: bundle.hash })).toBe(2);
     const found = await installedAppBundleRepository.findBySource(source);
-    expect(found).toEqual(bundle);
+    expect(found).toEqual({ ...bundle, generation: `gen${results.indexOf(true)}`, state: 'ready' });
     expect(await computeAppBundleHash(found!.content)).toBe(bundle.hash);
   });
 
-  it('never overwrites a stored bundle', async () => {
+  it('never overwrites a stored bundle on insert', async () => {
     const bundle = await stored();
     await installedAppBundleRepository.insertIfAbsent(source, bundle, AT);
-    await installedAppBundleRepository.insertIfAbsent(
-      source,
-      { ...bundle, content: { ...content, manifest: { ...content.manifest, name: 'Other' } } },
-      AT
-    );
+    const other = {
+      ...bundle,
+      generation: 'gen2',
+      content: { ...content, manifest: { ...content.manifest, name: 'Other' } },
+    };
+    expect(await installedAppBundleRepository.insertIfAbsent(source, other, AT)).toBe(false);
     expect((await installedAppBundleRepository.findBySource(source))?.content.manifest.name).toBe('App');
   });
 
-  it('deletes a bundle, reports what it held, and answers which files the owner still lists', async () => {
-    const bundle = await stored();
-    await installedAppBundleRepository.insertIfAbsent(source, bundle, AT);
-    await installedAppBundleRepository.insertIfAbsent({ ...source, artifactVersion: 2 }, bundle, AT);
+  it('claims, hands back and deletes a record only in the expected generation and state', async () => {
+    await installedAppBundleRepository.insertIfAbsent(source, await stored('gen1'), AT);
 
-    expect(await installedAppBundleRepository.deleteBySource(source)).toEqual(bundle);
+    expect(await installedAppBundleRepository.claim(source, 'gen2')).toBe(false);
+    expect(await installedAppBundleRepository.deleteClaimed(source, 'gen1')).toBe(false);
+    expect(await installedAppBundleRepository.unclaim(source, 'gen1')).toBe(false);
+
+    expect(await installedAppBundleRepository.claim(source, 'gen1')).toBe(true);
+    expect(await installedAppBundleRepository.claim(source, 'gen1')).toBe(false);
+    expect((await installedAppBundleRepository.findBySource(source))?.state).toBe('releasing');
+    expect(await installedAppBundleRepository.unclaim(source, 'gen1')).toBe(true);
+    expect((await installedAppBundleRepository.findBySource(source))?.state).toBe('ready');
+
+    expect(await installedAppBundleRepository.claim(source, 'gen1')).toBe(true);
+    expect(await installedAppBundleRepository.deleteClaimed(source, 'gen2')).toBe(false);
+    expect(await installedAppBundleRepository.deleteClaimed(source, 'gen1')).toBe(true);
     expect(await installedAppBundleRepository.findBySource(source)).toBeNull();
-    expect(await installedAppBundleRepository.ownerReferencesFile(OWNER, HASH)).toBe(true);
-    expect(await installedAppBundleRepository.ownerReferencesFile(OTHER, HASH)).toBe(false);
-    expect(await installedAppBundleRepository.deleteBySource(source)).toBeNull();
+  });
+
+  it('replaces a record, releasing or ready, only while it is still the expected one', async () => {
+    await installedAppBundleRepository.insertIfAbsent(source, await stored('gen1'), AT);
+    await installedAppBundleRepository.claim(source, 'gen1');
+    const fresh = await stored('gen2');
+
+    expect(await installedAppBundleRepository.replace(source, { generation: 'gen1', state: 'ready' }, fresh, AT)).toBe(
+      false
+    );
+    expect(
+      await installedAppBundleRepository.replace(source, { generation: 'gen1', state: 'releasing' }, fresh, AT)
+    ).toBe(true);
+    expect(await installedAppBundleRepository.findBySource(source)).toEqual({ ...fresh, state: 'ready' });
+
+    // The release that held the claim on gen1 can no longer hand it back or delete the new record.
+    expect(await installedAppBundleRepository.unclaim(source, 'gen1')).toBe(false);
+    expect(await installedAppBundleRepository.deleteClaimed(source, 'gen1')).toBe(false);
+    expect(
+      await installedAppBundleRepository.replace(
+        source,
+        { generation: 'gen2', state: 'ready' },
+        await stored('gen3'),
+        AT
+      )
+    ).toBe(true);
+    expect((await installedAppBundleRepository.findBySource(source))?.generation).toBe('gen3');
+    expect(await InstalledAppBundleModel.countDocuments({})).toBe(1);
+  });
+
+  it('absorbs only a duplicate on the one-record-per-source index', async () => {
+    const bundle = await stored();
+    const otherDuplicate = Object.assign(new Error('E11000 duplicate key error index: some_other_index'), {
+      code: 11000,
+      keyPattern: { other: 1 },
+    });
+    const sourceDuplicate = Object.assign(
+      new Error(
+        'E11000 duplicate key error collection: installed_app_bundles index: installed_app_bundle_owner_source'
+      ),
+      { code: 11000 }
+    );
+    const updateOne = vi.spyOn(InstalledAppBundleModel, 'updateOne');
+    try {
+      updateOne.mockRejectedValueOnce(otherDuplicate);
+      await expect(installedAppBundleRepository.insertIfAbsent(source, bundle, AT)).rejects.toBe(otherDuplicate);
+      updateOne.mockRejectedValueOnce(sourceDuplicate);
+      await expect(installedAppBundleRepository.insertIfAbsent(source, bundle, AT)).resolves.toBe(false);
+    } finally {
+      updateOne.mockRestore();
+    }
   });
 
   it('returns null for an unknown source', async () => {

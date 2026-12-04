@@ -9,9 +9,12 @@ import {
   readAppBundle,
   UnprocessableEntityError,
   type AppGrantedCapability,
+  type InstalledApp,
+  type InstalledAppStatus,
 } from '@bike4mind/common';
-import { ALICE, BOB, createHarness, ORG_A, ORG_B, sourceKey, T0, type Harness } from './__tests__/harness';
-import { bundleFileKey, toBundleDescriptor } from './bundle';
+import { ALICE, BOB, createHarness, deferred, ORG_A, ORG_B, sourceKey, T0, type Harness } from './__tests__/harness';
+import { bundleFileKey, generationFilesPrefix, releaseAppBundle, toBundleDescriptor } from './bundle';
+import { getBundle } from './getBundle';
 import { install, MAX_LIVE_INSTALLS_PER_USER } from './install';
 import { revoke } from './revoke';
 
@@ -209,23 +212,132 @@ describe('install', () => {
       expect(stored?.hash).toBe(record.bundle_hash);
     });
 
-    it('keeps the bundle when a reinstall lands between a release pin check and its delete', async () => {
+    it('deletes its record and releases the bundle when a step after the insert fails, so a retry succeeds', async () => {
       h.addArtifact({ id: ART, userId: ALICE });
-      const first = await installAs(ALICE, ART);
-      const hasLivePin = h.installedApps.hasLivePin.bind(h.installedApps);
-      let reinstall: ReturnType<typeof installAs> | undefined;
-      h.installedApps.hasLivePin = async (...args) => {
-        const live = await hasLivePin(...args);
-        if (!reinstall) {
-          reinstall = installAs(ALICE, ART);
-          await reinstall;
-        }
-        return live;
+      let failRevalidation = false;
+      h.installedApps.beforeInsert = async () => {
+        failRevalidation = true;
       };
+      h.installedAppBundles.before.findBySource = async () => {
+        if (!failRevalidation) return;
+        failRevalidation = false;
+        throw new Error('bundle store unreachable');
+      };
+      await expect(installAs(ALICE, ART)).rejects.toThrow('bundle store unreachable');
+
+      h.installedApps.beforeInsert = undefined;
+      h.installedAppBundles.before.findBySource = undefined;
+      expect(h.installedApps.rows).toHaveLength(0);
+      expect(h.installedAppBundles.bundles.size).toBe(0);
+      expect(h.storage.objects.size).toBe(0);
+
+      const retried = await installAs(ALICE, ART);
+      expect(retried.status).toEqual({ state: 'active' });
+      await expect(getBundle(ALICE, retried.app_id, h.adapters)).resolves.toHaveProperty('bundle');
+    });
+  });
+
+  describe('racing a release of the same version', () => {
+    const source = { ownerId: ALICE, artifactId: ART, artifactVersion: 1 };
+
+    /** Revokes without releasing, so the test can run the release at a chosen point. */
+    async function revokeHoldingRelease(appId: InstalledApp['app_id']) {
+      const revoked: InstalledAppStatus = {
+        state: 'revoked',
+        reason: 'user_request',
+        revoked_at: T0.toISOString(),
+        revoked_by: { kind: 'user', user_id: ALICE },
+      };
+      await h.installedApps.transitionStatus({ appId }, [{ state: 'active' }], revoked, T0);
+    }
+
+    async function expectLaunchable(record: InstalledApp) {
+      const stored = await h.installedAppBundles.findBySource(source);
+      expect(stored).toMatchObject({ state: 'ready', hash: record.bundle_hash });
+      const response = await getBundle(ALICE, record.app_id, h.adapters);
+      expect(response.bundle.hash).toBe(record.bundle_hash);
+      for (const download of response.downloads) {
+        expect(h.storage.objects.has(new URL(download.url).pathname.slice(1))).toBe(true);
+      }
+    }
+
+    beforeEach(() => h.addArtifact({ id: ART, userId: ALICE, type: 'react', versions: { 1: 'export default 1' } }));
+
+    it('claims before the pin lands and deletes files after the reinstall wrote its own', async () => {
+      const first = await installAs(ALICE, ART);
+      await revokeHoldingRelease(first.app_id);
+      const old = (await h.installedAppBundles.findBySource(source))!;
+
+      const claimed = deferred();
+      const reinstalled = deferred();
+      const oldPrefix = generationFilesPrefix(ALICE, old.generation);
+      let release: Promise<void> | undefined;
+      let releaseDeletes = 0;
+      h.installedApps.beforeInsert = async () => {
+        h.installedApps.beforeInsert = undefined;
+        // The release claims the bundle the reinstall just reused, finds no pin, and is held at its delete.
+        release = releaseAppBundle(source, h.adapters);
+        await claimed.promise;
+      };
+      h.storage.beforeDeletePrefix = async prefix => {
+        if (prefix !== oldPrefix || releaseDeletes++ > 0) return;
+        claimed.resolve();
+        await reinstalled.promise;
+      };
+
+      const second = await installAs(ALICE, ART);
+      const writtenBeforeDelete = [...h.storage.objects.keys()].filter(key => !key.startsWith(oldPrefix));
+      reinstalled.resolve();
+      await release;
+
+      expect(writtenBeforeDelete.some(key => key.includes(`/owners/${ALICE}/bundles/`))).toBe(true);
+      expect((await h.installedAppBundles.findBySource(source))?.generation).not.toBe(old.generation);
+      await expectLaunchable(second);
+    });
+
+    it('checks for pins after claiming, so a pin that landed first keeps the bundle and its files', async () => {
+      const first = await installAs(ALICE, ART);
+      await revokeHoldingRelease(first.app_id);
+      const old = (await h.installedAppBundles.findBySource(source))!;
+
+      let second: InstalledApp | undefined;
+      h.installedAppBundles.before.claim = async () => {
+        h.installedAppBundles.before.claim = undefined;
+        second = await installAs(ALICE, ART);
+      };
+      await releaseAppBundle(source, h.adapters);
+
+      if (!second) throw new Error('The reinstall did not run');
+      expect(await h.installedAppBundles.findBySource(source)).toMatchObject({
+        state: 'ready',
+        generation: old.generation,
+      });
+      await expectLaunchable(second);
+    });
+
+    it('pins the hash of the bundle it stored when the title changed since the last build', async () => {
+      h.updateArtifact(ART, { title: 'First title' });
+      const first = await installAs(ALICE, ART);
+      await revokeHoldingRelease(first.app_id);
+      h.updateArtifact(ART, { title: 'Second title' });
+
+      const second = await installAs(ALICE, ART);
+
+      expect(second.bundle_hash).not.toBe(first.bundle_hash);
+      expect(second.name).toBe('Second title');
+      await expectLaunchable(second);
+    });
+
+    it('pins the hash of the bundle it stored when the title changed and a revoke released the old one', async () => {
+      h.updateArtifact(ART, { title: 'First title' });
+      const first = await installAs(ALICE, ART);
       await revoke(ALICE, first.app_id, h.adapters);
-      const second = await reinstall!;
-      const stored = await h.installedAppBundles.findBySource({ ownerId: ALICE, artifactId: ART, artifactVersion: 1 });
-      expect(stored?.hash).toBe(second.bundle_hash);
+      h.updateArtifact(ART, { title: 'Second title' });
+
+      const second = await installAs(ALICE, ART);
+
+      expect(second.bundle_hash).not.toBe(first.bundle_hash);
+      await expectLaunchable(second);
     });
   });
 
@@ -311,11 +423,11 @@ describe('install', () => {
 
       expect(new Set([first.bundle_hash, second.bundle_hash, third.bundle_hash]).size).toBe(1);
       expect(h.installedAppBundles.bundles.size).toBe(3);
-      // One stored object per owner: Alice's two bundles share her copy of the bytes.
+      // One stored object per bundle: each build writes its own generation, so no two share a key.
       const keys = [...h.storage.objects.keys()];
-      expect(keys.filter(key => key.startsWith(`installed-apps/owners/${ALICE}/`))).toHaveLength(1);
+      expect(keys.filter(key => key.startsWith(`installed-apps/owners/${ALICE}/`))).toHaveLength(2);
       expect(keys.filter(key => key.startsWith(`installed-apps/owners/${BOB}/`))).toHaveLength(1);
-      expect(keys).toHaveLength(2);
+      expect(keys).toHaveLength(3);
     });
 
     it('builds a different bundle for a different version', async () => {

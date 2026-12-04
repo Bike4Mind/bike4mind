@@ -7,16 +7,17 @@ import {
   AppBundlePathSchema,
   AppContentHashSchema,
   AppManifestSchema,
-  type AppContentHash,
 } from '@bike4mind/common';
 
 /**
  * The built bundle of one artifact version for one owner: its content hash, the hashed content
- * (manifest and file entries) and which files are shared runtime scripts. Bundles are never shared
- * across owners, because their content is the owner's artifact content and follows the owner's data
- * lifecycle; the content hash identifies and verifies the bundle. Deleted when no live install of the
- * owner pins it (installedAppService releaseBundle) and on the owner's erasure. The file bytes live
- * in object storage (installedAppService bundle.ts keys).
+ * (manifest and file entries), which files are shared runtime scripts, the generation whose storage
+ * prefix holds its owner files, and its state. Bundles are never shared across owners, because their
+ * content is the owner's artifact content and follows the owner's data lifecycle; the content hash
+ * identifies and verifies the bundle. One record per source, and every write below is a
+ * single-document conditional update: the record is the lock between a build and a release of the
+ * same source (installedAppService bundle.ts). Deleted when no live install of the owner pins it and
+ * on the owner's erasure. The file bytes live in object storage (installedAppService bundle.ts keys).
  */
 export type IInstalledAppBundleDocument = {
   _id: mongoose.Types.ObjectId;
@@ -28,10 +29,16 @@ export type IInstalledAppBundleDocument = {
   manifest: Record<string, unknown>;
   files: unknown[];
   runtime_paths: string[];
+  generation: string;
+  state: AppBundleState;
   created_at: Date;
 };
 
 const SOURCE_INDEX = 'installed_app_bundle_owner_source';
+const APP_BUNDLE_STATES = ['ready', 'releasing'] as const;
+
+/** `releasing`: a release has claimed the record and may be deleting its files; it is never served. */
+export type AppBundleState = (typeof APP_BUNDLE_STATES)[number];
 
 const schema = new Schema<IInstalledAppBundleDocument>(
   {
@@ -43,14 +50,14 @@ const schema = new Schema<IInstalledAppBundleDocument>(
     manifest: { type: Schema.Types.Mixed, required: true },
     files: { type: [Schema.Types.Mixed], required: true },
     runtime_paths: { type: [String], default: [] },
+    generation: { type: String, required: true },
+    state: { type: String, enum: APP_BUNDLE_STATES, required: true },
     created_at: { type: Date, required: true },
   },
   { versionKey: false, minimize: false, collection: 'installed_app_bundles' }
 );
 
 schema.index({ owner_id: 1, artifact_id: 1, artifact_version: 1 }, { unique: true, name: SOURCE_INDEX });
-// Finds the owner's other bundles that list a file, before that file's bytes are deleted.
-schema.index({ owner_id: 1, 'files.hash': 1 }, { name: 'installed_app_bundle_owner_file' });
 
 export const InstalledAppBundleModel =
   (mongoose.models.InstalledAppBundle as mongoose.Model<IInstalledAppBundleDocument> | undefined) ??
@@ -60,10 +67,16 @@ const StoredBundleSchema = z.object({
   hash: AppContentHashSchema,
   content: z.object({ manifest: AppManifestSchema, files: z.array(AppBundleFileSchema).min(1) }),
   runtimePaths: z.array(AppBundlePathSchema),
+  generation: z.string().regex(/^[A-Za-z0-9_-]+$/),
 });
 
-/** A stored bundle as installedAppService reads it. */
+/** A stored bundle as installedAppService reads and writes it. */
 export type StoredAppBundle = z.infer<typeof StoredBundleSchema>;
+
+export type AppBundleRecord = StoredAppBundle & { state: AppBundleState };
+
+/** The state and generation a conditional update requires the record to still have. */
+export type AppBundleExpectation = { generation: string; state: AppBundleState };
 
 /** Which owner's bundle of which artifact version. */
 export type AppBundleSource = { ownerId: string; artifactId: string; artifactVersion: number };
@@ -74,63 +87,118 @@ const sourceFilter = (source: AppBundleSource) => ({
   artifact_version: source.artifactVersion,
 });
 
-function toStoredBundle(document: IInstalledAppBundleDocument): StoredAppBundle {
-  return StoredBundleSchema.parse({
+const expectationFilter = (source: AppBundleSource, expected: AppBundleExpectation) => ({
+  ...sourceFilter(source),
+  generation: expected.generation,
+  state: expected.state,
+});
+
+function toRecord(document: IInstalledAppBundleDocument): AppBundleRecord {
+  const bundle = StoredBundleSchema.parse({
     hash: document.hash,
     content: { manifest: document.manifest, files: document.files },
     runtimePaths: document.runtime_paths,
+    generation: document.generation,
   });
+  return { ...bundle, state: z.enum(APP_BUNDLE_STATES).parse(document.state) };
+}
+
+/** Every field of a ready record of `bundle`, for an insert or a replacement. */
+function readyFields(source: AppBundleSource, bundle: StoredAppBundle, at: Date) {
+  const parsed = StoredBundleSchema.parse(bundle);
+  return {
+    ...sourceFilter(source),
+    hash: parsed.hash,
+    format_version: APP_BUNDLE_FORMAT_VERSION,
+    manifest: parsed.content.manifest,
+    files: parsed.content.files,
+    runtime_paths: parsed.runtimePaths,
+    generation: parsed.generation,
+    state: 'ready' as const,
+    created_at: at,
+  };
+}
+
+/** A duplicate key on the one-record-per-source index; any other duplicate is not ours to absorb. */
+function isSourceDuplicate(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const { code, message, keyPattern } = error as { code?: unknown; message?: unknown; keyPattern?: unknown };
+  if (code !== 11000) return false;
+  if (typeof message === 'string' && message.includes(SOURCE_INDEX)) return true;
+  if (typeof keyPattern !== 'object' || keyPattern === null) return false;
+  const keys = Object.keys(keyPattern).sort();
+  return keys.join(',') === 'artifact_id,artifact_version,owner_id';
 }
 
 export const installedAppBundleRepository = {
-  /** The owner's stored bundle of an artifact version; it is not re-verified here (see getBundle). */
-  async findBySource(source: AppBundleSource): Promise<StoredAppBundle | null> {
+  /** The owner's bundle record of an artifact version, in either state; not re-verified here (see getBundle). */
+  async findBySource(source: AppBundleSource): Promise<AppBundleRecord | null> {
     const document = await InstalledAppBundleModel.findOne({
       ...sourceFilter(source),
       format_version: APP_BUNDLE_FORMAT_VERSION,
     })
       .lean<IInstalledAppBundleDocument>()
       .exec();
-    return document ? toStoredBundle(document) : null;
+    return document ? toRecord(document) : null;
   },
 
-  /** Stores the bundle unless the owner already has one for the version. Safe under concurrent calls. */
-  async insertIfAbsent(source: AppBundleSource, bundle: StoredAppBundle, at: Date): Promise<void> {
-    const parsed = StoredBundleSchema.parse(bundle);
+  /** Stores the bundle as ready unless the source has a record. Whether this call stored it. */
+  async insertIfAbsent(source: AppBundleSource, bundle: StoredAppBundle, at: Date): Promise<boolean> {
+    const fields = readyFields(source, bundle, at);
     try {
-      await InstalledAppBundleModel.updateOne(
+      const result = await InstalledAppBundleModel.updateOne(
         sourceFilter(source),
-        {
-          $setOnInsert: {
-            ...sourceFilter(source),
-            hash: parsed.hash,
-            format_version: APP_BUNDLE_FORMAT_VERSION,
-            manifest: parsed.content.manifest,
-            files: parsed.content.files,
-            runtime_paths: parsed.runtimePaths,
-            created_at: at,
-          },
-        },
+        { $setOnInsert: fields },
         { upsert: true, runValidators: true }
       );
+      return result.upsertedCount === 1;
     } catch (error) {
-      // Two concurrent upserts of one source: the loser hits the unique index after the winner
-      // stored the same version's bundle, so there is nothing left to do.
-      if (typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 11000) return;
+      // Two concurrent upserts of one source: the loser hits the unique index after the winner stored.
+      if (isSourceDuplicate(error)) return false;
       throw error;
     }
   },
 
-  /** Deletes the owner's bundle of a version and returns what it held, or null if there was none. */
-  async deleteBySource(source: AppBundleSource): Promise<StoredAppBundle | null> {
-    const document = await InstalledAppBundleModel.findOneAndDelete(sourceFilter(source))
-      .lean<IInstalledAppBundleDocument>()
-      .exec();
-    return document ? toStoredBundle(document) : null;
+  /** Replaces the source's record with a ready record of `bundle`, only while it still matches `expected`. */
+  async replace(
+    source: AppBundleSource,
+    expected: AppBundleExpectation,
+    bundle: StoredAppBundle,
+    at: Date
+  ): Promise<boolean> {
+    const result = await InstalledAppBundleModel.updateOne(
+      expectationFilter(source, expected),
+      { $set: readyFields(source, bundle, at) },
+      { runValidators: true }
+    );
+    return result.modifiedCount === 1;
   },
 
-  /** Whether any of the owner's remaining bundles lists a file with this hash. */
-  async ownerReferencesFile(ownerId: string, fileHash: AppContentHash): Promise<boolean> {
-    return (await InstalledAppBundleModel.exists({ owner_id: ownerId, 'files.hash': fileHash })) !== null;
+  /** ready -> releasing, only for this generation. */
+  async claim(source: AppBundleSource, generation: string): Promise<boolean> {
+    const result = await InstalledAppBundleModel.updateOne(
+      expectationFilter(source, { generation, state: 'ready' }),
+      { $set: { state: 'releasing' } },
+      { runValidators: true }
+    );
+    return result.modifiedCount === 1;
+  },
+
+  /** releasing -> ready, only for this generation. */
+  async unclaim(source: AppBundleSource, generation: string): Promise<boolean> {
+    const result = await InstalledAppBundleModel.updateOne(
+      expectationFilter(source, { generation, state: 'releasing' }),
+      { $set: { state: 'ready' } },
+      { runValidators: true }
+    );
+    return result.modifiedCount === 1;
+  },
+
+  /** Deletes the record only while it is this generation and releasing. */
+  async deleteClaimed(source: AppBundleSource, generation: string): Promise<boolean> {
+    const result = await InstalledAppBundleModel.deleteOne(
+      expectationFilter(source, { generation, state: 'releasing' })
+    );
+    return result.deletedCount === 1;
   },
 };

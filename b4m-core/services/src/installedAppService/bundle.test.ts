@@ -17,6 +17,7 @@ import {
   releaseAppBundle,
   runtimeFileKey,
 } from './bundle';
+import type { StoredAppBundle } from './adapters';
 import { mintAppId } from './mintAppId';
 
 describe('deriveAppManifest', () => {
@@ -75,11 +76,13 @@ describe('buildAppBundle', () => {
     expect(bundle.runtimePaths).toEqual(['static/lib/react@18.x.js']);
     for (const file of bundle.content.files) {
       const runtime = bundle.runtimePaths.includes(file.path);
-      const key = runtime ? runtimeFileKey(file.hash) : ownerFileKey(ALICE, file.hash);
+      const key = runtime ? runtimeFileKey(file.hash) : ownerFileKey(ALICE, bundle.generation, file.hash);
       const hex = await hexOf(adapters.storage.objects.get(key)!.body);
       expect(file.hash).toBe(`sha256:${hex}`);
       expect(key).toBe(
-        runtime ? `installed-apps/runtime/sha256/${hex}` : `installed-apps/owners/${ALICE}/files/sha256/${hex}`
+        runtime
+          ? `installed-apps/runtime/sha256/${hex}`
+          : `installed-apps/owners/${ALICE}/bundles/${bundle.generation}/${hex}`
       );
     }
   });
@@ -92,8 +95,8 @@ describe('buildAppBundle', () => {
     expect(bobs.hash).toBe(alices.hash);
     expect(adapters.db.installedAppBundles.bundles.size).toBe(2);
     const entry = alices.content.files.find(file => file.path === 'index.html')!;
-    expect(adapters.storage.objects.has(ownerFileKey(ALICE, entry.hash))).toBe(true);
-    expect(adapters.storage.objects.has(ownerFileKey(BOB, entry.hash))).toBe(true);
+    expect(adapters.storage.objects.has(ownerFileKey(ALICE, alices.generation, entry.hash))).toBe(true);
+    expect(adapters.storage.objects.has(ownerFileKey(BOB, bobs.generation, entry.hash))).toBe(true);
     expect([...adapters.storage.objects.keys()].filter(key => key.startsWith('installed-apps/runtime/'))).toHaveLength(
       1
     );
@@ -131,6 +134,59 @@ describe('buildAppBundle', () => {
     await expect(buildAppBundle(source, input, adapters)).rejects.toThrow('rendered no index.html');
     expect(adapters.storage.objects.size).toBe(0);
   });
+
+  const ownerKeys = (adapters: ReturnType<typeof bundleAdapters>) =>
+    [...adapters.storage.objects.keys()].filter(key => key.startsWith(`installed-apps/owners/${ALICE}/`));
+
+  it('replaces a bundle built from an older title in a new generation, deleting the old files', async () => {
+    const adapters = bundleAdapters();
+    const old = await buildAppBundle(source, input, adapters);
+    const renamed = await buildAppBundle(source, { ...input, title: 'Renamed' }, adapters);
+
+    expect(renamed.generation).not.toBe(old.generation);
+    expect(renamed.hash).not.toBe(old.hash);
+    expect(renamed.content.manifest.name).toBe('Renamed');
+    expect(await adapters.db.installedAppBundles.findBySource(source)).toEqual({ ...renamed, state: 'ready' });
+    expect(ownerKeys(adapters).every(key => key.includes(`/bundles/${renamed.generation}/`))).toBe(true);
+    expect(ownerKeys(adapters)).toHaveLength(1);
+  });
+
+  it('replaces the generation it is told to discard even when its manifest matches', async () => {
+    const adapters = bundleAdapters();
+    const old = await buildAppBundle(source, input, adapters);
+    const fresh = await buildAppBundle(source, input, adapters, { discardGeneration: old.generation });
+
+    expect(fresh.generation).not.toBe(old.generation);
+    expect(fresh.hash).toBe(old.hash);
+    expect(ownerKeys(adapters).every(key => key.includes(`/bundles/${fresh.generation}/`))).toBe(true);
+  });
+
+  it('replaces a record a release has claimed, and leaves that generation to be deleted', async () => {
+    const adapters = bundleAdapters();
+    const old = await buildAppBundle(source, input, adapters);
+    await adapters.db.installedAppBundles.claim(source, old.generation);
+    const fresh = await buildAppBundle(source, input, adapters);
+
+    expect(fresh.generation).not.toBe(old.generation);
+    expect((await adapters.db.installedAppBundles.findBySource(source))?.state).toBe('ready');
+    expect(ownerKeys(adapters).every(key => key.includes(`/bundles/${fresh.generation}/`))).toBe(true);
+  });
+
+  it('adopts the bundle a concurrent build stored first, deleting the generation it wrote', async () => {
+    const adapters = bundleAdapters();
+    const store = adapters.db.installedAppBundles;
+    const race: { winner?: StoredAppBundle } = {};
+    store.before.insertIfAbsent = async () => {
+      store.before.insertIfAbsent = undefined;
+      race.winner = await buildAppBundle(source, input, adapters);
+    };
+    const loser = await buildAppBundle(source, input, adapters);
+
+    expect(race.winner).toBeDefined();
+    expect(loser).toEqual(race.winner);
+    expect(ownerKeys(adapters)).toHaveLength(1);
+    expect(ownerKeys(adapters)[0]).toContain(`/bundles/${loser.generation}/`);
+  });
 });
 
 describe('releaseAppBundle', () => {
@@ -157,26 +213,24 @@ describe('releaseAppBundle', () => {
     expect(keys).toEqual([runtimeFileKey(bundle.content.files.find(file => file.path !== 'index.html')!.hash)]);
   });
 
-  it("keeps a file another of the owner's bundles still lists", async () => {
+  it('deletes only its own generation, so another bundle of the same bytes keeps its copy', async () => {
     const a = adapters();
     const kept = await buildAppBundle(second, html, a);
     await buildAppBundle(first, html, a);
     await releaseAppBundle(first, a);
 
     expect(a.db.installedAppBundles.bundles.size).toBe(1);
-    expect(a.storage.objects.has(ownerFileKey(ALICE, kept.content.files[0]!.hash))).toBe(true);
+    expect(a.storage.objects.has(ownerFileKey(ALICE, kept.generation, kept.content.files[0]!.hash))).toBe(true);
   });
 
-  it('keeps a bundle a live install still pins', async () => {
-    const a = adapters();
-    const bundle = await buildAppBundle(first, html, a);
-    await a.db.installedApps.insert({
+  const pin = (a: ReturnType<typeof adapters>, hash: StoredAppBundle['hash']) =>
+    a.db.installedApps.insert({
       app_id: 'a0123456789abcdef01234567' as never,
       owner_id: ALICE,
       organization_id: null,
       artifact_id: first.artifactId,
       artifact_version: 1,
-      bundle_hash: bundle.hash,
+      bundle_hash: hash,
       name: 'App',
       grants: [],
       declined: [],
@@ -184,8 +238,45 @@ describe('releaseAppBundle', () => {
       created_at: '2026-12-01T00:00:00.000Z',
       updated_at: '2026-12-01T00:00:00.000Z',
     });
+
+  it('keeps a bundle a live install still pins', async () => {
+    const a = adapters();
+    const bundle = await buildAppBundle(first, html, a);
+    await pin(a, bundle.hash);
     await releaseAppBundle(first, a);
     expect(a.db.installedAppBundles.bundles.size).toBe(1);
+  });
+
+  it('hands the record back, files intact, when a pin lands between its first check and its claim', async () => {
+    const a = adapters();
+    const bundle = await buildAppBundle(first, html, a);
+    a.db.installedAppBundles.before.claim = async () => {
+      await pin(a, bundle.hash);
+    };
+    await releaseAppBundle(first, a);
+
+    expect(await a.db.installedAppBundles.findBySource(first)).toEqual({ ...bundle, state: 'ready' });
+    expect(a.storage.objects.has(ownerFileKey(ALICE, bundle.generation, bundle.content.files[0]!.hash))).toBe(true);
+  });
+
+  it('deletes the claimed generation when a build replaced the record while it held the claim', async () => {
+    const a = adapters();
+    const claimed = await buildAppBundle(first, html, a);
+    const race: { fresh?: StoredAppBundle } = {};
+    a.db.installedAppBundles.before.unclaim = async () => {
+      race.fresh = await buildAppBundle(first, html, a);
+    };
+    a.db.installedAppBundles.before.claim = async () => {
+      await pin(a, claimed.hash);
+    };
+    await releaseAppBundle(first, a);
+
+    const fresh = race.fresh;
+    if (!fresh) throw new Error('The racing build did not run');
+    expect(await a.db.installedAppBundles.findBySource(first)).toEqual({ ...fresh, state: 'ready' });
+    const keys = [...a.storage.objects.keys()];
+    expect(keys.some(key => key.includes(`/bundles/${claimed.generation}/`))).toBe(false);
+    expect(keys.some(key => key.includes(`/bundles/${fresh.generation}/`))).toBe(true);
   });
 });
 

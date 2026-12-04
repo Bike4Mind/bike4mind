@@ -12,9 +12,11 @@ import {
   type AppBundleFile,
   type AppContentHash,
   type AppManifest,
+  type InstalledApp,
 } from '@bike4mind/common';
 import {
   currentTime,
+  type AppBundleRecord,
   type AppBundleSource,
   type AppSourceFile,
   type AppSourceRenderer,
@@ -34,19 +36,28 @@ const MANIFEST_DESCRIPTION_MAX = 500;
 const FALLBACK_APP_NAME = 'Untitled app';
 const SAFE_KEY_SEGMENT = /^[A-Za-z0-9_-]+$/;
 
-function ownerSegment(ownerId: string): string {
-  if (!SAFE_KEY_SEGMENT.test(ownerId)) throw new Error('Owner id is not a safe storage key segment');
-  return ownerId;
+function safeSegment(value: string, what: string): string {
+  if (!SAFE_KEY_SEGMENT.test(value)) throw new Error(`${what} is not a safe storage key segment`);
+  return value;
 }
 
 /** Every stored file of one owner lives under this prefix, so erasure can remove them in one sweep. */
 export function ownerFilesPrefix(ownerId: string): string {
-  return `installed-apps/owners/${ownerSegment(ownerId)}/`;
+  return `installed-apps/owners/${safeSegment(ownerId, 'Owner id')}/`;
 }
 
-/** Object-storage key of one of the owner's bundle files. */
-export function ownerFileKey(ownerId: string, hash: AppContentHash): string {
-  return `${ownerFilesPrefix(ownerId)}files/${hash.replace(':', '/')}`;
+/** Every owner file of one bundle generation lives under this prefix; a release deletes exactly it. */
+export function generationFilesPrefix(ownerId: string, generation: string): string {
+  return `${ownerFilesPrefix(ownerId)}bundles/${safeSegment(generation, 'Bundle generation')}/`;
+}
+
+function hexOf(hash: AppContentHash): string {
+  return hash.slice(hash.indexOf(':') + 1);
+}
+
+/** Object-storage key of one of the owner's bundle files, within its bundle generation. */
+export function ownerFileKey(ownerId: string, generation: string, hash: AppContentHash): string {
+  return `${generationFilesPrefix(ownerId, generation)}${hexOf(hash)}`;
 }
 
 /** Object-storage key of a blessed runtime script: identical for every tenant, so stored once. */
@@ -56,7 +67,19 @@ export function runtimeFileKey(hash: AppContentHash): string {
 
 /** Where a bundle file's bytes are stored. */
 export function bundleFileKey(ownerId: string, bundle: StoredAppBundle, file: AppBundleFile): string {
-  return bundle.runtimePaths.includes(file.path) ? runtimeFileKey(file.hash) : ownerFileKey(ownerId, file.hash);
+  return bundle.runtimePaths.includes(file.path)
+    ? runtimeFileKey(file.hash)
+    : ownerFileKey(ownerId, bundle.generation, file.hash);
+}
+
+function mintGeneration(): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** The artifact types that build into an app bundle. */
+export function buildableKind(type: string): ArtifactSourceKind | null {
+  return type === 'html' || type === 'react' ? type : null;
 }
 
 /**
@@ -121,16 +144,15 @@ async function hashFile(file: AppSourceFile): Promise<HashedFile> {
   };
 }
 
-function storageKey(ownerId: string, file: HashedFile): string {
-  return file.runtime ? runtimeFileKey(file.entry.hash) : ownerFileKey(ownerId, file.entry.hash);
-}
-
 async function storeFiles(
   ownerId: string,
+  generation: string,
   files: readonly HashedFile[],
   adapters: InstalledAppBundleAdapters
 ): Promise<void> {
-  const unique = new Map(files.map(file => [storageKey(ownerId, file), file]));
+  const keyOf = (file: HashedFile) =>
+    file.runtime ? runtimeFileKey(file.entry.hash) : ownerFileKey(ownerId, generation, file.entry.hash);
+  const unique = new Map(files.map(file => [keyOf(file), file]));
   await Promise.all(
     [...unique].map(([key, file]) => adapters.storage.putIfAbsent(key, file.bytes, file.entry.content_type))
   );
@@ -141,22 +163,16 @@ export type BuildAppBundleAdapters = InstalledAppBundleAdapters & {
   now?: () => Date;
 };
 
-/**
- * The owner's bundle of one artifact version, built and stored on first use. An existing bundle is
- * returned without rendering, so repeat installs cost a lookup. Files are stored before the bundle
- * record, so a stored bundle never names a missing file. Source or output over
- * APP_BUNDLE_MAX_TOTAL_BYTES is a 422.
- */
-export async function buildAppBundle(
-  source: AppBundleSource,
-  input: { kind: ArtifactSourceKind; source: string; title: string; description?: string | null },
+export type AppBundleInput = { kind: ArtifactSourceKind; source: string; title: string; description?: string | null };
+
+/** Renders, hashes and stores the files of a new bundle generation. Writes no bundle record. */
+async function renderGeneration(
+  ownerId: string,
+  input: AppBundleInput,
+  manifest: AppManifest,
   adapters: BuildAppBundleAdapters
 ): Promise<StoredAppBundle> {
-  const existing = await adapters.db.installedAppBundles.findBySource(source);
-  if (existing) return existing;
   assertWithinByteCap(new TextEncoder().encode(input.source).byteLength);
-
-  const manifest = deriveAppManifest(input);
   const rendered = await adapters.renderSource({
     kind: input.kind,
     source: input.source,
@@ -170,42 +186,117 @@ export async function buildAppBundle(
     hash: await computeAppBundleHash(content),
     content,
     runtimePaths: files.filter(file => file.runtime).map(file => file.entry.path),
+    generation: mintGeneration(),
   };
+  await storeFiles(ownerId, built.generation, files, adapters);
+  return built;
+}
 
-  await storeFiles(source.ownerId, files, adapters);
-  await adapters.db.installedAppBundles.insertIfAbsent(source, built, currentTime(adapters));
-  // A concurrent build of the same version may have stored first; serve the stored one.
-  return (await adapters.db.installedAppBundles.findBySource(source)) ?? built;
+/** Whether a stored bundle was built from the same title and description the input would use. */
+function manifestMatches(stored: StoredAppBundle, manifest: AppManifest): boolean {
+  return stored.content.manifest.name === manifest.name && stored.content.manifest.description === manifest.description;
+}
+
+function withoutState(record: AppBundleRecord): StoredAppBundle {
+  const { state: _state, ...bundle } = record;
+  return bundle;
+}
+
+/** Each attempt loses only to another writer of the same record, so a few always settle in practice. */
+const MAX_BUILD_ATTEMPTS = 5;
+
+/**
+ * The owner's ready bundle of one artifact version, built and stored when there is none. A ready
+ * bundle built from the same title and description is returned without rendering, so repeat
+ * installs cost a lookup; one built from an older title or description, or the generation named by
+ * `discardGeneration` (a stored bundle that failed verification), is replaced. A new bundle's files
+ * are written under a fresh generation before its record, so a ready record never names a missing
+ * file; the record is then inserted, or swapped in for the record it replaces with a conditional
+ * update. Whoever takes a generation out of the record deletes its files. Source or output over
+ * APP_BUNDLE_MAX_TOTAL_BYTES is a 422.
+ */
+export async function buildAppBundle(
+  source: AppBundleSource,
+  input: AppBundleInput,
+  adapters: BuildAppBundleAdapters,
+  options: { discardGeneration?: string } = {}
+): Promise<StoredAppBundle> {
+  const store = adapters.db.installedAppBundles;
+  const manifest = deriveAppManifest(input);
+  let built: StoredAppBundle | null = null;
+  try {
+    for (let attempt = 0; attempt < MAX_BUILD_ATTEMPTS; attempt += 1) {
+      const existing = await store.findBySource(source);
+      const reusable =
+        existing?.state === 'ready' &&
+        existing.generation !== options.discardGeneration &&
+        manifestMatches(existing, manifest);
+      if (existing && reusable) return withoutState(existing);
+
+      built ??= await renderGeneration(source.ownerId, input, manifest, adapters);
+      const at = currentTime(adapters);
+      const stored = existing
+        ? await store.replace(source, { generation: existing.generation, state: existing.state }, built, at)
+        : await store.insertIfAbsent(source, built, at);
+      if (stored) {
+        const kept = built;
+        built = null;
+        if (existing) await adapters.storage.deletePrefix(generationFilesPrefix(source.ownerId, existing.generation));
+        return kept;
+      }
+      // Another build or a release changed the record first; look again.
+    }
+    throw new Error(`The bundle of ${source.artifactId}@${source.artifactVersion} kept changing while building it`);
+  } finally {
+    if (built) await adapters.storage.deletePrefix(generationFilesPrefix(source.ownerId, built.generation));
+  }
 }
 
 export type ReleaseAppBundleAdapters = InstalledAppBundleAdapters & {
   db: { installedApps: Pick<InstalledAppStore, 'hasLivePin'> };
-  now?: () => Date;
 };
 
 /**
- * Deletes the owner's bundle of an artifact version, and the stored files no other bundle of the
- * owner lists, once no live install of the owner pins it. Called when an install stops being live
- * (revoked) and when an install attempt fails after building. Shared runtime scripts are never
- * deleted here. An install racing this release rebuilds its bundle (install.ts), so file deletion
- * is skipped whenever a live pin reappears.
+ * Deletes the owner's bundle of an artifact version, record and owner files, once no live install of
+ * the owner pins it. Called when an install stops being live (revoked) and when an install attempt
+ * fails. Shared runtime scripts are never deleted here.
+ *
+ * Why a racing reinstall can never end up pinning deleted files: this claims the record (ready ->
+ * releasing) BEFORE it checks for a live pin, and install inserts its pin BEFORE it re-validates that
+ * the record it built is still ready in the same generation (install.ts). So either this pin check
+ * sees the new install and hands the record back, or the install's re-validation sees the claim and
+ * builds a fresh generation, whose file keys this release never touches. Files are only deleted
+ * under a claim, and only within the claimed generation's prefix.
  */
 export async function releaseAppBundle(source: AppBundleSource, adapters: ReleaseAppBundleAdapters): Promise<void> {
+  const store = adapters.db.installedAppBundles;
   const pinned = () => adapters.db.installedApps.hasLivePin(source.ownerId, source.artifactId, source.artifactVersion);
   if (await pinned()) return;
-  const removed = await adapters.db.installedAppBundles.deleteBySource(source);
-  if (!removed) return;
-  if (await pinned()) {
-    // A reinstall may have read this record before the delete; put it back so its pin resolves.
-    await adapters.db.installedAppBundles.insertIfAbsent(source, removed, currentTime(adapters));
-    return;
-  }
-  const ownerFiles = removed.content.files.filter(file => !removed.runtimePaths.includes(file.path));
-  const hashes = [...new Set(ownerFiles.map(file => file.hash))];
-  for (const hash of hashes) {
-    if (await adapters.db.installedAppBundles.ownerReferencesFile(source.ownerId, hash)) continue;
-    await adapters.storage.delete(ownerFileKey(source.ownerId, hash));
-  }
+  const record = await store.findBySource(source);
+  if (record?.state !== 'ready') return;
+  if (!(await store.claim(source, record.generation))) return;
+  // A false unclaim means a build replaced the claimed record; its generation is then unreferenced.
+  if ((await pinned()) && (await store.unclaim(source, record.generation))) return;
+  await adapters.storage.deletePrefix(generationFilesPrefix(source.ownerId, record.generation));
+  await store.deleteClaimed(source, record.generation);
+}
+
+/**
+ * Points an install at `bundle` when it pins a different hash of the same artifact version (a
+ * rebuild after its bundle was released or replaced). The consent it holds moves with it: the
+ * bundle comes from the same source, so its capability requests are the same. Returns the install as
+ * it now stands, which a concurrent repin may have pointed elsewhere.
+ */
+export async function repinInstall(
+  record: InstalledApp,
+  bundle: StoredAppBundle,
+  adapters: { db: { installedApps: Pick<InstalledAppStore, 'repinBundle' | 'findByAppId'> }; now?: () => Date }
+): Promise<InstalledApp> {
+  if (record.bundle_hash === bundle.hash) return record;
+  await adapters.db.installedApps.repinBundle(record.app_id, record.bundle_hash, bundle.hash, currentTime(adapters));
+  const current = await adapters.db.installedApps.findByAppId(record.app_id);
+  if (!current) throw new Error(`Install ${record.app_id} disappeared while repinning its bundle`);
+  return current;
 }
 
 /** Removes every bundle file the owner has stored (erasure). Bundle records go with the registry. */
