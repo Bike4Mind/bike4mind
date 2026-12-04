@@ -4,18 +4,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Handler = (req: unknown, res: unknown) => unknown;
 
-const { contracts, remoteHostRepository, revokedRemoteDeviceRepository, settings, config } = vi.hoisted(() => ({
-  contracts: [] as { operationId: string; auth: string; scopes?: readonly string[] }[],
-  remoteHostRepository: {
-    register: vi.fn(),
-    findForUser: vi.fn(),
-    listForUser: vi.fn(),
-    removeForUser: vi.fn(),
-  },
-  revokedRemoteDeviceRepository: { revoke: vi.fn(), isRevoked: vi.fn(), listForUser: vi.fn() },
-  settings: { remoteAccessEnabled: 'false' },
-  config: { RELAY_TICKET_SIGNING_KEY: undefined as string | undefined },
-}));
+const { contracts, remoteHostRepository, revokedRemoteDeviceRepository, settings, config, getSettingsMap } = vi.hoisted(
+  () => ({
+    contracts: [] as { operationId: string; auth: string; scopes?: readonly string[] }[],
+    remoteHostRepository: {
+      register: vi.fn(),
+      findForUser: vi.fn(),
+      listForUser: vi.fn(),
+      removeForUser: vi.fn(),
+    },
+    revokedRemoteDeviceRepository: { revoke: vi.fn(), isRevoked: vi.fn(), listForUser: vi.fn() },
+    settings: { remoteAccessEnabled: 'false' },
+    config: { RELAY_TICKET_SIGNING_KEY: undefined as string | undefined },
+    getSettingsMap: vi.fn(),
+  })
+);
 
 vi.mock('@server/middlewares/defineNextRoute', () => ({
   nextRouteForContract: (contract: (typeof contracts)[number]) => {
@@ -41,7 +44,7 @@ vi.mock('@bike4mind/database/models/auth/RemoteHostModel', () => ({ remoteHostRe
 vi.mock('@bike4mind/database/models/auth/RevokedRemoteDeviceModel', () => ({ revokedRemoteDeviceRepository }));
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/utils/settings', () => ({
-  getSettingsMap: vi.fn(async () => ({ ...settings })),
+  getSettingsMap,
   getSettingsValue: (key: keyof typeof settings, map: Record<string, string>, fallback: boolean) =>
     map[key] === undefined ? fallback : map[key] === 'true',
 }));
@@ -90,6 +93,7 @@ const refusedWith = async (pending: Promise<unknown>) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  getSettingsMap.mockImplementation(async () => ({ ...settings }));
   settings.remoteAccessEnabled = 'false';
   config.RELAY_TICKET_SIGNING_KEY = undefined;
 });
@@ -149,7 +153,11 @@ describe('PUT /api/v1/remote-hosts/{hostId}', () => {
 describe('DELETE /api/v1/remote-hosts/{hostId}', () => {
   it("removes only the caller's machine and succeeds for an unknown one", async () => {
     remoteHostRepository.removeForUser.mockResolvedValue(false);
-    const res = await call(hostHandler, { method: 'DELETE', user: desktop, validatedParams: { hostId: HOST_ID } });
+    const res = await call(hostHandler, {
+      method: 'DELETE',
+      user: desktop,
+      validatedParams: { hostId: HOST_ID.toUpperCase() },
+    });
     expect(res._getStatusCode()).toBe(204);
     expect(remoteHostRepository.removeForUser).toHaveBeenCalledWith(USER_ID, HOST_ID);
   });
@@ -310,6 +318,11 @@ describe('POST /api/v1/remote-hosts/relay-ticket', () => {
     const pending = call(ticketHandler, { method: 'POST', user: host, validated: { role: 'host', hostId: HOST_ID } });
     expect(await refusedWith(pending)).toEqual({ status: 403, code: 'remote_access_disabled' });
     expect(remoteHostRepository.findForUser).not.toHaveBeenCalled();
+    // Uncached, so turning the switch off stops minting at once rather than after the settings cache TTL.
+    expect(getSettingsMap).toHaveBeenCalledWith(expect.anything(), {
+      names: ['remoteAccessEnabled'],
+      skipCache: true,
+    });
   });
 
   it('answers 503 when the stage has no signing key', async () => {

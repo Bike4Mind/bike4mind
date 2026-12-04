@@ -31,6 +31,7 @@ describe('ensure-remote-host-indexes migration (real DB)', () => {
     await RemoteHostModel.collection.dropIndexes();
     await RevokedRemoteDeviceModel.collection.dropIndexes();
     expect(await indexNamed(RemoteHostModel.collection, 'userId_1_hostId_1')).toBeUndefined();
+    expect(await indexNamed(RevokedRemoteDeviceModel.collection, 'userId_1_deviceId_1')).toBeUndefined();
 
     await migration.up();
     await migration.up();

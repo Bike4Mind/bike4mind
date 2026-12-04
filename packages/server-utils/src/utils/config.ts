@@ -116,7 +116,7 @@ const Config = {
   // RSA private key for OIDC ID token signing (RS256). Base64-encoded PEM.
   // If not set, an ephemeral key is generated at startup (dev only).
   OAUTH_RSA_PRIVATE_KEY: readOptionalSecret('OAUTH_RSA_PRIVATE_KEY', () => Resource.OAUTH_RSA_PRIVATE_KEY.value),
-  // P-256 PEM signing relay tickets; resolved and validated by apps/client/server/remoteHosts/relayTicketSigningKey.ts.
+  // P-256 PEM signing relay tickets; parsed and validated in apps/client/server/remoteHosts/issueRelayTicket.ts.
   RELAY_TICKET_SIGNING_KEY: unlessUnconfigured(
     readOptionalSecret('RELAY_TICKET_SIGNING_KEY', () => Resource.RELAY_TICKET_SIGNING_KEY.value)
   ),
