@@ -11,6 +11,7 @@ import {
 import type { Logger } from '@bike4mind/observability';
 import { adminAuditService, authSessionService } from '@bike4mind/services';
 import { redactAccountStripeCustomer } from '../billing/redactAccountStripeCustomer';
+import { accountDataSubject, type AccountDataSubject, type DataSubject } from '../dataSubject/dataSubject';
 import { erasureIdHash } from '../privacy/erasureHash';
 import { hardDeleteUser } from '../services/hardDeleteUser';
 import { systemAuditActor } from '../utils/adminAudit';
@@ -24,7 +25,7 @@ type DeletionLogger = Pick<Logger, 'info' | 'warn' | 'error'>;
 export type AccountDeletionSkipReason = 'not_due' | 'not_found' | 'busy';
 export type AccountDeletionCompletion = { deleted: true } | { deleted: false; reason: AccountDeletionSkipReason };
 
-export type ErasureSubject = { userId: string; email: string | null };
+export type ErasureSubject = DataSubject;
 /** `beforeDelete` holds back the references `hardDeleteUser` still reads (an organization's owner); `afterDelete` writes only those. */
 export type ErasureStage = 'beforeDelete' | 'afterDelete';
 
@@ -55,6 +56,7 @@ export type ErasureRegistry = {
 const PURGE_LEASE_MS = 15 * 60 * 1000;
 type ClaimedUser = {
   email?: string | null;
+  previousEmails?: string[];
   deletion?: Pick<IUserDeletion, 'source' | 'requestedBy' | 'erasureScope'>;
 };
 
@@ -79,6 +81,7 @@ async function claimPurge(userId: string, now: Date, leaseId: string) {
   };
   const projection = {
     email: 1,
+    previousEmails: 1,
     'deletion.source': 1,
     'deletion.requestedBy': 1,
     'deletion.erasureScope': 1,
@@ -139,7 +142,7 @@ export async function completeAccountDeletion(
   };
 
   const erasure = user.deletion?.source === 'admin' ? { requestedBy: user.deletion.requestedBy ?? null } : null;
-  const subject = { userId, email: user.email ?? null };
+  const subject = accountDataSubject({ id: userId, email: user.email, previousEmails: user.previousEmails });
 
   let deleteCommitted = false;
   try {
@@ -246,7 +249,7 @@ export async function completeAccountDeletion(
  * the scope.
  */
 async function recordErasureCompleted(
-  subject: ErasureSubject,
+  subject: AccountDataSubject,
   requestedBy: string | null,
   erasureRegistry: ErasureRegistry,
   logger: DeletionLogger
