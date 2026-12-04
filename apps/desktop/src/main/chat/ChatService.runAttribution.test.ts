@@ -378,7 +378,7 @@ describe('orchestration run attribution', () => {
     expect(await turn('Do the work')).toMatchObject({ runId: RUN_A, role: 'worker', taskId: worker.id });
     expect(await storedRunId(worker.id)).toBe(RUN_A);
 
-    // A restart: the root's orchestrate flag expired with its policy, and the in-memory map is new.
+    // The root dropped its policy (Orchestrate turned off), then a restart: the in-memory map is new.
     await store.setOrchestrationPolicy(parent.id, undefined);
     service.dispose();
     service = new ChatService({ ...deps, store: new SessionStore(storeDirectory, 'planner') });
