@@ -33,8 +33,9 @@ class SessionListBodyTest {
         state: SessionListState = SessionListState(sessions = sessions),
         opened: MutableList<String> = mutableListOf(),
         loadMore: () -> Unit = {},
+        refresh: () -> Unit = {},
         leadingItems: LazyListScope.() -> Unit = {},
-    ) = compose.setContent { SessionListBody(state = state, onOpen = { opened += it }, onLoadMore = loadMore, leadingItems = leadingItems) }
+    ) = compose.setContent { SessionListBody(state = state, onOpen = { opened += it }, onLoadMore = loadMore, onRefresh = refresh, leadingItems = leadingItems) }
 
     @Test
     fun typingNarrowsTheListAndClearingRestoresIt() {
@@ -108,5 +109,40 @@ class SessionListBodyTest {
         compose.onNodeWithTag("sessions-search-field").performTextInput("trip")
         compose.onNodeWithTag("sessions-no-matches").assertDoesNotExist()
         compose.onNodeWithTag("sessions-empty").assertIsDisplayed()
+    }
+
+    @Test
+    fun aFailedFirstLoadShowsTheErrorAndTryAgainRefreshes() {
+        var refreshes = 0
+        show(SessionListState(loadFailed = true, failedOnFirstPage = true), refresh = { refreshes++ })
+        compose.onNodeWithTag("sessions-error").assertIsDisplayed()
+        compose.onNodeWithTag("sessions-empty").assertDoesNotExist()
+        compose.onNodeWithTag("sessions-retry-btn").performClick()
+        assertEquals(1, refreshes)
+    }
+
+    @Test
+    fun aFailedRefreshWithRowsKeepsThemAndRetriesTheFirstPage() {
+        var refreshes = 0
+        var loads = 0
+        show(SessionListState(sessions = sessions, loadFailed = true, failedOnFirstPage = true), loadMore = { loads++ }, refresh = { refreshes++ })
+        compose.onNodeWithText("Trip planning").assertIsDisplayed()
+        compose.onNodeWithTag("sessions-error").assertDoesNotExist()
+        compose.onNodeWithTag("sessions-error-inline").assertIsDisplayed()
+        compose.onNodeWithTag("sessions-retry-btn").performClick()
+        assertEquals(1, refreshes)
+        assertEquals(0, loads)
+    }
+
+    @Test
+    fun aFailedNextPageRetriesThatPage() {
+        var refreshes = 0
+        var loads = 0
+        show(SessionListState(sessions = sessions, nextCursor = "next", loadFailed = true), loadMore = { loads++ }, refresh = { refreshes++ })
+        compose.waitForIdle()
+        val sentinelLoads = loads
+        compose.onNodeWithTag("sessions-retry-btn").performClick()
+        assertEquals(sentinelLoads + 1, loads)
+        assertEquals(0, refreshes)
     }
 }

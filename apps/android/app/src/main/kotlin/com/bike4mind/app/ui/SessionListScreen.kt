@@ -3,6 +3,7 @@ package com.bike4mind.app.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -54,9 +55,9 @@ data class SessionListState(
     val loading: Boolean = false,
     /** A load of the first page is in flight (a pull, or the first load); a next page is [loading] alone. */
     val refreshing: Boolean = false,
-    /** The server message of a failed load, if it sent one; the screen shows a generic one otherwise. */
-    val error: String? = null,
     val loadFailed: Boolean = false,
+    /** The failed load was of the first page, so a retry refreshes; otherwise it fetches the next page again. */
+    val failedOnFirstPage: Boolean = false,
     /** A page has loaded at least once, so an empty [sessions] means the account has none rather than not yet known. */
     val loaded: Boolean = false,
     /** The user's default model from client-config; null until it loads (or when it could not). */
@@ -106,7 +107,7 @@ class SessionListViewModel(private val graph: AppGraph) : ViewModel() {
 
     private fun load(cursor: String?) {
         if (state.value.loading) return
-        mutableState.update { it.copy(loading = true, refreshing = cursor == null, error = null, loadFailed = false) }
+        mutableState.update { it.copy(loading = true, refreshing = cursor == null, loadFailed = false, failedOnFirstPage = false) }
         viewModelScope.launch {
             try {
                 val page = graph.sessions.list(cursor)
@@ -124,7 +125,7 @@ class SessionListViewModel(private val graph: AppGraph) : ViewModel() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                mutableState.update { it.copy(loading = false, refreshing = false, error = failure.message, loadFailed = true) }
+                mutableState.update { it.copy(loading = false, refreshing = false, loadFailed = true, failedOnFirstPage = cursor == null) }
             }
         }
     }
@@ -217,10 +218,21 @@ internal fun SessionListBody(
                         )
                     }
                 }
-                if (state.loadFailed) {
-                    item {
-                        Text(state.error ?: stringResource(R.string.sessions_load_failed), color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(Spacing.m))
+                if (state.loadFailed && state.sessions.isEmpty()) {
+                    item(key = "error") {
+                        Box(modifier = Modifier.fillParentMaxSize()) {
+                            Notice(
+                                title = stringResource(R.string.sessions_load_failed),
+                                body = stringResource(R.string.sessions_load_failed_body),
+                                tag = "sessions-error",
+                                action = stringResource(R.string.action_try_again) to onRefresh,
+                                actionTag = "sessions-retry-btn",
+                            )
+                        }
                     }
+                }
+                if (state.loadFailed && state.failedOnFirstPage && state.sessions.isNotEmpty()) {
+                    item(key = "error-inline") { InlineLoadError(onRetry = onRefresh) }
                 }
                 if (state.loaded && !state.loading && !state.loadFailed && state.sessions.isEmpty()) {
                     item(key = "empty") {
@@ -251,15 +263,31 @@ internal fun SessionListBody(
                     HorizontalDivider()
                 }
                 // Pages keep loading while a query is active, so older notebooks that match surface as they arrive.
+                // Keyed so an error row appearing above it does not recreate it and refire the load.
                 if (state.nextCursor != null) {
-                    item {
+                    item(key = "load-more") {
                         LaunchedEffect(state.sessions.size) { onLoadMore() }
                     }
+                }
+                // A failed next page leaves sessions.size unchanged, so the sentinel never refires; this retry is the way back.
+                if (state.loadFailed && !state.failedOnFirstPage && state.sessions.isNotEmpty()) {
+                    item(key = "error-inline") { InlineLoadError(onRetry = onLoadMore) }
                 }
             }
             if (state.loading && state.sessions.isEmpty()) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             }
         }
+    }
+}
+
+@Composable
+private fun InlineLoadError(onRetry: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.s).testTag("sessions-error-inline"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.sessions_load_failed), color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+        TextButton(onClick = onRetry, modifier = Modifier.testTag("sessions-retry-btn")) { Text(stringResource(R.string.action_try_again)) }
     }
 }
