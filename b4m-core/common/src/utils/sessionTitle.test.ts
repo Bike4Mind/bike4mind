@@ -34,6 +34,25 @@ describe('formatSessionTitle (#8960, #9050)', () => {
     expect(formatSessionTitle('Line one\nLine two')).toBe('Line one Line two');
   });
 
+  it('strips an inner code fence and its language tag from a multi-line reply', () => {
+    const raw = 'PONG\n```python\nfor i in range(1, 4):\n    print(i)\n```';
+    expect(formatSessionTitle(raw)).toBe('PONG for i in range(1, 4): print(i)');
+  });
+
+  it('drops the language tag when the reply is only a code block', () => {
+    expect(formatSessionTitle('```bash\necho hello\n```')).toBe('echo hello');
+  });
+
+  it('cleans an already-persisted one-line name that still holds a fence', () => {
+    expect(formatSessionTitle('PONG ```python for i in range(1, 4): print(i)')).toBe(
+      'PONG for i in range(1, 4): print(i)'
+    );
+  });
+
+  it('keeps single-backtick wrapping behavior unchanged', () => {
+    expect(formatSessionTitle('`Hello`')).toBe('Hello');
+  });
+
   it('clamps long titles to the max length and appends an ellipsis', () => {
     const long = 'a'.repeat(200);
     const out = formatSessionTitle(long);
