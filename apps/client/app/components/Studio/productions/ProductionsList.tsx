@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import {
   STUDIO_COMPOSITION_LIMITS,
   STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS,
-  STUDIO_COMPOSITION_TEMPLATES,
+  STUDIO_PICKER_TEMPLATES,
   type StudioCompositionSummaryResponse,
   type StudioCompositionTemplate,
 } from '@bike4mind/common';
@@ -170,7 +170,7 @@ const CreateProductionForm = () => {
         <Stack spacing={1.5}>
           <StudioSectionLabel>Start from a template</StudioSectionLabel>
           <TemplateGrid role="radiogroup" aria-label="Template" data-testid="productions-create-templates">
-            {STUDIO_COMPOSITION_TEMPLATES.map(option => {
+            {STUDIO_PICKER_TEMPLATES.map(option => {
               const definition = STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS[option];
               return (
                 <TemplateCard
