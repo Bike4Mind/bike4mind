@@ -144,6 +144,7 @@ describe('composeHost with headless dependencies', () => {
       'localUsage',
       'turnCursor',
       'skills',
+      'folderCreate',
     ]);
     const options = lastRuntimeOptions();
     // Only the screen, which is reached through a connected app window.

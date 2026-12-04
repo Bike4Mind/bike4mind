@@ -131,7 +131,7 @@ export interface ProductionsApi {
   reorder(request: ProductionReorder): Promise<ProductionsResult<ProductionDetail>>;
   /** The production's recent render jobs, newest first. */
   renders(ref: ProductionRef): Promise<ProductionsResult<ProductionRenderJob[]>>;
-  /** Start one render job per output. Billed to the account's active organization, as on the web. */
+  /** Start one render job per output, billed to the payer picked in the account switcher. */
   render(request: ProductionRenderRequest): Promise<ProductionsResult<ProductionRenderJob[]>>;
   /** Download a finished render into the media folder (cached for the app run). */
   media(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia>>;

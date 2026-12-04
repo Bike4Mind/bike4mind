@@ -9,10 +9,13 @@ import { mailTransportProbe } from './probes/mailTransport';
 import { createOauthDiscoveryProbe, hasDiscoveryDocument, oauthProbeKey } from './probes/oauthDiscovery';
 import { selfhostWsProbe } from './probes/selfhostWs';
 import { serverStatusProbe } from './probes/serverStatus';
+import { createSiteMarkerProbe, siteProbeKey } from './probes/siteMarker';
 import { createVendorFeedProbe } from './probes/vendorFeed';
 import {
   registerCoreStatusContributor,
+  SITE_KEYS,
   type DeriveContext,
+  type SiteKey,
   type StatusComponentDefinition,
   type StatusProbe,
 } from './registry';
@@ -60,6 +63,11 @@ const ALWAYS_PRESENT: readonly CoreSlot[] = [
   { key: 'agents', name: 'Agents', description: 'Agent runs and tools.', order: 500 },
   { key: 'sign-in', name: 'Sign in', description: 'Signing in to your account.', order: 600 },
 ];
+
+const SITE_ROWS: Readonly<Record<SiteKey, CoreSlot>> = {
+  website: { key: 'website', name: 'Website', description: 'The public website.', order: 950 },
+  docs: { key: 'docs', name: 'Documentation', description: 'The documentation site.', order: 960 },
+};
 
 /** Past any strategy row, which counts up from 601. */
 const EMAIL_SIGN_IN_ORDER = 650;
@@ -238,6 +246,18 @@ export function deriveCoreComponents(ctx: DeriveContext): StatusComponentDefinit
     );
   }
 
+  for (const site of SITE_KEYS) {
+    if (!ctx.probedSites.includes(site)) continue;
+    rows.push(
+      base(SITE_ROWS[site], {
+        group: 'platform',
+        visibility: 'admin',
+        monitoring: 'probed',
+        probeKeys: [siteProbeKey(site)],
+      })
+    );
+  }
+
   uniq(ctx.integrations).forEach((name, index) => {
     const entry = findVendor('integration', name);
     if (!entry) return;
@@ -258,6 +278,7 @@ export function deriveCoreProbes(ctx: DeriveContext): StatusProbe[] {
   if (ctx.selfHost) probes.push(selfhostWsProbe);
   if (ctx.mediaConfigured) probes.push(generationJobsProbe);
   if (ctx.notificationsConfigured && ctx.mailProbed) probes.push(mailTransportProbe);
+  for (const site of SITE_KEYS) if (ctx.probedSites.includes(site)) probes.push(createSiteMarkerProbe(site));
   for (const strategy of uniq(ctx.signInStrategies)) {
     if (STRATEGY_PATTERN.test(strategy) && hasDiscoveryDocument(strategy)) {
       probes.push(createOauthDiscoveryProbe(strategy));

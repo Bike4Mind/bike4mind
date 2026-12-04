@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChatSessionStatusEvent, ChatStreamEvent } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sceneNamesOf } from './agentNames';
 import { ChatService } from './ChatService';
 import { SessionActivity } from './SessionActivity';
 import { SessionStore } from './SessionStore';
@@ -64,6 +65,9 @@ describe('childWaiting', () => {
     expect(notice?.childWaiting).toEqual({ sessionId: child.id, reason: 'approval', summary: 'bash gh pr merge 12' });
     // The model's copy is unchanged.
     expect(notice?.content).toContain('is waiting on the user for an approval');
+    const name = sceneNamesOf(await store.list(), parent.id).get(child.id);
+    expect(name).toBeTruthy();
+    expect(notice?.content).toContain(`The session you started, ${name} - "`);
   });
 
   it('names a call parked in a turn still in flight, before the turn stores it', async () => {

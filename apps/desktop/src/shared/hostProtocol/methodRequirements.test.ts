@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { attachmentMethods } from './attachments';
 import { clientFocusMethods } from './clientRequests';
+import { folderMethods } from './folders';
 import { hostMethodRequirements, hostServesMethod } from './methodRequirements';
 import { sessionActionsMethods } from './sessionActions';
 import { sessionSettingsMethods, turnRevisionMethods } from './sessionSettings';
@@ -21,6 +22,7 @@ describe('hostMethodRequirements', () => {
         ...usageMethods,
         ...sessionActionsMethods,
         ...skillsMethods,
+        ...folderMethods,
       }).sort()
     );
     for (const { capability } of Object.values(hostMethodRequirements)) {
@@ -40,5 +42,7 @@ describe('hostMethodRequirements', () => {
     expect(hostServesMethod('skills/list', { capabilities: ['skills'], agreedMinor: 6 })).toBe(true);
     expect(hostServesMethod('skills/setProjectTrusted', { capabilities: ['skills'], agreedMinor: 5 })).toBe(false);
     expect(hostServesMethod('skills/list', { capabilities: [], agreedMinor: 6 })).toBe(false);
+    expect(hostServesMethod('fs/createDirectory', { capabilities: ['folderCreate'], agreedMinor: 6 })).toBe(true);
+    expect(hostServesMethod('fs/createDirectory', { capabilities: ['skills'], agreedMinor: 6 })).toBe(false);
   });
 });

@@ -133,9 +133,18 @@ const sessionMatchesKeySurface = (queryKey: readonly unknown[], session: Pick<IS
 };
 
 /**
- * updateAllQueryData scoped to the 'sessions' collection, with sessionMatchesListFilters and
- * sessionMatchesKeySurface checked before the create-path insert. Every create-capable 'sessions'
- * cache write (create, rename, the `session.created` realtime fan-out, clone/fork/snip, ...) should
+ * True when `queryKey` is a `['sessions', 'own'|'shared', search, ...]` list fetched with a search
+ * term. Such a cache holds the server's search results; the client cannot tell whether a session
+ * matches the server-side search, so a write must not splice one in (e.g. the open notebook's
+ * realtime update landing in a no-match search and hiding the sidebar's empty state).
+ */
+const keyHasActiveSearch = (queryKey: readonly unknown[]) =>
+  (queryKey[1] === 'own' || queryKey[1] === 'shared') && typeof queryKey[2] === 'string' && queryKey[2] !== '';
+
+/**
+ * updateAllQueryData scoped to the 'sessions' collection, with sessionMatchesListFilters,
+ * sessionMatchesKeySurface and keyHasActiveSearch checked before the create-path insert. Every
+ * create-capable 'sessions' cache write (create, rename, the `session.created` realtime fan-out, clone/fork/snip, ...) should
  * go through this instead of calling updateAllQueryData directly: without the filter check, a
  * session that doesn't match a given cached list's Content/Origin filter (sidenavFilters.ts) would
  * still get spliced into that list's first page the moment any write touches it - silently undoing
@@ -154,7 +163,9 @@ export function updateSessionsQueryData(
   updateAllQueryData(queryClient, 'sessions', type, session, {
     keysAllowedToCreate,
     canCreateAt: (queryKey, data) =>
-      sessionMatchesKeySurface(queryKey, data) && sessionMatchesListFilters(data, filtersFromQueryKey(queryKey)),
+      !keyHasActiveSearch(queryKey) &&
+      sessionMatchesKeySurface(queryKey, data) &&
+      sessionMatchesListFilters(data, filtersFromQueryKey(queryKey)),
   });
 }
 

@@ -10,7 +10,7 @@ const mailConfig = vi.hoisted(
 vi.mock('../utils/config', () => ({ Config: mailConfig }));
 vi.mock('sst', () => ({ Resource: {} }));
 
-import { buildPageConfig, createStatusEnvironment } from './environment';
+import { buildPageConfig, createStatusEnvironment, resetS3Publishers, s3Publishers, siteTarget } from './environment';
 
 describe('buildPageConfig', () => {
   const env = { APP_URL: 'https://app.example.com/', STATUS_PAGE_URL: 'https://status.example.com' };
@@ -96,5 +96,88 @@ describe('mail probe target', () => {
     expect(target({ MAIL_STATUS_TRANSPORT: 'ses' }, { MAIL_FROM: 'noreply@example.test' })?.kind).toBe('ses');
     expect(target({ MAIL_TRANSPORT: 'ses' }, { MAIL_FROM: 'noreply@example.test' })?.kind).toBe('ses');
     expect(target({ MAIL_STATUS_TRANSPORT: 'ses' }, {})).toBeNull();
+  });
+});
+
+describe('site probe targets', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('needs both the address and the marker', () => {
+    expect(siteTarget('website', { WEBSITE_URL: 'https://www.example.test', STATUS_WEBSITE_MARKER: ' ok ' })).toEqual({
+      url: 'https://www.example.test/',
+      marker: 'ok',
+    });
+    expect(siteTarget('docs', { DOCS_URL: 'https://docs.example.test/intro', STATUS_DOCS_MARKER: 'm' })).toEqual({
+      url: 'https://docs.example.test/intro',
+      marker: 'm',
+    });
+    expect(siteTarget('website', { WEBSITE_URL: 'https://www.example.test' })).toBeNull();
+    expect(siteTarget('website', { WEBSITE_URL: '', STATUS_WEBSITE_MARKER: 'ok' })).toBeNull();
+    expect(siteTarget('docs', { DOCS_URL: 'https://docs.example.test', STATUS_DOCS_MARKER: '  ' })).toBeNull();
+  });
+
+  it('refuses an address that is not http(s)', () => {
+    expect(siteTarget('website', { WEBSITE_URL: 'not a url', STATUS_WEBSITE_MARKER: 'ok' })).toBeNull();
+    expect(siteTarget('website', { WEBSITE_URL: 'file:///etc/hosts', STATUS_WEBSITE_MARKER: 'ok' })).toBeNull();
+  });
+
+  it('the deployed environment probes only the configured sites', async () => {
+    vi.stubEnv('WEBSITE_URL', 'https://www.example.test');
+    vi.stubEnv('STATUS_WEBSITE_MARKER', 'ok');
+    vi.stubEnv('DOCS_URL', 'https://docs.example.test');
+    vi.stubEnv('STATUS_DOCS_MARKER', '');
+    const sites = createStatusEnvironment().probes().sites;
+    expect(sites.website).toEqual({ url: 'https://www.example.test/', marker: 'ok' });
+    expect(sites.docs).toBeNull();
+  });
+});
+
+describe('s3Publishers', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    resetS3Publishers();
+  });
+
+  const all = {
+    APP_URL: 'https://app.example.com',
+    STATUS_PAGE_URL: 'https://status.example.com',
+    STATUS_SNAPSHOT_BUCKET: 'sentinel-bucket',
+    STATUS_SNAPSHOT_REGION: 'test-region-1',
+  };
+
+  it('registers the S3 publisher only when the bucket, its region and the status site are all set', () => {
+    expect(s3Publishers(all).map(publisher => publisher.name)).toEqual(['s3']);
+    for (const missing of ['STATUS_SNAPSHOT_BUCKET', 'STATUS_SNAPSHOT_REGION', 'STATUS_PAGE_URL'] as const) {
+      expect(s3Publishers({ ...all, [missing]: undefined })).toEqual([]);
+      expect(s3Publishers({ ...all, [missing]: '  ' })).toEqual([]);
+    }
+  });
+
+  it('reuses one publisher per bucket and region across calls', () => {
+    expect(s3Publishers(all)[0]).toBe(s3Publishers(all)[0]);
+    expect(s3Publishers({ ...all, STATUS_SNAPSHOT_REGION: 'test-region-2' })[0]).not.toBe(s3Publishers(all)[0]);
+  });
+
+  it('stays out when the status site address is not a valid site origin', () => {
+    expect(s3Publishers({ ...all, STATUS_PAGE_URL: 'https://status.example.com/path' })).toEqual([]);
+    expect(s3Publishers({ ...all, STATUS_PAGE_URL: 'https://app.example.com' })).toEqual([]);
+  });
+
+  it('adds the S3 publisher after the Mongo publisher in the deployed environment', () => {
+    vi.stubEnv('APP_URL', all.APP_URL);
+    vi.stubEnv('STATUS_PAGE_URL', all.STATUS_PAGE_URL);
+    vi.stubEnv('STATUS_SNAPSHOT_BUCKET', all.STATUS_SNAPSHOT_BUCKET);
+    vi.stubEnv('STATUS_SNAPSHOT_REGION', all.STATUS_SNAPSHOT_REGION);
+    expect(
+      createStatusEnvironment()
+        .publishers()
+        .map(publisher => publisher.name)
+    ).toEqual(['mongo', 's3']);
+    vi.stubEnv('STATUS_SNAPSHOT_BUCKET', '');
+    expect(
+      createStatusEnvironment()
+        .publishers()
+        .map(publisher => publisher.name)
+    ).toEqual(['mongo']);
   });
 });

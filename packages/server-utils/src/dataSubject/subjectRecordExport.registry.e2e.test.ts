@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   accountDeletionNoticeRepository,
   mongoose,
+  LakeMemorySourceCoverage,
   oauthClientSignInRepository,
   PlatformAttempt,
   platformAttemptRepository,
@@ -38,6 +39,35 @@ afterAll(async () => {
 });
 
 describe('SubjectRecordExport over the real registry', () => {
+  it('exports source coverage to its owner and erases it without touching other owners', async () => {
+    const ownerUserId = new mongoose.Types.ObjectId().toString();
+    const other = new mongoose.Types.ObjectId().toString();
+    const fields = {
+      dataLakeId: 'lake',
+      fabFileId: 'source',
+      datalakeTag: 'lake:test',
+      generation: 'epoch',
+      fingerprint: 'a'.repeat(64),
+      token: 'claim',
+      status: 'pending',
+    };
+    await LakeMemorySourceCoverage.create({ ...fields, ownerUserId });
+    await LakeMemorySourceCoverage.create({ ...fields, dataLakeId: 'other-lake', ownerUserId: other });
+    const records = [];
+    for await (const record of new SubjectRecordExport({ userId: ownerUserId, email: null }).records(
+      'LakeMemorySourceCoverage'
+    ))
+      records.push(record);
+    expect(records).toHaveLength(1);
+    expect(records[0].ownerUserId).toBe(ownerUserId);
+    expect(records[0]).not.toHaveProperty('token');
+    await new SubjectErasureExecutor({ userId: ownerUserId, email: null }, async () => {}, {
+      LakeMemorySourceCoverage: DATA_HOLDER_REGISTRY.LakeMemorySourceCoverage,
+    }).run();
+    expect(await LakeMemorySourceCoverage.countDocuments({ ownerUserId })).toBe(0);
+    expect(await LakeMemorySourceCoverage.countDocuments({ ownerUserId: other })).toBe(1);
+  });
+
   it('withholds actorless platform accounting from personal exports and preserves it through person erasure', async () => {
     const userId = new mongoose.Types.ObjectId().toString();
     const at = new Date(Date.now() - 2000);

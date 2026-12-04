@@ -525,8 +525,7 @@ function ExportPanel({
           Export {selected.length} {selected.length === 1 ? 'size' : 'sizes'}
         </Button>
         <Typography level="body-xs" sx={{ color: studioColor('text-muted'), flex: 1, minWidth: 200 }}>
-          Billed per second of output to your account&apos;s active organization, as on the web. Credits are refunded if
-          an export fails.
+          Billed per second of output to the payer you picked. Credits are refunded if an export fails.
         </Typography>
       </Stack>
       {startError && (

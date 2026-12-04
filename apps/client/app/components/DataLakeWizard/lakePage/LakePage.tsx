@@ -218,6 +218,7 @@ export default function LakePage({
             tagPrefix={lake.fileTagPrefix}
             origin={lake.origin}
             canManage={canManage}
+            showHeader={false}
           />
         </TabPanel>
       </Tabs>

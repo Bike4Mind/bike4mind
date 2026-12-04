@@ -11,6 +11,7 @@ import {
 } from '@bike4mind/common';
 import {
   dataLakeAccessGrantRepository,
+  dataLakeGrantOfferRepository,
   dataLakeRepository,
   groupRepository,
   inviteRepository,
@@ -87,6 +88,7 @@ const handler = adminApi({
             groups: groupRepository,
             dataLakes: dataLakeRepository,
             dataLakeAccessGrants: dataLakeAccessGrantRepository,
+            grantOffers: dataLakeGrantOfferRepository,
             userApiKeys: userApiKeyRepository,
             publishedArtifacts: publishedArtifactRepository,
             invites: inviteRepository,

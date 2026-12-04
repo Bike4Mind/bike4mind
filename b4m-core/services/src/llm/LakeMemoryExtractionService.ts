@@ -99,6 +99,15 @@ ${LAKE_FACT_GUIDANCE}
       return { "facts": [] }.
     `;
 
+export function lakeMemoryExtractionInput(docTitle: string, docText: string, model = ChatModels.GPT4_1_MINI) {
+  return {
+    model,
+    messages: [{ role: 'user' as const, content: buildLakeFactExtractionPrompt(docTitle, docText) }],
+    options: { temperature: 0.2, maxTokens: 1200 },
+    revision: 1,
+  };
+}
+
 /**
  * Extract durable, citable facts from ONE lake reference document (#1440 producer). Mirrors
  * `MementoEvaluationService` structurally - resolve the model, stream a JSON-only completion, parse and
@@ -141,15 +150,10 @@ export class LakeMemoryExtractionService {
       if (!backend) throw new InternalServerError(`Failed to initialize LLM for model: "${model}"`);
 
       const llm = meter ? meterCompletionBackend(backend, meter, modelInfo) : backend;
-      await llm.complete(
-        model,
-        [{ role: 'user', content: buildLakeFactExtractionPrompt(docTitle, docText) }],
-        // Low temperature: extraction, not generation - we want the document's facts, not creativity.
-        { temperature: 0.2, maxTokens: 1200 },
-        async texts => {
-          responseContent += texts.join('');
-        }
-      );
+      const input = lakeMemoryExtractionInput(docTitle, docText, model);
+      await llm.complete(input.model, input.messages, input.options, async texts => {
+        responseContent += texts.join('');
+      });
 
       const validJsonStringOnly = responseContent.match(/\{[\s\S]*\}/)?.[0];
       if (!validJsonStringOnly) throw new BadRequestError('Lake extraction did not return a JSON object');
