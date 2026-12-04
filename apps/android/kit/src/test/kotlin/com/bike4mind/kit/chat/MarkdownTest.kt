@@ -100,6 +100,7 @@ class MarkdownTest {
         assertEquals(listOf(Italic(listOf(Text("a"))), Text("**")), MarkdownInline.parse("*a***"))
         assertEquals(listOf(Bold(listOf(Text("a"))), Text("*")), MarkdownInline.parse("**a***"))
         assertEquals(listOf(Italic(listOf(Text("a"))), Text("** b")), MarkdownInline.parse("*a*** b"))
+        assertEquals(listOf(Italic(listOf(Text("a*"))), Text("**")), MarkdownInline.parse("*a\\****"))
     }
 
     @Test
