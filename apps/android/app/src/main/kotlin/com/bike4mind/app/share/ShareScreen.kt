@@ -17,6 +17,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -25,7 +27,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,36 +35,78 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.bike4mind.app.AppGraph
 import com.bike4mind.app.B4MApplication
 import com.bike4mind.app.R
 import com.bike4mind.app.ui.Spacing
 import com.bike4mind.app.ui.TopBarIconButton
 import com.bike4mind.kit.capture.CaptureDestination
+import com.bike4mind.kit.capture.IncomingFile
 import com.bike4mind.kit.sessions.SessionSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val NEW_CHAT = ""
 
-/** Choose New chat or a recent chat, add a message, send. Sending only queues; CaptureWorker delivers. */
+/** How long the sent acknowledgement stays up before the sheet closes, in ms. */
+private const val SENT_ACK_MS = 1_500L
+
+internal enum class SendState { Idle, Sending, Failed, Queued }
+
+/** Owns the send so a rotation mid-enqueue neither drops the worker scheduling nor re-enables the form. */
+internal class ShareSendViewModel : ViewModel() {
+    var state by mutableStateOf(SendState.Idle)
+        private set
+
+    fun send(graph: AppGraph, destination: CaptureDestination, message: String, files: List<IncomingFile>, onQueued: () -> Unit) {
+        if (state == SendState.Sending || state == SendState.Queued) return
+        state = SendState.Sending
+        viewModelScope.launch {
+            state = try {
+                withContext(Dispatchers.IO) { graph.capture.enqueue(destination, message, files) }
+                onQueued()
+                SendState.Queued
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                SendState.Failed
+            }
+        }
+    }
+}
+
+/**
+ * Choose New chat or a recent chat, add a message, send. Sending only queues; CaptureWorker delivers. [onQueued] runs
+ * as soon as the job is queued, then a Snackbar acknowledges it briefly before [onDone] closes the sheet.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ShareScreen(app: B4MApplication, content: SharedContent, onSent: () -> Unit, onOpenApp: () -> Unit, onCancel: () -> Unit) {
+fun ShareScreen(app: B4MApplication, content: SharedContent, onQueued: () -> Unit, onDone: () -> Unit, onOpenApp: () -> Unit, onCancel: () -> Unit) {
     val graph = app.graph.collectAsStateWithLifecycle().value ?: return
     val signedIn by graph.session.isSignedIn.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
     var restored by remember(graph) { mutableStateOf(false) }
     var chats by remember { mutableStateOf<List<SessionSummary>?>(null) }
     var chatsFailed by remember { mutableStateOf(false) }
     var chosen by rememberSaveable { mutableStateOf(NEW_CHAT) }
     var note by rememberSaveable { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
-    var readFailed by remember { mutableStateOf(false) }
+    val sender = viewModel { ShareSendViewModel() }
+    val queued = sender.state == SendState.Queued
+    val snackbar = remember { SnackbarHostState() }
+    val sentMessage = stringResource(R.string.share_sending)
     val attached = stringResource(R.string.capture_attached_message, content.files.joinToString(", ") { it.name })
 
+    LaunchedEffect(queued) {
+        if (!queued) return@LaunchedEffect
+        withTimeoutOrNull(SENT_ACK_MS) { snackbar.showSnackbar(sentMessage) }
+        onDone()
+    }
     LaunchedEffect(graph) {
         graph.session.restore()
         restored = true
@@ -80,6 +123,7 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onSent: () -> Unit,
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar, Modifier.testTag("share-sent-snackbar")) },
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.share_title)) },
@@ -94,10 +138,8 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onSent: () -> Unit,
                 actions = {
                     TextButton(
                         modifier = Modifier.testTag("share-send-btn"),
-                        enabled = signedIn && !sending && !content.isEmpty,
+                        enabled = signedIn && sender.state != SendState.Sending && !queued && !content.isEmpty,
                         onClick = {
-                            sending = true
-                            readFailed = false
                             val destination = if (chosen == NEW_CHAT) {
                                 CaptureDestination.NewChat
                             } else {
@@ -105,17 +147,7 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onSent: () -> Unit,
                             }
                             val message = listOf(note.trim(), content.text.orEmpty()).filter { it.isNotEmpty() }
                                 .joinToString("\n\n").ifEmpty { attached }
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) { graph.capture.enqueue(destination, message, content.files) }
-                                    onSent()
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (error: Exception) {
-                                    sending = false
-                                    readFailed = true
-                                }
-                            }
+                            sender.send(graph, destination, message, content.files, onQueued)
                         },
                     ) { Text(stringResource(R.string.share_send)) }
                 },
@@ -143,7 +175,7 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onSent: () -> Unit,
                             maxLines = 3,
                         )
                     }
-                    if (readFailed) Text(stringResource(R.string.share_read_failed), color = MaterialTheme.colorScheme.error)
+                    if (sender.state == SendState.Failed) Text(stringResource(R.string.share_read_failed), color = MaterialTheme.colorScheme.error)
                     OutlinedTextField(
                         value = note,
                         onValueChange = { note = it },

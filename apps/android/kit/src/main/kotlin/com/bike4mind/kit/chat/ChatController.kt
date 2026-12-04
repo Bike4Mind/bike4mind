@@ -10,6 +10,8 @@ import com.bike4mind.kit.approvals.PendingActionDecision
 import com.bike4mind.kit.approvals.PendingActionFailure
 import com.bike4mind.kit.approvals.PendingActionOutcome
 import com.bike4mind.kit.approvals.PendingActionTarget
+import com.bike4mind.kit.feedback.Haptic
+import com.bike4mind.kit.feedback.HapticTrigger
 import com.bike4mind.kit.realtime.RealtimeFrames
 import com.bike4mind.kit.sessions.PendingAction
 import com.bike4mind.kit.sessions.Quest
@@ -44,6 +46,8 @@ data class ChatState(
     val retriedTurnIds: Set<String> = emptySet(),
     /** Turns this screen started as agent runs; [ChatController.retryTurn] never resends them as chat turns. */
     val agentRunTurnIds: Set<String> = emptySet(),
+    /** The latest approval, live-turn or failed-send edge to feel; loading a transcript never sets it. */
+    val haptic: HapticTrigger? = null,
 ) {
     /** Whether a failed turn still offers [ChatController.retryTurn]. */
     fun canRetryTurn(questId: String): Boolean = questId !in retriedTurnIds && questId !in agentRunTurnIds
@@ -174,7 +178,7 @@ class ChatController(
             try {
                 when (val receipt = backend.send(attempt.message, mutableState.value.sessionId, attempt.fileIds)) {
                     is ChatReceipt.Refused -> mutableState.update {
-                        it.copy(sending = false, error = ChatError.Refused(receipt.errorCode, receipt.message))
+                        it.copy(sending = false, error = ChatError.Refused(receipt.errorCode, receipt.message)).withHaptic(Haptic.FAILED)
                     }
                     is ChatReceipt.Accepted -> {
                         onAccepted()
@@ -203,7 +207,7 @@ class ChatController(
                 // The composer has already let go of the text, so the message is kept here rather than dropped.
                 onRetryAccepted[attempt.id] = onAccepted
                 val kept = attempt.copy(reason = if (error is java.io.IOException) null else error.message)
-                mutableState.update { it.markRetried().copy(sending = false, failedSends = it.failedSends + kept) }
+                mutableState.update { it.markRetried().copy(sending = false, failedSends = it.failedSends + kept).withHaptic(Haptic.FAILED) }
             }
         }
     }
@@ -227,7 +231,9 @@ class ChatController(
                 throw cancelled
             } catch (error: Exception) {
                 // The toggle stays on, so sending again retries the run rather than a chat turn.
-                mutableState.update { it.copy(sending = false, error = ChatError.Failed(error.message ?: "Could not start the agent")) }
+                mutableState.update {
+                    it.copy(sending = false, error = ChatError.Failed(error.message ?: "Could not start the agent")).withHaptic(Haptic.FAILED)
+                }
             }
         }
     }
@@ -276,7 +282,7 @@ class ChatController(
     }
 
     private fun setApproval(target: PendingActionTarget, card: ApprovalCardState) {
-        mutableState.update { it.copy(approvals = it.approvals + (target to card)) }
+        mutableState.update { it.copy(approvals = it.approvals + (target to card)).withHaptic(Haptic.approval(it.approvals[target], card)) }
     }
 
     private suspend fun loadTranscript(sessionId: String) {
@@ -334,6 +340,9 @@ class ChatController(
         mutableState.update { current ->
             val turns = current.turns.toMutableList()
             val existing = turns.getOrNull(turns.indexOfFirst { it.id == update.id })
+            // A late frame (throttled sends, a reconnect replay) can arrive after the final one; a settled turn never
+            // goes back to running. Same rule as apps/ios ChatViewModel.applyFrame.
+            if (existing != null && existing.status.isTerminal && !update.status.isTerminal) return@update current
             val merged = update.copy(
                 prompt = update.prompt ?: existing?.prompt,
                 // Replies are cumulative: replace, and keep the last text when a frame carries none.
@@ -346,9 +355,13 @@ class ChatController(
             )
             if (existing == null) turns += merged else turns[turns.indexOf(existing)] = merged
             current.copy(turns = turns, statusMessage = if (merged.status.isTerminal) null else statusMessage)
+                .withHaptic(Haptic.turn(existing, merged))
         }
         return true
     }
+
+    private fun ChatState.withHaptic(haptic: Haptic?): ChatState =
+        if (haptic == null) this else copy(haptic = HapticTrigger(haptic, (this.haptic?.sequence ?: 0) + 1))
 
     companion object {
         const val UNTRACKED_RUN_REPLY = "The agent run started. Its progress shows in its notification rather than in this conversation."
