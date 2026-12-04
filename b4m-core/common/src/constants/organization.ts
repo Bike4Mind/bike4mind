@@ -1,6 +1,7 @@
 import {
   ORG_ROLE_PERMISSIONS,
   hasOrgPermission,
+  hasTeamOrgPermission,
   isPlatformRosterAdmin,
   orgMemberHasPermission,
   organizationMemberRole,
@@ -188,10 +189,10 @@ export function canRevokeOrgMember(
  *
  * - The target must be on the roster (an invitee has no role yet) and must not be the owner: Owner
  *   moves only through the ownership transfer.
- * - The owner or a platform roster admin (isPlatformRosterAdmin) may assign any assignable role.
- * - Anyone else needs `manageMembers`, may change only a plain Member, and may hand out only a role
- *   whose permissions they hold themselves - so a Manager can make a Member a Manager, but cannot
- *   create a Billing manager or demote another Manager.
+ * - The owner or a full admin may assign any assignable role; an `orgs:manage` delegate may assign none.
+ * - Anyone else needs `manageMembers` through their own role (hasTeamOrgPermission), may change only
+ *   a plain Member, and may hand out only a role whose permissions they hold themselves - so a Manager
+ *   can make a Member a Manager, but cannot create a Billing manager or demote another Manager.
  */
 export function canAssignOrgRole(
   actor: OrgAuthorityActor,
@@ -201,8 +202,8 @@ export function canAssignOrgRole(
 ): boolean {
   const currentRole = organizationMemberRole(organization, targetUserId);
   if (currentRole === null || currentRole === 'owner') return false;
-  if (isOrgOwnerOrPlatformAdmin(actor, organization) || isPlatformRosterAdmin(actor)) return true;
-  if (!hasOrgPermission(actor, organization, 'manageMembers') || currentRole !== 'member') return false;
+  if (isOrgOwnerOrPlatformAdmin(actor, organization)) return true;
+  if (!hasTeamOrgPermission(actor, organization, 'manageMembers') || currentRole !== 'member') return false;
   return ORG_ROLE_PERMISSIONS[role].every(permission => orgMemberHasPermission(organization, actor.id, permission));
 }
 

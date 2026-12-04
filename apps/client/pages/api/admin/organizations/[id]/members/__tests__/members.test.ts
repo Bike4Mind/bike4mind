@@ -193,10 +193,22 @@ describe('admin org membership routes', () => {
     expect(mocks.audit).not.toHaveBeenCalled();
   });
 
+  it('refuses a role change to an orgs:manage delegate: roles carry team permissions', async () => {
+    await expect(
+      call(
+        'DELETE,PATCH',
+        'PATCH',
+        { role: 'manager', reason: 'Team lead changed' },
+        { isAdmin: false, permissions: ['orgs:manage'] }
+      )
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(mocks.setMemberRole).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['add', 'POST', 'POST', { userId: USER, reason: 'Customer request' }, buildOrg({ users: [] })],
     ['remove', 'DELETE,PATCH', 'DELETE', { reason: 'Left the team' }, buildOrg()],
-    ['role change', 'DELETE,PATCH', 'PATCH', { role: 'manager', reason: 'Team lead changed' }, buildOrg()],
   ])('lets a delegate holding only orgs:manage make the %s', async (_label, key, method, body, org) => {
     mocks.findById.mockResolvedValue(org);
     const res = await call(key, method, body, { isAdmin: false, permissions: ['orgs:manage'] });

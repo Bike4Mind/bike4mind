@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient, useInfiniteQuery } from '@tanstack/react-query';
 import { api } from '@client/app/contexts/ApiContext';
+import { useUser } from '@client/app/contexts/UserContext';
 import {
   AssignableOrgRole,
   IOrganizationDocument,
+  isOrgMember,
   WithId,
   FileGeneratePresignedUrlRequestInputType,
   FileGeneratePresignedUrlResponseType,
@@ -696,6 +698,8 @@ export function useLeaveOrganization() {
 interface OrganizationSeatsInfo {
   maxSeats: number;
   pendingSeats: number;
+  /** False when the viewer cannot read invitations, so pendingSeats (0) and availableSeats are not facts. */
+  pendingSeatsKnown: boolean;
   /** Members who have joined; currentSeats adds the pending invitations. */
   activeSeats: number;
   currentSeats: number;
@@ -718,12 +722,12 @@ export function useOrganizationInvites(
   });
 }
 
-export const useOrganizationSeats = (
-  organizationId?: string,
-  { canReadInvites = true }: { canReadInvites?: boolean } = {}
-): OrganizationSeatsInfo => {
+export const useOrganizationSeats = (organizationId?: string): OrganizationSeatsInfo => {
+  const { currentUser } = useUser();
   const { data: organization } = useGetOrganization(organizationId);
   const { data: users } = useGetOrganizationUsers(organizationId);
+  // The invites route requires org membership, which a delegated admin viewing the roster lacks.
+  const canReadInvites = !!currentUser && !!organization && isOrgMember(currentUser, organization);
   const { data: pendingInvites } = useOrganizationInvites(organizationId, { enabled: canReadInvites });
 
   const maxSeats = organization?.seats ?? 0;
@@ -737,11 +741,12 @@ export const useOrganizationSeats = (
     () => ({
       maxSeats,
       pendingSeats,
+      pendingSeatsKnown: canReadInvites,
       activeSeats,
       currentSeats,
       availableSeats,
     }),
-    [maxSeats, pendingSeats, activeSeats, currentSeats, availableSeats]
+    [maxSeats, pendingSeats, canReadInvites, activeSeats, currentSeats, availableSeats]
   );
 };
 

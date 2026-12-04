@@ -175,12 +175,19 @@ const OrganizationProfileUpdated: React.FC<OrganizationProfileProps> = ({ org, o
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
                 <FormControl sx={{ flex: 1 }}>
                   <FormLabel>Customer Name</FormLabel>
-                  <Input value={editedOrg.name} onChange={e => handleChange('name', e.target.value)} />
+                  <Input
+                    value={editedOrg.name}
+                    disabled={!!fullAdminOnlyReason}
+                    onChange={e => handleChange('name', e.target.value)}
+                    slotProps={{ input: { 'data-testid': 'org-profile-name-input' } }}
+                  />
                 </FormControl>
                 <FormControl sx={{ flex: 1 }}>
                   <FormLabel>Billing Contact</FormLabel>
                   <Input
                     value={editedOrg.billingContact}
+                    disabled={!!fullAdminOnlyReason}
+                    slotProps={{ input: { 'data-testid': 'org-profile-billing-contact-input' } }}
                     onChange={e => handleChange('billingContact', e.target.value)}
                   />
                 </FormControl>
@@ -195,6 +202,10 @@ const OrganizationProfileUpdated: React.FC<OrganizationProfileProps> = ({ org, o
                   <FormLabel>Description</FormLabel>
                   <Textarea
                     value={editedOrg.description}
+                    disabled={!!fullAdminOnlyReason}
+                    slotProps={{
+                      textarea: { 'data-testid': 'org-profile-description-input', disabled: !!fullAdminOnlyReason },
+                    }}
                     minRows={3}
                     onChange={e => handleChange('description', e.target.value)}
                   />
@@ -230,6 +241,7 @@ const OrganizationProfileUpdated: React.FC<OrganizationProfileProps> = ({ org, o
                   <FormLabel>Current credits</FormLabel>
                   <Input
                     value={creditInput}
+                    disabled={!!fullAdminOnlyReason}
                     onChange={e => setCreditInput(e.target.value)}
                     slotProps={{ input: { 'data-testid': 'org-profile-credits-input' } }}
                   />

@@ -454,6 +454,15 @@ describe('OrganizationsTab - orgs:manage delegate', () => {
     }
   });
 
+  it('disables Sync from Stripe, since the Subscriptions tab it opens needs a credits read', () => {
+    adminUser.current = DELEGATE;
+    useAdminOrgGrantsMock.mockReturnValue({ data: [{ id: 'c'.repeat(24), ownerId: ORG_A }] });
+    renderTab();
+
+    fireEvent.click(screen.getByTestId(`org-actions-${ORG_B}`));
+    expect(screen.getByTestId(`sync-from-stripe-${ORG_B}`)).toHaveAttribute('aria-disabled', 'true');
+  });
+
   it('loads grants for a full admin', () => {
     renderTab();
     expect(useAdminOrgGrantsMock).toHaveBeenCalledWith({ enabled: true });

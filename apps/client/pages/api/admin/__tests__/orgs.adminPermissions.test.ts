@@ -8,9 +8,9 @@ vi.mock('@server/middlewares/baseApi', async () =>
   (await import('@server/__tests__/adminPermissionsHarness')).baseApiMock(state)
 );
 
-/** Each route admits orgs:manage on every method, and no longer the users:moderate it declared before. */
-const orgsManage = (file: string, allowedMethods: string[]): AdminPermissionCase[] =>
-  allowedMethods.map(method => ({
+/** Each listed method admits orgs:manage, and no longer the users:moderate it declared before. */
+const orgsManage = (file: string, allowedMethods: string[], methods = allowedMethods): AdminPermissionCase[] =>
+  methods.map(method => ({
     file,
     method,
     permission: 'orgs:manage',
@@ -20,7 +20,8 @@ const orgsManage = (file: string, allowedMethods: string[]): AdminPermissionCase
 
 const cases: AdminPermissionCase[] = [
   ...orgsManage('../organizations/[id]/members/index', ['POST']),
-  ...orgsManage('../organizations/[id]/members/[userId]', ['DELETE', 'PATCH']),
+  // PATCH (role change) also needs a full admin; members.test.ts covers that refusal.
+  ...orgsManage('../organizations/[id]/members/[userId]', ['DELETE', 'PATCH'], ['DELETE']),
   ...orgsManage('../spaces/index', ['GET']),
   ...orgsManage('../spaces/[id]/index', ['GET', 'DELETE']),
   ...orgsManage('../spaces/[id]/audit-events', ['GET']),

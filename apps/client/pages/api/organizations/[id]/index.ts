@@ -251,7 +251,7 @@ const handler = baseApi({
       }
 
       const [safeOrganization] = await attachOrganizationLogos([
-        toSafeOrganization(updatedOrganization, { userId: req.user!.id, isAdmin: req.user!.isAdmin }),
+        toSafeOrganization(updatedOrganization, orgViewerOf(req.user!)),
       ]);
       return res.json(safeOrganization);
     })

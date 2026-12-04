@@ -197,7 +197,7 @@ describe('POST /api/organizations - admin gate + safe serialization', () => {
     // The route creates an org and re-points the caller's own billing/scope (#1405) onto a
     // 0-credit org, so it must be admin-only - a stray authenticated caller can't self-brick.
     const { req, res } = mocks({ id: 'creator1', isAdmin: false });
-    (req as any).body = { name: 'Acme' };
+    Object.assign(req, { body: { name: 'Acme' } });
     await expect(mockRefs.postHandler!(req, res)).rejects.toThrow('Missing permission: orgs:manage');
     expect(create).not.toHaveBeenCalled();
     expect(audit).not.toHaveBeenCalled();
@@ -206,18 +206,42 @@ describe('POST /api/organizations - admin gate + safe serialization', () => {
   it('rejects a delegate without orgs:manage and does not create', async () => {
     const otherPermissions = ['support:read', 'users:moderate', 'settings:manage', 'credits:adjust'];
     const { req, res } = mocks({ id: 'd1', isAdmin: false, adminPermissions: otherPermissions });
-    (req as any).body = { name: 'Acme' };
+    Object.assign(req, { body: { name: 'Acme' } });
     await expect(mockRefs.postHandler!(req, res)).rejects.toMatchObject({ statusCode: 403 });
     expect(create).not.toHaveBeenCalled();
   });
 
   it('creates and audits for a delegate holding only orgs:manage', async () => {
     const { req, res } = mocks({ id: 'd1', isAdmin: false, adminPermissions: ['orgs:manage'] });
-    (req as any).body = { name: 'Acme' };
+    Object.assign(req, { body: { name: 'Acme' } });
     await mockRefs.postHandler!(req, res);
     expect(res._getStatusCode()).toBe(201);
     expect(create).toHaveBeenCalledTimes(1);
     expect(audit).toHaveBeenCalledWith(req, expect.objectContaining({ action: 'org.created' }));
+  });
+
+  it.each([
+    { field: 'seats', value: 50 },
+    { field: 'billingOwnerId', value: 'someone-else' },
+    { field: 'personal', value: true },
+  ])('rejects an orgs:manage delegate sending $field and does not create', async ({ field, value }) => {
+    const { req, res } = mocks({ id: 'd1', isAdmin: false, adminPermissions: ['orgs:manage'] });
+    Object.assign(req, { body: { name: 'Acme', [field]: value } });
+    await expect(mockRefs.postHandler!(req, res)).rejects.toMatchObject({ statusCode: 403 });
+    expect(create).not.toHaveBeenCalled();
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  it('lets a full administrator set seats, billingOwnerId and personal', async () => {
+    const { req, res } = mocks({ id: 'admin1', isAdmin: true });
+    Object.assign(req, { body: { name: 'Acme', seats: 50, billingOwnerId: 'someone-else', personal: false } });
+    await mockRefs.postHandler!(req, res);
+    expect(res._getStatusCode()).toBe(201);
+    expect(create).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ seats: 50, billingOwnerId: 'someone-else', personal: false }),
+      expect.anything()
+    );
   });
 
   it('records a best-effort org.created entry after the create (admin)', async () => {
@@ -237,7 +261,7 @@ describe('POST /api/organizations - admin gate + safe serialization', () => {
 
   it('strips stripeCustomerId from the created org before returning it (admin)', async () => {
     const { req, res } = mocks({ id: 'admin1', isAdmin: true });
-    (req as any).body = { name: 'Acme' };
+    Object.assign(req, { body: { name: 'Acme' } });
     await mockRefs.postHandler!(req, res);
     const body = res._getJSONData();
     // owner view keeps billingContact, but stripeCustomerId never leaks

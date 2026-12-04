@@ -15,7 +15,8 @@ import {
   Typography,
 } from '@mui/joy';
 import { FC, useEffect, useState } from 'react';
-import { isOrgMember, organizationMemberRole } from '@bike4mind/common';
+import { hasTeamOrgPermission, isOrgMember, organizationMemberRole } from '@bike4mind/common';
+import { useUser } from '@client/app/contexts/UserContext';
 import {
   MemberOffboardingInventory,
   useGetOrganization,
@@ -46,6 +47,7 @@ type Disposition = 'keep' | 'transfer';
 const OffboardMemberDialog: FC<OffboardMemberDialogProps> = ({ organizationId, member, onClose }) => {
   const [disposition, setDisposition] = useState<Disposition>('keep');
   const [reassignTo, setReassignTo] = useState<string | null>(null);
+  const { currentUser } = useUser();
   const organizationQuery = useGetOrganization(member ? organizationId : null);
   const { refetch: refreshOrganization } = organizationQuery;
   const memberId = member?.id;
@@ -71,7 +73,10 @@ const OffboardMemberDialog: FC<OffboardMemberDialogProps> = ({ organizationId, m
     : [];
   const contentCount = inventory.data ? CONTENT_ROWS.reduce((sum, row) => sum + inventory.data[row.key].count, 0) : 0;
   const keyCount = inventory.data?.orgBilledApiKeys.count ?? 0;
-  const transferring = disposition === 'transfer' && contentCount > 0;
+  // The server refuses a content transfer from an actor without team member management (e.g. an orgs:manage delegate).
+  const canTransfer =
+    !!organization && !!currentUser && hasTeamOrgPermission(currentUser, organization, 'manageMembers');
+  const transferring = canTransfer && disposition === 'transfer' && contentCount > 0;
   const canConfirm = currentMember && !!inventory.data && !removeMember.isPending && (!transferring || !!reassignTo);
 
   const handleClose = () => {
@@ -142,27 +147,29 @@ const OffboardMemberDialog: FC<OffboardMemberDialogProps> = ({ organizationId, m
               })}
             </Stack>
 
-            <FormControl>
-              <FormLabel>Their team content</FormLabel>
-              <RadioGroup
-                value={disposition}
-                onChange={event => setDisposition(event.target.value as Disposition)}
-                data-testid="offboard-dialog-disposition"
-              >
-                <Radio
-                  disabled={removeMember.isPending}
-                  value="keep"
-                  label={`Keep with ${member.name}`}
-                  data-testid="offboard-dialog-keep-radio"
-                />
-                <Radio
-                  disabled={removeMember.isPending}
-                  value="transfer"
-                  label="Transfer to another member"
-                  data-testid="offboard-dialog-transfer-radio"
-                />
-              </RadioGroup>
-            </FormControl>
+            {canTransfer && (
+              <FormControl>
+                <FormLabel>Their team content</FormLabel>
+                <RadioGroup
+                  value={disposition}
+                  onChange={event => setDisposition(event.target.value as Disposition)}
+                  data-testid="offboard-dialog-disposition"
+                >
+                  <Radio
+                    disabled={removeMember.isPending}
+                    value="keep"
+                    label={`Keep with ${member.name}`}
+                    data-testid="offboard-dialog-keep-radio"
+                  />
+                  <Radio
+                    disabled={removeMember.isPending}
+                    value="transfer"
+                    label="Transfer to another member"
+                    data-testid="offboard-dialog-transfer-radio"
+                  />
+                </RadioGroup>
+              </FormControl>
+            )}
 
             {transferring && (
               <Select

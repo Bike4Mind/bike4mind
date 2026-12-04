@@ -3,6 +3,7 @@ import {
   ORG_PERMISSIONS,
   ORG_ROLE_PERMISSIONS,
   hasOrgPermission,
+  hasTeamOrgPermission,
   isPlatformRosterAdmin,
   orgMemberHasPermission,
   organizationMemberRole,
@@ -124,6 +125,16 @@ describe('orgs:manage delegates', () => {
       adminPermissions: ['support:read', 'users:moderate', 'settings:manage', 'credits:adjust'],
     };
     for (const permission of ORG_PERMISSIONS) expect(hasOrgPermission(other, org, permission)).toBe(false);
+  });
+
+  it('holds no team permission through hasTeamOrgPermission, which full admins and team roles still pass', () => {
+    for (const permission of ORG_PERMISSIONS) {
+      expect(hasTeamOrgPermission(delegate, org, permission)).toBe(false);
+      expect(hasTeamOrgPermission(actors.platformAdmin, org, permission)).toBe(true);
+      expect(hasTeamOrgPermission(actors.manager, org, permission)).toBe(
+        hasOrgPermission(actors.manager, org, permission)
+      );
+    }
   });
 
   it('marks full admins and orgs:manage holders as platform roster admins, and no one else', () => {

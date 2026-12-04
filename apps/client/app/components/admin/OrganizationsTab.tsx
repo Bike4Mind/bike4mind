@@ -364,9 +364,17 @@ const OrganizationsTab: React.FC = () => {
           </AdminPermissionAction>
         )}
         {!isGranted && !org.personal && (
-          <MenuItem data-testid={`sync-from-stripe-${org.id}`} onClick={() => syncFromStripe(org)}>
-            Sync from Stripe
-          </MenuItem>
+          <AdminPermissionAction requirement={CREDITS_PAGE_READ}>
+            {disabled => (
+              <MenuItem
+                disabled={disabled}
+                data-testid={`sync-from-stripe-${org.id}`}
+                onClick={() => syncFromStripe(org)}
+              >
+                Sync from Stripe
+              </MenuItem>
+            )}
+          </AdminPermissionAction>
         )}
         {isGranted && (
           <AdminPermissionAction requirement="credits:adjust">

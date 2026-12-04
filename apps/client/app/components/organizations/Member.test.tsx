@@ -74,7 +74,7 @@ vi.mock('@client/app/hooks/data/invites', () => ({
   },
 }));
 vi.mock('@client/app/hooks/data/organizations', () => ({
-  useOrganizationSeats: () => mocks.seats,
+  useOrganizationSeats: () => ({ pendingSeatsKnown: true, ...mocks.seats }),
   useOrganizationInvites: (_organizationId: string, options: unknown) => {
     mocks.invitesOptions(options);
     return { data: mocks.invitations, isError: mocks.invitesError };

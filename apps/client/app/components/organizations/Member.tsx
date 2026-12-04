@@ -59,7 +59,7 @@ const OrganizationMembersView: FC<OrganizationMembersProps> = ({ organization })
   const { currentUser } = useUser();
   // The invites route requires org membership, which a delegated admin viewing the roster lacks.
   const canReadInvites = !!currentUser && isOrgMember(currentUser, organization);
-  const { maxSeats, availableSeats } = useOrganizationSeats(organization.id, { canReadInvites });
+  const { maxSeats, availableSeats } = useOrganizationSeats(organization.id);
   const { data: pendingInvites, isError: pendingInvitesError } = useOrganizationInvites(organization.id, {
     enabled: canReadInvites,
   });
