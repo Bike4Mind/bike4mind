@@ -533,6 +533,16 @@ describe('annotation services', () => {
       expect(ann.body).toBe('approved text');
     });
 
+    it('saves without asking under a live standing permission', async () => {
+      const agentUpdatePermission = { visibility: artifactDoc.visibility, grantedBy: 'u-owner', grantedAt: new Date() };
+      db.artifact.mockResolvedValue({ ...artifactDoc, agentUpdatePermission });
+      const ann = row();
+      db.findOne.mockResolvedValue(ann);
+      expect((await edit('rewritten', key('private'))).body).toBe('rewritten');
+      expect(ann.save).toHaveBeenCalledTimes(1);
+      expect(db.createConfirmation).not.toHaveBeenCalled();
+    });
+
     it('treats a live share link as a public audience', async () => {
       db.artifact.mockResolvedValue({ ...artifactDoc, visibility: 'private', shareTokens: [{ token: 't' }] });
       db.findOne.mockResolvedValue(row());

@@ -455,6 +455,17 @@ describe('finalizeBundle', () => {
         expect(m.findOneAndUpdate).not.toHaveBeenCalled();
       });
 
+      // Pins the projection: drop embedOrigins, gatedToGroupId or commentPolicy from the select and the
+      // unchanged values read as newly added, so this asks.
+      it('republishes without asking when embed origins, group and open comments are unchanged', async () => {
+        const settings = { embedOrigins: ['https://kept.example'], gatedToGroupId: 'group-1', commentPolicy: 'open' };
+        m.findOne.mockReturnValue({ ...existing, ...settings, agentUpdatePermission: grant });
+        setDraft(manifest({ visibility: 'public', allowanceActionId: 'act-1', ...settings }));
+        await run({ credential: key('private') });
+        expect(m.createConfirmation).not.toHaveBeenCalled();
+        expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+      });
+
       it('still asks when a live share link hides a raise of the stored visibility', async () => {
         m.findOne.mockReturnValue({
           ...existing,
