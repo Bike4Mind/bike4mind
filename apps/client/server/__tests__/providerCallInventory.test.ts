@@ -413,3 +413,17 @@ describe('static SDK receiver regressions', () => {
     expect(validateProviderCatalog(result, entries, entries)).toEqual([]);
   });
 });
+
+describe('telemetry platform boundary', () => {
+  const file = 'packages/server-utils/src/utils/telemetryAnalysis.ts';
+  const sources = () => ({ [file]: readFileSync(new URL(file, repositoryRoot), 'utf8') });
+  const entries = () =>
+    parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => entry.id.startsWith(`${file}#`));
+  it('recognizes only the owned telemetry meter construction', () => {
+    expect(validateProviderCatalog(scanProviderSources(sources()), entries(), [])).toEqual([]);
+    const removed = { [file]: sources()[file].replace('new PlatformCompletionMeter', 'new OtherMeter') };
+    expect(validateProviderCatalog(scanProviderSources(removed), entries(), [])).not.toEqual([]);
+  });
+});
