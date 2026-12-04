@@ -92,6 +92,14 @@ class MarkdownTest {
     fun nestedEmphasisAndTripleRuns() {
         assertEquals(listOf(Bold(listOf(Italic(listOf(Text("both")))))), MarkdownInline.parse("***both***"))
         assertEquals(listOf(Italic(listOf(Text("a "), Bold(listOf(Text("b")))))), MarkdownInline.parse("*a **b***"))
+        assertEquals(listOf(Bold(listOf(Text("a "), Italic(listOf(Text("b")))))), MarkdownInline.parse("**a *b***"))
+    }
+
+    @Test
+    fun aTripleCloserLeavesItsUnusedDelimitersLiteral() {
+        assertEquals(listOf(Italic(listOf(Text("a"))), Text("**")), MarkdownInline.parse("*a***"))
+        assertEquals(listOf(Bold(listOf(Text("a"))), Text("*")), MarkdownInline.parse("**a***"))
+        assertEquals(listOf(Italic(listOf(Text("a"))), Text("** b")), MarkdownInline.parse("*a*** b"))
     }
 
     @Test

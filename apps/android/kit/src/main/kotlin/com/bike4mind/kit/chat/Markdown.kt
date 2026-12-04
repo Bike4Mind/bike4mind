@@ -358,8 +358,18 @@ object MarkdownInline {
                         } else {
                             flush()
                             val after = runs.end(closer)
-                            val inner = parse(i + width, after - width, depth + 1)
+                            var inner = parse(i + width, after - width, depth + 1)
+                            // A triple closer's extra delimiters belong outside when nothing inside consumed them:
+                            // `*a***` is italic `a` then a literal `**`, as in CommonMark.
+                            val extra = s.substring(runs.start(closer), after - width)
+                            val last = inner.lastOrNull()
+                            val unused = extra.isNotEmpty() && last is InlineSpan.Text && last.text.endsWith(extra)
+                            if (unused) {
+                                val kept = (last as InlineSpan.Text).text.dropLast(extra.length)
+                                inner = inner.dropLast(1) + listOfNotNull(kept.takeIf { it.isNotEmpty() }?.let(InlineSpan::Text))
+                            }
                             spans += if (width == 2) InlineSpan.Bold(inner) else InlineSpan.Italic(inner)
+                            if (unused) buf.append(extra)
                             i = after
                             nextRunIndex = closer + 1
                         }
