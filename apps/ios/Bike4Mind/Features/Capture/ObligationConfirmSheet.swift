@@ -7,6 +7,11 @@ struct ObligationConfirmSheet: View {
   @Bindable var model: ObligationHandoffModel
   let onClose: () -> Void
 
+  /// "US Dollar" rather than "USD", which VoiceOver spells out letter by letter.
+  private var currencyName: String {
+    Locale.current.localizedString(forCurrencyCode: model.currency) ?? model.currency
+  }
+
   var body: some View {
     NavigationStack {
       content
@@ -60,8 +65,10 @@ struct ObligationConfirmSheet: View {
         HStack {
           TextField("Amount", text: $model.amountText)
             .keyboardType(.decimalPad)
+            .accessibilityLabel("Amount in \(currencyName)")
             .accessibilityIdentifier("obligation-amount-field")
           Text(model.currency).foregroundStyle(.secondary)
+            .accessibilityHidden(true)
         }
         if case .failure(let problem) = model.parsedAmount {
           Text(problem == .negative ? "The amount can't be negative." : "Enter a number, or leave it empty.")

@@ -5,6 +5,7 @@ import SwiftUI
 struct OnboardingView: View {
   let onFinish: () -> Void
 
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var pageID = Onboarding.pages.first?.id
 
   private var isLastPage: Bool { pageID == Onboarding.pages.last?.id }
@@ -40,7 +41,9 @@ struct OnboardingView: View {
       onFinish()
       return
     }
-    withAnimation { pageID = Onboarding.pages[index + 1].id }
+    withAnimation(ReduceMotion.animation(.default, reduceMotion: reduceMotion)) {
+      pageID = Onboarding.pages[index + 1].id
+    }
   }
 }
 
