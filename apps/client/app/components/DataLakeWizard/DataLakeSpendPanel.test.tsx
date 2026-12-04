@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { IDataLakeSpendResponse } from '@bike4mind/common';
@@ -148,8 +149,9 @@ describe('DataLakeSpendPanel', () => {
 
   // The copy cited the per-upload-batch budget even when the spend on screen came from a
   // research run, which never touches an upload batch at all.
-  it("names the per-run budget as an ingestion figure, distinct from a research run's own ceiling", () => {
+  it("names the per-run budget as an ingestion figure, distinct from a research run's own ceiling", async () => {
     renderPanel();
+    await userEvent.click(screen.getByTestId('datalake-spend-budgets-toggle'));
     const copy = screen.getByTestId('datalake-spend-perrun-cap');
     expect(copy).toHaveTextContent(/ingestion per-run budget/i);
     expect(copy).toHaveTextContent(/research run has its own cost ceiling/i);
@@ -174,8 +176,9 @@ describe('DataLakeSpendPanel', () => {
     expect(screen.queryByTestId('datalake-spend-lake-progress')).not.toBeInTheDocument();
   });
 
-  it('shows an uncapped label instead of a progress bar when the per-lake budget is 0', () => {
+  it('shows an uncapped label instead of a progress bar when the per-lake budget is 0', async () => {
     renderPanel({ summary: baseSummary({ perLakeBudgetMicroUsd: 0 }) });
+    await userEvent.click(screen.getByTestId('datalake-spend-budgets-toggle'));
     expect(screen.getByTestId('datalake-spend-lake-uncapped')).toBeInTheDocument();
   });
 
@@ -236,5 +239,51 @@ describe('DataLakeSpendPanel', () => {
       }),
     });
     expect(screen.getByTestId('datalake-spend-lifetime')).toHaveTextContent('<$0.0001');
+  });
+
+  it('leads with a summary line of window, lifetime and research spend', () => {
+    renderPanel({
+      summary: baseSummary({
+        embeddingSpendMicroUsd: 8_000_000,
+        researchLifetimeUsd: 2,
+        ledger: { ...emptyLedger, totals: { requests: 4, cogsUsd: 6, creditsCharged: 0 } },
+      }),
+    });
+    expect(screen.getByTestId('datalake-spend-summary')).toHaveTextContent(
+      "$6.00 in the last 30 days, $10.00 lifetime, $2.00 of it on research (charged to the lake owner's credits)."
+    );
+  });
+
+  it('leaves research out of the summary line when there is none', () => {
+    renderPanel({ summary: baseSummary({ embeddingSpendMicroUsd: 1_000_000 }) });
+    const line = screen.getByTestId('datalake-spend-summary');
+    expect(line).toHaveTextContent('$0.00 in the last 30 days, $1.00 lifetime.');
+    expect(line).not.toHaveTextContent(/research/i);
+  });
+
+  it('keeps the budget lines collapsed by default and opens them on toggle', async () => {
+    renderPanel({ summary: baseSummary({ embeddingSpendMicroUsd: 10_000_000 }) });
+    const toggle = screen.getByTestId('datalake-spend-budgets-toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('datalake-spend-lake-progress')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('datalake-spend-perrun-cap')).not.toBeInTheDocument();
+    expect(screen.queryByText(/platform-wide budget/i)).not.toBeInTheDocument();
+
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('datalake-spend-lake-progress')).toHaveTextContent('(10%)');
+    expect(screen.getByText(/platform-wide budget/i)).toBeInTheDocument();
+  });
+
+  it('opens the budgets and warns in the summary when a lake nears its per-lake budget', () => {
+    renderPanel({ summary: baseSummary({ embeddingSpendMicroUsd: 85_000_000 }) });
+    expect(screen.getByTestId('datalake-spend-budgets-toggle')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('datalake-spend-lake-progress')).toHaveTextContent('(85%)');
+    expect(screen.getByTestId('datalake-spend-summary')).toHaveTextContent('Per-lake ingestion budget is 85% used.');
+  });
+
+  it('does not warn in the summary below the warning threshold', () => {
+    renderPanel({ summary: baseSummary({ embeddingSpendMicroUsd: 50_000_000 }) });
+    expect(screen.getByTestId('datalake-spend-summary')).not.toHaveTextContent(/budget/i);
   });
 });
