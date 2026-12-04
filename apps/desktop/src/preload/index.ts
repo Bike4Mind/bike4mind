@@ -178,6 +178,7 @@ const api: DesktopApi = {
     startSetup: request => ipcRenderer.invoke(IPC_CHANNELS.marketingStartSetup, request),
     commandsFor: request => ipcRenderer.invoke(IPC_CHANNELS.marketingCommands, request),
     approveCommands: request => ipcRenderer.invoke(IPC_CHANNELS.marketingApproveCommands, request),
+    openBrandFile: request => ipcRenderer.invoke(IPC_CHANNELS.marketingOpenBrandFile, request),
     makePosts: request => ipcRenderer.invoke(IPC_CHANNELS.marketingMakePosts, request),
     redo: request => ipcRenderer.invoke(IPC_CHANNELS.marketingRedo, request),
     decide: request => ipcRenderer.invoke(IPC_CHANNELS.marketingDecide, request),

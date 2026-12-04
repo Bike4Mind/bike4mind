@@ -13,7 +13,7 @@ import Textarea from '@mui/joy/Textarea';
 import Typography from '@mui/joy/Typography';
 import type { MarketingState } from '@shared/marketing';
 import { studioColor } from '../design/studioTokens';
-import { APPROVED_STATUSES } from './ProductsStrip';
+import { APPROVED_STATUSES, makePostsBlockedReason } from './ProductsStrip';
 import type { MarketingAct } from './useMarketing';
 
 /** Must match the note limit of marketingMakePostsSchema in shared/marketing.ts. */
@@ -26,12 +26,15 @@ function FromProductDialog({ state, act, onClose }: { state: MarketingState; act
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
+  const chosen = choices.find(product => product.id === productId);
+  const blocked = chosen ? makePostsBlockedReason(chosen, state) : null;
+
   const runNow = async () => {
-    if (!productId) return;
+    if (!chosen || blocked) return;
     setBusy(true);
     setMessage(null);
     const trimmed = note.trim();
-    const result = await act('makePosts', { productId, ...(trimmed ? { note: trimmed } : {}) });
+    const result = await act('makePosts', { productId: chosen.id, ...(trimmed ? { note: trimmed } : {}) });
     setBusy(false);
     if (result.ok) return onClose();
     setMessage(result.message);
@@ -69,6 +72,15 @@ function FromProductDialog({ state, act, onClose }: { state: MarketingState; act
             />
           </Stack>
         )}
+        {blocked && (
+          <Typography
+            level="body-sm"
+            sx={{ color: studioColor('text-secondary') }}
+            data-testid="studio-productions-from-product-blocked"
+          >
+            {blocked}
+          </Typography>
+        )}
         {message && (
           <Typography
             level="body-sm"
@@ -84,7 +96,7 @@ function FromProductDialog({ state, act, onClose }: { state: MarketingState; act
           </Button>
           <Button
             loading={busy}
-            disabled={!productId}
+            disabled={!chosen || blocked !== null}
             onClick={() => void runNow()}
             data-testid="studio-productions-from-product-run-btn"
           >

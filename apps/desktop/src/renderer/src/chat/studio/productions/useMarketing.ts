@@ -28,12 +28,18 @@ export function useMarketing(api: MarketingApi) {
 
   useEffect(() => {
     let live = true;
+    // A push is newer than any reply to the initial read that is still in flight.
+    let pushed = false;
     setError(null);
     void api
       .state()
-      .then(next => live && setState(next))
+      .then(next => live && !pushed && setState(next))
       .catch((failure: unknown) => live && setError(`Could not load Products. ${ipcErrorDetail(failure)}`));
-    const off = api.onState(next => live && setState(next));
+    const off = api.onState(next => {
+      if (!live) return;
+      pushed = true;
+      setState(next);
+    });
     return () => {
       live = false;
       off();

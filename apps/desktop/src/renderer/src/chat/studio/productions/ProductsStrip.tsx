@@ -5,13 +5,15 @@ import Modal from '@mui/joy/Modal';
 import ModalDialog from '@mui/joy/ModalDialog';
 import Stack from '@mui/joy/Stack';
 import Switch from '@mui/joy/Switch';
-import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
-import type { MarketingProduct, MarketingProductStatus, MarketingState } from '@shared/marketing';
+import {
+  MARKETING_COMMANDS_CHANGED_MESSAGE,
+  type MarketingProduct,
+  type MarketingProductStatus,
+  type MarketingState,
+} from '@shared/marketing';
 import { studioColor, studioPanelSx, studioRadius } from '../design/studioTokens';
 import type { MarketingAct } from './useMarketing';
-
-const BRAND_FILE_PATH = '.bike4mind/marketing/brand.md';
 
 export const STATUS_LABEL: Record<MarketingProductStatus, string> = {
   'needs-setup': 'Needs setup',
@@ -41,8 +43,6 @@ export function makePostsBlockedReason(product: MarketingProduct, state: Marketi
   }
   return null;
 }
-
-export type OpenBrandFile = (path: string) => Promise<{ ok: true } | { ok: false; error: string }>;
 
 function CommandsDialog({
   product,
@@ -74,16 +74,18 @@ function CommandsDialog({
     if (result.ok) return onClose();
     setMessage(result.message);
     // The commands moved under the dialog: reload them so the next Approve covers what is shown.
-    if (result.message.startsWith('The commands changed')) await act('state');
+    if (result.message === MARKETING_COMMANDS_CHANGED_MESSAGE) await act('state');
   };
 
   return (
     <Modal open onClose={onClose}>
       <ModalDialog sx={{ maxWidth: 640, width: '100%' }} data-testid="studio-products-commands-dialog">
         <Typography level="title-md">Review commands for {product.name}</Typography>
-        <Typography level="body-sm" sx={{ color: studioColor('text-secondary') }}>
-          These commands run on your computer outside the sandbox when a run starts.
-        </Typography>
+        {pending?.runsOutsideSandbox && (
+          <Typography level="body-sm" sx={{ color: studioColor('text-secondary') }}>
+            These commands run on your computer outside the sandbox when a run starts.
+          </Typography>
+        )}
         {lines.length === 0 ? (
           <Typography level="body-sm">There are no commands to review.</Typography>
         ) : (
@@ -141,13 +143,11 @@ function ProductRow({
   product,
   state,
   act,
-  openBrandFile,
   onOpenSession,
 }: {
   product: MarketingProduct;
   state: MarketingState;
   act: MarketingAct;
-  openBrandFile?: OpenBrandFile;
   onOpenSession?: (sessionId: string) => void;
 }) {
   const [reviewing, setReviewing] = useState(false);
@@ -170,12 +170,7 @@ function ProductRow({
       onOpenSession?.(result.value.sessionId);
       return { ok: true };
     });
-  const editBrandFile = () =>
-    run(async () => {
-      if (!openBrandFile) return { ok: false, message: 'Open a session in this project to edit the brand file.' };
-      const result = await openBrandFile(`${product.root}/${BRAND_FILE_PATH}`);
-      return result.ok ? result : { ok: false, message: result.error };
-    });
+  const editBrandFile = () => run(() => act('openBrandFile', { productId: product.id }));
   const setEnabled = (enabled: boolean) => run(() => act('setProductEnabled', { productId: product.id, enabled }));
 
   return (
@@ -243,19 +238,16 @@ function ProductRow({
         >
           Edit brand file
         </Button>
-        <Tooltip title={blocked ?? undefined} placement="top">
-          <span>
-            <Button
-              size="sm"
-              disabled={blocked !== null}
-              onClick={() => void makePosts()}
-              sx={{ bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
-              data-testid={`studio-products-make-posts-${product.id}`}
-            >
-              Make posts
-            </Button>
-          </span>
-        </Tooltip>
+        <Button
+          size="sm"
+          disabled={blocked !== null}
+          aria-describedby={blocked ? `studio-products-make-posts-reason-${product.id}` : undefined}
+          onClick={() => void makePosts()}
+          sx={{ bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
+          data-testid={`studio-products-make-posts-${product.id}`}
+        >
+          Make posts
+        </Button>
       </Stack>
       <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
         {product.lastRun
@@ -266,6 +258,16 @@ function ProductRow({
         {' - '}
         {product.draftsWaiting === 1 ? '1 draft waiting' : `${product.draftsWaiting} drafts waiting`}
       </Typography>
+      {blocked && (
+        <Typography
+          id={`studio-products-make-posts-reason-${product.id}`}
+          level="body-xs"
+          sx={{ color: studioColor('text-secondary') }}
+          data-testid={`studio-products-make-posts-reason-${product.id}`}
+        >
+          {blocked}
+        </Typography>
+      )}
       {product.setupErrors.map(setupError => (
         <Typography
           key={setupError}
@@ -294,12 +296,10 @@ function ProductRow({
 export function ProductsStrip({
   state,
   act,
-  openBrandFile,
   onOpenSession,
 }: {
   state: MarketingState;
   act: MarketingAct;
-  openBrandFile?: OpenBrandFile;
   onOpenSession?: (sessionId: string) => void;
 }) {
   return (
@@ -314,14 +314,7 @@ export function ProductsStrip({
       ) : (
         <Box sx={{ ...studioPanelSx, overflow: 'hidden' }}>
           {state.products.map(product => (
-            <ProductRow
-              key={product.id}
-              product={product}
-              state={state}
-              act={act}
-              openBrandFile={openBrandFile}
-              onOpenSession={onOpenSession}
-            />
+            <ProductRow key={product.id} product={product} state={state} act={act} onOpenSession={onOpenSession} />
           ))}
         </Box>
       )}

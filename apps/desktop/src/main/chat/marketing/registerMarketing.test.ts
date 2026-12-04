@@ -22,6 +22,7 @@ function setup(enabled: boolean) {
     startSetup: vi.fn(async () => ({ sessionId: 's1' })),
     commandsFor: vi.fn(async () => ({ start: 'pnpm dev', seed: 'pnpm seed:demo', toolchain: [] })),
     approveCommands: vi.fn(async () => OFF_STATE),
+    openBrandFile: vi.fn(async () => ({ ok: true as const })),
     makePosts: vi.fn(async () => ({ ok: true as const })),
     redo: vi.fn(async () => ({ ok: true as const })),
     decide: vi.fn(async () => ({ ok: true as const })),
@@ -47,6 +48,7 @@ function setup(enabled: boolean) {
 }
 
 const RESULT_ACTIONS: [string, unknown, keyof MarketingIpcRunner][] = [
+  [IPC_CHANNELS.marketingOpenBrandFile, { productId: PRODUCT }, 'openBrandFile'],
   [IPC_CHANNELS.marketingMakePosts, { productId: PRODUCT }, 'makePosts'],
   [IPC_CHANNELS.marketingRedo, { productionId: PRODUCTION, note: 'faster hook' }, 'redo'],
   [IPC_CHANNELS.marketingDecide, { productionId: PRODUCTION, decision: 'approve' }, 'decide'],

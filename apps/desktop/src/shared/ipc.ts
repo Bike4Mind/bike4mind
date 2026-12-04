@@ -245,6 +245,7 @@ export const IPC_CHANNELS = {
   marketingStartSetup: 'marketing:start-setup',
   marketingCommands: 'marketing:commands',
   marketingApproveCommands: 'marketing:approve-commands',
+  marketingOpenBrandFile: 'marketing:open-brand-file',
   marketingMakePosts: 'marketing:make-posts',
   marketingRedo: 'marketing:redo',
   marketingDecide: 'marketing:decide',

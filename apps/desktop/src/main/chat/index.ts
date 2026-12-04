@@ -772,6 +772,7 @@ export function registerChat(
     runFolderRoot: marketingFolder,
     downloadsDirectory: () => app.getPath('downloads'),
     reveal: path => shell.showItemInFolder(path),
+    openPath: path => shell.openPath(path),
     now: () => new Date(),
     setTimer: setTimeout,
     clearTimer: clearTimeout,

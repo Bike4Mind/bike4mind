@@ -75,6 +75,7 @@ function fakeMarketing(state: MarketingState, overrides: Partial<MarketingApi> =
     startSetup: vi.fn(async () => ({ sessionId: 's1' })),
     commandsFor: vi.fn(),
     approveCommands: vi.fn(async () => state),
+    openBrandFile: vi.fn(async () => ({ ok: true as const })),
     makePosts: vi.fn(async () => ({ ok: true as const })),
     redo: vi.fn(),
     decide: vi.fn(),
@@ -102,7 +103,7 @@ afterEach(() => {
 async function mount(
   api: ReturnType<typeof fakeProductionsApi>,
   marketing?: ReturnType<typeof fakeMarketing>,
-  extra: { openBrandFile?: () => Promise<{ ok: true }>; onOpenSession?: (id: string) => void } = {}
+  extra: { onOpenSession?: (id: string) => void } = {}
 ) {
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -241,25 +242,125 @@ describe('StudioProductions with product marketing', () => {
     expect(onOpenSession).toHaveBeenCalledWith('s1');
   });
 
-  it('opens the brand file through the open-in-editor call', async () => {
-    const openBrandFile = vi.fn(async () => ({ ok: true as const }));
-    await mount(fakeProductionsApi(), fakeMarketing(marketingState()), { openBrandFile });
+  it('opens the brand file through main', async () => {
+    const marketing = fakeMarketing(marketingState());
+    await mount(fakeProductionsApi(), marketing);
     await click(`studio-products-edit-brand-${PRODUCT_ID}`);
-    expect(openBrandFile).toHaveBeenCalledWith('/work/acme-notes/.bike4mind/marketing/brand.md');
+    expect(marketing.openBrandFile).toHaveBeenCalledWith({ productId: PRODUCT_ID });
   });
 
-  it('runs "From your product" for an enabled, approved product with a note', async () => {
+  it('shows why opening the brand file failed', async () => {
+    const marketing = fakeMarketing(marketingState(), {
+      openBrandFile: vi.fn(async () => ({ ok: false as const, message: 'This product has no brand file yet.' })),
+    });
+    await mount(fakeProductionsApi(), marketing);
+    await click(`studio-products-edit-brand-${PRODUCT_ID}`);
+    expect(el(`studio-products-error-${PRODUCT_ID}`).textContent).toBe('This product has no brand file yet.');
+  });
+
+  it('turns automatic runs off from the switch, and offers no switch before the commands are approved', async () => {
     const marketing = fakeMarketing(
       marketingState({
-        products: [product(), product({ id: 'f'.repeat(12), name: 'Other', status: 'paused', enabled: false })],
+        products: [product(), product({ id: 'f'.repeat(12), name: 'Other', status: 'commands-unapproved' })],
       })
     );
     await mount(fakeProductionsApi(), marketing);
-    await click('studio-productions-new-menu');
-    await click('studio-productions-from-product-item');
-    const note = el('studio-productions-from-product-note').querySelector('textarea');
-    expect(note?.getAttribute('maxlength')).toBe('500');
-    await click('studio-productions-from-product-run-btn');
-    expect(marketing.makePosts).toHaveBeenCalledWith({ productId: PRODUCT_ID });
+    expect(find(`studio-products-enabled-${'f'.repeat(12)}`)).toBeNull();
+    await act(async () => el(`studio-products-enabled-${PRODUCT_ID}`).querySelector('input')?.click());
+    expect(marketing.setProductEnabled).toHaveBeenCalledWith({ productId: PRODUCT_ID, enabled: false });
+  });
+
+  it('keeps the reason Make posts is off visible and linked to the button', async () => {
+    const state = marketingState({ products: [product({ draftsToday: 2 })] });
+    await mount(fakeProductionsApi(), fakeMarketing(state));
+    const reason = el(`studio-products-make-posts-reason-${PRODUCT_ID}`);
+    expect(reason.textContent).toContain('Daily limit reached');
+    expect(el(`studio-products-make-posts-${PRODUCT_ID}`).getAttribute('aria-describedby')).toBe(reason.id);
+  });
+
+  it('reloads the lists when a state push changes the drafts waiting', async () => {
+    let push: (state: MarketingState) => void = () => undefined;
+    const marketing = fakeMarketing(marketingState(), {
+      onState: vi.fn(listener => {
+        push = listener;
+        return () => undefined;
+      }),
+    });
+    const api = fakeProductionsApi();
+    await mount(api, marketing);
+    const before = api.list.mock.calls.length;
+    await act(async () => push(marketingState({ products: [product({ draftsWaiting: 4 })] })));
+    expect(api.list.mock.calls.length).toBeGreaterThan(before);
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({}));
+  });
+
+  it('keeps a pushed state over a slower reply to the first read', async () => {
+    let answer: (state: MarketingState) => void = () => undefined;
+    let push: (state: MarketingState) => void = () => undefined;
+    const marketing = fakeMarketing(marketingState(), {
+      state: vi.fn(() => new Promise<MarketingState>(resolve => (answer = resolve))),
+      onState: vi.fn(listener => {
+        push = listener;
+        return () => undefined;
+      }),
+    });
+    await mount(fakeProductionsApi(), marketing);
+    await act(async () => push(marketingState({ products: [product({ name: 'Pushed' })] })));
+    await act(async () => answer(marketingState({ products: [product({ name: 'Stale' })] })));
+    expect(el(`studio-products-row-${PRODUCT_ID}`).textContent).toContain('Pushed');
+  });
+
+  describe('From your product', () => {
+    const openDialog = async () => {
+      await click('studio-productions-new-menu');
+      await click('studio-productions-from-product-item');
+    };
+
+    it('offers only enabled, approved products and sends the note trimmed', async () => {
+      const marketing = fakeMarketing(
+        marketingState({
+          products: [
+            product(),
+            product({ id: 'f'.repeat(12), name: 'Paused Product', status: 'paused', enabled: false }),
+            product({ id: 'e'.repeat(12), name: 'Unapproved Product', status: 'commands-unapproved' }),
+          ],
+        })
+      );
+      await mount(fakeProductionsApi(), marketing);
+      await openDialog();
+      await act(async () =>
+        el('studio-productions-from-product-select').querySelector<HTMLElement>('[role="combobox"]')?.click()
+      );
+      const options = [...document.querySelectorAll('[role="option"]')].map(node => node.textContent);
+      expect(options).toEqual(['Acme Notes']);
+      const note = el('studio-productions-from-product-note').querySelector('textarea');
+      expect(note?.getAttribute('maxlength')).toBe('500');
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+        if (note) {
+          setter?.call(note, '  lead with sync  ');
+          note.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
+      await click('studio-productions-from-product-run-btn');
+      expect(marketing.makePosts).toHaveBeenCalledWith({ productId: PRODUCT_ID, note: 'lead with sync' });
+    });
+
+    it('says no product is ready and disables Run now when none qualify', async () => {
+      const marketing = fakeMarketing(marketingState({ products: [product({ status: 'needs-setup' })] }));
+      await mount(fakeProductionsApi(), marketing);
+      await openDialog();
+      expect(el('studio-productions-from-product-dialog').textContent).toContain('No product is ready');
+      expect(el('studio-productions-from-product-run-btn').hasAttribute('disabled')).toBe(true);
+    });
+
+    it('disables Run now with the reason while a run is active', async () => {
+      const state = marketingState({ activeRun: { productId: PRODUCT_ID, sessionId: 's9', startedAt: NOW } });
+      const marketing = fakeMarketing(state);
+      await mount(fakeProductionsApi(), marketing);
+      await openDialog();
+      expect(el('studio-productions-from-product-run-btn').hasAttribute('disabled')).toBe(true);
+      expect(el('studio-productions-from-product-blocked').textContent).toContain('Another run is in progress');
+    });
   });
 });

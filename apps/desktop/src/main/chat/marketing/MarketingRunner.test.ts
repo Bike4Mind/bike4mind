@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, realpath, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -117,6 +117,7 @@ describe('MarketingRunner', () => {
     media: { synthesizeSpeech: ReturnType<typeof vi.fn>; openVideoDownload: ReturnType<typeof vi.fn> };
   };
   let reveal: ReturnType<typeof vi.fn<(path: string) => void>>;
+  let openPath: ReturnType<typeof vi.fn<(path: string) => Promise<string>>>;
   let setTimer: ReturnType<typeof vi.fn>;
   let states: MarketingState[];
   let runner: MarketingRunner;
@@ -134,6 +135,7 @@ describe('MarketingRunner', () => {
       runFolderRoot: join(userData, 'marketing'),
       downloadsDirectory: () => downloads,
       reveal,
+      openPath,
       now: () => new Date(),
       setTimer: setTimer as unknown as typeof setTimeout,
       clearTimer: clearTimeout,
@@ -197,6 +199,7 @@ describe('MarketingRunner', () => {
       media: { synthesizeSpeech: vi.fn(), openVideoDownload: vi.fn() },
     };
     reveal = vi.fn((_path: string) => undefined);
+    openPath = vi.fn(async (_path: string) => '');
     setTimer = vi.fn((callback: () => void, ms: number) => setTimeout(callback, ms));
     states = [];
     runner = makeRunner();
@@ -204,6 +207,41 @@ describe('MarketingRunner', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  describe('openBrandFile', () => {
+    it('opens the brand file of a verified product', async () => {
+      const result = await runner.openBrandFile(idOf(notes));
+      expect(result).toEqual({ ok: true });
+      expect(openPath).toHaveBeenCalledWith(join(notes, PRODUCT_BRAND_FILE_PATH));
+    });
+
+    it('refuses when the brand file has been deleted, and opens nothing', async () => {
+      await rm(join(notes, PRODUCT_BRAND_FILE_PATH));
+      const result = await runner.openBrandFile(idOf(notes));
+      // Discovery needs the brand file, so a deleted one makes the product untrusted before the open step.
+      expect(result).toMatchObject({ ok: false, message: expect.stringContaining('no longer a trusted project') });
+      expect(openPath).not.toHaveBeenCalled();
+    });
+
+    it('refuses a brand file that is a link pointing outside the product folder', async () => {
+      const outside = join(base, 'outside.md');
+      await writeFile(outside, 'x');
+      await rm(join(notes, PRODUCT_BRAND_FILE_PATH));
+      await symlink(outside, join(notes, PRODUCT_BRAND_FILE_PATH));
+      const result = await runner.openBrandFile(idOf(notes));
+      expect(result).toMatchObject({ ok: false, message: expect.stringContaining('outside the product folder') });
+      expect(openPath).not.toHaveBeenCalled();
+    });
+
+    it('refuses an id that is not a trusted product, and reports an OS failure', async () => {
+      expect(await runner.openBrandFile('0'.repeat(12))).toMatchObject({ ok: false });
+      openPath.mockResolvedValueOnce('No application is associated with this file.');
+      expect(await runner.openBrandFile(idOf(notes))).toMatchObject({
+        ok: false,
+        message: expect.stringContaining('No application is associated'),
+      });
+    });
   });
 
   it('does nothing and arms no timer while the experiment is off', async () => {

@@ -54,6 +54,9 @@ export interface MarketingState {
   activeRun: { productId: string; sessionId: string; startedAt: string } | null;
 }
 
+/** What approveCommands refuses with when the brand file changed under the user; the renderer matches it to reload the dialog. */
+export const MARKETING_COMMANDS_CHANGED_MESSAGE = 'The commands changed. Review them again.';
+
 export type MarketingResult<T = undefined> = { ok: true; value?: T } | { ok: false; message: string };
 
 export const marketingProductIdSchema = z.string().regex(/^[a-f0-9]{12}$/);
@@ -101,6 +104,8 @@ export interface MarketingApi {
   commandsFor(request: MarketingProductRef): Promise<MarketingCommandSet>;
   /** `hash` is the pendingApproval hash the user was shown; refused if the commands changed since. */
   approveCommands(request: MarketingApproveCommands): Promise<MarketingState>;
+  /** Opens the product's brand file in the user's editor; main resolves the path from the product id. */
+  openBrandFile(request: MarketingProductRef): Promise<MarketingResult>;
   makePosts(request: MarketingMakePosts): Promise<MarketingResult>;
   redo(request: MarketingRedo): Promise<MarketingResult>;
   decide(request: MarketingDecision): Promise<MarketingResult<{ folder?: string }>>;

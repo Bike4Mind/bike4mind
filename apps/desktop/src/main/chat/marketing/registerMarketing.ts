@@ -23,6 +23,7 @@ export type MarketingIpcRunner = Pick<
   | 'startSetup'
   | 'commandsFor'
   | 'approveCommands'
+  | 'openBrandFile'
   | 'makePosts'
   | 'redo'
   | 'decide'
@@ -81,6 +82,9 @@ export function registerMarketing(deps: {
   value(IPC_CHANNELS.marketingCommands, marketingProductRefSchema, request => runner.commandsFor(request.productId));
   value(IPC_CHANNELS.marketingApproveCommands, marketingApproveCommandsSchema, request =>
     runner.approveCommands(request.productId, request.hash)
+  );
+  result(IPC_CHANNELS.marketingOpenBrandFile, marketingProductRefSchema, request =>
+    runner.openBrandFile(request.productId)
   );
   result(IPC_CHANNELS.marketingMakePosts, marketingMakePostsSchema, request =>
     runner.makePosts(request.productId, request.note)

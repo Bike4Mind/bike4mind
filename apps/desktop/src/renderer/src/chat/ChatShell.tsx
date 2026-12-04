@@ -2601,7 +2601,6 @@ export function ChatShell({
               directedSessions={directedSessions}
               {...(productMarketingEnabled && {
                 marketing: window.b4m.marketing,
-                openBrandFile: activeId ? (path: string) => window.b4m.chat.openFilePath(activeId, path) : undefined,
                 onOpenSession: selectSession,
               })}
             />

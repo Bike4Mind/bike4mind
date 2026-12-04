@@ -1,12 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
-import { basename } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import {
+  PRODUCT_BRAND_FILE_PATH,
   PRODUCT_MARKETING_DEFAULT_MAX_DRAFTS_PER_DAY,
   type ProductBrandFrontmatter,
   type StudioCompositionResponse,
 } from '@bike4mind/common';
 import type { ChatSessionStatusEvent, ChatSessionSummary } from '@shared/chat';
+import { MARKETING_COMMANDS_CHANGED_MESSAGE } from '@shared/marketing';
 import type {
   MarketingCommandSet,
   MarketingProduct,
@@ -82,6 +84,8 @@ export type MarketingRunnerDeps = {
   runFolderRoot: string;
   downloadsDirectory: () => string;
   reveal: (path: string) => void;
+  /** Opens a file with the OS default app (Electron's shell.openPath); resolves to an error text, or '' on success. */
+  openPath: (path: string) => Promise<string>;
   now: () => Date;
   setTimer: typeof setTimeout;
   clearTimer: typeof clearTimeout;
@@ -635,6 +639,26 @@ export class MarketingRunner implements MarketingGrants {
     return { sessionId };
   }
 
+  /**
+   * Opens the product's brand file. The path is built here from the verified real root, never taken
+   * from the renderer, and refused unless the file exists and resolves inside that root.
+   */
+  async openBrandFile(productId: string): Promise<MarketingResult> {
+    this.requireExperiment();
+    try {
+      const product = await this.requireProduct(productId);
+      const realRoot = await this.verifiedRoot(productId, product.root, this.deps.store.current());
+      const file = await realpath(join(realRoot, PRODUCT_BRAND_FILE_PATH)).catch(() => null);
+      if (!file) return refuse('This product has no brand file yet. Use Set up to create one.');
+      if (!file.startsWith(`${realRoot}${sep}`))
+        return refuse('The brand file is outside the product folder, so it was not opened.');
+      const failure = await this.deps.openPath(file);
+      return failure ? refuse(`The brand file could not be opened: ${failure}`) : { ok: true };
+    } catch (error) {
+      return refuse(messageOf(error));
+    }
+  }
+
   /** The exact commands an approval would let a run execute, from the brand file as it is now. */
   async commandsFor(productId: string): Promise<MarketingCommandSet> {
     this.requireExperiment();
@@ -659,7 +683,7 @@ export class MarketingRunner implements MarketingGrants {
     const hash = commandSetHash(commands);
     if (hash !== shownHash) {
       this.pushState();
-      throw new Error('The commands changed. Review them again.');
+      throw new Error(MARKETING_COMMANDS_CHANGED_MESSAGE);
     }
     await this.deps.store.setProduct(productId, {
       root: realRoot,

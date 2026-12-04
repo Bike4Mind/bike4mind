@@ -45,7 +45,7 @@ import {
 import type { AutosaveStatus } from './useAutosave';
 import type { FieldSaveStatus } from './useFieldAutosave';
 import { NewProductionMenu } from './NewProductionMenu';
-import { ProductsStrip, type OpenBrandFile } from './ProductsStrip';
+import { ProductsStrip } from './ProductsStrip';
 import { useMarketing, type MarketingAct } from './useMarketing';
 
 const templateLabel = (template: ProductionSummary['template']) =>
@@ -467,7 +467,6 @@ type MarketingPanel = {
   needsReview: { count: number; more: boolean };
   filterOn: boolean;
   onToggleFilter: () => void;
-  openBrandFile?: OpenBrandFile;
   onOpenSession?: (sessionId: string) => void;
 };
 
@@ -525,12 +524,7 @@ function ProductionsList({
       {creating && <CreateProductionForm api={api} onCreated={onCreated} onCancel={() => setCreating(false)} />}
       {marketing && (
         <>
-          <ProductsStrip
-            state={marketing.state}
-            act={marketing.act}
-            openBrandFile={marketing.openBrandFile}
-            onOpenSession={marketing.onOpenSession}
-          />
+          <ProductsStrip state={marketing.state} act={marketing.act} onOpenSession={marketing.onOpenSession} />
           <Stack direction="row" alignItems="center" spacing={1}>
             <NewProductionMenu state={marketing.state} act={marketing.act} />
             <Button
@@ -1004,7 +998,6 @@ export function StudioProductions({
   directingProductionIds,
   directedSessions,
   marketing,
-  openBrandFile,
   onOpenSession,
 }: {
   api?: ProductionsApi & ProductionsEditingApi;
@@ -1017,7 +1010,6 @@ export function StudioProductions({
   directedSessions?: ReadonlyMap<string, string>;
   /** Passed only while the product-marketing experiment is on; without it the tab is exactly as before. */
   marketing?: MarketingApi;
-  openBrandFile?: OpenBrandFile;
   onOpenSession?: (sessionId: string) => void;
 }) {
   const auth = useAuthState();
@@ -1089,7 +1081,6 @@ export function StudioProductions({
           filterOn={filterOn}
           onToggleFilter={() => setNeedsReviewOnly(on => !on)}
           onOpen={setOpenId}
-          openBrandFile={openBrandFile}
           onOpenSession={onOpenSession}
           onCreated={detail => {
             list.add(toSummary(detail));
@@ -1120,7 +1111,6 @@ function MarketingProductionsList({
   filterOn,
   onToggleFilter,
   onOpen,
-  openBrandFile,
   onOpenSession,
   onCreated,
 }: {
@@ -1131,11 +1121,26 @@ function MarketingProductionsList({
   filterOn: boolean;
   onToggleFilter: () => void;
   onOpen: (id: string) => void;
-  openBrandFile?: OpenBrandFile;
   onOpenSession?: (sessionId: string) => void;
   onCreated: (detail: ProductionDetail) => void;
 }) {
   const { state, error, act } = useMarketing(marketing);
+  // Drafts waiting change when a run saves one or a decision lands, and main pushes the state then:
+  // reload both lists so the Needs review count and the rows follow, but not for the first state.
+  const refreshLists = useRef(() => {});
+  refreshLists.current = () => {
+    list.refresh();
+    needsReviewList.refresh();
+  };
+  const draftsSignature = state
+    ? `${state.activeRun?.productId ?? ''}|${state.products.map(item => `${item.id}:${item.draftsWaiting}`).join(',')}`
+    : null;
+  const lastSignature = useRef<string | null>(null);
+  useEffect(() => {
+    if (draftsSignature === null) return;
+    if (lastSignature.current !== null && lastSignature.current !== draftsSignature) refreshLists.current();
+    lastSignature.current = draftsSignature;
+  }, [draftsSignature]);
   // Until main answers there is nothing to show beyond the plain list.
   const panel: MarketingPanel | undefined = state
     ? {
@@ -1144,7 +1149,6 @@ function MarketingProductionsList({
         needsReview: { count: needsReviewList.items.length, more: needsReviewList.hasMore },
         filterOn,
         onToggleFilter,
-        openBrandFile,
         onOpenSession,
       }
     : undefined;
