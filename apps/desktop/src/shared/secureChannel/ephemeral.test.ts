@@ -6,25 +6,19 @@ import { generateKeyPair } from './primitives';
 import { RelayClientHandshake } from './relayHandshake';
 import { withFixedEphemeral } from './testing';
 
-const SOURCE_ROOT = resolve(__dirname, '../..');
+const PACKAGE_ROOT = resolve(__dirname, '../../..');
 const SHARED_ROOT = resolve(__dirname, '..');
 const TESTING_MODULE = resolve(__dirname, 'testing');
 const EPHEMERAL_MODULE = resolve(__dirname, 'ephemeral');
-const IMPORT_SPECIFIER = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g;
+const SKIPPED_DIRECTORIES = new Set(['node_modules', 'out', 'dist', 'build', 'target', '.turbo']);
+const IMPORT_SPECIFIER = /(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*)(['"`])([^'"`]+)\1/g;
 
 function listSourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : listSourceFiles(path);
+    if (entry.isDirectory()) return SKIPPED_DIRECTORIES.has(entry.name) ? [] : listSourceFiles(path);
     return /\.(ts|tsx|mts|cts)$/.test(entry.name) ? [path] : [];
   });
-}
-
-let sources: Map<string, string> | null = null;
-/** Every source file under `src` with its text, read once for all the checks below. */
-function sourceTexts(): Map<string, string> {
-  sources ??= new Map(listSourceFiles(SOURCE_ROOT).map(file => [file, readFileSync(file, 'utf8')]));
-  return sources;
 }
 
 /** Resolves a relative or `@shared/` specifier to an extensionless absolute path. */
@@ -34,49 +28,90 @@ function resolveSpecifier(file: string, specifier: string): string | null {
     : specifier.startsWith('.')
       ? resolve(dirname(file), specifier)
       : null;
-  return base?.replace(/\.(ts|js)$/, '').replace(/\/index$/, '') ?? null;
+  return base?.replace(/\.(ts|tsx|mts|cts|js|mjs|cjs)$/, '').replace(/\/index$/, '') ?? null;
 }
 
-function importersOf(target: string): string[] {
-  const name = target.slice(target.lastIndexOf('/') + 1);
-  return [...sourceTexts()]
-    .filter(([, text]) => text.includes(name))
-    .filter(([file, text]) =>
-      [...text.matchAll(IMPORT_SPECIFIER)].some(match => resolveSpecifier(file, match[1]) === target)
-    )
-    .map(([file]) => file);
+type SourceFile = { text: string; imports: Set<string> };
+let sources: Map<string, SourceFile> | null = null;
+/** Every TypeScript file in the package with what it imports, read once for all the checks below. */
+function sourceFiles(): Map<string, SourceFile> {
+  sources ??= new Map(
+    listSourceFiles(PACKAGE_ROOT).map(file => {
+      const text = readFileSync(file, 'utf8');
+      const imports = [...text.matchAll(IMPORT_SPECIFIER)].map(match => resolveSpecifier(file, match[2]));
+      return [file, { text, imports: new Set(imports.filter(target => target !== null)) }];
+    })
+  );
+  return sources;
 }
 
-const isTestFile = (file: string): boolean => /\.test\.tsx?$/.test(file) || file.includes('/__fixtures__/');
-const fromRoot = (file: string): string => relative(SOURCE_ROOT, file);
+const isTestFile = (file: string): boolean => /\.test\.tsx?$/.test(file);
+const isFixture = (file: string): boolean => file.includes('/__fixtures__/');
+const fromRoot = (file: string): string => relative(PACKAGE_ROOT, file);
+const withoutExtension = (file: string): string => file.replace(/\.(ts|tsx|mts|cts)$/, '');
+
+/**
+ * Every file that reaches `target` through imports. Tests end a chain; everything else, fixtures
+ * included, passes it on, so a production file importing a fixture that imports `target` is caught.
+ */
+function transitiveImporters(target: string): string[] {
+  const reached = new Set<string>();
+  let frontier = new Set([target]);
+  while (frontier.size > 0) {
+    const next = new Set<string>();
+    for (const [file, { imports }] of sourceFiles()) {
+      if (reached.has(file) || ![...frontier].some(module => imports.has(module))) continue;
+      reached.add(file);
+      if (!isTestFile(file)) next.add(withoutExtension(file));
+    }
+    frontier = next;
+  }
+  return [...reached];
+}
 
 describe('test-only ephemeral keys stay out of production code', () => {
-  // Reading every file under src is the slow part (~1.5s); do it once, as setup.
+  // Reading every file in the package is the slow part (~1.5s); do it once, as setup.
   beforeAll(() => {
-    sourceTexts();
+    sourceFiles();
   });
 
-  it('only tests and their fixtures import secureChannel/testing', () => {
-    const importers = importersOf(TESTING_MODULE);
-    // Non-vacuous: the vector tests are known importers, so the scan does see imports.
-    expect(importers.map(fromRoot)).toContain('shared/secureChannel/vectors.test.ts');
-    expect(importers.filter(file => !isTestFile(file)).map(fromRoot)).toEqual([]);
+  it('resolves every import form the guard relies on', () => {
+    const here = join(__dirname, 'x.ts');
+    expect(resolveSpecifier(here, '@shared/secureChannel/testing')).toBe(TESTING_MODULE);
+    expect(resolveSpecifier(here, './testing.mts')).toBe(TESTING_MODULE);
+    const specifiers = [
+      "import { a } from './testing';",
+      "export * from './testing';",
+      "await import('./testing');",
+      'await import(`./testing`);',
+    ].map(line => [...line.matchAll(IMPORT_SPECIFIER)].map(match => match[2]));
+    expect(specifiers).toEqual([['./testing'], ['./testing'], ['./testing'], ['./testing']]);
   });
 
-  it('only the secure channel itself and its tests import ephemeral.ts', () => {
-    const allowed = new Set(['noise.ts', 'sealed.ts', 'testing.ts'].map(name => join(__dirname, name)));
-    const importers = importersOf(EPHEMERAL_MODULE).filter(file => !isTestFile(file) && !allowed.has(file));
-    expect(importers.map(fromRoot)).toEqual([]);
+  it('only tests reach secureChannel/testing, directly or through fixtures', () => {
+    const importers = transitiveImporters(TESTING_MODULE).map(fromRoot);
+    // Non-vacuous: a direct test importer and a fixture passthrough are both found.
+    expect(importers).toContain('src/shared/secureChannel/vectors.test.ts');
+    expect(importers).toContain('src/shared/secureChannel/__fixtures__/vectorFile.ts');
+    expect(importers.filter(file => !isTestFile(file) && !isFixture(file))).toEqual([]);
+  });
+
+  it('only noise.ts, sealed.ts and testing.ts import ephemeral.ts directly', () => {
+    const importers = [...sourceFiles()]
+      .filter(([file, { imports }]) => !isTestFile(file) && imports.has(EPHEMERAL_MODULE))
+      .map(([file]) => fromRoot(file))
+      .sort();
+    expect(importers).toEqual(['noise.ts', 'sealed.ts', 'testing.ts'].map(name => `src/shared/secureChannel/${name}`));
   });
 
   it('runWithEphemeralSource is called from testing.ts alone', () => {
-    const callers = [...sourceTexts()]
+    const callers = [...sourceFiles()]
       .filter(
-        ([file, text]) =>
+        ([file, { text }]) =>
           !isTestFile(file) && file !== `${EPHEMERAL_MODULE}.ts` && text.includes('runWithEphemeralSource')
       )
-      .map(([file]) => file);
-    expect(callers.map(fromRoot)).toEqual(['shared/secureChannel/testing.ts']);
+      .map(([file]) => fromRoot(file));
+    expect(callers).toEqual(['src/shared/secureChannel/testing.ts']);
   });
 
   it('the public index exposes no way to supply ephemeral keys', () => {

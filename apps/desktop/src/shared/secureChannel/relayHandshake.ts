@@ -103,8 +103,8 @@ export type RelayClientOptions = {
   /** The host key pinned for `hostId`, if any. */
   pinnedHostKey?: Uint8Array;
   /**
-   * Sent (its id, in message 1's cleartext) only when given: pass it while `hostId` is not
-   * pinned, or to retry once after `hostKeyChanged`.
+   * Its id is sent in message 1's cleartext whenever given, and only then. When to pass it is
+   * the caller's policy, not this module's.
    */
   intro?: { introSecretId: string; introSecret: Uint8Array };
   versions?: readonly number[];
