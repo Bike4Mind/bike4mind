@@ -30,18 +30,29 @@ import {
 
 const EMPTY = new Uint8Array(0);
 
+/** `dh(a, b) || dh(c, d)`, wiping the first output if the second fails. */
+function sharedSecrets(first: [Uint8Array, Uint8Array], second: [Uint8Array, Uint8Array]): Uint8Array {
+  const one = dh(...first);
+  try {
+    const two = dh(...second);
+    const both = concatBytes(one, two);
+    zeroize(two);
+    return both;
+  } finally {
+    zeroize(one);
+  }
+}
+
 function sealedKey(
   hostId: string,
-  sharedEphemeral: Uint8Array,
-  sharedStatic: Uint8Array,
+  inputKeyMaterial: Uint8Array,
   ephemeralPublic: Uint8Array,
   hostPublic: Uint8Array,
   recipientPublic: Uint8Array
 ): Uint8Array {
-  const inputKeyMaterial = concatBytes(sharedEphemeral, sharedStatic);
   const info = concatBytes(utf8(SEALED_LABEL), hostIdBytes(hostId), ephemeralPublic, hostPublic, recipientPublic);
   const key = hkdfSha256(inputKeyMaterial, info, KEY_BYTES);
-  zeroize(inputKeyMaterial, sharedEphemeral, sharedStatic);
+  zeroize(inputKeyMaterial);
   return key;
 }
 
@@ -62,8 +73,7 @@ export function sealMessage(options: SealOptions): Uint8Array {
   try {
     const key = sealedKey(
       options.hostId,
-      dh(ephemeral.privateKey, options.recipientPublicKey),
-      dh(host.privateKey, options.recipientPublicKey),
+      sharedSecrets([ephemeral.privateKey, options.recipientPublicKey], [host.privateKey, options.recipientPublicKey]),
       ephemeral.publicKey,
       host.publicKey,
       options.recipientPublicKey
@@ -84,7 +94,10 @@ export type OpenSealedOptions = {
   sealed: Uint8Array;
 };
 
-/** Throws `decryptFailed` for anything not sealed by that host to this recipient, unaltered. */
+/**
+ * Throws `decryptFailed` for any `sealed` bytes not sealed by that host to this recipient,
+ * unaltered. Caller errors (a malformed `hostId` or key) throw as themselves.
+ */
 export function openSealedMessage(options: OpenSealedOptions): Uint8Array {
   if (options.sealed.byteLength < SEALED_OVERHEAD_BYTES) throw new SecureChannelError('decryptFailed');
   const recipient = keyPairFromPrivateKey(options.recipientPrivateKey);
@@ -103,8 +116,7 @@ export function openSealedMessage(options: OpenSealedOptions): Uint8Array {
 function openWith(options: OpenSealedOptions, recipient: KeyPair, ephemeralPublic: Uint8Array): Uint8Array {
   const key = sealedKey(
     options.hostId,
-    dh(recipient.privateKey, ephemeralPublic),
-    dh(recipient.privateKey, options.hostPublicKey),
+    sharedSecrets([recipient.privateKey, ephemeralPublic], [recipient.privateKey, options.hostPublicKey]),
     ephemeralPublic,
     options.hostPublicKey,
     recipient.publicKey

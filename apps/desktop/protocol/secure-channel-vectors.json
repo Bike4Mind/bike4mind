@@ -1097,6 +1097,14 @@
         "error": "malformedRecord"
       },
       {
+        "id": "record-empty-final-after-full",
+        "description": "A full 0x00 record (pattern 0 data) then an empty 0x01 record: a second encoding of a 65,518-byte envelope, refused.",
+        "craftFullContinuationRecords": 1,
+        "craftFinalData": "",
+        "failsAt": 1,
+        "error": "malformedRecord"
+      },
+      {
         "id": "record-envelope-too-large",
         "description": "257 full 0x00 records (data per the envelope pattern, index 0) crafted with the raw send cipher: the 257th takes the envelope past 16 MiB.",
         "craftFullContinuationRecords": 257,

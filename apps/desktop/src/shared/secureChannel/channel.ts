@@ -3,8 +3,9 @@
  * record one Noise transport message, one WebSocket binary message per record.
  *
  * Record plaintext: one header byte (`RECORD_HEADER_MORE` or `RECORD_HEADER_LAST`) then data.
- * Every record but an envelope's last carries exactly `MAX_RECORD_DATA_BYTES` of data, so an
- * envelope has exactly one encoding. Each direction rekeys after every `RECORDS_PER_REKEY`
+ * Every record but an envelope's last carries exactly `MAX_RECORD_DATA_BYTES` of data, and a
+ * last record may be empty only when it is the envelope's only record, so an envelope has exactly
+ * one encoding; the receiver refuses any other. Each direction rekeys after every `RECORDS_PER_REKEY`
  * records, so its key in use is fixed by the record's position alone.
  */
 import {
@@ -124,6 +125,8 @@ export class SecureChannel {
       this.pendingBytes += data.byteLength;
       return null;
     }
+    // An empty final record after a full one would be a second encoding of the same envelope.
+    if (data.byteLength === 0 && this.pending.length > 0) throw new SecureChannelError('malformedRecord');
     if (this.pending.length === 0) return Uint8Array.from(data);
     const envelope = concatBytes(...this.pending, data);
     zeroize(...this.pending);

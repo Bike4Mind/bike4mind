@@ -404,6 +404,10 @@ describe('secure channel vectors', () => {
         deliver = Array.from({ length: failure.craftFullContinuationRecords ?? 0 }, () =>
           clientSend.encryptWithAd(new Uint8Array(0), plaintext)
         );
+        if (failure.craftFinalData !== undefined) {
+          const final = Uint8Array.of(0x01, ...bytes(failure.craftFinalData));
+          deliver.push(clientSend.encryptWithAd(new Uint8Array(0), final));
+        }
       }
       deliver.forEach((record, index) => {
         if (index < failure.failsAt) {

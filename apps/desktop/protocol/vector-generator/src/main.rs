@@ -623,6 +623,7 @@ fn main() {
         json!({ "id": "record-short-continuation", "description": "A 0x00 (more follows) record with one data byte instead of 65,518.", "deliver": [hx(&short_more)], "failsAt": 0, "error": "malformedRecord" }),
         json!({ "id": "record-oversize", "description": "65,536 bytes, one over the Noise message limit: refused before decryption.", "deliverZeroBytesOfLength": 65_536, "failsAt": 0, "error": "malformedRecord" }),
         json!({ "id": "record-undersize", "description": "16 bytes: a tag with no header byte, refused before decryption.", "deliverZeroBytesOfLength": 16, "failsAt": 0, "error": "malformedRecord" }),
+        json!({ "id": "record-empty-final-after-full", "description": "A full 0x00 record (pattern 0 data) then an empty 0x01 record: a second encoding of a 65,518-byte envelope, refused.", "craftFullContinuationRecords": 1, "craftFinalData": "", "failsAt": 1, "error": "malformedRecord" }),
         json!({ "id": "record-envelope-too-large", "description": "257 full 0x00 records (data per the envelope pattern, index 0) crafted with the raw send cipher: the 257th takes the envelope past 16 MiB.", "craftFullContinuationRecords": 257, "failsAt": 256, "error": "envelopeTooLarge" }),
     ];
 

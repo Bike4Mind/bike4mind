@@ -35,7 +35,12 @@ const hostHelloSchema = z.object({
   v: versionSchema,
   hostName: nameSchema,
   introSecretId: idSchema.optional(),
-  intro: z.string().regex(BASE64URL_32_BYTES).optional(),
+  intro: z
+    .string()
+    .regex(BASE64URL_32_BYTES)
+    // The last character carries 2 padding bits; refuse non-zero ones so every platform decodes alike.
+    .refine(value => Buffer.from(value, 'base64url').toString('base64url') === value)
+    .optional(),
 });
 const clientIdentitySchema = z.object({
   deviceId: idSchema,
@@ -82,7 +87,8 @@ function failClosed<T>(handshake: HandshakeState, step: () => T): T {
     return step();
   } catch (error) {
     handshake.destroy();
-    throw error instanceof SecureChannelError ? error : new SecureChannelError('handshakeFailed');
+    // Only protocol failures are SecureChannelErrors; a caller's own error (a wrong-length secret) passes through.
+    throw error;
   }
 }
 

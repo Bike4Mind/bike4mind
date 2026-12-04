@@ -75,7 +75,9 @@ export class CipherState {
   /** Section 4.2 default `REKEY`: the first 32 bytes of encrypting 32 zero bytes at nonce 2^64-1. The nonce is kept. */
   rekey(): void {
     if (this.key === null) throw new SecureChannelError('closed');
-    const next = aeadEncrypt(this.key, MAX_NONCE, EMPTY, new Uint8Array(KEY_BYTES)).slice(0, KEY_BYTES);
+    const block = aeadEncrypt(this.key, MAX_NONCE, EMPTY, new Uint8Array(KEY_BYTES));
+    const next = block.slice(0, KEY_BYTES);
+    zeroize(block);
     zeroize(this.key);
     this.key = next;
   }

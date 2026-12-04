@@ -5,7 +5,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { expect } from 'vitest';
 import { SecureChannel } from '../channel';
 import type { SecureChannelErrorCode } from '../errors';
 import { CipherState, HandshakeState } from '../noise';
@@ -123,6 +122,8 @@ export type RecordFailure = {
   deliver?: string[];
   deliverZeroBytesOfLength?: number;
   craftFullContinuationRecords?: number;
+  /** Data (hex) of one `0x01` record crafted after the continuation records. */
+  craftFinalData?: string;
   failsAt: number;
   error: SecureChannelErrorCode;
 };
@@ -163,9 +164,10 @@ export const text = (value: string): string => Buffer.from(value, 'hex').toStrin
 
 /** Envelope `index`'s bytes: byte `i` is `(i + 7 * index) mod 251`. */
 export function envelopeBytes(length: number, index: number): Uint8Array {
-  const out = new Uint8Array(length);
-  for (let i = 0; i < length; i++) out[i] = (i + 7 * index) % 251;
-  return out;
+  const cycle = Buffer.alloc(251);
+  for (let i = 0; i < cycle.length; i++) cycle[i] = (i + 7 * index) % 251;
+  // fill() repeats the 251-byte cycle natively; a per-byte loop over 16 MiB is slow.
+  return new Uint8Array(Buffer.alloc(length).fill(cycle));
 }
 
 /** SHA-256 over each record as `u32 big-endian length || record`. */
@@ -226,8 +228,10 @@ export function sendRekeyRecord(client: SecureChannel, host: SecureChannel, inde
   const envelope = Buffer.alloc(8);
   envelope.writeBigUInt64BE(BigInt(index));
   const records = client.encryptEnvelope(envelope);
-  expect(records).toHaveLength(1);
   const received = host.decryptRecord(records[0]);
-  expect(received && Buffer.compare(received, envelope)).toBe(0);
+  // A plain throw, not expect(): this runs 131k times in the full rekey test.
+  if (records.length !== 1 || !received || Buffer.compare(received, envelope) !== 0) {
+    throw new Error(`rekey envelope ${index} did not round-trip as one record`);
+  }
   return records[0];
 }

@@ -21,7 +21,8 @@ function failClosed<T>(handshake: HandshakeState, step: () => T): T {
     return step();
   } catch (error) {
     handshake.destroy();
-    throw error instanceof SecureChannelError ? error : new SecureChannelError('handshakeFailed');
+    // Only protocol failures are SecureChannelErrors; a caller's own error (a wrong-length secret) passes through.
+    throw error;
   }
 }
 

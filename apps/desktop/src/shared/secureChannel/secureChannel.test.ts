@@ -92,6 +92,15 @@ describe('relay handshake', () => {
     expect(result.hostStaticKey).toEqual(hostKeys.publicKey);
   });
 
+  it('passes a caller error through instead of reporting it as a protocol failure', () => {
+    const { host: hostKeys, newClient, newHost } = parties();
+    const client = newClient({ pinnedHostKey: undefined, intro: { introSecretId: 'i', introSecret: random(16) } });
+    const host = newHost();
+    host.readClientHello(client.writeHello());
+    const message2 = host.writeHostHello(computeIntro(random(32), HOST_ID, hostKeys.publicKey));
+    expect(() => client.readHostHello(message2)).toThrow(TypeError);
+  });
+
   it('refuses calls out of order and stays failed afterwards', () => {
     const { newHost } = parties();
     const host = newHost();
