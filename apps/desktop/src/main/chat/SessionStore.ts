@@ -88,14 +88,14 @@ export function deriveTitle(prompt: string): string {
 }
 
 /**
- * A session file as it is stored, which carries two fields the rest of the app never sees.
+ * A session file as it is stored, which carries a field the rest of the app never sees.
  *
  * `approvalModeLaunch` stamps a 'full' approval mode with the run of the app that chose it.
  * A file written by an earlier run reads back as 'ask' - see `normalizeApprovalMode`.
- * `orchestrateLaunch` does the same for `orchestrate`, which also lifts a gate (on spawning), so
- * it lasts one run of the app as 'full' does and reads back as off after a relaunch.
+ * `orchestrate` is not stamped: it stays on across relaunches until the user turns it off. Older
+ * files may still carry an `orchestrateLaunch` stamp, which is ignored and dropped on the next write.
  */
-type StoredSession = ChatSession & { approvalModeLaunch?: string; orchestrateLaunch?: string };
+type StoredSession = ChatSession & { approvalModeLaunch?: string };
 
 /**
  * The approval mode a stored session actually gets, which is not always the one on disk.
@@ -152,7 +152,7 @@ export interface CreateOptions {
  */
 const SUMMARY_INDEX = '.summary-index';
 // Bump whenever summarizeSession derives a field differently, or cached summaries keep the old value.
-const SUMMARY_INDEX_VERSION = 8;
+const SUMMARY_INDEX_VERSION = 9;
 /** Per-session write records (see tools/sessionScripts), in a folder `list` skips as it is not a `.json` name. */
 const SESSION_WRITES = '.session-writes';
 /** Per-session "Allow in this chat" records (see tools/chatAllowances), likewise skipped by `list`. */
@@ -1113,9 +1113,9 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
       if (parsed.version !== SUMMARY_INDEX_VERSION || parsed.defaults !== this.summaryDefaults()) return index;
       for (const [id, entry] of Object.entries(parsed.entries ?? {})) {
         if (!isValidSessionId(id) || !entry?.summary || typeof entry.size !== 'number') continue;
-        // 'full' and orchestrate are scoped to the launch that chose them (see StoredSession), so
-        // a summary carrying either from an earlier run is stale by definition.
-        if (entry.summary.approvalMode === 'full' || entry.summary.orchestrate) continue;
+        // 'full' is scoped to the launch that chose it (see StoredSession), so a summary carrying
+        // it from an earlier run is stale by definition.
+        if (entry.summary.approvalMode === 'full') continue;
         index.set(id, entry);
       }
     } catch {
@@ -2127,13 +2127,6 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
       if (!result.success && parsed[field] !== undefined)
         console.warn(`Dropping unreadable ${field} from session ${parsed.id ?? id}.`);
     }
-    // A root's snapshot is only reused while its orchestrate flag is; workers keep theirs. A budgeted
-    // run's policy outlives the flag: it holds the run's identity, budget and pause, which a
-    // relaunch must not reset (only permission to spawn expires).
-    const orchestrateExpired =
-      parsed.orchestrate === true &&
-      (parsed as StoredSession).orchestrateLaunch !== this.launchId &&
-      !(orchestrationPolicy.success && orchestrationPolicy.data.budgetCredits !== undefined);
     // Absolute only: a relative entry would resolve against wherever the app was launched from.
     const grantedDirectories = Array.isArray(parsed.grantedDirectories)
       ? parsed.grantedDirectories.filter((entry): entry is string => typeof entry === 'string' && isAbsolute(entry))
@@ -2167,9 +2160,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
         ? { titleSource: parsed.titleSource }
         : {}),
       ...(parsed.pinned ? { pinned: true } : {}),
-      ...(parsed.orchestrate === true && (parsed as StoredSession).orchestrateLaunch === this.launchId
-        ? { orchestrate: true }
-        : {}),
+      ...(parsed.orchestrate === true ? { orchestrate: true } : {}),
       // A file from before `orchestrator` existed still says it was orchestrating when it was last written.
       ...(parsed.orchestrator === true || parsed.orchestrate === true ? { orchestrator: true } : {}),
       ...(parsed.orchestratorLabel === 'on' || parsed.orchestratorLabel === 'off'
@@ -2177,9 +2168,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
         : {}),
       ...(parsed.archived ? { archived: true } : {}),
       ...(parsed.historyEnabled ? { historyEnabled: true } : {}),
-      ...(orchestrationPolicy.success && !(orchestrateExpired && !origin)
-        ? { orchestrationPolicy: orchestrationPolicy.data }
-        : {}),
+      ...(orchestrationPolicy.success ? { orchestrationPolicy: orchestrationPolicy.data } : {}),
       ...(workerSelection.success ? { workerSelection: workerSelection.data } : {}),
       ...(workerTask.success ? { workerTask: workerTask.data } : {}),
       ...(origin ? { origin } : {}),
@@ -2201,7 +2190,6 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     const record: StoredSession = {
       ...session,
       ...(session.approvalMode === 'full' ? { approvalModeLaunch: this.launchId } : {}),
-      ...(session.orchestrate ? { orchestrateLaunch: this.launchId } : {}),
     };
     await mkdir(directory, { recursive: true });
     // Write-then-rename, as the auth vault does: a crash mid-write would otherwise truncate a

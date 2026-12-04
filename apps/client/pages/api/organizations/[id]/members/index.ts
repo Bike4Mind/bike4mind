@@ -10,6 +10,7 @@ import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrinc
 import { withTransaction } from '@bike4mind/db-core';
 import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
 import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
+import { dataLakeGrantOfferRepository } from '@bike4mind/database/models/ai/DataLakeGrantOfferModel';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { BadRequestError, ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
@@ -130,6 +131,7 @@ const handler = baseApi()
             groups: groupRepository,
             dataLakes: dataLakeRepository,
             dataLakeAccessGrants: dataLakeAccessGrantRepository,
+            grantOffers: dataLakeGrantOfferRepository,
             userApiKeys: userApiKeyRepository,
             publishedArtifacts: publishedArtifactRepository,
             ...lakeConfigAuditDb,

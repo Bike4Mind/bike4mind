@@ -97,6 +97,7 @@ vi.mock('@bike4mind/database', () => ({
   projectRepository: {},
   sessionRepository: {},
   dataLakeAccessGrantRepository: {},
+  dataLakeGrantOfferRepository: {},
   lakeConfigChangeEventRepository: {},
   adminSettingsRepository: {},
 }));

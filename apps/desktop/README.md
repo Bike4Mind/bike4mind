@@ -981,8 +981,8 @@ message cannot authorize a permission, model, or spending increase.
 
 Automatic upgrades are unavailable until shared root-budget admission is connected. This
 release does not enforce a root spending cap or reconcile total orchestration cost. Contract,
-selection, pending decision, evidence and attempt lineage survive restart; as before,
-Orchestrate itself requires re-enabling after relaunch.
+selection, pending decision, evidence and attempt lineage survive restart, and
+Orchestrate stays on until the user turns it off.
 
 If a configured model disappears, becomes unavailable or lacks required capabilities, explicit
 role-routed work blocks before starting; no more expensive or hosted replacement is selected.

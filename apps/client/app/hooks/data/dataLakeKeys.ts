@@ -66,6 +66,10 @@ export const dataLakeKeys = {
    * together, and an accept/decline invalidates this key explicitly.
    */
   ownershipOffers: ['data-lakes', 'ownership-offers'] as const,
+  /** The caller's own pending access offers and grant notices (GET /api/data-lakes/grant-offers). */
+  grantOffers: ['data-lakes', 'grant-offers'] as const,
+  /** One lake's access offers awaiting recipients (GET /api/data-lakes/:id/grant-offers). */
+  lakeGrantOffers: (dataLakeId: string) => ['data-lakes', 'lake-grant-offers', dataLakeId] as const,
   /** One page-set of the public-lake discovery catalog, per search term. */
   public: (search: string) => ['data-lakes', 'public', { search }] as const,
   /** Every search's Discover catalog: what a follow or unfollow invalidates. */

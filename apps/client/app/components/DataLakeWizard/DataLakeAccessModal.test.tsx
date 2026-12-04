@@ -11,6 +11,8 @@ const downloadCsv = vi.fn();
 const transferMutate = vi.fn();
 const cancelOfferMutate = vi.fn();
 const grantMutate = vi.fn();
+const refetchGrantOffers = vi.fn();
+let grantOffersError = false;
 /** `mutateAsync`, because the confirm dialog awaits the DELETE to decide whether to close. */
 const revokeMutate = vi.fn();
 const mockState: {
@@ -37,6 +39,13 @@ vi.mock('@client/app/hooks/data/dataLakes', () => ({
   useLakeOwnershipCandidates: () => mockState.candidates,
   useTransferLakeOwnership: () => ({ mutateAsync: transferMutate, isPending: false }),
   useCancelLakeOwnershipOffer: () => ({ mutateAsync: cancelOfferMutate, isPending: false }),
+  useLakePendingGrantOffers: () => ({
+    data: [],
+    isError: grantOffersError,
+    isFetching: false,
+    refetch: refetchGrantOffers,
+  }),
+  useCancelLakeGrantOffer: () => ({ mutate: vi.fn(), isPending: false }),
   useGrantLakeAccess: () => ({ mutateAsync: grantMutate, isPending: false }),
   useRevokeLakeAccess: () => ({
     mutateAsync: revokeMutate,
@@ -122,6 +131,7 @@ const loaded = (view: LakeAccessViewWithAdminBypass, canTransferOwnership = fals
 
 beforeEach(() => {
   vi.clearAllMocks();
+  grantOffersError = false;
   user = userEvent.setup({ delay: null });
   mockState.revokePending = false;
   mockState.revokeVariables = undefined;
@@ -133,6 +143,16 @@ beforeEach(() => {
 });
 
 describe('DataLakeAccessModal', () => {
+  it('shows failed pending-offer reads with a retry instead of hiding the section', async () => {
+    grantOffersError = true;
+    render(<DataLakeAccessModal lake={lake} onClose={vi.fn()} />, { wrapper: Wrapper });
+    expect(screen.getByTestId('datalake-access-pending-offers-error')).toHaveTextContent(
+      'Could not load pending access offers'
+    );
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetchGrantOffers).toHaveBeenCalledOnce();
+  });
+
   it('is closed when no lake is passed', () => {
     render(<DataLakeAccessModal lake={null} onClose={vi.fn()} />, { wrapper: Wrapper });
     expect(screen.queryByTestId('datalake-access-modal')).not.toBeInTheDocument();

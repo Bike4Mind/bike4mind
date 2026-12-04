@@ -40,6 +40,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ requireFeatureEnabled: () => () => {} }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: repos.toAccessContext }));
+vi.mock('@server/utils/dataLakeGrantOfferNotifier', () => ({ sendLakeGrantOfferEmail: vi.fn() }));
 vi.mock('@bike4mind/database', () => ({
   withTransaction: (fn: () => unknown) => fn(),
   dataLakeRepository: { findById: repos.findById, findBySlug: repos.findBySlug, update: repos.updateLake },
@@ -51,6 +52,12 @@ vi.mock('@bike4mind/database', () => ({
     removeGrant: repos.removeGrant,
   },
   userRepository: { findAllByEmailsOrUsernames: repos.findAllByEmailsOrUsernames },
+  // The recipient is a member of the lake's org, so every grant here lands instantly rather than as an offer.
+  organizationRepository: { findMembershipOrgIds: vi.fn().mockResolvedValue(['org-1']) },
+  dataLakeGrantOfferRepository: {
+    findPendingFor: vi.fn().mockResolvedValue(null),
+    resolve: vi.fn().mockResolvedValue(null),
+  },
   lakeConfigChangeEventRepository: { record: repos.record },
   adminSettingsRepository: {
     findBySettingNames: vi.fn().mockResolvedValue([]),
@@ -75,7 +82,7 @@ import handler from '../grants';
 
 const OWNER = 'owner-1';
 const CURATOR = 'curator-1';
-const LAKE = { id: 'lake-oid-1', slug: 'my-lake', createdByUserId: OWNER, organizationId: undefined };
+const LAKE = { id: 'lake-oid-1', slug: 'my-lake', createdByUserId: OWNER, organizationId: 'org-1' };
 
 const makeRes = () => {
   const json = vi.fn();

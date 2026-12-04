@@ -312,17 +312,40 @@ describe('SessionStore', () => {
       expect((await store.list())[0]).not.toHaveProperty('orchestrate');
     });
 
-    it('drops the flag on a relaunch, as full access is dropped, from the file and the cached summary', async () => {
+    it('keeps the flag on across a relaunch, in the file and the cached summary', async () => {
       const { id } = await store.create();
       await store.setOrchestrate(id, true);
-      // Caches the flagged summary in the index the next launch would read.
+      // Caches the flagged summary in the index the next launch reads.
       expect((await store.list())[0]).toMatchObject({ orchestrate: true });
+      expect(JSON.parse(await readFile(join(directory, `${id}.json`), 'utf8'))).not.toHaveProperty('orchestrateLaunch');
+
+      const relaunched = new SessionStore(directory, MODEL, 'next-launch');
+      expect(await relaunched.get(id)).toMatchObject({ orchestrate: true });
+      expect((await relaunched.list())[0]).toMatchObject({ orchestrate: true });
+    });
+
+    it('persists Orchestrate turned off across a relaunch', async () => {
+      const { id } = await store.create();
+      await store.setOrchestrate(id, true);
+      await store.setOrchestrate(id, false);
+      await store.list();
 
       const relaunched = new SessionStore(directory, MODEL, 'next-launch');
       expect(await relaunched.get(id)).not.toHaveProperty('orchestrate');
       expect((await relaunched.list())[0]).not.toHaveProperty('orchestrate');
-      expect(await relaunched.setOrchestrate(id, true)).toMatchObject({ orchestrate: true });
-      expect(await relaunched.get(id)).toMatchObject({ orchestrate: true });
+    });
+
+    it('never gives a spawned child the flag, before or after a relaunch', async () => {
+      const parent = await store.create();
+      await store.setOrchestrate(parent.id, true);
+      const child = await store.create(MODEL, {
+        origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'Brief' },
+      });
+      expect(await store.get(child.id)).not.toHaveProperty('orchestrate');
+
+      const relaunched = new SessionStore(directory, MODEL, 'next-launch');
+      expect(await relaunched.get(parent.id)).toMatchObject({ orchestrate: true });
+      expect(await relaunched.get(child.id)).not.toHaveProperty('orchestrate');
     });
 
     it('reads a session and a cached summary written before the flag existed as not orchestrating', async () => {
@@ -340,23 +363,23 @@ describe('SessionStore', () => {
       await store.list();
 
       const relaunched = new SessionStore(directory, MODEL, 'next-launch');
-      expect(await relaunched.get(id)).toMatchObject({ orchestrator: true });
-      expect(await relaunched.get(id)).not.toHaveProperty('orchestrate');
+      expect(await relaunched.get(id)).toMatchObject({ orchestrate: true, orchestrator: true });
       expect((await relaunched.list())[0]).toMatchObject({ orchestrator: true });
 
       expect(await relaunched.setOrchestrate(id, false)).not.toHaveProperty('orchestrator');
       expect(JSON.parse(await readFile(join(directory, `${id}.json`), 'utf8'))).not.toHaveProperty('orchestrator');
     });
 
-    it('marks a session saved by an earlier launch with Orchestrate on, before the mark existed', async () => {
+    it('reads a file stamped by an earlier launch as orchestrating, and drops the stamp on the next write', async () => {
       const { id } = await store.create();
       const path = join(directory, `${id}.json`);
       const legacy = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
       await writeFile(path, JSON.stringify({ ...legacy, orchestrate: true, orchestrateLaunch: 'old-launch' }), 'utf8');
 
       const relaunched = new SessionStore(directory, MODEL, 'next-launch');
-      expect(await relaunched.get(id)).toMatchObject({ orchestrator: true });
-      expect(await relaunched.get(id)).not.toHaveProperty('orchestrate');
+      expect(await relaunched.get(id)).toMatchObject({ orchestrate: true, orchestrator: true });
+      await relaunched.setPinned(id, true);
+      expect(JSON.parse(await readFile(path, 'utf8'))).not.toHaveProperty('orchestrateLaunch');
     });
 
     it('returns null for a session that does not exist', async () => {
@@ -1499,7 +1522,7 @@ describe('orchestration', () => {
     expect(await store.getRolePolicy()).toEqual(inheritancePolicy());
   });
 
-  it('drops a root policy snapshot when orchestrate expires on restart, keeping a worker policy', async () => {
+  it('keeps a root policy snapshot and its orchestrate flag across a restart, and a worker policy', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'b4m-policy-reseed-'));
     const first = new SessionStore(directory, 'planner', 'launch-one');
     const policy = inheritancePolicy();
@@ -1515,12 +1538,14 @@ describe('orchestration', () => {
     expect((await same.get(root.id))?.orchestrationPolicy?.rootRunId).toBe('run-one');
     const restarted = new SessionStore(directory, 'planner', 'launch-two');
     const reloaded = await restarted.get(root.id);
-    expect(reloaded?.orchestrate).toBeUndefined();
-    expect(reloaded?.orchestrationPolicy).toBeUndefined();
-    expect((await restarted.get(child.id))?.orchestrationPolicy?.rootRunId).toBe('run-one');
+    expect(reloaded?.orchestrate).toBe(true);
+    expect(reloaded?.orchestrationPolicy?.rootRunId).toBe('run-one');
+    const reloadedChild = await restarted.get(child.id);
+    expect(reloadedChild?.orchestrationPolicy?.rootRunId).toBe('run-one');
+    expect(reloadedChild).not.toHaveProperty('orchestrate');
   });
 
-  it('keeps a budgeted root policy, with its pause, when orchestrate expires on restart', async () => {
+  it('keeps a budgeted root policy, with its pause, and its orchestrate flag across a restart', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'b4m-policy-budget-'));
     const first = new SessionStore(directory, 'planner', 'launch-one');
     const budgeted = {
@@ -1535,7 +1560,7 @@ describe('orchestration', () => {
     await first.setOrchestrate(root.id, true);
 
     const reloaded = await new SessionStore(directory, 'planner', 'launch-two').get(root.id);
-    expect(reloaded?.orchestrate).toBeUndefined();
+    expect(reloaded?.orchestrate).toBe(true);
     expect(reloaded?.orchestrationPolicy).toEqual(budgeted);
   });
 
