@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,6 +40,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -184,20 +187,26 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
                         modifier = Modifier.testTag("chat-composer-agent-toggle"),
                     )
                 }
+                val canSend = !state.sending && !agentRunWithFiles && fileIds != null && (draft.text.isNotBlank() || attachments.isNotEmpty())
+                // The Send button and the keyboard's Send key share this, so both honor canSend.
+                val send = {
+                    if (canSend) {
+                        // A turn needs words; files sent on their own go out named.
+                        val message = draft.text.ifBlank { attachedMessage }
+                        val sentFileIds = fileIds.orEmpty()
+                        model.controller.send(message, sentFileIds) { model.attachments.clear(sentFileIds) }
+                        draft = TextFieldValue()
+                    }
+                }
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it },
                     modifier = Modifier.weight(1f).focusRequester(composer).testTag("chat-composer-field"),
                     placeholder = { Text(stringResource(if (state.sendsAsAgentRun) R.string.chat_agent_placeholder else R.string.chat_message_placeholder)) },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { send() }),
                 )
-                val canSend = !state.sending && !agentRunWithFiles && fileIds != null && (draft.text.isNotBlank() || attachments.isNotEmpty())
-                Button(modifier = Modifier.testTag("chat-composer-send"), enabled = canSend, onClick = {
-                    // A turn needs words; files sent on their own go out named.
-                    val message = draft.text.ifBlank { attachedMessage }
-                    val sentFileIds = fileIds.orEmpty()
-                    model.controller.send(message, sentFileIds) { model.attachments.clear(sentFileIds) }
-                    draft = TextFieldValue()
-                }) {
+                Button(modifier = Modifier.testTag("chat-composer-send"), enabled = canSend, onClick = send) {
                     Text(stringResource(R.string.chat_send))
                 }
             }
