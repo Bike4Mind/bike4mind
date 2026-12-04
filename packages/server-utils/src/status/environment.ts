@@ -12,11 +12,13 @@ import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { assertUrlAllowed, fetchPinned } from '../utils/ssrfProtection';
 import { Config } from '../utils/config';
 import { getMailConfigStatus, isUnauthenticatedSmtpRelay, statusTransportKind } from '../utils/mailer/configStatus';
-import { statusSiteOrigin } from './config';
+import { statusSiteConfigured, statusSiteOrigin } from './config';
 import { readGenerationJobCounts } from './probes/generationJobs';
 import { createSmtpVerifier, readSesAccount } from './probes/mailTransport';
 import { configuredSignInStrategies } from './derive';
 import { createMongoPublisher } from './publish/mongoPublisher';
+import { createS3Publisher } from './publish/s3Publisher';
+import { createMongoSyncState } from './publish/s3SyncState';
 import type { StatusPublisher } from './publish/types';
 import {
   collectStatusDefinitions,
@@ -144,6 +146,25 @@ const vendorFetch: typeof fetch = async (input, init) => {
   return fetchPinned(url, { ...init, redirect: 'manual' });
 };
 
+const s3PublisherCache = new Map<string, StatusPublisher>();
+
+/** Test seam: forgets the publishers, and with them their clients. */
+export const resetS3Publishers = (): void => s3PublisherCache.clear();
+
+/** The S3 publisher exists only with a status site, its bucket and the bucket's region all set; one per process, so its client is reused across ticks. */
+export function s3Publishers(env: NodeJS.ProcessEnv = process.env): StatusPublisher[] {
+  const bucket = env.STATUS_SNAPSHOT_BUCKET?.trim();
+  const region = env.STATUS_SNAPSHOT_REGION?.trim();
+  if (!bucket || !region || !statusSiteConfigured(env)) return [];
+  const cacheKey = JSON.stringify([bucket, region]);
+  let publisher = s3PublisherCache.get(cacheKey);
+  if (!publisher) {
+    publisher = createS3Publisher({ bucket, region, state: createMongoSyncState() });
+    s3PublisherCache.set(cacheKey, publisher);
+  }
+  return [publisher];
+}
+
 /** The deployed environment's inputs. `appUrl` overrides APP_URL for a run from a local script. */
 export function createStatusEnvironment(options: { appUrl?: string } = {}): StatusEnvironment {
   const selfHost = process.env.B4M_SELF_HOST === 'true';
@@ -221,7 +242,7 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
     },
 
     page,
-    publishers: () => [createMongoPublisher()],
+    publishers: () => [createMongoPublisher(), ...s3Publishers()],
 
     async publishRuntime() {
       return {

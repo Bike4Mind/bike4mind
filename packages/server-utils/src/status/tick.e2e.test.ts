@@ -21,12 +21,20 @@ import { publishNow } from './incidents';
 import { acquireProbeLease, acquirePublishLease, ensureRunState, releaseLease } from './leases';
 import type { StatusMetricDatum, StatusMetricSink } from './metrics';
 import { createMongoPublisher } from './publish/mongoPublisher';
+import { createS3Publisher } from './publish/s3Publisher';
+import { createMongoSyncState } from './publish/s3SyncState';
 import { PublishDeadlineError, type PublishBatch, type PublishContext, type StatusPublisher } from './publish/types';
 import type { CollectedStatusDefinitions, ProbeResult, StatusComponentDefinition, StatusProbe } from './registry';
 import { needsFullRun } from './snapshot';
 import { runStatusTick, type TickDeps, type TickInput } from './tick';
 
 vi.mock('../utils/config', () => ({ Config: { STAGE: 'test' } }));
+
+const s3Send = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/fab-pipeline', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/fab-pipeline')>()),
+  createS3Client: () => ({ send: s3Send }),
+}));
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -542,6 +550,100 @@ describe('publishing', () => {
 
     expect(await storedFile('incidents/abcdefghij.json')).toBeNull();
     expect((await storedFile('incidents.json'))?.incidents).toEqual([]);
+  });
+});
+
+describe('S3 publisher catch-up', () => {
+  const s3Keys = () => s3Send.mock.calls.map(([command]) => String(command.input.Key).replace(/^data\/v1\//, ''));
+  const publishers = () => [
+    createMongoPublisher(),
+    createS3Publisher({ bucket: 'sentinel-bucket', region: 'test-region-1', state: createMongoSyncState() }),
+  ];
+
+  beforeEach(() => {
+    s3Send.mockReset();
+    s3Send.mockResolvedValue({});
+  });
+
+  it('completes the per-incident objects on the next publish after the S3 write failed and Mongo succeeded', async () => {
+    await StatusIncident.create(incident());
+    await settleIncidents();
+    s3Send.mockRejectedValueOnce(new Error('unavailable'));
+
+    await expect(run({}, { publishers: publishers() })).rejects.toThrow('unavailable');
+    expect(await storedFile('incidents/abcdefghij.json')).not.toBeNull();
+
+    s3Send.mockClear();
+    advance(60_000);
+    await run({}, { publishers: publishers() });
+    expect(s3Keys()).toEqual(
+      expect.arrayContaining(['incidents/abcdefghij.json', 'archive/2026.json', 'incidents.json', 'summary.json'])
+    );
+    expect(s3Keys().slice(-2)).toEqual(['summary.json', 'status.json']);
+
+    s3Send.mockClear();
+    advance(60_000);
+    await run({}, { publishers: publishers() });
+    expect(s3Keys()).toEqual(['summary.json', 'status.json']);
+  });
+
+  it('deletes the object of an incident retracted while S3 was failing on a later publish', async () => {
+    await StatusIncident.create(incident());
+    await run({}, { publishers: publishers() });
+    expect(s3Keys()).toContain('incidents/abcdefghij.json');
+
+    await StatusIncident.updateOne(
+      { publicId: 'abcdefghij' },
+      { $set: { retracted: { at: now, by: 'admin-1', reason: 'Posted in error.' } } }
+    );
+    s3Send.mockClear();
+    s3Send.mockRejectedValue(new Error('unavailable'));
+    advance(60_000);
+    await expect(run({}, { publishers: publishers() })).rejects.toThrow('unavailable');
+    expect(await storedFile('incidents/abcdefghij.json')).toBeNull();
+
+    s3Send.mockReset();
+    s3Send.mockResolvedValue({});
+    advance(60_000);
+    await run({}, { publishers: publishers() });
+    const deleted = s3Send.mock.calls
+      .filter(([command]) => command.constructor.name === 'DeleteObjectCommand')
+      .map(([command]) => command.input.Key);
+    expect(deleted).toEqual(['data/v1/archive/2026.json', 'data/v1/incidents/abcdefghij.json']);
+  });
+
+  it('keeps etags with dotted keys in Mongo, ignores an older seq and reads empty for another bucket', async () => {
+    const state = createMongoSyncState();
+    const at = new Date('2026-03-10T12:00:00Z');
+    await state.save(
+      'sentinel-bucket',
+      { syncedAt: at, etags: new Map([['incidents/abcdefghij.json', 'etag-new']]) },
+      10
+    );
+    await state.save(
+      'sentinel-bucket',
+      { syncedAt: null, etags: new Map([['incidents/abcdefghij.json', 'etag-old']]) },
+      5
+    );
+
+    const read = await state.read('sentinel-bucket');
+    expect(read.syncedAt).toEqual(at);
+    expect([...read.etags]).toEqual([['incidents/abcdefghij.json', 'etag-new']]);
+    expect(await state.read('other-sentinel-bucket')).toMatchObject({ syncedAt: null, etags: new Map() });
+
+    await state.save('sentinel-bucket', { syncedAt: at, etags: new Map() }, 11);
+    expect((await state.read('sentinel-bucket')).etags.size).toBe(0);
+  });
+
+  it('writes every file when the publisher is enabled after Mongo has been publishing', async () => {
+    await StatusIncident.create(incident());
+    await settleIncidents();
+    await run({}, { publishers: [createMongoPublisher()] });
+    advance(60_000);
+
+    await run({}, { publishers: publishers() });
+
+    expect(s3Keys()).toEqual(expect.arrayContaining(['incidents/abcdefghij.json', 'incidents.json', 'uptime.json']));
   });
 });
 
