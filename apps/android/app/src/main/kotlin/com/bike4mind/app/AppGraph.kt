@@ -1,6 +1,7 @@
 package com.bike4mind.app
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
@@ -15,6 +16,8 @@ import com.bike4mind.app.push.AgentRunNotifications
 import com.bike4mind.app.push.FcmClient
 import com.bike4mind.app.push.SharedPreferencesPushTokenMemory
 import com.bike4mind.app.storage.KeystoreTokenStore
+import com.bike4mind.app.widgets.GlanceWidgetUpdater
+import com.bike4mind.app.widgets.HomeWidgets
 import com.bike4mind.client.apis.AIApi
 import com.bike4mind.client.apis.AccountApi
 import com.bike4mind.client.apis.ArtifactsApi
@@ -30,15 +33,9 @@ import com.bike4mind.kit.account.StepUpController
 import com.bike4mind.kit.account.StepUpWire
 import com.bike4mind.kit.agents.AgentRunMonitor
 import com.bike4mind.kit.agents.AgentRunService
+import com.bike4mind.kit.agents.AgentRunTrackers
 import com.bike4mind.kit.agents.AgentRunWire
 import com.bike4mind.kit.approvals.PendingActionWire
-import com.bike4mind.kit.capture.CaptureEngine
-import com.bike4mind.kit.capture.CaptureJobStore
-import com.bike4mind.kit.capture.CaptureWire
-import com.bike4mind.kit.capture.ComposerAttachments
-import com.bike4mind.kit.capture.TranscriptionWire
-import com.bike4mind.kit.capture.TurnSender
-import com.bike4mind.kit.capture.VoiceDictation
 import com.bike4mind.kit.artifacts.ArtifactDetailController
 import com.bike4mind.kit.artifacts.ArtifactDocuments
 import com.bike4mind.kit.artifacts.ArtifactListController
@@ -53,6 +50,13 @@ import com.bike4mind.kit.briefs.BriefWire
 import com.bike4mind.kit.briefs.BusyBlockBriefController
 import com.bike4mind.kit.briefs.BusyBlockSyncer
 import com.bike4mind.kit.briefs.BusyBlocksWire
+import com.bike4mind.kit.capture.CaptureEngine
+import com.bike4mind.kit.capture.CaptureJobStore
+import com.bike4mind.kit.capture.CaptureWire
+import com.bike4mind.kit.capture.ComposerAttachments
+import com.bike4mind.kit.capture.TranscriptionWire
+import com.bike4mind.kit.capture.TurnSender
+import com.bike4mind.kit.capture.VoiceDictation
 import com.bike4mind.kit.chat.ChatController
 import com.bike4mind.kit.chat.ChatSendWire
 import com.bike4mind.kit.chat.LiveChatBackend
@@ -86,15 +90,19 @@ import com.bike4mind.kit.studio.RegionEditController
 import com.bike4mind.kit.studio.StudioCreateController
 import com.bike4mind.kit.studio.StudioModelCatalog
 import com.bike4mind.kit.studio.StudioWire
+import com.bike4mind.kit.widgets.PendingDecisionsWire
+import com.bike4mind.kit.widgets.WidgetSnapshotRecorder
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.websocket.WebSockets
+import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -161,8 +169,20 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     private val agentRunScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val agentRunApi = AgentRunWire(environment, http)
     private val agentRunNotifications = AgentRunNotifications(appContext)
-    private val agentRunMonitor = AgentRunMonitor(agentRunApi, agentRunNotifications, agentRunScope)
-    private val agentRuns = AgentRunService(agentRunApi, agentRunNotifications, agentRunMonitor)
+
+    /** What the home-screen widgets show (widgets/HomeWidgets.kt), written as the app learns it. */
+    val widgets = WidgetSnapshotRecorder(HomeWidgets.store(appContext), GlanceWidgetUpdater(appContext)) { message, failure ->
+        Log.w("B4MWidgets", message, failure)
+    }
+    private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pendingDecisions = PendingDecisionsWire(environment, http)
+    private val agentRunTracker = AgentRunTrackers(agentRunNotifications, widgets)
+    private val agentRunMonitor = AgentRunMonitor(agentRunApi, agentRunTracker, agentRunScope)
+    private val agentRuns = AgentRunService(agentRunApi, agentRunTracker, agentRunMonitor)
+
+    init {
+        widgetScope.launch { widgets.clearRunning() }
+    }
 
     // Presigned storage URLs carry their own signature; a bearer token or the identity headers would break it.
     private val storageHttp = HttpClient(engine)
@@ -260,7 +280,41 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         studioModels.invalidate()
         generationReset.await()
         mediaImages.clear()
-        withContext(Dispatchers.IO) { mediaExports.deleteRecursively() }
+        withContext(Dispatchers.IO) {
+            mediaExports.deleteRecursively()
+            widgets.signOut()
+        }
+    }
+
+    /** Re-reads the balance and the decisions waiting for the widgets; on every foreground while signed in. */
+    fun refreshWidgets() {
+        widgetScope.launch {
+            if (session.accessToken() == null) return@launch
+            widgetRead("credits") { widgets.recordCredits(accountApi.getCreditBalance().requireBody().balance.toDouble()) }
+            widgetRead("pending decisions") { widgets.recordPendingDecisions(pendingDecisions.count()) }
+        }
+    }
+
+    /** The gallery's newest image, for the latest-creation widget; its tile thumbnail is reused. */
+    fun publishLatestImage(item: MediaItem) {
+        widgetScope.launch {
+            if (widgets.hasLatestGeneration(item.id)) return@launch
+            val jpeg = mediaImages.thumbnail(item)?.let { bitmap ->
+                ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, WIDGET_JPEG_QUALITY, it) }.toByteArray()
+            }
+            widgets.recordLatestGeneration(item.id, item.displayTitle ?: item.fileName, item.createdAt.toEpochMilli(), jpeg)
+        }
+    }
+
+    private suspend fun widgetRead(what: String, read: suspend () -> Unit) {
+        try {
+            read()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            // The widget keeps its last value; approvals in it still lapse on the widget's own clock.
+            Log.w("B4MWidgets", "Refreshing the widget $what failed", failed)
+        }
     }
 
     fun settings(scope: CoroutineScope) = SettingsController(account, scope)
@@ -363,12 +417,15 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         agentRunMonitor.stopAll()
         agentRunScope.cancel()
         studioScope.cancel()
+        widgetScope.cancel()
         authHttp.close()
         http.close()
         storageHttp.close()
         engine.close()
     }
 }
+
+private const val WIDGET_JPEG_QUALITY = 85
 
 sealed interface SignInOutcome {
     data object SignedIn : SignInOutcome

@@ -85,6 +85,17 @@ import kotlinx.coroutines.launch
 class MediaGalleryViewModel(private val graph: AppGraph) : ViewModel() {
     val controller = graph.mediaGallery(viewModelScope).also { it.load() }
 
+    init {
+        // The newest image feeds the latest-creation widget; only lists that hold every image can say which it is.
+        viewModelScope.launch {
+            controller.state.collect { state ->
+                if (state.kind == null || state.kind == MediaKind.IMAGE) {
+                    state.items.firstOrNull { it.kind == MediaKind.IMAGE }?.let(graph::publishLatestImage)
+                }
+            }
+        }
+    }
+
     /** The create bar; what it starts is followed by [generations], which outlives this screen. */
     val create = graph.studioCreate(viewModelScope).also { it.loadModels() }
     val generations = graph.generations.also { it.resume() }

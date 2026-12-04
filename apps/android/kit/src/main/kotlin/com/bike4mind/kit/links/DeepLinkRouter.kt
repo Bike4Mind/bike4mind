@@ -31,8 +31,14 @@ object DeepLinkRouter {
                 Route.isValidId(id) -> Route.Session(id)
                 else -> Route.Web(url)
             }
-            "briefs" -> if (id != null && Route.isValidId(id)) Route.Brief(id) else Route.Web(url)
-            // iOS has lakes, media and settings screens; Android does not yet.
+            "briefs" -> when {
+                id == null -> Route.LatestBrief
+                Route.isValidId(id) -> Route.Brief(id)
+                else -> Route.Web(url)
+            }
+            "media" -> Route.Studio
+            "settings" -> Route.Settings
+            // iOS has a lakes screen; Android does not yet.
             else -> Route.Web(url)
         }
     }
