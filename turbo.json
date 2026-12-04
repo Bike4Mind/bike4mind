@@ -322,6 +322,7 @@
         "$TURBO_ROOT$/b4m-core/services/src/**",
         "$TURBO_ROOT$/scripts/unmetered-provider-call-allowlist.txt",
         "$TURBO_ROOT$/scripts/unmetered-llm-route-allowlist.txt",
+        "$TURBO_ROOT$/patches/next@*.patch",
         "$TURBO_ROOT$/catalog/model-hub/**"
       ]
     },
@@ -352,6 +353,7 @@
         "$TURBO_ROOT$/b4m-core/services/src/**",
         "$TURBO_ROOT$/scripts/unmetered-provider-call-allowlist.txt",
         "$TURBO_ROOT$/scripts/unmetered-llm-route-allowlist.txt",
+        "$TURBO_ROOT$/patches/next@*.patch",
         "$TURBO_ROOT$/catalog/model-hub/**"
       ]
     },
