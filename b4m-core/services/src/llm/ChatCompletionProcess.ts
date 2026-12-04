@@ -329,7 +329,7 @@ import {
 import { resolveFollowedLakeIds } from '../dataLakeService/resolveFollowedLakeIds';
 import { renderCallerPromptMessages } from './renderCallerPromptBlock';
 import { buildInsufficientCreditsMessage } from './insufficientCreditsMessage';
-import { openAdminAssistantBudget, resolveChatPayer, type ChatPayer } from './chatPayer';
+import { openAdminAssistantBudget, resolveChatPayer, type ChatHoldRelease, type ChatPayer } from './chatPayer';
 import { ResearchModeService, researchConfigMaxTokens, type ResearchModeResult } from './ResearchModeService';
 import { assertInterventionSpendAllowed } from '../creditService';
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
@@ -2193,11 +2193,21 @@ export class ChatCompletionProcess {
    * Refunds the credit reservation this run still holds, if any. The amount is claimed
    * synchronously before the await, so a caller giving up on a stuck run and the run's own
    * error rollback cannot both refund it. A run that later reconciles bills the full actual.
+   * `release` says whether a provider call may have run, which decides what the platform payer keeps.
    */
-  public async releaseReservedCredits(questId: string, logger: Logger): Promise<void> {
-    const amount = this.reservedCredits;
+  public async releaseReservedCredits(questId: string, logger: Logger, release: ChatHoldRelease): Promise<void> {
     const payer = this.reservedPayer;
-    if (amount <= 0 || !payer) return;
+    if (!payer) return;
+    if (this.reservedCredits > 0) await this.refundReservedCredits(questId, logger, payer);
+    // Whatever the amount: a settlement that zeroed it and then threw leaves the platform's budget hold
+    // open. A no-op once a settlement claimed the hold.
+    await payer.releaseHold(release).catch((releaseError: unknown) => {
+      logger.error(`Failed to release the payer hold for quest ${questId}`, releaseError);
+    });
+  }
+
+  private async refundReservedCredits(questId: string, logger: Logger, payer: ChatPayer): Promise<void> {
+    const amount = this.reservedCredits;
     this.reservedCredits = 0;
     // Bump the holder in the same synchronous step as the claim, before the refund awaits: a run
     // that later reaches settlement reads this snapshot, and on an org holder a stale one (still
@@ -2215,9 +2225,6 @@ export class ChatCompletionProcess {
         rollbackError
       );
     }
-    await payer.releaseHold().catch((releaseError: unknown) => {
-      logger.error(`Failed to release the payer hold for quest ${questId}`, releaseError);
-    });
   }
 
   /** The recent-images note's job outputs; a lookup failure only drops them from the note. */
@@ -3190,7 +3197,16 @@ export class ChatCompletionProcess {
         }
       }
 
-      const payer = resolveChatPayer({ user: this.user, organization, db: this.db, logger, adminAssistantBudget });
+      // The platform's budget is reserved and settled only where credits are: with enforcement off the
+      // assistant turn runs unmetered like every other turn (still on the configured model), rather than
+      // as a platform payer whose caps nothing checks.
+      const payer = resolveChatPayer({
+        user: this.user,
+        organization,
+        db: this.db,
+        logger,
+        adminAssistantBudget: adminSettingsEnforceCredits ? adminAssistantBudget : null,
+      });
 
       // Before any credit gate and whether or not credits are enforced: a frozen subject spends nothing new.
       // The org is the payer's, the one the reservation below holds against, so the two cannot diverge.
@@ -5232,7 +5248,7 @@ export class ChatCompletionProcess {
         if (!holderAfterReservation || holderAfterReservation.currentCredits < 0) {
           // Rollback immediately and reject
           await payer.incrementCredits(requiredCredits);
-          await payer.releaseHold();
+          await payer.releaseHold('unspent');
           const actualBalance = (holderAfterReservation?.currentCredits ?? 0) + requiredCredits;
           const errorMessage = buildInsufficientCreditsMessage({
             // Only a balance that was already negative before this hold is debt; otherwise a
@@ -5255,7 +5271,7 @@ export class ChatCompletionProcess {
           );
         } catch (interventionRefusal) {
           await payer.incrementCredits(requiredCredits);
-          await payer.releaseHold();
+          await payer.releaseHold('unspent');
           throw interventionRefusal;
         }
 
@@ -5311,7 +5327,7 @@ export class ChatCompletionProcess {
             maxOutputTokens: sentMaxTokens,
           });
           if (!firstRound.affordable) {
-            await this.releaseReservedCredits(questId, logger);
+            await this.releaseReservedCredits(questId, logger, 'unspent');
             await this.recordLimitEvent(logger, 'insufficient_credits', chargedModelInfo.id, {
               reason: 'balance',
               requiredCredits: firstRound.minimumCredits,
@@ -5678,7 +5694,7 @@ export class ChatCompletionProcess {
             logger.error(`Failed to settle research mode credits for quest ${questId}; refunding its hold`, settleError)
           );
           // A no-op once settled; a settlement that failed before moving the balance refunds the hold.
-          await this.releaseReservedCredits(questId, logger);
+          await this.releaseReservedCredits(questId, logger, 'abandoned');
         }
 
         if (!adminSettingsEnforceCredits) {
@@ -6561,8 +6577,9 @@ export class ChatCompletionProcess {
 
             // Fallback: try to get a fallback model
             try {
-              // Extract fallback model ID from request
-              const fallbackModelId = body.fallbackModel;
+              // Extract fallback model ID from request. A platform-paid turn runs the configured model, and
+              // its hold is sized for it, so the client's pick never applies there.
+              const fallbackModelId = adminAssistantBudget ? undefined : body.fallbackModel;
 
               const failedModel = currentModel; // the model that just failed this hop
               // On the final allowed hop, guarantee the traversal crosses to a different provider:
@@ -7975,7 +7992,7 @@ export class ChatCompletionProcess {
       }
 
       // Rollback reserved credits if we never completed reconciliation
-      await this.releaseReservedCredits(questId, logger);
+      await this.releaseReservedCredits(questId, logger, 'abandoned');
       if (abortSignal?.aborted) {
         // Drain any in-flight save before handing the quest's terminal state to the caller: a
         // heartbeat that cleared the fence just before the abort would otherwise write `running`
@@ -8366,6 +8383,23 @@ export class ChatCompletionProcess {
     this.reservedCreditHolder = null;
     quest.creditsUsed = totalCredits;
 
+    // The same aggregate tool_usage row the main settlement writes; each tool's own usage event was
+    // recorded when it ran (ToolBuilder). Before the text rows, as in the main settlement: the platform
+    // payer settles its budget hold on the text row, with the tool credits it has been handed so far.
+    if (toolCredits > 0 && this.db.creditTransactions) {
+      await payer.recordToolUsage(
+        {
+          model: resolveAggregateToolModel(this.toolCreditModels),
+          sessionId: quest.sessionId,
+          questId: quest.id,
+          credits: toolCredits,
+          description: `Tool usage: ${Array.from(this.toolCreditsMap.keys()).join(', ')}`,
+          apiKeyId: this.turnApiKeyId,
+        },
+        holder
+      );
+    }
+
     for (const usage of priced) {
       logLlmUsageSettled({
         backend: usage.modelInfo.backend,
@@ -8410,7 +8444,8 @@ export class ChatCompletionProcess {
           latencyMs: Date.now() - processStartTime,
         })
         .catch((usageEventError: unknown) => logger.warn('Failed to record usage event', usageEventError));
-      if (usage.credits <= 0 || !this.db.creditTransactions) continue;
+      // A zero-credit row still settles a platform hold, which would otherwise stay charged in full.
+      if ((usage.credits <= 0 && payer.kind !== 'platform') || !this.db.creditTransactions) continue;
       await payer.recordTextUsage(
         {
           credits: usage.credits,
@@ -8422,22 +8457,6 @@ export class ChatCompletionProcess {
           apiKeyId: this.turnApiKeyId,
           cacheReadTokens: usage.cacheReadInputTokens,
           cacheWriteTokens: usage.cacheCreationInputTokens,
-        },
-        holder
-      );
-    }
-
-    // The same aggregate tool_usage row the main settlement writes; each tool's own usage event was
-    // recorded when it ran (ToolBuilder).
-    if (toolCredits > 0 && this.db.creditTransactions) {
-      await payer.recordToolUsage(
-        {
-          model: resolveAggregateToolModel(this.toolCreditModels),
-          sessionId: quest.sessionId,
-          questId: quest.id,
-          credits: toolCredits,
-          description: `Tool usage: ${Array.from(this.toolCreditsMap.keys()).join(', ')}`,
-          apiKeyId: this.turnApiKeyId,
         },
         holder
       );

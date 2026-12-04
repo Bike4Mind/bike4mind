@@ -165,4 +165,25 @@ describe('createAdminAssistantBudget', () => {
     expect(held.refund).toHaveBeenCalledTimes(1);
     expect(attempts).toEqual([]);
   });
+
+  it('keeps the whole hold of an abandoned turn and records it with its cost unknown', async () => {
+    const held = reservation();
+    const { budget, attempts } = setup(enabledConfig(), vi.fn().mockResolvedValue(held));
+    const plan = await budget.open({ userId: 'admin-1' });
+    const hold = (await plan!.reserve({ preferredUsd: 0.3, minimumUsd: 0.05 })) as AdminAssistantBudgetHold;
+    await hold.abandon();
+    expect(held.fail).toHaveBeenCalledTimes(1);
+    expect(held.refund).not.toHaveBeenCalled();
+    expect(attempts).toEqual([
+      expect.objectContaining({
+        feature: 'adminAssistant',
+        outcome: 'turn',
+        actorUserId: 'admin-1',
+        calls: 1,
+        knownCostUsd: 0,
+        costUnknown: true,
+        startedAt: NOW,
+      }),
+    ]);
+  });
 });

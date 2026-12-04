@@ -285,6 +285,7 @@ describe('admin assistant platform payer', () => {
     holdUsd: 0.06,
     settle: vi.fn().mockResolvedValue(undefined),
     release: vi.fn().mockResolvedValue(undefined),
+    abandon: vi.fn().mockResolvedValue(undefined),
   });
   const plan = (reserved: Awaited<ReturnType<AdminAssistantBudgetPlan['reserve']>>) =>
     ({ model: 'cheap-model', reserve: vi.fn().mockResolvedValue(reserved) }) satisfies AdminAssistantBudgetPlan;
@@ -346,7 +347,7 @@ describe('admin assistant platform payer', () => {
     expect(payer.balance()).toBe(credits(0.06));
     await expect(payer.incrementCredits(-20)).resolves.toEqual({ currentCredits: credits(0.06) - 20 });
     await payer.recordTextUsage({ ...textEntry, credits: 30 }, null);
-    await payer.releaseHold();
+    await payer.releaseHold('abandoned');
     expect(held.settle).toHaveBeenCalledTimes(1);
     expect(held.settle).toHaveBeenCalledWith({
       costUsd: 30 / CREDITS_PER_USD_COST,
@@ -369,8 +370,9 @@ describe('admin assistant platform payer', () => {
     await payer.checkCanAfford({ requiredCredits: 20, capCheckCredits: 40 }, vi.fn());
     await payer.incrementCredits(-20);
     await payer.incrementCredits(20);
-    await Promise.all([payer.releaseHold(), payer.releaseHold()]);
+    await Promise.all([payer.releaseHold('unspent'), payer.releaseHold('unspent')]);
     expect(held.release).toHaveBeenCalledTimes(1);
+    expect(held.abandon).not.toHaveBeenCalled();
     const warn = vi.fn();
     const late = resolveChatPayer({
       ...value,
@@ -380,6 +382,35 @@ describe('admin assistant platform payer', () => {
     await late.recordTextUsage(textEntry, null);
     expect(warn).toHaveBeenCalled();
     expect(held.settle).not.toHaveBeenCalled();
+  });
+
+  it('keeps the whole hold when a provider call may have run and the turn never settles', async () => {
+    const { value } = deps(null);
+    const held = hold();
+    const warn = vi.fn();
+    const payer = resolveChatPayer({
+      ...value,
+      logger: { warn } as unknown as ILogger,
+      adminAssistantBudget: plan(held),
+    });
+    await payer.checkCanAfford({ requiredCredits: 20, capCheckCredits: 40 }, vi.fn());
+    await Promise.all([payer.releaseHold('abandoned'), payer.releaseHold('unspent')]);
+    expect(held.abandon).toHaveBeenCalledTimes(1);
+    expect(held.release).not.toHaveBeenCalled();
+    // A run that reaches settlement after the caller gave up finds no hold: its cost is the kept hold.
+    await payer.recordTextUsage(textEntry, null);
+    expect(warn).toHaveBeenCalled();
+    expect(held.settle).not.toHaveBeenCalled();
+  });
+
+  it('settles the tool credits handed over before the text row', async () => {
+    const { value } = deps(null);
+    const held = hold();
+    const payer = resolveChatPayer({ ...value, adminAssistantBudget: plan(held) });
+    await payer.checkCanAfford({ requiredCredits: 20, capCheckCredits: 40 }, vi.fn());
+    await payer.recordToolUsage({ ...toolEntry, credits: 12 }, null);
+    await payer.recordTextUsage({ ...textEntry, credits: 0 }, null);
+    expect(held.settle).toHaveBeenCalledWith(expect.objectContaining({ costUsd: 12 / CREDITS_PER_USD_COST }));
   });
 
   it('names a limit configured to 0 instead of a reset time', () => {

@@ -98,7 +98,7 @@ import { SlashCommandSuggestions } from '@client/app/components/common/CommandSu
 import { useContentTransformDetector } from '@client/app/hooks/useContentTransformDetector';
 import { AffordableModelOffer } from '../AffordableModelOffer';
 import { useAffordableModelOffer } from '../useAffordableModelOffer';
-import { isModelLocked } from '../AISettings/modelLock';
+import { isModelLocked, isOwnCreditGateWaived } from '../AISettings/modelLock';
 import { estimateNextInputTokens } from '@client/app/utils/creditEstimate';
 import { FirstRunEvents } from '@bike4mind/common';
 import { useLogEvent } from '@client/app/hooks/data/analytics';
@@ -226,7 +226,8 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   // `|| 30` alone only catches the empty-string case. Fallback matches the server default of
   // 30MB (`MaxFileSize`'s schema default), not the old unrelated 100MB.
   const maxFileSize = Number(useGetSettingsValue('MaxFileSize')) || 30;
-  const enforceCredits = !!useGetSettingsValue('enforceCredits');
+  // A platform-paid admin assistant turn never spends this user's credits.
+  const enforceCredits = !!useGetSettingsValue('enforceCredits') && !isOwnCreditGateWaived(currentSession);
   const affordableOffer = useAffordableModelOffer({
     enforceCredits: enforceCredits,
     modelsLoaded: !!modelInfo,

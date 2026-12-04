@@ -32,6 +32,7 @@ const attemptSchema = new Schema<AdminAiAttempt>(
 attemptSchema.index({ startedAt: -1, feature: 1 });
 attemptSchema.index({ startedAt: 1 }, { expireAfterSeconds: 400 * 24 * 60 * 60, name: 'admin_ai_attempt_retention' });
 attemptSchema.index({ suggestionId: 1 });
+attemptSchema.index({ feature: 1, actorUserId: 1, startedAt: -1 }, { name: 'admin_ai_attempt_actor' });
 export const AdminAiAttemptModel =
   (mongoose.models.AdminAiAttempt as mongoose.Model<AdminAiAttempt> | undefined) ??
   model<AdminAiAttempt>('AdminAiAttempt', attemptSchema);
