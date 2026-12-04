@@ -148,14 +148,17 @@ fun AppRoot(
     // The upgrade screen leaves the current screen's view models alone, so the user returns to them intact.
     ProvideWidthClass {
         val twoPane = LocalWidthClass.current == WidthClass.Expanded
+        val accountScreenUp = !signedIn || deletion != null
         val live = liveSlots(
             holding = upgrade != null || !restored,
-            accountScreenUp = !signedIn || deletion != null,
+            accountScreenUp = accountScreenUp,
             overlayUp = openSettings != null || openBrief != null || openArtifacts || openStudio,
             twoPane = twoPane,
             chatOpen = openChat != null,
         )
         SideEffect { live?.let(stores::retainOnly) }
+        // Like the view models, the next account never sees this one's draft or search.
+        val panes = rememberPaneState(forget = live != null && accountScreenUp)
 
         @Composable
         fun Sessions() = ScreenScope(key = Screen.Sessions(graph)) {
@@ -231,7 +234,9 @@ fun AppRoot(
                 BackHandler { openStudio = false }
                 MediaGalleryScreen(graph = graph, onBack = { openStudio = false })
             }
-            else -> ListDetailLayout(twoPane = twoPane, list = { Sessions() }, detail = shownChat?.let { chat -> { Chat(chat) } })
+            else -> panes.Panes {
+                ListDetailLayout(twoPane = twoPane, list = { Sessions() }, detail = shownChat?.let { chat -> { Chat(chat) } })
+            }
         }
     }
 }

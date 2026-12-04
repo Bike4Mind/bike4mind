@@ -12,6 +12,9 @@ import androidx.compose.material3.DividerDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -53,8 +56,8 @@ internal val LIST_PANE_WIDTH = 360.dp
 
 /**
  * The chats list beside the open chat (or a placeholder when [detail] is null) when [twoPane], else whichever of the
- * two is shown. Both panes keep one place in the tree in every mode, so a width change keeps their saved state
- * (composer text, scroll, search).
+ * two is shown. Both panes keep one place in the tree in every mode, so a width change keeps the chat's saved state
+ * (composer text, scroll); the list's survives only while it stays shown, as on a phone.
  */
 @Composable
 internal fun ListDetailLayout(twoPane: Boolean, list: @Composable () -> Unit, detail: (@Composable () -> Unit)?, modifier: Modifier = Modifier) {
@@ -78,6 +81,22 @@ internal fun ListDetailLayout(twoPane: Boolean, list: @Composable () -> Unit, de
         }
     }
 }
+
+/**
+ * Keeps the list-detail panes' saved UI state (composer text, scroll, search) while another screen covers them, so an
+ * overlay returns to the chat as it was; [forget] drops it.
+ */
+@Composable
+internal fun rememberPaneState(forget: Boolean): SaveableStateHolder {
+    val holder = rememberSaveableStateHolder()
+    SideEffect { if (forget) holder.removeState(PANES_STATE) }
+    return holder
+}
+
+@Composable
+internal fun SaveableStateHolder.Panes(content: @Composable () -> Unit) = SaveableStateProvider(PANES_STATE, content)
+
+private const val PANES_STATE = "panes"
 
 /**
  * The panes AppRoot shows, whose view model stores [ScreenStores.retainOnly] keeps; null while a screen that leaves

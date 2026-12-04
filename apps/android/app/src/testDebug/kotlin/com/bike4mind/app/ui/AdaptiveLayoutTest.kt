@@ -153,6 +153,30 @@ class AdaptiveLayoutTest {
         compose.onNodeWithTag("capped").assertWidthIsEqualTo(411.dp)
     }
 
+    @Test
+    fun panesKeepSavedStateUnderAnOverlayAndDropItForAnAccountScreen() {
+        var covered by mutableStateOf(false)
+        var forget by mutableStateOf(false)
+        compose.setContent {
+            val panes = rememberPaneState(forget = forget)
+            if (covered) Text("overlay") else panes.Panes { Counter("chat") }
+        }
+        compose.onNodeWithTag("chat").performClick()
+        compose.onNodeWithTag("chat").assertTextEquals("chat 1")
+
+        covered = true
+        compose.waitForIdle()
+        covered = false
+        compose.onNodeWithTag("chat").assertTextEquals("chat 1")
+
+        covered = true
+        forget = true
+        compose.waitForIdle()
+        forget = false
+        covered = false
+        compose.onNodeWithTag("chat").assertTextEquals("chat 0")
+    }
+
     @Composable
     private fun Counter(tag: String) {
         var taps by rememberSaveable { mutableIntStateOf(0) }
