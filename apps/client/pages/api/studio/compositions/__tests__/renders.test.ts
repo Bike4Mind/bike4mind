@@ -1,12 +1,18 @@
 // @vitest-environment node
 /**
- * Route tests for /api/studio/compositions/[id]/renders. `baseApi`, CSRF, rate limiting, the feature flag, the AI
- * access guard and billing-org resolution are stubbed and createRenderJobs is mocked; the route's own parsing,
- * response shaping and listing filter run for real.
+ * Route tests for /api/studio/compositions/[id]/renders. `baseApi`, CSRF, rate limiting, the feature flag and the AI
+ * access guard are stubbed and createRenderJobs is mocked; the route's own parsing, response shaping and listing
+ * filter run for real, and so does billing-org resolution down to the organization repository, so the payer tests
+ * exercise the real "may this caller bill that org" check.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { CreditHolderType, StudioRenderCreateResponseSchema, type IGenerationJobDocumentOf } from '@bike4mind/common';
+import {
+  CreditHolderType,
+  ForbiddenError,
+  StudioRenderCreateResponseSchema,
+  type IGenerationJobDocumentOf,
+} from '@bike4mind/common';
 
 type Mw = (req: unknown, res: MockRes, next: () => void) => unknown;
 type MockRes = { status: (code: number) => { json: (body: unknown) => unknown } };
@@ -15,7 +21,8 @@ const mocks = vi.hoisted(() => ({
   createRenderJobs: vi.fn(),
   listByRequester: vi.fn(),
   assertAiAccessAllowed: vi.fn(),
-  resolveMediaBillingOrgId: vi.fn(),
+  findAccessibleById: vi.fn(),
+  findOrgById: vi.fn(),
   deps: { stub: 'render-deps' },
   flag: { open: true, features: [] as string[] },
 }));
@@ -65,8 +72,11 @@ vi.mock('@bike4mind/server-utils/auth/assertAiAccessAllowed', () => ({
   assertAiAccessAllowed: mocks.assertAiAccessAllowed,
 }));
 vi.mock('@bike4mind/server-utils/generationJobs/wiring', () => ({ getCreateRenderJobsDeps: () => mocks.deps }));
-vi.mock('@server/billing/resolveMediaBillingOrgId', () => ({
-  resolveMediaBillingOrgId: mocks.resolveMediaBillingOrgId,
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: {
+    findById: mocks.findOrgById,
+    shareable: { findAccessibleById: mocks.findAccessibleById },
+  },
 }));
 vi.mock('@bike4mind/services/renderJobs', () => ({ createRenderJobs: mocks.createRenderJobs }));
 vi.mock('@bike4mind/server-utils/entitlements/index', () => ({
@@ -79,7 +89,10 @@ const { default: handler } = await import('../[id]/renders');
 
 type RenderJob = IGenerationJobDocumentOf<'render'>;
 
-const USER = { id: 'user-1' };
+const HOME_ORG = '0'.repeat(23) + '1';
+const BILLABLE_ORG = '0'.repeat(23) + '2';
+const FOREIGN_ORG = '0'.repeat(23) + '3';
+const USER = { id: 'user-1', organizationId: HOME_ORG };
 const ID = 'a'.repeat(24);
 const OUTPUT = { id: 'out-wide', aspectRatio: '16:9', width: 1920, height: 1080 } as const;
 
@@ -131,7 +144,10 @@ describe('/api/studio/compositions/[id]/renders', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.flag.open = true;
-    mocks.resolveMediaBillingOrgId.mockResolvedValue('org-1');
+    // The caller belongs to their home org and BILLABLE_ORG, and to nothing else.
+    mocks.findAccessibleById.mockImplementation(async (_user: unknown, orgId: string) =>
+      [HOME_ORG, BILLABLE_ORG].includes(orgId) ? { id: orgId } : null
+    );
   });
 
   it('gates the route on the Productions Studio feature', async () => {
@@ -144,7 +160,7 @@ describe('/api/studio/compositions/[id]/renders', () => {
   });
 
   describe('POST', () => {
-    it('starts the export for the session user and answers 202 with the jobs', async () => {
+    it('starts the export for the session user, billing their active organization by default, and answers 202', async () => {
       const job = renderJob({ id: '1'.repeat(24), compositionId: ID });
       mocks.createRenderJobs.mockResolvedValue({ ok: true, groupId: 'c'.repeat(24), jobs: [job] });
 
@@ -158,7 +174,7 @@ describe('/api/studio/compositions/[id]/renders', () => {
       expect(mocks.assertAiAccessAllowed).toHaveBeenCalledWith(USER);
       expect(mocks.createRenderJobs).toHaveBeenCalledWith(
         {
-          user: { id: USER.id, organizationId: 'org-1', isAdmin: undefined, tags: undefined },
+          user: { id: USER.id, organizationId: HOME_ORG, isAdmin: undefined, tags: undefined },
           getEntitlements: expect.any(Function),
           compositionId: ID,
           outputIds: ['out-wide'],
@@ -167,6 +183,49 @@ describe('/api/studio/compositions/[id]/renders', () => {
       );
       const [[input]] = mocks.createRenderJobs.mock.calls;
       await expect(input.getEntitlements()).resolves.toEqual(['plan:paid']);
+    });
+
+    describe('payer', () => {
+      const startedWith = async (organizationId: string | null): Promise<unknown> => {
+        mocks.createRenderJobs.mockResolvedValue({ ok: true, groupId: 'c'.repeat(24), jobs: [] });
+        const { status } = await call({
+          method: 'POST',
+          body: { outputIds: ['out-wide'], organization_id: organizationId },
+        });
+        expect(status).toBe(202);
+        const [[input]] = mocks.createRenderJobs.mock.calls;
+        return input.user.organizationId;
+      };
+
+      it('bills an organization the caller may bill when the body names it', async () => {
+        expect(await startedWith(BILLABLE_ORG)).toBe(BILLABLE_ORG);
+        expect(mocks.findAccessibleById).toHaveBeenCalledWith(USER, BILLABLE_ORG);
+      });
+
+      it('bills personal credits for an explicit null payer', async () => {
+        expect(await startedWith(null)).toBeNull();
+        expect(mocks.findAccessibleById).not.toHaveBeenCalled();
+      });
+
+      it('refuses an organization the caller may not bill, without falling back to another payer', async () => {
+        await expect(
+          call({ method: 'POST', body: { outputIds: ['out-wide'], organization_id: FOREIGN_ORG } })
+        ).rejects.toBeInstanceOf(ForbiddenError);
+        expect(mocks.findAccessibleById).toHaveBeenCalledWith(USER, FOREIGN_ORG);
+        expect(mocks.createRenderJobs).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['an empty string', ''],
+        ['a number', 42],
+      ])('answers 400 for a payer that is %s', async (_label, organizationId) => {
+        const { status } = await call({
+          method: 'POST',
+          body: { outputIds: ['out-wide'], organization_id: organizationId },
+        });
+        expect(status).toBe(400);
+        expect(mocks.createRenderJobs).not.toHaveBeenCalled();
+      });
     });
 
     it('passes a refusal through with its status and code', async () => {
