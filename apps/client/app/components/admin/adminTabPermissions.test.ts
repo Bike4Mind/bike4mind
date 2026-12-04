@@ -279,6 +279,7 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
     AdminTab.Dashboard,
     [
       'GET admin/analytics/overview.ts',
+      'GET admin/analytics/by-country.ts',
       'GET admin/action-counts.ts',
       'GET admin/spend.ts',
       'GET admin/spend-explorer/features.ts',
@@ -299,6 +300,8 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
       'GET admin/side-apps/[clientId]/users.ts',
       'GET admin/spend-reconciliation.ts',
       'GET admin/usage-margin.ts',
+      'GET admin/subscriptions/index.ts',
+      'GET admin/subscriptions/usage.ts',
     ],
   ],
   [
@@ -306,12 +309,29 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
     [
       'GET admin/revenue.ts',
       'GET admin/payments/index.ts',
+      'GET admin/payments/summary.ts',
+      'GET admin/payments/export.ts',
       'GET admin/payment-fulfillment.ts',
       'GET admin/subscriptions/index.ts',
       'GET admin/subscriptions/usage.ts',
     ],
   ],
 ];
+
+// Routes a tab calls that gate inside their handler (baseApi) rather than declaring adminPermissions, so
+// TAB_ROUTES cannot read their requirement. Each must test the shared requirement that the tab's
+// permission satisfies.
+const HANDLER_GATED_TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
+  [AdminTab.CreditAnalytics, ['usage/index.ts', 'admin/transactions.ts', 'admin/session-usage.ts']],
+];
+
+describe.each(HANDLER_GATED_TAB_ROUTES)('tab %s handler-gated routes', (tab, routes) => {
+  it.each(routes)('checks the shared analytics requirement: %s', route => {
+    expect(DELEGATED_ADMIN_TAB_PERMISSIONS[tab]).toBe('analytics:read');
+    expect(meetsAdminPermissionRequirement(delegate('analytics:read'), ANALYTICS_PAGE_READ)).toBe(true);
+    expect(routeSource(route)).toMatch(/meetsAdminPermissionRequirement\([^)]*ANALYTICS_PAGE_READ[^)]*\)/);
+  });
+});
 
 describe.each(TAB_ROUTES)('tab %s', (tab, routes) => {
   it.each(routes)('is served to its mapped permission alone: %s', entry => {
