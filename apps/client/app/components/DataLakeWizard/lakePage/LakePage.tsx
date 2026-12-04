@@ -20,6 +20,9 @@ import { useLakeResearchData } from './useLakeResearchData';
 import LakeFeed from './LakeFeed';
 import LakeSettingsSheet from './LakeSettingsSheet';
 
+// An sx display beats the UA [hidden] rule, so the inactive panel must restate display: none.
+const FILL_PANEL_SX = { p: 0, flex: 1, minHeight: 0, display: 'flex', '&[hidden]': { display: 'none' } } as const;
+
 const isNotFound = (error: unknown) =>
   isAxiosError(error) && (error.response?.status === 404 || error.response?.status === 403);
 
@@ -197,7 +200,7 @@ export default function LakePage({
           </TabPanel>
         )}
         {showNew && (
-          <TabPanel value="new" sx={{ p: 0, flex: 1, minHeight: 0, display: 'flex' }}>
+          <TabPanel value="new" data-testid="lake-page-panel-new" sx={FILL_PANEL_SX}>
             <LakeFeed
               key={lake.id}
               lakeId={lake.id}
@@ -208,7 +211,7 @@ export default function LakePage({
             />
           </TabPanel>
         )}
-        <TabPanel value="knows" sx={{ p: 0, flex: 1, minHeight: 0, display: 'flex' }}>
+        <TabPanel value="knows" data-testid="lake-page-panel-knows" sx={FILL_PANEL_SX}>
           <DataLakeViewer
             dataLakeId={lake.id}
             dataLakeName={lake.name}

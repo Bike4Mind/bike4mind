@@ -747,6 +747,15 @@ describe('ModelServersSettings launch settings', () => {
     expect(update).toHaveBeenLastCalledWith('local', { launch: { kvCacheType: 'q8_0' } });
   });
 
+  it('marks the start button and the program path field no-drive, so an agent cannot launch an arbitrary binary', async () => {
+    await show({ ...LOCAL, launch: launch({ runtime: 'llama-server', noun: 'llama-server' }) });
+    await clickId('model-servers-launch-settings-btn');
+    for (const testId of ['model-servers-launch-start-btn', 'model-servers-launch-binary-input']) {
+      const marked = byTestId(testId)?.closest('[data-agent-no-drive]');
+      expect(marked?.getAttribute('data-agent-no-drive')).toBe('the model server settings');
+    }
+  });
+
   it('refuses a quantized cache with flash attention off before saving', async () => {
     await show({ ...LOCAL, launch: launch() });
     await clickId('model-servers-launch-settings-btn');

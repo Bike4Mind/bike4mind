@@ -76,6 +76,12 @@ describe('the local history row', () => {
     expect(find('chat-browser-import-cookies')).not.toBeNull();
   });
 
+  it('marks the cookie import item no-drive, so an agent cannot pull in the signed-in sessions of the user', async () => {
+    await openMenu(true);
+    const marked = find('chat-browser-import-cookies')?.closest('[data-agent-no-drive]');
+    expect(marked?.getAttribute('data-agent-no-drive')).toBe('the cookie import');
+  });
+
   it('answers the keyboard', async () => {
     const { onHistory } = await openMenu(true);
     const row = find('chat-browser-history-toggle');
