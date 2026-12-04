@@ -17,14 +17,18 @@ const DESCRIPTION =
   'While the page stays at the visibility it was granted at, a republish, restore or comment from your API ' +
   'keys that opens the page to no wider audience runs without asking you to confirm it in a browser. ' +
   'Unpublishing, settings changes and share links always ask. The permission is honored only while the page is at ' +
-  'the visibility it was granted at: it pauses while the visibility differs, and resumes if it returns. Below ' +
-  "public, creating the page's first share link removes it. " +
-  'Authenticate with a JWT access token of a signed-in manager of the page: an API key cannot set it.';
+  'the visibility it was granted at: it pauses while the visibility differs, and resumes if it returns. A grant ' +
+  "made below public is removed when the page gets its first share link. Only the page's owner can grant it; " +
+  'any manager of the page can revoke it. ' +
+  'Authenticate with a JWT access token of a signed-in user: an API key cannot set it.';
 
 const RESPONSES = {
   200: { description: 'The permission now in effect.', schema: PublishedPageAgentPermissionResourceSchema },
   401: { description: 'Missing or invalid JWT.', schema: ApiErrorSchema },
-  404: { description: 'No such page, or you do not manage it.', schema: ApiErrorSchema },
+  404: {
+    description: 'No such page, you do not manage it, or (granting) you manage it but do not own it.',
+    schema: ApiErrorSchema,
+  },
   429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
 } as const;
 

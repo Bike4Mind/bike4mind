@@ -189,6 +189,16 @@ describe('a signed-in manager', () => {
     }
     expect(mockSet).not.toHaveBeenCalled();
   });
+
+  it("answers a manager's refused grant with the declared 404 and the service's reason", async () => {
+    const { ForbiddenError } = await import('@bike4mind/server-utils/utils/errors');
+    mockSet.mockRejectedValueOnce(
+      new ForbiddenError('Only the page owner can allow agent updates', { errorCode: 'forbidden' })
+    );
+    const put = await fire('PUT', OWN_PAGE, SESSION);
+    expect(put._getStatusCode()).toBe(404);
+    expect(put._getJSONData()).toMatchObject({ error: 'Only the page owner can allow agent updates' });
+  });
 });
 
 describe('an API key', () => {

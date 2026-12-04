@@ -560,13 +560,13 @@ export interface paths {
     get?: never;
     /**
      * Let your agents update a page without confirmation
-     * @description Grants the permission at the page's current visibility, replacing any earlier grant. While the page stays at the visibility it was granted at, a republish, restore or comment from your API keys that opens the page to no wider audience runs without asking you to confirm it in a browser. Unpublishing, settings changes and share links always ask. The permission is honored only while the page is at the visibility it was granted at: it pauses while the visibility differs, and resumes if it returns. Below public, creating the page's first share link removes it. Authenticate with a JWT access token of a signed-in manager of the page: an API key cannot set it.
+     * @description Grants the permission at the page's current visibility, replacing any earlier grant. While the page stays at the visibility it was granted at, a republish, restore or comment from your API keys that opens the page to no wider audience runs without asking you to confirm it in a browser. Unpublishing, settings changes and share links always ask. The permission is honored only while the page is at the visibility it was granted at: it pauses while the visibility differs, and resumes if it returns. A grant made below public is removed when the page gets its first share link. Only the page's owner can grant it; any manager of the page can revoke it. Authenticate with a JWT access token of a signed-in user: an API key cannot set it.
      */
     put: operations['setPublishedPageAgentPermission'];
     post?: never;
     /**
      * Stop letting your agents update a page without confirmation
-     * @description Removes the permission; later agent updates ask for confirmation again. While the page stays at the visibility it was granted at, a republish, restore or comment from your API keys that opens the page to no wider audience runs without asking you to confirm it in a browser. Unpublishing, settings changes and share links always ask. The permission is honored only while the page is at the visibility it was granted at: it pauses while the visibility differs, and resumes if it returns. Below public, creating the page's first share link removes it. Authenticate with a JWT access token of a signed-in manager of the page: an API key cannot set it.
+     * @description Removes the permission; later agent updates ask for confirmation again. While the page stays at the visibility it was granted at, a republish, restore or comment from your API keys that opens the page to no wider audience runs without asking you to confirm it in a browser. Unpublishing, settings changes and share links always ask. The permission is honored only while the page is at the visibility it was granted at: it pauses while the visibility differs, and resumes if it returns. A grant made below public is removed when the page gets its first share link. Only the page's owner can grant it; any manager of the page can revoke it. Authenticate with a JWT access token of a signed-in user: an API key cannot set it.
      */
     delete: operations['revokePublishedPageAgentPermission'];
     options?: never;
@@ -25475,7 +25475,7 @@ export interface operations {
           'application/json': components['schemas']['ScopeForbiddenResponse'];
         };
       };
-      /** @description No such page, or you do not manage it. */
+      /** @description No such page, you do not manage it, or (granting) you manage it but do not own it. */
       404: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -25579,7 +25579,7 @@ export interface operations {
           'application/json': components['schemas']['ScopeForbiddenResponse'];
         };
       };
-      /** @description No such page, or you do not manage it. */
+      /** @description No such page, you do not manage it, or (granting) you manage it but do not own it. */
       404: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

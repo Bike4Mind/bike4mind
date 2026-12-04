@@ -2350,7 +2350,7 @@ describe('PublishShareModal - standing permission for agent updates', () => {
     apiPut.mockRejectedValueOnce(
       Object.assign(new Error('Request failed'), {
         isAxiosError: true,
-        response: { status: 403, data: { error: 'Only the page owner can allow agent updates' } },
+        response: { status: 404, data: { error: 'Only the page owner can allow agent updates' } },
       })
     );
     fireEvent.click(toggle());

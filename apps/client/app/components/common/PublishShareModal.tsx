@@ -726,9 +726,10 @@ export function PublishShareModal({
       toast.success(next ? 'Agents can update this page' : 'Agent updates now ask you first');
     } catch (err) {
       setAgentGrant(prev);
-      // A 403 carries the reason (e.g. only the owner can grant), so show it rather than a generic failure.
+      // A refusal carries its reason (e.g. only the owner can grant), so show it rather than a generic failure.
       toast.error(
-        isAxiosError(err) && err.response?.status === 403 ? errorMessage(err) : 'Failed to update agent permission'
+        (isAxiosError(err) && (err.response?.data as { error?: string } | undefined)?.error) ||
+          'Failed to update agent permission'
       );
     } finally {
       setBusy(false);
