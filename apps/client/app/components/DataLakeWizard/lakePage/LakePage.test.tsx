@@ -39,9 +39,31 @@ vi.mock('@client/app/components/datalake/lakeVisibility', async importOriginal =
   ...(await importOriginal<typeof import('@client/app/components/datalake/lakeVisibility')>()),
   isBuiltInLake: (lake: { id?: string }) => lake.id === 'builtin1',
 }));
-vi.mock('../DataLakeSettingsModal', () => ({
-  DataLakeSettingsModal: ({ lake }: { lake: { id: string } | null }) =>
-    lake ? <div data-testid="lake-page-settings-modal" /> : null,
+// The sheet has its own suite; here only what the page hands it matters. Its Review proposals closes
+// it and then calls the hand-off, which the stub mirrors.
+vi.mock('./LakeSettingsSheet', () => ({
+  default: ({
+    lake,
+    onClose,
+    onReviewProposals,
+  }: {
+    lake: { id: string } | null;
+    onClose: () => void;
+    onReviewProposals?: () => void;
+  }) =>
+    lake ? (
+      <div data-testid="lake-page-settings-sheet">
+        {onReviewProposals && (
+          <button
+            data-testid="lake-page-settings-sheet-review-btn"
+            onClick={() => {
+              onClose();
+              onReviewProposals();
+            }}
+          />
+        )}
+      </div>
+    ) : null,
 }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -362,5 +384,17 @@ describe('LakePage', () => {
 
     expect(screen.getByTestId('lake-page-tab-knows')).toHaveAttribute('aria-selected', 'true');
     expect(h.post).not.toHaveBeenCalled();
+  });
+
+  it('opens the settings sheet, and its Review proposals closes it and moves to Needs a decision', async () => {
+    const { onTabChange } = renderPage('knows');
+    const user = userEvent.setup({ delay: null });
+    expect(screen.queryByTestId('lake-page-settings-sheet')).toBeNull();
+
+    await user.click(await screen.findByTestId('lake-page-settings-btn'));
+    await user.click(screen.getByTestId('lake-page-settings-sheet-review-btn'));
+
+    expect(screen.queryByTestId('lake-page-settings-sheet')).toBeNull();
+    expect(onTabChange).toHaveBeenCalledWith('decisions');
   });
 });

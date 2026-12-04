@@ -182,8 +182,6 @@ export function DataLakeSettingsModal({
                   <DataLakeSpendPanel {...spendPanelProps} />
                 </TabPanel>
                 <TabPanel value="history" sx={{ p: 0 }}>
-                  {/* The one mount point for the config history (#1769). Relocating it into the owner
-                      access panel (#1672) means moving these few lines, not rewriting the section. */}
                   <LakeConfigHistorySection {...historyPanelProps} />
                 </TabPanel>
                 {/* Kept mounted like the Research panel below: a skipped card holds its decline for a
