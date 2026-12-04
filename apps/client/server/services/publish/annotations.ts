@@ -88,6 +88,8 @@ export interface AnnotationLean {
   payload?: AnnotationDto['payload'];
   resolvedAt?: Date | null;
   createdAt: Date;
+  /** Set on every row by the schema's timestamps; optional so hand-built rows need not carry it. */
+  updatedAt?: Date;
 }
 
 /** Project an Annotation document/lean row to the public DTO the widget reads. */
@@ -104,6 +106,7 @@ export function toAnnotationDto(a: AnnotationLean): AnnotationDto {
     artifactVersionSha: a.artifactVersionSha,
     resolvedAt: a.resolvedAt ? a.resolvedAt.toISOString() : null,
     createdAt: a.createdAt.toISOString(),
+    updatedAt: (a.updatedAt ?? a.createdAt).toISOString(),
   };
 }
 

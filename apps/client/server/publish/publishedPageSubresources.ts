@@ -56,6 +56,7 @@ export function toCommentResource(dto: AnnotationDto): PublishedPageCommentResou
     artifact_version_sha: dto.artifactVersionSha ?? null,
     resolved_at: dto.resolvedAt ?? null,
     created_at: dto.createdAt,
+    updated_at: dto.updatedAt,
   };
 }
 

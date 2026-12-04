@@ -173,10 +173,27 @@ describe('toAnnotationDto', () => {
       createdAt: '2026-06-16T12:00:00.000Z',
       resolvedAt: null,
     });
-    // No deletedAt / deletedBy / updatedAt leak into the public DTO.
+    // No deletedAt / deletedBy leak into the public DTO; updatedAt falls back to createdAt.
+    expect(dto.updatedAt).toBe('2026-06-16T12:00:00.000Z');
     expect(Object.keys(dto)).not.toContain('deletedAt');
     expect(Object.keys(dto)).not.toContain('deletedBy');
     expect(Object.keys(dto)).not.toContain('authorId');
+  });
+
+  it('carries a stored updatedAt rather than createdAt', () => {
+    const dto = toAnnotationDto({
+      _id: { toString: () => 'a3' },
+      publicId: 'pub1',
+      kind: 'comment',
+      authorId: 'u1',
+      authorDisplayName: 'Bob',
+      body: 'edited',
+      threadRootId: null,
+      createdAt: new Date('2026-06-16T12:00:00.000Z'),
+      updatedAt: new Date('2026-06-17T08:00:00.000Z'),
+      resolvedAt: null,
+    });
+    expect(dto.updatedAt).toBe('2026-06-17T08:00:00.000Z');
   });
 
   it('returns anchor.elementText when stored and an anchor without it for a legacy row', () => {

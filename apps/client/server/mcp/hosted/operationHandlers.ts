@@ -41,6 +41,7 @@ export const OPERATION_HANDLERS = {
   publishArtifact: () => import('@pages/api/v1/artifacts/[id]/publish'),
   republishArtifact: () => import('@pages/api/v1/artifacts/[id]/republish'),
   listPublishedPages: () => import('@pages/api/v1/published-pages/index'),
+  listPublishedPageCommentInbox: () => import('@pages/api/v1/published-pages/comments'),
   createPublishedPageUpload: () => import('@pages/api/v1/published-pages/uploads/index'),
   finalizePublishedPage: () => import('@pages/api/v1/published-pages/uploads/[draft_id]/finalize'),
   getPublishedPage: () => import('@pages/api/v1/published-pages/[public_id]/index'),
@@ -55,6 +56,6 @@ export const OPERATION_HANDLERS = {
   updatePublishedPageComment: () => import('@pages/api/v1/published-pages/[public_id]/comments/[comment_id]'),
   deletePublishedPageComment: () => import('@pages/api/v1/published-pages/[public_id]/comments/[comment_id]'),
   downloadPublishedPageFile: () => import('@pages/api/v1/published-pages/[public_id]/files/download'),
-  getMcpConfirmation: null,
-  withdrawMcpConfirmation: null,
+  getMcpConfirmation: () => import('@pages/api/v1/mcp-confirmations/[id]/index'),
+  withdrawMcpConfirmation: () => import('@pages/api/v1/mcp-confirmations/[id]/index'),
 } as const satisfies Record<OperationName, RouteLoader | null>;

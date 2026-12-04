@@ -2537,7 +2537,7 @@ export interface paths {
     };
     /**
      * Get a published page
-     * @description Returns the management metadata of a page you own.
+     * @description Returns the management metadata of a page you own, with its count of open comments.
      */
     get: operations['getPublishedPage'];
     put?: never;
@@ -2638,6 +2638,26 @@ export interface paths {
      * @description Adds a comment to a page you manage. The page's comment policy must allow it.
      */
     post: operations['createPublishedPageComment'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/published-pages/comments': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List comments across your pages
+     * @description Lists the comments on every page you own, least recently changed first, each with the page it is on and that page's open-comment count. To catch up, pass the largest `updated_at` you have seen as `since`, a few seconds earlier since concurrent writes can commit out of order, and dedupe by `id`: new comments, edits and reopens appear, and with `status=all` so do resolves. The default `status=open` omits resolved comments, so one resolved after `since` is simply absent. Deleted comments are never returned; re-list to reconcile. Cursor-paginated: pass `next_cursor` back as `cursor` until it is `null`.
+     */
+    get: operations['listPublishedPageCommentInbox'];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -15433,7 +15453,8 @@ export interface components {
      *       "size_bytes": 20480,
      *       "file_count": 3,
      *       "published_at": "2026-10-01T12:00:00.000Z",
-     *       "updated_at": "2026-10-01T12:00:00.000Z"
+     *       "updated_at": "2026-10-01T12:00:00.000Z",
+     *       "open_comment_count": 2
      *     }
      */
     getPublishedPageResponse200: {
@@ -15465,6 +15486,8 @@ export interface components {
       /** @description ISO 8601 timestamp of the latest publish. */
       published_at: string;
       updated_at: string;
+      /** @description Comments on the page that are not resolved. */
+      open_comment_count: number;
     };
     /**
      * @example {
@@ -15799,7 +15822,8 @@ export interface components {
      *           "thread_root_id": null,
      *           "artifact_version_sha": null,
      *           "resolved_at": null,
-     *           "created_at": "2026-10-02T09:30:00.000Z"
+     *           "created_at": "2026-10-02T09:30:00.000Z",
+     *           "updated_at": "2026-10-02T09:30:00.000Z"
      *         }
      *       ],
      *       "next_cursor": null
@@ -15820,6 +15844,61 @@ export interface components {
         artifact_version_sha: string | null;
         resolved_at: string | null;
         created_at: string;
+        /** @description ISO 8601 timestamp of the last edit, resolve or reopen. */
+        updated_at: string;
+      }[];
+      next_cursor: string | null;
+    };
+    /**
+     * @example {
+     *       "data": [
+     *         {
+     *           "id": "<commentId>",
+     *           "author_display_name": "Ada",
+     *           "body": "Looks right.",
+     *           "anchor": null,
+     *           "thread_root_id": null,
+     *           "artifact_version_sha": null,
+     *           "resolved_at": null,
+     *           "created_at": "2026-10-02T09:30:00.000Z",
+     *           "updated_at": "2026-10-02T09:30:00.000Z",
+     *           "page": {
+     *             "public_id": "k3x9d2",
+     *             "title": "Q3 report",
+     *             "url": "https://example.com/p/u/<user>/q3-report",
+     *             "open_comment_count": 1
+     *           }
+     *         }
+     *       ],
+     *       "next_cursor": null
+     *     }
+     */
+    listPublishedPageCommentInboxResponse200: {
+      data: {
+        id: string;
+        author_display_name: string;
+        body: string;
+        anchor: {
+          x?: number;
+          y?: number;
+          selector?: string;
+          scroll_section?: string;
+        } | null;
+        thread_root_id: string | null;
+        artifact_version_sha: string | null;
+        resolved_at: string | null;
+        created_at: string;
+        /** @description ISO 8601 timestamp of the last edit, resolve or reopen. */
+        updated_at: string;
+        /** @description The page the comment is on. */
+        page: {
+          public_id: string;
+          title: string;
+          /** @description The absolute URL of the page. */
+          url: string;
+          /** @description Comments on the page that are not resolved. */
+          open_comment_count: number;
+        };
       }[];
       next_cursor: string | null;
     };
@@ -15832,7 +15911,8 @@ export interface components {
      *       "thread_root_id": null,
      *       "artifact_version_sha": null,
      *       "resolved_at": null,
-     *       "created_at": "2026-10-02T09:30:00.000Z"
+     *       "created_at": "2026-10-02T09:30:00.000Z",
+     *       "updated_at": "2026-10-02T09:30:00.000Z"
      *     }
      */
     createPublishedPageCommentResponse201: {
@@ -15849,6 +15929,8 @@ export interface components {
       artifact_version_sha: string | null;
       resolved_at: string | null;
       created_at: string;
+      /** @description ISO 8601 timestamp of the last edit, resolve or reopen. */
+      updated_at: string;
     };
     createPublishedPageCommentResponse202: {
       /** @enum {string} */
@@ -15909,7 +15991,8 @@ export interface components {
      *       "thread_root_id": null,
      *       "artifact_version_sha": null,
      *       "resolved_at": null,
-     *       "created_at": "2026-10-02T09:30:00.000Z"
+     *       "created_at": "2026-10-02T09:30:00.000Z",
+     *       "updated_at": "2026-10-02T09:30:00.000Z"
      *     }
      */
     updatePublishedPageCommentResponse200: {
@@ -15926,6 +16009,8 @@ export interface components {
       artifact_version_sha: string | null;
       resolved_at: string | null;
       created_at: string;
+      /** @description ISO 8601 timestamp of the last edit, resolve or reopen. */
+      updated_at: string;
     };
     updatePublishedPageCommentResponse202: {
       /** @enum {string} */
@@ -47689,6 +47774,163 @@ export interface operations {
         };
       };
       /** @description The request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  listPublishedPageCommentInbox: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        /** @description `open` (default) returns unresolved comments only; `all` includes resolved ones. */
+        status?: 'open' | 'all';
+        /** @description Only comments created or changed at or after this ISO 8601 time. Pass the largest `updated_at` you have seen, a few seconds earlier since concurrent writes can commit out of order, and dedupe by `id`. Resolved comments need `status=all`. */
+        since?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of comments. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['listPublishedPageCommentInboxResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `artifacts:publish`. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `status`, `since` or `limit` is invalid, or `cursor` is malformed. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

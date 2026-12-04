@@ -5,6 +5,7 @@ import { PUBLISH_LIMITS } from '../../schemas/publishedArtifact';
 import {
   CreatePublishedPageUploadRequestSchema,
   CreatedPublishedPageShareLinkSchema,
+  ListPublishedPageCommentInboxQuerySchema,
   ListPublishedPageShareLinksResponseSchema,
   PublishedPageShareLinkSchema,
 } from '../../schemas/publishedPagePublic';
@@ -12,13 +13,13 @@ import {
 const contracts = Object.values(c);
 
 describe('published pages contracts', () => {
-  it('declares 15 operations under /api/v1/published-pages, each needing artifacts:publish', () => {
-    expect(contracts).toHaveLength(15);
+  it('declares 16 operations under /api/v1/published-pages, each needing artifacts:publish', () => {
+    expect(contracts).toHaveLength(16);
     for (const contract of contracts) {
       expect(contract.path.startsWith('/api/v1/published-pages')).toBe(true);
       expect(contract.scopes).toEqual([ApiKeyScope.ARTIFACTS_PUBLISH]);
     }
-    expect(new Set(contracts.map(x => x.operationId)).size).toBe(15);
+    expect(new Set(contracts.map(x => x.operationId)).size).toBe(16);
   });
 
   it('maps the share-link and download operations to the expected method and path', () => {
@@ -31,6 +32,16 @@ describe('published pages contracts', () => {
       '/api/v1/published-pages/{public_id}/share-links/{link_id}',
     ]);
     expect(c.downloadPublishedPageFileContract.responses[303]).toBeDefined();
+  });
+
+  it('serves the comment inbox as a static sibling of {public_id}, open comments by default', () => {
+    expect([c.listPublishedPageCommentInboxContract.method, c.listPublishedPageCommentInboxContract.path]).toEqual([
+      'get',
+      '/api/v1/published-pages/comments',
+    ]);
+    expect(ListPublishedPageCommentInboxQuerySchema.parse({})).toEqual({ limit: 25, status: 'open' });
+    expect(ListPublishedPageCommentInboxQuerySchema.safeParse({ status: 'resolved' }).success).toBe(false);
+    expect(ListPublishedPageCommentInboxQuerySchema.safeParse({ since: 'yesterday' }).success).toBe(false);
   });
 
   it('never returns a token or URL in the share-link list', () => {
