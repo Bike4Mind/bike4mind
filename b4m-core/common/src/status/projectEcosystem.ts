@@ -64,7 +64,10 @@ function publicSites(runtime: StatusProductRuntime, drops: EcosystemProjectionDr
       name: site.name,
       url: site.url,
       order: site.order,
-      state: runtime.siteStates?.[site.key] ?? 'unknown',
+      state:
+        runtime.siteStates && Object.prototype.hasOwnProperty.call(runtime.siteStates, site.key)
+          ? runtime.siteStates[site.key]
+          : 'unknown',
     });
   }
   return sites;

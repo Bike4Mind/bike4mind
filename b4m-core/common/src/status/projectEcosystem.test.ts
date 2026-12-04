@@ -193,6 +193,26 @@ describe('projectEcosystem', () => {
     ]);
   });
 
+  it('reads a site keyed like an Object.prototype member as unknown when it has no state', () => {
+    const product = makeProduct({
+      sites: [
+        {
+          key: 'toString',
+          publicSlug: 'web-app',
+          name: 'Web app',
+          url: 'https://app.example.org',
+          order: 0,
+          probeKeys: [],
+        },
+      ],
+    });
+    const result = projectEcosystem(
+      makeInput({ products: [{ product, automaticState: 'operational', siteStates: {} }] })
+    );
+    expect(result.dropped).toEqual([]);
+    expect(result.products['example-app'].product.sites.map(site => site.state)).toEqual(['unknown']);
+  });
+
   it('throws on an invalid now', () => {
     expect(() => projectEcosystem(makeInput({ now: new Date('nope') }))).toThrow(StatusProjectionError);
   });
