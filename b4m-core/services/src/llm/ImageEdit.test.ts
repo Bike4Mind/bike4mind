@@ -1,13 +1,4 @@
 const nativeImageEdit = vi.hoisted(() => vi.fn());
-vi.mock('openai', () => {
-  class APIError extends Error {}
-  return {
-    default: class {
-      static APIError = APIError;
-      images = { edit: nativeImageEdit };
-    },
-  };
-});
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { z } from 'zod';
 import {
@@ -544,6 +535,7 @@ describe('ImageEditService.process model dispatch', () => {
 
     // Nothing resets this mock globally, so leave enforcement off for whatever runs next.
     afterEach(() => {
+      vi.unstubAllGlobals();
       vi.mocked(getSettingsValue).mockImplementation(() => undefined);
     });
 
@@ -825,12 +817,13 @@ describe('ImageEditService.process model dispatch', () => {
     const runCharged = (
       record: ReturnType<typeof vi.fn>,
       settledCredits?: number,
-      bodyOverride: Record<string, unknown> = {}
+      bodyOverride: Record<string, unknown> = {},
+      dbExtra: Record<string, unknown> = {}
     ) =>
       run(
         ImageModels.GPT_IMAGE_1_5,
         bodyOverride,
-        { creditTransactions: { create: vi.fn() }, usageEvents: { record } },
+        { creditTransactions: { create: vi.fn() }, usageEvents: { record }, ...dbExtra },
         settledCredits
       );
 
@@ -847,7 +840,9 @@ describe('ImageEditService.process model dispatch', () => {
 
     it('records raw Images usage from the real edit service without changing image charges', async () => {
       const actual = await vi.importActual<typeof import('@bike4mind/utils')>('@bike4mind/utils');
-      vi.mocked(aiImageService).mockImplementationOnce(actual.aiImageService);
+      vi.mocked(aiImageService).mockImplementationOnce((vendor, key, logger, lambda, observer) =>
+        actual.aiImageService(vendor, key, { ...logger, log: vi.fn() } as typeof logger, lambda, observer)
+      );
       nativeImageEdit.mockResolvedValue({
         data: [{ b64_json: 'AAAA' }],
         usage: {
@@ -857,13 +852,36 @@ describe('ImageEditService.process model dispatch', () => {
           input_tokens_details: { text_tokens: 3, image_tokens: 5 },
         },
       });
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          const expected = 'https://api.openai.com/v1/images/edits';
+          if (url !== expected) throw new Error('External network disabled in image usage tests');
+          return new Response(JSON.stringify(await nativeImageEdit()), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        })
+      );
+      vi.mocked(downloadImageAsBuffer).mockResolvedValueOnce(
+        Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZAAAAABJRU5ErkJggg==',
+          'base64'
+        )
+      );
       const record = vi.fn().mockResolvedValue(null);
-      await runCharged(record, undefined, {
-        image:
-          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZAAAAABJRU5ErkJggg==',
-        fabFileIds: [],
-      });
-      expect(record).toHaveBeenCalledTimes(1);
+      const quest = await runCharged(
+        record,
+        undefined,
+        {
+          image:
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZAAAAABJRU5ErkJggg==',
+          fabFileIds: [],
+        },
+        { fabFiles: { findAccessibleInIds: vi.fn(async () => []) } }
+      );
+      expect(record.mock.calls, JSON.stringify(quest)).toHaveLength(1);
       expect(record.mock.calls[0][0]).toMatchObject({
         feature: 'image_edit',
         outputTokens: 0,
@@ -876,6 +894,7 @@ describe('ImageEditService.process model dispatch', () => {
         },
       });
       expect(nativeImageEdit).toHaveBeenCalledTimes(1);
+      vi.unstubAllGlobals();
     });
 
     it('has landed the usage event by the time process() returns', async () => {

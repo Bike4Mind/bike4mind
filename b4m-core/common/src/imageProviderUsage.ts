@@ -20,6 +20,8 @@ export const ImageProviderUsage = z
   .object({
     version: z.literal(1),
     provider: z.literal('openai'),
+    providerSource: z.literal('adapter'),
+    endpointProvenance: z.enum(['native_openai', 'unverified']),
     api: z.literal('images'),
     method: z.enum(['generate', 'edit', 'variation', 'unknown']),
     attemptId: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/),
@@ -48,7 +50,8 @@ export function observeImageProviderUsage(
   response: unknown,
   method: IImageProviderUsage['method'],
   attemptId: string,
-  requestedModel?: string
+  requestedModel?: string,
+  endpointProvenance: IImageProviderUsage['endpointProvenance'] = 'unverified'
 ): IImageProviderUsage {
   const usage = object(object(response)?.usage);
   const found = new Set<IImageProviderUsage['issues'][number]>();
@@ -88,6 +91,8 @@ export function observeImageProviderUsage(
   return ImageProviderUsage.parse({
     version: 1,
     provider: 'openai',
+    providerSource: 'adapter',
+    endpointProvenance,
     api: 'images',
     method,
     attemptId,

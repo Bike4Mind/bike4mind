@@ -206,11 +206,22 @@ export class OpenAIImageService extends AIImageService {
     super(apiKey, logger, imageProcessorLambdaName);
   }
 
-  private observeUsage(response: unknown, method: IImageProviderUsage['method'], requestedModel?: string): void {
+  private observeUsage(
+    response: unknown,
+    method: IImageProviderUsage['method'],
+    requestedModel: string | undefined,
+    client: OpenAI
+  ): void {
     if (!this.usageObserver) return;
     let usage: IImageProviderUsage;
     try {
-      usage = observeImageProviderUsage(response, method, randomUUID(), requestedModel);
+      usage = observeImageProviderUsage(
+        response,
+        method,
+        randomUUID(),
+        requestedModel,
+        client.baseURL === 'https://api.openai.com/v1' ? 'native_openai' : 'unverified'
+      );
     } catch {
       usage = sanitizeImageProviderUsage(undefined);
     }
@@ -483,7 +494,7 @@ export class OpenAIImageService extends AIImageService {
         });
       }
 
-      this.observeUsage(result, usageMethod, usageModel);
+      this.observeUsage(result, usageMethod, usageModel, openai);
       images = this.imageResponseToUrl(result);
 
       return images;
@@ -705,7 +716,7 @@ export class OpenAIImageService extends AIImageService {
             }
       );
 
-      this.observeUsage(response, 'edit', editModel);
+      this.observeUsage(response, 'edit', editModel, openai);
 
       // Return the first image URL or base64
       if (response.data && response.data.length > 0) {

@@ -13,6 +13,7 @@ const imagesVariation = vi.fn();
 vi.mock('openai', () => {
   class MockAPIError extends Error {}
   class MockOpenAI {
+    baseURL = process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1';
     images = {
       edit: (...args: unknown[]) => imagesEdit(...args),
       createVariation: (...args: unknown[]) => imagesVariation(...args),
@@ -1107,13 +1108,48 @@ describe('native image usage capture', () => {
   });
   it('observes edits and variations as their native endpoint', async () => {
     const observer = vi.fn();
-    const service = new OpenAIImageService('key', logger, undefined, observer);
+    const service = new OpenAIImageService('key', logger, 'image-processor', observer);
     await service.edit('data:image/png;base64,AAAA', 'prompt', { model: ImageModels.GPT_IMAGE_2 });
     expect(observer.mock.lastCall?.[0]).toMatchObject({ method: 'edit', requestedModel: ImageModels.GPT_IMAGE_2 });
     await service.generate('prompt', { model: 'dall-e-2', imagePrompt: 'data:image/png;base64,AAAA' });
     expect(observer.mock.lastCall?.[0]).toMatchObject({ method: 'variation' });
     expect(observer.mock.lastCall?.[0]).not.toHaveProperty('requestedModel');
   });
+  it('marks a custom SDK-compatible endpoint as unverified without retaining its URL', async () => {
+    const observer = vi.fn();
+    vi.stubEnv('OPENAI_BASE_URL', 'https://private.example/v1?key=secret');
+    try {
+      await new OpenAIImageService('key', logger, undefined, observer).generate('prompt', {
+        model: ImageModels.GPT_IMAGE_2,
+      });
+      expect(observer.mock.lastCall?.[0]).toMatchObject({
+        providerSource: 'adapter',
+        endpointProvenance: 'unverified',
+      });
+      expect(JSON.stringify(observer.mock.calls)).not.toMatch(/private.example|secret/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    await new OpenAIImageService('key', logger, undefined, observer).generate('prompt', {
+      model: ImageModels.GPT_IMAGE_2,
+    });
+    expect(observer.mock.lastCall?.[0]).toMatchObject({ endpointProvenance: 'native_openai' });
+  });
+
+  it('keeps image success and records an invalid capture when reading provider usage throws', async () => {
+    imagesGenerate.mockResolvedValue({
+      data: [{ b64_json: 'AAAA' }],
+      get usage() {
+        throw new Error('bad usage getter');
+      },
+    });
+    const observer = vi.fn();
+    await expect(
+      new OpenAIImageService('key', logger, undefined, observer).generate('prompt', { model: ImageModels.GPT_IMAGE_2 })
+    ).resolves.toEqual(['data:image/png;base64,AAAA']);
+    expect(observer.mock.lastCall?.[0]).toMatchObject({ method: 'unknown', issues: ['capture_invalid'] });
+  });
+
   it('keeps image success when usage is malformed or an observer throws', async () => {
     imagesGenerate.mockResolvedValue({ data: [{ b64_json: 'AAAA' }], usage: { input_tokens: 'private' } });
     const observer = vi.fn(() => {

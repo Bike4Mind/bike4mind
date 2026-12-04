@@ -10,23 +10,19 @@ import {
 import { Logger } from '@bike4mind/observability';
 import { createMongoServer } from '../../__test__/createMongoServer';
 import { UsageEvent, usageEventRepository } from './UsageEventModel';
+import { GenerationJobModel as GenerationJob, generationJobRepository } from '../ai/GenerationJobModel';
+import { createImageProviderRegistry } from '@bike4mind/utils/imageProviders';
+import { GenerationJobEngine } from '../../../../../b4m-core/services/src/generationJobs/engine';
+import { createImageJobs } from '../../../../../b4m-core/services/src/imageJobs/createImageJobs';
+import { createImageJobHandler } from '../../../../../b4m-core/services/src/imageJobs/imageJobHandler';
+import type { CreateImageJobsDeps } from '../../../../../b4m-core/services/src/imageJobs/types';
+import { recordImageUsage, toJobUpdate } from '../../../../../packages/server-utils/src/generationJobs/wiring';
+import { toStudioImageJob } from '../../../../../packages/server-utils/src/generationJobs/studioImageJobResponse';
 import { ImageGenerationService } from '../../../../../b4m-core/services/src/llm/ImageGeneration';
 import { OpenAIImageService } from '../../../../../b4m-core/utils/src/imageGeneration/OpenAIImageService';
 import { OpenAIImageProvider } from '../../../../../b4m-core/utils/src/imageProviders/openai/OpenAIImageProvider';
 
 const sdk = vi.hoisted(() => ({ generate: vi.fn(), edit: vi.fn(), options: vi.fn(), enforceCredits: true }));
-vi.mock('openai', () => {
-  class APIError extends Error {}
-  return {
-    default: class {
-      static APIError = APIError;
-      constructor(options: unknown) {
-        sdk.options(options);
-      }
-      images = { generate: sdk.generate, edit: sdk.edit };
-    },
-  };
-});
 vi.mock('@bike4mind/llm-adapters', async original => ({
   ...(await original<typeof import('@bike4mind/llm-adapters')>()),
   getAvailableModels: vi.fn(async () => [
@@ -47,7 +43,8 @@ vi.mock('../../../../../b4m-core/services/src/apiKeyService', () => ({
 vi.mock('../../../../../b4m-core/services/src/llm/imageModerationGate', () => ({
   moderateImageOrThrow: vi.fn(async () => undefined),
 }));
-vi.mock('../../../../../b4m-core/services/src/llm/questHeartbeat', () => ({
+vi.mock('../../../../../b4m-core/services/src/llm/questHeartbeat', async original => ({
+  ...(await original<typeof import('../../../../../b4m-core/services/src/llm/questHeartbeat')>()),
   startQuestHeartbeat: vi.fn(async () => () => undefined),
 }));
 vi.mock('@bike4mind/utils', async original => ({
@@ -57,6 +54,32 @@ vi.mock('@bike4mind/utils', async original => ({
   ClientMessageSender: class {
     sendToClient = vi.fn(async () => undefined);
   },
+}));
+vi.mock('sst', () => ({ Resource: { websocket: { managementEndpoint: 'https://ws.example.test' } } }));
+vi.mock('../../../../../packages/server-utils/src/utils/storage/index', () => ({
+  getFilesStorage: () => ({}),
+  getGeneratedImageStorage: () => ({}),
+}));
+vi.mock('../../../../../packages/server-utils/src/utils/sqs', () => ({ sendToQueue: vi.fn() }));
+vi.mock('../../../../../packages/server-utils/src/generationJobs/imageGroupPush', () => ({
+  imageGroupPushSubscriber: vi.fn(() => ({ name: 'push', wants: () => false, deliver: async () => undefined })),
+}));
+vi.mock('../../../../../packages/server-utils/src/utils/pushNotifications', () => ({
+  appPathDeepLink: (path: string) => path,
+  appRootDeepLink: () => '/',
+  publishPushNotification: vi.fn(),
+}));
+vi.mock('../../../../../b4m-core/services/src/creditService/creditHold', () => ({
+  holdCredits: vi.fn(async (params: { userId: string; requiredCredits: number }) => ({
+    ownerId: params.userId,
+    ownerType: 'User',
+    userId: params.userId,
+    organizationId: null,
+    reservedCredits: params.requiredCredits,
+    balanceAfterHold: 1000,
+  })),
+  releaseCreditHold: vi.fn(async () => undefined),
+  settleCreditHold: vi.fn(async (_hold: unknown, credits: number) => credits),
 }));
 const logger = new Logger({ metadata: { test: 'image-observations' } });
 let mongo: MongoMemoryServer;
@@ -90,11 +113,27 @@ beforeAll(async () => {
 afterAll(async () => {
   await mongoose.disconnect();
   await mongo.stop();
+  vi.unstubAllGlobals();
 });
 beforeEach(async () => {
   await UsageEvent.deleteMany({});
+  await GenerationJob.deleteMany({});
   vi.clearAllMocks();
   sdk.enforceCredits = true;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const response =
+        url === 'https://api.openai.com/v1/images/generations'
+          ? await sdk.generate()
+          : url === 'https://api.openai.com/v1/images/edits'
+            ? await sdk.edit()
+            : undefined;
+      if (!response) throw new Error('External network disabled in image usage tests');
+      return new Response(JSON.stringify(response), { status: 200, headers: { 'content-type': 'application/json' } });
+    })
+  );
   sdk.generate.mockResolvedValue({ data: [{ b64_json: 'AAAA' }, { b64_json: 'BBBB' }], usage, secret: 'private' });
 });
 async function legacyGeneration(options: { failStorage?: boolean } = {}) {
@@ -204,8 +243,64 @@ describe('native Images usage strict persistence', () => {
     });
     expect(JSON.stringify(stored?.imageProviderUsage)).not.toMatch(/AAAA|BBBB|private|secret/);
     expect(sdk.generate).toHaveBeenCalledTimes(1);
-    expect(sdk.options).toHaveBeenCalledWith(expect.objectContaining({ maxRetries: 0 }));
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
+  it('runs the real job consumer and usage writer through terminal strict Mongo persistence without DTO leakage', async () => {
+    const provider = new OpenAIImageProvider();
+    const deps: CreateImageJobsDeps = {
+      assertModelAdmission: async () => undefined,
+      repository: generationJobRepository,
+      providers: createImageProviderRegistry([provider]),
+      getSettings: async () => ({ enforceCredits: true }),
+      resolveApiKey: async () => 'key',
+      loadInputFile: async () => ({ bytes: Buffer.from('input'), mimeType: 'image/png' }),
+      moderate: async () => ({ blocked: false }),
+      checkStorageFor: async () => undefined,
+      saveToFiles: async () => ({ saved: true, fileId: 'image-file', s3Key: 'files/image.png', fileName: 'image.png' }),
+      saveToGeneratedBucket: async ({ key }) => ({ s3Key: key }),
+      credits: {} as never,
+      enqueue: async () => undefined,
+      recordUsage: recordImageUsage,
+      now: () => new Date(),
+      logger,
+      engine: { failBeforeStart: async () => undefined },
+    };
+    const engine = new GenerationJobEngine({
+      repository: generationJobRepository,
+      handlers: [createImageJobHandler(deps)],
+      enqueue: deps.enqueue,
+      notify: async () => undefined,
+      now: deps.now,
+      logger,
+      leaseMs: 330_000,
+    });
+    const created = await createImageJobs(
+      {
+        user: { id: 'user-image', organizationId: null },
+        request: { mode: 'generate', model: ImageModels.GPT_IMAGE_2, prompt: 'private prompt' },
+        count: 1,
+        source: 'studio',
+      },
+      deps
+    );
+    if (!created.ok) throw new Error(created.code);
+    await engine.step(created.jobs[0].id);
+    const job = await generationJobRepository.findById(created.jobs[0].id);
+    if (!job || job.kind !== 'image') throw new Error('image job missing');
+    expect(job.state).toBe('succeeded');
+    expect(job.payload.imageProviderUsage).toMatchObject({
+      api: 'images',
+      input: { status: 'reported', value: 0 },
+      output: { status: 'reported', value: 30 },
+    });
+    const stored = await UsageEvent.findOne().lean();
+    expect(stored?.imageProviderUsage).toEqual(job.payload.imageProviderUsage);
+    expect(stored).toMatchObject({ feature: 'image_generation', units: 1, inputTokens: 0, outputTokens: 0 });
+    expect(JSON.stringify(toStudioImageJob(job))).not.toContain('imageProviderUsage');
+    expect(JSON.stringify(toJobUpdate(job))).not.toContain('imageProviderUsage');
+    expect(sdk.generate).toHaveBeenCalledTimes(1);
+  });
+
   it('carries the same native observation through the real new-job provider adapter', async () => {
     const result = await new OpenAIImageProvider().generate(
       { model: ImageModels.GPT_IMAGE_2, mode: 'generate', prompt: 'private prompt' },

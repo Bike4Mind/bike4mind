@@ -168,6 +168,8 @@ const imageProviderUsageSchema = new Schema(
   {
     version: { type: Number, enum: [1], required: true },
     provider: { type: String, enum: ['openai'], required: true },
+    providerSource: { type: String, enum: ['adapter'], required: true },
+    endpointProvenance: { type: String, enum: ['native_openai', 'unverified'], required: true },
     api: { type: String, enum: ['images'], required: true },
     method: { type: String, enum: ['generate', 'edit', 'variation', 'unknown'], required: true },
     attemptId: { type: String, required: true },
