@@ -1,6 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { cacheRepository, platformAttemptRepository, usageEventRepository } from '@bike4mind/database';
+import {
+  activityInsightsReportRepository,
+  platformAttemptRepository,
+  usageEventRepository,
+  User,
+  mongoose,
+} from '@bike4mind/database';
+import {
+  ActivityInsightsReceipt as receiptSchema,
+  ActivityInsightsResult as resultSchema,
+  ACTIVITY_INSIGHTS_MAX_SUBJECTS,
+  type IActivityInsightsReceipt,
+  type IActivityInsightsResult,
+} from '@bike4mind/common';
+import { DELETED_USER_ID } from '../dataSubject/placeholder';
 import {
   PlatformAccounting,
   PlatformCompletionAccountingError,
@@ -28,27 +42,8 @@ export interface ActivityInsightsIntent {
   endDate: string;
 }
 
-const resultSchema = z
-  .object({
-    message: z.string().min(1).max(ACTIVITY_INSIGHTS_MAX_RESPONSE_SIZE),
-    displayDate: z.string().min(1).max(128),
-    hasInsights: z.boolean(),
-    hadProviderCall: z.boolean(),
-  })
-  .strict();
-export type ActivityInsightsResult = z.infer<typeof resultSchema>;
-
-const receiptSchema = z
-  .object({
-    ownerToken: z.string().min(1),
-    intentHash: z.string().length(64),
-    state: z.enum(['running', 'retryable', 'completed']),
-    admissionGeneration: z.number().int().min(0).max(2).default(0),
-    leaseExpiresAt: z.number().finite(),
-    result: resultSchema.optional(),
-  })
-  .strict();
-type Receipt = z.infer<typeof receiptSchema>;
+export type ActivityInsightsResult = IActivityInsightsResult;
+type Receipt = IActivityInsightsReceipt;
 
 export function createActivityInsightsAccounting(
   payload: ActivityInsightsIntent,
@@ -102,7 +97,7 @@ export class ActivityInsightsRun {
       .update(JSON.stringify([payload.executionId, payload.reportType, payload.startDate, payload.endDate]))
       .digest('hex');
     const key = `activity-insights-run:${context.attribution.executionId}`;
-    const stored = await cacheRepository.readDedup(key);
+    const stored = await activityInsightsReportRepository.read(key);
     const previous = stored === null ? undefined : receiptSchema.parse(stored);
     if (previous && previous.intentHash !== intentHash)
       throw new PlatformCompletionAccountingError('execution_identity_conflict');
@@ -111,10 +106,19 @@ export class ActivityInsightsRun {
     const generation = previous?.admissionGeneration ?? 0;
     const callKey = generation === 0 ? ACTIVITY_INSIGHTS_CALL_KEY : `${ACTIVITY_INSIGHTS_CALL_KEY}:${generation}`;
     const callId = createPlatformProviderCallId(context.attribution, callKey);
+    const candidates = [];
     for (let index = 0; index < 3; index++) {
       const candidateKey = index === 0 ? ACTIVITY_INSIGHTS_CALL_KEY : `${ACTIVITY_INSIGHTS_CALL_KEY}:${index}`;
       const candidateId = createPlatformProviderCallId(context.attribution, candidateKey);
-      const candidate = await platformAttemptRepository.get(candidateId);
+      let candidate = await platformAttemptRepository.get(candidateId);
+      if (candidate?.state === 'usage_known') {
+        if (!candidate.usage) throw new PlatformCompletionAccountingError('recovery_pending', candidateId);
+        await context.accounting.settle(candidateId, candidate.usage);
+        candidate = await platformAttemptRepository.get(candidateId);
+      }
+      candidates.push({ candidate, candidateId });
+    }
+    for (const [index, { candidate, candidateId }] of candidates.entries()) {
       if (!candidate) continue;
       if (
         !previous ||
@@ -157,10 +161,12 @@ export class ActivityInsightsRun {
       ownerToken: randomUUID(),
       intentHash,
       state: 'running',
+      subjectsBound: previous?.subjectsBound ?? false,
+      subjectIds: previous?.subjectIds ?? [],
       admissionGeneration: generation,
       leaseExpiresAt: runtime.deadlineAt + 60_000,
     };
-    const claimed = await cacheRepository.claimDedup(key, receipt, ACTIVITY_INSIGHTS_RECEIPT_RETENTION_MS);
+    const claimed = await activityInsightsReportRepository.claim(key, receipt, ACTIVITY_INSIGHTS_RECEIPT_RETENTION_MS);
     let active = receipt;
     if (!claimed.claimed) {
       const existing = receiptSchema.parse(claimed.existingData);
@@ -188,8 +194,13 @@ export class ActivityInsightsRun {
         throw new PlatformCompletionAccountingError('execution_in_progress');
       if (existing.admissionGeneration !== generation)
         throw new PlatformCompletionAccountingError('execution_claim_lost');
-      active = { ...existing, ...receipt };
-      if (!(await cacheRepository.casUpdateDedup(key, 'ownerToken', existing.ownerToken, active)))
+      active = {
+        ...existing,
+        ownerToken: receipt.ownerToken,
+        state: 'running',
+        leaseExpiresAt: receipt.leaseExpiresAt,
+      };
+      if (!(await activityInsightsReportRepository.replaceOwned(key, existing.ownerToken, active)))
         throw new PlatformCompletionAccountingError('execution_claim_lost');
     }
     const run = new ActivityInsightsRun(context, runtime, key, active, false);
@@ -229,7 +240,50 @@ export class ActivityInsightsRun {
     );
   }
 
+  async bindSubjects(subjectIds: readonly string[] | undefined): Promise<void> {
+    if (!Array.isArray(subjectIds)) throw new PlatformCompletionAccountingError('missing_subject_provenance');
+    if (subjectIds.length > ACTIVITY_INSIGHTS_MAX_SUBJECTS)
+      throw new PlatformCompletionAccountingError('invalid_subject_provenance');
+    const subjects = [
+      ...new Set(
+        [...this.receipt.subjectIds, ...subjectIds].map(id => (typeof id === 'string' ? id.toLowerCase() : id))
+      ),
+    ]
+      .filter(id => id !== DELETED_USER_ID)
+      .sort();
+    if (
+      subjects.length > ACTIVITY_INSIGHTS_MAX_SUBJECTS ||
+      subjects.some(id => typeof id !== 'string' || !/^[a-f\d]{24}$/i.test(id))
+    )
+      throw new PlatformCompletionAccountingError('invalid_subject_provenance');
+    await this.replace({ ...this.receipt, subjectIds: subjects, subjectsBound: true });
+  }
+
+  async assertProviderReady(): Promise<void> {
+    await this.assertOwned();
+    await this.assertSubjectsActive(this.receipt);
+  }
+
+  private async assertSubjectsActive(receipt: Receipt): Promise<void> {
+    if (!receipt.subjectsBound) throw new PlatformCompletionAccountingError('missing_subject_provenance');
+    if (!receipt.subjectIds.length) return;
+    const users = await User.collection
+      .find(
+        {
+          _id: { $in: receipt.subjectIds.map(id => new mongoose.Types.ObjectId(id)) },
+          'deletion.purgeStartedAt': null,
+        },
+        { projection: { _id: 1 }, limit: ACTIVITY_INSIGHTS_MAX_SUBJECTS + 1 }
+      )
+      .toArray();
+    if (users.length !== receipt.subjectIds.length) {
+      await activityInsightsReportRepository.deleteOwned(this.key, receipt.ownerToken);
+      throw new PlatformCompletionAccountingError('report_subject_unavailable');
+    }
+  }
+
   async saveGenerated(result: ActivityInsightsResult): Promise<void> {
+    await this.assertProviderReady();
     await this.replace({ ...this.receipt, result: resultSchema.parse(result) });
   }
 
@@ -243,6 +297,7 @@ export class ActivityInsightsRun {
   }
 
   private async assertFinanciallyReady(): Promise<void> {
+    await this.assertSubjectsActive(this.receipt);
     const callId = createPlatformProviderCallId(this.context.attribution, this.callKey);
     const attempt = await platformAttemptRepository.get(callId);
     const result = this.receipt.result;
@@ -266,23 +321,58 @@ export class ActivityInsightsRun {
   }
 
   async retryable(): Promise<void> {
-    const persisted = receiptSchema.parse(await cacheRepository.readDedup(this.key));
+    const stored = await activityInsightsReportRepository.read(this.key);
+    if (!stored) return;
+    const persisted = receiptSchema.parse(stored);
     if (persisted.intentHash !== this.receipt.intentHash || persisted.state === 'completed') return;
     if (persisted.ownerToken !== this.receipt.ownerToken) return;
     await this.replace({ ...persisted, state: 'retryable' });
   }
 
   private async assertOwned(): Promise<void> {
-    const persisted = receiptSchema.parse(await cacheRepository.readDedup(this.key));
+    const stored = await activityInsightsReportRepository.read(this.key);
+    if (!stored) throw new PlatformCompletionAccountingError('report_artifact_unavailable');
+    const persisted = receiptSchema.parse(stored);
     if (persisted.ownerToken !== this.receipt.ownerToken || persisted.leaseExpiresAt <= Date.now())
       throw new PlatformCompletionAccountingError('execution_claim_lost');
   }
 
   private async replace(receipt: Receipt): Promise<void> {
     if (this.receipt.leaseExpiresAt <= Date.now()) throw new PlatformCompletionAccountingError('execution_claim_lost');
+    const previous = this.receipt;
     const next = { ...receipt, ownerToken: randomUUID() };
-    if (!(await cacheRepository.casUpdateDedup(this.key, 'ownerToken', this.receipt.ownerToken, next)))
-      throw new PlatformCompletionAccountingError('execution_claim_lost');
-    this.receipt = next;
+    let attempted = false;
+    try {
+      if (next.subjectsBound) await this.assertSubjectsActive(next);
+      attempted = true;
+      if (!(await activityInsightsReportRepository.replaceOwned(this.key, previous.ownerToken, next)))
+        throw new PlatformCompletionAccountingError('execution_claim_lost');
+      this.receipt = next;
+    } catch (error) {
+      if (attempted && next.subjectsBound) {
+        try {
+          await this.assertSubjectsActive(next);
+        } catch (subjectError) {
+          await activityInsightsReportRepository.deleteOwned(this.key, next.ownerToken);
+          await activityInsightsReportRepository.deleteOwned(this.key, previous.ownerToken);
+          if (!(
+            subjectError instanceof PlatformCompletionAccountingError &&
+            subjectError.reason === 'report_subject_unavailable'
+          ))
+            throw new AggregateError([error, subjectError], 'Activity report write and privacy verification failed');
+        }
+      } else if (error instanceof PlatformCompletionAccountingError && error.reason === 'report_subject_unavailable') {
+        await activityInsightsReportRepository.deleteOwned(this.key, previous.ownerToken);
+      }
+      throw error;
+    }
+    if (next.subjectsBound) {
+      try {
+        await this.assertSubjectsActive(next);
+      } catch (error) {
+        await activityInsightsReportRepository.deleteOwned(this.key, next.ownerToken);
+        throw error;
+      }
+    }
   }
 }

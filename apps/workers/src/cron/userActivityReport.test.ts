@@ -12,6 +12,8 @@ const h = vi.hoisted(() => ({
     context: {},
     callKey: 'generate',
     refreshProviderDeadline: vi.fn(),
+    bindSubjects: vi.fn(),
+    assertProviderReady: vi.fn(),
     assertDeliverable: vi.fn(),
     saveFallback: vi.fn(),
     retryable: vi.fn(),

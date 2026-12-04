@@ -160,3 +160,4 @@ export * from './adminSubscriptionTimeline';
 export * from './SignupProtectionTypes';
 
 export * from './PlatformAccountingTypes';
+export * from './ActivityInsightsReportTypes';

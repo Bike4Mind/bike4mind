@@ -2,6 +2,7 @@ import '../../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import {
   AI_USAGE_TRANSACTION_TYPES,
+  ACTIVITY_INSIGHTS_MAX_SUBJECTS,
   AiEvents,
   ICounterLog,
   ICounterLogDocument,
@@ -332,7 +333,7 @@ class CounterLogRepository extends BaseRepository<ICounterLogDocument> implement
       .slice(0, DAILY_TOP_USERS);
   }
 
-  async metricsByDate(date: string, startDate?: string): Promise<FacetResults[]> {
+  async metricsByDate(date: string, startDate?: string, privacySubjectLimit?: number): Promise<FacetResults[]> {
     const isWeeklyReport = !!startDate;
     const {
       weekStart: weekStartDate,
@@ -1130,11 +1131,58 @@ class CounterLogRepository extends BaseRepository<ICounterLogDocument> implement
       ];
     }
 
-    const result = await this.model.aggregate([{ $facet: facetStages }]);
+    if (privacySubjectLimit !== undefined) {
+      if (
+        !Number.isSafeInteger(privacySubjectLimit) ||
+        privacySubjectLimit < 1 ||
+        privacySubjectLimit > ACTIVITY_INSIGHTS_MAX_SUBJECTS
+      )
+        throw new Error('Invalid activity report subject limit');
+      const ranges: Record<string, unknown>[] = [
+        { datetime: { $gte: weekStartDate, $lte: weekEndDate } },
+        { datetime: { $gte: lastWeekStart, $lte: lastWeekEnd } },
+        {
+          datetime: {
+            $gte: dayjs
+              .utc(startDate ?? date)
+              .startOf('day')
+              .toDate(),
+            $lte: dayjs.utc(date).endOf('day').toDate(),
+          },
+        },
+      ];
+      if (isWeeklyReport) {
+        ranges.push(
+          {
+            datetime: { $gte: monthStart, $lte: monthEnd },
+            ...(weekSpanMs !== null && { $expr: sameElapsedSpanExpression(monthStart, weekSpanMs) }),
+          },
+          {
+            datetime: { $gte: lastMonthStart, $lte: lastMonthEnd },
+            ...(weekSpanMs !== null && { $expr: sameElapsedSpanExpression(lastMonthStart, weekSpanMs) }),
+          }
+        );
+      } else
+        ranges.push({ datetime: { $gte: dayjs.utc(weekEndDate).subtract(7, 'days').toDate(), $lte: weekEndDate } });
+      facetStages.privacySubjects = [
+        { $match: { $or: ranges } },
+        { $group: { _id: '$userId' } },
+        { $limit: privacySubjectLimit + 1 },
+      ];
+    }
+    const result =
+      privacySubjectLimit === undefined
+        ? await this.model.aggregate([{ $facet: facetStages }])
+        : await this.model.aggregate([{ $facet: facetStages }], { maxTimeMS: 20_000 });
 
     // Process the results to match the expected format (similar to the original $project stage)
     if (result && result.length > 0) {
       const facetData = result[0];
+      if (
+        privacySubjectLimit !== undefined &&
+        (!Array.isArray(facetData.privacySubjects) || facetData.privacySubjects.length > privacySubjectLimit)
+      )
+        throw new Error('Activity report subject provenance exceeds its limit');
       const topUsers: TopUserResult[] = isWeeklyReport
         ? facetData.topUsers || []
         : await this.rankDailyTopUsers(facetData.topUsers ?? [], weekStartDate, weekEndDate);
@@ -1142,6 +1190,13 @@ class CounterLogRepository extends BaseRepository<ICounterLogDocument> implement
       // Apply the same transformations as the original $project stage
       const processedResult = [
         {
+          ...(privacySubjectLimit !== undefined && {
+            privacySubjectIds: facetData.privacySubjects.map((row: { _id: unknown }) => {
+              if (typeof row._id !== 'string' || !row._id)
+                throw new Error('Activity report subject provenance is incomplete');
+              return row._id;
+            }),
+          }),
           thisWeek: facetData.thisWeek || [],
           lastWeek: facetData.lastWeek || [],
           thisMonth: facetData.thisMonth || [],

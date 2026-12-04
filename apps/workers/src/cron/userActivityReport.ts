@@ -1,3 +1,4 @@
+import { ACTIVITY_INSIGHTS_MAX_SUBJECTS } from '@bike4mind/common';
 import { Context } from 'aws-lambda';
 import { Logger } from '@bike4mind/observability';
 import { randomUUID } from 'crypto';
@@ -102,6 +103,7 @@ export async function handler(event: UserActivityReportEvent, context: Context) 
       const report = await counterService.generateDailyReport(reportParams, {
         db: { counterLogs: counterLogRepository },
         logger,
+        privacySubjectLimit: ACTIVITY_INSIGHTS_MAX_SUBJECTS,
       });
 
       if (!report) {
@@ -110,6 +112,7 @@ export async function handler(event: UserActivityReportEvent, context: Context) 
       }
       logger.log(`Generated ${reportType} report for:`, displayDate);
 
+      await run.bindSubjects(report.privacySubjectIds);
       const formatMessage = (aiInsights: string | null): string => {
         let message: string;
         if (isWeeklyReport) {
@@ -151,6 +154,7 @@ export async function handler(event: UserActivityReportEvent, context: Context) 
         const apiKey = await getEffectiveApiKeyByBackend('system', operationsModel.modelInfo.backend);
 
         // A null api key means a Bedrock model, which doesn't need one.
+        await run.assertProviderReady();
         await counterService.generateAgnosticAiInsights(
           report,
           apiKey || '',
@@ -225,7 +229,13 @@ export async function handler(event: UserActivityReportEvent, context: Context) 
     const errorMessage = error instanceof Error ? error.message : String(error);
     const stackTrace = error instanceof Error ? error.stack : 'No stack trace';
     logger.error(`Error in ${reportType} user activity report:`, { error: errorMessage, stack: stackTrace });
-    if (run) await run.retryable();
+    if (run) {
+      try {
+        await run.retryable();
+      } catch (receiptError) {
+        logger.warn('Could not release activity report', { error: receiptError });
+      }
+    }
     throw error;
   }
 }

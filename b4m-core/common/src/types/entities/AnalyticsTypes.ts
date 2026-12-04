@@ -1,6 +1,7 @@
 import type { CompletionSource } from '../analytics';
 
 export interface FacetResults {
+  privacySubjectIds?: string[];
   last24h?: Array<{ _id: string; count: number }>;
   thisWeek?: Array<{ _id: string; count: number }>;
   lastWeek?: Array<{ _id: string; count: number }>;

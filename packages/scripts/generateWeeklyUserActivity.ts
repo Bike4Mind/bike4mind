@@ -1,5 +1,6 @@
 #!/usr/bin/env tsx
 
+import { ACTIVITY_INSIGHTS_MAX_SUBJECTS } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { randomUUID } from 'crypto';
 import { counterService, isPlatformCompletionAccountingError } from '@bike4mind/services';
@@ -133,6 +134,7 @@ export class WeeklyInsightsGenerator {
           {
             db: { counterLogs: counterLogRepository },
             logger: logger as any,
+            privacySubjectLimit: ACTIVITY_INSIGHTS_MAX_SUBJECTS,
           }
         );
         if (!report) {
@@ -151,8 +153,12 @@ export class WeeklyInsightsGenerator {
           }
         }
 
-        logger.log('Generated report from database:', report);
+        logger.log(
+          'Generated report from database:',
+          Object.fromEntries(Object.entries(report).filter(([key]) => key !== 'privacySubjectIds'))
+        );
 
+        await run.bindSubjects(report.privacySubjectIds);
         const formatMessage = (aiInsights: string | null): string => {
           const messageData = {
             weekStart: startDate,
@@ -181,6 +187,7 @@ export class WeeklyInsightsGenerator {
         };
         run.refreshProviderDeadline();
         try {
+          await run.assertProviderReady();
           await generateAIInsights(report, credentials.apiKey, true, {
             model: credentials.model,
             accounting: run.context,
@@ -249,7 +256,13 @@ export class WeeklyInsightsGenerator {
 
       return 0;
     } catch (error) {
-      if (run) await run.retryable();
+      if (run) {
+        try {
+          await run.retryable();
+        } catch (receiptError) {
+          logger.warn('Could not release activity report', { error: receiptError });
+        }
+      }
       const errorMessage = error instanceof Error ? error.message : String(error);
       const stackTrace = error instanceof Error ? error.stack : 'No stack trace';
       logger.error('Error in weekly user activity report:', { error: errorMessage, stack: stackTrace });

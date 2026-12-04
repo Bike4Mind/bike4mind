@@ -1,5 +1,6 @@
 #!/usr/bin/env tsx
 
+import { ACTIVITY_INSIGHTS_MAX_SUBJECTS } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { randomUUID } from 'crypto';
 import { counterService, isPlatformCompletionAccountingError } from '@bike4mind/services';
@@ -88,9 +89,16 @@ export class DailyInsightsGenerator {
         try {
           report = await generateDailyReport(
             { date: today },
-            { db: { counterLogs: counterLogRepository }, logger: logger as any }
+            {
+              db: { counterLogs: counterLogRepository },
+              logger: logger as any,
+              privacySubjectLimit: ACTIVITY_INSIGHTS_MAX_SUBJECTS,
+            }
           );
-          logger.log('Generated report from database:', report);
+          logger.log(
+            'Generated report from database:',
+            Object.fromEntries(Object.entries(report).filter(([key]) => key !== 'privacySubjectIds'))
+          );
         } catch (dbError) {
           logger.error('Failed to generate report from database:', dbError);
           throw dbError;
@@ -100,6 +108,7 @@ export class DailyInsightsGenerator {
           throw new Error('Failed to generate report - no data returned');
         }
 
+        await run.bindSubjects(report.privacySubjectIds);
         const formatMessage = (aiInsights: string | null): string => {
           return formatCustomSlackMessage(process.env.APP_NAME || '', {
             ...report,
@@ -109,6 +118,7 @@ export class DailyInsightsGenerator {
         };
         run.refreshProviderDeadline();
         try {
+          await run.assertProviderReady();
           await generateAIInsights(report, credentials.apiKey, false, {
             model: credentials.model,
             accounting: run.context,
@@ -158,7 +168,13 @@ export class DailyInsightsGenerator {
 
       return 0;
     } catch (error) {
-      if (run) await run.retryable();
+      if (run) {
+        try {
+          await run.retryable();
+        } catch (receiptError) {
+          logger.warn('Could not release activity report', { error: receiptError });
+        }
+      }
       logger.error('Error in user activity report:', error);
       throw error;
     }

@@ -1,0 +1,29 @@
+import { z } from 'zod';
+
+export const ACTIVITY_INSIGHTS_MAX_SUBJECTS = 5000;
+export const ActivityInsightsResult = z
+  .object({
+    message: z.string().min(1).max(100_000),
+    displayDate: z.string().min(1).max(128),
+    hasInsights: z.boolean(),
+    hadProviderCall: z.boolean(),
+  })
+  .strict();
+export const ActivityInsightsReceipt = z
+  .object({
+    ownerToken: z.string().min(1),
+    intentHash: z.string().length(64),
+    state: z.enum(['running', 'retryable', 'completed']),
+    admissionGeneration: z.number().int().min(0).max(2).default(0),
+    leaseExpiresAt: z.number().finite(),
+    subjectsBound: z.boolean().default(false),
+    subjectIds: z.array(z.string().min(1).max(128)).max(ACTIVITY_INSIGHTS_MAX_SUBJECTS).default([]),
+    result: ActivityInsightsResult.optional(),
+  })
+  .strict()
+  .refine(receipt => !receipt.result || receipt.subjectsBound, {
+    message: 'Report subject provenance must be bound before storing output',
+    path: ['result'],
+  });
+export type IActivityInsightsResult = z.infer<typeof ActivityInsightsResult>;
+export type IActivityInsightsReceipt = z.infer<typeof ActivityInsightsReceipt>;

@@ -1,7 +1,17 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
-import { Cache, PlatformAttempt, UsageEvent, cacheRepository, usageEventRepository } from '@bike4mind/database';
+import {
+  Cache,
+  ActivityInsightsReport,
+  activityInsightsReportRepository,
+  User,
+  CounterLog,
+  counterLogRepository,
+  PlatformAttempt,
+  UsageEvent,
+  usageEventRepository,
+} from '@bike4mind/database';
 import { ChatModels, ModelBackend } from '@bike4mind/common';
 import { createPlatformProviderCallId } from '@bike4mind/services';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
@@ -15,6 +25,8 @@ const h = vi.hoisted(() => ({
   settings: vi.fn(),
   model: vi.fn(),
   key: vi.fn(),
+  formatDaily: vi.fn(),
+  formatWeekly: vi.fn(),
 }));
 vi.mock('../../../../b4m-core/services/node_modules/openai/index.mjs', () => ({
   default: class {
@@ -70,12 +82,8 @@ vi.mock('@bike4mind/services', async original => {
       generateAgnosticAiInsights,
       generateAIInsights,
       generateDailyReport: h.report,
-      formatCustomSlackMessage: (_brand: string, report: { aiInsights: string | null; date: string }) =>
-        `${report.date}:${report.aiInsights ?? 'base report'}`,
-      formatWeeklySlackMessage: (
-        _brand: string,
-        report: { aiInsights: string | null; weekStart: string; weekEnd: string }
-      ) => `${report.weekStart}/${report.weekEnd}:${report.aiInsights ?? 'base report'}`,
+      formatCustomSlackMessage: h.formatDaily,
+      formatWeeklySlackMessage: h.formatWeekly,
     },
   };
 });
@@ -86,6 +94,14 @@ import {
 } from '@bike4mind/server-utils/services/activityInsightsRun';
 import { DailyInsightsGenerator } from '../../../../packages/scripts/generateUserActivity';
 import { WeeklyInsightsGenerator } from '../../../../packages/scripts/generateWeeklyUserActivity';
+
+import { SubjectRecordExport } from '@bike4mind/server-utils/dataSubject/subjectRecordExport';
+import { SubjectErasureExecutor } from '@bike4mind/server-utils/dataSubject/subjectErasureExecutor';
+import { infraHolders } from '@bike4mind/server-utils/dataSubject/registry/infra';
+import {
+  formatCustomSlackMessage,
+  formatWeeklySlackMessage,
+} from '../../../../b4m-core/services/src/countersService/formatReport';
 
 const model = {
   id: ChatModels.GPT6_LUNA,
@@ -121,7 +137,13 @@ vi.setConfig({ hookTimeout: MONGO_TEST_TIMEOUT_MS, testTimeout: MONGO_TEST_TIMEO
 beforeAll(async () => {
   mongo = await createMongoServer();
   await mongoose.connect(mongo.getUri());
-  await Promise.all([Cache.init(), PlatformAttempt.init(), UsageEvent.init()]);
+  await Promise.all([
+    Cache.init(),
+    ActivityInsightsReport.init(),
+    CounterLog.init(),
+    PlatformAttempt.init(),
+    UsageEvent.init(),
+  ]);
 });
 afterAll(async () => {
   await mongoose.disconnect();
@@ -138,13 +160,28 @@ beforeEach(async () => {
   });
   h.anthropic.mockReset();
   h.gemini.mockReset();
-  h.report.mockReset().mockResolvedValue({ logs: [], metrics: {} });
+  h.report.mockReset().mockResolvedValue({ logs: [], metrics: {}, privacySubjectIds: [] });
   h.settings.mockReset().mockResolvedValue({});
+  h.formatDaily
+    .mockReset()
+    .mockImplementation((_brand, report) => `${report.date}:${report.aiInsights ?? 'base report'}`);
+  h.formatWeekly
+    .mockReset()
+    .mockImplementation(
+      (_brand, report) => `${report.weekStart}/${report.weekEnd}:${report.aiInsights ?? 'base report'}`
+    );
   h.slack.mockReset().mockResolvedValue({ ok: true, status: 200 });
   h.model.mockReset().mockResolvedValue({ modelInfo: structuredClone(model) });
   h.key.mockReset().mockResolvedValue('test-key');
   vi.stubGlobal('fetch', h.slack);
-  await Promise.all([Cache.deleteMany({}), PlatformAttempt.deleteMany({}), UsageEvent.deleteMany({})]);
+  await Promise.all([
+    Cache.deleteMany({}),
+    ActivityInsightsReport.deleteMany({}),
+    User.collection.deleteMany({}),
+    CounterLog.deleteMany({}),
+    PlatformAttempt.deleteMany({}),
+    UsageEvent.deleteMany({}),
+  ]);
 });
 
 describe('activity reports native accounting and delivery', () => {
@@ -167,7 +204,7 @@ describe('activity reports native accounting and delivery', () => {
     });
     expect(usage).not.toHaveProperty('userId');
     expect(usage).not.toHaveProperty('ownerId');
-    expect(await cacheRepository.readDedup(key())).toMatchObject({
+    expect(await activityInsightsReportRepository.read(key())).toMatchObject({
       state: 'completed',
       result: { message: '2026-12-02:paid insights' },
     });
@@ -195,7 +232,7 @@ describe('activity reports native accounting and delivery', () => {
     expect(h.provider).toHaveBeenCalledOnce();
     expect(h.report).toHaveBeenCalledOnce();
     expect(await UsageEvent.countDocuments()).toBe(1);
-    expect(await cacheRepository.readDedup(key())).toMatchObject({ state: 'completed' });
+    expect(await activityInsightsReportRepository.read(key())).toMatchObject({ state: 'completed' });
   });
   it('fences a second invocation while the first owns generated output and settlement', async () => {
     const persist = usageEventRepository.recordPlatform.bind(usageEventRepository);
@@ -221,23 +258,28 @@ describe('activity reports native accounting and delivery', () => {
     await first;
   });
   it('recovers a generated-write lost acknowledgment only after the prior owner lease ends', async () => {
-    const cas = cacheRepository.casUpdateDedup.bind(cacheRepository);
-    vi.spyOn(cacheRepository, 'casUpdateDedup').mockImplementationOnce(async (...args) => {
-      await cas(...args);
-      throw new Error('generated acknowledgment lost');
+    const cas = activityInsightsReportRepository.replaceOwned.bind(activityInsightsReportRepository);
+    let lost = false;
+    vi.spyOn(activityInsightsReportRepository, 'replaceOwned').mockImplementation(async (...args) => {
+      const changed = await cas(...args);
+      if (!lost && args[2].result) {
+        lost = true;
+        throw new Error('generated acknowledgment lost');
+      }
+      return changed;
     });
     await expect(run()).rejects.toMatchObject({ reason: 'result_persistence_failed' });
     await expect(run()).rejects.toMatchObject({ reason: 'execution_in_progress' });
-    await Cache.updateOne({ key: key() }, { $set: { 'result.leaseExpiresAt': Date.now() - 1 } });
+    await ActivityInsightsReport.updateOne({ key: key() }, { $set: { leaseExpiresAt: Date.now() - 1 } });
     await run();
     expect(h.provider).toHaveBeenCalledOnce();
     expect(h.slack).toHaveBeenCalledOnce();
   });
   it('recognizes a completed write despite its lost acknowledgment', async () => {
-    const cas = cacheRepository.casUpdateDedup.bind(cacheRepository);
-    vi.spyOn(cacheRepository, 'casUpdateDedup').mockImplementation(async (...args) => {
+    const cas = activityInsightsReportRepository.replaceOwned.bind(activityInsightsReportRepository);
+    vi.spyOn(activityInsightsReportRepository, 'replaceOwned').mockImplementation(async (...args) => {
       const changed = await cas(...args);
-      if (args[3].state === 'completed') throw new Error('completion acknowledgment lost');
+      if (args[2].state === 'completed') throw new Error('completion acknowledgment lost');
       return changed;
     });
     await expect(run()).rejects.toThrow('completion acknowledgment lost');
@@ -255,7 +297,7 @@ describe('activity reports native accounting and delivery', () => {
   });
   it('fails closed when a paid journal remains after receipt expiry', async () => {
     await run();
-    await Cache.deleteOne({ key: key() });
+    await ActivityInsightsReport.deleteOne({ key: key() });
     await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
     expect(h.provider).toHaveBeenCalledOnce();
     expect(h.slack).toHaveBeenCalledOnce();
@@ -292,7 +334,10 @@ describe('activity reports native accounting and delivery', () => {
     await owned.retryable();
     await run();
     expect(h.provider).toHaveBeenCalledOnce();
-    expect(await cacheRepository.readDedup(key())).toMatchObject({ admissionGeneration: 1, state: 'completed' });
+    expect(await activityInsightsReportRepository.read(key())).toMatchObject({
+      admissionGeneration: 1,
+      state: 'completed',
+    });
     expect(await PlatformAttempt.countDocuments()).toBe(2);
   });
   it('does not advance a live registered attempt or a dispatched attempt', async () => {
@@ -380,6 +425,7 @@ describe('activity reports native accounting and delivery', () => {
     const old = await ActivityInsightsRun.acquire(intent, runtime());
     await old.retryable();
     const current = await ActivityInsightsRun.acquire(intent, runtime());
+    await current.bindSubjects([]);
     await current.saveFallback({ message: 'base report', displayDate: intent.startDate, hasInsights: false });
     await current.complete();
     await old.retryable();
@@ -391,7 +437,7 @@ describe('activity reports native accounting and delivery', () => {
         hadProviderCall: false,
       })
     ).rejects.toMatchObject({ reason: 'execution_claim_lost' });
-    expect(await cacheRepository.readDedup(key())).toMatchObject({
+    expect(await activityInsightsReportRepository.read(key())).toMatchObject({
       state: 'completed',
       result: { message: 'base report' },
     });
@@ -404,9 +450,9 @@ describe('activity reports native accounting and delivery', () => {
         typeof timeout === 'number' && timeout >= 119_000 && timeout <= 120_000 ? 5 : timeout,
         ...args
       )) as typeof setTimeout);
-    const cas = cacheRepository.casUpdateDedup.bind(cacheRepository);
-    vi.spyOn(cacheRepository, 'casUpdateDedup').mockImplementation(async (...args) => {
-      if (args[3].result && args[3].state === 'running') await new Promise(resolve => actualSetTimeout(resolve, 30));
+    const cas = activityInsightsReportRepository.replaceOwned.bind(activityInsightsReportRepository);
+    vi.spyOn(activityInsightsReportRepository, 'replaceOwned').mockImplementation(async (...args) => {
+      if (args[2].result && args[2].state === 'running') await new Promise(resolve => actualSetTimeout(resolve, 30));
       return cas(...args);
     });
     await run();
@@ -499,8 +545,287 @@ describe('activity reports native accounting and delivery', () => {
       expect(h.slack).not.toHaveBeenCalled();
       expect(await UsageEvent.countDocuments()).toBe(0);
       expect(await PlatformAttempt.countDocuments({ state: 'unresolved' })).toBe(1);
-      expect(await cacheRepository.readDedup(key())).toMatchObject({ state: 'retryable' });
-      expect(await cacheRepository.readDedup(key())).not.toHaveProperty('result');
+      expect(await activityInsightsReportRepository.read(key())).toMatchObject({ state: 'retryable' });
+      expect(await activityInsightsReportRepository.read(key())).not.toHaveProperty('result');
     }
   );
+});
+
+const privacyRegistry = { ActivityInsightsReport: infraHolders.ActivityInsightsReport };
+async function personalReport() {
+  const alice = new mongoose.Types.ObjectId().toString();
+  const bob = new mongoose.Types.ObjectId().toString();
+  await User.collection.insertMany([
+    { _id: new mongoose.Types.ObjectId(alice), username: 'privacy-alice-' + alice, email: 'alice@example.test' },
+    { _id: new mongoose.Types.ObjectId(bob), username: 'privacy-bob-' + bob, email: 'bob@example.test' },
+  ]);
+  const report = {
+    logs: [],
+    metrics: {},
+    privacySubjectIds: [alice, bob],
+    userActivity: {
+      totalUniqueUsers: 2,
+      internalUsers: 0,
+      externalUsers: 2,
+      topModels: [],
+      topUsers: [
+        { _id: alice, email: 'alice@example.test', interactions: 5 },
+        { _id: bob, email: 'bob@example.test', interactions: 3 },
+      ],
+    },
+  };
+  h.report.mockResolvedValue(report);
+  h.formatDaily.mockImplementation(formatCustomSlackMessage);
+  h.provider.mockResolvedValue({
+    model: model.id,
+    choices: [{ message: { content: 'alice@example.test and bob@example.test are active' } }],
+    usage: { prompt_tokens: 10, completion_tokens: 2 },
+  });
+  return { alice, bob, report };
+}
+async function eraseReportSubject(userId: string) {
+  await User.collection.updateOne(
+    { _id: new mongoose.Types.ObjectId(userId) },
+    { $set: { 'deletion.purgeStartedAt': new Date() } }
+  );
+  await new SubjectErasureExecutor({ userId, email: null }, async () => {}, privacyRegistry).run();
+}
+
+describe('subject-aware activity report retention', () => {
+  it('preserves the ordinary Slack message byte-for-byte without storing personal report text in Cache', async () => {
+    const { report } = await personalReport();
+    await run();
+    const expected = formatCustomSlackMessage(process.env.APP_NAME || '', {
+      ...report,
+      aiInsights: 'alice@example.test and bob@example.test are active',
+      date: intent.startDate,
+      usageBySource: undefined,
+      appUrl: process.env.APP_URL?.trim(),
+    });
+    expect(JSON.parse(h.slack.mock.calls[0][1].body).text).toBe(expected);
+    expect(expected).toContain('alice@example.test');
+    expect(expected).toContain('bob@example.test');
+    expect(await ActivityInsightsReport.findOne({ key: key() }).lean()).toMatchObject({
+      result: { message: expected },
+      subjectsBound: true,
+    });
+    expect(await Cache.countDocuments({})).toBe(0);
+    expect(infraHolders.Cache.kind).toBe('noUserData');
+  });
+  it('preserves the ordinary weekly Slack message byte-for-byte', async () => {
+    const { report } = await personalReport();
+    h.formatWeekly.mockImplementation(formatWeeklySlackMessage);
+    await handler({ ...event, reportType: 'weekly' }, context);
+    const expected = formatWeeklySlackMessage(process.env.APP_NAME || '', {
+      weekStart: '2026-11-23',
+      weekEnd: '2026-11-29',
+      metrics: report.metrics,
+      userActivity: report.userActivity,
+      aiInsights: 'alice@example.test and bob@example.test are active',
+    });
+    expect(JSON.parse(h.slack.mock.calls[0][1].body).text).toBe(expected);
+    expect(expected).toContain('alice@example.test');
+    expect(expected).toContain('bob@example.test');
+    expect(await Cache.countDocuments({})).toBe(0);
+  });
+  it('exports only the requesting subject reference, never the mixed body or other subjects', async () => {
+    const { alice, bob } = await personalReport();
+    await run();
+    const exported = [];
+    for await (const record of new SubjectRecordExport(
+      { userId: alice, email: 'alice@example.test' },
+      privacyRegistry
+    ).records('ActivityInsightsReport'))
+      exported.push(record);
+    expect(exported).toHaveLength(1);
+    expect(exported[0]).toMatchObject({ subjectIds: [alice] });
+    expect(JSON.stringify(exported)).not.toContain(bob);
+    expect(JSON.stringify(exported)).not.toContain('bob@example.test');
+    expect(exported[0]).not.toHaveProperty('result');
+    expect(exported[0]).not.toHaveProperty('ownerToken');
+  });
+  it('erases the whole shared artifact and fences a completed paid job before new report/model/key work', async () => {
+    const { bob } = await personalReport();
+    await run();
+    await eraseReportSubject(bob);
+    expect(await ActivityInsightsReport.countDocuments({})).toBe(0);
+    await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+    expect(h.report).toHaveBeenCalledOnce();
+    expect(h.model).toHaveBeenCalledOnce();
+    expect(h.key).toHaveBeenCalledOnce();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.slack).toHaveBeenCalledOnce();
+    expect(await UsageEvent.countDocuments()).toBe(1);
+  });
+  it.each([0, 1])(
+    'settles a known generation-%s fact after erasure without recovering its body or buying another completion',
+    async generation => {
+      const { bob } = await personalReport();
+      if (generation) {
+        const admission = await ActivityInsightsRun.acquire(intent, runtime());
+        await admission.context.accounting.register({
+          providerCallId: callId(),
+          attribution: admission.context.attribution,
+          provider: model.backend,
+          model: model.id,
+          leaseExpiresAt: new Date(Date.now() - 1000),
+        });
+        await admission.retryable();
+      }
+      vi.spyOn(usageEventRepository, 'recordPlatform').mockRejectedValueOnce(new Error('ledger temporarily down'));
+      await expect(run()).rejects.toMatchObject({ reason: 'settlement_failed' });
+      expect(await PlatformAttempt.countDocuments({ state: 'usage_known' })).toBe(1);
+      await eraseReportSubject(bob);
+      await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+      expect(await UsageEvent.countDocuments()).toBe(1);
+      expect(await PlatformAttempt.countDocuments({ state: 'recorded' })).toBe(1);
+      expect(h.provider).toHaveBeenCalledOnce();
+      expect(h.report).toHaveBeenCalledOnce();
+      expect(h.slack).not.toHaveBeenCalled();
+    }
+  );
+  it('rechecks erasure after delivery settings resolve and before posting Slack', async () => {
+    const { bob } = await personalReport();
+    h.settings.mockImplementationOnce(async () => {
+      await eraseReportSubject(bob);
+      return {};
+    });
+    await expect(run()).rejects.toMatchObject({ reason: 'report_subject_unavailable' });
+    expect(h.slack).not.toHaveBeenCalled();
+    expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+    expect(await UsageEvent.countDocuments()).toBe(1);
+  });
+  it.each([false, true])(
+    'cannot recreate an erased prepared artifact from a late provider callback (ledger failure %s)',
+    async ledgerFailure => {
+      const { bob } = await personalReport();
+      if (ledgerFailure)
+        vi.spyOn(usageEventRepository, 'recordPlatform').mockRejectedValueOnce(new Error('late ledger failure'));
+      h.provider.mockImplementationOnce(async () => {
+        await eraseReportSubject(bob);
+        return {
+          model: model.id,
+          choices: [{ message: { content: 'late private report' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 2 },
+        };
+      });
+      await expect(run()).rejects.toMatchObject({
+        reason: ledgerFailure ? 'settlement_failed' : 'result_persistence_failed',
+      });
+      await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+      expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+      expect(await Cache.countDocuments()).toBe(0);
+      expect(h.provider).toHaveBeenCalledOnce();
+      expect(h.slack).not.toHaveBeenCalled();
+      expect(await UsageEvent.countDocuments()).toBe(1);
+    }
+  );
+  it('does not bind identities after their erasure walker already passed the unbound placeholder', async () => {
+    const { bob } = await personalReport();
+    const replace = activityInsightsReportRepository.replaceOwned.bind(activityInsightsReportRepository);
+    let erased = false;
+    vi.spyOn(activityInsightsReportRepository, 'replaceOwned').mockImplementation(async (...args) => {
+      if (!erased && args[2].subjectsBound) {
+        erased = true;
+        await eraseReportSubject(bob);
+      }
+      return replace(...args);
+    });
+    await expect(run()).rejects.toMatchObject({ reason: 'report_subject_unavailable' });
+    expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+    expect(h.provider).not.toHaveBeenCalled();
+    expect(h.model).not.toHaveBeenCalled();
+  });
+  it('cleans a late binding even when its successful write acknowledgment is lost after erasure', async () => {
+    const { bob } = await personalReport();
+    const replace = activityInsightsReportRepository.replaceOwned.bind(activityInsightsReportRepository);
+    let lost = false;
+    vi.spyOn(activityInsightsReportRepository, 'replaceOwned').mockImplementation(async (...args) => {
+      if (!lost && args[2].subjectsBound) {
+        lost = true;
+        await eraseReportSubject(bob);
+        await replace(...args);
+        throw new Error('binding acknowledgment lost');
+      }
+      return replace(...args);
+    });
+    await expect(run()).rejects.toThrow('binding acknowledgment lost');
+    expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+    expect(h.provider).not.toHaveBeenCalled();
+    expect(h.model).not.toHaveBeenCalled();
+  });
+  it('refuses incomplete or excessive subject provenance before model/provider work', async () => {
+    h.report.mockResolvedValueOnce({ logs: [], metrics: {} });
+    await expect(run()).rejects.toMatchObject({ reason: 'missing_subject_provenance' });
+    h.report.mockResolvedValueOnce({
+      logs: [],
+      metrics: {},
+      privacySubjectIds: Array.from({ length: 5001 }, () => new mongoose.Types.ObjectId().toString()),
+    });
+    await expect(run()).rejects.toMatchObject({ reason: 'invalid_subject_provenance' });
+    expect(h.provider).not.toHaveBeenCalled();
+    expect(h.model).not.toHaveBeenCalled();
+  });
+  it('expires personal report bodies without reopening paid work while its durable journal remains', async () => {
+    await personalReport();
+    await run();
+    expect(ActivityInsightsReport.schema.indexes()).toEqual(
+      expect.arrayContaining([[{ expiresAt: 1 }, expect.objectContaining({ expireAfterSeconds: 0 })]])
+    );
+    await ActivityInsightsReport.updateOne({ key: key() }, { $set: { expiresAt: new Date(Date.now() - 1) } });
+    await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.slack).toHaveBeenCalledOnce();
+  });
+  it('collects every reporting/comparison participant and fails before returning a truncated provenance set', async () => {
+    const dates = ['2026-11-24', '2026-11-17', '2026-10-30', '2026-10-01', '2026-09-01'];
+    const ids = dates.map(() => new mongoose.Types.ObjectId().toString());
+    await CounterLog.collection.insertMany(
+      dates.map((date, index) => ({
+        userId: ids[index],
+        counterName: 'Model Started',
+        counterValue: 1,
+        datetime: new Date(date + 'T12:00:00Z'),
+      }))
+    );
+    const [result] = await counterLogRepository.metricsByDate('2026-11-29', '2026-11-23', 4);
+    expect(result.privacySubjectIds?.sort()).toEqual(ids.slice(0, 4).sort());
+    await expect(counterLogRepository.metricsByDate('2026-11-29', '2026-11-23', 3)).rejects.toThrow(
+      'subject provenance exceeds'
+    );
+  });
+  it('includes daily comparison and weekly-active participants without unrelated history', async () => {
+    const dates = ['2026-12-02', '2026-11-25', '2026-11-28', '2026-11-01'];
+    const ids = dates.map(() => new mongoose.Types.ObjectId().toString());
+    await CounterLog.collection.insertMany(
+      dates.map((date, index) => ({
+        userId: ids[index],
+        counterName: 'Model Started',
+        counterValue: 1,
+        datetime: new Date(date + 'T12:00:00Z'),
+      }))
+    );
+    const [result] = await counterLogRepository.metricsByDate('2026-12-02', undefined, 3);
+    expect(result.privacySubjectIds?.sort()).toEqual(ids.slice(0, 3).sort());
+  });
+  it('uses the same partial-week comparison offsets for subject provenance as for reported metrics', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-25T12:00:00Z'));
+    try {
+      const dates = ['2026-11-24', '2026-10-27', '2026-10-30', '2026-09-29', '2026-10-02'];
+      const ids = dates.map(() => new mongoose.Types.ObjectId().toString());
+      await CounterLog.collection.insertMany(
+        dates.map((date, index) => ({
+          userId: ids[index],
+          counterName: 'Model Started',
+          counterValue: 1,
+          datetime: new Date(date + 'T12:00:00Z'),
+        }))
+      );
+      const [result] = await counterLogRepository.metricsByDate('2026-11-29', '2026-11-23', 3);
+      expect(result.privacySubjectIds?.sort()).toEqual([ids[0], ids[1], ids[3]].sort());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
