@@ -161,7 +161,7 @@ describe('restorePublishedVersion exposure ceiling', () => {
   });
 
   it('restores without asking under a live standing permission', async () => {
-    const agentUpdatePermission = { visibility: 'public', grantedBy: 'u1', grantedAt: new Date() };
+    const agentUpdatePermission = { visibility: 'public', grantedBy: 'owner1', grantedAt: new Date() };
     mockLoad.mockResolvedValue(artifact({ visibility: 'public', agentUpdatePermission }));
     await expect(restorePublishedVersion({ ...base, credential: key('private') })).resolves.toMatchObject({
       restoredFrom: 'old',
