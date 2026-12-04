@@ -16,8 +16,8 @@ import type { ChatApprovalMode } from '@shared/chat';
  *
  * 'full' is never remembered. It is already scoped to the run of the app it was chosen in - see
  * SessionStore's `normalizeApprovalMode` - so a new conversation inheriting it would outlive
- * that choice, which is the same reason a spawned session does not inherit it either. A pick of
- * 'full' is therefore recorded as the mode that rule clamps it to.
+ * that choice. A pick of 'full' is therefore recorded as 'auto'. A spawned session or side chat
+ * does take its parent's 'full', stamped with the same launch, and never records it here.
  *
  * Not scoped to the backend or the account, unlike the conversations themselves: this records
  * how its one user likes to work, not anything belonging to a thread.
