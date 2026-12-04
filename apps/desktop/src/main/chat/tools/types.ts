@@ -562,6 +562,8 @@ export interface HostSessionView {
   archived: boolean;
   /** Set when the agent spawned it; `self` marks the calling conversation's own children. */
   spawnedBy?: string;
+  /** The name the orchestrator stage shows for one of the caller's own agents; see sceneNamesOf. */
+  sceneName?: string;
   /** Present-tense state, the same one the sidebar row draws. */
   status: 'processing' | 'needs-action' | 'done';
   /** What a 'needs-action' session waits on; absent otherwise. */
@@ -674,6 +676,8 @@ export interface HostContext {
    * is the base the child gets.
    */
   spawnBase(): Promise<string>;
+  /** The stage's name for one of this conversation's own agents; undefined for any other session. */
+  sceneName?(sessionId: string): Promise<string | undefined>;
   /**
    * Sessions newest first, flagging archived ones. 'project' is this one's project; 'all' is every
    * conversation of the signed-in account, which is as far as the session store reaches.
