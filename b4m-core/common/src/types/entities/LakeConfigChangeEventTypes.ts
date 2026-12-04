@@ -228,6 +228,9 @@ export const LAKE_CONFIG_FIELD_AUDIT = {
   purgeClaimId: 'excluded',
   purgeStartedAt: 'excluded',
   lakeMemoryExtractionAt: 'excluded',
+  lakeMemoryCoverageGeneration: 'excluded',
+  lakeMemoryCoverageScopeKey: 'excluded',
+  lakeMemoryPassStartedAt: 'excluded',
   lakeMemoryCursor: 'excluded',
   // The purge itself is audited as its own event (LAKE_MEMORY_PURGED); a config row for the fence
   // stamp would duplicate it.
