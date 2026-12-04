@@ -24,14 +24,32 @@ const h = vi.hoisted(() => ({
   provider: vi.fn(),
   embed: vi.fn(),
   failName: '',
+  pauseAt: '' as '' | 'credentials' | 'models',
+  onSetup: undefined as undefined | (() => Promise<void>),
 }));
 vi.mock('@bike4mind/llm-adapters', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/llm-adapters')>()),
-  getAvailableModels: async () => [
-    { id: 'gpt-4.1-mini-2025-04-14', backend: 'openai', pricing: { 200000: { input: 0.000001, output: 0.000002 } } },
-  ],
+  getAvailableModels: async () => {
+    if (h.pauseAt === 'models') await h.onSetup?.();
+    return [
+      { id: 'gpt-4.1-mini-2025-04-14', backend: 'openai', pricing: { 200000: { input: 0.000001, output: 0.000002 } } },
+    ];
+  },
   getLlmByModel: () => ({ complete: (...args: unknown[]) => h.provider(...args) }),
 }));
+vi.mock('@bike4mind/services', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/services')>();
+  return {
+    ...actual,
+    apiKeyService: {
+      ...actual.apiKeyService,
+      getEffectiveLLMApiKeys: async (...args: Parameters<typeof actual.apiKeyService.getEffectiveLLMApiKeys>) => {
+        if (h.pauseAt === 'credentials') await h.onSetup?.();
+        return actual.apiKeyService.getEffectiveLLMApiKeys(...args);
+      },
+    },
+  };
+});
 vi.mock('@bike4mind/services/llm', () => import('../../../../b4m-core/services/src/llm/LakeMemoryExtractionService'));
 vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/server-utils/billing/meterPlatformCompletion')>();
@@ -95,6 +113,8 @@ beforeEach(async () => {
   h.factories = 0;
   h.reserves = 0;
   h.failName = '';
+  h.pauseAt = '';
+  h.onSetup = undefined;
   vi.clearAllMocks();
   h.embed.mockResolvedValue(undefined);
   h.provider.mockImplementation(
@@ -132,6 +152,64 @@ const add = async (name: string, text: string) => {
 const run = () => extractLakeMemoryForBatch({ dataLakeId: lakeId }, logger);
 
 describe('native lake source extraction and billing composition', () => {
+  it.each(
+    (['credentials', 'models'] as const).flatMap(stage =>
+      (['source', 'membership', 'scope', 'purge', 'disable', 'lease', 'delete-token', 'replace-token'] as const).map(
+        revocation => [stage, revocation] as const
+      )
+    )
+  )('refuses %s setup revoked by %s before reserving or dispatching', async (stage, revocation) => {
+    const file = await add('revoked-source', 'Cached source text must not be sent');
+    let entered!: () => void;
+    let release!: () => void;
+    const paused = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const resumed = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    h.pauseAt = stage;
+    h.onSetup = async () => {
+      entered();
+      await resumed;
+    };
+    const extraction = run();
+    await paused;
+    const original = await LakeMemorySourceCoverage.findOne({ dataLakeId: lakeId }).lean();
+    expect(original?.status).toBe('pending');
+    if (revocation === 'source') {
+      await FabFile.updateOne({ _id: file._id }, { $set: { deletedAt: new Date() } });
+      await LakeMemorySourceCoverage.deleteMany({ dataLakeId: lakeId });
+    }
+    if (revocation === 'membership') await FabFile.updateOne({ _id: file._id }, { $set: { tags: [] } });
+    if (revocation === 'scope')
+      await mongoose.models.DataLake.updateOne({ _id: lakeId }, { $set: { fileTagPrefix: 'new-scope:' } });
+    if (revocation === 'purge') await dataLakeRepository.stampLakeMemoryPurge(lakeId, new Date(Date.now() + 1));
+    if (revocation === 'disable')
+      await mongoose.models.DataLake.updateOne({ _id: lakeId }, { $set: { lakeMemoryEnabled: false } });
+    if (revocation === 'lease')
+      await mongoose.models.DataLake.updateOne(
+        { _id: lakeId },
+        { $set: { lakeMemoryExtractionAt: new Date(Date.now() + 10000) } }
+      );
+    if (revocation === 'delete-token') await LakeMemorySourceCoverage.deleteMany({ dataLakeId: lakeId });
+    if (revocation === 'replace-token')
+      await LakeMemorySourceCoverage.updateOne({ dataLakeId: lakeId }, { $set: { token: 'replacement-token' } });
+    release();
+    await extraction;
+    expect(h.reserves).toBe(0);
+    expect(h.provider).not.toHaveBeenCalled();
+    expect(h.embed).not.toHaveBeenCalled();
+    expect(await PendingCreditHoldModel.countDocuments({})).toBe(0);
+    expect(await UsageEvent.countDocuments({})).toBe(0);
+    expect(await LakeMemorySourceCoverage.countDocuments({ status: 'covered' })).toBe(0);
+    const remaining = await LakeMemorySourceCoverage.findOne({ dataLakeId: lakeId }).lean();
+    if (revocation === 'replace-token') {
+      expect(remaining?.token).toBe('replacement-token');
+      expect(remaining?.status).toBe('pending');
+    } else expect(remaining).toBeNull();
+  });
+
   it('processes a ready source whose membership transaction commits after an earlier empty pass', async () => {
     const file = await add('late-member', 'Ready text before membership commit');
     await FabFile.updateOne({ _id: file._id }, { $set: { tags: [] } });

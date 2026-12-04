@@ -300,6 +300,18 @@ export async function extractLakeMemoryForBatch(
               const deps = await getDependencies();
               const meter: CompletionMeter = async (...args) => {
                 try {
+                  const ownsLake = await save(cursor);
+                  const currentInput = ownsLake ? await readInput(doc.fabFileId) : null;
+                  if (ownsLake && !currentInput)
+                    await memoryLedgerRepository.markSourceShredded('lake', datalakeTag, ownerUserId, doc.fabFileId);
+                  if (
+                    !ownsLake ||
+                    currentInput?.fingerprint !== input.fingerprint ||
+                    !(await lakeMemorySourceCoverageRepository.owns(lake.id, doc.fabFileId, receipt.token))
+                  ) {
+                    await lakeMemorySourceCoverageRepository.discard(lake.id, doc.fabFileId, receipt.token);
+                    throw new Error('Lake memory admission authority changed');
+                  }
                   const reservation = await deps.meter(...args);
                   admitted = true;
                   return {

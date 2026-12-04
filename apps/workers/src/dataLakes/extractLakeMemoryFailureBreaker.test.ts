@@ -183,9 +183,8 @@ describe('extractLakeMemoryForBatch consecutive-failure breaker', () => {
     );
 
     // Five back-to-back failures (docs 2..6) trip the breaker, so the loop stops there rather than
-    // skipping all 18 remaining docs. Attempts are counted at the chunk read - the first thing inside
-    // the loop's try - since the return shape reports only what was processed.
-    expect(findTextsByFabFileIdMock).toHaveBeenCalledTimes(7);
+    // skipping all 18 remaining docs; admission re-reads successful sources.
+    expect(new Set(findTextsByFabFileIdMock.mock.calls.map(([id]) => id)).size).toBe(7);
     expect(result.docsProcessed).toBe(2);
 
     // The cursor is the last COMPLETED doc, not the last ATTEMPTED one. Recording doc-006 would claim
@@ -232,7 +231,7 @@ describe('extractLakeMemoryForBatch consecutive-failure breaker', () => {
       logger as never
     );
 
-    expect(findTextsByFabFileIdMock).toHaveBeenCalledTimes(20);
+    expect(new Set(findTextsByFabFileIdMock.mock.calls.map(([id]) => id)).size).toBe(20);
     expect(result.docsProcessed).toBe(10);
     expect(logger.error).not.toHaveBeenCalled();
     // Whole slice covered, nothing beyond it: no continuation cursor is written.
@@ -257,7 +256,7 @@ describe('extractLakeMemoryForBatch consecutive-failure breaker', () => {
       logger as never
     );
 
-    expect(findTextsByFabFileIdMock).toHaveBeenCalledTimes(12);
+    expect(new Set(findTextsByFabFileIdMock.mock.calls.map(([id]) => id)).size).toBe(12);
     expect(logger.error).not.toHaveBeenCalled();
     expect(result.hasMore).toBe(false);
   });
