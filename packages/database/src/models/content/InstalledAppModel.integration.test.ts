@@ -339,6 +339,39 @@ describe('installedAppBundleRepository', () => {
     expect(await installedAppBundleRepository.findBySource(source)).toBeNull();
   });
 
+  it('supersedes a record stored in an older bundle format, which findBySource does not return', async () => {
+    await installedAppBundleRepository.insertIfAbsent(source, await stored('gen1'), AT);
+    await InstalledAppBundleModel.updateOne({ owner_id: OWNER }, { $set: { format_version: 0 } });
+    const fresh = await stored('gen2');
+
+    expect(await installedAppBundleRepository.findBySource(source)).toBeNull();
+    expect(await installedAppBundleRepository.insertIfAbsent(source, fresh, AT)).toBe(false);
+    expect(await installedAppBundleRepository.supersedeOutdated(source, fresh, AT)).toEqual({
+      supersededGeneration: 'gen1',
+    });
+    expect(await installedAppBundleRepository.findBySource(source)).toEqual({ ...fresh, state: 'ready' });
+    expect(await installedAppBundleRepository.supersedeOutdated(source, await stored('gen3'), AT)).toBeNull();
+    expect(await InstalledAppBundleModel.countDocuments({})).toBe(1);
+  });
+
+  it('supersedes an older-format record that predates generations', async () => {
+    await InstalledAppBundleModel.collection.insertOne({
+      owner_id: OWNER,
+      artifact_id: source.artifactId,
+      artifact_version: source.artifactVersion,
+      hash: 'sha256:old',
+      format_version: 0,
+      manifest: {},
+      files: [],
+      created_at: AT,
+    });
+
+    expect(await installedAppBundleRepository.supersedeOutdated(source, await stored('gen2'), AT)).toEqual({
+      supersededGeneration: null,
+    });
+    expect((await installedAppBundleRepository.findBySource(source))?.generation).toBe('gen2');
+  });
+
   it('replaces a record, releasing or ready, only while it is still the expected one', async () => {
     await installedAppBundleRepository.insertIfAbsent(source, await stored('gen1'), AT);
     await installedAppBundleRepository.claim(source, 'gen1');

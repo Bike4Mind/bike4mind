@@ -159,6 +159,27 @@ export const installedAppBundleRepository = {
     }
   },
 
+  /**
+   * Swaps a ready record of `bundle` in for a record of the source stored in an older bundle format
+   * (which findBySource does not return). Null when there was none; otherwise the generation it held,
+   * null when that record predates generations.
+   */
+  async supersedeOutdated(
+    source: AppBundleSource,
+    bundle: StoredAppBundle,
+    at: Date
+  ): Promise<{ supersededGeneration: string | null } | null> {
+    const previous = await InstalledAppBundleModel.findOneAndUpdate(
+      { ...sourceFilter(source), format_version: { $ne: APP_BUNDLE_FORMAT_VERSION } },
+      { $set: readyFields(source, bundle, at) },
+      { runValidators: true, projection: { generation: 1 } }
+    )
+      .lean<Pick<IInstalledAppBundleDocument, 'generation'>>()
+      .exec();
+    if (!previous) return null;
+    return { supersededGeneration: typeof previous.generation === 'string' ? previous.generation : null };
+  },
+
   /** Replaces the source's record with a ready record of `bundle`, only while it still matches `expected`. */
   async replace(
     source: AppBundleSource,

@@ -7,6 +7,7 @@ import {
   createFileStorage,
   createInstalledAppStore,
   fakeRenderSource,
+  sourceKey,
 } from './__tests__/harness';
 import {
   APP_BUNDLE_MAX_TOTAL_BYTES,
@@ -149,6 +150,33 @@ describe('buildAppBundle', () => {
     expect(await adapters.db.installedAppBundles.findBySource(source)).toEqual({ ...renamed, state: 'ready' });
     expect(ownerKeys(adapters).every(key => key.includes(`/bundles/${renamed.generation}/`))).toBe(true);
     expect(ownerKeys(adapters)).toHaveLength(1);
+  });
+
+  it('supersedes a record stored in an older bundle format, deleting its generation', async () => {
+    const adapters = bundleAdapters();
+    const store = adapters.db.installedAppBundles;
+    const old = await buildAppBundle(source, input, adapters);
+    store.bundles.delete(sourceKey(source));
+    store.outdated.set(sourceKey(source), { generation: old.generation });
+
+    const fresh = await buildAppBundle(source, input, adapters);
+
+    expect(fresh.generation).not.toBe(old.generation);
+    expect(store.outdated.size).toBe(0);
+    expect(await store.findBySource(source)).toEqual({ ...fresh, state: 'ready' });
+    expect(ownerKeys(adapters).every(key => key.includes(`/bundles/${fresh.generation}/`))).toBe(true);
+    expect(ownerKeys(adapters).length).toBeGreaterThan(0);
+  });
+
+  it('supersedes an older-format record that predates generations', async () => {
+    const adapters = bundleAdapters();
+    const store = adapters.db.installedAppBundles;
+    store.outdated.set(sourceKey(source), { generation: null });
+
+    const fresh = await buildAppBundle(source, input, adapters);
+
+    expect(store.outdated.size).toBe(0);
+    expect(await store.findBySource(source)).toEqual({ ...fresh, state: 'ready' });
   });
 
   it('replaces the generation it is told to discard even when its manifest matches', async () => {

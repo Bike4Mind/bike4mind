@@ -235,13 +235,21 @@ export async function buildAppBundle(
 
       built ??= await renderGeneration(source.ownerId, input, manifest, adapters);
       const at = currentTime(adapters);
-      const stored = existing
-        ? await store.replace(source, { generation: existing.generation, state: existing.state }, built, at)
-        : await store.insertIfAbsent(source, built, at);
+      // A record in an older bundle format is invisible to findBySource but still holds the source's
+      // unique key; it is superseded like a stale bundle rather than blocking every insert.
+      const outdated = existing ? null : await store.supersedeOutdated(source, built, at);
+      const stored =
+        outdated !== null ||
+        (existing
+          ? await store.replace(source, { generation: existing.generation, state: existing.state }, built, at)
+          : await store.insertIfAbsent(source, built, at));
       if (stored) {
         const kept = built;
         built = null;
-        if (existing) await adapters.storage.deletePrefix(generationFilesPrefix(source.ownerId, existing.generation));
+        const replacedGeneration = existing?.generation ?? outdated?.supersededGeneration ?? null;
+        if (replacedGeneration) {
+          await adapters.storage.deletePrefix(generationFilesPrefix(source.ownerId, replacedGeneration));
+        }
         return kept;
       }
       // Another build or a release changed the record first; look again.

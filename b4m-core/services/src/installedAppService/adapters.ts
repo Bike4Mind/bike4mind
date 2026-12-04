@@ -79,6 +79,16 @@ export type InstalledAppBundleStore = {
   findBySource(source: AppBundleSource): Promise<AppBundleRecord | null>;
   /** Stores `bundle` as ready unless the source has a record. Whether this call stored it. */
   insertIfAbsent(source: AppBundleSource, bundle: StoredAppBundle, at: Date): Promise<boolean>;
+  /**
+   * Swaps `bundle` (ready) in for a record of the source stored in an older bundle format, which
+   * findBySource does not return. Null when there was none; otherwise the generation it held, null
+   * when that record predates generations.
+   */
+  supersedeOutdated(
+    source: AppBundleSource,
+    bundle: StoredAppBundle,
+    at: Date
+  ): Promise<{ supersededGeneration: string | null } | null>;
   /** Replaces the source's record with `bundle` (ready) only while it still matches `expected`. */
   replace(source: AppBundleSource, expected: AppBundleExpectation, bundle: StoredAppBundle, at: Date): Promise<boolean>;
   /** ready -> releasing, only for this generation. */

@@ -153,7 +153,8 @@ export const sourceKey = (source: AppBundleSource) =>
   `${source.ownerId}|${source.artifactId}|${source.artifactVersion}`;
 
 type Hook = () => Promise<void>;
-type BundleStoreOp = 'findBySource' | 'insertIfAbsent' | 'replace' | 'claim' | 'unclaim' | 'deleteClaimed';
+type BundleStoreOp =
+  'findBySource' | 'insertIfAbsent' | 'supersedeOutdated' | 'replace' | 'claim' | 'unclaim' | 'deleteClaimed';
 
 /** A promise the test resolves by hand, to hold one flow at a hook while another runs. */
 export function deferred() {
@@ -166,6 +167,8 @@ export function deferred() {
 
 export function createBundleStore() {
   const bundles = new Map<string, AppBundleRecord & { ownerId: string }>();
+  /** Records stored in an older bundle format, by source key: findBySource does not return them. */
+  const outdated = new Map<string, { generation: string | null }>();
   /** Runs before the named operation reads or writes, so a test can interleave another flow there. */
   const before: Partial<Record<BundleStoreOp, Hook>> = {};
   const hook = async (op: BundleStoreOp) => {
@@ -181,8 +184,14 @@ export function createBundleStore() {
     state: 'ready' as const,
     ownerId: source.ownerId,
   });
-  const store: InstalledAppBundleStore & { bundles: typeof bundles; inserts: number; before: typeof before } = {
+  const store: InstalledAppBundleStore & {
+    bundles: typeof bundles;
+    outdated: typeof outdated;
+    inserts: number;
+    before: typeof before;
+  } = {
     bundles,
+    outdated,
     inserts: 0,
     before,
     async findBySource(source) {
@@ -196,9 +205,18 @@ export function createBundleStore() {
       await hook('insertIfAbsent');
       store.inserts += 1;
       const key = sourceKey(source);
-      if (bundles.has(key)) return false;
+      if (bundles.has(key) || outdated.has(key)) return false;
       bundles.set(key, ready(source, bundle));
       return true;
+    },
+    async supersedeOutdated(source, bundle) {
+      await hook('supersedeOutdated');
+      const key = sourceKey(source);
+      const previous = outdated.get(key);
+      if (!previous) return null;
+      outdated.delete(key);
+      bundles.set(key, ready(source, bundle));
+      return { supersededGeneration: previous.generation };
     },
     async replace(source, expected, bundle) {
       await hook('replace');
