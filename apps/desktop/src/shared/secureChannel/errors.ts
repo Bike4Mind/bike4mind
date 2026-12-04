@@ -15,7 +15,10 @@ export type SecureChannelErrorCode =
   | 'deviceRefused'
   /** The client refused the host's static key: not pinned and no valid intro, or not the key a pairing code named. */
   | 'hostRefused'
-  /** The host's key differs from the one pinned for its `hostId` and no valid intro vouches for the new one. */
+  /**
+   * The host's key differs from the one pinned for its `hostId` and no valid intro vouches for the
+   * new one under a key epoch greater than the pinned one.
+   */
   | 'hostKeyChanged'
   /** A record was too large, had an unknown header byte, or a non-final record was not full. */
   | 'malformedRecord'

@@ -31,7 +31,7 @@ vectors for this suite after replaying each one through snow.
   When a client passes it is the client's policy, set by the remote-access design, not by this
   module.
 - Intro (v2): `intro = HMAC-SHA256(introSecret, "b4m-intro/2" || hostId || hostPublicKey ||
-keyEpoch)`, `keyEpoch` as 8 bytes big-endian. Computing one for an epoch outside `1..2^64-1` is
+  keyEpoch)`, `keyEpoch` as 8 bytes big-endian. Computing one for an epoch outside `1..2^64-1` is
   a caller error; verifying one never succeeds.
 - Trust: the client pins a host key together with its epoch, and decides before it sends
   message 3:

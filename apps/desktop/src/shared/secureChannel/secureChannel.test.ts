@@ -201,6 +201,29 @@ describe('relay handshake', () => {
     );
   });
 
+  it('refuses an intro answered under an introSecretId the client did not ask for', () => {
+    const { host: hostKeys, newClient } = parties();
+    const introSecret = random(32);
+    const client = newClient({ pinnedHost: undefined, intro: { introSecretId: 'i', introSecret } });
+    const rogueHost = new HandshakeState({
+      pattern: 'XX',
+      initiator: false,
+      prologue: relayPrologue(HOST_ID),
+      staticPrivateKey: hostKeys.privateKey,
+    });
+    rogueHost.readMessage(client.writeHello());
+    // A valid intro under the client's own secret, labelled with another id.
+    const intro = computeIntro(introSecret, HOST_ID, hostKeys.publicKey, 1n);
+    const payload = {
+      v: 1,
+      hostName: 'x',
+      introSecretId: 'j',
+      intro: Buffer.from(intro).toString('base64url'),
+      keyEpoch: '1',
+    };
+    expectError(() => client.readHostHello(rogueHost.writeMessage(encodePayload(payload))), 'hostRefused');
+  });
+
   it.each([
     ['not JSON', new TextEncoder().encode('{nope')],
     ['not UTF-8', Uint8Array.of(0xff, 0xfe)],
