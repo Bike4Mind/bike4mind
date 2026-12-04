@@ -88,7 +88,9 @@ const wireResponse = (output: Record<string, unknown>[] = []) => ({
   },
 });
 function backend(
-  responses: Array<Record<string, unknown> | Error> = [wireResponse()],
+  responses: Array<
+    Record<string, unknown> | Error | ((request: Record<string, unknown>) => Record<string, unknown>)
+  > = [wireResponse()],
   context?: ConstructorParameters<typeof OpenAIBackend>[3]
 ) {
   const result = context
@@ -96,9 +98,21 @@ function backend(
     : (createProductionBackend({ openai: 'test-key' }, { modelInfo: model, logger: new Logger() }) as OpenAIBackend);
   expect(result).toBeInstanceOf(OpenAIBackend);
   const queue = [...responses];
-  const create = vi.fn(async () => {
-    const next = queue.shift() ?? wireResponse();
+  const create = vi.fn(async (request: Record<string, unknown>) => {
+    const queued = queue.shift() ?? wireResponse();
+    const next = typeof queued === 'function' ? queued(request) : queued;
     if (next instanceof Error) throw next;
+    if ('messages' in request) {
+      const usage = next.usage as ReturnType<typeof wireResponse>['usage'];
+      return {
+        choices: [{ message: { role: 'assistant', content: 'synthesized answer' }, finish_reason: 'stop' }],
+        usage: {
+          prompt_tokens: usage.input_tokens,
+          completion_tokens: usage.output_tokens,
+          prompt_tokens_details: { cached_tokens: usage.input_tokens_details.cached_tokens },
+        },
+      };
+    }
     return (async function* () {
       yield { type: 'response.output_text.delta', delta: 'hello ' };
       yield { type: 'response.output_text.delta', delta: 'world' };
@@ -108,7 +122,7 @@ function backend(
   (result as unknown as { _api: unknown })._api = {
     baseURL: 'https://api.openai.com/v1',
     responses: { create },
-    chat: { completions: { create: vi.fn() } },
+    chat: { completions: { create } },
   };
   h.backend = result;
   return create;
@@ -388,6 +402,62 @@ describe('native Responses observations on existing usage rows', () => {
   const toolResponse = () =>
     wireResponse([{ type: 'function_call', id: 'fc-paid', call_id: 'call-paid', name: 'lookup', arguments: '{}' }]);
   const providerError = () => Object.assign(new Error('later provider request failed'), { status: 400 });
+
+  it.each([false, true])('preserves successful native tool history through the observer: enforce=%s', async enforce => {
+    h.enforceCredits = enforce;
+    const create = backend([toolResponse(), wireResponse()]);
+    const onChunk = vi.fn(async () => {});
+    await execute({
+      serverTools: [{ ...serverTools[0], toolFn: async () => 'lookup succeeded' }],
+      alwaysRecordUsage: true,
+      onChunk,
+    });
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1][0].tools).toBeUndefined();
+    const histories = onChunk.mock.calls
+      .map(call => (call as unknown as [unknown, import('@bike4mind/common').CompletionInfo])[1]?.toolsUsed)
+      .filter(Boolean);
+    expect(histories.at(-1)).toMatchObject([{ name: 'lookup', success: true }]);
+    expect(await UsageEvent.countDocuments()).toBe(1);
+  });
+
+  it.each([false, true])(
+    'drops ordinary tools after two native failed rounds without adding paid rounds: enforce=%s',
+    async enforce => {
+      h.enforceCredits = enforce;
+      let sequence = 0;
+      const providerRound = (request: Record<string, unknown>) => {
+        sequence++;
+        return Array.isArray(request.tools) && request.tools.length
+          ? wireResponse([
+              {
+                type: 'function_call',
+                id: `fc-${sequence}`,
+                call_id: `call-${sequence}`,
+                name: 'lookup',
+                arguments: '{}',
+              },
+            ])
+          : wireResponse();
+      };
+      const create = backend([providerRound, providerRound, providerRound]);
+      const onChunk = vi.fn(async () => {});
+      await execute({ serverTools, alwaysRecordUsage: true, onChunk, maxToolCalls: 5 });
+      expect(create).toHaveBeenCalledTimes(3);
+      expect(create.mock.calls[0][0].tools).toBeDefined();
+      expect(create.mock.calls[1][0].tools).toBeDefined();
+      expect(create.mock.calls[2][0].tools).toBeUndefined();
+      const histories = onChunk.mock.calls
+        .map(call => (call as unknown as [unknown, import('@bike4mind/common').CompletionInfo])[1]?.toolsUsed)
+        .filter(Boolean);
+      expect(histories.at(-1)).toMatchObject([
+        { name: 'lookup', success: false },
+        { name: 'lookup', success: false },
+      ]);
+      expect(await UsageEvent.countDocuments()).toBe(1);
+      expect(h.calls[0]).toMatchObject({ inputTokens: 210, outputTokens: 30, cachedInputTokens: 90 });
+    }
+  );
 
   it('keeps the longest completed prefix without counting repeated cumulative snapshots twice', async () => {
     h.enforceCredits = false;
