@@ -8,11 +8,8 @@ import {
 import { User, mongoose, userRepository } from '@bike4mind/database';
 import { findOwnedOrganizations } from '@server/users/accountDeletion';
 import { SubjectErasurePlan } from '@bike4mind/server-utils/dataSubject/subjectErasurePlan';
-import {
-  accountDataSubject,
-  assertEveryModelClassified,
-  type DataSubject,
-} from '@bike4mind/server-utils/dataSubject/subjectMatcher';
+import { resolveAccountDataSubject } from '@bike4mind/server-utils/dataSubject/accountSubject';
+import { assertEveryModelClassified, type DataSubject } from '@bike4mind/server-utils/dataSubject/subjectMatcher';
 
 type AdminActor = Parameters<typeof assertCanActOnAdminTarget>[0];
 
@@ -45,12 +42,12 @@ export async function readAdminErasureState(userId: string): Promise<AdminErasur
 }
 
 /** The dry run: what an erasure would do to each collection naming the user, per the data holder registry. */
-export function previewAdminErasure(user: {
+export async function previewAdminErasure(user: {
   id: string;
   email?: string | null;
   previousEmails?: readonly string[];
 }): Promise<AdminErasurePreview> {
-  return previewSubjectErasure(accountDataSubject(user));
+  return previewSubjectErasure(await resolveAccountDataSubject(user));
 }
 
 /** The dry run for any subject, including a requester without an account (`emailOnlyDataSubject`). */

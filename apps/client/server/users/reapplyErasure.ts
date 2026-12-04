@@ -17,7 +17,7 @@ import { purgeDeletedUserData } from '@bike4mind/server-utils/services/purgeDele
 import { purgeAccountContent } from '@bike4mind/server-utils/users/purgeAccountContent';
 import { purgeAccountFiles } from '@bike4mind/server-utils/users/purgeAccountFiles';
 import { erasureRegistry } from '@bike4mind/server-utils/dataSubject/erasureRegistry';
-import { accountDataSubject } from '@bike4mind/server-utils/dataSubject/dataSubject';
+import { resolveAccountDataSubject } from '@bike4mind/server-utils/dataSubject/accountSubject';
 import { assertContributedRegistryValid } from '@bike4mind/server-utils/dataSubject/registry/index';
 
 type ReapplyLogger = Pick<Logger, 'info' | 'warn' | 'error'>;
@@ -56,7 +56,11 @@ export async function reapplyErasure(
     previousEmails?: string[];
     deletion?: { source?: string; erasureScope?: unknown } | null;
   }>();
-  const subject = accountDataSubject({ id: userId, email: restored?.email, previousEmails: restored?.previousEmails });
+  const subject = await resolveAccountDataSubject({
+    id: userId,
+    email: restored?.email,
+    previousEmails: restored?.previousEmails,
+  });
   const adminErasure = restored?.deletion?.source === 'admin' || restored?.deletion?.erasureScope != null;
   // Fail before deleting the retry anchor if realtime invalidation cannot complete. Unlike the
   // best-effort revoke service, replay must report a partial erasure as a failure.

@@ -54,14 +54,14 @@ describe('SubjectRecordExport over the real registry', () => {
     await LakeMemorySourceCoverage.create({ ...fields, ownerUserId });
     await LakeMemorySourceCoverage.create({ ...fields, dataLakeId: 'other-lake', ownerUserId: other });
     const records = [];
-    for await (const record of new SubjectRecordExport({ userId: ownerUserId, email: null }).records(
+    for await (const record of new SubjectRecordExport({ userId: ownerUserId, emails: [] }).records(
       'LakeMemorySourceCoverage'
     ))
       records.push(record);
     expect(records).toHaveLength(1);
     expect(records[0].ownerUserId).toBe(ownerUserId);
     expect(records[0]).not.toHaveProperty('token');
-    await new SubjectErasureExecutor({ userId: ownerUserId, email: null }, async () => {}, {
+    await new SubjectErasureExecutor({ userId: ownerUserId, emails: [] }, async () => {}, {
       LakeMemorySourceCoverage: DATA_HOLDER_REGISTRY.LakeMemorySourceCoverage,
     }).run();
     expect(await LakeMemorySourceCoverage.countDocuments({ ownerUserId })).toBe(0);
@@ -343,7 +343,9 @@ describe('SubjectRecordExport over the real registry', () => {
     });
     const exportFor = async (userId: string, email: string | null) => {
       const records = [];
-      for await (const record of new SubjectRecordExport({ userId, emails: email ? [email] : [] }).records('AdminApproval')) {
+      for await (const record of new SubjectRecordExport({ userId, emails: email ? [email] : [] }).records(
+        'AdminApproval'
+      )) {
         records.push(JSON.parse(JSON.stringify(record)));
       }
       return records;
@@ -519,7 +521,9 @@ describe('SubjectRecordExport over the real registry', () => {
 describe('SubjectErasurePlan over the real registry', () => {
   it('walks every classified model without error', async () => {
     const userId = new mongoose.Types.ObjectId().toString();
-    await expect(new SubjectErasurePlan({ userId, emails: ['subject@example.com'] }).collections()).resolves.toEqual([]);
+    await expect(new SubjectErasurePlan({ userId, emails: ['subject@example.com'] }).collections()).resolves.toEqual(
+      []
+    );
   });
 
   it('lists the apps the subject signed in to for deletion, counting only their rows', async () => {
