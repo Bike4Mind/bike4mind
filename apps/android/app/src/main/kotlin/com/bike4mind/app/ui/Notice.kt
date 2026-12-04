@@ -17,9 +17,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 
-/** A full-screen message (loading failed, nothing here yet) with an optional single action. */
+/**
+ * A full-screen message (loading failed, nothing here yet) with an optional single action. Its text is a live region,
+ * so TalkBack reads it when it appears; pass [LiveRegionMode.Assertive] for a failure.
+ */
 @Composable
 internal fun Notice(
     title: String,
@@ -27,10 +33,11 @@ internal fun Notice(
     tag: String,
     action: Pair<String, () -> Unit>? = null,
     actionTag: String? = null,
+    liveRegion: LiveRegionMode = LiveRegionMode.Polite,
 ) {
     Centered(tag = tag) {
         Column(
-            modifier = Modifier.padding(Spacing.l),
+            modifier = Modifier.padding(Spacing.l).semantics { this.liveRegion = liveRegion },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(Spacing.m),
         ) {

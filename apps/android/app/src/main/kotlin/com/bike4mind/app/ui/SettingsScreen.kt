@@ -41,7 +41,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -115,7 +118,7 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                             stringResource(R.string.settings_load_failed) + " " + accountErrorText(error),
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Assertive },
                         )
                         TextButton(onClick = model.controller::load) { Text(stringResource(R.string.action_try_again)) }
                     }
@@ -167,7 +170,8 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                         stringResource(R.string.settings_save_failed) + " " + accountErrorText(error),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.xs),
+                        modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.xs)
+                            .semantics { liveRegion = LiveRegionMode.Assertive },
                     )
                 }
             }
@@ -254,7 +258,15 @@ private fun CreditsRow(state: CreditsState, onRetry: () -> Unit) {
     val error = state.error.takeIf { balance == null }
     ListItem(
         headlineContent = { Text(stringResource(R.string.settings_credits)) },
-        supportingContent = error?.let { { Text(accountErrorText(it), color = MaterialTheme.colorScheme.error) } },
+        supportingContent = error?.let {
+            {
+                Text(
+                    accountErrorText(it),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                )
+            }
+        },
         trailingContent = {
             when {
                 balance != null -> Text(

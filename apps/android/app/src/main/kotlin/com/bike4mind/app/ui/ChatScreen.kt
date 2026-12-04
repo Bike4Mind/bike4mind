@@ -34,6 +34,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
@@ -119,7 +122,11 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
                 }
             }
             state.statusMessage?.let {
-                Text(it, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = Spacing.m))
+                Text(
+                    it,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = Spacing.m).semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
             state.error?.let { error ->
                 Text(
@@ -128,11 +135,15 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
                         is ChatError.Failed -> error.message
                     },
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = Spacing.m),
+                    modifier = Modifier.padding(horizontal = Spacing.m).semantics { liveRegion = LiveRegionMode.Assertive },
                 )
             }
             problem?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = Spacing.m))
+                Text(
+                    it,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = Spacing.m).semantics { liveRegion = LiveRegionMode.Assertive },
+                )
             }
             // The agent-executions route takes no files (ChatController refuses the same send).
             val agentRunWithFiles = state.sendsAsAgentRun && attachments.isNotEmpty()
@@ -140,7 +151,9 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
                 Text(
                     stringResource(R.string.chat_agent_no_attachments),
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = Spacing.m).testTag("chat-composer-agent-no-attachments"),
+                    modifier = Modifier.padding(horizontal = Spacing.m)
+                        .semantics { liveRegion = LiveRegionMode.Assertive }
+                        .testTag("chat-composer-agent-no-attachments"),
                 )
             }
             AttachmentList(attachments, onRemove = model.attachments::remove, onRetry = model.attachments::retry)

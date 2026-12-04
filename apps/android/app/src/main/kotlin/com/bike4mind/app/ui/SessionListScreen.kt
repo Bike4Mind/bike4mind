@@ -32,7 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -253,6 +256,7 @@ internal fun SessionListBody(
                                 tag = "sessions-error",
                                 action = if (state.loadError.retryable) stringResource(R.string.action_try_again) to onRefresh else null,
                                 actionTag = "sessions-retry-btn",
+                                liveRegion = LiveRegionMode.Assertive,
                             )
                         }
                     }
@@ -326,7 +330,11 @@ private fun InlineLoadError(retryable: Boolean, onRetry: () -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.s).testTag("sessions-error-inline"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(stringResource(R.string.sessions_load_failed), color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+        Text(
+            stringResource(R.string.sessions_load_failed),
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Assertive },
+        )
         if (retryable) TextButton(onClick = onRetry, modifier = Modifier.testTag("sessions-retry-btn")) { Text(stringResource(R.string.action_try_again)) }
     }
 }
