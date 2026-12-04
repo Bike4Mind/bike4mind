@@ -25,6 +25,7 @@ import com.bike4mind.kit.capture.CaptureFailure
 import com.bike4mind.kit.capture.ComposerAttachment
 import com.bike4mind.kit.sessions.PendingAction
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -84,6 +85,7 @@ class AccessibilitySemanticsTest {
         compose.setContent { B4MTheme { Column { LiveRegionText(message, LiveRegionMode.Assertive) } } }
         val before = compose.onNode(liveRegion(LiveRegionMode.Assertive)).fetchSemanticsNode()
         assertTrue(before.boundsInRoot.height > 0f)
+        assertFalse(before.config.contains(SemanticsProperties.Text))
 
         message = "Could not send"
 

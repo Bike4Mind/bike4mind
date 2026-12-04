@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -62,7 +63,7 @@ internal fun Notice(
 }
 
 /**
- * Status or error text that stays composed, as a 1dp placeholder while [text] is null, so the message arriving is a
+ * Status or error text that stays composed, as a 1dp placeholder while [text] is null or empty, so the message arriving is a
  * text change TalkBack announces. Compose sends live-region events only for a node that was already on screen, and
  * drops a zero-size node from the accessibility tree, so a Text composed only once the message exists, or collapsed
  * to nothing while empty, is not announced reliably. [modifier] applies only while there is text.
@@ -79,7 +80,12 @@ internal fun LiveRegionText(
         text = text.orEmpty(),
         style = style,
         color = color,
-        modifier = (if (text == null) Modifier.fillMaxWidth().height(1.dp) else modifier).semantics { liveRegion = mode },
+        // The placeholder drops its empty Text semantics, or TalkBack can focus a blank 1dp node.
+        modifier = if (text.isNullOrEmpty()) {
+            Modifier.fillMaxWidth().height(1.dp).clearAndSetSemantics { liveRegion = mode }
+        } else {
+            modifier.semantics { liveRegion = mode }
+        },
     )
 }
 
