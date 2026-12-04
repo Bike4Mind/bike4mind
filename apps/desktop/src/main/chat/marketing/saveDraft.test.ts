@@ -127,6 +127,16 @@ describe('saveDraft', () => {
       'video/mp4',
       'image/jpeg',
     ]);
+    // Only the cuts opt in as Studio deliverables, which is what lets the server admit an mp4.
+    expect(h.upload.mock.calls.map(call => (call[3] as { purpose?: string }).purpose)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      'studio_deliverable',
+      undefined,
+      'studio_deliverable',
+      undefined,
+    ]);
   });
 
   it('appends the ledger entry with the commit sha and depth 0', async () => {

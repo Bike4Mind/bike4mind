@@ -6,6 +6,7 @@ import {
   FileResponseSchema,
   type CreateFileUploadResponse,
   type FileResponse,
+  type FileUploadPurpose,
 } from '@bike4mind/common';
 import { toMediaError } from '../media/MediaApiClient';
 
@@ -42,6 +43,8 @@ const FileTooLargeBodySchema = z.object({
 
 export interface FileUploadOptions {
   action: string;
+  /** Opts in to a purpose-only type: a finished video cut is `studio_deliverable`, or the server refuses mp4. */
+  purpose?: FileUploadPurpose;
   signal?: AbortSignal;
   /** ms between moderation polls. */
   pollMs?: number;
@@ -79,12 +82,18 @@ export class FilesApiClient {
   constructor(private readonly api: AuthenticatedApiClient) {}
 
   /** Register a file of the user's. Throws FileTooLargeError when the server's size cap refuses it. */
-  async create(fileName: string, mimeType: string, bytes: Buffer, action: string): Promise<CreateFileUploadResponse> {
+  async create(
+    fileName: string,
+    mimeType: string,
+    bytes: Buffer,
+    action: string,
+    purpose?: FileUploadPurpose
+  ): Promise<CreateFileUploadResponse> {
     try {
       return CreateFileUploadResponseSchema.parse(
         await this.api.post<unknown>(
           '/api/v1/files',
-          { file_name: fileName, mime_type: mimeType, file_size: bytes.length },
+          { file_name: fileName, mime_type: mimeType, file_size: bytes.length, ...(purpose && { purpose }) },
           { timeout: TIMEOUT_MS }
         )
       );
@@ -136,8 +145,8 @@ export class FilesApiClient {
 
   /** Create, PUT, then poll at most `maxPolls` times for the file to clear moderation. */
   async upload(fileName: string, mimeType: string, bytes: Buffer, options: FileUploadOptions): Promise<{ id: string }> {
-    const { action, signal, pollMs = DEFAULT_POLL_MS, maxPolls = DEFAULT_MAX_POLLS } = options;
-    const upload = await this.create(fileName, mimeType, bytes, action);
+    const { action, purpose, signal, pollMs = DEFAULT_POLL_MS, maxPolls = DEFAULT_MAX_POLLS } = options;
+    const upload = await this.create(fileName, mimeType, bytes, action, purpose);
     await this.put(upload, mimeType, bytes, action, signal);
     for (let poll = 1; poll <= maxPolls; poll++) {
       const file = await this.get(upload.id, action, signal);

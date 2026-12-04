@@ -13,6 +13,7 @@ import {
   type StudioCompositionCreateInput,
   type StudioCompositionReferences,
   type StudioCompositionUpdateInput,
+  type StudioReview,
   type StudioReviewStatus,
 } from '@bike4mind/common';
 import type { StudioCompositionServiceAdapters } from './ports';
@@ -97,6 +98,11 @@ export async function listCompositions(
   );
 }
 
+/** The server's clock decides when a review was decided; a client's `decidedAt` is never stored. */
+function stampedReview({ decidedAt: _ignored, ...review }: StudioReview): StudioReview {
+  return review.status === 'needs_review' ? review : { ...review, decidedAt: new Date() };
+}
+
 /** Each field in the patch replaces the stored one whole; `projectId: null` unlinks the project. */
 export async function updateComposition(
   userId: string,
@@ -105,8 +111,12 @@ export async function updateComposition(
   input: StudioCompositionUpdateInput
 ): Promise<IStudioCompositionDocument> {
   const existing = await getComposition(userId, adapters, id);
-  const { projectId, ...fields } = input;
-  const patch = omitUndefined<Partial<StudioCompositionContent>>({ ...fields, ...(projectId && { projectId }) });
+  const { projectId, review, ...fields } = input;
+  const patch = omitUndefined<Partial<StudioCompositionContent>>({
+    ...fields,
+    ...(projectId && { projectId }),
+    ...(review && { review: stampedReview(review) }),
+  });
 
   if (patch.projectId && patch.projectId !== existing.projectId) {
     await assertProjectOwned(adapters, userId, patch.projectId);

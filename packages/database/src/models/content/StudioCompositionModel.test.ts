@@ -9,6 +9,7 @@ import {
   StudioCompositionSchema,
   StudioCompositionSummaryResponseSchema,
   DirectorStepsSchema,
+  StudioReviewSchema,
   PRODUCT_MARKETING_ANGLES,
   defaultStudioTimeline,
   type IStudioComposition,
@@ -43,6 +44,7 @@ describe('StudioComposition model / Zod parity', () => {
     ['brief', StudioCompositionBriefSchema.shape],
     ['brandKit', StudioBrandKitSchema.shape],
     ['directorSteps', DirectorStepsSchema.shape],
+    ['review', StudioReviewSchema.shape],
   ])('declares exactly the %s fields', (field, zodShape) => {
     const subdocument = StudioComposition.schema.path(field) as unknown as { schema: mongoose.Schema };
     expect(topLevelPaths(subdocument.schema)).toEqual(Object.keys(zodShape).sort());
@@ -205,6 +207,14 @@ describe('StudioCompositionRepository', () => {
       { reviewStatus: 'needs_review' }
     );
     expect(listed.map(item => item.title)).toEqual(['Draft']);
+  });
+
+  it('refuses a review note longer than the Zod limit', () => {
+    const tooLong = new StudioComposition(composition({ review: { status: 'rejected', note: 'n'.repeat(1001) } }));
+    const atLimit = new StudioComposition(composition({ review: { status: 'rejected', note: 'n'.repeat(1000) } }));
+
+    expect(tooLong.validateSync()?.errors['review.note']).toBeDefined();
+    expect(atLimit.validateSync()).toBeUndefined();
   });
 
   it('leaves a document without review unset (no default written)', async () => {

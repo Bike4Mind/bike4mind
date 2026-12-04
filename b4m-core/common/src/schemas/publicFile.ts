@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PaginationQuerySchema, paginatedResponseSchema } from './pagination';
+import { FileUploadPurposeSchema } from './fileUploadPurpose';
 import { MIN_PASSAGE_TOKEN_TARGET, OVERSIZED_PASSAGE_TOKEN_THRESHOLD } from '../constants/chunking';
 import { FAB_FILE_TYPE_FILTERS } from '../types/entities/FabFileTypes';
 import { GENERATED_ASSET_GENERATORS, GENERATED_ASSET_LINEAGE_ROLES } from '../generatedAsset';
@@ -26,6 +27,11 @@ export const CreateFileUploadRequestSchema = z.object({
    * and bound into `upload_url`: a PUT of any other length is refused.
    */
   file_size: z.number().int().positive(),
+  /**
+   * Opts in to a type admitted only for one purpose: `studio_deliverable` admits `video/mp4` (a
+   * finished video cut, stored and never indexed). Without it, `video/mp4` is rejected with 400.
+   */
+  purpose: FileUploadPurposeSchema.optional(),
 });
 
 export type CreateFileUploadRequest = z.infer<typeof CreateFileUploadRequestSchema>;

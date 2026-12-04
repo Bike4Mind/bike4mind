@@ -45,11 +45,12 @@ const listRoute = nextRouteForContract(listFilesContract, {
 const createRoute = nextRouteForContract(createFileUploadContract, {
   rateLimit: perUserRateLimit('POST /api/v1/files'),
 }).post(async (req, res) => {
-  const { file_name, mime_type, file_size } = req.validated;
+  const { file_name, mime_type, file_size, purpose } = req.validated;
   const { url, fileId } = await createPresignedUpload(req, {
     fileName: file_name,
     mimeType: mime_type,
     fileSize: file_size,
+    ...(purpose && { purpose }),
   });
 
   return res.status(201).json({

@@ -67,7 +67,8 @@ const isReleaseNotesMedia = (params: { mimeType: string; fileName: string }) =>
 
 // The admin What's New media upload (AdminModalVideoFields) lands under the shared modal prefix, chosen
 // here, not by the caller. mp4 stays off the global allowlist (non-image uploads skip the content
-// scan), so only that admin upload admits it.
+// scan): on this door only that admin upload admits it, and the presigned door only for an upload
+// that opts in with purpose 'studio_deliverable' (createPresignedUpload).
 const isModalVideo = (params: { mimeType?: string | null; fileName: string }) =>
   isMp4Upload(params.fileName, params.mimeType);
 

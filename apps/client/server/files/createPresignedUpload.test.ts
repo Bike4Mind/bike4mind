@@ -343,13 +343,24 @@ describe('createPresignedUpload - video/mp4', () => {
   });
 
   const mp4 = (overrides: Record<string, unknown> = {}) =>
-    ({ ...upload(), fileName: 'cut-9x16.mp4', mimeType: 'video/mp4', ...overrides }) as never;
+    ({
+      ...upload(),
+      fileName: 'cut-9x16.mp4',
+      mimeType: 'video/mp4',
+      purpose: 'studio_deliverable',
+      ...overrides,
+    }) as never;
 
-  it('presigns an mp4 render', async () => {
+  it('presigns an mp4 render that opts in as a Studio deliverable', async () => {
     const result = await createPresignedUpload(req, mp4());
 
     expect(result.url).toBe('https://s3.test/put');
     expect((h.createFabFile.mock.calls[0][0] as { mimeType: string }).mimeType).toBe('video/mp4');
+  });
+
+  it('refuses an mp4 without the studio_deliverable purpose, as before', async () => {
+    await expect(createPresignedUpload(req, mp4({ purpose: undefined }))).rejects.toThrow(/unsupported file type/);
+    expect(h.createFabFile).not.toHaveBeenCalled();
   });
 
   it('still refuses other video types', async () => {

@@ -235,6 +235,34 @@ describe('/api/v1/files scope enforcement (real middleware chain)', () => {
     expect((await deleteOne())._getStatusCode()).toBe(204);
   });
 
+  it('passes the upload purpose to the shared admission, and omits it when absent', async () => {
+    withScopes([ApiKeyScope.WRITE_FILES]);
+    const cut = { file_name: 'cut-9x16.mp4', mime_type: 'video/mp4', file_size: 10 };
+
+    const opted = await fire(listOrCreate, {
+      method: 'POST',
+      url: '/api/v1/files',
+      body: { ...cut, purpose: 'studio_deliverable' },
+    });
+    await upload();
+    const unknownPurpose = await fire(listOrCreate, {
+      method: 'POST',
+      url: '/api/v1/files',
+      body: { ...cut, purpose: 'anything_else' },
+    });
+
+    expect(opted._getStatusCode()).toBe(201);
+    expect(mockCreateUpload.mock.calls[0]?.[1]).toEqual({
+      fileName: 'cut-9x16.mp4',
+      mimeType: 'video/mp4',
+      fileSize: 10,
+      purpose: 'studio_deliverable',
+    });
+    expect(mockCreateUpload.mock.calls[1]?.[1]).not.toHaveProperty('purpose');
+    expect(unknownPurpose._getStatusCode()).toBe(422);
+    expect(mockCreateUpload).toHaveBeenCalledTimes(2);
+  });
+
   // Write does not imply read: the update must not hand a write-only key the signed URL GET denies it,
   // even when the stored document carries one.
   it('a files:write-only key updates (200) without receiving a download URL', async () => {

@@ -56,7 +56,8 @@ describe('ProductStoryView', () => {
     expect(portrait).toHaveAttribute('src', `https://files.test/${'a'.repeat(24)}`);
     expect(portrait).toHaveAttribute('controls');
     expect(portrait).toHaveAttribute('poster', `https://files.test/${'b'.repeat(24)}`);
-    expect(await screen.findByTestId('product-story-deliverable-16x9')).toBeInTheDocument();
+    expect(portrait).toHaveAttribute('aria-label', '9:16 cut');
+    expect(await screen.findByTestId('product-story-deliverable-16x9')).toHaveAttribute('aria-label', '16:9 cut');
     expect(screen.getByTestId('product-story-copy-x')).toHaveTextContent('Acme Notes ships tags');
     expect(screen.getByTestId('product-story-view')).toHaveTextContent('Review this draft in Bike4Mind Desktop');
   });

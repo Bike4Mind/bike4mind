@@ -10,6 +10,7 @@ export * from './tools';
 export * from './webTools';
 export * from './decisionMaker';
 export * from './file';
+export * from './fileUploadPurpose';
 export * from './openai';
 export * from './password';
 export * from './plan';

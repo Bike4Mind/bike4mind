@@ -8,6 +8,7 @@ import {
   StudioSocialCopySchema,
   defaultStudioTimeline,
   type ProductMarketingAngle,
+  type FileUploadPurpose,
   type StudioCompositionCreateBody,
   type StudioDeliverable,
   type StudioShot,
@@ -154,9 +155,10 @@ export async function saveDraft(
     }))
   );
 
-  const upload = async (path: string, mimeType: string): Promise<string> => {
+  const upload = async (path: string, mimeType: string, purpose?: FileUploadPurpose): Promise<string> => {
     const bytes = await readFile(path);
-    return (await deps.files.upload(basename(path), mimeType, bytes, { action: 'Saving the marketing draft' })).id;
+    const options = { action: 'Saving the marketing draft', ...(purpose && { purpose }) };
+    return (await deps.files.upload(basename(path), mimeType, bytes, options)).id;
   };
 
   const shots: StudioShot[] = [];
@@ -175,7 +177,8 @@ export async function saveDraft(
   for (const [index, cut] of input.cuts.entries()) {
     const paths = cutPaths[index];
     if (!paths) continue;
-    const fileId = await upload(paths.video, 'video/mp4');
+    // The server admits an mp4 only as a Studio deliverable.
+    const fileId = await upload(paths.video, 'video/mp4', 'studio_deliverable');
     const posterFileId = await upload(paths.poster, 'image/jpeg');
     deliverables.push({ aspectRatio: cut.aspect, fileId, posterFileId, durationMs: cut.durationMs });
   }

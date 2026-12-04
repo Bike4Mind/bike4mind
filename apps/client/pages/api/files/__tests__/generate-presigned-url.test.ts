@@ -149,6 +149,15 @@ describe('POST /api/files/generate-presigned-url - extension-first MIME resoluti
     expect(h.createFabFile.mock.calls[0][0]).toMatchObject({ mimeType: 'application/x-sh' });
   });
 
+  it('admits an mp4 only with the studio_deliverable purpose', async () => {
+    const mp4 = { fileName: 'cut-9x16.mp4', mimeType: 'video/mp4' };
+    await run(body(mp4), makeRes().res).catch(() => undefined);
+    expect(h.createFabFile).not.toHaveBeenCalled();
+
+    await run(body({ ...mp4, purpose: 'studio_deliverable' }), makeRes().res);
+    expect(h.createFabFile.mock.calls[0][0]).toMatchObject({ mimeType: 'video/mp4' });
+  });
+
   it('persists text/markdown for a .md upload, not the legacy text/x-markdown spelling', async () => {
     const { res } = makeRes();
     await run(body({ fileName: 'notes.md', mimeType: 'text/markdown' }), res);

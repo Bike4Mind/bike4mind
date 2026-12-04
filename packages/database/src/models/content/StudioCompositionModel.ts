@@ -134,7 +134,8 @@ const DirectorStepsSchema = new mongoose.Schema(
 const ReviewSchema = new mongoose.Schema(
   {
     status: { type: String, enum: STUDIO_REVIEW_STATUSES, required: true },
-    note: { type: String },
+    // Matches StudioReviewSchema.note.
+    note: { type: String, maxlength: 1000 },
     decidedAt: { type: Date },
   },
   { _id: false }

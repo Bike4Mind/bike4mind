@@ -37,18 +37,33 @@ describe('FilesApiClient.upload', () => {
   it('uploads, then polls until the file is clean', async () => {
     const put = vi.spyOn(axios, 'put').mockResolvedValue({ status: 200 });
     const { client, get, post } = setup(['pending', 'pending', 'clean']);
-    const result = await client.upload('a.mp4', 'video/mp4', bytes, { action: 'Uploading', pollMs: 0 });
+    const result = await client.upload('a.mp4', 'video/mp4', bytes, {
+      action: 'Uploading',
+      purpose: 'studio_deliverable',
+      pollMs: 0,
+    });
     expect(result).toEqual({ id: ID });
     expect(get).toHaveBeenCalledTimes(3);
     expect(post).toHaveBeenCalledWith(
       '/api/v1/files',
-      { file_name: 'a.mp4', mime_type: 'video/mp4', file_size: 4 },
+      { file_name: 'a.mp4', mime_type: 'video/mp4', file_size: 4, purpose: 'studio_deliverable' },
       expect.anything()
     );
     const [url, body, config] = put.mock.calls[0];
     expect(url).toBe(created.upload_url);
     expect(body).toBe(bytes);
     expect(config?.headers).toEqual({ 'Content-Type': 'video/mp4', 'If-None-Match': '*' });
+  });
+
+  it('sends no purpose unless one is given', async () => {
+    vi.spyOn(axios, 'put').mockResolvedValue({ status: 200 });
+    const { client, post } = setup(['clean']);
+    await client.upload('a.png', 'image/png', bytes, { action: 'Uploading', pollMs: 0 });
+    expect(post).toHaveBeenCalledWith(
+      '/api/v1/files',
+      { file_name: 'a.png', mime_type: 'image/png', file_size: 4 },
+      expect.anything()
+    );
   });
 
   it('stops polling after maxPolls', async () => {

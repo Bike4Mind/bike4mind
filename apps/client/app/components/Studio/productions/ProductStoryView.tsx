@@ -71,9 +71,10 @@ const ProductStoryView = ({ composition }: { composition: StudioCompositionRespo
             const url = urls.get(fileId);
             if (!url) return null;
             return (
-              <Stack key={aspectRatio} spacing={0.5}>
+              <Stack key={fileId} spacing={0.5}>
                 <StudioSectionLabel>{aspectRatio}</StudioSectionLabel>
                 <video
+                  aria-label={`${aspectRatio} cut`}
                   controls
                   preload="metadata"
                   src={url}
