@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { ChatSession, ChatSessionMode, ChatSessionStatusEvent, ChatSessionSummary } from '@shared/chat';
@@ -7,12 +7,14 @@ import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { desktopTheme } from '../theme';
 import { ChatShell } from './ChatShell';
+import { setLaunchPlace } from './rail/launchPlace';
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Screens and panels this test never opens, each with its own IPC to stub otherwise.
 vi.mock('./CustomizePanel', () => ({ CustomizeScreen: () => null, useCustomizeAttention: () => undefined }));
+vi.mock('../models/ModelsScreen', () => ({ ModelsScreen: () => <div data-testid="models-screen-stub" /> }));
 
 window.matchMedia ??= ((query: string) => ({
   matches: false,
@@ -79,6 +81,7 @@ let host: HTMLElement | null = null;
 
 beforeEach(() => {
   window.localStorage.clear();
+  setLaunchPlace('last');
   listed = SESSIONS;
   openNotice = null;
   statusSnapshot = [];
@@ -159,14 +162,14 @@ const press = (init: KeyboardEventInit) =>
     window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
   });
 
-async function mount() {
+async function mount(launch?: ComponentProps<typeof ChatShell>['launch']) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
     root?.render(
       <CssVarsProvider theme={desktopTheme}>
-        <ChatShell />
+        <ChatShell launch={launch} />
       </CssVarsProvider>
     );
   });
@@ -180,6 +183,21 @@ async function unmount() {
 }
 
 describe('places on the rail', () => {
+  it('opens the place another route asked for, over the launch-place preference', async () => {
+    setLaunchPlace('chat');
+    await mount({ place: 'artifacts' });
+    expect(el('place-rail-artifacts-btn').getAttribute('aria-current')).toBe('page');
+    expect(el('place-rail-chat-btn').getAttribute('aria-current')).toBeNull();
+  });
+
+  it('opens the screen another route asked for instead of the conversation', async () => {
+    await mount({ screen: 'models' });
+    expect(find('models-screen-stub')).not.toBeNull();
+    await unmount();
+    await mount();
+    expect(find('models-screen-stub')).toBeNull();
+  });
+
   it("lists only the place's sessions, and names the place in the sidebar header", async () => {
     await mount();
     expect(el('place-rail-chat-btn').getAttribute('aria-current')).toBe('page');

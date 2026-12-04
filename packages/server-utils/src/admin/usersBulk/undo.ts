@@ -89,6 +89,7 @@ async function revertUser(
       ({ creditTransactionId } = await db.adjustCredits({
         userId,
         delta: reverse,
+        purpose: snapshot.creditDelta < 0 ? 'deduction_reversal' : 'adjustment',
         actorId: record.adminId,
         previousBalance: user.currentCredits,
         note: `Undo of bulk ${record.action} batch ${record.batchId}`,

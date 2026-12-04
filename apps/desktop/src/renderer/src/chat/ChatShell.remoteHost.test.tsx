@@ -235,6 +235,12 @@ describe('a session on another host in the shell', () => {
 });
 
 describe('a session whose host is not connected', () => {
+  const finished = {
+    id: 'r2',
+    role: 'assistant',
+    content: 'Finished while you were away.',
+    createdAt: REMOTE.updatedAt,
+  } as unknown as ChatSession['messages'][number];
   const composer = () => find('chat-composer-input') as HTMLTextAreaElement;
   const banners = () => document.querySelectorAll('[data-testid="composer-blocked-reason"]');
   const expectOneOfflineBannerWithReconnect = () => {
@@ -286,6 +292,55 @@ describe('a session whose host is not connected', () => {
     expect(document.body.textContent).not.toContain('No conversation open');
     expectOneOfflineBannerWithReconnect();
     expect(composer().disabled).toBe(true);
+  });
+
+  it('reloads by itself when the host connects again, with what the host did meanwhile', async () => {
+    let caughtUp = false;
+    serveRemote({
+      answer: method =>
+        method === 'session/get'
+          ? {
+              session: caughtUp
+                ? { ...sessionOf(REMOTE), messages: [...sessionOf(REMOTE).messages, finished] }
+                : sessionOf(REMOTE),
+              cursor: { epoch: 'test', seq: 0 },
+            }
+          : method === 'queue/list'
+            ? { queued: [] }
+            : undefined,
+    });
+    await renderShell();
+    await open(REMOTE.title);
+    await open(LOCAL.title);
+    await act(async () => hostBridge.remote?.setConnected(false));
+    await open(REMOTE.title);
+    expect(composer().disabled).toBe(true);
+
+    caughtUp = true;
+    await act(async () => hostBridge.remote?.setConnected(true));
+    await act(async () => undefined);
+
+    expect(find('chat-conversation-column')?.textContent).toContain('Finished while you were away');
+    expect(banners()).toHaveLength(0);
+    expect(find('chat-open-error')).toBeNull();
+    expect(composer().disabled).toBe(false);
+  });
+
+  it('opens a session whose read failed once its host has dropped and come back', async () => {
+    const failing = ['session/get'];
+    serveRemote({ failing });
+    await renderShell();
+    await open(REMOTE.title);
+    expect(find('chat-open-error')).not.toBeNull();
+
+    failing.length = 0;
+    await act(async () => hostBridge.remote?.setConnected(false));
+    await act(async () => hostBridge.remote?.setConnected(true));
+    await act(async () => undefined);
+
+    expect(find('chat-open-error')).toBeNull();
+    expect(banners()).toHaveLength(0);
+    expect(composer().disabled).toBe(false);
   });
 
   it('still reports a failed open, and no offline banner, while the host is connected', async () => {

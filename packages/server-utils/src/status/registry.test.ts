@@ -260,6 +260,7 @@ describe('contributor registration', () => {
     ['a contributed integration.* key', { key: 'integration.zed' }, 'reserved_probe_key'],
     ['a contributed mail.* key', { key: 'mail.transport2' }, 'reserved_probe_key'],
     ['a contributed oauth.* key', { key: 'oauth.google2' }, 'reserved_probe_key'],
+    ['a contributed jobs.* key', { key: 'jobs.generation2' }, 'reserved_probe_key'],
   ])('rejects a contributed probe with %s', (_name, overrides, reason) => {
     registerStatusContributor({
       id: 'extras',

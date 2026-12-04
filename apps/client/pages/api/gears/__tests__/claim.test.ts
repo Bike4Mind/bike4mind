@@ -141,7 +141,7 @@ vi.mock('@bike4mind/services', () => ({
       const outcome = (mocks.rewardOutcome() as string | undefined) ?? 'paid';
       if (outcome === 'queued') mocks.hold(reward);
       if (outcome !== 'paid') return { outcome };
-      await mocks.addCredits({
+      const written = (await mocks.addCredits({
         ownerId: reward.userId,
         credits: reward.credits,
         type: 'generic_add',
@@ -149,8 +149,13 @@ vi.mock('@bike4mind/services', () => ({
         reason: reward.reason,
         description: reward.description,
         source: reward.source,
-      });
-      return { outcome: 'paid', creditTransactionId: 'tx1' };
+      })) as { creditsAdded?: number } | undefined;
+      // The real payout reports what landed, which the balance cap can hold below the reward.
+      return {
+        outcome: 'paid',
+        creditTransactionId: 'tx1',
+        creditsAdded: written?.creditsAdded ?? (reward.credits as number),
+      };
     },
   },
   userService: { refundBudgetOnFailure: (fn: () => Promise<unknown>) => mocks.refundBudgetOnFailure(fn) },
@@ -414,6 +419,14 @@ describe('POST /api/gears/claim', () => {
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toEqual({ key: 'projects', alreadyClaimed: true });
     expect(mocks.addCredits).not.toHaveBeenCalled();
+  });
+
+  it('reports the credits that landed when the balance cap clamped the reward', async () => {
+    unlockProjects();
+    mocks.addCredits.mockResolvedValueOnce({ creditsAdded: 40 });
+    const { res, promise } = claim({ key: 'projects' });
+    await promise;
+    expect(res._getJSONData()).toEqual({ key: 'projects', creditsAwarded: 40 });
   });
 
   it('pays the admin override amount, unscaled', async () => {

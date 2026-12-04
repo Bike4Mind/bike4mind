@@ -6,6 +6,7 @@ import SwiftUI
 /// closes the drawer, so a row never has to dismiss it by hand.
 struct HomeDrawer: View {
   @Environment(AppServices.self) private var services
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   /// Horizontal finger travel of the drag in flight; zero when idle.
   @State private var dragOffset: CGFloat = 0
 
@@ -48,6 +49,8 @@ struct HomeDrawer: View {
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+      // Covers both the open/close `.animation` below and the drag-end `withAnimation`.
+      .transaction { $0.animation = ReduceMotion.animation($0.animation, reduceMotion: reduceMotion) }
     }
     .animation(.snappy(duration: 0.28), value: services.navigator.isDrawerOpen)
   }

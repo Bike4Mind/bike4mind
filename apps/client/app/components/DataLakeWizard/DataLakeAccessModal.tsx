@@ -35,9 +35,11 @@ import type {
 import { describeLakeAccessChannel, lakeAccessChannelsComposeConjunctively } from '@bike4mind/common';
 import type { ColorPaletteProp } from '@mui/joy';
 import {
+  useCancelLakeGrantOffer,
   useCancelLakeOwnershipOffer,
   useGrantLakeAccess,
   useLakeAccessView,
+  useLakePendingGrantOffers,
   useLakeOwnershipCandidates,
   useRevokeLakeAccess,
   useTransferLakeOwnership,
@@ -776,6 +778,50 @@ function GrantAccessForm({ view, onClose }: { view: LakeAccessView; onClose: () 
   );
 }
 
+/** Access offers sent to people outside the lake's organization that they have not answered yet. */
+function PendingGrantOffers({ lakeId }: { lakeId: string }) {
+  const { data: offers, isError, isFetching, refetch } = useLakePendingGrantOffers(lakeId);
+  const cancel = useCancelLakeGrantOffer();
+  if (!isError && (!offers || offers.length === 0)) return null;
+  return (
+    <Stack gap={0.5} sx={{ mt: 1.5 }} data-testid="datalake-access-pending-offers">
+      {isError && (
+        <Alert color="warning" variant="soft" data-testid="datalake-access-pending-offers-error">
+          Could not load pending access offers. Try again.
+          <Button size="sm" variant="plain" loading={isFetching} onClick={() => void refetch()}>
+            Retry
+          </Button>
+        </Alert>
+      )}
+      <Typography level="body-sm" fontWeight="md">
+        Waiting for a reply
+      </Typography>
+      {offers?.map(offer => (
+        <Box
+          key={offer.id}
+          sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}
+          data-testid={`datalake-access-pending-offer-${offer.id}`}
+        >
+          <Typography level="body-xs">
+            {offer.recipientName ?? offer.recipientUserId} - {offer.role}, offer expires{' '}
+            {new Date(offer.expiresAt).toLocaleDateString()}
+          </Typography>
+          <Button
+            size="sm"
+            variant="plain"
+            color="neutral"
+            loading={cancel.isPending && cancel.variables?.offerId === offer.id}
+            onClick={() => cancel.mutate({ id: lakeId, offerId: offer.id })}
+            data-testid="datalake-access-pending-offer-cancel-btn"
+          >
+            Withdraw
+          </Button>
+        </Box>
+      ))}
+    </Stack>
+  );
+}
+
 function AccessViewBody({
   view,
   canTransferOwnership,
@@ -870,6 +916,7 @@ function AccessViewBody({
             </Table>
           </Sheet>
         )}
+        <PendingGrantOffers lakeId={view.lakeId} />
         {/* The honest disclosure when the platform has grant-based reading switched off: a reader
             grant is RECORDED and admits nobody, which without this note looks identical to a live
             one. Conditional, because that setting defaults to ON - see `meta.readerGrantsEnforced`. */}

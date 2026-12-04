@@ -36,7 +36,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 ## Summary
 
-1367 routes: 163 contracted, 11 aliases of another route, 411 with no static caller in `apps/client/app`.
+1372 routes: 163 contracted, 11 aliases of another route, 405 with no static caller in `apps/client/app`.
 
 | Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -44,7 +44,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | [type] | 5 | 0 | 4 | 1 | 0 | 0 | 0 |
 | account | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | activities | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| admin | 411 | 0 | 195 | 209 | 0 | 7 | 93 |
+| admin | 411 | 0 | 195 | 209 | 0 | 7 | 87 |
 | agent-executions | 2 | 0 | 2 | 0 | 0 | 0 | 0 |
 | agent-quest | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
 | agents | 10 | 0 | 10 | 0 | 0 | 0 | 0 |
@@ -64,7 +64,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | chat | 1 | 1 | 1 | 0 | 0 | 0 | 0 |
 | chat-completion-status | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
 | credits | 2 | 0 | 1 | 1 | 0 | 0 | 0 |
-| data-lakes | 65 | 0 | 59 | 6 | 0 | 0 | 8 |
+| data-lakes | 70 | 0 | 59 | 11 | 0 | 0 | 8 |
 | deep-agent | 5 | 0 | 3 | 2 | 0 | 0 | 0 |
 | documentation | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
 | elabs | 4 | 0 | 4 | 0 | 0 | 0 | 0 |
@@ -173,7 +173,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/[type]/[id]` | GET | jwt+key | - | - | no | - | 3: `components/admin/ApiKeyScopePreflightTab.tsx`, `hooks/data/researchTasks.ts`, `utils/regInviteAPICalls.ts` |
+| `/api/[type]/[id]` | GET | jwt+key | - | - | no | - | 4: `components/admin/ApiKeyScopePreflightTab.tsx`, `hooks/data/researchTasks.ts`, `hooks/data/statusPage.ts` +1 more |
 | `/api/[type]/[id]/invites` | GET, POST, DELETE | jwt+key | - | - | no | - | 3: `hooks/data/invites.ts`, `hooks/data/organizations.ts`, `utils/invitesAPICalls.ts` |
 | `/api/[type]/[id]/revokeSharing` | any | jwt+key | - | - | no | - | 1: `utils/sharingApi.ts` |
 | `/api/[type]/[id]/sharingPolicy` | GET | jwt | - | - | no | - | 1: `components/common/ShareModal.tsx` |
@@ -469,12 +469,12 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/spend-freezes/lift` | POST | jwt | - | POST: `credits:adjust` | no | - | 1: `hooks/data/spendMonitor.ts` |
 | `/api/admin/spend-monitor` | GET | jwt | - | GET: `support:read` | no | - | 1: `hooks/data/spendMonitor.ts` |
 | `/api/admin/spend-reconciliation` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/CreditAnalysis/components/ReconciliationBanner.tsx` |
-| `/api/admin/status-page/components` | GET | jwt | - | GET: ? | no | - | 0 |
+| `/api/admin/status-page/components` | GET | jwt | - | GET: ? | no | - | 1: `hooks/data/statusPage.ts` |
 | `/api/admin/status-page/components/[slug]` | GET, PATCH | jwt | - | GET: ?; PATCH: `status:manage` | no | - | 0 |
 | `/api/admin/status-page/components/[slug]/history-correction` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
-| `/api/admin/status-page/components/[slug]/override` | POST, DELETE | jwt | - | POST: `status:manage`; DELETE: `status:manage` | no | - | 0 |
-| `/api/admin/status-page/incidents` | GET, POST | jwt | - | GET: ?; POST: `status:manage` | no | - | 0 |
-| `/api/admin/status-page/incidents/[id]` | GET, PATCH | jwt | - | GET: ?; PATCH: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/components/[slug]/override` | POST, DELETE | jwt | - | POST: `status:manage`; DELETE: `status:manage` | no | - | 1: `hooks/data/statusPage.ts` |
+| `/api/admin/status-page/incidents` | GET, POST | jwt | - | GET: ?; POST: `status:manage` | no | - | 1: `hooks/data/statusPage.ts` |
+| `/api/admin/status-page/incidents/[id]` | GET, PATCH | jwt | - | GET: ?; PATCH: `status:manage` | no | - | 1: `hooks/data/statusPage.ts` |
 | `/api/admin/status-page/incidents/[id]/notes` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
 | `/api/admin/status-page/incidents/[id]/postmortem` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
 | `/api/admin/status-page/incidents/[id]/publish` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
@@ -482,10 +482,10 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/status-page/incidents/[id]/resolve` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
 | `/api/admin/status-page/incidents/[id]/retract` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
 | `/api/admin/status-page/incidents/[id]/updates` | POST, PATCH | jwt | - | POST: `status:manage`; PATCH: `status:manage` | no | - | 0 |
-| `/api/admin/status-page/overview` | GET | jwt | - | GET: ? | no | - | 0 |
+| `/api/admin/status-page/overview` | GET | jwt | - | GET: ? | no | - | 1: `hooks/data/statusPage.ts` |
 | `/api/admin/status-page/preview` | GET | jwt | - | GET: ? | no | - | 0 |
 | `/api/admin/status-page/probes/[probeKey]` | GET | jwt | - | GET: ? | no | - | 0 |
-| `/api/admin/status-page/publish` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/publish` | POST | jwt | - | POST: `status:manage` | no | - | 1: `hooks/data/statusPage.ts` |
 | `/api/admin/stripe-disputes` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/stripeDisputes.ts` |
 | `/api/admin/stripe-disputes/resolve` | POST | jwt | `admin:*` | POST: `users:moderate` | no | - | 0 |
 | `/api/admin/stripe-disputes/undo-contain` | POST | jwt | `admin:*` | POST: `credits:adjust` | no | - | 0 |
@@ -862,6 +862,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/data-lakes/[id]/github-connection/complete` | POST | jwt+key | `datalake:write` | - | no | - | 1: `hooks/data/githubLake.ts` |
 | `/api/data-lakes/[id]/github-connection/repositories` | GET | jwt+key | `datalake:write` | - | no | - | 1: `hooks/data/githubLake.ts` |
 | `/api/data-lakes/[id]/github-connection/sync` | POST | jwt+key | `datalake:write` | - | no | - | 1: `hooks/data/githubLake.ts` |
+| `/api/data-lakes/[id]/grant-offers` | GET, DELETE | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/grants` | POST, DELETE | jwt+key | `datalake:share` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/health` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/inconsistencies` | GET, POST | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
@@ -870,6 +871,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/data-lakes/[id]/membership-decisions` | POST | jwt+key | `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/membership-diff` | GET | jwt | - | - | no | - | 0 |
 | `/api/data-lakes/[id]/membership-duplicates` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
+| `/api/data-lakes/[id]/my-grant` | POST, DELETE | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/proposals` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/proposals/[proposalId]` | POST | jwt+key | `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/proposals/host-counts` | GET | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
@@ -897,6 +899,9 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/data-lakes/drive-sync` | POST | jwt+key | `datalake:write` | - | no | - | 2: `hooks/data/dataLakeUploadPipeline.ts`, `hooks/data/googleDrive.ts` |
 | `/api/data-lakes/github-callback` | POST | jwt+key | `datalake:write` | - | no | - | 1: `hooks/data/githubLake.ts` |
 | `/api/data-lakes/github-connect` | POST | jwt+key | `datalake:write` | - | no | - | 1: `hooks/data/githubLakeCreate.ts` |
+| `/api/data-lakes/grant-offers` | GET | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
+| `/api/data-lakes/grant-offers/[offerId]/accept` | POST | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
+| `/api/data-lakes/grant-offers/[offerId]/decline` | POST | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/ownership-offers` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:share`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/ownership-offers/[offerId]/accept` | POST | jwt+key | `datalake:query`, `datalake:read`, `datalake:share`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/ownership-offers/[offerId]/decline` | POST | jwt+key | `datalake:query`, `datalake:read`, `datalake:share`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |

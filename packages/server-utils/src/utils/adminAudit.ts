@@ -5,7 +5,9 @@ import {
   ADMIN_AUDIT_DEFAULT_DAILY_GRANT_CREDITS,
   AdminActionReasonSchema,
   BadRequestError,
+  CreditHolderType,
   ForbiddenError,
+  isCreditBalanceCapExceededError,
   type AdminAuditAction,
   type AuditActor,
   type AuditEntry,
@@ -14,6 +16,7 @@ import {
 } from '@bike4mind/common';
 import { adminAuditLogRepository } from '@bike4mind/database/models/infra/admin/AdminAuditLogModel';
 import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import * as adminAuditService from '@bike4mind/services/adminAuditService';
 import { getClientIp } from './ip';
@@ -264,4 +267,44 @@ export const systemAuditActor = (name: string): AuditActor => ({
 export const userAuditTarget = async (userId: string) => {
   const user = await userRepository.findById(userId);
   return { kind: 'user' as const, id: userId, displayName: user?.email ?? user?.username ?? userId };
+};
+
+/**
+ * Audits an admin grant the credit balance cap refused, as other refused grants are: a best-effort
+ * `user.credits.denied` entry. Call it outside the grant's transaction, which the refusal rolled back.
+ * Ignores any other error, so a catch block can call it unconditionally and rethrow. The target is the
+ * capped holder unless `targetUserId` names the account the action is recorded against.
+ */
+export const auditBalanceCapRefusal = async (
+  req: AuditRequest,
+  error: unknown,
+  attempted: AdminAuditAction,
+  { targetUserId }: { targetUserId?: string } = {}
+): Promise<void> => {
+  if (!isCreditBalanceCapExceededError(error)) return;
+  const holderId = error.ownerId;
+  try {
+    let target: AuditTarget;
+    if (targetUserId !== undefined) target = await userAuditTarget(targetUserId);
+    else if (holderId === null) throw new Error('A refusal for a holder not yet created needs targetUserId');
+    else if (error.ownerType === CreditHolderType.Organization) {
+      const organization = await organizationRepository.findById(holderId);
+      target = { kind: 'organization', id: holderId, displayName: organization?.name ?? holderId };
+    } else target = await userAuditTarget(holderId);
+    await recordAdminActionFromRequest(req, {
+      action: 'user.credits.denied',
+      target,
+      summary: `blocked ${attempted}: ${error.requestedCredits} credits would pass the balance cap`,
+      details: {
+        attemptedAction: attempted,
+        requestedCredits: error.requestedCredits,
+        balance: error.balance,
+        ...(error.heldCredits > 0 ? { heldCredits: error.heldCredits } : {}),
+        cap: error.cap,
+      },
+    });
+  } catch (auditError) {
+    // The refusal still reaches the admin; a lost denied entry must not turn it into a 500.
+    Logger.error('[BALANCE_CAP_REFUSAL_AUDIT_FAILED]', { ownerId: holderId, error: auditError });
+  }
 };

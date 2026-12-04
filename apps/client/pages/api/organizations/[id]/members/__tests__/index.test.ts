@@ -91,6 +91,7 @@ vi.mock('@bike4mind/db-core', async importOriginal => ({
 // The lake repos the route passes to the service throw when the handler runs.
 vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
 vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeGrantOfferModel', () => ({ dataLakeGrantOfferRepository: {} }));
 vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', () => ({ lakeConfigChangeEventRepository: {} }));
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({

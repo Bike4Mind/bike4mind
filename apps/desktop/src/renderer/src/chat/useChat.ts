@@ -521,7 +521,8 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
     [reloadServing]
   );
 
-  // A resync or a reconnect may have skipped a summary or spawn push, so that host is read again.
+  // A resync may have skipped a summary or spawn push, so that host is read again. A host that
+  // reconnects is listed again by the effect above.
   useHostResync(reloadServing);
 
   // Patched in place rather than moved to the front, the way pinning is: a generated title does
@@ -1225,8 +1226,9 @@ export function useConversation(
   // change: a rebuild between 'start' and the first 'delta' would drop tokens.
   const activeSessionId = useRef<string | null>(sessionId);
 
-  // A reconnect may have missed a held notice being set or withdrawn, and notices are not replayed
-  // with the session's events, so the open session's are read again.
+  // A resync may have missed a held notice being set or withdrawn, and notices are not replayed
+  // with the session's events, so the open session's are read again. After a reconnect the
+  // session's own resync handler reads them, with the rest of the session.
   useHostResync(hostId => {
     const id = activeSessionId.current;
     if (!id || hostId !== hostForSession(id)) return;

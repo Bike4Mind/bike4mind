@@ -287,3 +287,21 @@ describe('vendor rows', () => {
     expect(computeComponentAutomatic(input)).toBeNull();
   });
 });
+
+describe('the media row fed by the generation job probe', () => {
+  const jobs = probe('jobs.generation', 'public', 300, 'media');
+  const input = (state: DisplayState, ageSec = 10) => ({
+    componentKey: 'media',
+    source: 'core',
+    monitoring: 'probed' as const,
+    probes: [jobs],
+    states: new Map([['jobs.generation', stored(state, ageSec)]]),
+    now: NOW,
+  });
+
+  it('shows the probe state, and unknown once the probe goes quiet', () => {
+    expect(computeComponentAutomatic(input('partial_outage'))?.automaticState).toBe('partial_outage');
+    expect(computeComponentAutomatic(input('degraded'))?.automaticState).toBe('degraded');
+    expect(computeComponentAutomatic(input('operational', 1_000))?.automaticState).toBe('unknown');
+  });
+});

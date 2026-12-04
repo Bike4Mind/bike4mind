@@ -70,8 +70,12 @@ describe('registerUser', () => {
     };
     mockSettings = { settingValue: 'tag1,tag2' };
 
-    mockAddCredits = vi.fn().mockResolvedValue({ id: 'newUserId', currentCredits: 10 });
-    vi.spyOn(creditService, 'addCredits').mockImplementation(mockAddCredits);
+    mockAddCredits = vi.fn(async ({ credits }: { credits: number }) => ({
+      creditHolder: { id: 'newUserId', currentCredits: 10 },
+      creditTransactionId: 'tx-1',
+      creditsAdded: credits,
+    }));
+    vi.spyOn(creditService, 'addCreditsWithLedgerRow').mockImplementation(mockAddCredits);
 
     mockAdapters = {
       db: {
@@ -1078,8 +1082,12 @@ describe('registerViaOTC', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    mockAddCredits = vi.fn().mockResolvedValue({ id: 'newUserId', currentCredits: 100 });
-    vi.spyOn(creditService, 'addCredits').mockImplementation(mockAddCredits);
+    mockAddCredits = vi.fn(async ({ credits }: { credits: number }) => ({
+      creditHolder: { id: 'newUserId', currentCredits: 100 },
+      creditTransactionId: 'tx-1',
+      creditsAdded: credits,
+    }));
+    vi.spyOn(creditService, 'addCreditsWithLedgerRow').mockImplementation(mockAddCredits);
 
     mockAdapters = {
       db: {

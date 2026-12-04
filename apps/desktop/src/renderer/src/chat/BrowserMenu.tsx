@@ -147,6 +147,9 @@ export function BrowserMenu({
             disabled={!state.supported}
             onClick={() => void openChooser()}
             data-testid="chat-browser-import-cookies"
+            // Import reads Chrome's Keychain secret and copies the user's sign-ins, so app_* tools
+            // refuse both this item and the portaled dialog below.
+            data-agent-no-drive="the cookie import"
           >
             Import cookies from Chrome...
           </MenuItem>
@@ -172,7 +175,11 @@ export function BrowserMenu({
       </Dropdown>
 
       <Modal open={step !== 'closed'} onClose={() => setStep('closed')}>
-        <ModalDialog sx={{ width: 460, maxWidth: '90vw' }} data-testid="chat-browser-cookies-dialog">
+        <ModalDialog
+          sx={{ width: 460, maxWidth: '90vw' }}
+          data-testid="chat-browser-cookies-dialog"
+          data-agent-no-drive="the cookie import"
+        >
           <DialogTitle>Import cookies from Chrome</DialogTitle>
           <DialogContent sx={{ gap: 1.5 }}>
             {step === 'done' && result ? (

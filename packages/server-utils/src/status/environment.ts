@@ -13,6 +13,7 @@ import { assertUrlAllowed, fetchPinned } from '../utils/ssrfProtection';
 import { Config } from '../utils/config';
 import { getMailConfigStatus, isUnauthenticatedSmtpRelay, statusTransportKind } from '../utils/mailer/configStatus';
 import { statusSiteOrigin } from './config';
+import { readGenerationJobCounts } from './probes/generationJobs';
 import { createSmtpVerifier, readSesAccount } from './probes/mailTransport';
 import { configuredSignInStrategies } from './derive';
 import { createMongoPublisher } from './publish/mongoPublisher';
@@ -23,6 +24,7 @@ import {
   type ExternalCheckFile,
   type IntegrationHealthRow,
   type MailProbeTarget,
+  type ProbeContext,
   type ServerStatusValue,
 } from './registry';
 import type { PublishRuntime, StatusPageConfig } from './snapshot';
@@ -43,6 +45,7 @@ export interface ProbeEnvironment {
   wsGatewayHealthUrl: string | null;
   external: ExternalCheckFile | null;
   mail: MailProbeTarget | null;
+  generationJobs: ProbeContext['generationJobs'];
   latestIntegrationHealth(name: string): Promise<IntegrationHealthRow | null>;
 }
 
@@ -199,6 +202,7 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         wsGatewayHealthUrl: selfHost ? joinUrl(process.env.WEBSOCKET_MANAGEMENT_ENDPOINT, '/health') : null,
         external: null,
         mail: mailTarget(),
+        generationJobs: { counts: readGenerationJobCounts },
         async latestIntegrationHealth(name) {
           const row = await IntegrationHealthCheck.findOne({ integration: name }).sort({ checkedAt: -1 }).lean();
           return row

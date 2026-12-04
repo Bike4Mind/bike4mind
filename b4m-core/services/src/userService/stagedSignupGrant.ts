@@ -375,6 +375,8 @@ async function releaseStage(
       }
       let balance = user.currentCredits;
       let creditTransactionId: string | undefined;
+      // Less than amount when the balance cap clamped the tranche; the tranche still counts as released.
+      let creditsAdded = 0;
       if (amount > 0) {
         if (!BUDGET_EXEMPT_REASONS.has(reason) && !adapters.bypassBudget) {
           // An account already in the queue is drained by the held-release cron in order; a new one waits behind it.
@@ -428,10 +430,15 @@ async function releaseStage(
             db: { creditTransactions: db.creditTransactions, creditLots: db.creditLots },
             creditHolderMethods: db.users,
             duplicateTransactionId: 'throw',
+            // Signup credits are never paid for, so they clamp at the cap. An admin release sets 'refuse'
+            // instead, so the tranche stays unpaid rather than losing the part past the cap.
+            balanceCap: 'enforce',
+            onBalanceCapExceeded: adapters.onBalanceCapExceeded,
           }
         );
         balance = result.creditHolder.currentCredits;
         creditTransactionId = result.creditTransactionId;
+        creditsAdded = result.creditsAdded;
       }
       const released = grant.creditsReleased + amount;
       const unlocked = released >= grant.signupCredits + unlockCredits && dripRemainingAfter <= 0;
@@ -483,8 +490,13 @@ async function releaseStage(
         signupGrant: nextGrant,
       });
       if (!updated) throw new Error('Staged grant account update failed');
-      await audit?.({ userId, credits: amount, creditTransactionId });
-      return { creditsGranted: amount, currentCredits: balance, assessedBand };
+      await audit?.({ userId, credits: creditsAdded, creditTransactionId });
+      return {
+        creditsGranted: creditsAdded,
+        currentCredits: balance,
+        assessedBand,
+        ...(creditsAdded < amount ? { clampedFrom: amount } : {}),
+      };
     });
     const { assessedBand, ...grantResult } = result;
     if (result.creditsGranted === 0) await releaseReservations();

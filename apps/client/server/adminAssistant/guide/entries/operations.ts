@@ -101,6 +101,22 @@ export const OPERATIONS_GUIDE: readonly AdminGuideEntry[] = [
     keywords: ['uptime', 'outage', 'third-party status', 'circuit breaker', 'probes', 'latency', 'integration down'],
   },
   {
+    id: 'status-page',
+    title: 'Status page',
+    summary:
+      'Runs the public status page: draft, publish, update and resolve incidents, add internal notes, and pin or suppress the state a component shows. Open to admins with status:manage; support readers see it read-only.',
+    views: ['admin.status_page'],
+    settings: [],
+    howTo: [
+      'Click New incident to save a draft with a title, the first public update, an impact and the affected components. Nothing is public until you publish it.',
+      'Open an incident row, or its "..." menu, to Publish, Post update, Resolve, Reopen or Add internal note. Public writes ask you to verify your identity once an hour.',
+      'The update text is the public record of why an incident changed; there is no separate reason field for incident updates.',
+      'In Components, Pin state holds a component at a chosen state for up to 7 days; Suppress automatic state stops probe failures changing it for up to 24 hours; Clear override ends either.',
+      'Retracting an incident removes it from every public file and is for full admins only. Publish now republishes the page without probing.',
+    ],
+    keywords: ['status page', 'incident', 'outage', 'maintenance', 'public status', 'pin component', 'post update'],
+  },
+  {
     id: 'dead-letters',
     title: 'Dead letters',
     summary:
