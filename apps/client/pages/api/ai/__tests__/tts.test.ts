@@ -201,6 +201,33 @@ describe('POST /api/ai/tts', () => {
     expect(body).not.toHaveProperty('fallbackFrom');
   });
 
+  it('returns word_timings on a base64 ElevenLabs response when the job recorded them', async () => {
+    mocks.runAudioJobInline.mockResolvedValue(
+      speechJob(
+        {},
+        {
+          producedBy: { provider: 'elevenlabs', model: 'eleven_multilingual_v2' },
+          wordTimings: [
+            { text: 'Stack', startMs: 0, endMs: 320 },
+            { text: 'notes', startMs: 320, endMs: 610 },
+          ],
+        }
+      )
+    );
+    const { res, promise } = run({ text: 'Stack notes', provider: 'elevenlabs', encoding: 'base64' });
+    await promise;
+    expect(res._getJSONData().word_timings).toEqual([
+      { text: 'Stack', start_ms: 0, end_ms: 320 },
+      { text: 'notes', start_ms: 320, end_ms: 610 },
+    ]);
+  });
+
+  it('omits word_timings when the job has none', async () => {
+    const { res, promise } = run({ text: 'hi', encoding: 'base64' });
+    await promise;
+    expect('word_timings' in res._getJSONData()).toBe(false);
+  });
+
   it('marks an API-key call as source api and passes its key id and admin withholding', async () => {
     const { promise } = run({ text: 'hi' }, { id: 'u1' }, { keyId: 'key-1', scopes: ['ai:generate'] });
     await promise;

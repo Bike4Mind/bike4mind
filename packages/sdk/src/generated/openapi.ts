@@ -356,7 +356,7 @@ export interface paths {
     put?: never;
     /**
      * Synthesize speech from text
-     * @description Generates speech from text using OpenAI or ElevenLabs. When the requested provider has no usable key (or the provider rejects it), another configured provider stands in and the substitution is reported via `provider`/`fallbackFrom` and the `X-B4M-Tts-Provider*` headers. Input length is capped per provider (OpenAI 4096 characters, ElevenLabs 10000), and an output `format` the chosen provider cannot produce is rejected with a 422 before any provider cost is incurred. `organization_id` picks the payer: an organization you belong to, or null for your personal credits; omitted bills your personal credits, as this endpoint always has. The default `encoding: "binary"` returns the raw audio bytes; `encoding: "base64"` returns JSON. Audio over the ~4MB response ceiling is returned by signed URL (a `303` for binary, the `delivery: "url"` variant for base64). Generated audio is saved to the file browser unless the call sets `preview`; the outcome is reported in the JSON save fields and the `X-B4M-Audio-*` headers - fetch the saved copy from `fileUrl` / `X-B4M-Audio-File-Url`, since `GET /api/files/{id}` fails closed until moderation completes. Authenticate with an API key (`b4m_live_`) or a JWT.
+     * @description Generates speech from text using OpenAI or ElevenLabs. When the requested provider has no usable key (or the provider rejects it), another configured provider stands in and the substitution is reported via `provider`/`fallbackFrom` and the `X-B4M-Tts-Provider*` headers. Input length is capped per provider (OpenAI 4096 characters, ElevenLabs 10000), and an output `format` the chosen provider cannot produce is rejected with a 422 before any provider cost is incurred. `organization_id` picks the payer: an organization you belong to, or null for your personal credits; omitted bills your personal credits, as this endpoint always has. A base64 response from ElevenLabs also carries `word_timings` (per-word `start_ms`/`end_ms` from the clip start) when the provider reports alignment. The default `encoding: "binary"` returns the raw audio bytes; `encoding: "base64"` returns JSON. Audio over the ~4MB response ceiling is returned by signed URL (a `303` for binary, the `delivery: "url"` variant for base64). Generated audio is saved to the file browser unless the call sets `preview`; the outcome is reported in the JSON save fields and the `X-B4M-Audio-*` headers - fetch the saved copy from `fileUrl` / `X-B4M-Audio-File-Url`, since `GET /api/files/{id}` fails closed until moderation completes. Authenticate with an API key (`b4m_live_`) or a JWT.
      */
     post: operations['synthesizeSpeech'];
     delete?: never;
@@ -6307,6 +6307,12 @@ export interface components {
           provider?: 'openai' | 'elevenlabs';
           /** @enum {string} */
           fallbackFrom?: 'openai' | 'elevenlabs';
+          /** @description Per-word timing in ms from the clip start, present when the provider reports alignment (ElevenLabs) */
+          word_timings?: {
+            text: string;
+            start_ms: number;
+            end_ms: number;
+          }[];
           /** @enum {string} */
           delivery: 'url';
           url: string;
@@ -6326,6 +6332,12 @@ export interface components {
           provider?: 'openai' | 'elevenlabs';
           /** @enum {string} */
           fallbackFrom?: 'openai' | 'elevenlabs';
+          /** @description Per-word timing in ms from the clip start, present when the provider reports alignment (ElevenLabs) */
+          word_timings?: {
+            text: string;
+            start_ms: number;
+            end_ms: number;
+          }[];
           /** @enum {string} */
           delivery?: 'inline';
           audio: string;

@@ -7,6 +7,7 @@ import {
   DEFAULT_TTS_PROVIDER,
   REQUEST_TIMEOUT_ERROR_CODE,
   shouldPersistGeneratedAudio,
+  toTtsWordTimings,
   type ApiErrorCode,
   type GenerationJobSource,
   type IGenerationJobDocumentOf,
@@ -206,7 +207,7 @@ const handler = nextRouteForContract(synthesizeSpeechContract).post(async (req, 
       return res.status(502).json({ error: 'Failed to generate speech', provider: vendor });
   }
 
-  const { output, producedBy } = job.payload;
+  const { output, producedBy, wordTimings } = job.payload;
   if (!output) {
     req.logger.error('TTS job succeeded without an output', { jobId: job.id, provider: vendor });
     return res.status(502).json({ error: 'Failed to generate speech', provider: vendor });
@@ -238,6 +239,7 @@ const handler = nextRouteForContract(synthesizeSpeechContract).post(async (req, 
     fields: {
       format: formatUsed(usedVendor, format, Boolean(fallbackFrom)),
       ...(fallbackFrom && { provider: usedVendor, fallbackFrom }),
+      ...(wordTimings?.length && { word_timings: toTtsWordTimings(wordTimings) }),
     },
     tooLargeFields: { provider: usedVendor },
     logger: req.logger,

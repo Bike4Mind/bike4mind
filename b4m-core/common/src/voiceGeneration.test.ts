@@ -5,6 +5,7 @@ import {
   supportedVoiceGenerationVendor,
   ttsBase64ResponseSchema,
   ttsRequestSchema,
+  toTtsWordTimings,
 } from './voiceGeneration';
 
 describe('VOICE_VENDOR_SUPPORTED_FORMATS', () => {
@@ -80,8 +81,32 @@ describe('ttsBase64ResponseSchema', () => {
   });
 
   it('rejects a url-delivery body without `bytes`', () => {
-    expect(ttsBase64ResponseSchema.safeParse({ ...metadata, delivery: 'url', url: 'https://s3/audio.mp3' }).success).toBe(
-      false
-    );
+    expect(
+      ttsBase64ResponseSchema.safeParse({ ...metadata, delivery: 'url', url: 'https://s3/audio.mp3' }).success
+    ).toBe(false);
+  });
+});
+
+describe('toTtsWordTimings', () => {
+  it('maps job word timings to the snake_case wire shape', () => {
+    expect(toTtsWordTimings([{ text: 'Stack', startMs: 0, endMs: 320 }])).toEqual([
+      { text: 'Stack', start_ms: 0, end_ms: 320 },
+    ]);
+  });
+});
+
+describe('ttsBase64ResponseSchema word_timings', () => {
+  const body = { format: 'mp3', contentType: 'audio/mpeg', delivery: 'inline', audio: 'AAA=' };
+
+  it('is optional', () => {
+    expect(ttsBase64ResponseSchema.safeParse(body).success).toBe(true);
+  });
+
+  it('accepts per-word timings', () => {
+    const parsed = ttsBase64ResponseSchema.parse({
+      ...body,
+      word_timings: [{ text: 'Stack', start_ms: 0, end_ms: 320 }],
+    });
+    expect(parsed).toMatchObject({ word_timings: [{ text: 'Stack', start_ms: 0, end_ms: 320 }] });
   });
 });
