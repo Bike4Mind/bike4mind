@@ -116,8 +116,8 @@ const renderContent = () => {
 };
 
 /**
- * Type a term and run out Filter's 500ms debounce on fake timers. The debounce is module-level, so
- * the clock must pass it fully before going back to real timers or its pending timer is lost.
+ * Type a term and run out Filter's 500ms debounce on fake timers. The clock must pass it fully before
+ * going back to real timers, or its pending timer is lost.
  */
 const search = async (term: string) => {
   const input = screen.getByTestId('file-browser-search-input').querySelector('input');
