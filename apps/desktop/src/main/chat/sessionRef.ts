@@ -63,6 +63,31 @@ export function resolveSessionRef(ref: string, candidates: readonly ChatSessionS
   };
 }
 
+/**
+ * The agent `ref` names by its scene name (case-insensitive), or null when none has it so the
+ * caller can try other forms. `names` maps the caller's own agents to their names; past 48 agents
+ * names repeat, which is an ambiguity.
+ */
+export function resolveAgentName(
+  ref: string,
+  candidates: readonly ChatSessionSummary[],
+  names: ReadonlyMap<string, string>
+): SessionRefResult | null {
+  const wanted = ref.trim().replace(/^@/, '');
+  const lower = wanted.toLowerCase();
+  if (!lower) return null;
+  const matches = candidates.filter(session => names.get(session.id)?.toLowerCase() === lower);
+  if (matches.length === 0) return null;
+  if (matches.length === 1) return { ok: true, session: matches[0] };
+  const listed = matches.slice(0, MAX_LISTED_CANDIDATES).map(describeCandidate);
+  const more = matches.length > listed.length ? ` and ${matches.length - listed.length} more` : '';
+  return {
+    ok: false,
+    reason: 'ambiguous',
+    message: `"${wanted}" names ${matches.length} of your agents: ${listed.join('; ')}${more}. Use the id.`,
+  };
+}
+
 const MODE_RANK: Record<ChatApprovalMode, number> = { ask: 0, auto: 1, full: 2 };
 
 /**

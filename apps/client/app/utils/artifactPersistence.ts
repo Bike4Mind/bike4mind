@@ -5,6 +5,8 @@ import { isQuotaExceededError } from './localStorageUtils';
 const activePersistenceOps = new Map<string, Promise<void>>();
 // Whole persistArtifacts calls, including blocks still queued behind an earlier one.
 const activePersistenceBatches = new Set<Promise<unknown>>();
+// Waits before each re-read of an artifact another client may still be saving (ms).
+const ALREADY_SAVED_RECHECK_MS = [1000, 2000];
 
 /**
  * Dispatched on window with `{ artifactId }` once a prompt has saved a new version of an
@@ -112,6 +114,12 @@ export async function persistArtifact(
         }
       }
 
+      // Another open client of this notebook already saved this exact artifact (ids are the same on
+      // every client, see getArtifactTimestamp), so there is nothing to version.
+      if (existingArtifactId === artifact.id) {
+        return;
+      }
+
       // If we found an existing React artifact, create a new version
       if (existingArtifactId) {
         try {
@@ -178,7 +186,26 @@ export async function persistArtifact(
         },
       };
 
-      await api.post('/api/artifacts', createPayload);
+      try {
+        await api.post('/api/artifacts', createPayload);
+      } catch (createError: unknown) {
+        // 409: the id is already taken, normally because another open client saved this reply first.
+        // Confirm the row is readable (the other client may still be mid-write), so a half-written
+        // create or another user's id still fails loudly instead of passing as saved.
+        if ((createError as { response?: { status?: number } })?.response?.status === 409) {
+          let saved = await checkArtifactExists(artifact.id);
+          for (const delay of ALREADY_SAVED_RECHECK_MS) {
+            if (saved) break;
+            await new Promise(resolve => setTimeout(resolve, delay));
+            saved = await checkArtifactExists(artifact.id);
+          }
+          if (saved) {
+            console.log(`[ARTIFACTS] ${artifact.id} was already saved, skipping`);
+            return;
+          }
+        }
+        throw createError;
+      }
       console.log(`✅ [ARTIFACTS] Successfully created new v1 artifact: ${artifact.id}`);
     } catch (error: any) {
       console.error(`Failed to persist artifact ${artifact.id}:`, error);

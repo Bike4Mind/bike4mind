@@ -1,0 +1,283 @@
+import { isAxiosError } from 'axios';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type {
+  ComponentImpact,
+  ComponentState,
+  DisplayState,
+  IncidentKind,
+  OverallImpact,
+  StatusComponentDoc,
+  StatusIncidentDoc,
+} from '@bike4mind/common/status';
+import { api } from '@client/app/contexts/ApiContext';
+
+const BASE = '/api/admin/status-page';
+
+/** Every status page read shares this prefix, so one write refreshes the whole tab. */
+export const STATUS_PAGE_QUERY_KEY = ['admin-status-page'] as const;
+
+/** A document as it arrives over JSON: dates are ISO strings. */
+export type Serialized<T> = T extends Date
+  ? string
+  : T extends readonly (infer U)[]
+    ? Serialized<U>[]
+    : T extends object
+      ? { [K in keyof T]: Serialized<T[K]> }
+      : T;
+
+export type StatusIncident = Omit<Serialized<StatusIncidentDoc>, 'updates' | 'internalNotes'> &
+  Partial<Pick<Serialized<StatusIncidentDoc>, 'updates' | 'internalNotes'>>;
+export type StatusIncidentUpdate = Serialized<StatusIncidentDoc['updates'][number]>;
+
+export type StatusOverride = {
+  componentKey: string;
+  kind: 'pin' | 'suppress';
+  state?: ComponentState;
+  from: string;
+  to: string;
+  reason: string;
+  clearedAt?: string;
+};
+
+export type StatusProbe = {
+  probeKey: string;
+  state: DisplayState;
+  fails: number;
+  degradeds: number;
+  passes: number;
+  lastResultAt?: string;
+  lastChangeAt?: string;
+  lastErrorClass: string | null;
+};
+
+export type StatusComponentRow = Serialized<StatusComponentDoc> & {
+  version: number;
+  probes: StatusProbe[];
+  overrides: StatusOverride[];
+};
+
+export type StatusOverview = {
+  generatedAt: string;
+  tickMode: string;
+  run: {
+    seq: number;
+    probesAsOf: string | null;
+    lastFinishedAt: string | null;
+    lastError: string | null;
+    probeWarnings: string[];
+    publishWarnings: string[];
+  } | null;
+  published: { seq: number; generatedAt: string; publishedAt: string | null; error: string | null } | null;
+  incidents: { active: number; drafts: number; autoDrafts: number; scheduledMaintenance: number };
+  components: { total: number; byVisibility: Record<string, number>; byMonitoring: Record<string, number> };
+  overrides: StatusOverride[];
+};
+
+export const INCIDENT_LIST_STATES = ['active', 'draft', 'scheduled', 'resolved', 'retracted', 'all'] as const;
+export type IncidentListState = (typeof INCIDENT_LIST_STATES)[number];
+
+/** Set on a response to a write that changed public output; absent for a draft-only write. */
+export type PublishOutcome = { published?: boolean; error?: 'busy' | 'failed' };
+export type IncidentWriteResult = { incident: StatusIncident } & PublishOutcome;
+export type ComponentWriteResult = { component: StatusComponentRow } & PublishOutcome;
+
+export type IncidentComponentInput = { slug: string; impact: ComponentImpact };
+
+export type IncidentDraftInput = {
+  kind: IncidentKind;
+  title: string;
+  body: string;
+  impact?: OverallImpact;
+  components: IncidentComponentInput[];
+  acknowledgedWarnings?: string[];
+};
+
+export type IncidentAction =
+  | { kind: 'publish'; acknowledgedWarnings?: string[] }
+  | {
+      kind: 'update';
+      status: 'investigating' | 'identified' | 'monitoring' | 'scheduled';
+      body: string;
+      impact?: OverallImpact;
+      acknowledgedWarnings?: string[];
+    }
+  | { kind: 'resolve'; body: string; outcome?: 'completed' | 'cancelled'; acknowledgedWarnings?: string[] }
+  | { kind: 'reopen'; body: string; acknowledgedWarnings?: string[] }
+  | { kind: 'note'; body: string }
+  | { kind: 'retract'; reason: string };
+
+export type ComponentOverrideInput =
+  | { kind: 'pin'; state: ComponentState; durationMinutes: number; reason: string }
+  | { kind: 'suppress'; durationMinutes: number; reason: string };
+
+export function useStatusOverview() {
+  return useQuery({
+    queryKey: [...STATUS_PAGE_QUERY_KEY, 'overview'],
+    queryFn: async () => (await api.get<StatusOverview>(`${BASE}/overview`)).data,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useStatusIncidents(state: IncidentListState) {
+  return useQuery({
+    queryKey: [...STATUS_PAGE_QUERY_KEY, 'incidents', state],
+    queryFn: async () =>
+      (await api.get<{ incidents: StatusIncident[] }>(`${BASE}/incidents`, { params: { state, limit: 50 } })).data,
+    refetchInterval: 60_000,
+  });
+}
+
+export type StatusIncidentDetail = {
+  incident: StatusIncident;
+  components: { componentKey: string; impact: ComponentImpact; slug: string | null }[];
+};
+
+export function useStatusIncident(publicId: string | null) {
+  return useQuery({
+    queryKey: [...STATUS_PAGE_QUERY_KEY, 'incident', publicId],
+    queryFn: async () => (await api.get<StatusIncidentDetail>(`${BASE}/incidents/${publicId}`)).data,
+    enabled: !!publicId,
+  });
+}
+
+export type OpsSection<T> = { items: T[]; error?: string; notConfigured?: true };
+
+export type OpsQueueSignal = {
+  label: string;
+  displayName: string;
+  application: string;
+  deployed: boolean;
+  deadLetters: number | null;
+  oldestAgeSec: number | null;
+};
+
+export type OpsEcsService = {
+  label: string;
+  running: number | null;
+  desired: number | null;
+  pending: number | null;
+  rolloutState: string | null;
+  missing?: true;
+};
+
+export type OpsBreaker = {
+  name: string;
+  scope: 'integration' | 'instance';
+  state: 'closed' | 'open' | 'half_open';
+  mode: 'auto' | 'force_block' | 'force_open' | null;
+  detail: string | null;
+};
+
+export type OpsAlarm = { name: string; since: string };
+
+export type OpsCronFreshness = {
+  name: string;
+  status: 'fresh' | 'stale' | 'failing' | 'never_ran';
+  intervalSec: number;
+  lastStartedAt: string | null;
+  lastSucceededAt: string | null;
+  lastFailedAt: string | null;
+  lastErrorClass: string | null;
+};
+
+export type OpsExternalTransition = { at: string; state: 'up' | 'down' | 'unknown' };
+
+export type StatusOpsSignals = {
+  generatedAt: string;
+  queues: OpsSection<OpsQueueSignal>;
+  ecs: OpsSection<OpsEcsService>;
+  breakers: OpsSection<OpsBreaker>;
+  alarms: OpsSection<OpsAlarm> & { total: number | null };
+  crons: OpsSection<OpsCronFreshness>;
+  external: OpsSection<OpsExternalTransition>;
+};
+
+/** Billed CloudWatch reads behind it, so it loads only while the view is open. */
+export function useStatusOpsSignals(enabled: boolean) {
+  return useQuery({
+    queryKey: [...STATUS_PAGE_QUERY_KEY, 'ops-signals'],
+    queryFn: async () => (await api.get<StatusOpsSignals>(`${BASE}/ops-signals`)).data,
+    enabled,
+    refetchInterval: enabled ? 60_000 : false,
+  });
+}
+
+export function useStatusComponents() {
+  return useQuery({
+    queryKey: [...STATUS_PAGE_QUERY_KEY, 'components'],
+    queryFn: async () => (await api.get<{ components: StatusComponentRow[] }>(`${BASE}/components`)).data,
+    refetchInterval: 60_000,
+  });
+}
+
+function useStatusMutation<Vars, Result>(mutationFn: (vars: Vars) => Promise<Result>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: STATUS_PAGE_QUERY_KEY }),
+  });
+}
+
+export function useCreateIncidentDraft() {
+  return useStatusMutation(
+    async (input: IncidentDraftInput) => (await api.post<{ incident: StatusIncident }>(`${BASE}/incidents`, input)).data
+  );
+}
+
+export function useIncidentAction() {
+  return useStatusMutation(
+    async ({ publicId, version, action }: { publicId: string; version: number; action: IncidentAction }) => {
+      const url = `${BASE}/incidents/${publicId}`;
+      const { kind, ...body } = action;
+      switch (kind) {
+        case 'publish':
+          return (await api.post<IncidentWriteResult>(`${url}/publish`, { version, ...body })).data;
+        case 'update':
+          return (await api.post<IncidentWriteResult>(`${url}/updates`, { version, ...body })).data;
+        case 'resolve':
+          return (await api.post<IncidentWriteResult>(`${url}/resolve`, { version, ...body })).data;
+        case 'reopen':
+          return (await api.post<IncidentWriteResult>(`${url}/reopen`, { version, ...body })).data;
+        // Notes carry no version: they never reach public output, so they cannot go stale.
+        case 'note':
+          return (await api.post<IncidentWriteResult>(`${url}/notes`, body)).data;
+        case 'retract':
+          return (await api.post<IncidentWriteResult>(`${url}/retract`, { version, ...body })).data;
+      }
+    }
+  );
+}
+
+export function useSetComponentOverride() {
+  return useStatusMutation(
+    async ({ slug, version, input }: { slug: string; version: number; input: ComponentOverrideInput }) =>
+      (await api.post<ComponentWriteResult>(`${BASE}/components/${slug}/override`, { version, ...input })).data
+  );
+}
+
+export function useClearComponentOverride() {
+  return useStatusMutation(
+    async ({ slug, version, reason }: { slug: string; version: number; reason: string }) =>
+      (await api.delete<ComponentWriteResult>(`${BASE}/components/${slug}/override`, { data: { version, reason } }))
+        .data
+  );
+}
+
+export function usePublishStatusNow() {
+  return useStatusMutation(async () => (await api.post<PublishOutcome>(`${BASE}/publish`)).data);
+}
+
+export type TextWarning = { code: string; message: string };
+
+/** The text-policy warnings a 400 `status_text_warnings` names; acknowledging them lets the write through. */
+export function getTextWarnings(error: unknown): TextWarning[] | null {
+  if (!isAxiosError(error) || error.response?.status !== 400) return null;
+  const data = error.response.data as { code?: unknown; warnings?: unknown } | undefined;
+  if (data?.code !== 'status_text_warnings' || !Array.isArray(data.warnings)) return null;
+  return data.warnings.filter(
+    (w): w is TextWarning => typeof w === 'object' && w !== null && typeof (w as TextWarning).code === 'string'
+  );
+}
+
+/** True for the 409 a write answers when the record changed since it was loaded. */
+export const isStaleVersion = (error: unknown): boolean => isAxiosError(error) && error.response?.status === 409;

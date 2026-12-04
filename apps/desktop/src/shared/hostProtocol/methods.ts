@@ -4,6 +4,8 @@ import { sessionPageRequestSchema } from '../sessionPage';
 import { eventCursorSchema } from './cursor';
 import { attachmentMethods } from './attachments';
 import { clientCapabilitiesSchema, clientFocusMethods } from './clientRequests';
+import { folderMethods } from './folders';
+import { historyMethods, historyNotifications } from './history';
 import { sessionActionsMethods } from './sessionActions';
 import { sessionSettingsMethods, turnRevisionMethods } from './sessionSettings';
 import { skillsMethods } from './skills';
@@ -278,7 +280,9 @@ export const hostMethods = {
   ...turnCursorMethods,
   ...usageMethods,
   ...sessionActionsMethods,
+  ...historyMethods,
   ...skillsMethods,
+  ...folderMethods,
 } as const satisfies Record<string, { params: ZodType; result: ZodType }>;
 
 /** The context-notice and context-notice-cleared stream events (ChatStreamEvent). */
@@ -323,6 +327,7 @@ export const hostNotifications = {
   'session/queueChanged': { params: z.object({ event: chatQueueEventPayloadSchema }) },
   'session/taskDecisionsChanged': { params: z.object({ decisions: z.array(pendingTaskDecisionPayloadSchema) }) },
   'host/stateChanged': { params: z.object({ account: hostAccountSchema.nullable() }) },
+  ...historyNotifications,
   // Never sent by a host: a client's connection layer raises it when it could not resume a
   // subscription after a reconnect, so the subscriber reads the session with session/get and
   // subscribes again from the cursor that returns.

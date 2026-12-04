@@ -2,6 +2,7 @@ import { useState } from 'react';
 import Button from '@mui/joy/Button';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
+import { hostChat } from '../host/hostChat';
 import { LOCAL_HISTORY_CHANGED } from './localHistory';
 
 export function LocalHistorySettings() {
@@ -11,7 +12,7 @@ export function LocalHistorySettings() {
     setClearing(true);
     setStatus(null);
     try {
-      await window.b4m.chat.clearHistory();
+      await hostChat.clearHistory();
       window.dispatchEvent(new Event(LOCAL_HISTORY_CHANGED));
       setStatus({ error: false, text: 'Local search history cleared.' });
     } catch (error) {

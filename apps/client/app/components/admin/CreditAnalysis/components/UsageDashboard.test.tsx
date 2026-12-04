@@ -7,8 +7,8 @@ import { CreditHolderType, type ISourceUsage, type IUsageDashboardResponse } fro
 
 const mockUseOwnerUsage = vi.fn();
 
-vi.mock('@client/app/hooks/data/organizations', () => ({
-  useSearchOrganizations: () => ({ data: { data: [{ id: 'org-1', name: 'Acme' }] }, isLoading: false }),
+vi.mock('@client/app/hooks/data/adminOrganizations', () => ({
+  useAdminOrgPicker: () => ({ data: { data: [{ id: 'org-1', name: 'Acme' }] }, isLoading: false }),
 }));
 vi.mock('../hooks/useOwnerUsage', () => ({
   useOwnerUsage: (...args: unknown[]) => mockUseOwnerUsage(...args),

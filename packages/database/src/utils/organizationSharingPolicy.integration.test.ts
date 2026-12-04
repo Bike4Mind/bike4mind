@@ -251,3 +251,29 @@ describe('persisted organization sharing boundary', () => {
     expect((await Session.findById(personal.id))?.isGlobalRead).toBe(true);
   });
 });
+
+describe('checked sharing write issued through a second copy of the module', () => {
+  const grantStage = (userId: string) => [{ $set: { users: [{ userId, permissions: ['read'] }] } }];
+
+  it('is recognized by the hooks the first copy installed', async () => {
+    const session = await Session.create({
+      name: 'shared',
+      userId: new mongoose.Types.ObjectId().toString(),
+      firstCreated: new Date(),
+      lastUpdated: new Date(),
+    });
+    const guest = new mongoose.Types.ObjectId().toString();
+
+    await expect(Session.findOneAndUpdate({ _id: session.id }, grantStage(guest))).rejects.toThrow(
+      'Sharing fields require a checked update'
+    );
+
+    vi.resetModules();
+    const secondCopy = await import('./organizationSharingPolicy');
+    const updated = await secondCopy.checkedOrganizationSharingQuery(
+      Session.findOneAndUpdate({ _id: session.id }, grantStage(guest), { new: true })
+    );
+
+    expect(updated?.users?.map(row => row.userId)).toEqual([guest]);
+  });
+});

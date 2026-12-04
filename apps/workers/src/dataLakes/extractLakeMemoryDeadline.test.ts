@@ -10,7 +10,10 @@
  * `evidenceTierForDoc` and deliberately mocks nothing.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { lakeMemoryScopeKey } from './lakeMemoryFingerprint';
 
+let progressCursor: string | null | undefined;
+let seedCursor: string | null;
 const sourceFileMock = vi.fn();
 const sourceShredMock = vi.fn();
 const findByIdMock = vi.fn();
@@ -26,11 +29,46 @@ const setLakeMemoryCursorIfFenceUnmovedMock = vi.fn();
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: { getSettingsValue: vi.fn().mockResolvedValue(undefined) },
   apiKeyRepository: {},
+  lakeMemorySourceCoverageRepository: {
+    find: async () => null,
+    claim: async (input: Record<string, unknown>) => ({ ...input, token: 'token', status: 'pending' }),
+    owns: async () => true,
+    complete: async () => true,
+    fail: async () => undefined,
+    discard: async () => undefined,
+  },
   userRepository: { findById: async (id: string) => ({ id }) },
   dataLakeRepository: {
-    findById: (...a: unknown[]) => findByIdMock(...a),
+    findById: async (...a: unknown[]) => {
+      const lake = await findByIdMock(...a);
+      if (lake && progressCursor === undefined) {
+        progressCursor = lake.lakeMemoryCursor ?? null;
+        seedCursor = progressCursor;
+      }
+      return lake
+        ? {
+            ...lake,
+            lakeMemoryCoverageGeneration: 'generation',
+            lakeMemoryCoverageScopeKey: lakeMemoryScopeKey(lake),
+            lakeMemoryPassStartedAt: new Date(0),
+          }
+        : null;
+    },
     claimLakeMemoryExtraction: (...a: unknown[]) => claimLakeMemoryExtractionMock(...a),
     releaseLakeMemoryExtraction: (...a: unknown[]) => releaseLakeMemoryExtractionMock(...a),
+    setLakeMemoryProgressIfOwned: async (
+      id: string,
+      _claim: Date,
+      fence: Date | null,
+      progress: { cursor: string | null; passStartedAt: Date | null }
+    ) => {
+      if (progress.cursor !== progressCursor) {
+        progressCursor = progress.cursor;
+        if (progress.cursor) return setLakeMemoryCursorIfFenceUnmovedMock(id, progress.cursor, fence);
+        if (seedCursor !== null) await setLakeMemoryCursorMock(id, null);
+      }
+      return true;
+    },
     setLakeMemoryCursor: (...a: unknown[]) => setLakeMemoryCursorMock(...a),
     setLakeMemoryCursorIfFenceUnmoved: (...a: unknown[]) => setLakeMemoryCursorIfFenceUnmovedMock(...a),
     // Never-purged, never-deleted: the purge fence is inert for these tests, which are about the
@@ -62,14 +100,29 @@ vi.mock('@bike4mind/common', () => ({
     e?.additionalInfo?.errorCode === 'insufficient_credits' ||
     e?.additionalInfo?.errorCode === 'daily_free_limit_reached',
 }));
-vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({ createCompletionMeter: () => vi.fn() }));
+vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
+  createCompletionMeter: () => async () => ({ settle: async () => 1, refund: async () => undefined }),
+}));
 vi.mock('@bike4mind/services', () => ({
   apiKeyService: { getEffectiveLLMApiKeys: vi.fn().mockResolvedValue({}) },
   dataLakeService: { lakeMembershipScope: () => 'datalake:test', lakeMembershipSignals: () => ({ inLake: true }) },
 }));
 vi.mock('@bike4mind/services/llm', () => ({
+  lakeMemoryExtractionInput: (title: string, text: string) => ({ title, text }),
   LakeMemoryExtractionService: class {
-    evaluate = (...a: unknown[]) => evaluateMock(...a);
+    async evaluate(params: {
+      meter: () => Promise<{ settle: (usage: object) => Promise<number>; refund: () => Promise<void> }>;
+    }) {
+      const held = await params.meter();
+      try {
+        const result = await evaluateMock(params);
+        await held.settle({ inputTokens: 1 });
+        return result;
+      } catch (error) {
+        await held.refund();
+        throw error;
+      }
+    }
   },
 }));
 vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: vi.fn() }));
@@ -109,7 +162,9 @@ const seedLake = (docCount: number) => {
 describe('extractLakeMemoryForBatch deadline guard (#1440)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    sourceFileMock.mockResolvedValue({ id: 'source-file' });
+    progressCursor = undefined;
+    seedCursor = null;
+    sourceFileMock.mockResolvedValue({ id: 'source-file', chunkCount: 0 });
     sourceShredMock.mockResolvedValue(1);
     // Win the per-lake extraction lease by default; the concurrency-skip case overrides this.
     claimLakeMemoryExtractionMock.mockResolvedValue(true);
@@ -156,7 +211,7 @@ describe('extractLakeMemoryForBatch deadline guard (#1440)', () => {
     expect(result.docsProcessed).toBe(2);
     expect(result.hasMore).toBe(true);
     expect(appendMock).toHaveBeenCalledTimes(2);
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('ran out of time after 2/10 docs'));
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('ran out of time'));
     // The cursor resumes from the last doc ATTEMPTED (doc index 1), not the cap boundary.
     expect(setLakeMemoryCursorIfFenceUnmovedMock).toHaveBeenCalledWith('lake-1', 'doc-001', null);
   });
@@ -215,7 +270,7 @@ describe('extractLakeMemoryForBatch deadline guard (#1440)', () => {
     await extractLakeMemoryForBatch({ dataLakeId: 'lake-1', getRemainingTimeInMillis: remaining }, logger as never);
 
     expect(logger.info).toHaveBeenCalledWith(
-      '[lakeMemory] extraction complete',
+      '[lakeMemory] pass progress',
       expect.objectContaining({ docsAttempted: 1, docsAvailableThisRun: 6 })
     );
   });
@@ -224,7 +279,9 @@ describe('extractLakeMemoryForBatch deadline guard (#1440)', () => {
 describe('extractLakeMemoryForBatch continuation + concurrency guard (#1501)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    sourceFileMock.mockResolvedValue({ id: 'source-file' });
+    progressCursor = undefined;
+    seedCursor = null;
+    sourceFileMock.mockResolvedValue({ id: 'source-file', chunkCount: 0 });
     sourceShredMock.mockResolvedValue(1);
     claimLakeMemoryExtractionMock.mockResolvedValue(true);
     releaseLakeMemoryExtractionMock.mockResolvedValue(undefined);
@@ -341,7 +398,7 @@ describe('extractLakeMemoryForBatch continuation + concurrency guard (#1501)', (
 
     expect(result.docsProcessed).toBe(100);
     expect(result.hasMore).toBe(false);
-    expect(setLakeMemoryCursorIfFenceUnmovedMock).not.toHaveBeenCalledWith('lake-1', 'doc-099', null);
+    expect(progressCursor).toBeNull();
   });
 
   it('resumes from the persisted cursor and clears it once the scan reaches the end', async () => {

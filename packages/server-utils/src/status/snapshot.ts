@@ -443,6 +443,18 @@ export function projectionInputFor(
   };
 }
 
+/** The change window opens at the oldest point any publisher still lacks; null when one has never synced. */
+async function oldestSync(storeSince: Date | null, publishers: readonly StatusPublisher[]): Promise<Date | null> {
+  let since = storeSince;
+  for (const publisher of publishers) {
+    if (!publisher.lastSyncedAt || since === null) continue;
+    const synced = await publisher.lastSyncedAt();
+    if (synced === null) return null;
+    if (synced < since) since = synced;
+  }
+  return since;
+}
+
 /**
  * Runs inside the publish lease. Every publisher is attempted in order and the first failure is
  * rethrown after all ran; probesAsOf is read from the run state, never written here.
@@ -463,7 +475,7 @@ export async function publishSnapshotInLease(
   const stored = await StatusSnapshot.findOne({ key: 'incidents.json' })
     .select('generatedAt')
     .lean<{ generatedAt: Date }>();
-  const since = stored?.generatedAt ?? null;
+  const since = await oldestSync(stored?.generatedAt ?? null, runtime.publishers);
   const summaryIncidents = options.full || since === null ? [] : await loadSummaryIncidents(now);
   const build = async (fullRun: boolean, rewriteIds: readonly string[] = []) => {
     const inputs = await loadSnapshotInputs({

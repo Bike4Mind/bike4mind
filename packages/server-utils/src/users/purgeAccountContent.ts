@@ -381,6 +381,7 @@ export async function purgePersonalLakeById(
       'LakeAccessEvent',
       'LakeAccessQueryText',
       'DataLakeOwnershipOffer',
+      'DataLakeGrantOffer',
     ]) {
       await assertLease();
       await collectionFor(model).deleteMany({ dataLakeId }, { session });

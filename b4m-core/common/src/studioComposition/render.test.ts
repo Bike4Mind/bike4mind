@@ -85,6 +85,26 @@ describe('StudioRenderCreateInputSchema', () => {
     expect(StudioRenderCreateInputSchema.safeParse({ outputIds: ['x'.repeat(65)] }).success).toBe(false);
     expect(StudioRenderCreateInputSchema.safeParse({ outputIds: ['a'], userId: 'someone' }).success).toBe(false);
   });
+
+  it.each([
+    ['omitted', undefined],
+    ['null (personal)', null],
+    ['an org id', 'org-1'],
+  ])('accepts a payer that is %s', (_label, organizationId) => {
+    expect(StudioRenderCreateInputSchema.safeParse({ outputIds: ['a'], organization_id: organizationId }).success).toBe(
+      true
+    );
+  });
+
+  it.each([
+    ['empty', ''],
+    ['whitespace only', '   '],
+    ['not a string', 42],
+  ])('rejects a payer that is %s', (_label, organizationId) => {
+    expect(StudioRenderCreateInputSchema.safeParse({ outputIds: ['a'], organization_id: organizationId }).success).toBe(
+      false
+    );
+  });
 });
 
 describe('queue message and object keys', () => {

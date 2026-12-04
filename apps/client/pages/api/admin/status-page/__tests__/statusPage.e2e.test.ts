@@ -7,6 +7,8 @@ import { STATUS_STEP_UP_WINDOW_MS } from '@bike4mind/common/status';
 import {
   Organization,
   StatusComponent,
+  StatusCronHeartbeat,
+  StatusExternalTransition,
   StatusHistoryCorrection,
   StatusIncident,
   StatusOverride,
@@ -89,6 +91,27 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
     return null;
   },
 }));
+vi.mock('@server/admin/statusPage/opsSignalsSources', () => ({
+  OPS_SIGNAL_SOURCES: {
+    queues: async () => ({
+      items: [
+        {
+          label: 'image-generation',
+          displayName: 'Image generation',
+          application: 'Images',
+          deployed: true,
+          deadLetters: 3,
+          oldestAgeSec: 120,
+        },
+      ],
+    }),
+    ecs: async () => {
+      throw new Error('AccessDenied');
+    },
+    breakers: async () => ({ items: [] }),
+    alarms: async () => ({ items: [{ name: 'dlq-x-messages', since: '2026-12-04T09:00:00.000Z' }], total: 4 }),
+  },
+}));
 vi.mock('@bike4mind/server-utils/status/environment', () => {
   const page = {
     title: 'Status',
@@ -127,6 +150,7 @@ import retractRoute from '../incidents/[id]/retract';
 import probeRoute from '../probes/[probeKey]';
 import previewRoute from '../preview';
 import publishRoute from '../publish';
+import opsSignalsRoute from '../ops-signals';
 
 let database: Awaited<ReturnType<typeof createMongoReplSet>>;
 beforeAll(async () => {
@@ -273,6 +297,7 @@ describe('the status page admin API', () => {
       read(componentRoute, { slug: 'web-app' }),
       read(incidentsRoute),
       read(previewRoute),
+      read(opsSignalsRoute),
     ];
 
     it('treats the org admin fixture as a real organization admin', async () => {
@@ -312,9 +337,11 @@ describe('the status page admin API', () => {
         probeRoute,
         previewRoute,
         publishRoute,
+        opsSignalsRoute,
       ];
+      const reads = [overviewRoute, componentsRoute, previewRoute, opsSignalsRoute];
       for (const route of routes) {
-        const method = route === overviewRoute || route === componentsRoute || route === previewRoute ? 'GET' : 'POST';
+        const method = reads.includes(route) ? 'GET' : 'POST';
         expect((await call(route, method, user, { apiKey })).status).toBe(401);
       }
     });
@@ -1169,6 +1196,43 @@ describe('the status page admin API', () => {
       const list = await call(componentsRoute, 'GET', SUPPORT);
       expect(list.body.components.map((row: { publicSlug: string }) => row.publicSlug)).toEqual(['web-app', 'files']);
       expect((await call(probeRoute, 'GET', SUPPORT, { query: { probeKey: 'nope.check' } })).status).toBe(404);
+    });
+
+    it('reports ops signals to a support reader, with a failed source confined to its section', async () => {
+      const now = Date.now();
+      await Promise.all([StatusCronHeartbeat.deleteMany({}), StatusExternalTransition.deleteMany({})]);
+      await StatusCronHeartbeat.create({
+        _id: 'generationJobSweep',
+        lastStartedAt: new Date(now - 60_000),
+        lastSucceededAt: new Date(now - 55_000),
+      });
+      await StatusCronHeartbeat.create({
+        _id: 'creditHoldSweep',
+        lastSucceededAt: new Date(now - 3_600_000),
+        lastFailedAt: new Date(now - 60_000),
+        lastErrorClass: 'MongoServerError',
+      });
+      await StatusExternalTransition.create([
+        { at: new Date(now - 7_200_000), state: 'down', sourceKey: 'a', expiresAt: new Date(now + 86_400_000) },
+        { at: new Date(now - 3_600_000), state: 'up', sourceKey: 'b', expiresAt: new Date(now + 86_400_000) },
+        { at: new Date(now - 40 * 86_400_000), state: 'down', sourceKey: 'c', expiresAt: new Date(now + 86_400_000) },
+      ]);
+
+      const reply = await call(opsSignalsRoute, 'GET', SUPPORT);
+      expect(reply.status).toBe(200);
+      expect(reply.body.queues.items).toEqual([expect.objectContaining({ label: 'image-generation', deadLetters: 3 })]);
+      expect(reply.body.alarms).toMatchObject({ total: 4, items: [{ name: 'dlq-x-messages' }] });
+      expect(reply.body.ecs).toEqual({ items: [], error: 'ECS services could not be read' });
+      const crons = Object.fromEntries(
+        reply.body.crons.items.map((row: { name: string; status: string }) => [row.name, row.status])
+      );
+      expect(crons).toMatchObject({
+        generationJobSweep: 'fresh',
+        creditHoldSweep: 'failing',
+        questTimeoutSweep: 'never_ran',
+      });
+      expect(reply.body.external.items.map((row: { state: string }) => row.state)).toEqual(['up', 'down']);
+      expect(h.rateLimits).toContainEqual({ limit: 12, windowMs: 60_000, bucket: 'admin-status-ops-signals' });
     });
 
     it('lists incidents by state', async () => {
