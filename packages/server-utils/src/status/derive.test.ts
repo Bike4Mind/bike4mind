@@ -198,7 +198,7 @@ describe('rows that come from configuration start admin', () => {
     });
   });
 
-  it('website and docs rows appear only for probed sites, as public rows fed by their marker probe', () => {
+  it('website and docs rows appear only for probed sites, as admin rows fed by their marker probe', () => {
     expect(byKey().has('website')).toBe(false);
     expect(byKey().has('docs')).toBe(false);
     expect(deriveCoreProbes(EMPTY).some(p => p.key.startsWith('site.'))).toBe(false);
@@ -206,12 +206,12 @@ describe('rows that come from configuration start admin', () => {
     const rows = byKey({ probedSites: ['website', 'docs'] });
     expect(rows.get('website')).toMatchObject({
       publicSlug: 'website',
-      visibility: 'public',
+      visibility: 'admin',
       monitoring: 'probed',
       group: 'platform',
       probeKeys: ['site.website'],
     });
-    expect(rows.get('docs')).toMatchObject({ publicSlug: 'docs', visibility: 'public', probeKeys: ['site.docs'] });
+    expect(rows.get('docs')).toMatchObject({ publicSlug: 'docs', visibility: 'admin', probeKeys: ['site.docs'] });
 
     const probes = deriveCoreProbes({ ...EMPTY, probedSites: ['docs'] });
     expect(probes.find(p => p.key === 'site.docs')).toMatchObject({

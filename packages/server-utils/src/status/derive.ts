@@ -251,7 +251,7 @@ export function deriveCoreComponents(ctx: DeriveContext): StatusComponentDefinit
     rows.push(
       base(SITE_ROWS[site], {
         group: 'platform',
-        visibility: 'public',
+        visibility: 'admin',
         monitoring: 'probed',
         probeKeys: [siteProbeKey(site)],
       })
