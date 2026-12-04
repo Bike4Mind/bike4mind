@@ -1412,15 +1412,9 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
   const errorPricingModel = modelInfo && useServerTools ? structuredClone(modelInfo) : undefined;
   const captureCompletedErrorTurns = (turns: TurnUsage[] | undefined) => {
     if (!Array.isArray(turns) || !turns.length || turns.length < completedErrorTurns.length) return;
-    const keys = [
-      'inputTokens',
-      'outputTokens',
-      'cacheReadInputTokens',
-      'cacheCreationInputTokens',
-      'cacheWrite1hInputTokens',
-      'startedAt',
-      'finishedAt',
-    ] as const;
+    const optionalCountKeys = ['cacheReadInputTokens', 'cacheCreationInputTokens', 'cacheWrite1hInputTokens'] as const;
+    const countKeys = ['inputTokens', 'outputTokens', ...optionalCountKeys] as const;
+    const keys = [...countKeys, 'startedAt', 'finishedAt'] as const;
     const next: TurnUsage[] = [];
     for (const turn of turns) {
       if (!turn || typeof turn !== 'object') return;
@@ -1431,7 +1425,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
         turn.outputTokens < 0
       )
         return;
-      for (const key of keys.slice(2, 5)) {
+      for (const key of optionalCountKeys) {
         const value = turn[key];
         if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) return;
       }
@@ -1454,7 +1448,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     }
     const normalized = withRequestTtlWrites(next, cacheTtl);
     if (completedErrorTurns.some((turn, index) => keys.some(key => turn[key] !== normalized[index][key]))) return;
-    for (const key of keys.slice(0, 5)) {
+    for (const key of countKeys) {
       if (!Number.isSafeInteger(normalized.reduce((sum, turn) => sum + (turn[key] ?? 0), 0))) return;
     }
     completedErrorTurns = normalized;
