@@ -57,6 +57,7 @@ describe('shell scan following read-only GitHub calls in loops and captures', ()
       `gh api "repos/o/r/commits/$(gh pr view 12 --repo o/r --json headRefOid --jq .headRefOid)/status"`,
       `test "$(gh pr view 12 --repo o/r --json headRefOid --jq .headRefOid)" = abc123 || { echo HEAD_MOVED; exit 1; }`,
       `id=$(gh run list --repo o/r --branch b --limit 1 --json databaseId --jq '.[0].databaseId'); gh run view "$id" --repo o/r --json jobs`,
+      `gh api "repos/o/r/commits/$(gh pr view "$(gh pr list --repo o/r --json number --jq '.[0].number')" --repo o/r --json headRefOid --jq .headRefOid)"`,
     ])('follows a value a GitHub read printed into another GitHub read: %s', async command => {
       expect(await decide(command)).toEqual({ auto: true, full: true });
     });
@@ -68,6 +69,8 @@ describe('shell scan following read-only GitHub calls in loops and captures', ()
       `sha=$(gh pr view 1 --json headRefOid --jq .headRefOid); sha=$(cat list.txt); gh api "repos/o/r/commits/$sha"`,
       `gh api "repos/o/r/commits/$(gh pr view 1 --json headRefOid --jq .headRefOid; cat list.txt)"`,
       `gh api "repos/o/r/commits/$sha"; sha=$(gh pr view 1 --json headRefOid --jq .headRefOid)`,
+      `gh api "repos/o/r/$(gh pr view "$(cat list.txt)" --json title --jq .title)"`,
+      `sha=$(gh pr view "$(cat list.txt)" --json headRefOid --jq .headRefOid); gh api "repos/o/r/commits/$sha"`,
     ])('still asks when the value may come from somewhere else: %s', async command => {
       expect((await decide(command)).auto).toBe(false);
     });
@@ -79,6 +82,7 @@ describe('shell scan following read-only GitHub calls in loops and captures', ()
       `f() { K=$(gh pr view 1 --json x --jq .x); }; gh api "repos/o/r/issues/$K"`,
       `if false; then K=$(gh pr view 1 --json x --jq .x); fi; gh api "repos/o/r/issues/$K"`,
       `K=$(gh pr view 1 --json x --jq .x) & gh api "repos/o/r/issues/$K"`,
+      `K=$(gh pr view 1 --json x --jq .x) && true & gh api "repos/o/r/issues/$K"`,
       `for n in 1; do K=$(gh pr view $n --json x --jq .x); done; gh api "repos/o/r/issues/$K"`,
       `for K in $(gh api repos/o/r/rulesets --jq '.[].id'); do :; done; gh api "repos/o/r/rulesets/$K"`,
     ])('still asks when the capture may not run before the use: %s', async command => {
@@ -89,6 +93,11 @@ describe('shell scan following read-only GitHub calls in loops and captures', ()
       `sha=$(gh pr view 1 --json headRefOid --jq .headRefOid); gh api repos/o/r/commits/$sha`,
       `gh api repos/o/r/commits/$(gh pr view 1 --json headRefOid --jq .headRefOid)`,
       `sha=$(gh pr view 1 --json headRefOid --jq .headRefOid); gh 'api' "$sha/check-runs"`,
+      `gh api repos/o/r/issues/1/comments "$(gh pr view 1 --repo o/r --json title --jq .title)"`,
+      `gh api repos/o/r/issues/1/comments $(gh pr view 1 --repo o/r --json title --jq .title)`,
+      `gh api repos/o/r/issues/1/comments "-F$(gh pr view 1 --repo o/r --json title --jq .title)"`,
+      `t=$(gh pr view 1 --repo o/r --json title --jq .title); gh api "$t"`,
+      `gh api repos/o/r/issues/1/comments -t -b "$(gh pr view 1 --repo o/r --json title --jq .title)"`,
     ])('still asks when bash may split the value or read it as an option of gh api: %s', async command => {
       expect((await decide(command)).auto).toBe(false);
     });
@@ -111,8 +120,9 @@ describe('shell scan following read-only GitHub calls in loops and captures', ()
     });
 
     it.each([
-      `for id in $(gh api repos/o/r/rulesets --jq '.[].id'); do gh api repos/o/r/rulesets/$id; done`,
-      `for r in o/a o/b; do echo "== $r"; for id in $(gh api repos/$r/rulesets --jq '.[].id'); do gh api repos/$r/rulesets/$id --jq '{name,enforcement}'; done; done`,
+      `for id in $(gh api repos/o/r/rulesets --jq '.[].id'); do gh api "repos/o/r/rulesets/$id"; done`,
+      `for r in o/a o/b; do echo "== $r"; for id in $(gh api repos/$r/rulesets --jq '.[].id'); do gh api "repos/$r/rulesets/$id" --jq '{name,enforcement}'; done; done`,
+      `for x in $(gh api repos/o/r/contents --jq '.[].name'); do gh api "repos/o/r/contents/$x"; done`,
       `for n in $(gh pr list --repo o/r --json number --jq '.[].number'); do gh pr checks $n --repo o/r; done`,
     ])('follows a loop over GitHub output that only reads from GitHub: %s', async command => {
       expect(await decide(command)).toEqual({ auto: true, full: true });
@@ -123,9 +133,13 @@ describe('shell scan following read-only GitHub calls in loops and captures', ()
       `IFS=/; for id in $(gh api repos/o/r/rulesets --jq '.[].id'); do gh api repos/o/r/rulesets/$id; done`,
       `for id in $(gh api repos/o/r/rulesets --jq '.[].id'); do cat "src/$id"; done`,
       `for id in $(gh api repos/o/r/rulesets --jq '.[].id') extra; do gh api repos/o/r/rulesets/$id; done`,
-    ])('still asks when the loop variable may hold something else or reaches a file: %s', async command => {
-      expect((await decide(command)).auto).toBe(false);
-    });
+      `for x in $(gh api repos/o/r/contents --jq '.[].name'); do gh api repos/o/r/contents/$x; done`,
+    ])(
+      'still asks when the loop variable may hold something else, reaches a file or is unquoted in gh api: %s',
+      async command => {
+        expect((await decide(command)).auto).toBe(false);
+      }
+    );
   });
 
   describe('git network reads in loops', () => {
