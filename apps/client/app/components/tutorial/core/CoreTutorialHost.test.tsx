@@ -280,15 +280,15 @@ describe('CoreTutorialHost', () => {
         stepId: shown,
       });
       expect(useTutorialPicker.getState().walkOnScreen).toBe(true);
-      if (shown === saved) expect(toast).not.toHaveBeenCalled();
-      else expect(toast).toHaveBeenCalledWith('landed earlier', { position: 'top-center' });
+      if (shown === saved) expect(toast.info).not.toHaveBeenCalled();
+      else expect(toast.info).toHaveBeenCalledWith('landed earlier', { position: 'top-center' });
     });
 
     // On a phone the card docks along the bottom edge, so a notice at the Toaster's bottom default covers its buttons.
     it('raises the step-back notice at the top, off the buttons of a card docked along the bottom', () => {
       reloadAt('projects-name', '/projects');
       expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active?.stepId).toBe('projects-create');
-      const [, options] = toast.mock.calls.find(([message]) => message === 'landed earlier') ?? [];
+      const [, options] = toast.info.mock.calls.find(([message]) => message === 'landed earlier') ?? [];
       expect(options?.position).toMatch(/^top-/);
     });
 
