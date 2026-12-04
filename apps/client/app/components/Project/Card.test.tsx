@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { IProjectDocument } from '@bike4mind/common';
@@ -87,5 +88,26 @@ describe('ProjectCard keyboard access', () => {
 
     fireEvent.click(screen.getByTestId('project-card-menu-btn'));
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('opens the actions menu from the keyboard without opening the project', async () => {
+    const user = userEvent.setup();
+    render(<ProjectCard project={project('Alpha')} />, { wrapper: TestWrapper });
+
+    await user.tab();
+    expect(screen.getByTestId('project-card-name')).toHaveFocus();
+    await user.tab();
+    expect(screen.getByTestId('project-card-menu-btn')).toHaveFocus();
+    await user.keyboard('{Enter}');
+
+    expect(await screen.findByTestId('project-card-menu-edit-item')).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('leaves only the name focusable when the viewer does not own the project', () => {
+    render(<ProjectCard project={{ ...project('Alpha'), userId: 'someone_else' }} />, { wrapper: TestWrapper });
+
+    expect(screen.getByTestId('project-card-name')).toHaveAttribute('tabindex', '0');
+    expect(screen.queryByTestId('project-card-menu-btn')).toBeNull();
   });
 });
