@@ -48,9 +48,9 @@ overrides:
   zod@>=4.0.0 <4.6.6: ^4.6.6
   follow-redirects@<1.16.2: ^1.16.2
   markdown-it@<14.3.3: ^14.3.3
-  dompurify@>=3.0.0 <3.4.17: ^3.4.17
+  dompurify@>=3.0.0 <3.5.0: ^3.5.0
   decode-uri-component@>=0.5.0 <0.5.1: ^0.5.1
-  mongoose@>=8.0.0 <8.24.7: ^8.24.7
+  mongoose@>=8.0.0 <8.24.10: ^8.24.10
   cross-spawn@>=7.0.0 <7.1.0: ^7.1.0
   ws@>=8.0.0 <8.23.0: ^8.23.0
 
@@ -276,7 +276,7 @@ importers:
         version: 6.8.1
       '@casl/mongoose':
         specifier: ^8.0.5
-        version: 8.0.5(@casl/ability@6.8.1)(mongoose@8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
+        version: 8.0.5(@casl/ability@6.8.1)(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
       '@elevenlabs/client':
         specifier: ^1.14.1
         version: 1.14.1(@types/dom-mediacapture-record@1.0.22)
@@ -401,8 +401,8 @@ importers:
         specifier: ^9.7.1
         version: 9.7.1
       dompurify:
-        specifier: ^3.4.18
-        version: 3.4.18
+        specifier: ^3.5.0
+        version: 3.5.1
       emoji-picker-react:
         specifier: ^4.22.2
         version: 4.22.2(react@19.3.0)
@@ -479,8 +479,8 @@ importers:
         specifier: ^3.0.2
         version: 3.0.2
       mongoose:
-        specifier: ^8.24.7
-        version: 8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^8.24.10
+        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       next:
         specifier: 16.4.5
         version: 16.4.5(@babel/core@7.29.7)(@opentelemetry/api@1.9.0)(@playwright/test@1.65.0)(@types/node@24.12.3)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -1013,7 +1013,7 @@ importers:
         version: link:../../b4m-core/utils
       '@casl/mongoose':
         specifier: ^8.0.5
-        version: 8.0.5(@casl/ability@6.8.1)(mongoose@8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
+        version: 8.0.5(@casl/ability@6.8.1)(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
       '@modelcontextprotocol/sdk':
         specifier: 1.32.1
         version: 1.32.1(zod@4.6.6)
@@ -1057,8 +1057,8 @@ importers:
         specifier: ^6.20.0
         version: 6.20.0(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       mongoose:
-        specifier: ^8.24.7
-        version: 8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^8.24.10
+        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       playwright-core:
         specifier: 1.64.0
         version: 1.64.0
@@ -1280,8 +1280,8 @@ importers:
         version: link:../observability
     devDependencies:
       mongoose:
-        specifier: ^8.24.7
-        version: 8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^8.24.10
+        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       tsdown:
         specifier: ^0.22.3
         version: 0.22.14(tsx@4.23.0)(typescript@5.9.3)(unrun@0.2.37)
@@ -1356,8 +1356,8 @@ importers:
         specifier: ^3.0.1
         version: 3.0.1
       mongoose:
-        specifier: ^8.24.7
-        version: 8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^8.24.10
+        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       tsdown:
         specifier: ^0.22.3
         version: 0.22.14(tsx@4.23.0)(typescript@5.9.3)(unrun@0.2.37)
@@ -1673,8 +1673,8 @@ importers:
         specifier: ^3.12.4
         version: 3.12.4
       mongoose:
-        specifier: ^8.24.7
-        version: 8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^8.24.10
+        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       tsdown:
         specifier: ^0.22.3
         version: 0.22.14(tsx@4.23.0)(typescript@5.9.3)(unrun@0.2.37)
@@ -1750,8 +1750,8 @@ importers:
         specifier: ^4.0.4
         version: 4.0.4
       mongoose:
-        specifier: ^8.24.7
-        version: 8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^8.24.10
+        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       tsdown:
         specifier: ^0.22.3
         version: 0.22.14(tsx@4.23.0)(typescript@5.9.3)(unrun@0.2.37)
@@ -1974,8 +1974,8 @@ importers:
         specifier: ^15.2.0
         version: 15.2.0
       mongoose:
-        specifier: ^8.24.7
-        version: 8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^8.24.10
+        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       ollama:
         specifier: ^0.6.3
         version: 0.6.3
@@ -2145,7 +2145,7 @@ importers:
         version: 6.8.1
       '@casl/mongoose':
         specifier: ^8.0.5
-        version: 8.0.5(@casl/ability@6.8.1)(mongoose@8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
+        version: 8.0.5(@casl/ability@6.8.1)(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
       bcryptjs:
         specifier: ^3.0.3
         version: 3.0.3
@@ -2153,11 +2153,11 @@ importers:
         specifier: ^1.11.23
         version: 1.11.23
       mongoose:
-        specifier: ^8.24.7
-        version: 8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^8.24.10
+        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       mongoose-lean-virtuals:
         specifier: ^2.1.0
-        version: 2.1.0(mongoose@8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
+        version: 2.1.0(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
       sst:
         specifier: 4.17.1
         version: 4.17.1
@@ -2311,8 +2311,8 @@ importers:
         specifier: ^14.0.2
         version: 14.0.6
       mongoose:
-        specifier: ^8.24.7
-        version: 8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^8.24.10
+        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       sst:
         specifier: 4.17.1
         version: 4.17.1
@@ -2494,7 +2494,7 @@ importers:
         version: 6.8.1
       '@casl/mongoose':
         specifier: ^8.0.5
-        version: 8.0.5(@casl/ability@6.8.1)(mongoose@8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
+        version: 8.0.5(@casl/ability@6.8.1)(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
       '@googleapis/drive':
         specifier: ^22.0.0
         version: 22.0.0
@@ -2529,11 +2529,11 @@ importers:
         specifier: ^9.0.3
         version: 9.0.3
       mongoose:
-        specifier: ^8.24.7
-        version: 8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+        specifier: ^8.24.10
+        version: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       mongoose-lean-virtuals:
         specifier: ^2.1.0
-        version: 2.1.0(mongoose@8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
+        version: 2.1.0(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))
       nodemailer:
         specifier: ^10.2.1
         version: 10.2.1
@@ -3121,7 +3121,7 @@ packages:
     resolution: {integrity: sha512-dCUFBtNFLBKH01eDKFfC0DXfZGQimtFkxfzMfRAuURkbRM7aYOKzr3Yd5dTe30q2sDP6ocLtFKA0YM5DcprBnw==}
     peerDependencies:
       '@casl/ability': ^6.7.0
-      mongoose: ^8.24.7
+      mongoose: ^8.24.10
 
   '@changesets/apply-release-plan@7.1.1':
     resolution: {integrity: sha512-9qPCm/rLx/xoOFXIHGB229+4GOL76S4MC+7tyOuTsR6+1jYlfFDQORdvwR5hDA6y4FL2BPt3qpbcQIS+dW85LA==}
@@ -8173,8 +8173,8 @@ packages:
     resolution: {integrity: sha512-cgwlv/1iFQiFnU96XXgROh8xTeetsnJiDsTc7TYCLFd9+/WNkIqPTxiM/8pSd8VIrhXGTf1Ny1q1hquVqDJB5w==}
     engines: {node: '>= 4'}
 
-  dompurify@3.4.18:
-    resolution: {integrity: sha512-ofe3wI/uNm68HInABYFJYqQxRw1EaKAjNdrFVKqjUY+UZurvNd2L/HuQe097s/4RivWiZyP6tT7aoT8atjfhwg==}
+  dompurify@3.5.1:
+    resolution: {integrity: sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==}
 
   domutils@3.2.2:
     resolution: {integrity: sha512-6kZKyUajlDuqlHKVX1w7gyslj9MPIXzIFiz/rGu35uC1wMi+kMhQwGhl4lt9unC9Vb9INnY9Z3/ZA3+FhASLaw==}
@@ -10508,10 +10508,10 @@ packages:
     resolution: {integrity: sha512-1fBeyRGzwB1yHs9L/q6QBybMgJmTcgZ8v1mjCEpRTP7FNOTOMo2yzSJmOBT9gJcpOso+mOHNQiXDfYzvMLIFTw==}
     engines: {node: '>=16.20.1'}
     peerDependencies:
-      mongoose: ^8.24.7
+      mongoose: ^8.24.10
 
-  mongoose@8.24.8:
-    resolution: {integrity: sha512-p6g/mvvW2PJlC3lgzQJ7PECArfaOTKWJVG/KHf67WYU3MvJ72ZWdv5u7syFRe881IjALMZpKwffNE97G10HTzg==}
+  mongoose@8.24.12:
+    resolution: {integrity: sha512-Mr36sdQfeh7u33UiWSr1A8gN6it+PWNI7evEYNejmE7xXk8gEAqfzR7yyK53c/DvmMrkdxVHjz6Lj09Ihp2ylA==}
     engines: {node: '>=16.20.1'}
 
   motion-dom@11.18.1:
@@ -11483,7 +11483,7 @@ packages:
       react-dom: '>=16.6.0'
 
   react-use-websocket@https://codeload.github.com/MillionOnMars/react-use-websocket/tar.gz/4e449870cc177e04fa6c879e4d35947a601ce684:
-    resolution: {gitHosted: true, tarball: https://codeload.github.com/MillionOnMars/react-use-websocket/tar.gz/4e449870cc177e04fa6c879e4d35947a601ce684}
+    resolution: {gitHosted: true, integrity: sha512-coe6cEGS+ufx7gKtme40KQnbbue1ZM0S+AeL7tlIe4T7NqAXBBeY8EB+qatMSTn0Emsrt2N15xMzIKsiwy9pnw==, tarball: https://codeload.github.com/MillionOnMars/react-use-websocket/tar.gz/4e449870cc177e04fa6c879e4d35947a601ce684}
     version: 4.8.2
     peerDependencies:
       react: '>= 18.0.0'
@@ -14371,10 +14371,10 @@ snapshots:
     dependencies:
       '@ucast/mongo2js': 1.4.1
 
-  '@casl/mongoose@8.0.5(@casl/ability@6.8.1)(mongoose@8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))':
+  '@casl/mongoose@8.0.5(@casl/ability@6.8.1)(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6))':
     dependencies:
       '@casl/ability': 6.8.1
-      mongoose: 8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+      mongoose: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
 
   '@changesets/apply-release-plan@7.1.1':
     dependencies:
@@ -19697,7 +19697,7 @@ snapshots:
     dependencies:
       domelementtype: 2.3.0
 
-  dompurify@3.4.18:
+  dompurify@3.5.1:
     optionalDependencies:
       '@types/trusted-types': 2.0.7
 
@@ -21722,7 +21722,7 @@ snapshots:
     optionalDependencies:
       canvg: 3.0.11
       core-js: 3.50.0
-      dompurify: 3.4.18
+      dompurify: 3.5.1
       html2canvas: 1.4.1
 
   jsx-ast-utils@3.3.5:
@@ -22360,7 +22360,7 @@ snapshots:
       d3-sankey: 0.12.3
       dagre-d3-es: 7.0.14
       dayjs: 1.11.23
-      dompurify: 3.4.18
+      dompurify: 3.5.1
       es-toolkit: 1.52.0
       fastdom: 1.0.12
       katex: 0.18.10
@@ -22802,12 +22802,12 @@ snapshots:
       '@aws-sdk/credential-providers': 3.1050.0
       socks: 2.8.6
 
-  mongoose-lean-virtuals@2.1.0(mongoose@8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)):
+  mongoose-lean-virtuals@2.1.0(mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)):
     dependencies:
-      mongoose: 8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
+      mongoose: 8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6)
       mpath: 0.8.4
 
-  mongoose@8.24.8(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6):
+  mongoose@8.24.12(@aws-sdk/credential-providers@3.1050.0)(socks@2.8.6):
     dependencies:
       bson: 6.10.4
       kareem: 2.6.3
