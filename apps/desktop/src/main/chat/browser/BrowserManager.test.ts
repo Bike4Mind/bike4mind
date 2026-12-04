@@ -41,6 +41,8 @@ const contents = vi.hoisted(() => {
     protocols: new Map<string, (request: { url: string }) => Response>(),
     attaches: 0,
     detaches: 0,
+    /** Every view made, in order, so a test can read where a tab's view was placed. */
+    views: [] as Array<{ bounds: unknown; visible: boolean }>,
     emit(event: string, ...args: unknown[]) {
       for (const handler of state.handlers.get(event) ?? []) handler({}, ...args);
     },
@@ -152,6 +154,9 @@ vi.mock('electron', () => {
       webContents: ReturnType<typeof makeContents> | undefined = makeContents(this);
       bounds: unknown;
       visible = true;
+      constructor() {
+        contents.views.push(this);
+      }
       setBounds = (bounds: unknown) => {
         this.bounds = bounds;
       };
@@ -1480,5 +1485,57 @@ describe('BrowserManager opening an artifact', () => {
   it('still refuses the scheme when it is typed into the url bar', async () => {
     await expect(manager.navigate('s', 'b4m-artifact://view/abc')).rejects.toThrow(/http and https/);
     expect(contents.loads).toEqual([]);
+  });
+});
+
+describe('BrowserManager fixed viewport', () => {
+  const paneBounds = { x: 1440, y: 40, width: 560, height: 760 };
+  let manager: InstanceType<typeof BrowserManager>;
+
+  beforeEach(() => {
+    contents.handlers.clear();
+    contents.url = 'http://localhost:3000/';
+    contents.debuggerAttached = false;
+    contents.views.length = 0;
+    contents.cdp = () => Promise.resolve({ data: Buffer.from('devtools').toString('base64') });
+    manager = new BrowserManager();
+  });
+
+  const openTab = () => manager.context('s', async () => undefined).page();
+
+  it('setViewport resizes the hidden view and null restores 1280x800', async () => {
+    const tab = await openTab();
+    const view = contents.views.at(-1);
+
+    await tab.setViewport({ width: 1080, height: 1920 });
+    expect(view?.bounds).toEqual({ x: 0, y: 0, width: 1080, height: 1920 });
+
+    await tab.setViewport(null);
+    expect(view?.bounds).toEqual({ x: 0, y: 0, width: 1280, height: 800 });
+  });
+
+  it('keeps a Retina capture at the fixed width rather than shrinking it to the tool viewport', async () => {
+    const tab = await openTab();
+
+    await tab.setViewport({ width: 1920, height: 1080 });
+
+    await expect(tab.screenshot()).resolves.toEqual(Buffer.from('devtools@1920'));
+  });
+
+  it('holds the fixed size against the pane, then hands the page back to the pane', async () => {
+    const window = new BrowserWindow() as InstanceType<typeof BrowserWindow> & { children: Set<unknown> };
+    const tab = await openTab();
+    const view = contents.views.at(-1);
+    manager.setPane(window, 's', paneBounds);
+    expect(view?.bounds).toEqual(paneBounds);
+
+    await tab.setViewport({ width: 1080, height: 1920 });
+    expect(window.children.has(view)).toBe(false);
+    manager.setPane(window, 's', { ...paneBounds, width: 600 });
+    expect(view?.bounds).toEqual({ x: 0, y: 0, width: 1080, height: 1920 });
+
+    await tab.setViewport(null);
+    expect(window.children.has(view)).toBe(true);
+    expect(view?.bounds).toEqual({ ...paneBounds, width: 600 });
   });
 });

@@ -47,6 +47,11 @@ import {
  */
 const PARTITION = 'persist:b4m-agent-browser';
 const VIEWPORT = { width: 1280, height: 800 };
+
+interface ViewportSize {
+  width: number;
+  height: number;
+}
 const NAVIGATION_TIMEOUT_MS = 30_000;
 /** How long a page script (snapshot, click, fill, evaluate) may take before the load holding it is stopped. */
 const SCRIPT_TIMEOUT_MS = 15_000;
@@ -154,6 +159,10 @@ class ElectronPage implements BrowserPage {
   private closing = false;
   /** In the app window but hidden for a moment; see hold(). */
   private held = false;
+  /** A fixed capture size set by setViewport; while set, the view stays parked at it. */
+  private fixedViewport: ViewportSize | null = null;
+  /** Where the pane last asked for this page, so releasing a fixed viewport can put it back. */
+  private placement: { window: BrowserWindow; bounds: BrowserPaneBounds } | undefined;
   /**
    * Live screenshots using the debugger, and whether they own its attachment. A timeout
    * releases only its own use so overlapping captures can finish within their deadlines.
@@ -312,6 +321,9 @@ class ElectronPage implements BrowserPage {
   /** Put the view in the app window at the pane's bounds, which are window-relative and in DIP. */
   showIn(window: BrowserWindow, bounds: BrowserPaneBounds): void {
     if (this.gone || window.isDestroyed()) return;
+    this.placement = { window, bounds };
+    // A capture at a fixed size owns the view until setViewport(null); the pane gets it back then.
+    if (this.fixedViewport) return;
     this.moveTo(window);
     this.view.setBounds(bounds);
     this.view.setVisible(true);
@@ -323,7 +335,7 @@ class ElectronPage implements BrowserPage {
    * to the parked viewport and back for every menu, and {@link still} captures it as it looked.
    */
   hold(): void {
-    if (this.gone) return;
+    if (this.gone || this.fixedViewport) return;
     this.view.setVisible(false);
     this.held = true;
   }
@@ -331,6 +343,7 @@ class ElectronPage implements BrowserPage {
   /** Take the view back out of the app window, at the size every tool has always seen. */
   park(): void {
     this.held = false;
+    this.placement = undefined;
     if (this.host.isDestroyed()) {
       this.detach();
       return;
@@ -339,6 +352,25 @@ class ElectronPage implements BrowserPage {
     this.view.setVisible(true);
     if (this.parent === this.host) return;
     this.moveTo(this.host);
+    this.view.setBounds({ x: 0, y: 0, ...(this.fixedViewport ?? VIEWPORT) });
+  }
+
+  async setViewport(size: ViewportSize | null): Promise<void> {
+    if (this.gone) return;
+    if (size) {
+      this.fixedViewport = { width: size.width, height: size.height };
+      this.held = false;
+      this.moveTo(this.host);
+      this.view.setVisible(true);
+      this.view.setBounds({ x: 0, y: 0, ...this.fixedViewport });
+      return;
+    }
+    this.fixedViewport = null;
+    const placement = this.placement;
+    if (placement) {
+      this.showIn(placement.window, placement.bounds);
+      return;
+    }
     this.view.setBounds({ x: 0, y: 0, ...VIEWPORT });
   }
 
@@ -568,7 +600,8 @@ class ElectronPage implements BrowserPage {
       if (image.isEmpty()) throw new Error('The page rendered nothing to capture yet. Try again once it has loaded.');
       // A Retina capture is twice the viewport; the extra pixels only cost the model image tokens.
       const { width } = image.getSize();
-      return (width > VIEWPORT.width ? image.resize({ width: VIEWPORT.width, quality: 'best' }) : image).toPNG();
+      const target = (this.fixedViewport ?? VIEWPORT).width;
+      return (width > target ? image.resize({ width: target, quality: 'best' }) : image).toPNG();
     } finally {
       controller.abort();
     }

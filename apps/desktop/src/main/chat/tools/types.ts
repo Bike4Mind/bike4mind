@@ -178,6 +178,11 @@ export interface BrowserPage {
   drainEvents(): string[];
   /** Wait for in-flight navigation and network to go quiet, bounded by `timeoutMs`. */
   settle(timeoutMs: number): Promise<void>;
+  /**
+   * Lay the page out at a fixed size (in DIP) for a capture, off the pane; null restores the
+   * default 1280x800 and puts the page back where the pane last asked for it.
+   */
+  setViewport(size: { width: number; height: number } | null): Promise<void>;
   close(): Promise<void>;
 }
 

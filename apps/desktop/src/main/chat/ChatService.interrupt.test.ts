@@ -89,6 +89,7 @@ describe('ChatService interrupting a running tool', () => {
     evaluate: async () => null,
     drainEvents: () => [],
     settle: async () => undefined,
+    setViewport: async () => undefined,
     close: async () => undefined,
     stop: () => {
       stoppedLoading += 1;
