@@ -2,7 +2,11 @@ import { ConflictError, ForbiddenError, NotFoundError, type AdminApproval } from
 import { CreditHolderType } from '@bike4mind/common';
 import { creditTransactionRepository, userRepository, withTransaction } from '@bike4mind/database';
 import { creditService } from '@bike4mind/services';
-import { isSelfOrImpersonator, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import {
+  auditBalanceCapRefusal,
+  isSelfOrImpersonator,
+  recordAdminActionFromRequest,
+} from '@bike4mind/server-utils/utils/adminAudit';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { approvalDetails } from './approval';
@@ -97,11 +101,18 @@ async function applyApprovedCreditAdjustment(
         },
         {
           db: { creditTransactions: creditTransactionRepository },
+          // The stamp choice overrides addCredits' purchase-only default on both writes.
           creditHolderMethods: {
             incrementCredits: (id, credits) =>
               userRepository.incrementCredits(id, credits, {
                 updateLastCreditsPurchasedAt: restoresPurchaseStamp,
               }),
+            incrementCreditsCapped: (id, credits, cap, options) =>
+              userRepository.incrementCreditsCapped(id, credits, cap, {
+                ...options,
+                updateLastCreditsPurchasedAt: restoresPurchaseStamp,
+              }),
+            ownedAgentCredits: id => userRepository.ownedAgentCredits(id),
           },
           balanceCap: 'enforce',
           onBalanceCapExceeded: 'refuse',
@@ -120,6 +131,10 @@ async function applyApprovedCreditAdjustment(
       });
       return { userId: target.id, appliedCreditDelta: credits, currentCredits: resultingBalance };
     });
+  } catch (error) {
+    // Outside the transaction the refusal rolled back, like the other enforced grant paths.
+    await auditBalanceCapRefusal(req, error, 'user.credits.adjusted', { targetUserId: target.id });
+    throw error;
   } finally {
     await release();
   }

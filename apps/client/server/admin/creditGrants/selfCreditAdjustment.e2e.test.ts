@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import mongoose from 'mongoose';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 import type { Request } from 'express';
-import type { AdminApproval } from '@bike4mind/common';
+import { CreditBalanceCapExceededError, USER_CREDIT_BALANCE_CAP, type AdminApproval } from '@bike4mind/common';
 import {
   User,
   CreditTransaction,
@@ -163,6 +163,29 @@ describe('approved credit execution on a real replica set', () => {
     expect((await userRepository.findById(RECIPIENT))?.currentCredits).toBe(10);
     expect(await CreditTransaction.countDocuments()).toBe(0);
     expect(await AdminAuditLogModel.countDocuments()).toBe(0);
+    expect(await AdminGateReservationModel.countDocuments()).toBe(0);
+  });
+
+  it('refuses a grant past the balance cap, adding nothing and auditing the refusal', async () => {
+    const nearCap = USER_CREDIT_BALANCE_CAP - 100_000;
+    await User.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(RECIPIENT) },
+      { $set: { currentCredits: nearCap } }
+    );
+
+    await expect(applyApprovedCreditGrant(request(FULL_ADMIN, true), params, approval)).rejects.toBeInstanceOf(
+      CreditBalanceCapExceededError
+    );
+
+    expect((await userRepository.findById(RECIPIENT))?.currentCredits).toBe(nearCap);
+    expect(await CreditTransaction.countDocuments()).toBe(0);
+    expect(await AdminAuditLogModel.countDocuments({ action: 'user.credits.adjusted' })).toBe(0);
+    const denied = await AdminAuditLogModel.find({ action: 'user.credits.denied' }).lean();
+    expect(denied).toHaveLength(1);
+    expect(denied[0]).toMatchObject({
+      target: expect.objectContaining({ id: RECIPIENT }),
+      details: expect.objectContaining({ attemptedAction: 'user.credits.adjusted', requestedCredits: 300_000 }),
+    });
     expect(await AdminGateReservationModel.countDocuments()).toBe(0);
   });
 
