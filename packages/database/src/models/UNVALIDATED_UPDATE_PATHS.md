@@ -278,6 +278,9 @@ The table below remains the literal-update inventory, not proof that all databas
 | McpConnection | `status` | enum | `ai/McpConnectionModel.ts#McpConnectionRepository.setNeedsReconnectIfHolder` | repository-check | `literal` | writes "needs_reconnect" |
 | McpConnection | `status` | enum | `ai/McpConnectionModel.ts#McpConnectionRepository.setOAuthConfig` | repository-check | `literal` | writes "pending_auth" |
 | McpConnection | `status` | enum | `ai/McpConnectionModel.ts#McpConnectionRepository.setPendingAuth` | schema | `runValidators` | update call passes runValidators |
+| LakeMemorySourceCoverage | `status` | enum | `ai/LakeMemorySourceCoverageModel.ts#claim` | schema | `runValidators` | writes "pending" |
+| LakeMemorySourceCoverage | `status` | enum | `ai/LakeMemorySourceCoverageModel.ts#complete` | schema | `runValidators` | writes "covered" |
+| LakeMemorySourceCoverage | `status` | enum | `ai/LakeMemorySourceCoverageModel.ts#fail` | schema | `runValidators` | writes "failed" |
 | MemoryPrincipalKey | `principalKind` | enum | `ai/MemoryPrincipalKeyModel.ts#MemoryPrincipalKeyRepository.getOrCreate` | schema | `runValidators` | update call passes runValidators |
 | ModelDiscoveryState | `suggestion.resolution` | enum | `ai/ModelDiscoveryStateModel.ts#ModelDiscoveryStateRepository.recordSuggestion` | route-schema | `b4m-core/services/src/modelDiscoveryService/runModelDiscovery.ts#recordSuggestions` | Sole caller builds the suggestion object with no resolution field |
 | ModelDiscoveryState | `suggestion.resolution` | enum | `ai/ModelDiscoveryStateModel.ts#ModelDiscoveryStateRepository.resolveSuggestion` | route-schema | `apps/client/pages/api/admin/model-deprecation-status.ts#resolveSuggestion` | Both callers pass literal 'dismissed' or 'accepted' |
