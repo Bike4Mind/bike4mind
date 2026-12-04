@@ -244,7 +244,12 @@ describe('useConversationalVoice — auto-reconnect', () => {
     expect(activityCalls()).toHaveLength(0);
 
     onConnect();
-    expect(activityCalls()).toEqual([['/api/voice/v2/sessions/s1/activity', { sessionToken: 'tok-1' }]]);
+    expect(activityCalls()).toEqual([
+      [
+        '/api/voice/v2/sessions/s1/activity',
+        { sessionToken: 'tok-1', metrics: expect.objectContaining({ turns: 0, connectMs: expect.any(Number) }) },
+      ],
+    ]);
 
     await vi.advanceTimersByTimeAsync(60_000);
     expect(activityCalls()).toHaveLength(3);

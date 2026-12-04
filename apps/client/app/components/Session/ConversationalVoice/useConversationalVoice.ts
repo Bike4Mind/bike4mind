@@ -3,6 +3,7 @@ import { Conversation } from '@elevenlabs/client';
 import type { Mode } from '@elevenlabs/client';
 import { api } from '@client/app/contexts/ApiContext';
 import axios from 'axios';
+import { createVoiceLatencyTracker, type VoiceLatencyTracker } from './voiceLatency';
 
 export interface ConversationalClientBootstrap {
   transport: 'elevenlabs-conversational';
@@ -162,13 +163,27 @@ const VOICE_HEARTBEAT_MS = 30_000;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
 // The session token names the hold this call bills against, so a beat never marks a newer one.
+// Each beat also carries the call's latency summary so far; the server only logs it.
 function reportVoiceActivity(sessionId: string, sessionToken: string): void {
-  api.post(`/api/voice/v2/sessions/${sessionId}/activity`, { sessionToken }).catch(() => {});
+  api
+    .post(`/api/voice/v2/sessions/${sessionId}/activity`, { sessionToken, metrics: latency?.summary() })
+    .catch(() => {});
+}
+
+let latency: VoiceLatencyTracker | null = null;
+let lastBeat: { sessionId: string; sessionToken: string } | null = null;
+
+// A last beat as the call ends, so a call shorter than the heartbeat still reports its turns.
+function reportFinalMetrics(): void {
+  if (lastBeat && latency && latency.summary().turns > 0)
+    reportVoiceActivity(lastBeat.sessionId, lastBeat.sessionToken);
+  lastBeat = null;
 }
 
 function startHeartbeat(sessionId: string | null, sessionToken: string): void {
   stopHeartbeat();
   if (!sessionId) return;
+  lastBeat = { sessionId, sessionToken };
   reportVoiceActivity(sessionId, sessionToken);
   heartbeatTimer = setInterval(() => reportVoiceActivity(sessionId, sessionToken), VOICE_HEARTBEAT_MS);
 }
@@ -377,6 +392,7 @@ async function establishConnection(
         // drop gets its own full set of retries.
         reconnectAttempts = 0;
         clearReconnectTimer();
+        latency?.connected();
         startHeartbeat(activeSessionId, bootstrap.clientBootstrap.sessionToken);
         set({ phase: 'connected', errorMessage: null, connectedAt: get().connectedAt ?? Date.now() });
         if (get().isMuted) conversation?.setMicMuted(true);
@@ -395,6 +411,7 @@ async function establishConnection(
         const sid = activeSessionId;
         activeSessionId = null;
         liveStart = null;
+        reportFinalMetrics();
         set({
           phase: 'ended',
           mode: null,
@@ -408,7 +425,16 @@ async function establishConnection(
       },
       onModeChange: ({ mode: m }) => {
         if (isStale()) return;
+        latency?.modeChanged(m);
         set({ mode: m });
+      },
+      onVadScore: ({ vadScore }) => {
+        if (isStale()) return;
+        latency?.vadScore(vadScore, get().isMuted);
+      },
+      onConversationMetadata: metadata => {
+        if (isStale()) return;
+        latency?.connected(metadata.conversation_id);
       },
       onMessage: ({ message, source }) => {
         if (isStale()) return;
@@ -482,6 +508,8 @@ export const useConversationalVoiceStore = create<ConversationalVoiceState>((set
     reconnectAttempts = 0;
     const myGen = ++startGen;
     liveStart = { sessionId, bootstrapped: false };
+    latency = createVoiceLatencyTracker();
+    latency.startConnect();
     set({
       phase: 'requesting-session',
       errorMessage: null,
@@ -517,6 +545,7 @@ export const useConversationalVoiceStore = create<ConversationalVoiceState>((set
     settleDeferredHolds();
     clearReconnectTimer();
     stopHeartbeat();
+    reportFinalMetrics();
     reconnectAttempts = 0;
     const conv = conversation;
     const sid = activeSessionId;
