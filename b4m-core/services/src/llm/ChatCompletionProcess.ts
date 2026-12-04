@@ -1380,6 +1380,7 @@ export class ChatCompletionProcess {
   private reservedCredits: number = 0;
   // Who the reservation was held against; settlement, refund and ledger rows bill the same payer.
   private reservedPayer: ChatPayer | null = null;
+  private providerCallStarted = false;
   private reservedCreditHolder: ICreditHolder | null = null;
   // Caps what the turn may spend at its hold plus the balance plus the overdraft allowance; null
   // while credits are not enforced and on Research mode turns (see chatCreditCap.ts).
@@ -2187,6 +2188,11 @@ export class ChatCompletionProcess {
     return this.reservedPayer
       ? { ownerId: this.reservedPayer.ownerId, ownerType: this.reservedPayer.ownerType }
       : { ownerId: this.user.id, ownerType: CreditHolderType.User };
+  }
+
+  /** 'unspent' only while no provider call has been dispatched, so nothing can have been spent. */
+  public holdReleaseReason(): ChatHoldRelease {
+    return this.providerCallStarted ? 'abandoned' : 'unspent';
   }
 
   /**
@@ -5635,6 +5641,7 @@ export class ChatCompletionProcess {
 
       // Check if Research Mode is enabled and handle parallel processing
       if (isResearchMode) {
+        this.providerCallStarted = true;
         logger.info(
           `🔬 [Research Mode] Starting parallel processing with ${researchMode.configurations.length} configurations`
         );
@@ -6062,6 +6069,7 @@ export class ChatCompletionProcess {
               : currentLlm;
             const attemptReasoning = chatReasoningOptionsFor(currentModel, options.reasoningEffort, options.thinking);
             urlProvenance.recordMessages(hopRequest.messages);
+            this.providerCallStarted = true;
             await hopLlm.complete(
               currentModel.id,
               hopRequest.messages,
@@ -7992,7 +8000,7 @@ export class ChatCompletionProcess {
       }
 
       // Rollback reserved credits if we never completed reconciliation
-      await this.releaseReservedCredits(questId, logger, 'abandoned');
+      await this.releaseReservedCredits(questId, logger, this.holdReleaseReason());
       if (abortSignal?.aborted) {
         // Drain any in-flight save before handing the quest's terminal state to the caller: a
         // heartbeat that cleared the fence just before the abort would otherwise write `running`

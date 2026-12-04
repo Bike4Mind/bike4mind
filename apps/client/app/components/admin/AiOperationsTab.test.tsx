@@ -1,6 +1,6 @@
 import { AxiosError } from 'axios';
 import type { ReactNode } from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -48,6 +48,7 @@ const data = {
         refusalsToday: 1,
         inputTokens: 12000,
         outputTokens: 3000,
+        unknownCostAttempts: 2,
       },
     ],
   },
@@ -104,6 +105,8 @@ describe('AI operations page', () => {
     api.defaults.adapter = adapter;
     mount();
     expect(await screen.findByText('Ada Admin')).toBeInTheDocument();
+    const cells = within(screen.getByText('Ada Admin').closest('tr') as HTMLElement).getAllByRole('cell');
+    expect(cells.map(cell => cell.textContent)).toContain('2');
     expect(screen.getByTestId('ai-operations-assistant-totals')).toHaveTextContent('4 of 0 turns');
     fireEvent.change(screen.getByTestId('ai-operations-assistant-admin-budget'), { target: { value: '2' } });
     fireEvent.click(screen.getByTestId('admin-save-confirm-btn'));

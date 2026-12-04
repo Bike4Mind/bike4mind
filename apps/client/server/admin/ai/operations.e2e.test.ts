@@ -81,6 +81,7 @@ describe('durable AI operations', () => {
       turn(adminA, 0.02, now),
       turn(adminA, 0.03, earlierThisMonth),
       turn(adminB, 0.01, now),
+      { ...turn(adminA, 0, earlierThisMonth), costUnknown: true },
       {
         feature: 'adminAssistant',
         policyVersion: 'admin-assistant-v1',
@@ -110,8 +111,9 @@ describe('durable AI operations', () => {
         monthUsd: expect.closeTo(0.05, 6),
         turnsToday: 1,
         refusalsToday: 0,
-        inputTokens: 2000,
-        outputTokens: 200,
+        inputTokens: 3000,
+        outputTokens: 300,
+        unknownCostAttempts: 1,
       },
       {
         adminId: adminB.toString(),
@@ -122,6 +124,7 @@ describe('durable AI operations', () => {
         refusalsToday: 1,
         inputTokens: 1000,
         outputTokens: 100,
+        unknownCostAttempts: 0,
       },
     ]);
     // The assistant shares the monthly cap, so its spend moves the cap state.

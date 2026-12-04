@@ -8061,6 +8061,27 @@ describe('ChatCompletionProcess', () => {
         expect(hold.release).not.toHaveBeenCalled();
         expect(hold.settle).not.toHaveBeenCalled();
       });
+
+      it('releases the platform hold of a turn that throws before any provider call', async () => {
+        const { complete } = reservationOrgSetup();
+        fundedOrg();
+        mockQuest.sessionId = 'session1';
+        const { hold, plan } = arrangePlatformPlan();
+        vi.spyOn(service, 'resolveThinkingVisibility').mockImplementation(async () => {
+          if (plan.reserve.mock.calls.length > 0) throw new Error('settings unavailable');
+          return 'none' as never;
+        });
+
+        await expect(
+          service.process({ body: platformBody({ params: reservationBody().params }), logger: mockLogger })
+        ).rejects.toThrow('settings unavailable');
+
+        expect(plan.reserve).toHaveBeenCalledTimes(1);
+        expect(complete).not.toHaveBeenCalled();
+        expect(hold.release).toHaveBeenCalledTimes(1);
+        expect(hold.abandon).not.toHaveBeenCalled();
+        expect(hold.settle).not.toHaveBeenCalled();
+      });
     });
 
     // A personal turn that costs more than its hold plus the balance behind it is charged in full:

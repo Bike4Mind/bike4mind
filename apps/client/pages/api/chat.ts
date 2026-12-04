@@ -401,7 +401,9 @@ async function handleChat(
       // After the abort, process() no longer writes the quest (its saves are fenced), so the
       // terminal state is settled here from what streamed. An aborted turn already refunded or
       // reconciled its own reservation; a stuck one never reached that code, so it is refunded here.
-      if (turn.outcome === 'stuck') await processService.releaseReservedCredits(quest.id, req.logger, 'abandoned');
+      if (turn.outcome === 'stuck') {
+        await processService.releaseReservedCredits(quest.id, req.logger, processService.holdReleaseReason());
+      }
       // Judge emptiness from the persisted row, not the in-memory quest: once aborted, saves are
       // fenced, so content a tool added to memory after the last save is never written - judging from
       // memory would skip the timeout error and leave a `done` row with nothing to render. Falls back
