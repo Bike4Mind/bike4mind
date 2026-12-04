@@ -49,6 +49,7 @@ const {
   mockSettleIfUnfinished,
   mockQuestFindById,
   mockReleaseReservedCredits,
+  mockHoldReleaseReason,
   mockSendStatusUpdate,
   waitTurnLimits,
   processCtorOptions,
@@ -86,6 +87,7 @@ const {
   // in-memory quest (the row the handler already holds).
   mockQuestFindById: vi.fn(),
   mockReleaseReservedCredits: vi.fn(),
+  mockHoldReleaseReason: { value: 'abandoned' as 'abandoned' | 'unspent' },
   mockSendStatusUpdate: vi.fn(),
   // The real 45s/7s by default; the over-budget tests shrink them so the deadline fires at once.
   waitTurnLimits: { budgetMs: 45_000, windDownMs: 7_000 },
@@ -211,6 +213,7 @@ vi.mock('@bike4mind/services/llm', async orig => {
     }
     process = (...a: unknown[]) => mockProcess(...a);
     releaseReservedCredits = (...a: unknown[]) => mockReleaseReservedCredits(...a);
+    holdReleaseReason = () => mockHoldReleaseReason.value;
     sendStatusUpdate = (...a: unknown[]) => mockSendStatusUpdate(...a);
   }
   return {

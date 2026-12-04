@@ -250,6 +250,7 @@ export default function AiOperationsTab() {
               { id: 'month', label: 'This month', numeric: true, render: row => usd(row.monthUsd) },
               { id: 'turns', label: 'Turns today', numeric: true, render: row => row.turnsToday },
               { id: 'refusals', label: 'Refused today', numeric: true, render: row => row.refusalsToday },
+              { id: 'unknown', label: 'Unknown-cost attempts', numeric: true, render: row => row.unknownCostAttempts },
               {
                 id: 'tokens',
                 label: 'Tokens this month (in / out)',

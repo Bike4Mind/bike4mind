@@ -227,6 +227,7 @@ async function getAdminAssistantSpend(
     refusalsToday: number;
     inputTokens: number;
     outputTokens: number;
+    unknown: number;
   }>([
     { $match: { feature: 'adminAssistant', startedAt: { $gte: since }, actorUserId: { $type: 'string' } } },
     {
@@ -240,6 +241,7 @@ async function getAdminAssistantSpend(
         },
         inputTokens: { $sum: { $cond: [{ $gte: ['$startedAt', month] }, { $ifNull: ['$inputTokens', 0] }, 0] } },
         outputTokens: { $sum: { $cond: [{ $gte: ['$startedAt', month] }, { $ifNull: ['$outputTokens', 0] }, 0] } },
+        unknown: { $sum: { $cond: ['$costUnknown', 1, 0] } },
       },
     },
     { $sort: { monthUsd: -1 } },
@@ -263,6 +265,7 @@ async function getAdminAssistantSpend(
         refusalsToday: row.refusalsToday,
         inputTokens: row.inputTokens,
         outputTokens: row.outputTokens,
+        unknownCostAttempts: row.unknown,
       };
     }),
   };
