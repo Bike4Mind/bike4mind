@@ -10,7 +10,16 @@ const mailConfig = vi.hoisted(
 vi.mock('../utils/config', () => ({ Config: mailConfig }));
 vi.mock('sst', () => ({ Resource: {} }));
 
-import { buildPageConfig, createStatusEnvironment, resetS3Publishers, s3Publishers, siteTarget } from './environment';
+import {
+  agentQueueTarget,
+  buildPageConfig,
+  createStatusEnvironment,
+  filesTarget,
+  realtimeAlarmsTarget,
+  resetS3Publishers,
+  s3Publishers,
+  siteTarget,
+} from './environment';
 
 describe('buildPageConfig', () => {
   const env = { APP_URL: 'https://app.example.com/', STATUS_PAGE_URL: 'https://status.example.com' };
@@ -96,6 +105,39 @@ describe('mail probe target', () => {
     expect(target({ MAIL_STATUS_TRANSPORT: 'ses' }, { MAIL_FROM: 'noreply@example.test' })?.kind).toBe('ses');
     expect(target({ MAIL_TRANSPORT: 'ses' }, { MAIL_FROM: 'noreply@example.test' })?.kind).toBe('ses');
     expect(target({ MAIL_STATUS_TRANSPORT: 'ses' }, {})).toBeNull();
+  });
+});
+
+describe('storage, queue and alarm probe targets', () => {
+  it('exist only when the stage names them', () => {
+    expect(filesTarget({})).toBeNull();
+    expect(filesTarget({ STATUS_FILES_BUCKET: '  ' })).toBeNull();
+    expect(filesTarget({ STATUS_FILES_BUCKET: 'files-bucket' })).not.toBeNull();
+    expect(agentQueueTarget({})).toBeNull();
+    expect(agentQueueTarget({ STATUS_AGENT_QUEUE_URL: 'https://queue.example.test/q' })).not.toBeNull();
+    expect(realtimeAlarmsTarget({})).toBeNull();
+    expect(realtimeAlarmsTarget({ STATUS_REALTIME_ALARM_NAMES: ' , ' })).toBeNull();
+    expect(realtimeAlarmsTarget({ STATUS_REALTIME_ALARM_NAMES: 'a,b' })).not.toBeNull();
+  });
+
+  it('expose only a read closure, never the resource name', () => {
+    const files = filesTarget({ STATUS_FILES_BUCKET: 'sentinel-files-bucket' });
+    expect(Object.keys(files ?? {})).toEqual(['list']);
+    expect(JSON.stringify(files)).not.toContain('sentinel');
+  });
+
+  it('reach the probes from the deployed environment', () => {
+    vi.stubEnv('STATUS_FILES_BUCKET', 'files-bucket');
+    vi.stubEnv('STATUS_AGENT_QUEUE_URL', '');
+    vi.stubEnv('STATUS_REALTIME_ALARM_NAMES', 'fanout-no-tasks');
+    try {
+      const probes = createStatusEnvironment().probes();
+      expect(probes.files).not.toBeNull();
+      expect(probes.agentQueue).toBeNull();
+      expect(probes.realtimeAlarms).not.toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

@@ -129,7 +129,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   broker('queue:infra/statusPage.ts:statusTickDLQ', 'c74a0dcd0be7dfe4a366a2e86e577b0b9befb3f32abbb673372252414f5fd379'),
   wired(
     'schedule:infra/statusPage.ts:statusTick',
-    '7c63939eef4436ee12e3deacf83f4d5bb7beb4a1398bc78db040bce1562f5c42',
+    '678963ed4815174dbad20532dcc1496891aee2da11e066b4c0802e59efb08974',
     {
       source: 'apps/workers/src/selfhost/statusTick.ts',
       symbol: 'registerStatusTick',
@@ -137,6 +137,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     },
     [
       'bedrock:*',
+      'cloudwatch:DescribeAlarms',
       'cloudwatch:PutMetricData',
       'cloudwatch:namespace',
       'events:PutEvents',

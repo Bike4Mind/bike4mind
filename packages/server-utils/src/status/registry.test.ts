@@ -20,6 +20,9 @@ const EMPTY: DeriveContext = {
   mediaConfigured: false,
   notificationsConfigured: false,
   mailProbed: false,
+  filesProbed: false,
+  agentQueueProbed: false,
+  realtimeAlarmsProbed: false,
   probedSites: [],
 };
 
@@ -262,6 +265,9 @@ describe('contributor registration', () => {
     ['a contributed mail.* key', { key: 'mail.transport2' }, 'reserved_probe_key'],
     ['a contributed oauth.* key', { key: 'oauth.google2' }, 'reserved_probe_key'],
     ['a contributed jobs.* key', { key: 'jobs.generation2' }, 'reserved_probe_key'],
+    ['a contributed storage.* key', { key: 'storage.files2' }, 'reserved_probe_key'],
+    ['a contributed queue.* key', { key: 'queue.agents2' }, 'reserved_probe_key'],
+    ['a contributed alarm.* key', { key: 'alarm.realtime2' }, 'reserved_probe_key'],
     ['a contributed site.* key', { key: 'site.website2' }, 'reserved_probe_key'],
   ])('rejects a contributed probe with %s', (_name, overrides, reason) => {
     registerStatusContributor({

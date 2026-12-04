@@ -13,8 +13,12 @@ import { assertUrlAllowed, fetchPinned } from '../utils/ssrfProtection';
 import { Config } from '../utils/config';
 import { getMailConfigStatus, isUnauthenticatedSmtpRelay, statusTransportKind } from '../utils/mailer/configStatus';
 import { statusSiteConfigured, statusSiteOrigin } from './config';
+import { readAgentQueueDepth } from './probes/agentQueue';
+import { listFilesProbePrefix } from './probes/filesStorage';
 import { readGenerationJobCounts } from './probes/generationJobs';
 import { createSmtpVerifier, readSesAccount } from './probes/mailTransport';
+import { STATUS_AGENT_QUEUE_URL_ENV, STATUS_FILES_BUCKET_ENV, STATUS_REALTIME_ALARMS_ENV } from './probes/probeTargets';
+import { readAlarmStates } from './probes/realtimeAlarms';
 import { configuredSignInStrategies } from './derive';
 import { createMongoPublisher } from './publish/mongoPublisher';
 import { createS3Publisher } from './publish/s3Publisher';
@@ -24,6 +28,9 @@ import {
   collectStatusDefinitions,
   type DeriveContext,
   type ExternalCheckFile,
+  type AgentQueueProbeTarget,
+  type AlarmProbeTarget,
+  type FilesProbeTarget,
   type IntegrationHealthRow,
   type MailProbeTarget,
   type ProbeContext,
@@ -51,6 +58,9 @@ export interface ProbeEnvironment {
   external: ExternalCheckFile | null;
   mail: MailProbeTarget | null;
   generationJobs: ProbeContext['generationJobs'];
+  files: FilesProbeTarget | null;
+  agentQueue: AgentQueueProbeTarget | null;
+  realtimeAlarms: AlarmProbeTarget | null;
   sites: ProbeContext['sites'];
   latestIntegrationHealth(name: string): Promise<IntegrationHealthRow | null>;
 }
@@ -144,6 +154,29 @@ function mailTarget(): MailProbeTarget | null {
   };
 }
 
+/** The stage names these only where the tick holds the matching read grant (infra/statusProbeAccess.ts). */
+export function filesTarget(env: NodeJS.ProcessEnv = process.env): FilesProbeTarget | null {
+  const bucket = env[STATUS_FILES_BUCKET_ENV]?.trim();
+  return bucket ? { list: signal => listFilesProbePrefix(bucket, signal) } : null;
+}
+
+export function agentQueueTarget(env: NodeJS.ProcessEnv = process.env): AgentQueueProbeTarget | null {
+  const queueUrl = env[STATUS_AGENT_QUEUE_URL_ENV]?.trim();
+  return queueUrl ? { depth: signal => readAgentQueueDepth(queueUrl, signal) } : null;
+}
+
+export function realtimeAlarmsTarget(env: NodeJS.ProcessEnv = process.env): AlarmProbeTarget | null {
+  const names = [
+    ...new Set(
+      (env[STATUS_REALTIME_ALARMS_ENV] ?? '')
+        .split(',')
+        .map(name => name.trim())
+        .filter(Boolean)
+    ),
+  ];
+  return names.length > 0 ? { states: signal => readAlarmStates(names, signal) } : null;
+}
+
 const SITE_ENV: Readonly<Record<SiteKey, { url: string; marker: string }>> = {
   website: { url: 'WEBSITE_URL', marker: 'STATUS_WEBSITE_MARKER' },
   docs: { url: 'DOCS_URL', marker: 'STATUS_DOCS_MARKER' },
@@ -232,6 +265,9 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         mediaConfigured: backends.includes('bfl'),
         notificationsConfigured: mail.configured,
         mailProbed: mailTarget() !== null,
+        filesProbed: filesTarget() !== null,
+        agentQueueProbed: agentQueueTarget() !== null,
+        realtimeAlarmsProbed: realtimeAlarmsTarget() !== null,
         probedSites: SITE_KEYS.filter(site => siteTarget(site) !== null),
       };
     },
@@ -247,6 +283,9 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         external: null,
         mail: mailTarget(),
         generationJobs: { counts: readGenerationJobCounts },
+        files: filesTarget(),
+        agentQueue: agentQueueTarget(),
+        realtimeAlarms: realtimeAlarmsTarget(),
         sites: { website: siteTarget('website'), docs: siteTarget('docs') },
         async latestIntegrationHealth(name) {
           const row = await IntegrationHealthCheck.findOne({ integration: name }).sort({ checkedAt: -1 }).lean();

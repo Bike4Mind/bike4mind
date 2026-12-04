@@ -338,6 +338,9 @@ async function runProbePhase(args: {
     external: probeEnv.external,
     mail: probeEnv.mail,
     generationJobs: probeEnv.generationJobs,
+    files: probeEnv.files,
+    agentQueue: probeEnv.agentQueue,
+    realtimeAlarms: probeEnv.realtimeAlarms,
     sites: probeEnv.sites,
   };
 

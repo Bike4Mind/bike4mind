@@ -67,6 +67,30 @@ export interface GenerationJobCounts {
   failedUsers: number;
 }
 
+/** Lists one prefix of the files bucket; reads no object. */
+export interface FilesProbeTarget {
+  list: (signal?: AbortSignal) => Promise<void>;
+}
+
+export interface AgentQueueDepth {
+  /** Messages waiting for a consumer; null when the queue did not report it. */
+  waiting: number | null;
+}
+
+export interface AgentQueueProbeTarget {
+  depth: (signal?: AbortSignal) => Promise<AgentQueueDepth>;
+}
+
+export interface AlarmStateRow {
+  /** OK, ALARM or INSUFFICIENT_DATA. */
+  state: string;
+}
+
+export interface AlarmProbeTarget {
+  /** One row per configured alarm that exists. */
+  states: (signal?: AbortSignal) => Promise<AlarmStateRow[]>;
+}
+
 export const SITE_KEYS = ['website', 'docs'] as const;
 export type SiteKey = (typeof SITE_KEYS)[number];
 
@@ -97,6 +121,9 @@ export interface ProbeContext {
   external: ExternalCheckFile | null;
   mail: MailProbeTarget | null;
   generationJobs: { counts: (windowMs: number, nowMs: number) => Promise<GenerationJobCounts> } | null;
+  files: FilesProbeTarget | null;
+  agentQueue: AgentQueueProbeTarget | null;
+  realtimeAlarms: AlarmProbeTarget | null;
   sites: Readonly<Record<SiteKey, SiteProbeTarget | null>>;
 }
 
@@ -124,6 +151,12 @@ export interface DeriveContext {
   notificationsConfigured: boolean;
   /** The mail probe will run, so the rows it feeds are probed. */
   mailProbed: boolean;
+  /** The stage handed the tick a files bucket to list. */
+  filesProbed: boolean;
+  /** The stage handed the tick the agent continuation queue. */
+  agentQueueProbed: boolean;
+  /** The stage handed the tick realtime alarms to read. */
+  realtimeAlarmsProbed: boolean;
   /** Sites with both an address and a marker configured; each gets a probed row. */
   probedSites: readonly SiteKey[];
 }
@@ -287,6 +320,9 @@ const CORE_PROBE_NAMESPACES = [
   'mail.',
   'oauth.',
   'jobs.',
+  'storage.',
+  'queue.',
+  'alarm.',
   'site.',
 ];
 

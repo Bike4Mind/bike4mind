@@ -5,6 +5,7 @@ import { createEventBusDeadLetter } from './eventBusDeadLetter';
 import { chatCompletion } from './chatCompletion';
 import { appUrlForLambdaEnv } from './router';
 import { statusSnapshotAccess } from './statusSnapshotAccess';
+import { statusProbeAccess } from './statusProbeAccess';
 
 export const statusTickDLQ = runsScheduledJobs
   ? new sst.aws.Queue('statusTickDLQ', {
@@ -26,7 +27,7 @@ if (statusTickDLQ) {
       retries: 0,
       concurrency: { reserved: 2 },
       link: [...allSecrets, chatCompletion],
-      permissions: [deadLetter.sendPermission, ...statusSnapshotAccess.tick],
+      permissions: [deadLetter.sendPermission, ...statusSnapshotAccess.tick, ...statusProbeAccess.permissions],
       environment: {
         ...DEFAULT_LAMBDA_ENVIRONMENT,
         APP_URL: appUrlForLambdaEnv(),
@@ -35,6 +36,7 @@ if (statusTickDLQ) {
         STATUS_WEBSITE_MARKER: process.env.STATUS_WEBSITE_MARKER || '',
         STATUS_DOCS_MARKER: process.env.STATUS_DOCS_MARKER || '',
         ...statusSnapshotAccess.environment,
+        ...statusProbeAccess.environment,
       },
       logging: { retention: '1 week' },
       // A tick older than its minute is stale: it goes to the DLQ instead of running late.
