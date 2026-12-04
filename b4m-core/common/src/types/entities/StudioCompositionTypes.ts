@@ -1,5 +1,9 @@
 import type { IMongoDocument } from './common';
-import type { IStudioComposition, StudioCompositionContent } from '../../studioComposition/composition';
+import type {
+  IStudioComposition,
+  StudioCompositionContent,
+  StudioReviewStatus,
+} from '../../studioComposition/composition';
 
 export type IStudioCompositionDocument = IStudioComposition & IMongoDocument;
 
@@ -13,8 +17,12 @@ export type IStudioCompositionSummary = Omit<IStudioCompositionDocument, 'shots'
 export interface IStudioCompositionRepository {
   createOwned(composition: IStudioComposition): Promise<IStudioCompositionDocument>;
   findOwned(id: string, userId: string): Promise<IStudioCompositionDocument | null>;
-  /** Newest-updated first. */
-  listOwned(userId: string, page: { limit: number; skip: number }): Promise<IStudioCompositionSummary[]>;
+  /** Newest-updated first. `filter.reviewStatus` keeps only productions whose review is in that status. */
+  listOwned(
+    userId: string,
+    page: { limit: number; skip: number },
+    filter?: { reviewStatus?: StudioReviewStatus }
+  ): Promise<IStudioCompositionSummary[]>;
   /** `unset` names content fields to remove, such as `projectId` to unlink a project. */
   updateOwned(
     id: string,

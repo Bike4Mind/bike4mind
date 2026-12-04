@@ -9,6 +9,7 @@ import {
   StudioCompositionSchema,
   StudioCompositionSummaryResponseSchema,
   DirectorStepsSchema,
+  PRODUCT_MARKETING_ANGLES,
   defaultStudioTimeline,
   type IStudioComposition,
 } from '@bike4mind/common';
@@ -172,6 +173,45 @@ describe('StudioCompositionRepository', () => {
     expect(found?.directSessionId).toBe('session-1');
     expect(found?.updatedAt).toEqual(created.updatedAt);
     expect(StudioCompositionResponseSchema.parse(found).directSessionId).toBe('session-1');
+  });
+
+  it('round-trips review, source, deliverables and social copy', async () => {
+    const extra = {
+      review: { status: 'needs_review' as const, note: 'Check the tone' },
+      source: {
+        kind: 'repo' as const,
+        product: 'acme',
+        angle: PRODUCT_MARKETING_ANGLES[0],
+        footage: 'real' as const,
+        runId: 'run-1',
+        costCredits: 12,
+      },
+      deliverables: [{ aspectRatio: '9:16' as const, fileId: 'a'.repeat(24), durationMs: 15_000 }],
+      socialCopy: { x: 'Meet the new roast' },
+    };
+    const created = await studioCompositionRepository.createOwned(composition(extra));
+    const found = await studioCompositionRepository.findOwned(created.id, OWNER);
+    expect(found).toMatchObject(extra);
+  });
+
+  it('filters the owner list by review status', async () => {
+    await studioCompositionRepository.createOwned(composition({ title: 'Draft', review: { status: 'needs_review' } }));
+    await studioCompositionRepository.createOwned(composition({ title: 'Done', review: { status: 'approved' } }));
+    await studioCompositionRepository.createOwned(composition({ title: 'By hand' }));
+
+    const listed = await studioCompositionRepository.listOwned(
+      OWNER,
+      { limit: 10, skip: 0 },
+      { reviewStatus: 'needs_review' }
+    );
+    expect(listed.map(item => item.title)).toEqual(['Draft']);
+  });
+
+  it('leaves a document without review unset (no default written)', async () => {
+    const created = await studioCompositionRepository.createOwned(composition());
+    const stored = await StudioComposition.findById(created.id).lean();
+    expect(stored?.review).toBeUndefined();
+    expect(stored).not.toHaveProperty('source');
   });
 
   it('deletes an owned composition', async () => {
