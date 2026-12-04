@@ -114,7 +114,7 @@ class MarkdownTest {
     @Test
     fun webPageAllowsOnlyHttpAndHttpsWithAHost() {
         assertEquals("https://example.com/x?y=1", MarkdownInline.webPage("https://example.com/x?y=1"))
-        assertEquals("HTTP://example.com", MarkdownInline.webPage("HTTP://example.com"))
+        assertEquals("http://example.com", MarkdownInline.webPage("HTTP://example.com"))
         listOf(
             "javascript:alert(1)",
             "JAVASCRIPT:alert(1)",

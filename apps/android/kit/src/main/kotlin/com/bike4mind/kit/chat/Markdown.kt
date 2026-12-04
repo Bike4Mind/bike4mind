@@ -212,7 +212,7 @@ object MarkdownInline {
             if (portAt >= 0 && !hostAndPort.substring(portAt).matches(PORT)) return null
             if (portAt >= 0) hostAndPort.substring(0, portAt) else hostAndPort
         }
-        return if (host.isEmpty()) null else target
+        return if (host.isEmpty()) null else scheme + target.substring(colon)
     }
 
     private class LinkMatch(val labelEnd: Int, val url: String, val next: Int)
