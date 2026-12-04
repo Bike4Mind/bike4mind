@@ -103,6 +103,7 @@ class RefreshHapticTest {
         show()
         pullStartsRefresh = false
         compose.runOnIdle { pull() }
+        compose.waitForIdle()
         compose.mainClock.advanceTimeBy(1_100)
         compose.waitForIdle()
 
