@@ -1,0 +1,246 @@
+import { readFile, realpath } from 'node:fs/promises';
+import { basename, sep } from 'node:path';
+import { z } from 'zod';
+import {
+  PRODUCT_MARKETING_ANGLES,
+  StudioSocialCopySchema,
+  defaultStudioTimeline,
+  type ProductMarketingAngle,
+  type StudioCompositionCreateBody,
+  type StudioDeliverable,
+  type StudioShot,
+} from '@bike4mind/common';
+import type { FilesApiClient } from '../files/FilesApiClient';
+import type { ProductionsClient } from '../productions/ProductionsClient';
+import { MAX_UPLOADS_PER_DRAFT, draftAllowed, redoAllowed } from './caps';
+import type { MarketingStore } from './MarketingStore';
+
+const MAX_SCENES = 12;
+const MAX_SCREENSHOTS_PER_SCENE = 20;
+const ASPECTS = ['9:16', '16:9'] as const;
+const COMMIT_SHA = /^[0-9a-f]{7,40}$/;
+
+const draftInputSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  angle: z.enum(PRODUCT_MARKETING_ANGLES),
+  item: z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('commit'),
+      sha: z.string().regex(COMMIT_SHA),
+      prNumber: z.number().int().positive().nullable(),
+    }),
+    z.object({ kind: z.literal('feature'), name: z.string().trim().min(1).max(200) }),
+  ]),
+  footage: z.enum(['real', 'rebuilt']),
+  scenes: z
+    .array(
+      z.object({
+        title: z.string().trim().min(1).max(200),
+        voiceLine: z.string().optional(),
+        screenshots: z.array(z.string().min(1)).max(MAX_SCREENSHOTS_PER_SCENE),
+      })
+    )
+    .min(1)
+    .max(MAX_SCENES),
+  cuts: z.array(
+    z.object({
+      aspect: z.enum(ASPECTS),
+      videoPath: z.string().min(1),
+      posterPath: z.string().min(1),
+      durationMs: z.number().int().positive(),
+    })
+  ),
+  socialCopy: StudioSocialCopySchema.required(),
+  brief: z.string().max(4000),
+});
+
+export type DraftInput = z.input<typeof draftInputSchema>;
+
+export type SaveDraftDeps = {
+  files: Pick<FilesApiClient, 'upload'>;
+  productions: Pick<ProductionsClient, 'create' | 'update'>;
+  store: Pick<MarketingStore, 'appendDraft' | 'current'>;
+  now: () => Date;
+  maxDraftsPerDay: number;
+};
+
+export type SaveDraftRun = {
+  productId: string;
+  productName: string;
+  runId: string;
+  runFolder: string;
+  supersedes?: { id: string; depth: number; note: string };
+  costCredits?: number;
+};
+
+/** A cap or a bad input stopped the save before anything was uploaded or created. */
+export class SaveDraftRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SaveDraftRefusedError';
+  }
+}
+
+const REFUSAL_TEXT = {
+  'daily-cap': 'The daily draft cap for this product is reached.',
+  'did-you-know-cap': 'This product already has its did-you-know draft for today.',
+} as const;
+
+/** The real path of `path`, which must exist and sit inside the real run folder. */
+async function pathInside(root: string, path: string): Promise<string> {
+  let real: string;
+  try {
+    real = await realpath(path);
+  } catch {
+    throw new SaveDraftRefusedError(`Refused: ${basename(path)} does not exist.`);
+  }
+  if (!real.startsWith(root + sep))
+    throw new SaveDraftRefusedError(`Refused: ${basename(path)} is outside the run folder.`);
+  return real;
+}
+
+function assertAllowed(deps: SaveDraftDeps, run: SaveDraftRun, angle: ProductMarketingAngle): void {
+  const ledger = deps.store.current().products[run.productId]?.ledger;
+  if (!ledger) throw new SaveDraftRefusedError(`Unknown marketing product: ${run.productId}`);
+  const decision = draftAllowed(ledger, deps.now(), angle, deps.maxDraftsPerDay);
+  if (!decision.ok) throw new SaveDraftRefusedError(REFUSAL_TEXT[decision.reason]);
+  if (run.supersedes && !redoAllowed(run.supersedes.depth)) {
+    throw new SaveDraftRefusedError('This draft has reached its redo limit.');
+  }
+}
+
+/**
+ * Uploads a draft's stills and cuts, creates the needs_review product_story Production and records
+ * the draft in the ledger. Caps and path/shape checks all run before the first upload; a failed
+ * upload leaves earlier uploads orphaned (FilesApiClient has no delete) but creates nothing.
+ */
+export async function saveDraft(
+  deps: SaveDraftDeps,
+  run: SaveDraftRun,
+  rawInput: DraftInput
+): Promise<{ productionId: string }> {
+  const input = draftInputSchema.parse(rawInput);
+  assertAllowed(deps, run, input.angle);
+
+  const aspects = input.cuts.map(cut => cut.aspect);
+  if (aspects.length !== ASPECTS.length || !ASPECTS.every(aspect => aspects.includes(aspect))) {
+    throw new SaveDraftRefusedError('Refused: a draft needs exactly one 9:16 cut and one 16:9 cut.');
+  }
+  const uploadCount = input.scenes.reduce((sum, scene) => sum + scene.screenshots.length, 0) + input.cuts.length * 2;
+  if (uploadCount > MAX_UPLOADS_PER_DRAFT) {
+    throw new SaveDraftRefusedError(
+      `Refused: ${uploadCount} files exceeds the ${MAX_UPLOADS_PER_DRAFT}-file limit per draft.`
+    );
+  }
+
+  const root = await realpath(run.runFolder);
+  const scenePaths = await Promise.all(
+    input.scenes.map(scene => Promise.all(scene.screenshots.map(path => pathInside(root, path))))
+  );
+  const cutPaths = await Promise.all(
+    input.cuts.map(async cut => ({
+      video: await pathInside(root, cut.videoPath),
+      poster: await pathInside(root, cut.posterPath),
+    }))
+  );
+
+  const upload = async (path: string, mimeType: string): Promise<string> => {
+    const bytes = await readFile(path);
+    return (await deps.files.upload(basename(path), mimeType, bytes, { action: 'Saving the marketing draft' })).id;
+  };
+
+  const shots: StudioShot[] = [];
+  for (const [index, scene] of input.scenes.entries()) {
+    const fileIds: string[] = [];
+    for (const path of scenePaths[index] ?? []) fileIds.push(await upload(path, 'image/png'));
+    shots.push({
+      id: `scene-${index + 1}`,
+      title: scene.title,
+      ...(scene.voiceLine === undefined ? {} : { voiceLine: scene.voiceLine }),
+      fileIds,
+      ...(fileIds[0] === undefined ? {} : { chosenFileId: fileIds[0] }),
+    });
+  }
+  const deliverables: StudioDeliverable[] = [];
+  for (const [index, cut] of input.cuts.entries()) {
+    const paths = cutPaths[index];
+    if (!paths) continue;
+    const fileId = await upload(paths.video, 'video/mp4');
+    const posterFileId = await upload(paths.poster, 'image/jpeg');
+    deliverables.push({ aspectRatio: cut.aspect, fileId, posterFileId, durationMs: cut.durationMs });
+  }
+
+  const body: StudioCompositionCreateBody = {
+    title: input.title,
+    template: 'product_story',
+    brief: { summary: input.brief },
+    shots,
+    timeline: defaultStudioTimeline('product_story'),
+    review: { status: 'needs_review' },
+    source: {
+      kind: 'repo',
+      product: run.productName,
+      ...(input.item.kind === 'commit'
+        ? { commitSha: input.item.sha, ...(input.item.prNumber === null ? {} : { prNumber: input.item.prNumber }) }
+        : {}),
+      angle: input.angle,
+      footage: input.footage,
+      runId: run.runId,
+      ...(run.supersedes ? { supersedes: run.supersedes.id } : {}),
+      ...(run.costCredits === undefined ? {} : { costCredits: run.costCredits }),
+    },
+    deliverables,
+    socialCopy: input.socialCopy,
+  };
+  const created = await deps.productions.create(body);
+
+  await deps.store.appendDraft(run.productId, {
+    productionId: created.id,
+    angle: input.angle,
+    savedAt: deps.now().toISOString(),
+    chainDepth: (run.supersedes?.depth ?? -1) + 1,
+    ...(input.item.kind === 'feature' ? { feature: input.item.name } : { commitSha: input.item.sha }),
+  });
+
+  if (run.supersedes) {
+    try {
+      await deps.productions.update(
+        run.supersedes.id,
+        { review: { status: 'rejected', note: run.supersedes.note, decidedAt: deps.now() } },
+        'Marking the earlier draft as redone'
+      );
+    } catch (error) {
+      console.warn(
+        `MARKETING: the new draft ${created.id} is saved but ${run.supersedes.id} could not be marked rejected: ${String(error)}`
+      );
+    }
+  }
+  return { productionId: created.id };
+}
+
+export type CursorDecisionInput = {
+  headSha?: string;
+  commitCandidatesNewestFirst: string[];
+  savedShas: string[];
+  skipped: { ref: string; reason: string }[];
+};
+
+/**
+ * Where the commit cursor may move after a run. Feature candidates never affect it. The cursor stops
+ * short of the oldest commit that was neither saved nor skipped with a reason, so nothing is lost.
+ */
+export function decideCursor(input: CursorDecisionInput): { cursorSha?: string } {
+  const { commitCandidatesNewestFirst: commits } = input;
+  if (commits.length === 0) return input.headSha === undefined ? {} : { cursorSha: input.headSha };
+  const handled = new Set([
+    ...input.savedShas,
+    ...input.skipped.filter(entry => entry.reason.trim().length > 0).map(entry => entry.ref),
+  ]);
+  let cursorSha: string | undefined;
+  for (let index = commits.length - 1; index >= 0; index--) {
+    const sha = commits[index];
+    if (sha === undefined || !handled.has(sha)) break;
+    cursorSha = sha;
+  }
+  return cursorSha === undefined ? {} : { cursorSha };
+}
