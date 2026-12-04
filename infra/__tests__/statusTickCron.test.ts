@@ -65,6 +65,12 @@ describe('statusTick cron', () => {
     expect(block).toMatch(/\.\.\.statusSnapshotAccess\.environment/);
   });
 
+  it('hands the tick the docs address and both site markers, empty when unset', () => {
+    expect(block).toMatch(/DOCS_URL:\s*process\.env\.DOCS_URL \|\| ''/);
+    expect(block).toMatch(/STATUS_WEBSITE_MARKER:\s*process\.env\.STATUS_WEBSITE_MARKER \|\| ''/);
+    expect(block).toMatch(/STATUS_DOCS_MARKER:\s*process\.env\.STATUS_DOCS_MARKER \|\| ''/);
+  });
+
   it('grants the tick only metric publishing in its own namespace and object writes under the snapshot prefix', () => {
     const tick = ACCESS.slice(ACCESS.indexOf('tick: ['));
     expect(tick.match(/actions:/g)).toHaveLength(2);
