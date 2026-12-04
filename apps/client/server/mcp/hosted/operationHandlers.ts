@@ -41,6 +41,7 @@ export const OPERATION_HANDLERS = {
   publishArtifact: () => import('@pages/api/v1/artifacts/[id]/publish'),
   republishArtifact: () => import('@pages/api/v1/artifacts/[id]/republish'),
   listPublishedPages: () => import('@pages/api/v1/published-pages/index'),
+  listPublishedPageCommentInbox: () => import('@pages/api/v1/published-pages/comments'),
   createPublishedPageUpload: () => import('@pages/api/v1/published-pages/uploads/index'),
   finalizePublishedPage: () => import('@pages/api/v1/published-pages/uploads/[draft_id]/finalize'),
   getPublishedPage: () => import('@pages/api/v1/published-pages/[public_id]/index'),

@@ -76,11 +76,11 @@ describe('Annotation dustbin TTL index', () => {
 });
 
 describe('Annotation comment inbox index', () => {
-  it('declares { publicId, deletedAt, updatedAt } for the cross-page inbox', async () => {
+  it('declares { publicId, deletedAt, updatedAt, _id } for the cross-page inbox', async () => {
     await Annotation.syncIndexes();
     const keys = (await Annotation.collection.indexes()).map(i => i.key);
 
-    expect(keys).toContainEqual({ publicId: 1, deletedAt: 1, updatedAt: 1 });
+    expect(keys).toContainEqual({ publicId: 1, deletedAt: 1, updatedAt: 1, _id: 1 });
   });
 });
 
