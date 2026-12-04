@@ -11,7 +11,8 @@ import {
 import type { Logger } from '@bike4mind/observability';
 import { adminAuditService, authSessionService } from '@bike4mind/services';
 import { redactAccountStripeCustomer } from '../billing/redactAccountStripeCustomer';
-import { accountDataSubject, type AccountDataSubject, type DataSubject } from '../dataSubject/dataSubject';
+import { resolveAccountDataSubject } from '../dataSubject/accountSubject';
+import type { AccountDataSubject, DataSubject } from '../dataSubject/dataSubject';
 import { erasureIdHash } from '../privacy/erasureHash';
 import { hardDeleteUser } from '../services/hardDeleteUser';
 import { systemAuditActor } from '../utils/adminAudit';
@@ -142,7 +143,11 @@ export async function completeAccountDeletion(
   };
 
   const erasure = user.deletion?.source === 'admin' ? { requestedBy: user.deletion.requestedBy ?? null } : null;
-  const subject = accountDataSubject({ id: userId, email: user.email, previousEmails: user.previousEmails });
+  const subject = await resolveAccountDataSubject({
+    id: userId,
+    email: user.email,
+    previousEmails: user.previousEmails,
+  });
 
   let deleteCommitted = false;
   try {

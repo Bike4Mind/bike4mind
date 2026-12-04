@@ -4,6 +4,7 @@ import type { MongoMemoryServer } from 'mongodb-memory-server';
 import { User } from '@bike4mind/database';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
 import { accountDataSubject, emailOnlyDataSubject, type DataSubject } from './dataSubject';
+import { resolveAccountDataSubject } from './accountSubject';
 import { accountlessSubject } from './emailSubjectRequest';
 import { SubjectErasureExecutor } from './subjectErasureExecutor';
 import { SubjectErasurePlan } from './subjectErasurePlan';
@@ -149,5 +150,31 @@ describe('accountlessSubject', () => {
 
   it('refuses a request with no usable address', async () => {
     await expect(accountlessSubject(['  '])).rejects.toThrow('at least one email address');
+  });
+});
+
+describe('resolveAccountDataSubject', () => {
+  it('keeps a released previous address only while no other account holds it', async () => {
+    const me = new mongoose.Types.ObjectId();
+    await User.collection.insertOne({
+      _id: me,
+      username: 'mover',
+      email: 'now@example.com',
+      previousEmails: ['kept@example.com', 'reclaimed@example.com', 'shared@example.com'],
+    });
+    await User.collection.insertOne({ username: 'claimant', email: 'Reclaimed@Example.com' });
+    await User.collection.insertOne({
+      username: 'sharer',
+      email: 'other@example.com',
+      previousEmails: ['shared@example.com'],
+    });
+
+    const subject = await resolveAccountDataSubject({
+      id: String(me),
+      email: 'now@example.com',
+      previousEmails: ['kept@example.com', 'reclaimed@example.com', 'shared@example.com'],
+    });
+
+    expect(subject).toEqual({ userId: String(me), emails: ['now@example.com', 'kept@example.com'] });
   });
 });

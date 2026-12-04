@@ -154,8 +154,7 @@ export class SubjectErasureExecutor {
         await lakes.updateMany({ $or: clauses }, { $currentDate: { updatedAt: true } }, { session });
       }
       const owner = this.accountId('delete a file');
-      if ((await findOrganizationFileIds([FabFile.hydrate(file)], owner)).has(String(file._id)))
-        return false;
+      if ((await findOrganizationFileIds([FabFile.hydrate(file)], owner)).has(String(file._id))) return false;
       await this.assertLease();
       const chunks = this.registry.FabFileChunk;
       if (chunks?.kind === 'viaParent' && chunks.parent === 'FabFile') {

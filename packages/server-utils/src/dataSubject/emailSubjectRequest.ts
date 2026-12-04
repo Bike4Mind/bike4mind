@@ -1,6 +1,6 @@
 import type { AdminErasureCollection } from '@bike4mind/common';
 import { User, mongoose } from '@bike4mind/database';
-import { escapeRegex } from '@bike4mind/utils/escapeRegex';
+import { accountsHoldingEmailsFilter } from './accountSubject';
 import { emailOnlyDataSubject, normaliseEmail, type DataSubject } from './dataSubject';
 import { erasureRegistry } from './erasureRegistry';
 import { assertEveryModelClassified } from './subjectMatcher';
@@ -17,14 +17,7 @@ import { SubjectRecordExport, type ExportedRecord } from './subjectRecordExport'
  */
 export async function findAccountsWithEmails(emails: readonly string[]): Promise<string[]> {
   const normalised = [...new Set(emails.map(normaliseEmail))].filter(email => email.length > 0);
-  // `email` is stored as written, in any case: a missed account would let its records be erased
-  // without it, so this one-off lookup matches case-insensitively (an index scan, not a seek).
-  // `previousEmails` is stored normalised.
-  const current = normalised.map(email => new RegExp(`^\\s*${escapeRegex(email)}\\s*$`, 'i'));
-  const accounts = await User.find(
-    { $or: [{ email: { $in: current } }, { previousEmails: { $in: normalised } }] },
-    { _id: 1 }
-  )
+  const accounts = await User.find(accountsHoldingEmailsFilter(normalised), { _id: 1 })
     .setOptions({ includeDeleted: true })
     .lean<Array<{ _id: unknown }>>();
   return accounts.map(account => String(account._id));

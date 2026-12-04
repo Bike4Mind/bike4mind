@@ -50,7 +50,8 @@ import {
   SubjectRecordExport,
   assertEveryModelClassified,
 } from '@bike4mind/server-utils/dataSubject/subjectRecordExport';
-import { accountDataSubject, type AccountDataSubject } from '@bike4mind/server-utils/dataSubject/dataSubject';
+import type { AccountDataSubject } from '@bike4mind/server-utils/dataSubject/dataSubject';
+import { resolveAccountDataSubject } from '@bike4mind/server-utils/dataSubject/accountSubject';
 import { createKeyProvider } from '@bike4mind/server-utils/memory/factCipher';
 import { createLedgerMemoryStore } from '@bike4mind/server-utils/memory/ledgerMemoryStore';
 import { EmailEvents } from '@bike4mind/server-utils/utils/eventBus';
@@ -915,7 +916,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         const zipPath = path.join(dir, 'account-data.zip');
         await buildArchive(
           zipPath,
-          accountDataSubject({ id: userId, email: user.email, previousEmails: user.previousEmails }),
+          await resolveAccountDataSubject({ id: userId, email: user.email, previousEmails: user.previousEmails }),
           forAdmin,
           storage,
           () => context.getRemainingTimeInMillis(),
