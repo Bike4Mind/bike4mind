@@ -1,0 +1,101 @@
+import { z } from 'zod';
+
+export const PRODUCT_BRAND_FILE_PATH = '.bike4mind/marketing/brand.md';
+
+export const PRODUCT_MARKETING_ANGLES = ['launch_clip', 'did_you_know', 'before_after', 'weekly_roundup'] as const;
+export type ProductMarketingAngle = (typeof PRODUCT_MARKETING_ANGLES)[number];
+
+export const PRODUCT_MARKETING_DEFAULT_MAX_DRAFTS_PER_DAY = 2;
+
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+const ENV_VAR_NAME = /^[A-Z_][A-Z0-9_]*$/;
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+// Commands run unattended, so they must be one line: no chained or injected extra lines.
+const commandSchema = z
+  .string()
+  .min(1)
+  .max(500)
+  .refine(value => !/[\r\n]/.test(value), 'Commands must be a single line');
+
+const fontFamilySchema = z.string().min(1).max(100);
+
+// Repo-relative only: it is resolved against the product repo root.
+const repoRelativePathSchema = z
+  .string()
+  .min(1)
+  .max(300)
+  .refine(
+    value => !value.startsWith('/') && !/^[a-zA-Z]:[\\/]/.test(value) && !value.split(/[\\/]/).includes('..'),
+    'Must be a path inside the repo (relative, no "..")'
+  );
+
+// Strict subset of isLocalUrl in apps/desktop/src/shared/browserUrl.ts (common cannot import Desktop); keep in sync.
+const isLocalBrandUrl = (value: string): boolean => {
+  try {
+    const { hostname } = new URL(value);
+    return LOCAL_HOSTNAMES.has(hostname) || hostname.endsWith('.localhost');
+  } catch {
+    return false;
+  }
+};
+
+const localUrlSchema = z
+  .url()
+  .refine(isLocalBrandUrl, 'run.url must be a local URL (localhost, 127.0.0.1, [::1] or *.localhost)');
+
+const loginSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('none') }),
+  z.strictObject({
+    kind: z.literal('form'),
+    path: z.string().min(1).max(300),
+    userEnv: z.string().regex(ENV_VAR_NAME, 'Name an environment variable, not a literal value'),
+    passwordEnv: z.string().regex(ENV_VAR_NAME, 'Name an environment variable, not a literal value'),
+  }),
+]);
+
+export const ProductBrandFrontmatterSchema = z.strictObject({
+  name: z.string().min(1).max(80),
+  tagline: z.string().max(200),
+  url: z.url(),
+  audience: z.string().max(500),
+  tone: z.string().max(500),
+  voice: z.strictObject({
+    voiceId: z.string().min(1).max(100),
+    model: z.string().optional(),
+    stability: z.number().min(0).max(1).optional(),
+    similarityBoost: z.number().min(0).max(1).optional(),
+  }),
+  colors: z
+    .record(z.string(), z.string().regex(HEX_COLOR, 'Colors are #RRGGBB'))
+    .refine(colors => Object.keys(colors).length <= 12, 'At most 12 colors'),
+  typography: z.strictObject({
+    headline: fontFamilySchema.optional(),
+    body: fontFamilySchema.optional(),
+    mono: fontFamilySchema.optional(),
+  }),
+  logo: repoRelativePathSchema,
+  features: z
+    .array(
+      z.strictObject({
+        name: z.string().min(1).max(100),
+        oneLiner: z.string().min(1).max(300),
+        path: repoRelativePathSchema.optional(),
+      })
+    )
+    .max(50)
+    .default([]),
+  neverSay: z.array(z.string().min(1).max(200)).max(50).default([]),
+  run: z.strictObject({
+    install: commandSchema.optional(),
+    start: commandSchema,
+    url: localUrlSchema,
+    readyPath: z.string().startsWith('/').max(300).optional(),
+    timeoutSec: z.number().int().min(5).max(600).default(120),
+  }),
+  login: loginSchema,
+  seed: z.strictObject({ command: commandSchema }),
+  cadence: z.strictObject({ maxDraftsPerDay: z.number().int().min(0).max(10) }).optional(),
+});
+
+export type ProductBrandFrontmatter = z.infer<typeof ProductBrandFrontmatterSchema>;

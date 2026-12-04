@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import { ProductBrandFrontmatterSchema } from './brandFile';
+
+const minimal = {
+  name: 'Acme Notes',
+  tagline: 'Notes that keep up',
+  url: 'https://acme.example',
+  audience: 'teams',
+  tone: 'warm, brief',
+  voice: { voiceId: 'voice_test_1' },
+  colors: { primary: '#112233' },
+  typography: { headline: 'Inter' },
+  logo: 'assets/logo.png',
+  run: { start: 'pnpm dev', url: 'http://localhost:3000' },
+  login: { kind: 'none' as const },
+  seed: { command: 'pnpm seed:demo' },
+};
+
+describe('ProductBrandFrontmatterSchema', () => {
+  it('accepts a minimal Acme Notes brand file and fills defaults', () => {
+    const result = ProductBrandFrontmatterSchema.parse(minimal);
+    expect(result.features).toEqual([]);
+    expect(result.neverSay).toEqual([]);
+    expect(result.run.timeoutSec).toBe(120);
+  });
+
+  it('refuses a run.url that is not local', () => {
+    const result = ProductBrandFrontmatterSchema.safeParse({
+      ...minimal,
+      run: { start: 'pnpm dev', url: 'http://acme.example:3000' },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.some(i => i.path.join('.') === 'run.url')).toBe(true);
+  });
+
+  it.each(['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000', 'http://app.localhost:3000'])(
+    'accepts local run.url %s',
+    url => {
+      expect(ProductBrandFrontmatterSchema.safeParse({ ...minimal, run: { start: 'pnpm dev', url } }).success).toBe(
+        true
+      );
+    }
+  );
+
+  it('refuses literal credentials: login names env vars only', () => {
+    const result = ProductBrandFrontmatterSchema.safeParse({
+      ...minimal,
+      login: { kind: 'form', path: '/login', userEnv: 'demo@acme.example', passwordEnv: 'DEMO_PASSWORD' },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.some(i => i.path.join('.') === 'login.userEnv')).toBe(true);
+  });
+
+  it('accepts a form login that names env vars', () => {
+    const result = ProductBrandFrontmatterSchema.safeParse({
+      ...minimal,
+      login: { kind: 'form', path: '/login', userEnv: 'DEMO_USER', passwordEnv: 'DEMO_PASSWORD' },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('refuses multi-line commands', () => {
+    const result = ProductBrandFrontmatterSchema.safeParse({
+      ...minimal,
+      seed: { command: 'pnpm seed\nrm -rf /' },
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('refuses unknown keys', () => {
+    expect(ProductBrandFrontmatterSchema.safeParse({ ...minimal, password: 'x' }).success).toBe(false);
+  });
+
+  it.each(['../x.png', '/etc/x.png', 'a/../../x.png'])('refuses a logo path that escapes the repo: %s', logo => {
+    expect(ProductBrandFrontmatterSchema.safeParse({ ...minimal, logo }).success).toBe(false);
+  });
+
+  it('requires typography and logo', () => {
+    const { typography: _t, logo: _l, ...rest } = minimal;
+    expect(ProductBrandFrontmatterSchema.safeParse(rest).success).toBe(false);
+  });
+
+  it('refuses a non-hex color', () => {
+    expect(ProductBrandFrontmatterSchema.safeParse({ ...minimal, colors: { primary: 'red' } }).success).toBe(false);
+  });
+});
