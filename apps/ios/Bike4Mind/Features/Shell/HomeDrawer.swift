@@ -28,7 +28,7 @@ struct HomeDrawer: View {
             .accessibilityLabel("Close menu")
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("home-drawer-scrim")
-          DrawerContent(recents: services.sessionsModel)
+          NotebookSidebarList(recents: services.sessionsModel)
             .frame(width: width)
             .frame(maxHeight: .infinity)
             .background(Tokens.Palette.sidebar.ignoresSafeArea())
@@ -81,119 +81,5 @@ struct HomeDrawer: View {
           }
         }
       }
-  }
-}
-
-private struct DrawerContent: View {
-  @Environment(AppServices.self) private var services
-  let recents: SessionsViewModel
-  private var profile: AccountProfile? { services.cachedAccountProfile }
-
-  var body: some View {
-    VStack(spacing: 0) {
-      ScrollView {
-        VStack(alignment: .leading, spacing: Tokens.Spacing.xs) {
-          row("New chat", symbol: "square.and.pencil", id: "drawer-newchat-btn") {
-            services.navigator.apply(.compose(ComposeRequest(target: .newConversation)))
-          }
-          row("Voice chat", symbol: "waveform", id: "drawer-voice-btn") {
-            services.navigator.startVoiceConversation(.newConversation)
-          }
-          row("Studio", symbol: "wand.and.stars", id: "drawer-studio-btn") { services.navigator.apply(.media) }
-          row("Brief", symbol: "text.badge.checkmark", id: "drawer-brief-btn") { services.navigator.openLatestBrief() }
-          if services.artifactsFeatureEnabled {
-            row("Artifacts", symbol: "shippingbox", id: "drawer-artifacts-btn") { services.navigator.openArtifacts() }
-          }
-          notebooks
-        }
-        .padding(.horizontal, Tokens.Spacing.s + Tokens.Spacing.xs / 2)
-        .padding(.top, Tokens.Spacing.m)
-      }
-      Rectangle().fill(Tokens.Palette.divider).frame(height: 1)
-      accountRow
-    }
-    .task { await recents.load() }
-    .task { await services.refreshAccountProfile() }
-    .task { await services.refreshArtifactsFeature() }
-  }
-
-  private var notebooks: some View {
-    VStack(alignment: .leading, spacing: Tokens.Spacing.xs) {
-      Text("Notebooks")
-        .font(Tokens.Typography.caption.weight(.semibold))
-        .foregroundStyle(Tokens.Palette.secondaryText)
-        .padding(.horizontal, Tokens.Spacing.s + Tokens.Spacing.xs)
-        .padding(.top, Tokens.Spacing.m)
-        .accessibilityAddTraits(.isHeader)
-      ForEach(recents.drawerRecents) { session in
-        Button {
-          services.navigator.openSession(session)
-        } label: {
-          Text(session.title)
-            .lineLimit(1)
-        }
-        .buttonStyle(DrawerRowStyle())
-        .accessibilityIdentifier("drawer-notebook-row")
-      }
-      row("All notebooks", symbol: "clock.arrow.circlepath", id: "drawer-all-notebooks-btn") {
-        services.navigator.apply(.sessions)
-      }
-    }
-  }
-
-  private func row(_ title: String, symbol: String, id: String, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Label(title, systemImage: symbol)
-    }
-    .buttonStyle(DrawerRowStyle())
-    .accessibilityIdentifier(id)
-  }
-
-  private var accountRow: some View {
-    Button {
-      services.navigator.apply(.settings)
-    } label: {
-      HStack(spacing: Tokens.Spacing.s) {
-        AccountAvatar(initial: profile?.initial, diameter: 36)
-        VStack(alignment: .leading, spacing: 0) {
-          Text(profile?.displayName ?? "Your account")
-            .font(Tokens.Typography.row.weight(.semibold))
-            .foregroundStyle(Tokens.Palette.primaryText)
-            .lineLimit(1)
-          if let email = profile?.email {
-            Text(email)
-              .font(Tokens.Typography.caption)
-              .foregroundStyle(Tokens.Palette.secondaryText)
-              .lineLimit(1)
-          }
-        }
-        Spacer(minLength: 0)
-      }
-      .frame(minHeight: 44)
-      .padding(.horizontal, Tokens.Spacing.m)
-      .padding(.vertical, Tokens.Spacing.s)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .accessibilityElement(children: .combine)
-    .accessibilityIdentifier("drawer-account-btn")
-  }
-}
-
-/// A drawer row styled like the web sidenav row (SidenavItem, Notebook/Sidenav/kit): body-sm ink,
-/// 12pt side padding, radius md, the web's focused background while pressed. The row keeps the
-/// 44pt iOS touch target where the web uses 36px.
-private struct DrawerRowStyle: ButtonStyle {
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .font(Tokens.Typography.row)
-      .foregroundStyle(Tokens.Palette.sidebarText)
-      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-      .padding(.horizontal, Tokens.Spacing.s + Tokens.Spacing.xs)
-      .background(
-        configuration.isPressed ? Tokens.Palette.sidebarSelected : .clear,
-        in: RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)
-      )
-      .contentShape(Rectangle())
   }
 }
