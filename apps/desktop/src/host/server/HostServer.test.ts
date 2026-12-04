@@ -13,6 +13,7 @@ import {
 import type { SkillsScope, SkillsState } from '@shared/skills';
 import { SessionEventLog } from '../../main/chat/SessionEventLog';
 import { LocalUsageService, type LocalUsageServiceDeps } from '../../main/usage/LocalUsageService';
+import type { CreateDirectoryResult } from '../fs/createDirectory';
 import { HostEventRelay } from './HostEventRelay';
 import { HostServer, pendingHostMethods, type HostServerRuntime } from './HostServer';
 
@@ -72,6 +73,11 @@ function fakeRuntime(eventLog = new SessionEventLog({ epoch: 'epoch-1' })) {
       processId === 'p1'
         ? { ok: true as const, process: { id: 'p1', sessionId, status: 'killed' } }
         : { ok: false as const, reason: 'notFound' as const }
+    ),
+    createDirectory: vi.fn(async (parent: string, name: string): Promise<CreateDirectoryResult> =>
+      name.trim() === 'app'
+        ? { ok: false, reason: 'exists', path: `${parent}/app` }
+        : { ok: true, path: `${parent}/${name.trim()}` }
     ),
     browseDirectory: vi.fn(async (path?: string) =>
       path === '/gone'
@@ -182,6 +188,8 @@ describe('HostServer', () => {
     ['request/respond', { kind: 'taskDecision', requestId: 'r1', answer: { decision: 'once' } }],
     ['background/stop', { sessionId: 's1' }],
     ['fs/browse', { path: 3 }],
+    ['fs/createDirectory', { parent: '/home/dev' }],
+    ['fs/createDirectory', { parent: '/home/dev', name: '' }],
     ['project/recent', 'all'],
     ['session/subscribe', { sessionId: 's1', after: { epoch: '', seq: 0 } }],
     ['session/unsubscribe', {}],
@@ -556,6 +564,36 @@ describe('HostServer', () => {
       data: { path: '/gone', reason: 'notFound' },
     });
     expect(hostErrorData.pathUnavailable.safeParse(error.data).success).toBe(true);
+  });
+
+  it('creates a folder, and answers a refusal with pathUnavailable and a readable message', async () => {
+    const { client, runtime } = serve();
+    const { call } = client();
+    expect(resultOf(await call('fs/createDirectory', { parent: '/home/dev', name: 'notes' }))).toEqual({
+      path: '/home/dev/notes',
+    });
+    expect(runtime.createDirectory).toHaveBeenCalledWith('/home/dev', 'notes');
+    const error = errorOf(await call('fs/createDirectory', { parent: '/home/dev', name: ' app ' }));
+    expect(error).toMatchObject({
+      code: HOST_ERROR_CODES.pathUnavailable,
+      message: '/home/dev/app already exists',
+      data: { path: '/home/dev/app', reason: 'exists' },
+    });
+  });
+
+  it.each([
+    ['invalidName', '/home/dev', '"bad" is not a valid folder name'],
+    ['notFound', '/gone', 'Cannot find /gone'],
+    ['notDirectory', '/home/dev/file.txt', '/home/dev/file.txt is not a folder'],
+    ['permissionDenied', '/home/dev/bad', 'No permission to create /home/dev/bad'],
+    ['nameTooLong', '/home/dev/bad', '/home/dev/bad is too long a path'],
+    ['readOnly', '/home/dev/bad', '/home/dev/bad is on a read-only disk'],
+    ['noSpace', '/home/dev/bad', 'No space left to create /home/dev/bad'],
+  ] as const)('answers a %s refusal with its own message', async (reason, path, message) => {
+    const { client, runtime } = serve();
+    runtime.createDirectory.mockResolvedValueOnce({ ok: false, reason, path });
+    const error = errorOf(await client().call('fs/createDirectory', { parent: '/home/dev', name: ' bad ' }));
+    expect(error).toMatchObject({ code: HOST_ERROR_CODES.pathUnavailable, message, data: { path, reason } });
   });
 
   it('serves project/recent from the runtime', async () => {
