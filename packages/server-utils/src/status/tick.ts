@@ -337,6 +337,7 @@ async function runProbePhase(args: {
     },
     external: probeEnv.external,
     mail: probeEnv.mail,
+    generationJobs: probeEnv.generationJobs,
   };
 
   const timeoutMs = Math.min(PROBE_TIMEOUT_MS, deadline - clock().getTime());

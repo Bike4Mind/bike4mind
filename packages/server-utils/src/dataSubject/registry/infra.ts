@@ -662,6 +662,7 @@ export const infraHolders = {
   },
   StatusComponent: { kind: 'noUserData', note: 'Status page component catalog.' },
   StatusComponentInterval: { kind: 'noUserData', note: 'Automatic state history of a status page component.' },
+  StatusCronHeartbeat: { kind: 'noUserData', note: 'Last start, success and failure time of each scheduled job.' },
   StatusDailyRollup: { kind: 'noUserData', note: 'Daily uptime rollup per status page component.' },
   StatusExternalTransition: { kind: 'noUserData', note: 'Availability transitions from the out-of-band check.' },
   StatusHistoryCorrection: {

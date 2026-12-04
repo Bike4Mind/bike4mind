@@ -114,6 +114,7 @@ const probeEnvironment = (): ReturnType<StatusEnvironment['probes']> => ({
   wsGatewayHealthUrl: null,
   external: null,
   mail: null,
+  generationJobs: null,
   latestIntegrationHealth: async () => null,
 });
 
