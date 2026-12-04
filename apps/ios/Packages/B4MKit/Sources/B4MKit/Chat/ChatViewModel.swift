@@ -464,7 +464,7 @@ public final class ChatViewModel {
     liveTurns.removeAll { finished.contains($0.id) || (settled.contains($0.id) && ($0.status?.isTerminal ?? true)) }
   }
 
-  private func play(_ haptic: ChatHaptic?) {
+  private func play(_ haptic: Haptic?) {
     guard let haptic else { return }
     hapticSequence += 1
     hapticTrigger = HapticTrigger(haptic: haptic, sequence: hapticSequence)
