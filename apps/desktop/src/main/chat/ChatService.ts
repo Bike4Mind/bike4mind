@@ -8492,11 +8492,13 @@ export class ChatService {
         // continued, and never holds a folder the parent did not.
         ...(parent.grantedDirectories?.length ? { grantedDirectories: [...parent.grantedDirectories] } : {}),
         origin: { parentSessionId: parent.id, depth, seedPrompt: brief },
-        // Inherit, never widen - the rule the folder grants above already follow. A child's 'full'
-        // is stamped with this launch like the parent's, so it expires on relaunch. Later changes
-        // to the parent's mode do not reach it. There is deliberately no argument on
-        // session_spawn through which a mode could be named.
-        approvalMode: parent.approvalMode,
+        // Inherit, never widen - the rule the folder grants above already follow. Read live, not
+        // from `parent`: that is the snapshot the turn started with, so a mode the user lowered
+        // mid-turn would otherwise still reach the child. A child's 'full' is stamped with this
+        // launch like the parent's, so it expires on relaunch. Later changes to the parent's mode
+        // do not reach it. There is deliberately no argument on session_spawn through which a
+        // mode could be named.
+        approvalMode: await this.deps.store.approvalMode(parent.id),
       });
       timer.lap('create');
 

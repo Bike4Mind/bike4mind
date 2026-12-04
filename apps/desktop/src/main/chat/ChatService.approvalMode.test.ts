@@ -755,6 +755,33 @@ describe('ChatService approval modes', () => {
       expect((await spawnFrom('full')).approvalMode).toBe('full');
     });
 
+    it.each([
+      ['auto', 'auto'],
+      ['ask', 'ask'],
+    ] as const)(
+      "takes the parent's mode as it is at spawn, after it was lowered mid-turn to %s",
+      async (lowered, expected) => {
+        // Orchestrate starts the child straight from the turn, with no card re-reading the parent.
+        const created = await service.createCodeSession({ directory: root, branch: '', workspace: false });
+        if (!created.ok) throw new Error(created.error);
+        await service.setApprovalMode(created.session.id, 'full');
+        await service.setSessionOrchestrate(created.session.id, true);
+        await service.send(created.session.id, 'go');
+        await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+        await service.setApprovalMode(created.session.id, lowered);
+
+        streams[0].write(toolTurn('s1', 'session_spawn', { prompt: 'do the thing', title: 'child' }));
+        streams[0].write(frame('[DONE]'));
+
+        const child = await vi.waitUntil(
+          async () =>
+            (await service.listSessions()).find(entry => entry.origin?.parentSessionId === created.session.id),
+          { timeout: 5000, interval: 10 }
+        );
+        expect(child.approvalMode).toBe(expected);
+      }
+    );
+
     it("records nothing into the remembered mode beyond the parent's own pick", async () => {
       await spawnFrom('full');
       expect(recordMode.mock.calls).toEqual([['full']]);
