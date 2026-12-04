@@ -523,15 +523,20 @@ describe('draft handling', () => {
     expect(screen.getByTestId('status-incident-states-draft-btn')).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('switches to the stored draft before publishing, so a failed publish leaves one draft', async () => {
+  it('keeps the new form open after a failed publish and retries on the same draft', async () => {
     manage();
-    let openedBeforePublish: unknown;
+    let publishAttempts = 0;
     mocks.client.post.mockImplementation((url: string) => {
       if (url === '/api/admin/status-page/incidents') {
         return Promise.resolve({ data: { incident: { ...INCIDENT, publicId: 'zzzzz99999', version: 1 } } });
       }
-      openedBeforePublish = fakeAdminRouter.search.statusIncident;
-      return Promise.reject(httpError(500, { error: 'publish failed' }));
+      publishAttempts += 1;
+      return publishAttempts === 1
+        ? Promise.reject(httpError(500, { error: 'publish failed' }))
+        : Promise.resolve({ data: { published: true, incident: { ...INCIDENT, publicId: 'zzzzz99999', version: 3 } } });
+    });
+    mocks.client.patch.mockResolvedValue({
+      data: { incident: { ...INCIDENT, publicId: 'zzzzz99999', version: 2 } },
     });
     renderTab();
     fireEvent.click(await screen.findByTestId('status-new-incident-btn'));
@@ -546,11 +551,21 @@ describe('draft handling', () => {
     fireEvent.click(within(editor).getByTestId('status-incident-publish-btn'));
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('publish failed'));
-    expect(mocks.client.post).toHaveBeenCalledWith('/api/admin/status-page/incidents/zzzzz99999/publish', {
-      version: 1,
+    expect(fakeAdminRouter.search.statusIncident).toBeUndefined();
+    expect(within(editor).getByTestId('status-incident-title-input')).toHaveValue('Sentinel title');
+
+    fireEvent.click(within(editor).getByTestId('status-incident-publish-btn'));
+
+    await waitFor(() => expect(fakeAdminRouter.search.statusIncident).toBe('zzzzz99999'));
+    expect(mocks.client.post.mock.calls.filter(([url]) => url === '/api/admin/status-page/incidents')).toHaveLength(1);
+    expect(mocks.client.patch).toHaveBeenCalledWith(
+      '/api/admin/status-page/incidents/zzzzz99999',
+      expect.objectContaining({ version: 1, title: 'Sentinel title' })
+    );
+    expect(mocks.client.post).toHaveBeenLastCalledWith('/api/admin/status-page/incidents/zzzzz99999/publish', {
+      version: 2,
       acknowledgedWarnings: [],
     });
-    expect(openedBeforePublish).toBe('zzzzz99999');
   });
 
   it('resets the draft form from the server copy on a stale write and says so', async () => {

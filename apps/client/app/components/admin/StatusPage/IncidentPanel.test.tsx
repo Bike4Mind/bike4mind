@@ -131,12 +131,27 @@ describe('IncidentPanel', () => {
     await waitFor(() =>
       expect(mocks.post).toHaveBeenCalledWith('/api/admin/status-page/incidents/abcde12345/updates', {
         version: 7,
-        status: 'monitoring',
+        status: 'investigating',
         body: 'We have a fix in place.',
         acknowledgedWarnings: [],
       })
     );
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Saved'));
+  });
+
+  it('keeps the current status on an update unless another one is picked', async () => {
+    signIn({ isAdmin: false, adminPermissions: ['status:manage'] });
+    renderPanel(incident({ status: 'identified' }));
+    write('Still working on the cause.');
+
+    fireEvent.click(screen.getByTestId('status-compose-submit'));
+
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith(
+        '/api/admin/status-page/incidents/abcde12345/updates',
+        expect.objectContaining({ status: 'identified' })
+      )
+    );
   });
 
   it('adds an internal note without a version', async () => {

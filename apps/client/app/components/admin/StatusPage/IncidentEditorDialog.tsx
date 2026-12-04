@@ -52,7 +52,7 @@ function DraftForm({
 }: {
   kind: IncidentKind;
   detail?: StatusIncidentDetail;
-  /** After a first save, moves the dialog onto the stored draft so nothing is created twice. */
+  /** Once a new draft is saved or published, moves the dialog onto the stored copy. */
   onContinue: (id: string) => void;
   onStale: () => void;
 }) {
@@ -64,6 +64,8 @@ function DraftForm({
   const [fresh, setFresh] = useState<StatusIncidentRow | null>(null);
   const incident = fresh && stored && fresh.version > stored.version ? fresh : stored;
   const [baseVersion, setBaseVersion] = useState(stored?.version);
+  // A draft this form created whose publish did not go through: a retry updates it, never creates another.
+  const [createdId, setCreatedId] = useState<string | null>(null);
 
   const [title, setTitle] = useState(incident?.title ?? '');
   const [body, setBody] = useState(incident?.updates?.[0]?.body ?? '');
@@ -172,20 +174,22 @@ function DraftForm({
 
   const save = async (publish: boolean) => {
     try {
-      const saved = incident
+      const storedId = incident?.publicId ?? createdId;
+      const saved = storedId
         ? (
             await write.mutateAsync({
               method: 'PATCH',
-              path: `/incidents/${incident.publicId}`,
+              path: `/incidents/${storedId}`,
               body: { version: baseVersion, ...payload() },
             })
           ).incident
         : (await write.mutateAsync({ method: 'POST', path: '/incidents', body: { kind, ...payload() } })).incident;
       if (!saved) return;
       setBaseVersion(saved.version);
-      if (!incident) onContinue(saved.publicId);
+      if (!incident) setCreatedId(saved.publicId);
       if (!publish) {
         toast.success('Draft saved');
+        if (!incident) onContinue(saved.publicId);
         return;
       }
       const response = await write.mutateAsync({
@@ -194,6 +198,7 @@ function DraftForm({
         body: { version: saved.version, acknowledgedWarnings },
       });
       announceWrite(response, maintenance ? 'Maintenance published' : 'Incident published');
+      if (!incident) onContinue(saved.publicId);
     } catch (error) {
       handleFailure(error);
     }

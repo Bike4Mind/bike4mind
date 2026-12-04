@@ -207,7 +207,12 @@ function Compose({
   const [pickedMode, setMode] = useState<ComposeMode>(modes[0].id as ComposeMode);
   const mode = (modes.some(tab => tab.id === pickedMode) ? pickedMode : modes[0].id) as ComposeMode;
   const [body, setBody] = useState('');
-  const [status, setStatus] = useState<IncidentStatus>(maintenance ? 'scheduled' : 'monitoring');
+  const [pickedStatus, setPickedStatus] = useState<IncidentStatus | null>(null);
+  // An update keeps the incident's current status unless the admin picks another one.
+  const currentOpenStatus = (OPEN_STATUSES as readonly string[]).includes(incident.status)
+    ? incident.status
+    : 'investigating';
+  const status: IncidentStatus = maintenance ? 'scheduled' : (pickedStatus ?? currentOpenStatus);
   const [reopenStatus, setReopenStatus] = useState<(typeof OPEN_STATUSES)[number]>('investigating');
   const [impact, setImpact] = useState<OverallImpact | ''>('');
   const [editedAffected, setEditedAffected] = useState<AffectedComponents | null>(null);
@@ -299,6 +304,7 @@ function Compose({
       setExtendEnd('');
       setImpact('');
       setEditedAffected(null);
+      setPickedStatus(null);
     } catch (error) {
       const failure = classifyStatusWriteError(error);
       if (failure.kind === 'cancelled') return;
@@ -365,7 +371,7 @@ function Compose({
                     <FormLabel>Status</FormLabel>
                     <Select
                       value={status}
-                      onChange={(_, next) => next && setStatus(next)}
+                      onChange={(_, next) => next && setPickedStatus(next)}
                       slotProps={{ button: { 'data-testid': 'status-update-status' } }}
                     >
                       {OPEN_STATUSES.map(option => (
