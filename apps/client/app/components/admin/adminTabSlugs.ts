@@ -121,6 +121,7 @@ const ADMIN_TAB_TO_SLUG: Readonly<Record<Exclude<AdminTab, RetiredTab>, string>>
   [AdminTab.Tutorials]: 'tutorials',
   [AdminTab.AiOperations]: 'ai-operations',
   [AdminTab.Roles]: 'roles',
+  [AdminTab.StatusPage]: 'status-page',
 };
 
 // Retired tabs now live in sections of other pages; their old slugs stay as redirects, and in-app links resolve here.
