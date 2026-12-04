@@ -7,12 +7,15 @@ import com.bike4mind.kit.sessions.QuestStatus
 
 /**
  * The app's haptic vocabulary, named by what happened rather than by the platform effect that plays it; the app maps
- * each to a HapticFeedbackType. Twin of apps/ios B4MKit Feedback/Haptic.swift and Chat/ChatHaptic.swift.
+ * each to a HapticFeedbackType. Twin of the iOS vocabulary; [turn] mirrors ChatHaptic.transition in
+ * apps/ios/Packages/B4MKit/Sources/B4MKit/Chat/ChatHaptic.swift.
  */
 enum class Haptic {
     TAP, STARTED, NEEDS_ATTENTION, FINISHED, FAILED;
 
     companion object {
+        private const val ERROR_TYPE = "error"
+
         /** An approval answered here finishes; a failure the user can act on fails; a settled one stays silent. */
         fun approval(old: ApprovalCardState?, new: ApprovalCardState?): Haptic? = when (new) {
             is ApprovalCardState.Answered -> FINISHED.takeIf { old !is ApprovalCardState.Answered }
@@ -23,13 +26,11 @@ enum class Haptic {
             ApprovalCardState.Open, is ApprovalCardState.Submitting, null -> null
         }
 
-        /**
-         * The edge a turn crossed between two snapshots; a repeated snapshot crosses none. A new pending action wins
-         * over the terminal edge because the server parks actions on done quests.
-         */
+        /** The edge a turn crossed between two snapshots; a repeated snapshot crosses none. Order matches iOS. */
         fun turn(old: Quest?, new: Quest): Haptic? = when {
-            new.pendingAction != null && new.pendingAction != old?.pendingAction -> NEEDS_ATTENTION
             new.status.isTerminal && old?.status?.isTerminal != true -> if (new.failed) FAILED else FINISHED
+            new.type == ERROR_TYPE && old?.type != ERROR_TYPE -> FAILED
+            new.pendingAction != null && new.pendingAction != old?.pendingAction -> NEEDS_ATTENTION
             new.status == QuestStatus.RUNNING && old?.status != QuestStatus.RUNNING -> STARTED
             else -> null
         }

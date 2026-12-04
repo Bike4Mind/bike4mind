@@ -64,8 +64,24 @@ class HapticTest {
         assertNull(Haptic.turn(quest(QuestStatus.RUNNING, pendingAction = action), quest(QuestStatus.RUNNING, pendingAction = action)))
         val next = action.copy(requestedAtMs = 2_000)
         assertEquals(Haptic.NEEDS_ATTENTION, Haptic.turn(quest(QuestStatus.RUNNING, pendingAction = action), quest(QuestStatus.RUNNING, pendingAction = next)))
-        assertEquals(Haptic.NEEDS_ATTENTION, Haptic.turn(quest(QuestStatus.RUNNING), quest(QuestStatus.DONE, pendingAction = action)))
+        assertEquals(Haptic.NEEDS_ATTENTION, Haptic.turn(quest(QuestStatus.DONE), quest(QuestStatus.DONE, pendingAction = action)))
         assertNull(Haptic.turn(quest(QuestStatus.DONE, pendingAction = action), quest(QuestStatus.DONE)))
+    }
+
+    @Test
+    fun theTerminalEdgeWinsOverANewPendingAction() {
+        assertEquals(Haptic.FINISHED, Haptic.turn(quest(QuestStatus.RUNNING), quest(QuestStatus.DONE, pendingAction = action)))
+    }
+
+    @Test
+    fun aTurnTurningIntoAnErrorFailsOnce() {
+        assertEquals(Haptic.FAILED, Haptic.turn(quest(QuestStatus.RUNNING), quest(QuestStatus.RUNNING, type = "error")))
+        assertEquals(Haptic.FAILED, Haptic.turn(null, quest(QuestStatus.PENDING, type = "error")))
+        assertNull(Haptic.turn(quest(QuestStatus.RUNNING, type = "error"), quest(QuestStatus.RUNNING, type = "error")))
+        assertEquals(
+            Haptic.FAILED,
+            Haptic.turn(quest(QuestStatus.RUNNING), quest(QuestStatus.RUNNING, type = "error", pendingAction = action)),
+        )
     }
 
     @Test

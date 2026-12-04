@@ -32,13 +32,14 @@ class RefreshHapticTest {
     private val haptics = RecordingHaptics()
     private var refreshing by mutableStateOf(false)
     private var failed by mutableStateOf(false)
+    private var pullStartsRefresh = true
     private lateinit var pull: () -> Unit
 
     private fun show(initiallyRefreshing: Boolean = false) {
         refreshing = initiallyRefreshing
         compose.setContent {
             CompositionLocalProvider(LocalHapticFeedback provides haptics) {
-                pull = rememberRefreshHaptic(refreshing, failed) { refreshing = true }
+                pull = rememberRefreshHaptic(refreshing, failed) { if (pullStartsRefresh) refreshing = true }
             }
         }
         compose.waitForIdle()
@@ -95,5 +96,20 @@ class RefreshHapticTest {
         settle()
 
         assertEquals(listOf(HapticFeedbackType.Confirm), haptics.played)
+    }
+
+    @Test
+    fun aPullThatNeverStartsARefreshDisarms() {
+        show()
+        pullStartsRefresh = false
+        compose.runOnIdle { pull() }
+        compose.mainClock.advanceTimeBy(1_100)
+        compose.waitForIdle()
+
+        compose.runOnIdle { refreshing = true }
+        compose.waitForIdle()
+        settle()
+
+        assertEquals(emptyList<HapticFeedbackType>(), haptics.played)
     }
 }

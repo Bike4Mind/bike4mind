@@ -70,11 +70,18 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onQueued: () -> Uni
     var chosen by rememberSaveable { mutableStateOf(NEW_CHAT) }
     var note by rememberSaveable { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
+    // Saveable so a rotation during the acknowledgement still finishes instead of offering the form again.
+    var queued by rememberSaveable { mutableStateOf(false) }
     var readFailed by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val sentMessage = stringResource(R.string.share_sending)
     val attached = stringResource(R.string.capture_attached_message, content.files.joinToString(", ") { it.name })
 
+    LaunchedEffect(queued) {
+        if (!queued) return@LaunchedEffect
+        withTimeoutOrNull(SENT_ACK_MS) { snackbar.showSnackbar(sentMessage) }
+        onDone()
+    }
     LaunchedEffect(graph) {
         graph.session.restore()
         restored = true
@@ -106,7 +113,7 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onQueued: () -> Uni
                 actions = {
                     TextButton(
                         modifier = Modifier.testTag("share-send-btn"),
-                        enabled = signedIn && !sending && !content.isEmpty,
+                        enabled = signedIn && !sending && !queued && !content.isEmpty,
                         onClick = {
                             sending = true
                             readFailed = false
@@ -128,8 +135,7 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onQueued: () -> Uni
                                     return@launch
                                 }
                                 onQueued()
-                                withTimeoutOrNull(SENT_ACK_MS) { snackbar.showSnackbar(sentMessage) }
-                                onDone()
+                                queued = true
                             }
                         },
                     ) { Text(stringResource(R.string.share_send)) }
