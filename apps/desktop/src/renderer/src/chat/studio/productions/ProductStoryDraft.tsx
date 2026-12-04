@@ -61,11 +61,12 @@ function DeliverablePlayer({
           poster={poster.status === 'ready' ? poster.media.url : undefined}
           controls
           preload="metadata"
+          aria-label={`${deliverable.aspectRatio} cut`}
           sx={{
             width: '100%',
             maxHeight: vertical ? 420 : 320,
             borderRadius: studioRadius('md'),
-            bgcolor: '#000',
+            bgcolor: studioColor('sunken'),
           }}
           data-testid={testId}
         />
@@ -326,9 +327,13 @@ export function ProductStoryDraft({
   /** Called after a decision lands, so the lists can reload their review counts. */
   onDecided?: () => void;
 }) {
-  const deliverables = ASPECT_ORDER.flatMap(aspectRatio =>
-    detail.deliverables.filter(deliverable => deliverable.aspectRatio === aspectRatio)
-  );
+  // 9:16 then 16:9, then any other cut in its stored order: an unexpected aspect is shown, never dropped.
+  const deliverables = [
+    ...ASPECT_ORDER.flatMap(aspectRatio =>
+      detail.deliverables.filter(deliverable => deliverable.aspectRatio === aspectRatio)
+    ),
+    ...detail.deliverables.filter(deliverable => !ASPECT_ORDER.includes(deliverable.aspectRatio)),
+  ];
   const status = detail.review?.status;
 
   return (

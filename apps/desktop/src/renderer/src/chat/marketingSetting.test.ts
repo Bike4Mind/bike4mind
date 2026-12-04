@@ -74,6 +74,17 @@ describe('useMarketingExperiment', () => {
     expect(result.current[2]).toBe('Could not change this setting. Sign in first.');
   });
 
+  it('ignores an initial state reply that arrives after a pushed state', async () => {
+    let resolveReply: (state: MarketingState) => void = () => undefined;
+    bridge.state.mockReturnValue(new Promise<MarketingState>(resolve => (resolveReply = resolve)));
+    await mount();
+
+    await act(async () => pushed?.(stateOf(true)));
+    await act(async () => resolveReply(stateOf(false)));
+
+    expect(result.current[0]).toBe(true);
+  });
+
   it('unsubscribes from pushed state on unmount', async () => {
     await mount();
     expect(unsubscribe).not.toHaveBeenCalled();

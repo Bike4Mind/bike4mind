@@ -10,6 +10,7 @@ import { Composer } from './Composer';
 import { useCostDisplayPreference } from './costDisplay';
 import { DEFAULT_WATCH_PREFERENCES } from '@shared/watch';
 import { localHostConnections } from '../__fixtures__/chatBackedHostBridge';
+import { marketingBridgeOff } from '../__fixtures__/marketingBridge';
 
 vi.mock('./PermissionsSettings', () => ({
   PermissionsSettings: () => null,
@@ -116,6 +117,7 @@ describe('developer dollar cost preference', () => {
     // The Advanced page (dollar costs, worktrees) and the rest of the screen read their state from main.
     vi.stubGlobal('b4m', {
       host: localHostConnections(),
+      marketing: marketingBridgeOff(),
       watch: {
         getPreferences: async () => DEFAULT_WATCH_PREFERENCES,
         setPreferences: async () => DEFAULT_WATCH_PREFERENCES,

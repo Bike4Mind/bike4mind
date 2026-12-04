@@ -130,11 +130,27 @@ describe('ProductStoryDraft', () => {
     expect(vertical.controls).toBe(true);
     expect(vertical.autoplay).toBe(false);
     expect(wide.getAttribute('src')).toBe(`b4m-media://${FILE_WIDE}`);
+    expect(vertical.getAttribute('aria-label')).toBe('9:16 cut');
+    expect(wide.getAttribute('aria-label')).toBe('16:9 cut');
 
     expect(find('product-draft-copy-instagram')).toBeNull();
     await click('product-draft-copy-x');
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('Acme Notes now syncs.');
     expect(el('product-draft-copy-x').textContent).toBe('Copied');
+  });
+
+  it('shows a cut of another aspect after the 9:16 and 16:9 cuts', async () => {
+    const square = 'a'.repeat(24);
+    const base = draft();
+    await mount(
+      draft({
+        deliverables: [{ aspectRatio: '1:1', fileId: square, durationMs: 18_000 }, ...base.deliverables],
+      })
+    );
+
+    const players = [...document.querySelectorAll('video')].map(video => video.getAttribute('aria-label'));
+    expect(players).toEqual(['9:16 cut', '16:9 cut', '1:1 cut']);
+    expect((el('product-draft-player-1x1') as HTMLVideoElement).getAttribute('src')).toBe(`b4m-media://${square}`);
   });
 
   it('shows an error, never throws, when the clipboard refuses', async () => {

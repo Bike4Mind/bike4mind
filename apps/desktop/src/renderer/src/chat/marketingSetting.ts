@@ -15,11 +15,16 @@ export function useMarketingExperiment(): [enabled: boolean, toggle: () => void,
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
+    // A push is newer than the initial reply, which may still be in flight (as in useMarketing).
+    let pushed = false;
     void window.b4m.marketing
       .state()
-      .then(state => live && setEnabled(state.experimentEnabled))
+      .then(state => live && !pushed && setEnabled(state.experimentEnabled))
       .catch((failure: unknown) => live && setError(`Could not load this setting. ${ipcErrorDetail(failure)}`));
-    const off = window.b4m.marketing.onState(state => live && setEnabled(state.experimentEnabled));
+    const off = window.b4m.marketing.onState(state => {
+      pushed = true;
+      if (live) setEnabled(state.experimentEnabled);
+    });
     return () => {
       live = false;
       off();
