@@ -43,6 +43,7 @@ import { useSessionHost } from '../host/sessionHost';
 import { useHostSendBlock } from '../host/useHostSendBlock';
 import { LocalCopyDialog } from './LocalCopyDialog';
 import { useOnline } from './useOnline';
+import { ApprovedForYouMenu } from './ApprovedForYouMenu';
 import { HostComposerChip } from './HostBadge';
 import { sessionHostMemory } from '../host/sessionHostMemory';
 import { servingHostIds, useHostEntries } from '../host/hostRegistry';
@@ -62,6 +63,7 @@ import { BlankChat, BlankChatGreeting } from './BlankChat';
 import { SkillMarketPanel } from './SkillMarketPanel';
 import { BackgroundTaskChip, BackgroundTaskPanel } from './BackgroundTaskPanel';
 import { readPanelFlag, spawnedSessions, writePanelFlag } from './backgroundTasks';
+import { AmbientGlowPrompt } from './AmbientGlowPrompt';
 import { BrowserPane } from './BrowserPane';
 import { SimulatorPane } from './SimulatorPane';
 import { ModelPane, type PartEditTurn } from './ModelPane';
@@ -165,7 +167,7 @@ import { canHoldWorktree, worktreeByDefault } from './worktreeDefault';
 import { presentReply } from './codeStream';
 import { seedOnArrival } from './firstRunSeed';
 import { readLastSession, restoreGate, useLastSession } from './lastSession';
-import { launchPlace, resolveLaunch, useFirstLaunchPlace } from './rail/launchPlace';
+import { launchPlace, resolveLaunch, useFirstLaunchPlace, type LaunchRequest } from './rail/launchPlace';
 import { newSessionInProject } from './newSessionInProject';
 import { isSessionDraft, useSessionDraft } from './useSessionDraft';
 import { roundsOf } from './replyRounds';
@@ -221,6 +223,7 @@ import { useClaudeImport } from './ClaudeImportSettings';
 import { useNewChatRequests } from '../appMenu/newChatRequests';
 import type { ClaudeImportKind } from '@shared/claudeImport';
 import { ipcErrorDetail } from './ipcErrorDetail';
+import { AMBIENT_WASH, ambientGlow, EMPTY_STATE_ATTRIBUTE, useAmbientGlow } from '../ambientGlow';
 
 /** How long the orchestrator's "Read the report" keeps the summary highlighted (ms). */
 const REPORT_HIGHLIGHT_MS = 2400;
@@ -326,6 +329,7 @@ export function ChatShell({
   onOpenImportSettings,
   updateNotice,
   studio: suppliedStudio,
+  launch: launchRequest,
 }: {
   auth?: AuthState | null;
   account?: AccountStrip;
@@ -334,11 +338,17 @@ export function ChatShell({
   /** Settings > Import, scrolled to one source; the sidebar's sync hints are shown only with it. */
   onOpenImportSettings?: (focus: ClaudeImportKind) => void;
   studio?: StudioController;
+  /** A place or screen another route asked for (Settings' rail); read once, at mount. */
+  launch?: LaunchRequest;
 }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [placeMemory] = useState(readPlaceMemory);
   const [launch] = useState(() =>
-    resolveLaunch({ preference: launchPlace(), memory: placeMemory, lastSession: readLastSession() })
+    resolveLaunch({
+      preference: launchRequest?.place ?? launchPlace(),
+      memory: placeMemory,
+      lastSession: readLastSession(),
+    })
   );
   const remembered = launch.session;
   // The session to restore and the open one are fetched even when no loaded page holds them.
@@ -525,7 +535,8 @@ export function ChatShell({
   const needsYou = useMemo(() => needsYouBadgeCount(statuses, sessions), [statuses, sessions]);
   const board = useMemo(() => agentsBoard(sessions, statuses, unreadReplies), [sessions, statuses, unreadReplies]);
   const [collapsed, setCollapsed] = useState(false);
-  const [screen, setScreen] = useState<ChatScreen>('conversation');
+  const glow = useAmbientGlow();
+  const [screen, setScreen] = useState<ChatScreen>(launchRequest?.screen ?? 'conversation');
   useEffect(() => {
     if (!draftActive || screen !== 'conversation' || sessionDraft.session?.mode !== mode) {
       sessionDraft.discard();
@@ -2071,7 +2082,12 @@ export function ChatShell({
                           This conversation's messages show here once its host is connected again.
                         </Typography>
                       ) : initialCodeSetup ? (
-                        <Box sx={{ width: '100%', maxWidth: 420, minWidth: 0 }} data-testid="chat-code-workspace-setup">
+                        <Box
+                          sx={{ width: '100%', maxWidth: 420, minWidth: 0 }}
+                          {...{ [EMPTY_STATE_ATTRIBUTE]: true }}
+                          data-testid="chat-code-workspace-setup"
+                        >
+
                           <Typography level="title-sm" sx={{ mb: 1.5 }}>
                             Set up this workspace
                           </Typography>
@@ -2167,7 +2183,7 @@ export function ChatShell({
 
   return (
     <Box
-      sx={chatShellRootSx}
+      sx={{ ...chatShellRootSx, ...(glow && { backgroundImage: AMBIENT_WASH }) }}
       {...drop.handlers}
       data-testid="chat-shell"
       onFocusCapture={event => {
@@ -2468,6 +2484,9 @@ export function ChatShell({
                     },
                   }}
                 >
+                  {conversation.session && activeHost === LOCAL_HOST_ID && (
+                    <ApprovedForYouMenu messages={conversation.messages} />
+                  )}
                   {loop && (!panelShown || panelPrefs.collapsed.has('background')) && (
                     <Box
                       role="status"
@@ -2589,6 +2608,7 @@ export function ChatShell({
                   '&:has([data-agent-details-open="true"]) > [data-scene-conversation]': {
                     visibility: 'hidden',
                   },
+                  ...(glow && { [`&:has([${EMPTY_STATE_ATTRIBUTE}])`]: { backgroundImage: ambientGlow() } }),
                 }}
               >
                 {orchestratorShown && (
@@ -3192,6 +3212,7 @@ export function ChatShell({
           agentTurn={turnOpen}
         />
       )}
+      {screen === 'conversation' && <AmbientGlowPrompt />}
     </Box>
   );
 }

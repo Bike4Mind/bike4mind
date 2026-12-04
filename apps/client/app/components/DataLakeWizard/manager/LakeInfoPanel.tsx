@@ -6,6 +6,12 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Dropdown,
+  ListDivider,
+  ListItemDecorator,
+  Menu,
+  MenuButton,
+  MenuItem,
   Modal,
   ModalDialog,
   Tooltip,
@@ -25,6 +31,7 @@ import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
+import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import { TREE_SCROLL_SX } from '@client/app/components/datalake/treeChrome';
 import {
   useArchiveDataLake,
@@ -207,6 +214,173 @@ export function LakeInfoPanel({
     current: 'Memory profile is up to date',
   };
 
+  // Everything past the three primary actions lives under More: setup, lifecycle, then maintenance.
+  // Visibility gates match the standalone buttons these items replaced.
+  const setupItems = lake.canManage
+    ? [
+        <MenuItem
+          key="addexisting"
+          data-testid={`datalake-addexisting-btn-${lake.id}`}
+          onClick={() => setAddExistingOpen(true)}
+        >
+          <ListItemDecorator>
+            <AddIcon sx={{ fontSize: 16 }} />
+          </ListItemDecorator>
+          {t('file_browser.add_existing_title', 'Add existing files')}
+        </MenuItem>,
+        <Tooltip key="research" title="Set up searches that find new sources for this lake" size="sm" placement="left">
+          <MenuItem
+            aria-label={`Research for ${lake.name}`}
+            data-testid={`datalake-research-btn-${lake.id}`}
+            onClick={onOpenResearch}
+          >
+            <ListItemDecorator>
+              <TravelExploreIcon sx={{ fontSize: 16 }} />
+            </ListItemDecorator>
+            Research
+          </MenuItem>
+        </Tooltip>,
+        <Tooltip key="access" title="See who can access this lake, and who has read it" size="sm" placement="left">
+          <MenuItem data-testid={`datalake-access-btn-${lake.id}`} onClick={onOpenAccess}>
+            <ListItemDecorator>
+              <PeopleOutlineIcon sx={{ fontSize: 16 }} />
+            </ListItemDecorator>
+            Access
+          </MenuItem>
+        </Tooltip>,
+      ]
+    : [];
+  const lifecycleItems = lake.canManage
+    ? [
+        // Draft is excluded from grounding until an owner or admin explicitly takes it live - adding
+        // files no longer does this as a side effect. Matches promoteDataLake and activateIfDraft's
+        // `$in: ['draft', null]`.
+        isDraftLake(lake) && (
+          <Tooltip key="promote" title="Go live so this lake starts grounding answers" size="sm" placement="left">
+            <MenuItem
+              color="success"
+              data-testid={`datalake-promote-btn-${lake.id}`}
+              disabled={promoteLake.isPending}
+              onClick={() => promoteLake.mutate(lake.id)}
+            >
+              <ListItemDecorator>
+                <PublishOutlinedIcon sx={{ fontSize: 16 }} />
+              </ListItemDecorator>
+              Go live
+            </MenuItem>
+          </Tooltip>
+        ),
+        lake.status === 'active' && (
+          <Tooltip
+            key="demote"
+            title="Move back to draft - stops this lake from grounding answers"
+            size="sm"
+            placement="left"
+          >
+            <MenuItem data-testid={`datalake-demote-btn-${lake.id}`} onClick={() => setDemoteConfirmOpen(true)}>
+              <ListItemDecorator>
+                <UnpublishedOutlinedIcon sx={{ fontSize: 16 }} />
+              </ListItemDecorator>
+              Move back to draft
+            </MenuItem>
+          </Tooltip>
+        ),
+        <Tooltip key="archive" title="Archive (restorable from the manager home)" size="sm" placement="left">
+          <MenuItem
+            color="warning"
+            data-testid={`datalake-archive-btn-${lake.id}`}
+            disabled={archiveLake.isPending}
+            onClick={() => archiveLake.mutate(lake.id, { onSuccess: onArchived })}
+          >
+            <ListItemDecorator>
+              <ArchiveOutlinedIcon sx={{ fontSize: 16 }} />
+            </ListItemDecorator>
+            Archive
+          </MenuItem>
+        </Tooltip>,
+      ].filter(Boolean)
+    : [];
+  // Rebuild passages, Re-embed and Converge are gated on canRebuild, a NARROWER flag than canManage:
+  // a fallback (built-in) lake has no document (canManage is always false for it) but can still be
+  // rebuilt by an admin, while the canManage items above would 400 on it.
+  const maintenanceItems = [
+    // Shown only when the lake has legacy oversized-chunk files to repair.
+    lake.canRebuild && underChunkedCount > 0 && (
+      <Tooltip
+        key="rebuild"
+        title="Re-chunk files stored as oversized passages into retrieval-sized ones. Runs in bounded waves; safe to repeat until zero."
+        size="sm"
+        placement="left"
+      >
+        <MenuItem
+          color="primary"
+          data-testid={`datalake-rebuild-passages-btn-${lake.id}`}
+          disabled={rechunk.isPending}
+          onClick={() => rechunk.mutate(undefined)}
+        >
+          <ListItemDecorator>
+            <AutoFixHighIcon sx={{ fontSize: 16 }} />
+          </ListItemDecorator>
+          Rebuild passages
+        </MenuItem>
+      </Tooltip>
+    ),
+    // Re-embed for search: same bounded-wave door as Rebuild passages, but repairs vector SPACE rather
+    // than passage SIZE, and a lake can need one without the other. The only completely silent lake
+    // defect: the files are healthy on every chip, and retrieval drops them with no error.
+    lake.canRebuild && staleEmbeddingSpaceCount > 0 && (
+      <Tooltip
+        key="reembed"
+        title={
+          `${staleEmbeddingSpaceCount} file(s) in this lake were embedded with a previous model, so search ` +
+          'cannot compare them against anything and leaves them out entirely. Re-embedding puts them back ' +
+          'in reach; they are unsearchable while it runs. Bounded waves, safe to repeat until zero.'
+        }
+        size="sm"
+        placement="left"
+      >
+        <MenuItem
+          color="warning"
+          data-testid={`datalake-reembed-space-btn-${lake.id}`}
+          disabled={rechunk.isPending}
+          onClick={() => rechunk.mutate({ select: 'stale-embedding-space' })}
+        >
+          <ListItemDecorator>
+            <AutoFixHighIcon sx={{ fontSize: 16 }} />
+          </ListItemDecorator>
+          Re-embed for search ({staleEmbeddingSpaceCount})
+        </MenuItem>
+      </Tooltip>
+    ),
+    // Converge to policy: only for a lake with an EXPLICIT chunk policy and something measurably off
+    // it. An `inherited` lake is measured and reported by health but never repaired.
+    canConverge && (
+      <Tooltip
+        key="converge"
+        title={
+          `Re-chunk ${convergeWaveSize} file(s) to this lake's declared passage target of ` +
+          `${convergencePlan?.policy.requiredTarget} tokens. They are unsearchable until re-indexing ` +
+          'completes. Runs in bounded waves; safe to repeat.'
+        }
+        size="sm"
+        placement="left"
+      >
+        <MenuItem
+          color="primary"
+          data-testid={`datalake-converge-policy-btn-${lake.id}`}
+          disabled={converge.isPending}
+          onClick={() => (convergencePlan?.requiresConfirmation ? setConvergeConfirmOpen(true) : converge.mutate({}))}
+        >
+          <ListItemDecorator>
+            <AutoFixHighIcon sx={{ fontSize: 16 }} />
+          </ListItemDecorator>
+          Converge to policy ({convergeWaveSize})
+        </MenuItem>
+      </Tooltip>
+    ),
+  ].filter(Boolean);
+  const moreMenuGroups = [setupItems, lifecycleItems, maintenanceItems].filter(group => group.length > 0);
+
   return (
     <Box
       data-testid="datalake-manager-lakeinfo"
@@ -230,7 +404,10 @@ export function LakeInfoPanel({
             <LakeSourceConnectActions key={lake.id} lake={lake} />
           </Box>
         )}
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 1, mb: 1 }}>
+        <Box
+          data-testid={`datalake-lakeinfo-actions-${lake.id}`}
+          sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 1, mb: 1 }}
+        >
           {/* Start chat is available to ANY user who can reach the lake (not manage-gated; draft
               lakes confirm first): it opens a session scoped to this lake, applying the lake's preferred prompt server-side.
               Minimal placement for now - see useStartChatWithLake's note; polish is a design follow-up. */}
@@ -264,17 +441,6 @@ export function LakeInfoPanel({
               </Button>
               <Button
                 size="sm"
-                variant="soft"
-                color="primary"
-                startDecorator={<AddIcon sx={{ fontSize: 16 }} />}
-                data-testid={`datalake-addexisting-btn-${lake.id}`}
-                onClick={() => setAddExistingOpen(true)}
-                sx={{ flexShrink: 0, fontSize: '13px' }}
-              >
-                {t('file_browser.add_existing_title', 'Add existing files')}
-              </Button>
-              <Button
-                size="sm"
                 variant="outlined"
                 color="neutral"
                 startDecorator={<SettingsOutlinedIcon sx={{ fontSize: 16 }} />}
@@ -285,20 +451,6 @@ export function LakeInfoPanel({
               >
                 Settings
               </Button>
-              <Tooltip title="Set up searches that find new sources for this lake" size="sm">
-                <Button
-                  size="sm"
-                  variant="outlined"
-                  color="neutral"
-                  startDecorator={<TravelExploreIcon sx={{ fontSize: 16 }} />}
-                  aria-label={`Research for ${lake.name}`}
-                  data-testid={`datalake-research-btn-${lake.id}`}
-                  onClick={onOpenResearch}
-                  sx={{ flexShrink: 0, fontSize: '13px' }}
-                >
-                  Research
-                </Button>
-              </Tooltip>
               {!!lake.pendingProposalCount && (
                 <Button
                   size="sm"
@@ -311,67 +463,6 @@ export function LakeInfoPanel({
                   {`${sourceCount(lake.pendingProposalCount)} to review`}
                 </Button>
               )}
-              <Tooltip title="See who can access this lake, and who has read it" size="sm">
-                <Button
-                  size="sm"
-                  variant="outlined"
-                  color="neutral"
-                  startDecorator={<PeopleOutlineIcon sx={{ fontSize: 16 }} />}
-                  data-testid={`datalake-access-btn-${lake.id}`}
-                  onClick={onOpenAccess}
-                  sx={{ flexShrink: 0, fontSize: '13px' }}
-                >
-                  Access
-                </Button>
-              </Tooltip>
-              {/* Draft is excluded from grounding until an owner or admin explicitly takes it live
-                  - adding files no longer does this as a side effect. Matches promoteDataLake and
-                  activateIfDraft's `$in: ['draft', null]`. */}
-              {isDraftLake(lake) && (
-                <Tooltip title="Go live so this lake starts grounding answers" size="sm">
-                  <Button
-                    size="sm"
-                    variant="soft"
-                    color="success"
-                    startDecorator={<PublishOutlinedIcon sx={{ fontSize: 16 }} />}
-                    data-testid={`datalake-promote-btn-${lake.id}`}
-                    loading={promoteLake.isPending}
-                    onClick={() => promoteLake.mutate(lake.id)}
-                    sx={{ flexShrink: 0, fontSize: '13px' }}
-                  >
-                    Go live
-                  </Button>
-                </Tooltip>
-              )}
-              {lake.status === 'active' && (
-                <Tooltip title="Move back to draft - stops this lake from grounding answers" size="sm">
-                  <Button
-                    size="sm"
-                    variant="outlined"
-                    color="neutral"
-                    startDecorator={<UnpublishedOutlinedIcon sx={{ fontSize: 16 }} />}
-                    data-testid={`datalake-demote-btn-${lake.id}`}
-                    onClick={() => setDemoteConfirmOpen(true)}
-                    sx={{ flexShrink: 0, fontSize: '13px' }}
-                  >
-                    Move back to draft
-                  </Button>
-                </Tooltip>
-              )}
-              <Tooltip title="Archive (restorable from the manager home)" size="sm">
-                <Button
-                  size="sm"
-                  variant="outlined"
-                  color="warning"
-                  startDecorator={<ArchiveOutlinedIcon sx={{ fontSize: 16 }} />}
-                  data-testid={`datalake-archive-btn-${lake.id}`}
-                  loading={archiveLake.isPending}
-                  onClick={() => archiveLake.mutate(lake.id, { onSuccess: onArchived })}
-                  sx={{ flexShrink: 0, fontSize: '13px' }}
-                >
-                  Archive
-                </Button>
-              </Tooltip>
             </>
           )}
           {lake.canManage && addExistingOpen && (
@@ -396,86 +487,31 @@ export function LakeInfoPanel({
               Settings
             </Button>
           )}
-          {/* Rebuild passages is gated on canRebuild, a NARROWER flag than canManage: a fallback
-              (built-in) lake has no document (canManage is always false for it) but can still be
-              rebuilt by an admin. Deliberately its own condition, not folded into the canManage
-              fragment above - that fragment's other affordances (rename/delete/visibility/file
-              removal) would still 400 on a fallback lake. */}
-          {lake.canRebuild && underChunkedCount > 0 && (
-            <Tooltip
-              title="Re-chunk files stored as oversized passages into retrieval-sized ones. Runs in bounded waves; safe to repeat until zero."
-              size="sm"
-            >
-              <Button
+          {moreMenuGroups.length > 0 && (
+            <Dropdown>
+              <MenuButton
                 size="sm"
                 variant="outlined"
-                color="primary"
-                startDecorator={<AutoFixHighIcon sx={{ fontSize: 16 }} />}
-                data-testid={`datalake-rebuild-passages-btn-${lake.id}`}
-                loading={rechunk.isPending}
-                onClick={() => rechunk.mutate(undefined)}
+                color="neutral"
+                endDecorator={<MoreHorizIcon sx={{ fontSize: 16 }} />}
+                aria-label={`More actions for ${lake.name}`}
+                data-testid={`datalake-more-btn-${lake.id}`}
+                loading={promoteLake.isPending || archiveLake.isPending || rechunk.isPending || converge.isPending}
                 sx={{ flexShrink: 0, fontSize: '13px' }}
               >
-                Rebuild passages
-              </Button>
-            </Tooltip>
-          )}
-          {/* Re-embed for search. Same `canRebuild` gate and same bounded-wave door as Rebuild
-              passages, and shown for the same reason the sibling is: there is something to repair.
-              Its own button rather than a mode of that one because the two repair unrelated
-              defects - passage SIZE versus vector SPACE - and a lake can need one without the
-              other. This is the only lake defect that is completely silent: the files are healthy
-              on every chip, and retrieval drops them with no error and no low score. */}
-          {lake.canRebuild && staleEmbeddingSpaceCount > 0 && (
-            <Tooltip
-              title={
-                `${staleEmbeddingSpaceCount} file(s) in this lake were embedded with a previous model, so search ` +
-                'cannot compare them against anything and leaves them out entirely. Re-embedding puts them back ' +
-                'in reach; they are unsearchable while it runs. Bounded waves, safe to repeat until zero.'
-              }
-              size="sm"
-            >
-              <Button
+                More
+              </MenuButton>
+              <Menu
                 size="sm"
-                variant="outlined"
-                color="warning"
-                startDecorator={<AutoFixHighIcon sx={{ fontSize: 16 }} />}
-                data-testid={`datalake-reembed-space-btn-${lake.id}`}
-                loading={rechunk.isPending}
-                onClick={() => rechunk.mutate({ select: 'stale-embedding-space' })}
-                sx={{ flexShrink: 0, fontSize: '13px' }}
+                placement="bottom-end"
+                sx={{ zIndex: 1400 }}
+                data-testid={`datalake-more-menu-${lake.id}`}
               >
-                Re-embed for search ({staleEmbeddingSpaceCount})
-              </Button>
-            </Tooltip>
-          )}
-          {/* Converge to policy (#1681). Only shown for a lake with an EXPLICIT chunk policy and
-              something measurably off it - an `inherited` lake is measured and reported by health
-              but never repaired (epic decision 5), so there is nothing to offer. */}
-          {canConverge && (
-            <Tooltip
-              title={
-                `Re-chunk ${convergeWaveSize} file(s) to this lake's declared passage target of ` +
-                `${convergencePlan?.policy.requiredTarget} tokens. They are unsearchable until re-indexing ` +
-                'completes. Runs in bounded waves; safe to repeat.'
-              }
-              size="sm"
-            >
-              <Button
-                size="sm"
-                variant="outlined"
-                color="primary"
-                startDecorator={<AutoFixHighIcon sx={{ fontSize: 16 }} />}
-                data-testid={`datalake-converge-policy-btn-${lake.id}`}
-                loading={converge.isPending}
-                onClick={() =>
-                  convergencePlan?.requiresConfirmation ? setConvergeConfirmOpen(true) : converge.mutate({})
-                }
-                sx={{ flexShrink: 0, fontSize: '13px' }}
-              >
-                Converge to policy ({convergeWaveSize})
-              </Button>
-            </Tooltip>
+                {moreMenuGroups.flatMap((group, i) =>
+                  i === 0 ? group : [<ListDivider key={`divider-${i}`} />, ...group]
+                )}
+              </Menu>
+            </Dropdown>
           )}
           {showConvergeBlocked && (
             <Tooltip

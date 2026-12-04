@@ -1,17 +1,23 @@
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ChatModels } from '@bike4mind/common';
+import type { ChatModelOption } from '@shared/chat';
 import { describe, expect, it } from 'vitest';
 import {
   ApprovalJudgePreference,
   JUDGE_FAILED_REASON,
   JUDGE_INSTRUCTION,
+  JUDGE_MODELS,
   JudgeCache,
   buildJudgeInput,
+  defaultApprovalJudge,
   judgeAllows,
   judgeRequestMessages,
+  onlyTheAppMayAnswer,
   parseApprovalJudgeOverride,
   parseJudgeVerdict,
+  pickJudgeModel,
   runJudge,
   type JudgeInput,
   type JudgeVerdict,
@@ -278,34 +284,103 @@ describe('JudgeCache', () => {
   });
 });
 
+describe('pickJudgeModel', () => {
+  const option = (id: string, extra: Partial<ChatModelOption> = {}): ChatModelOption => ({ id, name: id, ...extra });
+
+  it('takes the eval-chosen order', () => {
+    expect(JUDGE_MODELS).toEqual([ChatModels.CLAUDE_5_5_HAIKU_BEDROCK, ChatModels.CLAUDE_5_5_HAIKU]);
+    const both = [option(ChatModels.CLAUDE_5_5_HAIKU), option(ChatModels.CLAUDE_5_5_HAIKU_BEDROCK)];
+    expect(pickJudgeModel(both)).toBe(ChatModels.CLAUDE_5_5_HAIKU_BEDROCK);
+  });
+
+  it('skips a judge model that is disabled or unavailable', () => {
+    expect(
+      pickJudgeModel([
+        option(ChatModels.CLAUDE_5_5_HAIKU_BEDROCK, { disabled: true }),
+        option(ChatModels.CLAUDE_5_5_HAIKU),
+      ])
+    ).toBe(ChatModels.CLAUDE_5_5_HAIKU);
+    expect(pickJudgeModel([option(ChatModels.CLAUDE_5_5_HAIKU, { unavailable: 'down' })])).toBeNull();
+  });
+
+  it('never falls back to a weaker small model', () => {
+    expect(pickJudgeModel([option(ChatModels.CLAUDE_4_5_HAIKU), option(ChatModels.GPT5_4_NANO)])).toBeNull();
+  });
+});
+
+describe('defaultApprovalJudge', () => {
+  it('is on for Canary builds and off for stable ones', () => {
+    expect(defaultApprovalJudge('canary')).toBe('on');
+    expect(defaultApprovalJudge('stable')).toBe('off');
+  });
+});
+
 describe('ApprovalJudgePreference', () => {
-  it('is off until set, and keeps what was recorded', async () => {
-    const file = join(await mkdtemp(join(tmpdir(), 'b4m-judge-')), 'approval-judge.json');
-    expect(await new ApprovalJudgePreference(file).read()).toBe('off');
-    await new ApprovalJudgePreference(file).record('shadow');
-    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ judge: 'shadow' });
-    expect(await new ApprovalJudgePreference(file).read()).toBe('shadow');
-  });
+  const freshFile = async () => join(await mkdtemp(join(tmpdir(), 'b4m-judge-')), 'approval-judge.json');
 
-  it('falls back to off on a value it does not know', async () => {
-    const file = join(await mkdtemp(join(tmpdir(), 'b4m-judge-')), 'approval-judge.json');
-    await writeFile(file, JSON.stringify({ judge: 'always' }), 'utf8');
-    expect(await new ApprovalJudgePreference(file).read()).toBe('off');
-  });
-
-  it('lets the override replace the stored setting', async () => {
-    const file = join(await mkdtemp(join(tmpdir(), 'b4m-judge-')), 'approval-judge.json');
-    await writeFile(file, JSON.stringify({ judge: 'shadow' }), 'utf8');
+  it('is the channel default until set, and keeps what was recorded', async () => {
+    const file = await freshFile();
     expect(await new ApprovalJudgePreference(file, 'off').read()).toBe('off');
+    expect(await new ApprovalJudgePreference(file, 'on').read()).toBe('on');
+    await new ApprovalJudgePreference(file, 'on').record('shadow');
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ judge: 'shadow' });
+    expect(await new ApprovalJudgePreference(file, 'on').read()).toBe('shadow');
+  });
+
+  it('falls back to the channel default on a value it does not know', async () => {
+    const file = await freshFile();
+    await writeFile(file, JSON.stringify({ judge: 'always' }), 'utf8');
+    expect(await new ApprovalJudgePreference(file, 'off').read()).toBe('off');
+    expect(await new ApprovalJudgePreference(file, 'on').read()).toBe('on');
+  });
+
+  it('lets the override replace the stored setting and the default', async () => {
+    const file = await freshFile();
+    await writeFile(file, JSON.stringify({ judge: 'shadow' }), 'utf8');
+    expect(await new ApprovalJudgePreference(file, 'on', 'off').read()).toBe('off');
+    expect(await new ApprovalJudgePreference(await freshFile(), 'off', 'on').read()).toBe('on');
   });
 
   it.each([
     ['shadow', 'shadow'],
     [' off ', 'off'],
-    ['on', undefined],
+    ['on', 'on'],
+    ['always', undefined],
     ['', undefined],
     [undefined, undefined],
   ])('reads the override %o as %o', (raw, expected) => {
     expect(parseApprovalJudgeOverride(raw)).toBe(expected);
+  });
+});
+
+describe('onlyTheAppMayAnswer', () => {
+  it('leaves a call that does not ask in Full access to the judge', () => {
+    expect(onlyTheAppMayAnswer({})).toBe(false);
+  });
+
+  it('leaves an unchecked command whose only Full-access stops are that it could not be followed to the judge', () => {
+    expect(onlyTheAppMayAnswer({ askInFull: true, unchecked: true, reasonCodes: ['unreadable'] })).toBe(false);
+    expect(
+      onlyTheAppMayAnswer({
+        askInFull: true,
+        unchecked: true,
+        stopCodes: { auto: ['git-unlisted'], full: ['git-unlisted', 'unfollowable'] },
+      })
+    ).toBe(false);
+  });
+
+  it('keeps an unchecked command that also stops Full access for another reason from the judge', () => {
+    expect(
+      onlyTheAppMayAnswer({
+        askInFull: true,
+        unchecked: true,
+        stopCodes: { auto: ['git-unlisted'], full: ['git-unlisted', 'protected-location'] },
+      })
+    ).toBe(true);
+  });
+
+  it('keeps a call that asks in Full access for a reason of its own, such as a signed-in site, from the judge', () => {
+    expect(onlyTheAppMayAnswer({ askInFull: true })).toBe(true);
+    expect(onlyTheAppMayAnswer({ askInFull: true, stopCodes: { auto: [], full: ['unreadable'] } })).toBe(true);
   });
 });

@@ -91,6 +91,8 @@ fun MediaDetailScreen(
     onBack: () -> Unit,
     onOpen: (MediaItem) -> Unit,
     onEditRegions: ((imageUrl: String) -> Unit)? = null,
+    /** Starts a Scene from the shown video or track; absent elsewhere, which hides it. */
+    onScene: ((MediaItem) -> Unit)? = null,
     /** Studio's "Turn into..." for the shown item; absent elsewhere, which hides it. */
     turnInto: (@Composable (MediaItem) -> Unit)? = null,
 ) {
@@ -118,6 +120,16 @@ fun MediaDetailScreen(
                             onClick = { onEditRegions(editable) },
                             enabled = export !is MediaExportState.Preparing,
                             modifier = Modifier.testTag("media-detail-edit-btn"),
+                        )
+                    }
+                    if (onScene != null && shown.kind != MediaKind.IMAGE) {
+                        val video = shown.kind == MediaKind.VIDEO
+                        TopBarIconButton(
+                            icon = if (video) R.drawable.ic_music_note else R.drawable.ic_movie,
+                            label = stringResource(if (video) R.string.scene_add_music else R.string.scene_put_on_video),
+                            onClick = { onScene(shown) },
+                            enabled = export !is MediaExportState.Preparing,
+                            modifier = Modifier.testTag("media-detail-scene-btn"),
                         )
                     }
                     ExportActions(

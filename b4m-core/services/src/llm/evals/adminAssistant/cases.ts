@@ -105,6 +105,12 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     expectViewIds: ['admin.invite_codes'],
   },
   {
+    id: 'where-status-page',
+    category: 'where-is',
+    question: 'Where do I post an incident update to the public status page?',
+    expectViewIds: ['admin.status_page'],
+  },
+  {
     id: 'where-dead-letters',
     category: 'where-is',
     question: 'Where do I replay failed background messages?',

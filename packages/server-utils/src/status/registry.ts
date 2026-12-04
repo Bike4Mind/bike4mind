@@ -59,6 +59,14 @@ export type MailProbeTarget =
   | { kind: 'smtp'; verify: (signal?: AbortSignal) => Promise<void> }
   | { kind: 'ses'; account: (signal?: AbortSignal) => Promise<SesAccountState> };
 
+/** Finished generation jobs in a window; failures are the platform's, never the requester's. */
+export interface GenerationJobCounts {
+  succeeded: number;
+  failed: number;
+  /** How many different requesters the failures came from; never who. */
+  failedUsers: number;
+}
+
 /** Everything a probe needs from its environment; the tick fills it. */
 export interface ProbeContext {
   /** Aborts a hung probe; every fetch receives it. */
@@ -79,6 +87,7 @@ export interface ProbeContext {
   };
   external: ExternalCheckFile | null;
   mail: MailProbeTarget | null;
+  generationJobs: { counts: (windowMs: number, nowMs: number) => Promise<GenerationJobCounts> } | null;
 }
 
 export interface StatusProbe<R extends ProbeResult = ProbeResult> {
@@ -265,6 +274,7 @@ const CORE_PROBE_NAMESPACES = [
   'external.',
   'mail.',
   'oauth.',
+  'jobs.',
 ];
 
 export function validateContributedProbe(probe: StatusProbe, ownComponentKeys: ReadonlySet<string>): string | null {

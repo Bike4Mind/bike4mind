@@ -24,6 +24,7 @@ export * from './SreErrorTrackingModel';
 export * from './StatusBreakGlassQuarantineModel';
 export * from './StatusComponentIntervalModel';
 export * from './StatusComponentModel';
+export * from './StatusCronHeartbeatModel';
 export * from './StatusDailyRollupModel';
 export * from './StatusExternalTransitionModel';
 export * from './StatusHistoryCorrectionModel';

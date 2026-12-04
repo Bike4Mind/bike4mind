@@ -36,7 +36,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 ## Summary
 
-1343 routes: 163 contracted, 11 aliases of another route, 389 with no static caller in `apps/client/app`.
+1360 routes: 163 contracted, 11 aliases of another route, 406 with no static caller in `apps/client/app`.
 
 | Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -44,7 +44,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | [type] | 5 | 0 | 4 | 1 | 0 | 0 | 0 |
 | account | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | activities | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| admin | 389 | 0 | 195 | 187 | 0 | 7 | 72 |
+| admin | 406 | 0 | 195 | 204 | 0 | 7 | 89 |
 | agent-executions | 2 | 0 | 2 | 0 | 0 | 0 | 0 |
 | agent-quest | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
 | agents | 10 | 0 | 10 | 0 | 0 | 0 | 0 |
@@ -463,6 +463,23 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/spend-freezes/lift` | POST | jwt | - | POST: `credits:adjust` | no | - | 1: `hooks/data/spendMonitor.ts` |
 | `/api/admin/spend-monitor` | GET | jwt | - | GET: `support:read` | no | - | 1: `hooks/data/spendMonitor.ts` |
 | `/api/admin/spend-reconciliation` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/CreditAnalysis/components/ReconciliationBanner.tsx` |
+| `/api/admin/status-page/components` | GET | jwt | - | GET: ? | no | - | 0 |
+| `/api/admin/status-page/components/[slug]` | GET, PATCH | jwt | - | GET: ?; PATCH: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/components/[slug]/history-correction` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/components/[slug]/override` | POST, DELETE | jwt | - | POST: `status:manage`; DELETE: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/incidents` | GET, POST | jwt | - | GET: ?; POST: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/incidents/[id]` | GET, PATCH | jwt | - | GET: ?; PATCH: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/incidents/[id]/notes` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/incidents/[id]/postmortem` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/incidents/[id]/publish` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/incidents/[id]/reopen` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/incidents/[id]/resolve` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/incidents/[id]/retract` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/incidents/[id]/updates` | POST, PATCH | jwt | - | POST: `status:manage`; PATCH: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/overview` | GET | jwt | - | GET: ? | no | - | 0 |
+| `/api/admin/status-page/preview` | GET | jwt | - | GET: ? | no | - | 0 |
+| `/api/admin/status-page/probes/[probeKey]` | GET | jwt | - | GET: ? | no | - | 0 |
+| `/api/admin/status-page/publish` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
 | `/api/admin/stripe-disputes` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/stripeDisputes.ts` |
 | `/api/admin/stripe-disputes/resolve` | POST | jwt | `admin:*` | POST: `users:moderate` | no | - | 0 |
 | `/api/admin/stripe-disputes/undo-contain` | POST | jwt | `admin:*` | POST: `credits:adjust` | no | - | 0 |

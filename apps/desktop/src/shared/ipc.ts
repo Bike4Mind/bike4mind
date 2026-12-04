@@ -1,4 +1,5 @@
 import type { HostBridgeApi } from './hostBridge';
+import type { InstalledAppOpenResult, InstalledAppsSnapshot, InstalledAppUninstallResult } from './installedApps';
 import type { HostConnectionsApi, HostInstallApi } from './hostConnection';
 import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
@@ -147,6 +148,7 @@ import type {
 } from './models';
 import type { AccountUsageResult, LocalUsageResult, UsageWindowId } from './usage';
 import type { FleetState } from './fleet';
+import type { AmbientGlowChoice } from './appearance';
 import type { LaunchSignals } from './launchSignals';
 import type {
   ModelBuildReport,
@@ -240,6 +242,7 @@ export const IPC_CHANNELS = {
   accountSelectionChanged: 'account:selection-changed',
   usageGetHistory: 'usage:get-history',
   usageGetLocal: 'usage:get-local',
+  appearanceRecordAmbientGlowChoice: 'appearance:record-ambient-glow-choice',
   fleetGetState: 'fleet:get-state',
   fleetRefresh: 'fleet:refresh',
   fleetSetConsent: 'fleet:set-consent',
@@ -665,6 +668,16 @@ export const IPC_CHANNELS = {
   soundPacksList: 'soundpacks:list',
   /** Pushed with the fresh list when the mods folder changes. */
   soundPacksChanged: 'soundpacks:changed',
+  // Installed apps (main/apps). The first five are the main renderer's; installed-app windows
+  // are refused on them.
+  installedAppsList: 'installedapps:list',
+  installedAppsRefresh: 'installedapps:refresh',
+  installedAppsOpen: 'installedapps:open',
+  installedAppsUninstall: 'installedapps:uninstall',
+  /** main -> renderer push whenever the list or a window's running state changes. */
+  installedAppsChanged: 'installedapps:changed',
+  /** An installed app's `window.b4m` (preload/installedApp.ts); answers only installed-app main frames. */
+  installedAppBridgeRequest: 'installedapp:bridge-request',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -920,6 +933,15 @@ export interface DesktopApi {
     /** Called with the id of the server (`local` for this computer) whose models changed. */
     onInstalledChanged(listener: (serverId: string) => void): () => void;
   };
+  /** Installed apps (main/apps): the install UI's data and actions; no app content reaches here. */
+  installedApps: {
+    list(): Promise<InstalledAppsSnapshot>;
+    /** Re-read the install records from the server, then the list. */
+    refresh(): Promise<InstalledAppsSnapshot>;
+    open(appId: string): Promise<InstalledAppOpenResult>;
+    uninstall(appId: string): Promise<InstalledAppUninstallResult>;
+    onChanged(listener: (snapshot: InstalledAppsSnapshot) => void): () => void;
+  };
   auth: {
     getState(): Promise<AuthState>;
     signIn(): Promise<void>;
@@ -977,6 +999,10 @@ export interface DesktopApi {
      * main from the sessions stored on this device; nothing is requested from any server.
      */
     getLocal(window: UsageWindowId, force?: boolean): Promise<LocalUsageResult>;
+  };
+  appearance: {
+    /** Sent to analytics only when signed in to the hosted server; anything else records nothing. */
+    recordAmbientGlowChoice(choice: AmbientGlowChoice): Promise<void>;
   };
   fleet: {
     getState(): Promise<FleetState>;

@@ -120,8 +120,9 @@ describe('POST /api/gears/claim on a real replica set', () => {
 
   it('rolls the ledger row back when the balance write fails, so a retry still pays', async () => {
     const user = await seedUnlockedUser();
+    // Rewards are capped, so the balance write is the capped increment.
     const increment = vi
-      .spyOn(userRepository, 'incrementCredits')
+      .spyOn(userRepository, 'incrementCreditsCapped')
       .mockRejectedValueOnce(new Error('balance write failed'));
 
     await expect(claim(user.id)).rejects.toThrow('balance write failed');

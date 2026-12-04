@@ -1275,6 +1275,13 @@ MCP tool whose name deletes ask in every mode, Full access included. Explicit us
 permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user
 without an OS sandbox, so these checks are not filesystem confinement.
 
+On Canary builds an AI check (the approval judge) settles some of those stops in Approve for me: a
+call no rule, hard-floor item or loop holds, such as a `.env` read or a command Desktop cannot
+follow, runs unasked when the check allows it, and shows the card when the check is unsure, fails or
+times out. Stable builds keep it off. `B4M_DESKTOP_APPROVAL_JUDGE` (`off`, `shadow`
+or `on`) overrides the default. After 2 refusals or more than 20 allows in one turn, the check is
+skipped and every such call asks until the next user message.
+
 On macOS, Settings -> Permissions -> "Run commands in a sandbox" (off by default) runs each shell
 command under `sandbox-exec`. The command can write only in the shared folders, their git folders and
 temp, git hooks and config stay read-only, and it reaches no other computer (loopback stays open).
