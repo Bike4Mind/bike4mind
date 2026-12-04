@@ -326,14 +326,17 @@ describe('sessions on a second host', () => {
       { connected: false },
       { getSessionStatuses, listTaskDecisions, onTaskDecisions: () => () => undefined }
     );
-    await render(() => [useSettledTurns(), useTaskDecisions()]);
+    const feeds = await render(() => ({ settled: useSettledTurns(), decisions: useTaskDecisions() }));
     expect(getSessionStatuses).toHaveBeenCalledTimes(1);
     expect(listTaskDecisions).toHaveBeenCalledTimes(1);
 
     await act(async () => remote.setConnected(true));
+    expect(feeds().settled).toBe(0);
     await act(async () => remote.setConnected(false));
     await act(async () => remote.setConnected(true));
     await act(async () => undefined);
+    // Back from away, it may have settled turns unheard in sessions now idle.
+    expect(feeds().settled).toBe(1);
     expect(getSessionStatuses).toHaveBeenCalledTimes(1);
     expect(listTaskDecisions).toHaveBeenCalledTimes(1);
     const remoteReads = remote.requests.filter(

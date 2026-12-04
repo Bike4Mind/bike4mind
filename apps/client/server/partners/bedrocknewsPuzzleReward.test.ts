@@ -66,7 +66,10 @@ beforeEach(() => {
   givenSettings({});
   givenSpend({});
   mockFindOne.mockReturnValue(lean(null));
-  mockAddCredits.mockResolvedValue({ creditTransactionId: 'tx1' });
+  mockAddCredits.mockImplementation(async ({ credits }: { credits: number }) => ({
+    creditTransactionId: 'tx1',
+    creditsAdded: credits,
+  }));
 });
 
 describe('grantPuzzleReward', () => {
@@ -93,6 +96,17 @@ describe('grantPuzzleReward', () => {
     });
     expect(mockAddCredits.mock.calls[0][1].db.creditLots).toBeDefined();
     expect(mockAddCredits.mock.calls[1][1].db.creditLots).toBeDefined();
+  });
+
+  it('reports the credits that landed when the balance cap clamped the rung and the bonus', async () => {
+    mockAddCredits.mockImplementation(async ({ transactionId }: { transactionId: string }) => ({
+      creditTransactionId: 'tx1',
+      creditsAdded: transactionId === FIRST_SOLVE_KEY ? 100 : 15,
+    }));
+
+    const result = await grantPuzzleReward(INPUT);
+
+    expect(result).toMatchObject({ ok: true, granted: true, credits: 15, firstSolveCredits: 100 });
   });
 
   it('reads the seven settings uncached and falls back to their defaults when none is stored', async () => {
@@ -153,7 +167,7 @@ describe('grantPuzzleReward', () => {
         .mockReturnValueOnce(lean(null))
         .mockReturnValueOnce(lean({ _id: 'bonus' }))
         .mockReturnValueOnce(lean({ credits: 40 }));
-      mockAddCredits.mockResolvedValue({ creditTransactionId: undefined });
+      mockAddCredits.mockResolvedValue({ creditTransactionId: undefined, creditsAdded: 0 });
       mockFindById.mockReturnValueOnce(lean(eligibleUser)).mockReturnValueOnce(lean({ currentCredits: 1040 }));
 
       const result = await grantPuzzleReward(INPUT);
@@ -203,7 +217,11 @@ describe('grantPuzzleReward', () => {
 
     it('answers firstSolveCredits 0 when a concurrent grant wrote the bonus first', async () => {
       mockAddCredits.mockImplementation(({ transactionId }: { transactionId: string }) =>
-        Promise.resolve({ creditTransactionId: transactionId === FIRST_SOLVE_KEY ? undefined : 'tx1' })
+        Promise.resolve(
+          transactionId === FIRST_SOLVE_KEY
+            ? { creditTransactionId: undefined, creditsAdded: 0 }
+            : { creditTransactionId: 'tx1', creditsAdded: 40 }
+        )
       );
 
       const result = await grantPuzzleReward({ ...INPUT, puzzleDate: '2026-11-03' });

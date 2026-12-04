@@ -379,8 +379,10 @@ export function McpServersSettings({ controller }: { controller: McpServersContr
     }
   }, [draft, controller]);
 
+  // data-agent-no-drive: Save, the enable switch and Reconnect all start a configured program with no card,
+  // so app_* tools refuse this whole panel (see appPageScripts.ts INSPECT_REF).
   return (
-    <Stack spacing={1.25} data-testid="mcp-settings">
+    <Stack spacing={1.25} data-testid="mcp-settings" data-agent-no-drive="the MCP server settings">
       {!controller.secretsPersisted && (
         <Alert size="sm" color="warning" variant="soft" data-testid="mcp-settings-no-keychain">
           This machine has no keychain this app can use, so tokens you enter are kept only until you quit. They are
