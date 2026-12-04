@@ -33,6 +33,7 @@ export const hostMethodRequirements = {
   'usage/local': { capability: 'localUsage', sinceMinor: 6 },
   'skills/list': { capability: 'skills', sinceMinor: 6 },
   'skills/setProjectTrusted': { capability: 'skills', sinceMinor: 6 },
+  'fs/createDirectory': { capability: 'folderCreate', sinceMinor: 6 },
 } as const satisfies Partial<Record<HostMethod, MethodRequirement>>;
 
 export type GatedHostMethod = keyof typeof hostMethodRequirements;

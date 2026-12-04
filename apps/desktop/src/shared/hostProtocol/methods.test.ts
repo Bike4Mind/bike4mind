@@ -172,6 +172,11 @@ const methodSamples: Record<HostMethod, { params: unknown; badParams: unknown; r
     badParams: { scope: { sessionId: 's1', draftDirectory: '/repo' } },
     result: { state: { skills: [], projectDirectory: null, untrustedProject: null } },
   },
+  'fs/createDirectory': {
+    params: { parent: '/home/dev', name: 'app' },
+    badParams: { parent: '/home/dev', name: 'app', recursive: true },
+    result: { path: '/home/dev/app' },
+  },
   'skills/setProjectTrusted': {
     params: { scope: { draftDirectory: '/repo' }, trusted: true, expectedProjectDirectory: '/repo' },
     badParams: { scope: { draftDirectory: '/repo' }, trusted: 'yes', expectedProjectDirectory: '/repo' },

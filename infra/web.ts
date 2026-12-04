@@ -202,6 +202,7 @@ import { wafLabelForwarding, wafQueryWebAclArn, wafReadPermissions, wafWebAclArn
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
 import { callableFunctionDataForWeb } from './callableFunctionData';
 import { previewSleepForWeb } from './previewSleep';
+import { statusOpsSignalsForWeb } from './statusOpsSignals';
 import { callableFunctionSourceFetchForWeb } from './callableFunctionSourceFetch';
 import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
 import { openNextBuildCommand } from '../scripts/opennext-build-command.mjs';
@@ -631,6 +632,8 @@ export const web = new sst.aws.Nextjs(
       // policy refuses these to every other principal (infra/callableFunctionDataPolicy.ts).
       ...callableFunctionDataForWeb.permissions,
       ...previewSleepForWeb.permissions,
+      // Status page ops signals view: reads this stage's ECS service task counts.
+      ...statusOpsSignalsForWeb.permissions,
       ...callableFunctionSourceFetchForWeb.permissions,
       ...callableFunctionRuntimeForCallers.permissions,
     ],
@@ -638,6 +641,7 @@ export const web = new sst.aws.Nextjs(
       ...mailBodyEnvironment(appFilesBucket),
       ...callableFunctionDataForWeb.environment,
       ...previewSleepForWeb.environment,
+      ...statusOpsSignalsForWeb.environment,
       ...callableFunctionSourceFetchForWeb.environment,
       ...callableFunctionRuntimeForCallers.environment,
       ...DEFAULT_LAMBDA_ENVIRONMENT,

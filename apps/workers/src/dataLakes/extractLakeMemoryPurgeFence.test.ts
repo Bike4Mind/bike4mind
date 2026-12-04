@@ -11,7 +11,10 @@
  * and deliberately mocks nothing.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { lakeMemoryScopeKey } from './lakeMemoryFingerprint';
 
+let progressCursor: string | null | undefined;
+let seedCursor: string | null;
 const sourceFileMock = vi.fn();
 const sourceShredMock = vi.fn();
 const findByIdMock = vi.fn();
@@ -29,11 +32,46 @@ const sessionParamsMock = vi.fn();
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: { getSettingsValue: vi.fn().mockResolvedValue(undefined) },
   apiKeyRepository: {},
+  lakeMemorySourceCoverageRepository: {
+    find: async () => null,
+    claim: async (input: Record<string, unknown>) => ({ ...input, token: 'token', status: 'pending' }),
+    owns: async () => true,
+    complete: async () => true,
+    fail: async () => undefined,
+    discard: async () => undefined,
+  },
   userRepository: { findById: async (id: string) => ({ id }) },
   dataLakeRepository: {
-    findById: (...a: unknown[]) => findByIdMock(...a),
+    findById: async (...a: unknown[]) => {
+      const lake = await findByIdMock(...a);
+      if (lake && progressCursor === undefined) {
+        progressCursor = lake.lakeMemoryCursor ?? null;
+        seedCursor = progressCursor;
+      }
+      return lake
+        ? {
+            ...lake,
+            lakeMemoryCoverageGeneration: 'generation',
+            lakeMemoryCoverageScopeKey: lakeMemoryScopeKey(lake),
+            lakeMemoryPassStartedAt: new Date(0),
+          }
+        : null;
+    },
     claimLakeMemoryExtraction: (...a: unknown[]) => claimLakeMemoryExtractionMock(...a),
     releaseLakeMemoryExtraction: (...a: unknown[]) => releaseLakeMemoryExtractionMock(...a),
+    setLakeMemoryProgressIfOwned: async (
+      id: string,
+      _claim: Date,
+      fence: Date | null,
+      progress: { cursor: string | null; passStartedAt: Date | null }
+    ) => {
+      if (progress.cursor !== progressCursor) {
+        progressCursor = progress.cursor;
+        if (progress.cursor) return setLakeMemoryCursorIfFenceUnmovedMock(id, progress.cursor, fence);
+        if (seedCursor !== null) await setLakeMemoryCursorMock(id, null);
+      }
+      return true;
+    },
     setLakeMemoryCursor: (...a: unknown[]) => setLakeMemoryCursorMock(...a),
     setLakeMemoryCursorIfFenceUnmoved: (...a: unknown[]) => setLakeMemoryCursorIfFenceUnmovedMock(...a),
     getLakeMemoryFence: (...a: unknown[]) => getLakeMemoryFenceMock(...a),
@@ -53,14 +91,29 @@ vi.mock('@bike4mind/common', () => ({
     e?.additionalInfo?.errorCode === 'insufficient_credits' ||
     e?.additionalInfo?.errorCode === 'daily_free_limit_reached',
 }));
-vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({ createCompletionMeter: () => vi.fn() }));
+vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
+  createCompletionMeter: () => async () => ({ settle: async () => 1, refund: async () => undefined }),
+}));
 vi.mock('@bike4mind/services', () => ({
   apiKeyService: { getEffectiveLLMApiKeys: vi.fn().mockResolvedValue({}) },
   dataLakeService: { lakeMembershipScope: () => 'datalake:test', lakeMembershipSignals: () => ({ inLake: true }) },
 }));
 vi.mock('@bike4mind/services/llm', () => ({
+  lakeMemoryExtractionInput: (title: string, text: string) => ({ title, text }),
   LakeMemoryExtractionService: class {
-    evaluate = (...a: unknown[]) => evaluateMock(...a);
+    async evaluate(params: {
+      meter: () => Promise<{ settle: (usage: object) => Promise<number>; refund: () => Promise<void> }>;
+    }) {
+      const held = await params.meter();
+      try {
+        const result = await evaluateMock(params);
+        await held.settle({ inputTokens: 1 });
+        return result;
+      } catch (error) {
+        await held.refund();
+        throw error;
+      }
+    }
   },
 }));
 
@@ -118,7 +171,9 @@ const purgedNow = () => new Date();
 describe('extractLakeMemoryForBatch purge fence', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    sourceFileMock.mockResolvedValue({ id: 'source-file' });
+    progressCursor = undefined;
+    seedCursor = null;
+    sourceFileMock.mockResolvedValue({ id: 'source-file', chunkCount: 0 });
     sourceShredMock.mockResolvedValue(1);
     claimLakeMemoryExtractionMock.mockResolvedValue(true);
     releaseLakeMemoryExtractionMock.mockResolvedValue(undefined);
@@ -131,24 +186,18 @@ describe('extractLakeMemoryForBatch purge fence', () => {
   });
 
   it('stops mid-run when a purge lands, and records no continuation cursor', async () => {
-    // 10 docs; the fence moves on the third check, so two docs fold and the rest do not. The cursor is
-    // the assertion that matters: writing one here would send the next build past documents whose facts
-    // the purge just destroyed.
     seedLake(10);
-    const logger = makeLogger();
-    let checks = 0;
-    getLakeMemoryFenceMock.mockImplementation(async () => ({
-      exists: true,
-      purgedAt: ++checks >= 3 ? purgedNow() : null,
-    }));
-
-    const result = await extractLakeMemoryForBatch(PLENTY_OF_TIME, logger as never);
-
+    let writesAtPurge: number | undefined;
+    getLakeMemoryFenceMock.mockImplementation(async () => {
+      const moved = appendMock.mock.calls.length >= 2;
+      if (moved) writesAtPurge ??= setLakeMemoryCursorIfFenceUnmovedMock.mock.calls.length;
+      return { exists: true, purgedAt: moved ? purgedNow() : null };
+    });
+    const result = await extractLakeMemoryForBatch(PLENTY_OF_TIME, makeLogger() as never);
     expect(appendMock).toHaveBeenCalledTimes(2);
     expect(result.hasMore).toBe(false);
+    expect(setLakeMemoryCursorIfFenceUnmovedMock.mock.calls.length).toBe(writesAtPurge);
     expect(setLakeMemoryCursorMock).not.toHaveBeenCalled();
-    expect(setLakeMemoryCursorIfFenceUnmovedMock).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('purged (or the lake deleted) after 2/10'));
   });
 
   it('does not ask for a continuation run, so the chain ends with the purge', async () => {
@@ -164,58 +213,40 @@ describe('extractLakeMemoryForBatch purge fence', () => {
   });
 
   it('stops when the lake document disappears mid-run', async () => {
-    // The deletion sweep crypto-shreds the profile and then deletes the record, so a vanished document
-    // is the same signal as a purge: keep appending and a deleted lake is left with a readable ledger.
     seedLake(10);
-    let checks = 0;
-    getLakeMemoryFenceMock.mockImplementation(async () => ({ exists: ++checks < 3, purgedAt: null }));
-
+    let writesAtDeletion: number | undefined;
+    getLakeMemoryFenceMock.mockImplementation(async () => {
+      const exists = appendMock.mock.calls.length < 2;
+      if (!exists) writesAtDeletion ??= setLakeMemoryCursorIfFenceUnmovedMock.mock.calls.length;
+      return { exists, purgedAt: null };
+    });
     const result = await extractLakeMemoryForBatch(PLENTY_OF_TIME, makeLogger() as never);
-
     expect(appendMock).toHaveBeenCalledTimes(2);
     expect(result.hasMore).toBe(false);
-    expect(setLakeMemoryCursorMock).not.toHaveBeenCalled();
-    expect(setLakeMemoryCursorIfFenceUnmovedMock).not.toHaveBeenCalled();
+    expect(setLakeMemoryCursorIfFenceUnmovedMock.mock.calls.length).toBe(writesAtDeletion);
   });
 
   it('suppresses the cursor write when the purge lands after the last document', async () => {
-    // The window the per-document checks cannot see: the loop is done, and the cursor write is still
-    // ahead. 101 docs so the slice fills and the probe row reports more beyond it - the one path that
-    // WRITES a cursor. The fence moves only on the final check (100 in-loop, then one more).
     seedLake(101);
-    const logger = makeLogger();
-    let checks = 0;
-    getLakeMemoryFenceMock.mockImplementation(async () => ({
-      exists: true,
-      purgedAt: ++checks > 100 ? purgedNow() : null,
-    }));
-
-    const result = await extractLakeMemoryForBatch(PLENTY_OF_TIME, logger as never);
-
+    let writesAtPurge: number | undefined;
+    getLakeMemoryFenceMock.mockImplementation(async () => {
+      const moved = appendMock.mock.calls.length >= 100;
+      if (moved) writesAtPurge ??= setLakeMemoryCursorIfFenceUnmovedMock.mock.calls.length;
+      return { exists: true, purgedAt: moved ? purgedNow() : null };
+    });
+    const result = await extractLakeMemoryForBatch(PLENTY_OF_TIME, makeLogger() as never);
     expect(appendMock).toHaveBeenCalledTimes(100);
-    expect(setLakeMemoryCursorMock).not.toHaveBeenCalled();
-    expect(setLakeMemoryCursorIfFenceUnmovedMock).not.toHaveBeenCalled();
+    expect(setLakeMemoryCursorIfFenceUnmovedMock.mock.calls.length).toBe(writesAtPurge);
     expect(result.hasMore).toBe(false);
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('as this run finished'));
   });
 
   it('leaves the cleared cursor alone when the purge lands DURING the cursor write', async () => {
-    // The residual window the end-of-run fence READ cannot close: read and write are two round trips,
-    // so a purge in between would have its cursor clear reinstated here. The write itself is therefore
-    // conditional on the fence, and a lost race must not chain a continuation - the resumed run would
-    // otherwise start mid-lake, past documents whose beliefs the purge destroyed, and nothing re-scans
-    // from the top until two further runs have walked the cursor off the end.
     seedLake(101);
-    const logger = makeLogger();
-    // Every fence READ says unmoved; only the guarded WRITE reports the race.
-    getLakeMemoryFenceMock.mockResolvedValue({ exists: true, purgedAt: null });
     setLakeMemoryCursorIfFenceUnmovedMock.mockResolvedValue(false);
-
-    const result = await extractLakeMemoryForBatch(PLENTY_OF_TIME, logger as never);
-
-    expect(setLakeMemoryCursorIfFenceUnmovedMock).toHaveBeenCalledWith('lake-1', 'doc-099', null);
+    const result = await extractLakeMemoryForBatch(PLENTY_OF_TIME, makeLogger() as never);
+    expect(setLakeMemoryCursorIfFenceUnmovedMock).toHaveBeenCalledWith('lake-1', 'doc-000', null);
     expect(result.hasMore).toBe(false);
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('as the continuation cursor was being written'));
+    expect(appendMock).toHaveBeenCalledTimes(1);
   });
 
   it("compares against the run's own fence snapshot, not a constant", async () => {
@@ -263,16 +294,12 @@ describe('extractLakeMemoryForBatch purge fence', () => {
     expect(appendMock).toHaveBeenCalledTimes(5);
   });
 
-  it('treats a failed fence read as unmoved rather than aborting the run', async () => {
-    // Fail-open on purpose: a transient DB blip must not kill a legitimate, LLM-billed extraction, and
-    // the next document re-reads the fence anyway.
+  it('refuses paid work and remains retryable when the purge authority cannot be read', async () => {
     seedLake(4);
     getLakeMemoryFenceMock.mockRejectedValue(new Error('mongo down'));
-
-    const result = await extractLakeMemoryForBatch(PLENTY_OF_TIME, makeLogger() as never);
-
-    expect(result.docsProcessed).toBe(4);
-    expect(appendMock).toHaveBeenCalledTimes(4);
+    await expect(extractLakeMemoryForBatch(PLENTY_OF_TIME, makeLogger() as never)).rejects.toThrow('mongo down');
+    expect(evaluateMock).not.toHaveBeenCalled();
+    expect(releaseLakeMemoryExtractionMock).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a purge that lands between the lease claim and the post-claim fence snapshot', async () => {
@@ -334,7 +361,7 @@ describe('extractLakeMemoryForBatch purge fence', () => {
     expect(appendMock).toHaveBeenCalledTimes(3);
     expect(result.hasMore).toBe(false);
     expect(setLakeMemoryCursorMock).not.toHaveBeenCalled();
-    expect(setLakeMemoryCursorIfFenceUnmovedMock).not.toHaveBeenCalled();
+    expect(setLakeMemoryCursorIfFenceUnmovedMock).toHaveBeenLastCalledWith('lake-1', 'doc-001', null);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('the ledger refused a write'));
   });
 
@@ -350,7 +377,10 @@ describe('extractLakeMemoryForBatch purge fence', () => {
   });
   it('shreds a late append when its source left the lake during extraction', async () => {
     seedLake(1);
-    sourceFileMock.mockResolvedValue(null);
+    sourceFileMock
+      .mockResolvedValueOnce({ id: 'source-file', chunkCount: 0 })
+      .mockResolvedValueOnce({ id: 'source-file', chunkCount: 0 })
+      .mockResolvedValue(null);
     const result = await extractLakeMemoryForBatch(PLENTY_OF_TIME, makeLogger());
     expect(result.factsWritten).toBe(0);
     expect(sourceFileMock).toHaveBeenCalledWith('doc-000');

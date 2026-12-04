@@ -32,6 +32,7 @@ export function makeContext(overrides: Partial<ProbeContext> = {}): ProbeContext
     external: null,
     mail: null,
     generationJobs: null,
+    sites: { website: null, docs: null },
     ...overrides,
   };
 }

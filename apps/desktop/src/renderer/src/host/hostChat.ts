@@ -353,6 +353,11 @@ export function createHostChat(client: HostClient, local: () => LocalDesktop) {
       return state;
     },
 
+    /** Makes the folder `name` inside `parent` on the host; resolves to its path. See fs/createDirectory. */
+    createFolder(hostId: string, parent: string, name: string): Promise<{ path: string }> {
+      return client.request(hostId, 'fs/createDirectory', { parent, name });
+    },
+
     /** The folders inside `path` on the host (its home directory when absent); see fs/browse. */
     browseFolder(hostId: string, path?: string): Promise<FolderListing> {
       return client.request(hostId, 'fs/browse', path === undefined ? {} : { path });

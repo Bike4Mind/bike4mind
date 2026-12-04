@@ -690,6 +690,15 @@ export const infraHolders = {
       { path: 'clearedBy', matchBy: 'userId', action: 'anonymize' },
     ],
   },
+  // A product in the status ecosystem registry. `internalNotes` is the admin's text and is not scanned.
+  StatusProduct: {
+    kind: 'holder',
+    references: [
+      { path: 'ownerIds', matchBy: 'userId', action: 'pullFromArray' },
+      { path: 'createdBy', matchBy: 'userId', action: 'anonymize' },
+      { path: 'contactEmail', matchBy: 'email', action: 'anonymize' },
+    ],
+  },
   StatusProbeResult: { kind: 'noUserData', note: 'Status page probe outcome.' },
   StatusProbeState: { kind: 'noUserData', note: 'Status page probe hysteresis counters.' },
   // A lease owner is the id of the run holding it, not a user.

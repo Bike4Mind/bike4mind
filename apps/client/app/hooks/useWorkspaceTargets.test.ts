@@ -18,7 +18,7 @@ vi.mock('@client/app/premium-generated/premiumRoutes.generated', () => ({
   },
 }));
 
-import { useHideableWorkspaces, useWorkspaceTargets } from './useWorkspaceTargets';
+import { useHideableWorkspaces, useSessionHomeHref, useWorkspaceTargets } from './useWorkspaceTargets';
 
 const WORKSPACE_ENTITLEMENT = getWorkspaceSurface(OPTI_SURFACE)?.requiredEntitlement;
 if (!WORKSPACE_ENTITLEMENT) throw new Error('OPTI_SURFACE has no registered requiredEntitlement');
@@ -145,5 +145,31 @@ describe('useHideableWorkspaces', () => {
     h.entitlements = [WORKSPACE_ENTITLEMENT];
     h.routes = [];
     expect(renderHook(() => useHideableWorkspaces()).result.current).toEqual([]);
+  });
+});
+
+describe('useSessionHomeHref', () => {
+  beforeEach(() => {
+    h.user = { currentUser: { id: 'user-1', tags: [] }, isAdmin: false };
+    h.entitlements = [WORKSPACE_ENTITLEMENT];
+    h.routes = [{ path: '/opti' }];
+  });
+
+  const hrefFor = (surface?: string) => renderHook(() => useSessionHomeHref()).result.current({ id: 's 1', surface });
+
+  it('opens a session in its workspace', () => {
+    expect(hrefFor('opti')).toBe('/opti?mode=canvas&session=s%201');
+    expect(hrefFor()).toBe('/notebooks/s%201');
+  });
+
+  it('keeps the notebook route for a workspace the user cannot use', () => {
+    h.entitlements = ['base'];
+    expect(hrefFor('opti')).toBe('/notebooks/s%201');
+  });
+
+  it('keeps the notebook route for a workspace this build does not ship or register', () => {
+    h.routes = [];
+    expect(hrefFor('opti')).toBe('/notebooks/s%201');
+    expect(hrefFor('some-private-surface')).toBe('/notebooks/s%201');
   });
 });

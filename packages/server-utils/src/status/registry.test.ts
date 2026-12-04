@@ -20,6 +20,7 @@ const EMPTY: DeriveContext = {
   mediaConfigured: false,
   notificationsConfigured: false,
   mailProbed: false,
+  probedSites: [],
 };
 
 const def = (overrides: Partial<ContributedComponentDefinition> = {}): ContributedComponentDefinition => ({
@@ -261,6 +262,7 @@ describe('contributor registration', () => {
     ['a contributed mail.* key', { key: 'mail.transport2' }, 'reserved_probe_key'],
     ['a contributed oauth.* key', { key: 'oauth.google2' }, 'reserved_probe_key'],
     ['a contributed jobs.* key', { key: 'jobs.generation2' }, 'reserved_probe_key'],
+    ['a contributed site.* key', { key: 'site.website2' }, 'reserved_probe_key'],
   ])('rejects a contributed probe with %s', (_name, overrides, reason) => {
     registerStatusContributor({
       id: 'extras',
