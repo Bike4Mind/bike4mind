@@ -11,18 +11,13 @@ import {
   TabPanel,
   Tabs,
 } from '@mui/joy';
-import {
-  useDataLakeSpend,
-  useLakeConfigHistory,
-  useUndoLakeConfigChange,
-  serverRefusalMessage,
-} from '@client/app/hooks/data/dataLakes';
 import { DataLakeSpendPanel } from './DataLakeSpendPanel';
 import { LakeConfigHistorySection } from './LakeConfigHistorySection';
 import { DataLakeProposalsPanel } from './DataLakeProposalsPanel';
 import { useLakeProposalsPanelProps } from './lakePage/useLakeProposalsPanelProps';
 import { useLakeResearchData } from './lakePage/useLakeResearchData';
 import { useLakeResearchPanelProps } from './lakePage/useLakeResearchPanelProps';
+import { useLakeHistoryPanelProps, useLakeSpendPanelProps } from './lakePage/useLakeSpendAndHistoryPanelProps';
 import { DataLakeResearchPanel } from './DataLakeResearchPanel';
 import OpenLakePageLink from './lakePage/OpenLakePageLink';
 import { useLakeSettingsForm, type EditableLake } from './lakePage/useLakeSettingsForm';
@@ -53,19 +48,18 @@ export function DataLakeSettingsModal({
   showOpenPageLink?: boolean;
 }) {
   const [tab, setTab] = useState<DataLakeSettingsTab>('settings');
-  const [spendDays, setSpendDays] = useState<30 | 60 | 90>(30);
   // Presence (not value) of embeddingSpendMicroUsd is the manage-access signal (see
   // ManageableDataLakeConfig's doc comment) - a zero-spend manageable lake must show the tab too.
-  const canViewSpend = !!lake && lake.embeddingSpendMicroUsd !== undefined;
-  const spend = useDataLakeSpend(lake?.id ?? null, spendDays, { enabled: canViewSpend && tab === 'spend' });
-  // Derived at render, not effect-synced: a 403 removes the tab retroactively and the panel
-  // snaps back to Settings with no error paint, matching DataLakeManagerPanel's activeLake pattern.
-  const showSpendTab = canViewSpend && !spend.isForbidden;
-  // The config history is manage-gated server-side, so the tab follows `canManage` and retracts on a
-  // rejection - same derive-at-render shape as the spend tab, for the same reason (no error paint).
-  const history = useLakeConfigHistory(lake?.id ?? null, !!lake?.canManage && tab === 'history');
-  const undoChange = useUndoLakeConfigChange(lake?.id ?? null);
-  const showHistoryTab = !!lake?.canManage && !history.isForbidden;
+  const { showTab: showSpendTab, panelProps: spendPanelProps } = useLakeSpendPanelProps({
+    lakeId: lake?.id ?? null,
+    canViewSpend: !!lake && lake.embeddingSpendMicroUsd !== undefined,
+    active: tab === 'spend',
+  });
+  const { showTab: showHistoryTab, panelProps: historyPanelProps } = useLakeHistoryPanelProps({
+    lakeId: lake?.id ?? null,
+    canManage: !!lake?.canManage,
+    active: tab === 'history',
+  });
   // The Proposals tab reads the research configs and runs too, to show which site list a card's
   // host is on; Research is fetched only while one of those tabs is open, like spend and history.
   const needsResearchData = tab === 'research' || tab === 'proposals';
@@ -185,29 +179,12 @@ export function DataLakeSettingsModal({
                   <LakeSettingsForm form={form} />
                 </TabPanel>
                 <TabPanel value="spend" sx={{ p: 0 }}>
-                  <DataLakeSpendPanel
-                    summary={spend.data}
-                    days={spendDays}
-                    onDaysChange={setSpendDays}
-                    isLoading={spend.isLoading}
-                    isFetching={spend.isFetching}
-                    error={spend.isForbidden ? null : spend.error}
-                    onRefetch={() => spend.refetch()}
-                  />
+                  <DataLakeSpendPanel {...spendPanelProps} />
                 </TabPanel>
                 <TabPanel value="history" sx={{ p: 0 }}>
                   {/* The one mount point for the config history (#1769). Relocating it into the owner
                       access panel (#1672) means moving these few lines, not rewriting the section. */}
-                  <LakeConfigHistorySection
-                    view={history.data}
-                    isLoading={history.isLoading}
-                    error={history.isForbidden ? null : history.error}
-                    onUndo={eventId =>
-                      undoChange.mutateAsync(eventId).catch((err: unknown) => {
-                        throw new Error(serverRefusalMessage(err) ?? 'Could not undo this change.');
-                      })
-                    }
-                  />
+                  <LakeConfigHistorySection {...historyPanelProps} />
                 </TabPanel>
                 {/* Kept mounted like the Research panel below: a skipped card holds its decline for a
                     few seconds, and an unmount would send it early. */}
