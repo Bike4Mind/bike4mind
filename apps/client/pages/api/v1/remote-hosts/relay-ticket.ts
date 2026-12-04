@@ -11,7 +11,7 @@ import { defaultRelayTicketDeps, issueRelayTicket } from '@server/remoteHosts/is
 
 const handler = nextRouteForContract(createRelayTicketContract, {
   rateLimit: perUserRateLimit('POST /api/v1/remote-hosts/relay-ticket'),
-  // Sockets re-ticket every 20 minutes in the background; that is not user activity.
+  // Relay sockets re-ticket in the background (at least every 25 minutes); that is not user activity.
   recordsActivity: false,
 }).post(async (req, res) => {
   const { ticket, expiresAt } = await issueRelayTicket(

@@ -22,6 +22,16 @@ const registration = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('RemoteHostRepository', () => {
+  it('survives two concurrent first registers of one machine', async () => {
+    await RemoteHostModel.createIndexes();
+    const results = await Promise.all([
+      remoteHostRepository.register(registration()),
+      remoteHostRepository.register(registration({ name: 'Second' })),
+    ]);
+    expect(results).toEqual([{ outcome: 'registered' }, { outcome: 'registered' }]);
+    expect(await RemoteHostModel.countDocuments({})).toBe(1);
+  });
+
   it('register is idempotent per (user, host) and refreshes every field and lastSeenAt', async () => {
     await remoteHostRepository.register(registration());
     const first = await remoteHostRepository.findForUser(USER_A, HOST_ID);

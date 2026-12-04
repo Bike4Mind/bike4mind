@@ -1,9 +1,6 @@
 import '../../registerMongoosePlugins';
 import mongoose, { Schema, Types, type Document, type Model } from 'mongoose';
-
-/** Mirrors REMOTE_HOST_PLATFORMS in @bike4mind/common's remoteHost schemas (the published shape). */
-export const REMOTE_HOST_PLATFORMS = ['macos', 'windows', 'linux'] as const;
-export type RemoteHostPlatform = (typeof REMOTE_HOST_PLATFORMS)[number];
+import { REMOTE_HOST_PLATFORMS, type RemoteHostPlatform } from '@bike4mind/common';
 
 /** How many machines one account may register; a new `hostId` beyond it is refused. */
 export const MAX_REMOTE_HOSTS_PER_USER = 100;
@@ -80,14 +77,23 @@ export class RemoteHostRepository {
       return { outcome: 'limitReached' };
     }
 
-    await RemoteHostModel.updateOne(
-      filter,
-      {
-        $set: { ...fields, userId, lastSeenAt: new Date(), ...(publicKey !== undefined && { publicKey }) },
-        ...(publicKey === undefined && { $unset: { publicKey: '' } }),
-      },
-      { upsert: true, runValidators: true }
-    ).exec();
+    const write = () =>
+      RemoteHostModel.updateOne(
+        filter,
+        {
+          $set: { ...fields, userId, lastSeenAt: new Date(), ...(publicKey !== undefined && { publicKey }) },
+          ...(publicKey === undefined && { $unset: { publicKey: '' } }),
+        },
+        { upsert: true, runValidators: true }
+      ).exec();
+    try {
+      await write();
+    } catch (error) {
+      // Two concurrent first registers race on the upsert; the loser's duplicate key means the row
+      // now exists, so its write lands as a plain update.
+      if ((error as { code?: unknown }).code !== 11000) throw error;
+      await write();
+    }
     return { outcome: 'registered' };
   }
 

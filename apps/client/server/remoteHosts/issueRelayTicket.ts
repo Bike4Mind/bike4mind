@@ -4,6 +4,7 @@ import { ServiceUnavailableError, type RelayTicketRequest } from '@bike4mind/com
 import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { remoteHostRepository } from '@bike4mind/database/models/auth/RemoteHostModel';
 import { revokedRemoteDeviceRepository } from '@bike4mind/database/models/auth/RevokedRemoteDeviceModel';
+import { Logger } from '@bike4mind/observability';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { mintRelayTicket, parseRelayTicketSigningKey, type MintedRelayTicket } from './relayTicket';
@@ -65,7 +66,15 @@ let cachedKey: { pem: string | undefined; key: KeyObject | null } | undefined;
 
 function configuredSigningKey(): KeyObject | null {
   const pem = Config.RELAY_TICKET_SIGNING_KEY;
-  if (cachedKey?.pem !== pem) cachedKey = { pem, key: parseRelayTicketSigningKey(pem) };
+  if (cachedKey?.pem !== pem) {
+    cachedKey = { pem, key: parseRelayTicketSigningKey(pem) };
+    // Logged once per value: a set but unusable key otherwise looks exactly like an unset one.
+    if (pem && !cachedKey.key) {
+      Logger.error(
+        '[REMOTE_ACCESS] RELAY_TICKET_SIGNING_KEY is set but is not a PEM P-256 private key; relay tickets are refused.'
+      );
+    }
+  }
   return cachedKey.key;
 }
 

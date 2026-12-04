@@ -41,6 +41,8 @@ describe('RemoteHostRegisterRequestSchema', () => {
     expect(RemoteHostRegisterRequestSchema.safeParse({ ...body, userId: 'x' }).success).toBe(false);
     expect(RemoteHostRegisterRequestSchema.safeParse({ ...body, platform: 'ios' }).success).toBe(false);
     expect(RemoteHostRegisterRequestSchema.safeParse({ ...body, name: '   ' }).success).toBe(false);
+    expect(RemoteHostRegisterRequestSchema.safeParse({ ...body, name: 'Work\nlaptop' }).success).toBe(false);
+    expect(RemoteHostRegisterRequestSchema.safeParse({ ...body, hostVersion: ' ' }).success).toBe(false);
   });
 });
 

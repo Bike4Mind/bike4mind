@@ -162,7 +162,8 @@ export const secrets = {
   // If not set, an ephemeral key is generated at runtime (dev only — NOT safe for production).
   OAUTH_RSA_PRIVATE_KEY: new sst.Secret('OAUTH_RSA_PRIVATE_KEY', 'not-configured'),
   // P-256 private key (PEM) that signs relay tickets (ES256); the relay holds only the public half.
-  // Optional: unset, ticket minting answers 503 and nothing else is affected.
+  // Optional: unset, ticket minting answers 503 and nothing else is affected. Store the PEM itself
+  // (not base64-wrapped): openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt
   RELAY_TICKET_SIGNING_KEY: new sst.Secret('RELAY_TICKET_SIGNING_KEY', 'not-configured'),
   // Header secret for the E2E test endpoints (/api/test/*). The deployer seeds a per-tier value
   // on every deploy; local stages: sst secret set E2E_CLEANUP_SECRET <value> --stage <stage>

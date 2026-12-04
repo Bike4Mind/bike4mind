@@ -4,10 +4,9 @@ import { ApiErrorSchema } from './chat';
 /**
  * Wire schemas for the remote host registry and relay tickets (`/api/v1/remote-hosts/*`).
  *
- * The platform tuple mirrors REMOTE_HOST_PLATFORMS in @bike4mind/database's RemoteHostModel; the
- * model is the storage authority, these are the published shapes. The ticket roles mirror the
- * relay's TICKET_ROLES (apps/relay/src/ticket.ts): a role the relay does not know is a ticket it
- * refuses.
+ * REMOTE_HOST_PLATFORMS is the one list: @bike4mind/database's RemoteHostModel stores these values.
+ * The ticket roles mirror the relay's TICKET_ROLES (apps/relay/src/ticket.ts): a role the relay
+ * does not know is a ticket it refuses.
  */
 
 export const REMOTE_HOST_PLATFORMS = ['macos', 'windows', 'linux'] as const;
@@ -36,9 +35,14 @@ export const RemoteDeviceParamsSchema = z.object({ deviceId: RemoteIdSchema });
 
 export const RemoteHostRegisterRequestSchema = z.strictObject({
   /** The machine's display name, as its owner sees it in the machine list. */
-  name: z.string().trim().min(1).max(REMOTE_HOST_NAME_MAX_LENGTH),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(REMOTE_HOST_NAME_MAX_LENGTH)
+    .regex(/^[^\p{Cc}]*$/u, 'Must not contain control characters'),
   platform: z.enum(REMOTE_HOST_PLATFORMS),
-  hostVersion: z.string().min(1).max(REMOTE_HOST_VERSION_MAX_LENGTH),
+  hostVersion: z.string().trim().min(1).max(REMOTE_HOST_VERSION_MAX_LENGTH),
   /** Whether phone access is on for this machine; relay tickets for it are refused while false. */
   relayEnabled: z.boolean(),
   /** The host's static key, once it has one. Informational: no client trusts a key from the server. */
