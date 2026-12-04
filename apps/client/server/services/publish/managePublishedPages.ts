@@ -1,6 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { VISIBILITY_ORDER, normalizePublishTags, type PublishVisibility } from '@bike4mind/common';
-import { Organization, PublishedArtifact, Project, liveShareTokenMatch, liveShareTokens } from '@bike4mind/database';
+import { PublishedArtifact, Project, liveShareTokenMatch, liveShareTokens } from '@bike4mind/database';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { deletePublishThumbnails } from '@bike4mind/server-utils/utils/publishThumbnails';
 import {
@@ -26,7 +26,7 @@ import {
   type PublishUser,
 } from '@server/services/publish';
 import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
-import { mayManagePublication, type ControlledPublication } from './publicationControl';
+import { heldPublicationsFilter, mayManagePublication, type ControlledPublication } from './publicationControl';
 import { consumePublishAction } from './publishRateLimit';
 import { enforceExposureCeiling, opensComments, pageAudience } from './exposureCeiling';
 import { displayReplyTitle } from './plainTitle';
@@ -164,12 +164,8 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
       scope['source.kind'] = 'reply';
       scope['source.messageId'] = sourceMessageId;
     }
-    // Every owner-scoped lookup lists only pages the caller still holds: an org-tier page drops out
-    // once they leave its org (publicationControl.ownerHoldsPublication).
-    const orgs = await Organization.find({ $or: [{ userId }, { 'users.userId': userId }] })
-      .select('_id')
-      .lean<Array<{ _id: unknown }>>();
-    scope.$or = [{ tier: { $ne: 'organization' } }, { scopeId: { $in: orgs.map(org => String(org._id)) } }];
+    // Every owner-scoped lookup lists only pages the caller still holds.
+    Object.assign(scope, await heldPublicationsFilter(userId));
   } else {
     // Only the default visibility listing consults project visibility; membership rows store
     // userId (path is users.userId, not users.id).
