@@ -34,6 +34,7 @@ import { assertUsernameNotReserved } from './reservedUsername';
 import { callerTransactionSession } from './callerTransaction';
 import {
   claimRegistrationInvite,
+  inviteCodeError,
   redeemRegistrationInvite,
   type RegistrationInviteRepository,
   resolveRegistrationInvite,
@@ -252,9 +253,9 @@ export const registerUser = async (
     // Referral invites carry the inviter's own grant rules, so a package id on one is ignored.
     if (invite.grantPackageId && invite.source !== RegInviteSource.referral) {
       grantPackage = db.grantPackages ? await db.grantPackages.findById(invite.grantPackageId) : null;
-      if (!grantPackage) throw new BadRequestError('Invalid invite code');
-      if (!grantPackage.active) throw new BadRequestError(grantPackageRefusalMessage('inactive'));
-      if (isGrantPackageExpired(grantPackage)) throw new BadRequestError(grantPackageRefusalMessage('expired'));
+      if (!grantPackage) throw inviteCodeError('Invalid invite code');
+      if (!grantPackage.active) throw inviteCodeError(grantPackageRefusalMessage('inactive'));
+      if (isGrantPackageExpired(grantPackage)) throw inviteCodeError(grantPackageRefusalMessage('expired'));
       packageGrantsCredits = !grantPackage.legacy;
       // Early, readable refusal for an alias of an inbox that already took a signup grant. The
       // authoritative claim is made when the grant is released (freeCredits.ts).
@@ -439,7 +440,7 @@ export const registerUser = async (
   };
 
   const inviteClaim = resolvedInvite ? await claimRegistrationInvite(resolvedInvite, db.registrationInvites) : null;
-  if (resolvedInvite && !inviteClaim) throw new BadRequestError('Invite code already used');
+  if (resolvedInvite && !inviteClaim) throw inviteCodeError('Invite code already used');
   // Inside a caller's transaction its rollback restores the claim; a release there would fail on the aborted session.
   const releaseInviteClaim = async () => {
     if (callerTransactionSession()) return;
