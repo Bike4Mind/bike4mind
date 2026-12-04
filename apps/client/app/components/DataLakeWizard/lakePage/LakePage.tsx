@@ -3,13 +3,13 @@ import { isAxiosError } from 'axios';
 import { Alert, Box, Button, Chip, CircularProgress, Stack, Tab, TabList, TabPanel, Tabs, Typography } from '@mui/joy';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
-import { useGetDataLake, useGetDataLakes } from '@client/app/hooks/data/dataLakes';
+import { useGetDataLake, useGetDataLakes, useLakeFeed } from '@client/app/hooks/data/dataLakes';
 import { useAdminSettingsCache, useFeatureFlags } from '@client/app/hooks/useAdminSettingsCache';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import NotFound from '@client/app/components/NotFound';
 import StartLakeChatButton from '@client/app/components/datalake/StartLakeChatButton';
 import LakeFollowButton from '@client/app/components/datalake/LakeFollowButton';
-import { lakeVisibilityLabel } from '@client/app/components/datalake/lakeVisibility';
+import { isBuiltInLake, lakeVisibilityLabel } from '@client/app/components/datalake/lakeVisibility';
 import DataLakeViewer from '../DataLakeViewer';
 import { DataLakeProposalsPanel } from '../DataLakeProposalsPanel';
 import { DataLakeSettingsModal } from '../DataLakeSettingsModal';
@@ -18,12 +18,13 @@ import { STATUS_LABEL } from '../LakeConfigHistorySection';
 import { LAKE_PAGE_TAB_LABELS, type LakePageTab } from './lakePageSearch';
 import { useLakeProposalsPanelProps } from './useLakeProposalsPanelProps';
 import { useLakeResearchData } from './useLakeResearchData';
+import LakeFeed from './LakeFeed';
 
 const isNotFound = (error: unknown) =>
   isAxiosError(error) && (error.response?.status === 404 || error.response?.status === 403);
 
 /**
- * One lake's page: Needs a decision (managers) and What the lake knows. The viewer mode is the
+ * One lake's page: Needs a decision (managers), What is new and What the lake knows. The viewer mode is the
  * server's `canManage`, the same rule the settings modal uses, so a reader never mounts a
  * manage-only read.
  */
@@ -51,15 +52,27 @@ export default function LakePage({
   const canManage = !!lake?.viewer.canManage;
   useDocumentTitle(lake?.name ?? 'Data lake');
 
-  // Settled once per lake: deciding the last proposal refetches the lake and must not move the tab.
+  // A built-in lake has no join history, so it gets no feed tab and no feed read.
+  const builtIn = !!lake && isBuiltInLake(lake);
+
+  // Settled once per lake: deciding the last proposal or a new feed item refetches, and must not
+  // move the tab. Without pending proposals the default waits for the feed's first page.
   const [settledDefault, setSettledDefault] = useState<{ lakeId: string; tab: LakePageTab } | null>(null);
+  const hasPendingDecisions = !!lake && lake.viewer.canManage && (lake.viewer.pendingProposalCount ?? 0) > 0;
+  // Only the default-tab settle reads the feed here; the What is new panel fetches its own (same
+  // query key) when it mounts, so a requested tab or a decisions default costs no feed read.
+  const needsFeedForDefault = !!lake && !builtIn && !tab && settledDefault?.lakeId !== lake.id && !hasPendingDecisions;
+  const feed = useLakeFeed(lake?.id ?? null, { enabled: needsFeedForDefault });
+
   if (lake && settledDefault?.lakeId !== lake.id) {
-    setSettledDefault({
-      lakeId: lake.id,
-      tab: lake.viewer.canManage && (lake.viewer.pendingProposalCount ?? 0) > 0 ? 'decisions' : 'knows',
-    });
+    let settled: LakePageTab | undefined;
+    if (hasPendingDecisions) settled = 'decisions';
+    else if (builtIn || feed.isError) settled = 'knows';
+    else if (feed.isSuccess && feed.firstPageEmpty !== undefined) settled = feed.firstPageEmpty ? 'knows' : 'new';
+    if (settled) setSettledDefault({ lakeId: lake.id, tab: settled });
   }
-  const defaultTab: LakePageTab = settledDefault && settledDefault.lakeId === lake?.id ? settledDefault.tab : 'knows';
+  const defaultSettled = !!lake && settledDefault?.lakeId === lake.id;
+  const defaultTab: LakePageTab = defaultSettled && settledDefault ? settledDefault.tab : 'knows';
   const requestedTab = tab ?? defaultTab;
 
   const research = useLakeResearchData({
@@ -74,7 +87,9 @@ export default function LakePage({
     research,
   });
   const showDecisions = canManage && !proposals.isForbidden;
-  const activeTab: LakePageTab = requestedTab === 'decisions' && !showDecisions ? 'knows' : requestedTab;
+  const showNew = !builtIn;
+  const activeTab: LakePageTab =
+    (requestedTab === 'decisions' && !showDecisions) || (requestedTab === 'new' && !showNew) ? 'knows' : requestedTab;
 
   // The settings modal edits a list row (it needs the list's editor fields), so Settings waits for
   // the lake to be on the caller's list.
@@ -85,7 +100,7 @@ export default function LakePage({
     return row ? toEditableLake(row) : null;
   }, [listLakes, lake?.id]);
 
-  if (!settingsReady || (lakesEnabled && lakeQuery.isLoading)) {
+  if (!settingsReady || (lakesEnabled && lakeQuery.isLoading) || (!!lake && !tab && !defaultSettled)) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }} data-testid="lake-page-loading">
         <CircularProgress size="sm" />
@@ -165,6 +180,11 @@ export default function LakePage({
                 : LAKE_PAGE_TAB_LABELS.decisions}
             </Tab>
           )}
+          {showNew && (
+            <Tab value="new" data-testid="lake-page-tab-new">
+              {LAKE_PAGE_TAB_LABELS.new}
+            </Tab>
+          )}
           <Tab value="knows" data-testid="lake-page-tab-knows">
             {LAKE_PAGE_TAB_LABELS.knows}
           </Tab>
@@ -174,6 +194,18 @@ export default function LakePage({
         {showDecisions && (
           <TabPanel value="decisions" keepMounted sx={{ px: { xs: 2, sm: 3 }, overflow: 'auto' }}>
             <DataLakeProposalsPanel key={lake.id} {...panelProps} />
+          </TabPanel>
+        )}
+        {showNew && (
+          <TabPanel value="new" sx={{ p: 0, flex: 1, minHeight: 0, display: 'flex' }}>
+            <LakeFeed
+              key={lake.id}
+              lakeId={lake.id}
+              lakeName={lake.name}
+              canManage={canManage}
+              canRebuild={!!viewer.canRebuild}
+              onOpenDecisions={showDecisions ? () => onTabChange('decisions') : undefined}
+            />
           </TabPanel>
         )}
         <TabPanel value="knows" sx={{ p: 0, flex: 1, minHeight: 0, display: 'flex' }}>

@@ -25,6 +25,11 @@ export const dataLakeKeys = {
    */
   one: (dataLakeId: string) => ['data-lakes', 'one', dataLakeId] as const,
   /**
+   * One lake's What is new feed (GET /api/data-lakes/:id/feed). Under the `data-lakes` prefix so
+   * whatever refreshes the lake list (a review, a file added) refreshes the feed too.
+   */
+  feed: (dataLakeId: string) => ['data-lakes', 'feed', dataLakeId] as const,
+  /**
    * The lake list with the opt-in `retrievable` label, optionally for one session (GET
    * /api/data-lakes?includeRetrievability=true&sessionId=). Distinct from `list` so an unlabeled
    * response never answers a labeled read; under the `data-lakes` prefix so list invalidations reach it.
