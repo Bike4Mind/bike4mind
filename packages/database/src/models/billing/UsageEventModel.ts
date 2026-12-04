@@ -44,6 +44,7 @@ import {
   IPlatformUsageEventInput,
   PlatformUsageEvent,
   AttributedUsageEvent,
+  mergeOpenAiNativeUsageObservations,
   UsageEvent as UsageEventValidator,
   platformUsagePayload,
   PlatformAccountingConflictError,
@@ -93,6 +94,67 @@ const EXECUTED_MODEL_FIELDS = {
   executedProvider: '$_id.executedProvider',
   executedModel: '$_id.executedModel',
 } as const;
+
+const nativeCounterSchema = new Schema(
+  { provenance: { type: String, enum: ['reported', 'not_reported', 'invalid'], required: true }, value: Number },
+  { _id: false }
+);
+const nativeRateBindingSchema = new Schema(
+  {
+    status: { type: String, enum: ['resolved', 'unresolved'], required: true },
+    reason: String,
+    units: { type: String, enum: ['usd_per_token'] },
+    returnedModel: String,
+    actualServiceTier: String,
+    maxInputTokens: Number,
+    rates: {
+      type: new Schema(
+        { input: Number, output: Number, cachedRead: Number, write30m: Number, write12h: Number },
+        { _id: false }
+      ),
+      required: false,
+    },
+    priceSourceId: String,
+    identityContractId: String,
+    capturedAt: String,
+    effectiveAt: String,
+  },
+  { _id: false }
+);
+const nativeUsageAttemptSchema = new Schema(
+  {
+    attemptId: { type: String, required: true },
+    api: { type: String, enum: ['responses'], required: true },
+    endpoint: { type: String, enum: ['native_openai', 'unsupported'], required: true },
+    capturedAt: { type: String, required: true },
+    terminalStatus: { type: String, enum: ['pending', 'completed', 'incomplete', 'failed', 'error'], required: true },
+    contractStatus: { type: String, enum: ['unsupported', 'admitted', 'invalid_context'], required: true },
+    contractId: String,
+    requestedModel: String,
+    returnedModel: String,
+    actualServiceTier: String,
+    inclusiveInput: { type: nativeCounterSchema, required: true },
+    output: { type: nativeCounterSchema, required: true },
+    cachedReads: { type: nativeCounterSchema, required: true },
+    cacheWrites: { type: nativeCounterSchema, required: true },
+    writes30m: { type: nativeCounterSchema, required: true },
+    writes12h: { type: nativeCounterSchema, required: true },
+    partitionStatus: { type: String, enum: ['unknown', 'complete', 'aggregate_writes_only'], required: true },
+    issues: { type: [String], required: true, default: undefined },
+    rateBinding: { type: nativeRateBindingSchema, required: true },
+  },
+  { _id: false }
+);
+const nativeUsageObservationsSchema = new Schema(
+  {
+    version: { type: Number, enum: [1], required: true },
+    coverage: { type: String, enum: ['app_visible_attempts'], required: true },
+    truncated: { type: Boolean, required: true },
+    invalidCapture: { type: Boolean, required: true },
+    attempts: { type: [nativeUsageAttemptSchema], required: true, default: undefined },
+  },
+  { _id: false }
+);
 
 /**
  * One row per provider API call: provider-side quantities and
@@ -203,6 +265,7 @@ const UsageEventSchema = new Schema<IUsageEventDocument>(
     },
     turnUsageTruncated: { type: Boolean, required: false },
     cacheWrite1hTokens: { type: Number, required: false },
+    openAiUsageObservations: { type: nativeUsageObservationsSchema, required: false },
     fundingBreakdown: {
       type: new Schema(
         {
@@ -339,6 +402,12 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
   }
 
   async record(event: IAttributedUsageEventInput): Promise<IUsageEventDocument | null> {
+    if (event.openAiUsageObservations !== undefined) {
+      event = {
+        ...event,
+        openAiUsageObservations: mergeOpenAiNativeUsageObservations(undefined, event.openAiUsageObservations),
+      };
+    }
     AttributedUsageEvent.parse({ ...event, createdAt: new Date(), updatedAt: new Date() });
     const fundingBreakdown = event.fundingBreakdown ?? (await this.resolveFundingBreakdown(event));
     return this.create({ ...event, fundingBreakdown } as IUsageEventDocument);

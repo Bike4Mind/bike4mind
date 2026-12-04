@@ -16,6 +16,8 @@ import {
   withRequestTtlWrites,
   oneHourWritesOf,
   pricingTierForTokens,
+  mergeOpenAiNativeUsageObservations,
+  type IOpenAiNativeUsageObservations,
   publishesCacheReadRate,
   PUBLISHED_CACHE_READ_BACKENDS,
   CreditHolderType,
@@ -1314,7 +1316,18 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     });
 
   const reasoningWithholder = withholdReasoning ? createReasoningWithholder(reasoningChannel) : null;
-  const wrappedOnChunk = async (text: (string | null | undefined)[], info?: CompletionInfo) => {
+  let openAiUsageObservations: IOpenAiNativeUsageObservations | undefined;
+  const observedUsageFields = () => (openAiUsageObservations ? { openAiUsageObservations } : {});
+  const wrappedOnChunk = async (
+    text: (string | null | undefined)[],
+    info?: CompletionInfo & { openAiUsageObservations?: IOpenAiNativeUsageObservations }
+  ) => {
+    if (info?.openAiUsageObservations !== undefined) {
+      openAiUsageObservations = mergeOpenAiNativeUsageObservations(
+        openAiUsageObservations,
+        info.openAiUsageObservations
+      );
+    }
     if (info?.inputTokens) finalInputTokens = info.inputTokens;
     if (info?.outputTokens) finalOutputTokens = info.outputTokens;
     if (info?.cacheReadInputTokens) finalCacheReadTokens = info.cacheReadInputTokens;
@@ -1459,6 +1472,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
         db.usageEvents
           ?.record({
             requestId,
+            ...observedUsageFields(),
             userId,
             ownerId: holderId,
             ownerType: holderType,
@@ -1478,6 +1492,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
         db.usageEvents
           ?.record({
             requestId,
+            ...observedUsageFields(),
             userId,
             ownerId: holderId,
             ownerType: holderType,
@@ -1595,6 +1610,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     db.usageEvents
       ?.record({
         requestId,
+        ...observedUsageFields(),
         userId,
         ownerId: holderId,
         ownerType: holderType,

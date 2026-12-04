@@ -18,6 +18,7 @@ import {
   type ToolSearchServerTool,
   type ProviderBlock,
   type TurnUsage,
+  type IOpenAiNativeUsageObservations,
 } from '@bike4mind/common';
 import type { AnthropicEffort } from './thinkingParams';
 import type { DegenerateStreamGuardOptions } from './degenerateStreamGuard';
@@ -453,6 +454,7 @@ export interface ICompletionResponseChunk {
 
 export type CompletionCallback = (done: boolean, chunk?: ICompletionResponseChunk) => Promise<void>;
 export type CompletionInfo = {
+  openAiUsageObservations?: IOpenAiNativeUsageObservations;
   /**
    * Set when this chunk is NOT the assistant's prose reply - reasoning, or a raw tool
    * artifact streamed for a renderer. Additive: emission is unchanged and first-party
