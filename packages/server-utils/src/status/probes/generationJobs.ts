@@ -172,7 +172,7 @@ export const generationJobsProbe: StatusProbe = {
       outcome: verdict.outcome,
       latencyMs,
       errorClass: 'generation_failure_ratio',
-      errorDetail: `${counts.failed} of ${verdict.finished} finished generation jobs failed in the last 30 minutes`,
+      errorDetail: `${counts.failed} of ${verdict.finished} finished generation jobs failed in the last ${GENERATION_WINDOW_MS / 60_000} minutes`,
     };
   },
 };

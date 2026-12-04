@@ -1,7 +1,10 @@
 import { StatusCronHeartbeat, type IStatusCronHeartbeatDoc } from '@bike4mind/database';
 import { PROBE_STALE_INTERVALS } from './schedule';
 
-/** Scheduled jobs that record a heartbeat, with the interval each is expected to run at. */
+/**
+ * Scheduled jobs that record a heartbeat, with the interval each is expected to run at.
+ * Must stay in step with the schedules in infra/cron.ts and their self-host twins in apps/workers/src/selfhost.
+ */
 export const CRON_HEARTBEAT_JOBS = {
   generationJobSweep: { intervalSec: 300 },
   questTimeoutSweep: { intervalSec: 300 },
