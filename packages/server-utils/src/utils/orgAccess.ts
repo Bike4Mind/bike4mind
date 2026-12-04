@@ -21,6 +21,7 @@
 import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import {
   hasOrgPermission,
+  hasTeamOrgPermission,
   type IUserDocument,
   type OrgPermission,
   BadRequestError,
@@ -129,7 +130,8 @@ export async function verifyOrgMemberOrManager(user: IUserDocument, orgId: strin
   }
 
   const org = await organizationRepository.findById(orgId);
-  if (!org || !hasOrgPermission(user, org, 'manageMembers')) {
+  // The team's own managers, not an orgs:manage delegate: this admits the caller to member-level reads.
+  if (!org || !hasTeamOrgPermission(user, org, 'manageMembers')) {
     throw new NotFoundError('Organization not found');
   }
   return org;
