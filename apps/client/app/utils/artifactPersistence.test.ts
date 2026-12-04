@@ -49,6 +49,10 @@ const get = vi.fn(async (url: string, config?: { params?: Record<string, unknown
 
 const post = vi.fn(async (_url: string, body: Body) => {
   await tick();
+  // Mirrors the unique artifact id: the route answers a taken id with 409 (or 200 for the owner).
+  if (store.rows.some(row => row.id === body.id)) {
+    throw Object.assign(new Error('Conflict'), { response: { status: 409 } });
+  }
   store.rows.push({
     id: body.id,
     type: body.type,
@@ -216,6 +220,30 @@ describe('persistArtifacts - React versioning', () => {
     expect(put).not.toHaveBeenCalled();
     expect(post).toHaveBeenCalledTimes(2);
     expect(store.rows.filter(r => r.identifier === 'page')).toHaveLength(3);
+  });
+});
+
+describe('persistArtifacts - another client saved the same reply', () => {
+  it('treats a 409 on create as saved, without an error', async () => {
+    const html = block('html', 'page', 'P1');
+    seed({ id: html.id, type: 'html', identifier: 'page', content: 'P1' });
+
+    await persistArtifacts([html], SESSION);
+
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(console.error).not.toHaveBeenCalled();
+    expect(store.rows).toHaveLength(1);
+  });
+
+  it('adds no version to a React row saved under its own id', async () => {
+    const app = block('react', 'app', 'A1');
+    seed({ id: app.id, type: 'react', identifier: 'app', content: 'A1' });
+
+    await persistArtifacts([app], SESSION);
+
+    expect(put).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+    expect(store.rows).toEqual([expect.objectContaining({ id: app.id, version: 1 })]);
   });
 });
 

@@ -112,6 +112,12 @@ export async function persistArtifact(
         }
       }
 
+      // Another open client of this notebook already saved this exact artifact (ids are the same on
+      // every client, see getArtifactTimestamp), so there is nothing to version.
+      if (existingArtifactId === artifact.id) {
+        return;
+      }
+
       // If we found an existing React artifact, create a new version
       if (existingArtifactId) {
         try {
@@ -178,7 +184,16 @@ export async function persistArtifact(
         },
       };
 
-      await api.post('/api/artifacts', createPayload);
+      try {
+        await api.post('/api/artifacts', createPayload);
+      } catch (createError: unknown) {
+        // 409: the id is already taken, normally because another open client saved this reply first.
+        if ((createError as { response?: { status?: number } })?.response?.status === 409) {
+          console.log(`[ARTIFACTS] ${artifact.id} was already saved, skipping`);
+          return;
+        }
+        throw createError;
+      }
       console.log(`✅ [ARTIFACTS] Successfully created new v1 artifact: ${artifact.id}`);
     } catch (error: any) {
       console.error(`Failed to persist artifact ${artifact.id}:`, error);
