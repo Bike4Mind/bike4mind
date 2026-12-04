@@ -12,7 +12,7 @@ import { setLocalChatActive } from './localChatMode';
 const navigate = vi.hoisted(() => vi.fn());
 const shellLaunches = vi.hoisted((): unknown[] => []);
 
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate, useRouterState: () => false }));
 
 // The real shell pulls in the whole chat stack; what matters here is whether Home keeps it
 // mounted, which a draft held in its own state shows directly.
