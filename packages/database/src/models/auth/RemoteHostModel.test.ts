@@ -85,7 +85,7 @@ describe('RemoteHostRepository', () => {
   });
 
   it('declares the unique (userId, hostId) index', async () => {
-    await RemoteHostModel.init();
+    await RemoteHostModel.createIndexes();
     const indexes = await RemoteHostModel.collection.indexes();
     expect(indexes.find(index => index.name === 'userId_1_hostId_1')).toMatchObject({ unique: true });
   });

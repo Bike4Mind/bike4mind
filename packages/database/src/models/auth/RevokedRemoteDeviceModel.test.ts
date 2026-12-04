@@ -22,7 +22,7 @@ describe('RevokedRemoteDeviceRepository', () => {
   });
 
   it('survives two concurrent first revokes', async () => {
-    await RevokedRemoteDeviceModel.init();
+    await RevokedRemoteDeviceModel.createIndexes();
     await Promise.all([
       revokedRemoteDeviceRepository.revoke(USER_A, DEVICE_ID),
       revokedRemoteDeviceRepository.revoke(USER_A, DEVICE_ID),
