@@ -20,7 +20,8 @@ export const composerActionDarkFill = (theme: Theme) => ({
     '&:not(:disabled)': {
       bgcolor: 'reading.accent',
       color: 'background.body',
-      '--CircularProgress-progressColor': theme.vars.palette.background.body,
+      // CircularProgress sets this variable on its own root, so it has to be set there.
+      '& .MuiCircularProgress-root': { '--CircularProgress-progressColor': theme.vars.palette.background.body },
       '@media (hover: hover)': { '&:hover': { bgcolor: shadeOfAccent(theme, 88) } },
       '&:active': { bgcolor: shadeOfAccent(theme, 78) },
     },

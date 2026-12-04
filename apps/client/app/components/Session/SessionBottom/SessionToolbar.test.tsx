@@ -337,6 +337,39 @@ describe('SessionToolbar - dark send button fill', () => {
     expect(css).toMatch(new RegExp(`@media \\(hover: ?hover\\)\\s*\\{[^{}]*\\.${cls}:not\\(:disabled\\):hover`));
   });
 
+  it('draws the enabled glyph dark in dark mode and keeps Joy solid color otherwise', () => {
+    const color = () => getComputedStyle(screen.getByTestId('send-message-btn')).color;
+    const { unmount } = render(<SessionToolbar {...baseProps} chatInputValue="hello" />, {
+      wrapper: ModeWrapper('dark'),
+    });
+    expect(color()).toBe('var(--joy-palette-background-body)');
+    unmount();
+    render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper('light') });
+    expect(color()).not.toBe('var(--joy-palette-background-body)');
+  });
+
+  it('keeps the disabled glyph on Joy solid disabled color in dark mode', () => {
+    render(<SessionToolbar {...baseProps} chatInputValue="hello" sendBlockedReason="reconnecting" />, {
+      wrapper: ModeWrapper('dark'),
+    });
+    expect(getComputedStyle(screen.getByTestId('send-message-btn')).color).not.toBe(
+      'var(--joy-palette-background-body)'
+    );
+  });
+
+  it('paints the spinner arc dark on the enabled dark fill', () => {
+    render(<SessionToolbar {...baseProps} chatInputValue="hello" submitting />, { wrapper: ModeWrapper('dark') });
+    const cls = [...screen.getByTestId('send-message-btn').classList].find(name => name.startsWith('css-'));
+    const css = Array.from(document.querySelectorAll('style'))
+      .map(style => style.textContent)
+      .join('\n');
+    expect(css).toMatch(
+      new RegExp(
+        `\\.${cls}:not\\(:disabled\\) \\.MuiCircularProgress-root\\s*\\{[^}]*--CircularProgress-progressColor:\\s*var\\(--joy-palette-background-body\\)`
+      )
+    );
+  });
+
   it('gives the recording confirm button the same dark fill, since it takes the same slot', () => {
     render(<SessionToolbar {...baseProps} />, { wrapper: ModeWrapper('dark') });
     act(() => mocks.voiceRecordingStarts.at(-1)?.());

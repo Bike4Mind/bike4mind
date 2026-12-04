@@ -45,7 +45,9 @@ describe('resolveNativeTheme', () => {
       const lin = (c: number) => (c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
       return 0.2126 * lin(red) + 0.7152 * lin(green) + 0.0722 * lin(blue);
     };
-    const [hi, lo] = [luminance(role('sendButton')!.dark), luminance(role('sendButtonGlyph')!.dark)];
+    const [lo, hi] = [luminance(role('sendButton')!.dark), luminance(role('sendButtonGlyph')!.dark)].sort(
+      (a, b) => a - b
+    );
     expect((hi + 0.05) / (lo + 0.05)).toBeGreaterThanOrEqual(3);
   });
 
