@@ -3,6 +3,7 @@ package com.bike4mind.app.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -187,28 +188,26 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
                         modifier = Modifier.testTag("chat-composer-agent-toggle"),
                     )
                 }
-                val canSend = !state.sending && !agentRunWithFiles && fileIds != null && (draft.text.isNotBlank() || attachments.isNotEmpty())
-                // The Send button and the keyboard's Send key share this, so both honor canSend.
-                val send = {
-                    if (canSend) {
+                ComposerInput(
+                    draft = draft,
+                    onDraftChange = { draft = it },
+                    placeholder = stringResource(if (state.sendsAsAgentRun) R.string.chat_agent_placeholder else R.string.chat_message_placeholder),
+                    canSend = composerCanSend(
+                        sending = state.sending,
+                        agentRunWithFiles = agentRunWithFiles,
+                        filesReady = fileIds != null,
+                        draft = draft.text,
+                        hasAttachments = attachments.isNotEmpty(),
+                    ),
+                    onSend = {
                         // A turn needs words; files sent on their own go out named.
                         val message = draft.text.ifBlank { attachedMessage }
                         val sentFileIds = fileIds.orEmpty()
                         model.controller.send(message, sentFileIds) { model.attachments.clear(sentFileIds) }
                         draft = TextFieldValue()
-                    }
-                }
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    modifier = Modifier.weight(1f).focusRequester(composer).testTag("chat-composer-field"),
-                    placeholder = { Text(stringResource(if (state.sendsAsAgentRun) R.string.chat_agent_placeholder else R.string.chat_message_placeholder)) },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { send() }),
+                    },
+                    fieldModifier = Modifier.focusRequester(composer),
                 )
-                Button(modifier = Modifier.testTag("chat-composer-send"), enabled = canSend, onClick = send) {
-                    Text(stringResource(R.string.chat_send))
-                }
             }
         }
     }
@@ -240,6 +239,33 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
     handoff?.let { (picked, text) ->
         val controller = remember(picked) { graph.obligationHandoff() }
         ObligationConfirmSheet(controller, picked.file, text, onClose = { handoff = null })
+    }
+}
+
+internal fun composerCanSend(sending: Boolean, agentRunWithFiles: Boolean, filesReady: Boolean, draft: String, hasAttachments: Boolean): Boolean =
+    !sending && !agentRunWithFiles && filesReady && (draft.isNotBlank() || hasAttachments)
+
+/** The draft field and Send button. Both the button and the keyboard's Send key go through one path gated on [canSend]. */
+@Composable
+internal fun RowScope.ComposerInput(
+    draft: TextFieldValue,
+    onDraftChange: (TextFieldValue) -> Unit,
+    placeholder: String,
+    canSend: Boolean,
+    onSend: () -> Unit,
+    fieldModifier: Modifier = Modifier,
+) {
+    val send = { if (canSend) onSend() }
+    OutlinedTextField(
+        value = draft,
+        onValueChange = onDraftChange,
+        modifier = Modifier.weight(1f).then(fieldModifier).testTag("chat-composer-field"),
+        placeholder = { Text(placeholder) },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+        keyboardActions = KeyboardActions(onSend = { send() }),
+    )
+    Button(modifier = Modifier.testTag("chat-composer-send"), enabled = canSend, onClick = send) {
+        Text(stringResource(R.string.chat_send))
     }
 }
 

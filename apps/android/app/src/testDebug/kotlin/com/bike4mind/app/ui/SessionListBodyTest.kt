@@ -4,13 +4,20 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import com.bike4mind.app.R
 import com.bike4mind.kit.artifacts.ArtifactError
 import com.bike4mind.kit.sessions.SessionSummary
 import org.junit.Assert.assertEquals
@@ -19,6 +26,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -212,5 +220,33 @@ class SessionListBodyTest {
     fun anEmptyPageWithMoreToComeIsNotTheEmptyState() {
         show(SessionListState(loaded = true, nextCursor = "next"))
         compose.onNodeWithTag("sessions-empty").assertDoesNotExist()
+    }
+
+    private fun string(id: Int) = RuntimeEnvironment.getApplication().getString(id)
+
+    private fun liveRegion(mode: LiveRegionMode) = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, mode)
+
+    @Test
+    fun aRowIsAButtonThatSaysItOpensTheChat() {
+        val opened = mutableListOf<String>()
+        show(opened = opened)
+
+        val row = compose.onNodeWithText("Trip planning")
+        row.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        assertEquals(string(R.string.sessions_open_action), row.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        row.performClick()
+        assertEquals(listOf("1"), opened)
+    }
+
+    @Test
+    fun aFailedFirstLoadIsAnnouncedAssertively() {
+        show(SessionListState(loadFailed = true, failedOnFirstPage = true))
+        compose.onNodeWithText(string(R.string.sessions_load_failed)).onParent().assert(liveRegion(LiveRegionMode.Assertive))
+    }
+
+    @Test
+    fun anInlineFailureIsAnnouncedAssertively() {
+        show(SessionListState(sessions = sessions, loadFailed = true, failedOnFirstPage = true))
+        compose.onNodeWithText(string(R.string.sessions_load_failed)).assert(liveRegion(LiveRegionMode.Assertive))
     }
 }

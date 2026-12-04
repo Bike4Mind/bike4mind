@@ -138,19 +138,17 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
             }
             if (!systemAllows) {
                 item {
-                    ListItem(
-                        headlineContent = { Text(stringResource(R.string.settings_notifications_off)) },
-                        supportingContent = { Text(stringResource(R.string.settings_notifications_open_system)) },
-                        modifier = Modifier.clickable(
-                            onClickLabel = stringResource(R.string.settings_notifications_open_system_action),
-                            role = Role.Button,
-                        ) {
-                            context.startActivity(
-                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-                            )
-                        }.testTag("settings-notifications-system-btn"),
-                    )
+                    SettingsActionRow(
+                        headline = { Text(stringResource(R.string.settings_notifications_off)) },
+                        supporting = { Text(stringResource(R.string.settings_notifications_open_system)) },
+                        actionLabel = stringResource(R.string.settings_notifications_open_system_action),
+                        tag = "settings-notifications-system-btn",
+                    ) {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                        )
+                    }
                 }
             }
             if (showsBusyBlockBrief(systemAllows, busyBlocks)) {
@@ -196,29 +194,21 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
             item { SectionHeader(stringResource(R.string.settings_account)) }
             item { CreditsRow(credits, onRetry = model.credits::load) }
             item {
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.settings_sign_out)) },
-                    supportingContent = { Text(stringResource(R.string.settings_server, graph.environment.baseUrl)) },
-                    modifier = Modifier.clickable(
-                        onClickLabel = stringResource(R.string.settings_sign_out_action),
-                        role = Role.Button,
-                    ) { scope.launch { graph.signOut() } }.testTag("settings-signout-btn"),
-                )
+                SettingsActionRow(
+                    headline = { Text(stringResource(R.string.settings_sign_out)) },
+                    supporting = { Text(stringResource(R.string.settings_server, graph.environment.baseUrl)) },
+                    actionLabel = stringResource(R.string.settings_sign_out_action),
+                    tag = "settings-signout-btn",
+                ) { scope.launch { graph.signOut() } }
             }
             item { HorizontalDivider() }
             item {
-                ListItem(
-                    headlineContent = {
-                        Text(stringResource(R.string.settings_delete_account), color = MaterialTheme.colorScheme.error)
-                    },
-                    supportingContent = {
-                        Text(stringResource(R.string.settings_delete_account_detail, AccountDeletionController.GRACE_PERIOD_DAYS))
-                    },
-                    modifier = Modifier.clickable(
-                        onClickLabel = stringResource(R.string.settings_delete_account_action),
-                        role = Role.Button,
-                        onClick = onDeleteAccount,
-                    ).testTag("settings-delete-account-btn"),
+                SettingsActionRow(
+                    headline = { Text(stringResource(R.string.settings_delete_account), color = MaterialTheme.colorScheme.error) },
+                    supporting = { Text(stringResource(R.string.settings_delete_account_detail, AccountDeletionController.GRACE_PERIOD_DAYS)) },
+                    actionLabel = stringResource(R.string.settings_delete_account_action),
+                    tag = "settings-delete-account-btn",
+                    onClick = onDeleteAccount,
                 )
             }
         }
@@ -228,6 +218,22 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         systemAllows = NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
+}
+
+/** A settings row that runs an action: TalkBack reads it as a button and announces [actionLabel] as what a double tap does. */
+@Composable
+internal fun SettingsActionRow(
+    headline: @Composable () -> Unit,
+    supporting: @Composable () -> Unit,
+    actionLabel: String,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    ListItem(
+        headlineContent = headline,
+        supportingContent = supporting,
+        modifier = Modifier.clickable(onClickLabel = actionLabel, role = Role.Button, onClick = onClick).testTag(tag),
+    )
 }
 
 @Composable
