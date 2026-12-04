@@ -9,7 +9,15 @@ import { apiResolver } from 'next/dist/server/api-utils/node/api-resolver';
 // in patches/next@*.patch makes those answers the shared JSON error envelope; these tests fail if
 // a Next bump drops it.
 describe('Next pages-API body-parse errors', () => {
-  const handler = vi.fn((req: { body: unknown }, res: { json: (body: unknown) => void }) => {
+  type Req = { url?: string; body: unknown };
+  type Res = { json: (body: unknown) => void; writeHead: (status: number) => void; write: (chunk: string) => void };
+  const handler = vi.fn((req: Req, res: Res) => {
+    if (req.url === '/throw') throw new Error('boom');
+    if (req.url === '/stream-then-throw') {
+      res.writeHead(200);
+      res.write('data: 1\n\n');
+      throw new Error('boom');
+    }
     res.json({ got: req.body });
   });
   let server: Server;
@@ -32,7 +40,8 @@ describe('Next pages-API body-parse errors', () => {
 
   afterAll(() => new Promise<void>(resolve => server.close(() => resolve())));
 
-  const post = (body: string) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+  const post = (body: string, route = '/') =>
+    fetch(url + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
 
   it('answers a malformed JSON body with the JSON error envelope', async () => {
     handler.mockClear();
@@ -59,11 +68,28 @@ describe('Next pages-API body-parse errors', () => {
     expect(await res.json()).toEqual({ got: { a: 1 } });
   });
 
+  it('answers a handler crash with the JSON error envelope', async () => {
+    const res = await post('{}', '/throw');
+
+    expect(res.status).toBe(500);
+    expect(res.headers.get('content-type')).toMatch(/^application\/json/);
+    expect(await res.json()).toEqual({ error: 'Internal Server Error' });
+  });
+
+  // Setting a header after they are sent throws, which would leave the response open.
+  it('still ends the response when the handler crashes after sending headers', async () => {
+    const res = await post('{}', '/stream-then-throw');
+
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('data: 1\n\nInternal Server Error');
+  });
+
   // Production loads these pre-built copies (module.compiled.js), not api-resolver.js above.
   it.each(['pages-api.runtime.prod.js', 'pages-api-turbo.runtime.prod.js'])('patches the compiled %s', file => {
     const nextDir = path.dirname(require.resolve('next/package.json'));
     const source = readFileSync(path.join(nextDir, 'dist/compiled/next-server', file), 'utf8');
 
+    expect(source).toContain('e.headersSent)return void e.end(r);');
     expect(source).toContain('e.end(JSON.stringify({error:r}))');
     expect(source).not.toContain('statusMessage=r,e.end(r)');
   });
