@@ -91,10 +91,16 @@ export function createAdminAssistantBudget(
             reserved = await tryReserve(minimumUsd);
           }
           if ('refused' in reserved) {
+            const { limit } = reserved.refused;
+            const limitUsd = limit === 'feature_calls' ? undefined : spendLimitUsd(limits, limit);
             const refusal: AdminAssistantBudgetRefusal = {
               refused: true,
-              limit: reserved.refused.limit,
+              limit,
               resetsAt: reserved.refused.resetsAt ?? null,
+              // A limit below the smallest hold refuses every turn, spent or not: say so, not "used up".
+              ...(limitUsd !== undefined && limitUsd > 0 && limitUsd < minimumUsd
+                ? { belowOneTurn: { limitUsd, turnUsd: minimumUsd } }
+                : {}),
             };
             void record({
               outcome: 'skip',
@@ -112,6 +118,17 @@ export function createAdminAssistantBudget(
       };
     },
   };
+}
+
+function spendLimitUsd(limits: AdminAiSpendLimits, limit: Exclude<AdminAiBudgetLimit, 'feature_calls'>): number {
+  switch (limit) {
+    case 'monthly':
+      return limits.monthlyCapUsd;
+    case 'feature_daily':
+      return limits.dailyBudgetUsd;
+    case 'actor_daily':
+      return limits.perActorDailyUsd ?? 0;
+  }
 }
 
 function holdFor(

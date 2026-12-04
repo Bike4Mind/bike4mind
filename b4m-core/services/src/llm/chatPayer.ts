@@ -66,6 +66,11 @@ export type AdminAssistantBudgetRefusal = {
   limit: AdminAssistantBudgetLimit;
   /** Null when the limit is configured to 0, which no window reset lifts. */
   resetsAt: Date | null;
+  /**
+   * Set when the configured limit is smaller than the least one turn must hold, so no reset admits a
+   * turn either: the limit has to be raised.
+   */
+  belowOneTurn?: { limitUsd: number; turnUsd: number };
 };
 
 export type AdminAssistantTurnUsage = {
@@ -395,6 +400,14 @@ function platformPayer(deps: ChatPayerDeps, plan: AdminAssistantBudgetPlan): Pla
   };
 }
 
+const ADMIN_AI_BUDGET_LIMIT_NAME: Record<Exclude<AdminAssistantBudgetLimit, 'feature_calls'>, string> = {
+  monthly: 'The monthly admin AI budget',
+  feature_daily: "The admin assistant's daily budget",
+  actor_daily: 'Your daily admin assistant budget',
+};
+
+const formatUsd = (usd: number) => `$${usd.toFixed(usd < 0.01 ? 4 : 2)}`;
+
 const ADMIN_AI_BUDGET_LIMIT_COPY: Record<AdminAssistantBudgetLimit, string> = {
   monthly: 'The monthly admin AI budget is used up',
   feature_daily: "The admin assistant's daily budget is used up",
@@ -403,7 +416,17 @@ const ADMIN_AI_BUDGET_LIMIT_COPY: Record<AdminAssistantBudgetLimit, string> = {
 };
 
 /** Names the limit and when it lifts. The platform paid for this turn, so it never suggests buying credits. */
-export function buildAdminAiBudgetRefusalMessage(refusal: Pick<AdminAssistantBudgetRefusal, 'limit' | 'resetsAt'>) {
+export function buildAdminAiBudgetRefusalMessage(
+  refusal: Pick<AdminAssistantBudgetRefusal, 'limit' | 'resetsAt' | 'belowOneTurn'>
+) {
+  const { belowOneTurn } = refusal;
+  if (belowOneTurn && refusal.limit !== 'feature_calls') {
+    return (
+      `${ADMIN_AI_BUDGET_LIMIT_NAME[refusal.limit]} (${formatUsd(belowOneTurn.limitUsd)}) is below what one turn ` +
+      `can cost (up to ${formatUsd(belowOneTurn.turnUsd)}). Raise it in the admin AI settings (adminAiConfig) ` +
+      'to use the assistant.'
+    );
+  }
   const lead = ADMIN_AI_BUDGET_LIMIT_COPY[refusal.limit];
   if (!refusal.resetsAt) {
     return `${lead}: it is set to 0 in the admin AI settings (adminAiConfig). Raise it there to use the assistant.`;
