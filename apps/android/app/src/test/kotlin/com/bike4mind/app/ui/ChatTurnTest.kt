@@ -51,6 +51,17 @@ class ChatTurnTest {
     }
 
     @Test
+    fun thePromptIsAPlainBubbleAndTheReplyIsMarkdown() {
+        show(quest("# not a heading **raw**", "**bold** reply"))
+
+        compose.onNodeWithTag("message-user").assertExists()
+        compose.onNodeWithTag("message-assistant").assertExists()
+        compose.onNode(hasText("# not a heading **raw**") and hasAnyAncestor(hasTestTag("message-user"))).assertExists()
+        compose.onAllNodesWithTag("message-heading").assertCountEquals(0)
+        compose.onNode(inAssistant("bold reply")).assertExists()
+    }
+
+    @Test
     fun anAllowedLinkOpensOnceThroughTheCallback() {
         val opened = mutableListOf<String>()
         val text = inlineText(MarkdownInline.parse("See [the docs](https://example.com/docs)."), Color.Blue, Color.White) { opened += it }
