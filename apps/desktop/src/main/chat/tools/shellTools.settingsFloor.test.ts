@@ -59,6 +59,10 @@ describe('settings-write floor on a command the scan cannot follow', () => {
     ['$RUN > permission-rules.json'],
     ['$RUN -o.claude/settings.json'],
     ['$RUN -C.claude > out.log'],
+    ['$RUN -""o.claude/settings.json'],
+    ['$RUN \\-o.claude/settings.json'],
+    ['$RUN -Wl,-o.claude/settings.json'],
+    ['$RUN {-o.claude/settings.json,}'],
     ['T=src/ChatService.claude.test.ts; $RUN vitest run "$T" > .claude/settings.json'],
   ])('holds a resolved settings location: %s', async command => {
     expect(await floorCodes(command)).toContain('settings-write-unfollowable');
