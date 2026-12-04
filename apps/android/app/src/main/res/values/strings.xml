@@ -55,7 +55,7 @@
     <string name="chat_send_failed_reason">Not sent. %1$s</string>
     <string name="chat_reply_failed">The reply failed.</string>
     <string name="chat_reply_failed_code">The reply failed (%1$s).</string>
-    <string name="chat_reply_pending" translatable="false">...</string>
+    <string name="chat_reply_pending_label">Generating a reply</string>
     <string name="chat_agent_toggle">Agent</string>
     <string name="chat_agent_placeholder">Describe a task for the agent</string>
     <string name="chat_agent_no_attachments">An agent run cannot take attachments. Remove them, or turn off Agent.</string>
