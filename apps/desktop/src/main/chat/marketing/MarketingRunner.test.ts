@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProductionsError } from '../productions/ProductionsClient';
 import { RUN_FOLDER_RETENTION_MS, RUN_INTERVAL_MS, RUN_WALL_CLOCK_MS } from './caps';
 import { commandSetFor, commandSetHash } from './commandSet';
-import { FOLLOW_UP_TICK_MS, MarketingRunner, type MarketingConnection } from './MarketingRunner';
+import { FOLLOW_UP_TICK_MS, MarketingRunner, storedProductName, type MarketingConnection } from './MarketingRunner';
 import { MarketingStore, marketingStatePath, productIdFor } from './MarketingStore';
 import { discoverProducts } from './products';
 import { Toolchain, type ExecFn } from './toolchain';
@@ -77,6 +77,7 @@ function production(overrides: Partial<StudioCompositionResponse> = {}): StudioC
       footage: 'real',
       runId: 'earlier-run',
     },
+    review: { status: 'needs_review' },
     deliverables: [
       { aspectRatio: '9:16', fileId: 'f'.repeat(24), posterFileId: 'e'.repeat(24), durationMs: 20_000 },
       { aspectRatio: '16:9', fileId: 'd'.repeat(24), posterFileId: 'c'.repeat(24), durationMs: 20_000 },
@@ -106,6 +107,8 @@ describe('MarketingRunner', () => {
     deleteSession: ReturnType<typeof vi.fn>;
   };
   let background: { killSession: ReturnType<typeof vi.fn<(sessionId: string) => Promise<void>>> };
+  let browser: { closeSession: ReturnType<typeof vi.fn<(sessionId: string) => Promise<void>>> };
+  let signedIn: boolean;
   let connection: {
     files: { upload: ReturnType<typeof vi.fn>; get: ReturnType<typeof vi.fn> };
     productions: {
@@ -129,6 +132,7 @@ describe('MarketingRunner', () => {
       store,
       chat: chat as unknown as ConstructorParameters<typeof MarketingRunner>[0]['chat'],
       background,
+      browser,
       discover: () => discoverProducts({ list: async () => trusted }, store),
       toolchain: new Toolchain(healthyExec, () => '/usr/bin'),
       exec: healthyExec,
@@ -140,7 +144,7 @@ describe('MarketingRunner', () => {
       setTimer: setTimer as unknown as typeof setTimeout,
       clearTimer: clearTimeout,
       onState: state => states.push(state),
-      connection: () => connection as unknown as MarketingConnection,
+      connection: () => (signedIn ? (connection as unknown as MarketingConnection) : null),
       logger: { warn: vi.fn() },
     });
   }
@@ -188,6 +192,8 @@ describe('MarketingRunner', () => {
       deleteSession: vi.fn(async () => undefined),
     };
     background = { killSession: vi.fn(async (_sessionId: string) => undefined) };
+    browser = { closeSession: vi.fn(async (_sessionId: string) => undefined) };
+    signedIn = true;
     connection = {
       files: { upload: vi.fn(), get: vi.fn() },
       productions: {
@@ -434,6 +440,30 @@ describe('MarketingRunner', () => {
     expect(ledger?.lastAutomaticRunAt).toBeDefined();
     expect(background.killSession).toHaveBeenCalledWith(lastSession());
     expect(runner.grantFor(lastSession())).toBeUndefined();
+  });
+
+  it('records a capped list whose commits were all skipped as skipped, with the cursor at the newest listed', async () => {
+    const id = await ready(notes);
+    await runner.makePosts(id);
+    const grant = runner.grantFor(lastSession());
+    if (!grant) throw new Error('no grant');
+    // Head is beyond the listed commits: the list was capped at the oldest ones.
+    grant.state.headSha = 'd'.repeat(40);
+    grant.state.candidates = [
+      { kind: 'commit', sha: SHA_NEW, title: 'New', prNumber: null, bodyExcerpt: '', diffstat: '' },
+      { kind: 'commit', sha: SHA_OLD, title: 'Old', prNumber: null, bodyExcerpt: '', diffstat: '' },
+    ];
+    grant.state.skipped = [
+      { ref: SHA_NEW, reason: 'Internal' },
+      { ref: SHA_OLD, reason: 'Internal' },
+    ];
+
+    finishTurn();
+    await settle();
+
+    expect(store.current().products[id]?.lastRun?.outcome).toBe('skipped');
+    expect(store.current().products[id]?.ledger.cursorSha).toBe(SHA_NEW);
+    expect(store.current().products[id]?.ledger.consecutiveFailures).toBe(0);
   });
 
   it('ignores a status before the run has settled a turn', async () => {
@@ -698,7 +728,16 @@ describe('MarketingRunner', () => {
     const [, text] = lastTurn();
     expect(text).toContain('# Set up Acme Notes for marketing');
     expect(runner.grantFor(sessionId)).toBeUndefined();
-    expect(chat.setApprovalMode).not.toHaveBeenCalled();
+    expect(chat.setApprovalMode).toHaveBeenCalledWith(sessionId, 'ask');
+  });
+
+  it('removes the setup session when its approval mode cannot be set', async () => {
+    chat.setApprovalMode.mockRejectedValueOnce(new Error('mode store down'));
+
+    await expect(runner.startSetup(idOf(notes))).rejects.toThrow(/mode store down/);
+
+    expect(chat.deleteSession).toHaveBeenCalledWith('session-1');
+    expect(chat.startAutomaticTurn).not.toHaveBeenCalled();
   });
 
   it('refuses a product whose id is not the digest of its root, and a root change on a stored product', async () => {
@@ -730,5 +769,177 @@ describe('MarketingRunner', () => {
     runner.sessionSummary({ id: lastSession(), totalCredits: 42 });
 
     expect(runner.services()?.sessionCredits()).toBe(42);
+  });
+
+  describe('signed out', () => {
+    it('does not start the scheduler while signed out', async () => {
+      await ready(notes);
+      signedIn = false;
+
+      await runner.start();
+
+      expect(setTimer).not.toHaveBeenCalled();
+      expect(chat.createCodeSession).not.toHaveBeenCalled();
+    });
+
+    it('a tick after signing out creates no session and records no failure', async () => {
+      const id = await ready(notes);
+      trusted = [notes];
+      await store.recordRun(id, { at: new Date().toISOString(), trigger: 'manual', kind: 'saved' });
+      await runner.start();
+      finishTurn();
+      await settle();
+      const before = store.current().products[id]?.ledger;
+      const sessionsBefore = chat.createCodeSession.mock.calls.length;
+      signedIn = false;
+
+      await vi.advanceTimersByTimeAsync(RUN_INTERVAL_MS);
+
+      expect(chat.createCodeSession).toHaveBeenCalledTimes(sessionsBefore);
+      expect(store.current().products[id]?.ledger.consecutiveFailures).toBe(before?.consecutiveFailures);
+      expect(store.current().products[id]?.ledger.backoffUntil).toBe(before?.backoffUntil);
+    });
+
+    it('refuses a manual run without recording it', async () => {
+      const id = await ready(notes);
+      signedIn = false;
+
+      expect(await runner.makePosts(id)).toEqual({ ok: false, message: 'Sign in to Bike4Mind first.' });
+      expect(store.current().products[id]?.lastRun).toBeUndefined();
+      expect(store.current().products[id]?.ledger.consecutiveFailures).toBe(0);
+    });
+  });
+
+  describe('redo caps', () => {
+    it('starts a redo when the product is at its daily cap', async () => {
+      const id = await ready(notes);
+      for (const productionId of [PRODUCTION_ID, 'p2']) {
+        await store.appendDraft(id, {
+          productionId,
+          angle: 'launch_clip',
+          savedAt: new Date().toISOString(),
+          chainDepth: 0,
+        });
+      }
+      connection.productions.get.mockResolvedValue(production());
+
+      expect(await runner.redo(PRODUCTION_ID, 'Faster hook')).toEqual({ ok: true });
+      expect(runner.grantFor(lastSession())?.state.supersedes?.id).toBe(PRODUCTION_ID);
+    });
+
+    it("starts a did-you-know redo after today's did-you-know draft", async () => {
+      const id = await ready(notes);
+      await store.appendDraft(id, {
+        productionId: PRODUCTION_ID,
+        angle: 'did_you_know',
+        savedAt: new Date().toISOString(),
+        chainDepth: 2,
+      });
+      connection.productions.get.mockResolvedValue(production());
+
+      expect(await runner.redo(PRODUCTION_ID, 'Brighter')).toEqual({ ok: true });
+    });
+  });
+
+  describe('launch failures release the run', () => {
+    it('removes the session and records the failure when the approval mode cannot be set', async () => {
+      const id = await ready(notes);
+      chat.setApprovalMode.mockRejectedValueOnce(new Error('mode store down'));
+
+      const result = await runner.makePosts(id);
+
+      expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/mode store down/) });
+      expect(chat.deleteSession).toHaveBeenCalledWith('session-1');
+      expect(chat.startAutomaticTurn).not.toHaveBeenCalled();
+      expect(runner.grantFor('session-1')).toBeUndefined();
+      expect(store.current().products[id]?.lastRun?.outcome).toBe('failed');
+      expect(await runner.makePosts(id)).toEqual({ ok: true });
+    });
+
+    it('ends the run when starting the turn throws', async () => {
+      const id = await ready(notes);
+      chat.startAutomaticTurn.mockRejectedValueOnce(new Error('queue closed'));
+
+      const result = await runner.makePosts(id);
+
+      expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/queue closed/) });
+      expect(runner.grantFor('session-1')).toBeUndefined();
+      expect(await isIdle()).toBe(true);
+      expect(background.killSession).toHaveBeenCalledWith('session-1');
+      expect(store.current().products[id]?.lastRun?.outcome).toBe('failed');
+    });
+  });
+
+  it("closes the run session's browser when the run ends", async () => {
+    const id = await ready(notes);
+    await runner.makePosts(id);
+
+    finishTurn();
+    await settle();
+
+    expect(browser.closeSession).toHaveBeenCalledWith('session-1');
+  });
+
+  describe('review state', () => {
+    it.each(['approved', 'rejected'] as const)('refuses to redo a draft already %s', async status => {
+      const id = await ready(notes);
+      await store.appendDraft(id, {
+        productionId: PRODUCTION_ID,
+        angle: 'launch_clip',
+        savedAt: new Date().toISOString(),
+        chainDepth: 0,
+      });
+      connection.productions.get.mockResolvedValue(production({ review: { status } }));
+
+      expect(await runner.redo(PRODUCTION_ID, 'Again')).toEqual({
+        ok: false,
+        message: 'This draft is no longer waiting for review.',
+      });
+      expect(chat.createCodeSession).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['approve', 'approved'],
+      ['reject', 'rejected'],
+    ] as const)('refuses to %s a draft that is already %s', async (decision, status) => {
+      connection.productions.get.mockResolvedValue(production({ review: { status } }));
+
+      expect(await runner.decide(PRODUCTION_ID, decision)).toEqual({
+        ok: false,
+        message: 'This draft is no longer waiting for review.',
+      });
+      expect(connection.productions.update).not.toHaveBeenCalled();
+      expect(connection.files.get).not.toHaveBeenCalled();
+    });
+  });
+
+  it('names a draft by the product name it stores, cut at 80 characters', () => {
+    const longName = `Acme ${'N'.repeat(76)}`;
+
+    expect(storedProductName(longName)).toBe(longName.slice(0, 80));
+    expect(storedProductName('Acme Notes')).toBe('Acme Notes');
+  });
+
+  it('counts waiting drafts per product by the name its drafts store', async () => {
+    connection.productions.list.mockResolvedValue([
+      production(),
+      production({ source: { ...production().source!, product: 'Acme Tasks' } }),
+      production({ source: { ...production().source!, product: 'Acme Notes' } }),
+    ]);
+
+    const products = (await runner.state()).products;
+
+    expect(products.find(entry => entry.id === idOf(notes))?.draftsWaiting).toBe(2);
+    expect(products.find(entry => entry.id === idOf(tasks))?.draftsWaiting).toBe(1);
+  });
+
+  it('asks for a re-approval when the run URL changes', async () => {
+    const id = await ready(notes);
+    await writeBrand(notes, brandText('Acme Notes').replace('http://localhost:4100', 'http://localhost:4200'));
+
+    expect(await runner.makePosts(id)).toMatchObject({ ok: false, message: expect.stringMatching(/changed since/) });
+    const product = (await runner.state()).products.find(entry => entry.id === id);
+    expect(product?.status).toBe('commands-changed');
+    expect(product?.pendingApproval?.commands.url).toBe('http://localhost:4200');
   });
 });

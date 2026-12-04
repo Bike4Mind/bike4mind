@@ -109,11 +109,13 @@ async function pathInside(root: string, path: string): Promise<string> {
 function assertAllowed(deps: SaveDraftDeps, run: SaveDraftRun, angle: ProductMarketingAngle): void {
   const ledger = deps.store.current().products[run.productId]?.ledger;
   if (!ledger) throw new SaveDraftRefusedError(`Unknown marketing product: ${run.productId}`);
+  // A redo replaces a draft already counted today, so only the redo cap applies to it.
+  if (run.supersedes) {
+    if (!redoAllowed(run.supersedes.depth)) throw new SaveDraftRefusedError('This draft has reached its redo limit.');
+    return;
+  }
   const decision = draftAllowed(ledger, deps.now(), angle, deps.maxDraftsPerDay);
   if (!decision.ok) throw new SaveDraftRefusedError(REFUSAL_TEXT[decision.reason]);
-  if (run.supersedes && !redoAllowed(run.supersedes.depth)) {
-    throw new SaveDraftRefusedError('This draft has reached its redo limit.');
-  }
 }
 
 /**

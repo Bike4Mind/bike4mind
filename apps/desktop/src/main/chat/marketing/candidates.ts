@@ -99,6 +99,28 @@ async function readCommits(
   );
 }
 
+/**
+ * The oldest `maxCommits` first-parent commits after the cursor, newest first. Listing the oldest
+ * ones means the cursor, which only moves over handled commits, can never pass a commit no run saw.
+ */
+async function readCommitsAfterCursor(
+  root: string,
+  cursor: string,
+  remoteBase: string,
+  maxCommits: number
+): Promise<MarketingCandidate[]> {
+  const range = `${cursor}..${remoteBase}`;
+  const oldestFirst = (await git(root, ['rev-list', '--first-parent', '--reverse', '--end-of-options', range, '--']))
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean);
+  const newestListed = oldestFirst[Math.min(oldestFirst.length, maxCommits) - 1];
+  if (newestListed === undefined) return [];
+  if (!FULL_SHA_PATTERN.test(newestListed)) throw new Error('git listed a commit that is not a full sha.');
+  // The first-parent walk from the newest listed commit back to the cursor is exactly those commits.
+  return readCommits(root, `${cursor}..${newestListed}`, null, maxCommits);
+}
+
 async function readDiffstat(root: string, sha: string): Promise<string> {
   const stat = await git(root, [
     'show',
@@ -128,8 +150,9 @@ function unusedFeatures(brand: ProductBrandFrontmatter, recentFeatureNames: stri
 
 /**
  * Commits landed on the default branch since the cursor (newest first, first-parent so a squash or
- * merge is one entry), plus brand features not used by a recent draft. No cursor, or one git does
- * not know, means the last 7 days. Every value reaches git as an argument, never through a shell.
+ * merge is one entry; past `maxCommits`, the oldest ones), plus brand features not used by a recent
+ * draft. No cursor, or one git does not know, means the newest commits of the last 7 days. Every
+ * value reaches git as an argument, never through a shell.
  */
 export async function listCandidates(root: string, options: ListCandidatesOptions): Promise<CandidateList> {
   const base = await defaultBaseBranch(root);
@@ -143,7 +166,7 @@ export async function listCandidates(root: string, options: ListCandidatesOption
   let commits: MarketingCandidate[];
   try {
     commits = cursor
-      ? await readCommits(root, `${cursor}..${remoteBase}`, null, maxCommits)
+      ? await readCommitsAfterCursor(root, cursor, remoteBase, maxCommits)
       : await readCommits(root, remoteBase, windowStart, maxCommits);
   } catch (error) {
     if (!cursor || !(error instanceof GitError)) throw error;

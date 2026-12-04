@@ -43,6 +43,11 @@ export interface MarketingPendingApproval {
 export interface MarketingCommandSet {
   install?: string;
   start: string;
+  /**
+   * The local URL the run's browser opens and logs in at. Absent only in an approval stored before
+   * it joined the set, which therefore no longer matches and asks for a re-approval.
+   */
+  url?: string;
   seed: string;
   /** The exact hyperframes, ffmpeg, ffprobe and git invocations. */
   toolchain: string[];

@@ -60,6 +60,7 @@ function CommandsDialog({
     ? [
         ...(pending.commands.install ? [pending.commands.install] : []),
         pending.commands.start,
+        ...(pending.commands.url ? [`Opens ${pending.commands.url} in the run's browser`] : []),
         pending.commands.seed,
         ...pending.commands.toolchain,
       ]

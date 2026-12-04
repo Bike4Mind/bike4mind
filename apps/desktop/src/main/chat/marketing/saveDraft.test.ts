@@ -232,6 +232,48 @@ describe('saveDraft', () => {
     expect(over.upload).not.toHaveBeenCalled();
   });
 
+  it('saves one draft and three same-day redos at the default cap of 2', async () => {
+    let next = 0;
+    h.create.mockImplementation(async () => ({ id: `prod-${++next}` }));
+    const first = await saveDraft(h.deps, h.run, h.input);
+    let previous = first.productionId;
+    for (const depth of [0, 1, 2]) {
+      const run = { ...h.run, supersedes: { id: previous, depth, note: `redo ${depth}` } };
+      previous = (await saveDraft(h.deps, run, h.input)).productionId;
+    }
+
+    expect(ledgerDrafts(h.store).map(entry => entry.chainDepth)).toEqual([0, 1, 2, 3]);
+    // The chain counted once: a second original still fits under the cap of 2.
+    await expect(saveDraft(h.deps, h.run, h.input)).resolves.toEqual({ productionId: 'prod-5' });
+  });
+
+  it('saves a did-you-know redo when today already has its did-you-know draft', async () => {
+    await h.store.appendDraft(PRODUCT, {
+      productionId: 'prod-old',
+      angle: 'did_you_know',
+      savedAt: NOW.toISOString(),
+      chainDepth: 0,
+    });
+    const run = { ...h.run, supersedes: { id: 'prod-old', depth: 0, note: 'Shorter' } };
+
+    await expect(
+      saveDraft(h.deps, run, { ...h.input, angle: 'did_you_know', item: { kind: 'feature', name: 'Folders' } })
+    ).resolves.toEqual({ productionId: 'prod-new' });
+  });
+
+  it('saves a redo when the day is already at its draft cap', async () => {
+    const capped = await harness({ maxDraftsPerDay: 1 });
+    await capped.store.appendDraft(PRODUCT, {
+      productionId: 'prod-old',
+      angle: 'launch_clip',
+      savedAt: NOW.toISOString(),
+      chainDepth: 0,
+    });
+    const run = { ...capped.run, supersedes: { id: 'prod-old', depth: 0, note: 'Again' } };
+
+    await expect(saveDraft(capped.deps, run, capped.input)).resolves.toEqual({ productionId: 'prod-new' });
+  });
+
   it('refuses a redo past the redo cap before uploading', async () => {
     const run = { ...h.run, supersedes: { id: 'prod-old', depth: MAX_REDOS, note: 'again' } };
 

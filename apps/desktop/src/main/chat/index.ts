@@ -766,6 +766,7 @@ export function registerChat(
     store: marketingStore,
     chat: service,
     background,
+    browser,
     discover: () => discoverProducts(projectTrust, marketingStore),
     toolchain: new Toolchain(execProcess, () => marketingUserPath),
     exec: execProcess,
@@ -787,11 +788,12 @@ export function registerChat(
   });
   marketingLate.runner = runner;
   registerMarketing({ ipc: ipcMain, runner, store: marketingStore });
-  // Off by default: start() does nothing unless the stored switch is on.
+  // Runs start and stop with the account (the auth-state handler in main/index.ts); a sign-in that
+  // settled before the switch was read is caught here. start() is a no-op while off or signed out.
   void marketingStore
     .load()
-    .then(() => runner.start())
-    .catch(error => logger.warn(`MARKETING: could not start: ${String(error)}`));
+    .then(() => (auth.getSessionBoundApiClient() ? runner.start() : undefined))
+    .catch(error => logger.warn(`MARKETING: could not load its state: ${String(error)}`));
   service.studioDisposed = studioIntegration.dispose;
   service.studioWithSessionDeletion = studioIntegration.withSessionDeletion;
 

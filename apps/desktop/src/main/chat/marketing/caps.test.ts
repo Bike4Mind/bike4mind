@@ -53,6 +53,20 @@ describe('marketing caps', () => {
     expect(draftAllowed(late, local(0, 1, 5), 'launch_clip', 2)).toEqual({ ok: true });
   });
 
+  it('counts a redo chain once: redos are not drafts of the day', () => {
+    const now = local(15);
+    const redo = (depth: number, angle: LedgerDraft['angle'] = 'launch_clip'): LedgerDraft => ({
+      ...draft(local(10 + depth), angle),
+      chainDepth: depth,
+    });
+    const chain = ledger({ drafts: [draft(local(9), 'did_you_know'), redo(1, 'did_you_know'), redo(2), redo(3)] });
+
+    expect(draftsToday(chain, now)).toBe(1);
+    expect(didYouKnowToday(chain, now)).toBe(1);
+    expect(draftAllowed(chain, now, 'launch_clip', 2)).toEqual({ ok: true });
+    expect(manualRunAllowed(chain, now, 2)).toEqual({ ok: true });
+  });
+
   it('allows one did-you-know per day', () => {
     const now = local(15);
     const one = ledger({ drafts: [draft(local(9), 'did_you_know')] });

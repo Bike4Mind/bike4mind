@@ -2,11 +2,15 @@ import { createHash } from 'node:crypto';
 import type { ProductBrandFrontmatter } from '@bike4mind/common';
 import type { MarketingCommandSet } from '@shared/marketing';
 
-/** The exact commands a run of this product may execute: the brand's run and seed commands plus the toolchain lines. */
+/**
+ * The exact commands a run of this product may execute: the brand's run and seed commands, the URL
+ * its browser opens, plus the toolchain lines.
+ */
 export function commandSetFor(brand: ProductBrandFrontmatter, toolchain: string[]): MarketingCommandSet {
   return {
     ...(brand.run.install === undefined ? {} : { install: brand.run.install }),
     start: brand.run.start,
+    url: brand.run.url,
     seed: brand.seed.command,
     toolchain: [...toolchain],
   };

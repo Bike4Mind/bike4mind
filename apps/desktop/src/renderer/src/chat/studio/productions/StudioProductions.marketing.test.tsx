@@ -178,6 +178,7 @@ describe('StudioProductions with product marketing', () => {
             commands: {
               install: 'npm ci',
               start: 'npm run dev -- --port 4100',
+              url: 'http://localhost:4100',
               seed: 'npm run seed',
               toolchain: ['ffmpeg -version'],
             },
@@ -192,7 +193,13 @@ describe('StudioProductions with product marketing', () => {
     const lines = [...dialog.querySelectorAll('[data-testid="studio-products-command-line"]')].map(
       node => node.textContent
     );
-    expect(lines).toEqual(['npm ci', 'npm run dev -- --port 4100', 'npm run seed', 'ffmpeg -version']);
+    expect(lines).toEqual([
+      'npm ci',
+      'npm run dev -- --port 4100',
+      "Opens http://localhost:4100 in the run's browser",
+      'npm run seed',
+      'ffmpeg -version',
+    ]);
     expect(dialog.textContent).toContain('These commands run on your computer outside the sandbox when a run starts.');
     await click('studio-products-commands-approve-btn');
     expect(marketing.approveCommands).toHaveBeenCalledWith({ productId: PRODUCT_ID, hash: HASH });

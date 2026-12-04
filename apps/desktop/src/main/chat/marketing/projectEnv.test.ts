@@ -2,7 +2,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readProjectEnv } from './projectEnv';
+import { MAX_ENV_FILE_BYTES, readProjectEnv } from './projectEnv';
 
 async function project(files: Record<string, string>): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'b4m-marketing-env-'));
@@ -49,5 +49,11 @@ describe('readProjectEnv', () => {
 
   it('returns nothing when neither file exists', async () => {
     expect(await readProjectEnv(await project({}), ['DEMO_USER'])).toEqual({});
+  });
+
+  it('refuses an env file over the size limit', async () => {
+    const root = await project({ '.env.local': `DEMO_USER=demo\n${'#'.repeat(MAX_ENV_FILE_BYTES)}\n` });
+
+    await expect(readProjectEnv(root, ['DEMO_USER'])).rejects.toThrow(/\.env\.local is larger than/);
   });
 });

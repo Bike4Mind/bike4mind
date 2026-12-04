@@ -28,6 +28,7 @@ const isoDateSchema = z.string().refine(value => !Number.isNaN(Date.parse(value)
 const commandSetSchema: z.ZodType<MarketingCommandSet> = z.object({
   install: z.string().optional(),
   start: z.string(),
+  url: z.string().optional(),
   seed: z.string(),
   toolchain: z.array(z.string()),
 });

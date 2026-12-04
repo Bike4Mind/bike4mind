@@ -10,10 +10,11 @@ const brand = {
 const toolchain = ['git fetch origin main', 'npx hyperframes check', 'ffmpeg -version'];
 
 describe('commandSet', () => {
-  it('takes the run, seed and toolchain commands from the brand', () => {
+  it('takes the run, seed and toolchain commands and the run URL from the brand', () => {
     expect(commandSetFor(brand, toolchain)).toEqual({
       install: 'pnpm install',
       start: 'pnpm dev',
+      url: 'http://localhost:3000',
       seed: 'pnpm seed:demo',
       toolchain,
     });
@@ -38,6 +39,8 @@ describe('commandSet', () => {
       base,
       { ...base, install: undefined },
       { ...base, seed: 'pnpm seed:other' },
+      { ...base, url: 'http://localhost:3001' },
+      { ...base, url: undefined },
       { ...base, toolchain: [...toolchain, 'ffprobe -version'] },
       { ...base, toolchain: [...toolchain].reverse() },
     ].map(commandSetHash);

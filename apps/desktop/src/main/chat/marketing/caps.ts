@@ -60,9 +60,10 @@ export function localDayKey(iso: string, timeZone?: string): string {
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
+/** Today's original drafts: a redo (chainDepth > 0) belongs to its original's chain, which counts once. */
 function draftsOnDayOf(ledger: ProductLedger, now: Date): LedgerDraft[] {
   const today = localDayKey(now.toISOString());
-  return ledger.drafts.filter(draft => localDayKey(draft.savedAt) === today);
+  return ledger.drafts.filter(draft => draft.chainDepth === 0 && localDayKey(draft.savedAt) === today);
 }
 
 export function draftsToday(ledger: ProductLedger, now: Date): number {
@@ -96,11 +97,12 @@ export function automaticRunAllowed(
   return { ok: true };
 }
 
-/** A user click bypasses the interval and the backoff, never the daily cap. */
+/** A user click bypasses the interval and the backoff, never the daily cap. A redo is not checked here: only redoAllowed limits it. */
 export function manualRunAllowed(ledger: ProductLedger, now: Date, maxDraftsPerDay: number): CapDecision<'daily-cap'> {
   return atDailyCap(ledger, now, maxDraftsPerDay) ? { ok: false, reason: 'daily-cap' } : { ok: true };
 }
 
+/** A new original draft's caps; a redo skips these and is limited by redoAllowed alone. */
 export function draftAllowed(
   ledger: ProductLedger,
   now: Date,

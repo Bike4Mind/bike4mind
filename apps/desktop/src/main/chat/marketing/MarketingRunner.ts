@@ -16,7 +16,8 @@ import type {
   MarketingResult,
   MarketingState,
 } from '@shared/marketing';
-import type { ChatService } from '../ChatService';
+import type { BrowserManager } from '../browser/BrowserManager';
+import type { AutomaticTurnResult, ChatService } from '../ChatService';
 import type { FilesApiClient } from '../files/FilesApiClient';
 import type { MediaApiClient } from '../media/MediaApiClient';
 import { ProductionsError, type ProductionsClient } from '../productions/ProductionsClient';
@@ -57,6 +58,7 @@ const WAITING_PAGE_SIZE = 50;
 export const MARKETING_OFF_MESSAGE = 'Product marketing is off.';
 const BUSY_MESSAGE = 'Another marketing run is in progress. Try again when it finishes.';
 const SIGNED_OUT_MESSAGE = 'Sign in to Bike4Mind first.';
+const NOT_WAITING_MESSAGE = 'This draft is no longer waiting for review.';
 const PERSIST_FAILED_MESSAGE =
   'Desktop could not save the marketing state, so automatic runs wait until it can. Check free disk space.';
 
@@ -77,6 +79,8 @@ export type MarketingRunnerDeps = {
   store: MarketingStore;
   chat: Pick<ChatService, 'createCodeSession' | 'startAutomaticTurn' | 'stop' | 'setApprovalMode' | 'deleteSession'>;
   background: Pick<BackgroundProcessRegistry, 'killSession'>;
+  /** The run session's browser tabs close with the run. */
+  browser: Pick<BrowserManager, 'closeSession'>;
   discover: () => Promise<DiscoveredProduct[]>;
   toolchain: Toolchain;
   exec: ExecFn;
@@ -139,6 +143,11 @@ function newRunId(now: Date): string {
     .slice(0, 14)}-${randomBytes(3).toString('hex')}`;
 }
 
+/** The product name a draft stores in `source.product` (the server caps it at 80). */
+export function storedProductName(name: string): string {
+  return name.slice(0, 80);
+}
+
 function maxDraftsFor(brand: ProductBrandFrontmatter | undefined): number {
   return brand?.cadence?.maxDraftsPerDay ?? PRODUCT_MARKETING_DEFAULT_MAX_DRAFTS_PER_DAY;
 }
@@ -188,9 +197,12 @@ export class MarketingRunner implements MarketingGrants {
 
   // --- Scheduler ---
 
-  /** No-op unless the experiment is on. Prunes old run folders, runs a catch-up tick, then ticks every interval. */
+  /**
+   * No-op unless the experiment is on and the user is signed in (sign-in starts it again). Prunes old
+   * run folders, runs a catch-up tick, then ticks every interval.
+   */
   async start(): Promise<void> {
-    if (!this.experimentEnabled() || this.started) return;
+    if (!this.experimentEnabled() || this.started || !this.deps.connection()) return;
     this.started = true;
     await this.tick();
   }
@@ -277,6 +289,7 @@ export class MarketingRunner implements MarketingGrants {
       return refuse(messageOf(error));
     }
     if (!production.source) return refuse('Only a product marketing draft can be redone.');
+    if (production.review?.status !== 'needs_review') return refuse(NOT_WAITING_MESSAGE);
     const located = this.ledgerEntry(productionId);
     if (!located) return refuse('This draft was not made on this computer, so it cannot be redone here.');
     if (!redoAllowed(located.entry.chainDepth)) {
@@ -318,6 +331,8 @@ export class MarketingRunner implements MarketingGrants {
   private async prepareRun(
     request: RunRequest
   ): Promise<{ ok: true; run: PreparedRun } | { ok: false; message: string }> {
+    // Not a failure: nothing was tried, so no backoff and no recorded run.
+    if (!this.deps.connection()) return refuse(SIGNED_OUT_MESSAGE);
     const stored = this.deps.store.current();
     if (!stored.experimentEnabled) return refuse(MARKETING_OFF_MESSAGE);
     const record = stored.products[request.productId];
@@ -340,11 +355,14 @@ export class MarketingRunner implements MarketingGrants {
     if (request.trigger === 'automatic' && this.deps.store.lastWriteFailed()) return refuse(PERSIST_FAILED_MESSAGE);
     const maxDraftsPerDay = maxDraftsFor(loaded.brand);
     const now = this.deps.now();
-    const caps =
-      request.trigger === 'automatic'
-        ? automaticRunAllowed(record.ledger, now, maxDraftsPerDay)
-        : manualRunAllowed(record.ledger, now, maxDraftsPerDay);
-    if (!caps.ok) return refuse(CAP_MESSAGES[caps.reason]);
+    // A redo replaces a draft already counted today: redo() checked its redo cap, the global lock still holds.
+    if (!request.redo) {
+      const caps =
+        request.trigger === 'automatic'
+          ? automaticRunAllowed(record.ledger, now, maxDraftsPerDay)
+          : manualRunAllowed(record.ledger, now, maxDraftsPerDay);
+      if (!caps.ok) return refuse(CAP_MESSAGES[caps.reason]);
+    }
 
     const report = await this.deps.toolchain.preflight();
     this.toolchainProblems = report.ok ? [] : report.problems;
@@ -385,9 +403,19 @@ export class MarketingRunner implements MarketingGrants {
     }
     const sessionId = created.session.id;
     // Explicitly 'ask': the grant is the only standing approval, never the user's auto mode.
-    await this.deps.chat.setApprovalMode(sessionId, 'ask');
+    try {
+      await this.deps.chat.setApprovalMode(sessionId, 'ask');
+    } catch (error) {
+      await this.removeSession(sessionId);
+      await this.record(
+        request.productId,
+        request.trigger,
+        `The run's session could not be set up: ${messageOf(error)}`
+      );
+      return refuse(`The run could not start: ${messageOf(error)}`);
+    }
 
-    const productName = brand.name.slice(0, 80);
+    const productName = storedProductName(brand.name);
     const grant: MarketingGrant = {
       sessionId,
       productId: request.productId,
@@ -421,10 +449,7 @@ export class MarketingRunner implements MarketingGrants {
       ending: false,
     };
     if (starting.cancelled) {
-      // Nothing ran in it: remove the empty conversation rather than leave it in the sidebar.
-      await this.deps.chat
-        .deleteSession(sessionId)
-        .catch(error => this.deps.logger.warn(`MARKETING: could not remove the unused session: ${messageOf(error)}`));
+      await this.removeSession(sessionId);
       await this.record(request.productId, request.trigger, 'Desktop stopped the run before it started.');
       return refuse('The run was stopped before it started.');
     }
@@ -444,12 +469,17 @@ export class MarketingRunner implements MarketingGrants {
           runFolder,
         });
     const summary = request.redo ? `${productName}, redo of "${request.redo.production.title}"` : productName;
-    const accepted = await this.deps.chat.startAutomaticTurn(sessionId, text, {
-      kind: 'marketing-run',
-      productId: request.productId,
-      runId,
-      summary,
-    });
+    let accepted: AutomaticTurnResult;
+    try {
+      accepted = await this.deps.chat.startAutomaticTurn(sessionId, text, {
+        kind: 'marketing-run',
+        productId: request.productId,
+        runId,
+        summary,
+      });
+    } catch (error) {
+      accepted = { ok: false, busy: false, error: messageOf(error) };
+    }
     if (!accepted.ok) {
       await this.endRun(run, `The run could not start: ${accepted.error}`);
       return refuse(`The run could not start: ${accepted.error}`);
@@ -457,6 +487,13 @@ export class MarketingRunner implements MarketingGrants {
     // Stopped while the turn was being accepted: the stop came too early to reach the reply.
     if (run.ending) this.deps.chat.stop(sessionId);
     return { ok: true };
+  }
+
+  /** Nothing ran in it: remove the empty conversation rather than leave it in the sidebar. */
+  private async removeSession(sessionId: string): Promise<void> {
+    await this.deps.chat
+      .deleteSession(sessionId)
+      .catch(error => this.deps.logger.warn(`MARKETING: could not remove the unused session: ${messageOf(error)}`));
   }
 
   private redoText(prepared: PreparedRun, redo: RedoRequest, runFolder: string, previousCopied: boolean): string {
@@ -516,6 +553,11 @@ export class MarketingRunner implements MarketingGrants {
       this.deps.logger.warn(`MARKETING: could not stop the run's processes: ${messageOf(error)}`);
     }
     try {
+      await this.deps.browser.closeSession(run.sessionId);
+    } catch (error) {
+      this.deps.logger.warn(`MARKETING: could not close the run's browser: ${messageOf(error)}`);
+    }
+    try {
       await this.deps.store.recordRun(run.productId, this.outcomeOf(run, failure));
     } catch (error) {
       this.deps.logger.warn(`MARKETING: could not record the run: ${messageOf(error)}`);
@@ -534,17 +576,20 @@ export class MarketingRunner implements MarketingGrants {
         ? { ...base, kind: 'saved' }
         : { ...base, kind: 'failed', message: 'The redo ended without saving a draft.' };
     }
+    const commitsNewestFirst = (state.candidates ?? []).flatMap(candidate =>
+      candidate.kind === 'commit' ? [candidate.sha] : []
+    );
     const { cursorSha } = decideCursor({
       ...(state.headSha === undefined ? {} : { headSha: state.headSha }),
-      commitCandidatesNewestFirst: (state.candidates ?? []).flatMap(candidate =>
-        candidate.kind === 'commit' ? [candidate.sha] : []
-      ),
+      commitCandidatesNewestFirst: commitsNewestFirst,
       savedShas: state.savedShas,
       skipped: state.skipped,
     });
     const cursor = cursorSha === undefined ? {} : { cursorSha };
     if (state.savedAny) return { ...base, kind: 'saved', ...cursor };
-    if (state.headSha !== undefined && cursorSha === state.headSha) {
+    // Every listed commit handled: the newest listed one, which is head unless the list was capped.
+    const handledUpTo = commitsNewestFirst[0] ?? state.headSha;
+    if (handledUpTo !== undefined && cursorSha === handledUpTo) {
       return { ...base, kind: 'skipped', ...cursor, message: `${state.skipped.length} item(s) skipped, none saved.` };
     }
     return {
@@ -585,6 +630,7 @@ export class MarketingRunner implements MarketingGrants {
     let production: StudioCompositionResponse;
     try {
       production = await connection.productions.get(productionId);
+      if (production.review?.status !== 'needs_review') return refuse(NOT_WAITING_MESSAGE);
       await connection.productions.update(
         productionId,
         {
@@ -625,6 +671,13 @@ export class MarketingRunner implements MarketingGrants {
     const created = await this.deps.chat.createCodeSession({ directory: realRoot, workspace: false });
     if (!created.ok) throw new Error(`The setup session could not be created: ${created.error}`);
     const sessionId = created.session.id;
+    // Setup is attended, but the user's auto mode must not approve brand-file commands for them.
+    try {
+      await this.deps.chat.setApprovalMode(sessionId, 'ask');
+    } catch (error) {
+      await this.removeSession(sessionId);
+      throw new Error(`The setup session could not be set up: ${messageOf(error)}`);
+    }
     const name = product.brand?.name ?? basename(realRoot);
     const accepted = await this.deps.chat.startAutomaticTurn(
       sessionId,
@@ -781,7 +834,7 @@ export class MarketingRunner implements MarketingGrants {
       status,
       ...(record?.lastRun ? { lastRun: record.lastRun } : {}),
       nextRunAt: status === 'ready' ? this.nextRunAt(ledger, now, maxDraftsFor(brand)) : null,
-      draftsWaiting: waiting.get(name) ?? 0,
+      draftsWaiting: waiting.get(storedProductName(name)) ?? 0,
       draftsToday: draftsToday(ledger, now),
       maxDraftsPerDay: maxDraftsFor(brand),
       setupErrors: [

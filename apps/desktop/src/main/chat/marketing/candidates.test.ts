@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { git } from '../project/git';
 import { gitFixture } from '../project/gitFixture.testHelper';
 import { clampMaxCommits, listCandidates, parsePrNumber } from './candidates';
+import { decideCursor } from './saveDraft';
 
 const brand = ProductBrandFrontmatterSchema.parse({
   name: 'Acme Notes',
@@ -108,6 +109,33 @@ describe('listCandidates', () => {
     const options = { brand: { ...brand, features: [] }, recentFeatureNames: [], now: new Date() };
 
     expect((await listCandidates(work, { ...options, maxCommits: 2 })).candidates).toHaveLength(2);
+  });
+
+  it.concurrent('past maxCommits lists the oldest commits after the cursor, so the cursor skips none', async () => {
+    const { work, shas } = await setup();
+    for (let index = 1; index <= 25; index += 1) await commit(work, `n${index}.txt`, `Change ${index}`);
+    await git(work, ['push', '--quiet', 'origin', 'main']);
+    const after = (await git(work, ['rev-list', '--first-parent', '--reverse', `${shas[2]}..main`])).trim().split('\n');
+    expect(after).toHaveLength(25);
+
+    const { headSha, candidates } = await listCandidates(work, {
+      cursorSha: shas[2],
+      brand: { ...brand, features: [] },
+      recentFeatureNames: [],
+      now: new Date(),
+      maxCommits: 20,
+    });
+
+    const listed = candidates.flatMap(candidate => (candidate.kind === 'commit' ? [candidate.sha] : []));
+    expect(listed).toEqual(after.slice(0, 20).reverse());
+    expect(headSha).toBe(after[24]);
+    const { cursorSha } = decideCursor({
+      headSha,
+      commitCandidatesNewestFirst: listed,
+      savedShas: [],
+      skipped: listed.map(sha => ({ ref: sha, reason: 'Internal change' })),
+    });
+    expect(cursorSha).toBe(after[19]);
   });
 
   it.concurrent('lists a merge commit but not the side-branch commits behind it (first-parent)', async () => {
