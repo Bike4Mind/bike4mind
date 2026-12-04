@@ -223,18 +223,18 @@ internal fun SessionListBody(
             },
             modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.s).testTag("sessions-search-field"),
         )
-        // An empty list shows skeleton rows instead of the pull indicator.
+        // A list that has never loaded shows skeleton rows instead of the pull indicator.
         val loadingLabel = stringResource(R.string.sessions_loading)
         val openLabel = stringResource(R.string.sessions_open_action)
         PullToRefreshBox(
-            isRefreshing = state.refreshing && state.sessions.isNotEmpty(),
+            isRefreshing = state.refreshing && (state.sessions.isNotEmpty() || state.loaded),
             onRefresh = onRefresh,
             modifier = Modifier.fillMaxWidth().weight(1f).testTag("sessions-pull-refresh"),
         ) {
             LazyColumn(modifier = Modifier.fillMaxSize().testTag("sessions-list")) {
                 leadingItems()
                 val failedEmpty = state.loadFailed && state.sessions.isEmpty()
-                val empty = state.loaded && !state.loading && !state.loadFailed && state.sessions.isEmpty() && state.nextCursor == null
+                val empty = state.loaded && !state.loadFailed && state.sessions.isEmpty() && state.nextCursor == null
                 // Skipped beside the viewport-high notices so they centre instead of sitting one row low.
                 state.defaultModel?.takeUnless { failedEmpty || empty }?.let { defaultModel ->
                     item {
@@ -245,7 +245,7 @@ internal fun SessionListBody(
                         )
                     }
                 }
-                if (state.loading && !state.loadFailed && state.sessions.isEmpty()) {
+                if (state.loading && !state.loaded && !state.loadFailed && state.sessions.isEmpty()) {
                     skeletonRows(loadingLabel = loadingLabel, tag = "sessions-skeleton")
                 }
                 if (failedEmpty) {
