@@ -11,10 +11,12 @@ import { Settings } from './Settings';
 const navigate = vi.hoisted(() => vi.fn());
 const auth = vi.hoisted(() => ({ state: null as AuthState | null }));
 const settingsMounts = vi.hoisted(() => ({ count: 0 }));
+const attention = vi.hoisted(() => ({ value: undefined as string | undefined }));
 const accountContext = vi.hoisted(() => ({ current: null as RailAccountContext | null }));
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
 vi.mock('../auth/useAuthState', () => ({ useAuthState: () => auth.state }));
+vi.mock('../chat/CustomizePanel', () => ({ useCustomizeAttention: () => attention.value }));
 vi.mock('../chat/useAppUpdate', () => ({ useAppUpdate: () => ({}) }));
 vi.mock('../auth/RailAccount', () => {
   const Account = ({ context }: { context: RailAccountContext }) => {
@@ -66,6 +68,7 @@ let host: HTMLElement | null = null;
 beforeEach(() => {
   navigate.mockClear();
   accountContext.current = null;
+  attention.value = undefined;
   settingsMounts.count = 0;
   auth.state = signedIn;
 });
@@ -123,6 +126,13 @@ describe('the Settings route', () => {
 
     expect(navigate).toHaveBeenNthCalledWith(1, { to: '/', search: { screen: 'models' } });
     expect(navigate).toHaveBeenNthCalledWith(2, { to: '/', search: { screen: 'customize' } });
+  });
+
+  it("carries Customize's attention into the account context", () => {
+    attention.value = 'Needs attention';
+    mount();
+
+    expect(accountContext.current?.customizeAttention).toBe('Needs attention');
   });
 
   it('still goes back to where the user was from its own back button', () => {

@@ -6,6 +6,7 @@ import { useAuthState } from '../auth/useAuthState';
 import type { ClaudeImportKind } from '@shared/claudeImport';
 import type { LaunchRequest } from '../chat/rail/launchPlace';
 import { PlaceRail, type RailAccountContext } from '../chat/rail/PlaceRail';
+import { useCustomizeAttention } from '../chat/CustomizePanel';
 import { SettingsScreen } from '../chat/SettingsPanel';
 import type { SettingId, SettingsSection } from '../chat/settingsNavigation';
 import { TurnDot } from '../chat/TurnDot';
@@ -29,6 +30,7 @@ export function Settings({
   const state = useAuthState();
   const navigate = useNavigate();
   const update = useAppUpdate();
+  const customizeAttention = useCustomizeAttention();
   const goHome = (launch: LaunchRequest = {}) => void navigate({ to: '/', search: launch });
 
   const screen = (
@@ -47,6 +49,7 @@ export function Settings({
     status: <TurnDot state="no-session" />,
     onOpenCustomize: () => goHome({ screen: 'customize' }),
     onOpenModels: () => goHome({ screen: 'models' }),
+    customizeAttention,
   };
   // One tree shape whether or not the rail shows, so auth resolving does not remount the settings.
   return (
