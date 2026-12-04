@@ -15,6 +15,7 @@ import { useHostRunningWork, type HostRunningCount } from '../host/useHostRunnin
 import { useNow } from '../host/useNow';
 import { useDesktopVersion } from '../host/useDesktopVersion';
 import { useHostRoute } from '../host/useSshAliases';
+import { CONTROL_HEIGHT } from '../themeComponents';
 import { useHostOperation } from '../host/hostOperations';
 import { HostActionButtons, useHostActions } from './HostActions';
 import { HostErrorDetail, HostOperationNotice, HostStatusDot } from './HostStatus';
@@ -200,7 +201,14 @@ export function HostComposerChip({ hostId }: { hostId: string }) {
     <Stack
       direction="row"
       spacing={0.75}
-      sx={{ alignItems: 'center', px: 1, py: 0.25, borderRadius: 'sm', bgcolor: 'background.level1' }}
+      // The composer's control height, so it shares the row's centre line with the buttons beside it.
+      sx={{
+        alignItems: 'center',
+        minHeight: CONTROL_HEIGHT.sm,
+        px: 1,
+        borderRadius: 'sm',
+        bgcolor: 'background.level1',
+      }}
       data-testid="composer-host-chip"
       data-host-id={hostId}
     >
