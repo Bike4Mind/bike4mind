@@ -51,6 +51,34 @@ export class HTTPError extends Error {
   }
 }
 
+export const COMPLETION_USAGE_RECORDING_ERROR_MESSAGE =
+  'The completion failed and usage recording could not be confirmed. Do not retry this request.';
+
+export class CompletionUsageRecordingError extends HTTPError {
+  constructor(
+    readonly providerError: unknown,
+    readonly recordingError: unknown
+  ) {
+    const status =
+      (providerError as { statusCode?: number; status?: number } | undefined)?.statusCode ??
+      (providerError as { status?: number } | undefined)?.status;
+    super(
+      Number.isInteger(status) && status! >= 400 && status! <= 599 ? status! : 500,
+      COMPLETION_USAGE_RECORDING_ERROR_MESSAGE,
+      { usageRecording: 'unconfirmed', providerRetryAllowed: false }
+    );
+    this.name = 'CompletionUsageRecordingError';
+    this.cause = new AggregateError([providerError, recordingError]);
+  }
+}
+
+export function isCompletionUsageRecordingError(error: unknown): error is CompletionUsageRecordingError {
+  return (
+    error instanceof CompletionUsageRecordingError ||
+    (error instanceof Error && error.name === 'CompletionUsageRecordingError')
+  );
+}
+
 export class InternalServerError extends HTTPError {
   constructor(
     message?: string,

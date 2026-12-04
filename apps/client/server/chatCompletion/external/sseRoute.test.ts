@@ -9,6 +9,17 @@ import { logCompletionAnalytics } from '@server/utils/logCompletionAnalytics';
 import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkingVisibility';
 import { toApiKeyAuthError } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
 
+import { ServerLlmBackend } from '../../../../../packages/cli/src/llm/ServerLlmBackend';
+import type { ApiClient } from '../../../../../packages/cli/src/auth/ApiClient';
+const cliLogs = vi.hoisted(() => ({
+  debug: vi.fn(),
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+  formatBytes: () => 'bytes',
+}));
+vi.mock('../../../../../packages/cli/src/utils/Logger', () => ({ logger: cliLogs }));
+
 // Real @bike4mind/common (pure SSE helpers + the published stream-event schema, which
 // these tests parse frames against). Only the seams below are mocked.
 const mockApiUsage = vi.hoisted(() => ({
@@ -187,6 +198,7 @@ import {
   DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   ForbiddenError,
   HTTPError,
+  CompletionUsageRecordingError,
   InsufficientCreditsErrorSchema,
   RUN_BUDGET_EXHAUSTED_ERROR_CODE,
   ScopeForbiddenErrorSchema,
@@ -1858,4 +1870,93 @@ describe('end_user_id', () => {
     expect(body.errorCode).toBe('invalid_end_user_id');
     expect(mockExecuteCompletion).not.toHaveBeenCalled();
   });
+});
+
+describe('actual route to SDK and CLI accounting failure retry boundary', () => {
+  const providerFailures = [
+    new Error('private generic provider body'),
+    Object.assign(new Error('private provider invalid input'), { status: 400 }),
+    Object.assign(new Error('private provider temporarily unavailable'), { status: 503 }),
+    Object.assign(new Error('private provider cancellation'), { name: 'AbortError' }),
+    Object.assign(new Error('private safety classifier refusal'), { name: 'SafetyRefusalError' }),
+  ];
+  const bufferedFailure = (failure: Error) => async (params: ExecuteParams) => {
+    await params.onReady?.();
+    await params.onChunk(['buffered provider text'], { inputTokens: 0, outputTokens: 0 });
+    await params.onChunk([], { toolStarted: { name: 'lookup', id: 'call-1' } });
+    await params.onChunk([], { toolsUsed: [{ name: 'lookup', id: 'call-1', success: false }] });
+    throw failure;
+  };
+  const cli = () => {
+    const frames: Promise<string>[] = [];
+    const transportFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      headers.set('x-api-key', 'b4m_live_test');
+      const response = await fetch(input, { ...init, headers });
+      frames.push(response.clone().text());
+      return response;
+    });
+    const backend = new ServerLlmBackend({
+      apiClient: { baseURL: baseUrl, fetch: transportFetch } as unknown as ApiClient,
+      model: 'test-model',
+      sseCompletionsUrl: COMPLETIONS_URL(),
+    });
+    return { backend, transportFetch, frames };
+  };
+  it.each(providerFailures)(
+    'makes one request and no retry delay when accounting is unconfirmed: $name $message',
+    async provider => {
+      const failure = new CompletionUsageRecordingError(provider, new Error('private usage persistence detail'));
+      mockExecuteCompletion.mockImplementation(bufferedFailure(failure));
+      const { backend, transportFetch, frames } = cli();
+      const callback = vi.fn(async () => {});
+      const failed = await backend.complete('test-model', COMPLETION.messages, {}, callback).catch(error => error);
+      expect(failed).toMatchObject({
+        kind: 'refused',
+        code: 'usage_recording_unconfirmed',
+        requestId: expect.any(String),
+      });
+      expect(transportFetch).toHaveBeenCalledOnce();
+      expect(mockExecuteCompletion).toHaveBeenCalledOnce();
+      expect(callback).not.toHaveBeenCalled();
+      expect(cliLogs.warn.mock.calls.filter(([message]) => String(message).includes('retrying in'))).toHaveLength(0);
+      const text = (await Promise.all(frames))[0];
+      expect(text).toContain('buffered provider text');
+      expect(text).toContain('lookup');
+      expect(text).toContain('usage_recording_unconfirmed');
+      expect(text.match(/"type":"error"/g)).toHaveLength(1);
+      expect(text).not.toContain('private');
+      expect(text).not.toContain('[DONE]');
+    }
+  );
+  it.each(providerFailures)('is terminal before readiness too: $name $message', async provider => {
+    mockExecuteCompletion.mockRejectedValue(
+      new CompletionUsageRecordingError(provider, new Error('private write detail'))
+    );
+    const { backend, transportFetch, frames } = cli();
+    const failed = await backend.complete('test-model', COMPLETION.messages, {}, async () => {}).catch(error => error);
+    expect(failed).toMatchObject({ kind: 'refused', status: 409, code: 'usage_recording_unconfirmed' });
+    expect(transportFetch).toHaveBeenCalledOnce();
+    expect(mockExecuteCompletion).toHaveBeenCalledOnce();
+    expect(cliLogs.warn.mock.calls.filter(([message]) => String(message).includes('retrying in'))).toHaveLength(0);
+    const text = (await Promise.all(frames))[0];
+    expect(text).toContain('usage_recording_unconfirmed');
+    expect(text).not.toContain('private');
+    expect(text).not.toContain('[DONE]');
+    expectMatchesContract(409, JSON.parse(text));
+  });
+
+  it('keeps a genuine provider error retryable through the unchanged SDK and CLI policy', async () => {
+    mockExecuteCompletion.mockImplementation(
+      bufferedFailure(Object.assign(new Error('private upstream overload'), { status: 503 }))
+    );
+    const { backend, transportFetch } = cli();
+    const callback = vi.fn(async () => {});
+    const failed = await backend.complete('test-model', COMPLETION.messages, {}, callback).catch(error => error);
+    expect(failed).toMatchObject({ kind: 'overloaded', code: 'provider_error' });
+    expect(transportFetch).toHaveBeenCalledTimes(4);
+    expect(mockExecuteCompletion).toHaveBeenCalledTimes(4);
+    expect(callback).not.toHaveBeenCalled();
+    expect(cliLogs.warn.mock.calls.filter(([message]) => String(message).includes('retrying in'))).toHaveLength(3);
+  }, 25000);
 });

@@ -40,6 +40,7 @@ import {
   EmptyConversationError,
   hasReadableConversationMessage,
   HTTPError,
+  CompletionUsageRecordingError,
   UnauthorizedError,
   type CompletionSource,
   UNKNOWN_MODEL_ERROR_CODE,
@@ -1567,18 +1568,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
             latencyMs: Date.now() - completionStartTime,
           });
         } catch (recordError) {
-          const providerStatus =
-            (error as { statusCode?: number; status?: number } | undefined)?.statusCode ??
-            (error as { status?: number } | undefined)?.status;
-          const accountingError = new HTTPError(
-            Number.isInteger(providerStatus) && providerStatus! >= 400 && providerStatus! <= 599
-              ? providerStatus!
-              : 500,
-            'Completion failed and its known usage could not be confirmed in the ledger',
-            { usageRecording: 'unconfirmed', providerRetryAllowed: false }
-          );
-          accountingError.cause = new AggregateError([error, recordError]);
-          throw accountingError;
+          throw new CompletionUsageRecordingError(error, recordError);
         }
       } else if (
         modelInfo &&

@@ -2,7 +2,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
 import { createMongoServer } from '../../__test__/createMongoServer';
-import { CreditHolderType, ChatModels, ModelBackend, type IUsageEventInput, type ModelInfo } from '@bike4mind/common';
+import {
+  CreditHolderType,
+  ChatModels,
+  ModelBackend,
+  type IUsageEventInput,
+  type ModelInfo,
+  CompletionUsageRecordingError,
+} from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { getLlmByModel as createProductionBackend } from '../../../../../b4m-core/llm-adapters/src/index';
 import { OpenAIBackend } from '../../../../../b4m-core/llm-adapters/src/openaiBackend';
@@ -14,6 +21,7 @@ const h = vi.hoisted(() => ({
   stripObservations: false,
   enforceCredits: true,
   recordFailure: false,
+  recordingError: new Error('usage store unavailable'),
   calls: [] as IUsageEventInput[],
   creditDeltas: [] as number[],
   writeGate: undefined as Promise<void> | undefined,
@@ -149,9 +157,9 @@ function db() {
             h.calls.push(row);
             const promise = (async () => {
               await h.writeGate;
-              if (h.recordFailure) throw new Error('usage store unavailable');
+              if (h.recordFailure) throw h.recordingError;
               const result = await usageEventRepository.record(row);
-              if (h.failAfterWrite) throw new Error('usage acknowledgement lost');
+              if (h.failAfterWrite) throw h.recordingError;
               return result;
             })();
             writes.push(promise);
@@ -212,6 +220,7 @@ beforeEach(() => {
   h.stripObservations = false;
   h.enforceCredits = true;
   h.recordFailure = false;
+  h.recordingError = new Error('usage store unavailable');
   writes = [];
 });
 afterEach(async () => {
@@ -619,25 +628,55 @@ describe('native Responses observations on existing usage rows', () => {
     expect(h.calls).toHaveLength(0);
   });
 
-  it.each([false, true])(
-    'exposes storage failure without retrying paid inference or an uncertain write: ackLost=%s',
-    async ackLost => {
-      h.enforceCredits = false;
-      h.recordFailure = !ackLost;
-      h.failAfterWrite = ackLost;
-      const error = providerError();
-      const create = backend([toolResponse(), error]);
-      const failed = await execute({ serverTools, alwaysRecordUsage: true }).catch(cause => cause);
-      expect(failed).toMatchObject({
-        statusCode: 400,
-        additionalInfo: { usageRecording: 'unconfirmed', providerRetryAllowed: false },
-      });
-      expect(failed.cause).toBeInstanceOf(AggregateError);
-      expect(failed.cause.errors[0]).toBe(error);
-      expect(failed.cause.errors[1].message).toMatch(/usage (store unavailable|acknowledgement lost)/);
-      expect(create).toHaveBeenCalledTimes(2);
-      expect(h.calls).toHaveLength(1);
-      expect(await UsageEvent.countDocuments()).toBe(ackLost ? 1 : 0);
+  it.each(['unavailable', 'rejected', 'lost_ack'] as const)(
+    'preserves error identities and accounting truth after %s',
+    async storage => {
+      for (const enforce of [false, true]) {
+        for (const provider of [
+          new Error('provider failed'),
+          Object.assign(new Error('invalid provider input'), { status: 400 }),
+          Object.assign(new Error('temporarily unavailable'), { status: 503 }),
+          Object.assign(new Error('provider aborted'), { name: 'AbortError' }),
+          Object.assign(new Error('safety classifier refusal'), { name: 'SafetyRefusalError' }),
+        ]) {
+          await UsageEvent.deleteMany({});
+          h.calls = [];
+          h.creditDeltas = [];
+          writes = [];
+          h.enforceCredits = enforce;
+          h.omitUsageRepository = storage === 'unavailable';
+          h.recordFailure = storage === 'rejected';
+          h.failAfterWrite = storage === 'lost_ack';
+          const recording = new Error(
+            storage === 'lost_ack' ? 'usage acknowledgement lost' : 'usage store unavailable'
+          );
+          h.recordingError = recording;
+          const create = backend([toolResponse(), provider]);
+          const failed = await execute({ serverTools, alwaysRecordUsage: true }).catch(cause => cause);
+          expect(failed).toBeInstanceOf(CompletionUsageRecordingError);
+          expect(failed.providerError).toBe(provider);
+          expect(failed.cause.errors[0]).toBe(provider);
+          expect(failed.cause.errors[1]).toBe(failed.recordingError);
+          if (storage !== 'unavailable') expect(failed.recordingError).toBe(recording);
+          expect(failed.recordingError.message).toMatch(
+            /Usage recording is unavailable|usage store unavailable|usage acknowledgement lost/
+          );
+          expect(create).toHaveBeenCalledTimes(2);
+          expect(h.calls).toHaveLength(storage === 'unavailable' ? 0 : 1);
+          expect(await UsageEvent.countDocuments()).toBe(storage === 'lost_ack' ? 1 : 0);
+          if (storage !== 'unavailable')
+            expect(h.calls[0]).toMatchObject({
+              inputTokens: 70,
+              outputTokens: 10,
+              cachedInputTokens: 30,
+              costUsd: 0.000093,
+              creditsCharged: 0,
+              status: provider.name === 'SafetyRefusalError' ? 'refusal' : 'error',
+            });
+          expect(h.creditDeltas).toHaveLength(enforce ? 2 : 0);
+          expect(h.creditDeltas.reduce((sum, value) => sum + value, 0)).toBe(0);
+        }
+      }
     }
   );
 
