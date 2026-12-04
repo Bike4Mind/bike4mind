@@ -4,7 +4,7 @@ import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import Search from '@mui/icons-material/Search';
 import { Box, Input, Option, Select } from '@mui/joy';
 import debounce from 'lodash/debounce';
-import { FC, useState } from 'react';
+import { FC, useEffect, useRef, useState } from 'react';
 import { FILE_TYPE_OPTIONS } from './constants';
 import GeneratedFilterToggle, { withGeneratedFilter } from './GeneratedFilterToggle';
 
@@ -21,10 +21,24 @@ const debounceFn = debounce((fn: () => void) => fn(), 500);
 
 const FileBrowserFilter: FC<FileBrowserFilterProps> = ({ value, onChange, hideType = false, hideSource = false }) => {
   const [search, setSearch] = useState(value?.search || '');
+  const lastEmitted = useRef(value?.search || '');
+
+  // Adopt a search the parent changed (e.g. the empty state's Clear search). Terms this box emitted
+  // are skipped so a commit that lags behind further typing cannot overwrite the input. The pending
+  // debounce is dropped too, or a keystroke typed just before the change would re-apply the old term.
+  useEffect(() => {
+    const external = value?.search || '';
+    if (external !== lastEmitted.current) {
+      debounceFn.cancel();
+      lastEmitted.current = external;
+      setSearch(external);
+    }
+  }, [value?.search]);
 
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSearch(e.target.value);
     debounceFn(() => {
+      lastEmitted.current = e.target.value;
       onChange?.({ ...value, search: e.target.value });
     });
   };
