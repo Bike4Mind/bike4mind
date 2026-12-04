@@ -256,9 +256,31 @@ describe('POST /api/admin/users/[userId]/grant-subscription - team seat bounds',
   it('refuses a team grant past the org balance cap before creating the org, and audits it', async () => {
     const plan = { minSeats: 3, maxSeats: 8, creditsPerSeat: 1000 };
     vi.mocked(getTeamPlanSettings).mockResolvedValue({ ...plan, creditsPerSeat: 3_000_000 } as never);
+    // A grant this large passes the per-recipient grant cap only on an approval of the whole amount.
+    const approval = {
+      id: 'approval-1',
+      requiredPermission: 'credits:approve_self_grant',
+      requestedBy: { id: 'admin-1', name: 'Ada', selfIds: ['admin-1'] },
+    } as unknown as AdminApproval;
+    const approverReq = {
+      user: { isAdmin: true, id: 'admin-2' },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    } as unknown as Request;
     try {
-      const { run } = call(6);
-      await expect(run()).rejects.toThrow(
+      await expect(
+        grantSubscription(
+          approverReq,
+          {
+            subscriptionType: 'team',
+            organizationName: 'Acme',
+            seats: 6,
+            durationMonths: 1,
+            userId: 'user-1',
+            reason: REASON,
+          },
+          approval
+        )
+      ).rejects.toThrow(
         "This organization's balance is 0. The maximum is 16,670,000, so you can grant up to 16,670,000."
       );
     } finally {

@@ -103,6 +103,8 @@ async function applyApprovedCreditAdjustment(
                 updateLastCreditsPurchasedAt: restoresPurchaseStamp,
               }),
           },
+          balanceCap: 'enforce',
+          onBalanceCapExceeded: 'refuse',
         }
       );
       const resultingBalance = creditHolder.currentCredits;

@@ -26,6 +26,9 @@ vi.mock('@bike4mind/database', () => ({
   adminGateReservationRepository: { sumReserved: h.reserved },
   userRepository: { findById: h.findUser },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  userRepository: { findById: h.findUser },
+}));
 vi.mock('@server/admin/approvals/service', () => ({ getApprovalPolicy: vi.fn() }));
 import handler from '../recent-credit-grants';
 

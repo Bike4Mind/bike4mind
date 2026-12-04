@@ -155,15 +155,6 @@ export async function checkGrantSubscriptionCap(
  * checked here, so a grant run on approval is held to it too, and stays reserved until the grant is done.
  */
 export async function grantSubscription(req: Request, params: GrantSubscriptionParams, approval?: AdminApproval) {
-  try {
-    return await grantSubscriptionUnaudited(req, params, approval);
-  } catch (error) {
-    await auditBalanceCapRefusal(req, error, 'user.subscription.granted', { targetUserId: params.userId });
-    throw error;
-  }
-}
-
-async function grantSubscriptionUnaudited(req: Request, params: GrantSubscriptionParams, approval?: AdminApproval) {
   const teamPlan = await getTeamPlanSettings();
   const credits = grantSubscriptionCredits(params, teamPlan);
   if (params.creditsAtRequest !== undefined && credits !== params.creditsAtRequest) {
@@ -197,24 +188,35 @@ async function grantSubscriptionUnaudited(req: Request, params: GrantSubscriptio
   }
 }
 
+type RunGrantSubscriptionOptions = {
+  approval?: AdminApproval;
+  teamPlan: TeamPlan;
+  user: Awaited<ReturnType<typeof validateGrantSubscription>>;
+  selfGrant: boolean;
+};
+
 /**
  * Runs a grant whose checks the caller has already made (validateGrantSubscription, the delegate target check
  * and a reserving checkGrantSubscriptionCap); the route uses it so an immediate grant reads all of them once.
+ * A balance cap refusal is audited here, so the route and the approval executor both record it.
  */
 export async function runGrantSubscription(
   req: Request,
   params: GrantSubscriptionParams,
-  {
-    approval,
-    teamPlan,
-    user,
-    selfGrant,
-  }: {
-    approval?: AdminApproval;
-    teamPlan: TeamPlan;
-    user: Awaited<ReturnType<typeof validateGrantSubscription>>;
-    selfGrant: boolean;
+  options: RunGrantSubscriptionOptions
+) {
+  try {
+    return await runGrantSubscriptionUnaudited(req, params, options);
+  } catch (error) {
+    await auditBalanceCapRefusal(req, error, 'user.subscription.granted', { targetUserId: params.userId });
+    throw error;
   }
+}
+
+async function runGrantSubscriptionUnaudited(
+  req: Request,
+  params: GrantSubscriptionParams,
+  { approval, teamPlan, user, selfGrant }: RunGrantSubscriptionOptions
 ) {
   const {
     userId,
