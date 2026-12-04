@@ -57,8 +57,12 @@ const OrganizationMembersView: FC<OrganizationMembersProps> = ({ organization })
     refetch: refetchMembers,
   } = useGetOrganizationUsers(organization.id);
   const { currentUser } = useUser();
-  const { maxSeats, availableSeats } = useOrganizationSeats(organization.id);
-  const { data: pendingInvites, isError: pendingInvitesError } = useOrganizationInvites(organization.id);
+  // The invites route requires org membership, which a delegated admin viewing the roster lacks.
+  const canReadInvites = !!currentUser && isOrgMember(currentUser, organization);
+  const { maxSeats, availableSeats } = useOrganizationSeats(organization.id, { canReadInvites });
+  const { data: pendingInvites, isError: pendingInvitesError } = useOrganizationInvites(organization.id, {
+    enabled: canReadInvites,
+  });
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const navigate = useNavigate();

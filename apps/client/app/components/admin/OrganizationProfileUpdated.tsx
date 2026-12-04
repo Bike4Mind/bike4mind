@@ -1,6 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Stack, Grid, FormControl, Button, Textarea, FormLabel, FormHelperText, Typography, Input } from '@mui/joy';
-import { IOrganization, IOrganizationDocument, WithId, resolveOrganizationStorageLimit } from '@bike4mind/common';
+import {
+  CREDITS_PAGE_READ,
+  IOrganization,
+  IOrganizationDocument,
+  WithId,
+  resolveOrganizationStorageLimit,
+} from '@bike4mind/common';
 import { orgManagerNames } from './orgManagerNames';
 import { getLastLoginDate } from '@client/app/utils/user';
 import Compressor from 'compressorjs';
@@ -23,6 +29,7 @@ import {
   Fact,
   StatusChip,
 } from './shared';
+import { AdminPermissionAction, AdminPermissionGate, useFullAdminOnlyReason } from './shared/MissingPermission';
 
 export async function compressLogo(file: File, quality: number = 0.8): Promise<File | Blob> {
   return new Promise((resolve, reject) => {
@@ -97,6 +104,9 @@ const OrganizationProfileUpdated: React.FC<OrganizationProfileProps> = ({ org, o
   const editedCredits = rawCredits === '' ? NaN : Number(rawCredits);
   const creditsValid = Number.isSafeInteger(editedCredits) && editedCredits >= 0;
   const creditsChanged = editedCredits !== savedCredits;
+
+  // The org write routes need the org's managePolicies or a full admin, which an orgs:manage delegate lacks.
+  const fullAdminOnlyReason = useFullAdminOnlyReason();
 
   const handleUpdate = async () => {
     if (!parsedStorageLimit.valid) return;
@@ -195,14 +205,18 @@ const OrganizationProfileUpdated: React.FC<OrganizationProfileProps> = ({ org, o
               <Button variant="outlined" onClick={onClose}>
                 Cancel
               </Button>
-              <Button
-                data-testid="admin-org-update-btn"
-                onClick={handleUpdate}
-                loading={updateOrganizationMutation.isPending}
-                disabled={!parsedStorageLimit.valid}
-              >
-                Update
-              </Button>
+              <AdminPermissionAction requirement="orgs:manage" blockedReason={fullAdminOnlyReason}>
+                {disabled => (
+                  <Button
+                    data-testid="admin-org-update-btn"
+                    onClick={handleUpdate}
+                    loading={updateOrganizationMutation.isPending}
+                    disabled={disabled || !parsedStorageLimit.valid}
+                  >
+                    Update
+                  </Button>
+                )}
+              </AdminPermissionAction>
             </Stack>
           </SettingsSection>
         </Grid>
@@ -225,14 +239,18 @@ const OrganizationProfileUpdated: React.FC<OrganizationProfileProps> = ({ org, o
                     </FormHelperText>
                   )}
                 </FormControl>
-                <Button
-                  variant="outlined"
-                  disabled={!creditsChanged || !creditsValid}
-                  onClick={() => setCreditDialogOpen(true)}
-                  data-testid="org-profile-adjust-credits-btn"
-                >
-                  Adjust credits
-                </Button>
+                <AdminPermissionAction requirement="orgs:manage" blockedReason={fullAdminOnlyReason}>
+                  {disabled => (
+                    <Button
+                      variant="outlined"
+                      disabled={disabled || !creditsChanged || !creditsValid}
+                      onClick={() => setCreditDialogOpen(true)}
+                      data-testid="org-profile-adjust-credits-btn"
+                    >
+                      Adjust credits
+                    </Button>
+                  )}
+                </AdminPermissionAction>
               </Stack>
             </SettingsSection>
             <SectionCard title="Organization details">
@@ -249,7 +267,9 @@ const OrganizationProfileUpdated: React.FC<OrganizationProfileProps> = ({ org, o
           </Stack>
         </Grid>
       </Grid>
-      <OrganizationBillingSection orgId={org.id} />
+      <AdminPermissionGate requirement={CREDITS_PAGE_READ}>
+        <OrganizationBillingSection orgId={org.id} />
+      </AdminPermissionGate>
       <ActionDialog
         open={creditDialogOpen}
         onClose={() => setCreditDialogOpen(false)}

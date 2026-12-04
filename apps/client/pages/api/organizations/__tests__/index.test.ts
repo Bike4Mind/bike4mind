@@ -89,6 +89,28 @@ describe('GET /api/organizations - scoping + safe serialization', () => {
     expect(params.filters?.userId).toBeUndefined();
   });
 
+  it('lists across tenants for a delegate holding only orgs:manage', async () => {
+    const { req, res } = mocks({ id: 'd1', isAdmin: false, adminPermissions: ['orgs:manage'] });
+    await mockRefs.getHandler!(req, res);
+    const params = search.mock.calls[0][1];
+    expect(params.filters?.userId).toBeUndefined();
+  });
+
+  it('scopes a delegate without orgs:manage to their own organizations', async () => {
+    const otherPermissions = ['support:read', 'users:moderate', 'settings:manage', 'credits:adjust'];
+    const { req, res } = mocks({ id: 'd1', isAdmin: false, adminPermissions: otherPermissions });
+    await mockRefs.getHandler!(req, res);
+    const params = search.mock.calls[0][1];
+    expect(params.filters.userId).toBe('d1');
+  });
+
+  it('scopes an orgs:manage delegate calling with an API key that lacks the admin scope', async () => {
+    const { req, res } = mocks(withholdAdminRole({ id: 'd1', isAdmin: false, adminPermissions: ['orgs:manage'] }));
+    await mockRefs.getHandler!(req, res);
+    const params = search.mock.calls[0][1];
+    expect(params.filters.userId).toBe('d1');
+  });
+
   it('scopes an admin calling with an API key that lacks the admin scope to their own organizations', async () => {
     // API key auth applies withholdAdminRole to a key without ApiKeyScope.ADMIN.
     const { req, res } = mocks(withholdAdminRole({ id: 'admin1', isAdmin: true }));
@@ -176,9 +198,26 @@ describe('POST /api/organizations - admin gate + safe serialization', () => {
     // 0-credit org, so it must be admin-only - a stray authenticated caller can't self-brick.
     const { req, res } = mocks({ id: 'creator1', isAdmin: false });
     (req as any).body = { name: 'Acme' };
-    await expect(mockRefs.postHandler!(req, res)).rejects.toThrow(/admin/i);
+    await expect(mockRefs.postHandler!(req, res)).rejects.toThrow('Missing permission: orgs:manage');
     expect(create).not.toHaveBeenCalled();
     expect(audit).not.toHaveBeenCalled();
+  });
+
+  it('rejects a delegate without orgs:manage and does not create', async () => {
+    const otherPermissions = ['support:read', 'users:moderate', 'settings:manage', 'credits:adjust'];
+    const { req, res } = mocks({ id: 'd1', isAdmin: false, adminPermissions: otherPermissions });
+    (req as any).body = { name: 'Acme' };
+    await expect(mockRefs.postHandler!(req, res)).rejects.toMatchObject({ statusCode: 403 });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('creates and audits for a delegate holding only orgs:manage', async () => {
+    const { req, res } = mocks({ id: 'd1', isAdmin: false, adminPermissions: ['orgs:manage'] });
+    (req as any).body = { name: 'Acme' };
+    await mockRefs.postHandler!(req, res);
+    expect(res._getStatusCode()).toBe(201);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(audit).toHaveBeenCalledWith(req, expect.objectContaining({ action: 'org.created' }));
   });
 
   it('records a best-effort org.created entry after the create (admin)', async () => {

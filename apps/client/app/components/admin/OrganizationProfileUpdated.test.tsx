@@ -22,6 +22,13 @@ vi.mock('./Billing/OrganizationBillingSection', () => ({
   OrganizationBillingSection: ({ orgId }: { orgId: string }) => <div data-testid="stub-org-billing">{orgId}</div>,
 }));
 
+const adminUser = vi.hoisted(() => ({
+  current: { id: 'admin-1', isAdmin: true, adminPermissions: [] as string[], roleAdminPermissions: [] as string[] },
+}));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: adminUser.current }) }));
+const FULL_ADMIN = adminUser.current;
+const DELEGATE = { id: 'delegate-1', isAdmin: false, adminPermissions: ['orgs:manage'], roleAdminPermissions: [] };
+
 const appTheme = extendTheme({ ...getThemeConfig() });
 const Wrapper = ({ children }: { children: ReactNode }) => (
   <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
@@ -39,6 +46,10 @@ const setLimit = (value: string) =>
 const sentData = () => mutateAsync.mock.calls[0][0].data;
 
 describe('OrganizationProfileUpdated - billing', () => {
+  beforeEach(() => {
+    adminUser.current = FULL_ADMIN;
+  });
+
   it('shows the read-only billing overview for this organization', () => {
     renderModal(makeOrg());
     expect(screen.getByTestId('stub-org-billing')).toHaveTextContent('org1');
@@ -47,6 +58,7 @@ describe('OrganizationProfileUpdated - billing', () => {
 
 describe('OrganizationProfileUpdated - storage limit', () => {
   beforeEach(() => {
+    adminUser.current = FULL_ADMIN;
     mutateAsync.mockReset();
     mutateAsync.mockResolvedValue({});
   });
@@ -179,6 +191,25 @@ describe('OrganizationProfileUpdated - storage limit', () => {
     fireEvent.change(screen.getByTestId('org-profile-credits-input'), { target: { value: '0.5' } });
 
     expect(screen.getByTestId('org-profile-credits-error')).toHaveTextContent('whole number');
+    expect(screen.getByTestId('org-profile-adjust-credits-btn')).toBeDisabled();
+  });
+});
+
+describe('OrganizationProfileUpdated - orgs:manage delegate', () => {
+  beforeEach(() => {
+    adminUser.current = DELEGATE;
+  });
+
+  it('withholds the billing overview and shows the missing-permission state', () => {
+    renderModal(makeOrg());
+    expect(screen.queryByTestId('stub-org-billing')).not.toBeInTheDocument();
+    expect(screen.getByTestId('admin-missing-permission-state')).toBeInTheDocument();
+  });
+
+  it('disables the profile save and the credits adjustment', () => {
+    renderModal(makeOrg({ currentCredits: 5 }));
+    fireEvent.change(screen.getByTestId('org-profile-credits-input'), { target: { value: '9' } });
+    expect(screen.getByTestId('admin-org-update-btn')).toBeDisabled();
     expect(screen.getByTestId('org-profile-adjust-credits-btn')).toBeDisabled();
   });
 });

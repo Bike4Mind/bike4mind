@@ -17,6 +17,7 @@ import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { reportAndNotifyKeptPersonalLakeShares } from '@server/utils/keptPersonalLakeSharesNotifier';
 import { refreshSeatEntitlements } from '@server/organizations/refreshSeatEntitlements';
 import {
+  hasAdminPermission,
   OrganizationEvents,
   organizationRosterScope,
   toSafeUser,
@@ -69,10 +70,10 @@ const handler = baseApi()
         throw new BadRequestError('Organization ID is required');
       }
 
-      // Adding an existing account directly, without an invite it accepts, is a platform-admin
-      // operation. Org owners and managers add people through invitations (sharingService).
+      // Adding an existing account directly, without an invite it accepts, needs a full admin or an
+      // orgs:manage delegate. Org owners and managers add people through invitations (sharingService).
       // Checked before any lookup. Keep in sync with addUser.ts, which applies the same rule.
-      if (!req.user.isAdmin) {
+      if (!hasAdminPermission(req.user, 'orgs:manage')) {
         throw new ForbiddenError('Members join an organization by accepting an invitation');
       }
 
