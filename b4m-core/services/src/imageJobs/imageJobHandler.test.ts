@@ -1,3 +1,4 @@
+import { observeImageProviderUsage } from '@bike4mind/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ALL_IMAGE_MODELS,
@@ -265,6 +266,28 @@ describe('image job handler through the real engine', () => {
       expect(t.jobOf(created).payload).not.toHaveProperty('discardInputFileIds');
       expect(discardInputFiles).not.toHaveBeenCalled();
     });
+  });
+
+  it('preserves private aggregate usage through normalized output and terminal recording', async () => {
+    const imageProviderUsage = observeImageProviderUsage(
+      { usage: { input_tokens: 0, output_tokens: 15, total_tokens: 15 } },
+      'generate',
+      'attempt-1',
+      MODEL
+    );
+    const t = setup(vi.fn<Generate>(async () => ({ ...succeeded, imageProviderUsage })));
+    const created = await create(t);
+    await t.engine.step(t.jobOf(created).id);
+    const done = t.jobOf(created);
+    expect(done.payload.imageProviderUsage).toEqual(imageProviderUsage);
+    expect(t.deps.recordUsage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        job: expect.objectContaining({ payload: expect.objectContaining({ imageProviderUsage }) }),
+        status: 'ok',
+      })
+    );
+    expect(done.payload.output?.bytes).toBe(PNG_BYTES.byteLength);
+    expect(settleCreditHold).toHaveBeenCalledTimes(1);
   });
 
   it('generates, moderates, saves to Files and settles the hold', async () => {

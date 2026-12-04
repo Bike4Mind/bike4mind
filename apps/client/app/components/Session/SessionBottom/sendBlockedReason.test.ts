@@ -90,6 +90,10 @@ describe('createBlockedSendToastGate', () => {
     expect(createBlockedSendToastGate()('connecting', 0)).toBe(true);
   });
 
+  it("toasts a send held for someone else's turn, which nothing beside the composer explains", () => {
+    expect(createBlockedSendToastGate()('othersTurn', 0)).toBe(true);
+  });
+
   it('never toasts generating or sending', () => {
     const shouldToast = createBlockedSendToastGate();
     expect(shouldToast('generating', 0)).toBe(false);

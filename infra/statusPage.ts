@@ -30,6 +30,10 @@ if (statusTickDLQ) {
       environment: {
         ...DEFAULT_LAMBDA_ENVIRONMENT,
         APP_URL: appUrlForLambdaEnv(),
+        // Each site row exists only when its address and marker are both set.
+        DOCS_URL: process.env.DOCS_URL || '',
+        STATUS_WEBSITE_MARKER: process.env.STATUS_WEBSITE_MARKER || '',
+        STATUS_DOCS_MARKER: process.env.STATUS_DOCS_MARKER || '',
         ...statusSnapshotAccess.environment,
       },
       logging: { retention: '1 week' },

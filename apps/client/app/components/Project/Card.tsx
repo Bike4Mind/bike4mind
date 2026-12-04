@@ -24,6 +24,7 @@ import { useConfirmation } from '@client/app/hooks/useConfirmation';
 import { useGetUser } from '@client/app/hooks/data/user';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useNavigate } from '@tanstack/react-router';
+import { useTranslation } from 'react-i18next';
 
 const CardStats: FC<{ count: number; label: string; icon: React.JSX.Element }> = ({ count, label, icon }) => (
   <Box
@@ -47,6 +48,7 @@ const CardStats: FC<{ count: number; label: string; icon: React.JSX.Element }> =
 
 const ProjectCard: FC<{ project: IProjectDocument }> = ({ project: initialProject }) => {
   const theme = useTheme();
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { currentUser } = useUser();
   const [editModalOpen, setEditModalOpen] = useState(false);
@@ -80,6 +82,12 @@ const ProjectCard: FC<{ project: IProjectDocument }> = ({ project: initialProjec
     ) {
       return;
     }
+    navigate({ to: `/projects/${project.id}` });
+  };
+
+  const handleNameKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
     navigate({ to: `/projects/${project.id}` });
   };
 
@@ -157,7 +165,6 @@ const ProjectCard: FC<{ project: IProjectDocument }> = ({ project: initialProjec
         // Reveal the three-dots menu button on hover/focus within
         '&:hover .project-card-menu-btn, &:focus-within .project-card-menu-btn': {
           opacity: 1,
-          visibility: 'visible',
         },
       }}
     >
@@ -185,6 +192,9 @@ const ProjectCard: FC<{ project: IProjectDocument }> = ({ project: initialProjec
           <Box
             data-testid="project-card-name"
             title={project.name}
+            role="link"
+            tabIndex={0}
+            onKeyDown={handleNameKeyDown}
             sx={theme => ({
               color: theme.palette.text.primary,
               textDecoration: 'none',
@@ -195,6 +205,11 @@ const ProjectCard: FC<{ project: IProjectDocument }> = ({ project: initialProjec
               WebkitBoxOrient: 'vertical',
               overflowWrap: 'anywhere',
               minWidth: 0,
+              borderRadius: '4px',
+              '&:focus-visible': {
+                outline: `2px solid ${theme.palette.primary[500]}`,
+                outlineOffset: '2px',
+              },
             })}
           >
             {project.name}
@@ -213,14 +228,15 @@ const ProjectCard: FC<{ project: IProjectDocument }> = ({ project: initialProjec
               <MenuButton
                 data-testid="project-card-menu-btn"
                 className="project-card-menu-btn"
+                aria-label={t('projects.card.actions_menu', 'Project actions')}
                 slots={{ root: IconButton }}
                 slotProps={{
                   root: {
                     variant: 'plain',
                     size: 'sm',
+                    // Hidden with opacity only, so the button stays in the tab order.
                     sx: {
                       opacity: 0,
-                      visibility: 'hidden',
                       transition: 'opacity 0.15s ease',
                       '& svg': {
                         opacity: 0.5,
@@ -232,10 +248,11 @@ const ProjectCard: FC<{ project: IProjectDocument }> = ({ project: initialProjec
                           opacity: 1,
                         },
                       },
-                      // Ensure it becomes visible when focused via keyboard
                       '&:focus-visible': {
                         opacity: 1,
-                        visibility: 'visible',
+                      },
+                      '@media (hover: none)': {
+                        opacity: 1,
                       },
                     },
                   },

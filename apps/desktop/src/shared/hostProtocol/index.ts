@@ -3,6 +3,7 @@ export * from './clientRequests';
 export * from './pendingRequests';
 export * from './cursor';
 export * from './envelope';
+export * from './folders';
 export * from './framing';
 export * from './guards';
 export * from './methodRequirements';

@@ -746,8 +746,9 @@ export const useRunAttackSimulation = () => {
   });
 };
 
-export const useSecurityIncidentSignals = (range: IncidentRange) => {
+export const useSecurityIncidentSignals = (range: IncidentRange, options?: { enabled?: boolean }) => {
   return useQuery<IncidentSignals>({
+    enabled: options?.enabled ?? true,
     queryKey: ['admin', 'security-dashboard', 'incident-signals', range],
     queryFn: async () => {
       const res = await api.get<IncidentSignals>('/api/admin/security-dashboard/incident-signals', {

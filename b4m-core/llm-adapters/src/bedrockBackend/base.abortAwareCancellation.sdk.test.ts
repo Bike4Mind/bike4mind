@@ -29,6 +29,10 @@ class SdkHarness {
 
 class InvokeSdkBackend extends BaseBedrockBackend {
   readonly harness = new SdkHarness();
+  protected override updateClientForModel(model: string): void {
+    super.updateClientForModel(model);
+    this.harness.injectTransport(this._bedrockRuntime);
+  }
   protected override createAbortAwareClient(model: string): BedrockRuntimeClient {
     return this.harness.injectTransport(super.createAbortAwareClient(model));
   }
@@ -42,6 +46,10 @@ class InvokeSdkBackend extends BaseBedrockBackend {
 
 class ConverseSdkBackend extends ConverseBedrockBackend {
   readonly harness = new SdkHarness();
+  protected override updateClientForModel(model: string): void {
+    super.updateClientForModel(model);
+    this.harness.injectTransport(this._bedrockRuntime);
+  }
   protected override createAbortAwareClient(model: string): BedrockRuntimeClient {
     return this.harness.injectTransport(super.createAbortAwareClient(model));
   }
@@ -145,21 +153,100 @@ describe.each(families)('$name with the real SDK and an injected transport', ({ 
     expect(backend.harness.transport.destroy).toHaveBeenCalledOnce();
   });
 
-  it('keeps the SDK promise pending until a cancelled response body actually settles', async () => {
+  it.each([
+    { name: 'service unavailable', status: 503, type: 'ServiceUnavailableException' },
+    { name: 'throttled', status: 429, type: 'ThrottlingException' },
+  ])('sends once for a retryable $name response in single-attempt mode', async ({ status, type }) => {
     const backend = create();
-    const controller = new AbortController();
-    const body = new PassThrough();
     backend.harness.transport.handle.mockResolvedValue({
-      response: { statusCode: 200, headers: { 'content-type': 'application/json' }, body },
+      response: {
+        statusCode: status,
+        headers: { 'content-type': 'application/json', 'x-amzn-errortype': type, 'retry-after': '60' },
+        body: Buffer.from(JSON.stringify({ message: 'retryable failure' })),
+      },
     });
     const callback = vi.fn(async () => {});
+    await expect(
+      backend.complete(
+        model,
+        messages,
+        { stream: false, retryMode: 'single-attempt', abortSignal: new AbortController().signal },
+        callback
+      )
+    ).rejects.toMatchObject({ name: type, $metadata: { attempts: 1 } });
+    expect(backend.harness.transport.handle).toHaveBeenCalledOnce();
+    expect(await backend.harness.client?.config.maxAttempts()).toBe(1);
+    expect(await backend.harness.client?.config.retryStrategy()).toMatchObject({ mode: 'standard' });
+    expect(callback).not.toHaveBeenCalled();
+    expect(backend.harness.transport.destroy).toHaveBeenCalledOnce();
+  });
+
+  it('does not repeat a transport reset in single-attempt mode', async () => {
+    const backend = create();
+    const error = Object.assign(new Error('connection reset'), { code: 'ECONNRESET' });
+    backend.harness.transport.handle.mockRejectedValue(error);
+    await expect(
+      backend.complete(
+        model,
+        messages,
+        { stream: false, retryMode: 'single-attempt', abortSignal: new AbortController().signal },
+        async () => {}
+      )
+    ).rejects.toBe(error);
+    expect(backend.harness.transport.handle).toHaveBeenCalledOnce();
+    expect(backend.harness.transport.destroy).toHaveBeenCalledOnce();
+  });
+
+  it('propagates a final callback failure without repeating a paid SDK send', async () => {
+    const backend = create();
+    backend.harness.transport.handle.mockResolvedValue(success(payload));
+    const error = new Error('consumer could not persist completion');
+    const callback = vi.fn(async () => {
+      throw error;
+    });
+    await expect(
+      backend.complete(
+        model,
+        messages,
+        { stream: false, retryMode: 'single-attempt', abortSignal: new AbortController().signal },
+        callback
+      )
+    ).rejects.toBe(error);
+    expect(backend.harness.transport.handle).toHaveBeenCalledOnce();
+    expect(callback).toHaveBeenCalledOnce();
+    expect(backend.harness.transport.destroy).toHaveBeenCalledOnce();
+  });
+
+  it('preserves legacy adaptive SDK retries without the opt-in mode', async () => {
+    const backend = create();
+    backend.harness.transport.handle
+      .mockResolvedValueOnce(unavailable({ 'retry-after-ms': '1' }))
+      .mockResolvedValueOnce(success(payload));
+    const callback = vi.fn(async () => {});
+    await backend.complete(model, messages, { stream: false }, callback);
+    expect(backend.harness.transport.handle).toHaveBeenCalledTimes(2);
+    expect(await backend.harness.client?.config.maxAttempts()).toBe(6);
+    expect(await backend.harness.client?.config.retryStrategy()).toMatchObject({ mode: 'adaptive' });
+    expect(callback).toHaveBeenCalledExactlyOnceWith(
+      ['complete'],
+      expect.objectContaining({ inputTokens: 9, outputTokens: 2 })
+    );
+    expect(backend.harness.transport.destroy).not.toHaveBeenCalled();
+  });
+
+  it('joins a cancelled handler before headers rather than detaching its promise', async () => {
+    const backend = create();
+    const controller = new AbortController();
+    const pending = Promise.withResolvers<{ response: HttpResponse }>();
+    backend.harness.transport.handle.mockReturnValue(pending.promise);
+    const callback = vi.fn(async () => {});
+    let settled = false;
     const completion = backend.complete(
       model,
       messages,
-      { stream: false, retryMode: 'abort-aware', abortSignal: controller.signal },
+      { stream: false, retryMode: 'single-attempt', abortSignal: controller.signal },
       callback
     );
-    let settled = false;
     void completion.then(
       () => {
         settled = true;
@@ -174,12 +261,54 @@ describe.each(families)('$name with the real SDK and an injected transport', ({ 
     await new Promise(resolve => setImmediate(resolve));
     expect(settled).toBe(false);
     expect(backend.harness.transport.destroy).not.toHaveBeenCalled();
-    expect(callback).not.toHaveBeenCalled();
-
-    body.end(JSON.stringify(payload));
+    pending.resolve(success(payload));
     await rejected;
     expect(callback).toHaveBeenCalledExactlyOnceWith([], expect.objectContaining({ inputTokens: 9, outputTokens: 2 }));
-    expect(backend.harness.transport.destroy).toHaveBeenCalledOnce();
     expect(backend.harness.transport.handle).toHaveBeenCalledOnce();
+    expect(backend.harness.transport.destroy).toHaveBeenCalledOnce();
   });
+
+  it.each(['abort-aware', 'single-attempt'] as const)(
+    'joins the cancelled response body in %s mode',
+    async retryMode => {
+      const backend = create();
+      const controller = new AbortController();
+      const body = new PassThrough();
+      backend.harness.transport.handle.mockResolvedValue({
+        response: { statusCode: 200, headers: { 'content-type': 'application/json' }, body },
+      });
+      const callback = vi.fn(async () => {});
+      const completion = backend.complete(
+        model,
+        messages,
+        { stream: false, retryMode, abortSignal: controller.signal },
+        callback
+      );
+      let settled = false;
+      void completion.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        }
+      );
+      const rejected = expect(completion).rejects.toMatchObject({ name: 'AbortError' });
+      await vi.waitFor(() => expect(backend.harness.transport.handle).toHaveBeenCalledOnce());
+      controller.abort();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(settled).toBe(false);
+      expect(backend.harness.transport.destroy).not.toHaveBeenCalled();
+      expect(callback).not.toHaveBeenCalled();
+
+      body.end(JSON.stringify(payload));
+      await rejected;
+      expect(callback).toHaveBeenCalledExactlyOnceWith(
+        [],
+        expect.objectContaining({ inputTokens: 9, outputTokens: 2 })
+      );
+      expect(backend.harness.transport.destroy).toHaveBeenCalledOnce();
+      expect(backend.harness.transport.handle).toHaveBeenCalledOnce();
+    }
+  );
 });

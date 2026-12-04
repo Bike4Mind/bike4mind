@@ -67,6 +67,15 @@ export interface GenerationJobCounts {
   failedUsers: number;
 }
 
+export const SITE_KEYS = ['website', 'docs'] as const;
+export type SiteKey = (typeof SITE_KEYS)[number];
+
+/** A public site page and the text it must contain. */
+export interface SiteProbeTarget {
+  url: string;
+  marker: string;
+}
+
 /** Everything a probe needs from its environment; the tick fills it. */
 export interface ProbeContext {
   /** Aborts a hung probe; every fetch receives it. */
@@ -88,6 +97,7 @@ export interface ProbeContext {
   external: ExternalCheckFile | null;
   mail: MailProbeTarget | null;
   generationJobs: { counts: (windowMs: number, nowMs: number) => Promise<GenerationJobCounts> } | null;
+  sites: Readonly<Record<SiteKey, SiteProbeTarget | null>>;
 }
 
 export interface StatusProbe<R extends ProbeResult = ProbeResult> {
@@ -114,6 +124,8 @@ export interface DeriveContext {
   notificationsConfigured: boolean;
   /** The mail probe will run, so the rows it feeds are probed. */
   mailProbed: boolean;
+  /** Sites with both an address and a marker configured; each gets a probed row. */
+  probedSites: readonly SiteKey[];
 }
 
 export type StatusComponentDefinition = Omit<StatusComponentDoc, 'createdAt' | 'updatedAt' | 'retiredAt'>;
@@ -275,6 +287,7 @@ const CORE_PROBE_NAMESPACES = [
   'mail.',
   'oauth.',
   'jobs.',
+  'site.',
 ];
 
 export function validateContributedProbe(probe: StatusProbe, ownComponentKeys: ReadonlySet<string>): string | null {

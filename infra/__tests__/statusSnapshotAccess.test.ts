@@ -13,9 +13,15 @@ const SITE_ENV = {
   STATUS_SNAPSHOT_REGION: 'us-east-2',
 };
 
+const PARTITION = 'aws';
+
 async function load(stage: string, env: Record<string, string | undefined>) {
   vi.resetModules();
   vi.stubGlobal('$app', { name: 'test-app', stage });
+  vi.stubGlobal('aws', { getPartitionOutput: () => ({ partition: PARTITION }) });
+  vi.stubGlobal('$interpolate', (strings: TemplateStringsArray, ...values: unknown[]) =>
+    String.raw({ raw: strings }, ...values)
+  );
   for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
   return import('../statusSnapshotAccess');
 }
@@ -34,6 +40,22 @@ describe('status snapshot access', () => {
       const access = await load(stage, {});
       expect(access.statusSnapshotAccess.environment).toEqual({});
     }
+  });
+
+  it('grants the tick only the metric statement when no bucket is set', async () => {
+    const access = await load('production', {});
+    expect(access.statusSnapshotAccess.tick.map(statement => statement.actions)).toEqual([
+      ['cloudwatch:PutMetricData'],
+    ]);
+  });
+
+  it('grants put and delete on the data prefix of the snapshot bucket, and nothing else on S3', async () => {
+    const access = await load('production', SITE_ENV);
+    const [metrics, ...rest] = access.statusSnapshotAccess.tick;
+    expect(metrics.actions).toEqual(['cloudwatch:PutMetricData']);
+    expect(rest).toEqual([
+      { actions: ['s3:PutObject', 's3:DeleteObject'], resources: [`arn:${PARTITION}:s3:::snapshots/data/v1/*`] },
+    ]);
   });
 
   it('passes the status site env through on production', async () => {
