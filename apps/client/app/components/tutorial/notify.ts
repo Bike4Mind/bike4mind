@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { type ExternalToast, toast } from 'sonner';
+import { toast } from 'sonner';
 
 // Bottom-left keeps a notice off the composer's Send button; a caller passes `position` only for a notice raised
 // while the coach card docks (LANDED_EARLIER_TOAST in TutorialRunner.tsx). The info variant renders with a fixed
@@ -9,6 +9,6 @@ export const notify = (
   opts?: {
     testId?: string;
     action?: { label: ReactNode; onClick: () => void };
-    position?: ExternalToast['position'];
+    position?: 'top-center';
   }
 ) => toast.info(notice, { position: 'bottom-left', ...opts });
