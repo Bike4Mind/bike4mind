@@ -38,6 +38,7 @@ vi.mock('@bike4mind/database', () => ({
   mcpConfirmationRepository: { create: mocks.createConfirmation },
   liveShareTokens: (artifact: { shareTokens?: { token?: string }[] }) =>
     (artifact.shareTokens ?? []).filter(t => t.token),
+  liveShareTokenMatch: () => ({ revokedAt: null }),
 }));
 vi.mock('./publishRateLimit', () => ({ consumePublishAction: mocks.consume }));
 vi.mock('./organizationPolicy', () => ({ assertPublicationPublicLink: mocks.assertPublicationPublicLink }));
@@ -343,17 +344,20 @@ describe('the standing agent permission', () => {
     expect(artifact.agentUpdatePermission).toBeNull();
   });
 
-  const grantRun = (on: boolean, user = OWNER, matchedCount = 1) => {
-    mocks.findOne.mockReturnValue({ select: async () => makeArtifact({ _id: 'doc-1', visibility: 'organization' }) });
+  const grantRun = (on: boolean, user = OWNER, matchedCount = 1, page: Record<string, unknown> = {}) => {
+    mocks.findOne.mockReturnValue({
+      select: async () => makeArtifact({ _id: 'doc-1', visibility: 'organization', shareTokens: [], ...page }),
+    });
     mocks.updateOne.mockResolvedValue({ matchedCount });
     return setAgentUpdatePermission({ user, publicId: 'pub-1', on });
   };
+  const noLiveLink = { shareTokens: { $not: { $elemMatch: { revokedAt: null } } } };
 
-  it('grants at the current visibility, pinned to it, and revokes', async () => {
+  it('grants at the current visibility, pinned to it and to having no live share link, and revokes', async () => {
     const grant = await grantRun(true);
     expect(grant).toMatchObject({ visibility: 'organization', grantedAt: expect.any(Date) });
     expect(mocks.updateOne).toHaveBeenCalledWith(
-      { _id: 'doc-1', deletedAt: null, visibility: 'organization' },
+      { _id: 'doc-1', deletedAt: null, visibility: 'organization', ...noLiveLink },
       {
         $set: { agentUpdatePermission: expect.objectContaining({ visibility: 'organization', grantedBy: 'owner-1' }) },
       },
@@ -361,8 +365,23 @@ describe('the standing agent permission', () => {
     );
     expect(await grantRun(false)).toBeNull();
     expect(mocks.updateOne).toHaveBeenLastCalledWith(
-      expect.anything(),
+      { _id: 'doc-1', deletedAt: null },
       { $set: { agentUpdatePermission: null } },
+      { runValidators: true }
+    );
+  });
+
+  it('does not pin the link state when the page already reaches link holders or is public', async () => {
+    await grantRun(true, OWNER, 1, { shareTokens: [{ token: 't' }] });
+    expect(mocks.updateOne).toHaveBeenLastCalledWith(
+      { _id: 'doc-1', deletedAt: null, visibility: 'organization' },
+      expect.anything(),
+      { runValidators: true }
+    );
+    await grantRun(true, OWNER, 1, { visibility: 'public' });
+    expect(mocks.updateOne).toHaveBeenLastCalledWith(
+      { _id: 'doc-1', deletedAt: null, visibility: 'public' },
+      expect.anything(),
       { runValidators: true }
     );
   });

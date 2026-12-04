@@ -111,6 +111,7 @@ export interface ExposureCheck {
    */
   page?: Parameters<typeof pageAudience>[0] & {
     visibility: string;
+    ownerId: unknown;
     agentUpdatePermission?: { visibility: string } | null;
   };
   /**
@@ -120,10 +121,14 @@ export interface ExposureCheck {
   widensOtherwise?: boolean;
 }
 
-/** The owner let agents update this page at its current visibility, and the action opens it no wider. */
+/**
+ * The owner let agents update this page at its current visibility, the acting key is the owner's own, and
+ * the action opens the page no wider. Another user's key keeps its own ceiling whatever the owner granted.
+ */
 function coveredByStandingPermission(check: ExposureCheck, to: PublishVisibility): boolean {
   const { page } = check;
   if (!page || check.widensOtherwise || !STANDING_PERMISSION_OPERATIONS.has(check.operation)) return false;
+  if (String(page.ownerId) !== check.userId) return false;
   if (!isAgentUpdatePermissionLive(page)) return false;
   return VISIBILITY_ORDER.indexOf(to) <= VISIBILITY_ORDER.indexOf(pageAudience(page));
 }

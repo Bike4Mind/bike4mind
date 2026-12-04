@@ -29,6 +29,7 @@ import {
   EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
   BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
   normalizePublishTags,
+  VISIBILITY_ORDER,
   type ArtifactFile,
   type PublishResult,
   type PublishVisibility,
@@ -674,9 +675,13 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     allowanceActionId: manifest.allowanceActionId,
     page: previous ? { ...previous, visibility: previous.visibility ?? 'private' } : undefined,
     // Raw origins against the stored normalized list: a spelling difference reads as new, which only confirms.
+    // A raised stored visibility counts too: a live share link already reads as `public` in `to`, so the
+    // audience comparison alone cannot see it, and the raise outlives the link.
     widensOtherwise:
       !!previous &&
-      (opensComments(previous.commentPolicy, manifest.commentPolicy ?? previous.commentPolicy) ||
+      (VISIBILITY_ORDER.indexOf(manifest.visibility) >
+        VISIBILITY_ORDER.indexOf((previous.visibility ?? 'private') as PublishVisibility) ||
+        opensComments(previous.commentPolicy, manifest.commentPolicy ?? previous.commentPolicy) ||
         (manifest.embedOrigins ?? []).some(origin => !(previous.embedOrigins ?? []).includes(origin)) ||
         (manifest.gatedToGroupId !== undefined && manifest.gatedToGroupId !== previous.gatedToGroupId)),
   });

@@ -1,6 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { VISIBILITY_ORDER, normalizePublishTags, type PublishVisibility } from '@bike4mind/common';
-import { Organization, PublishedArtifact, Project, liveShareTokens } from '@bike4mind/database';
+import { Organization, PublishedArtifact, Project, liveShareTokenMatch, liveShareTokens } from '@bike4mind/database';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { deletePublishThumbnails } from '@bike4mind/server-utils/utils/publishThumbnails';
 import {
@@ -654,15 +654,22 @@ export async function setAgentUpdatePermission(
 ): Promise<{ visibility: PublishVisibility; grantedAt: Date } | null> {
   const { user, publicId, on } = input;
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null }).select(
-    'publicId tier scopeId ownerId visibility'
+    'publicId tier scopeId ownerId visibility shareTokens'
   );
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
   if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to update this artifact');
   const visibility = artifact.visibility as PublishVisibility;
   const grant = on ? { visibility, grantedBy: String(user.id), grantedAt: new Date() } : null;
-  // Pinned to the visibility read above, so a concurrent visibility change cannot be granted unseen.
+  // A grant is pinned to what the owner saw: this visibility and, below public, whether a share link was
+  // live. createShareLink lapses a grant when it opens a page's first live link (see shareLinks.ts).
+  const pin = on
+    ? {
+        visibility,
+        ...(pageAudience(artifact) !== 'public' && { shareTokens: { $not: { $elemMatch: liveShareTokenMatch() } } }),
+      }
+    : {};
   const updated = await PublishedArtifact.updateOne(
-    { _id: artifact._id, deletedAt: null, visibility },
+    { _id: artifact._id, deletedAt: null, ...pin },
     { $set: { agentUpdatePermission: grant } },
     { runValidators: true }
   );

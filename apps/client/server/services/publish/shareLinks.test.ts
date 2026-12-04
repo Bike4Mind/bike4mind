@@ -20,7 +20,7 @@ vi.mock('@bike4mind/database', () => ({
       select: () => ({ lean: () => Promise.resolve(mockCurrent()) }),
       lean: () => Promise.resolve(mockLoad()),
     }),
-    findOneAndUpdate: () => ({ lean: () => Promise.resolve(mockFindOneAndUpdate()) }),
+    findOneAndUpdate: (...a: unknown[]) => ({ lean: () => Promise.resolve(mockFindOneAndUpdate(...a)) }),
     updateOne: (...a: unknown[]) => Promise.resolve(mockUpdateOne(...a)),
   },
   liveShareTokens: (artifact: { shareTokens?: { token?: string; revokedAt?: Date | null }[] }) =>
@@ -100,6 +100,18 @@ describe('createShareLink', () => {
     expect(created.shareLinks).toHaveLength(1);
     expect(mockConsume).toHaveBeenCalledWith(base.user);
     expect(mockRefund).not.toHaveBeenCalled();
+  });
+
+  it('lapses a standing agent permission in the same write unless the page was public or already linked', async () => {
+    mockFindOneAndUpdate.mockResolvedValue(artifact([entry('x', 'TESTTOKEN')]));
+    await createShareLink(base);
+    const [, pipeline] = mockFindOneAndUpdate.mock.calls[0] as unknown as [
+      unknown,
+      Array<{ $set: Record<string, unknown> }>,
+    ];
+    const lapse = pipeline[0].$set.agentUpdatePermission as { $cond: [{ $or: unknown[] }, unknown, unknown] };
+    expect(lapse.$cond[0].$or[0]).toEqual({ $eq: ['$visibility', 'public'] });
+    expect(lapse.$cond.slice(1)).toEqual(['$agentUpdatePermission', null]);
   });
 
   it.each([

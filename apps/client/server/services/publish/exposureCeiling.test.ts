@@ -134,6 +134,7 @@ describe('enforceExposureCeiling', () => {
 describe('enforceExposureCeiling with a standing agent permission', () => {
   const grantAt = (visibility: string) => ({ visibility, grantedBy: 'u1', grantedAt: new Date() });
   const orgPage = (overrides: Record<string, unknown> = {}) => ({
+    ownerId: 'u1',
     visibility: 'organization',
     shareTokens: [],
     agentUpdatePermission: grantAt('organization'),
@@ -173,6 +174,19 @@ describe('enforceExposureCeiling with a standing agent permission', () => {
     await expect(
       enforceExposureCeiling(check({ operation: 'republishStored', to: 'public', page }))
     ).rejects.toBeInstanceOf(ConfirmationRequiredError);
+  });
+
+  it("confirms another user's key on the owner's granted page", async () => {
+    await expect(
+      enforceExposureCeiling(check({ userId: 'u2', operation: 'createComment', to: 'organization', page: orgPage() }))
+    ).rejects.toBeInstanceOf(ConfirmationRequiredError);
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ userId: 'u2', operation: 'createComment' }));
+  });
+
+  it('matches an ObjectId owner by its string form', async () => {
+    const ownerId = { toString: () => 'u1' };
+    await enforceExposureCeiling(check({ operation: 'restore', to: 'organization', page: orgPage({ ownerId }) }));
+    expect(repo.create).not.toHaveBeenCalled();
   });
 
   it('confirms with no grant, and with no page', async () => {

@@ -33,12 +33,28 @@ vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
 }));
 vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: {
-    findOne: () => ({ select: () => ({ lean: () => Promise.resolve(m.findOne()) }) }),
+    // Drops the gate's fields a query does not select, so a field dropped from a projection fails a test.
+    findOne: () => ({
+      select: (fields: string) => ({ lean: () => Promise.resolve(m.findOne()).then(doc => projectGated(doc, fields)) }),
+    }),
     findOneAndUpdate: (...a: unknown[]) => Promise.resolve(m.findOneAndUpdate(...a)),
   },
   liveShareTokens: (...a: unknown[]) => m.liveTokens(...a),
   mcpConfirmationRepository: { create: (...a: unknown[]) => m.createConfirmation(...a) },
 }));
+const GATED_FIELDS = [
+  'ownerId',
+  'visibility',
+  'commentPolicy',
+  'embedOrigins',
+  'gatedToGroupId',
+  'agentUpdatePermission',
+];
+function projectGated(doc: unknown, fields: string): unknown {
+  if (!doc || typeof doc !== 'object') return doc;
+  const selected = new Set(fields.split(/\s+/));
+  return Object.fromEntries(Object.entries(doc).filter(([k]) => !GATED_FIELDS.includes(k) || selected.has(k)));
+}
 vi.mock('@server/services/publish/organizationPolicy', () => ({
   assertPublicationPublicLink: (...a: unknown[]) => m.policy(...a),
 }));
@@ -422,6 +438,38 @@ describe('finalizeBundle', () => {
         setDraft(manifest({ visibility: 'public', allowanceActionId: 'act-1', commentPolicy: 'open' }));
         expect(await failure(run({ credential: key('private') }))).toMatchObject({ statusCode: 202 });
         expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['adds an embed origin', { embedOrigins: ['https://new.example'] }],
+        ['changes the gating group', { gatedToGroupId: 'group-2' }],
+      ])('still asks when the republish %s', async (_, change) => {
+        m.findOne.mockReturnValue({
+          ...existing,
+          embedOrigins: [],
+          gatedToGroupId: 'group-1',
+          agentUpdatePermission: grant,
+        });
+        setDraft(manifest({ visibility: 'public', allowanceActionId: 'act-1', ...change }));
+        expect(await failure(run({ credential: key('private') }))).toMatchObject({ statusCode: 202 });
+        expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+      });
+
+      it('still asks when a live share link hides a raise of the stored visibility', async () => {
+        m.findOne.mockReturnValue({
+          ...existing,
+          visibility: 'private',
+          agentUpdatePermission: { ...grant, visibility: 'private' },
+        });
+        m.liveTokens.mockReturnValue([{}]);
+        expect(await failure(run({ credential: key('private') }))).toMatchObject({ statusCode: 202 });
+        expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+      });
+
+      it('still asks for a key that is not the page owner', async () => {
+        m.findOne.mockReturnValue({ ...existing, agentUpdatePermission: grant });
+        const coManager = { ...user, id: 'co-manager', isAdmin: true };
+        expect(await failure(run({ user: coManager, credential: key('private') }))).toMatchObject({ statusCode: 202 });
       });
 
       it('still asks when the grant lapsed with a visibility change', async () => {
