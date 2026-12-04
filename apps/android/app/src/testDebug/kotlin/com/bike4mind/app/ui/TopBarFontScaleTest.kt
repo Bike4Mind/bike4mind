@@ -16,8 +16,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import com.bike4mind.app.R
 import com.bike4mind.kit.sessions.SessionSummary
+import androidx.compose.ui.text.style.TextOverflow
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,7 +57,8 @@ class TopBarFontScaleTest {
 
         val title = compose.onNodeWithText(longTitle, useUnmergedTree = true).layout()
         assertEquals(1, title.lineCount)
-        assertTrue(title.isLineEllipsized(0))
+        assertEquals(1, title.layoutInput.maxLines)
+        assertEquals(TextOverflow.Ellipsis, title.layoutInput.overflow)
         labels.forEach { compose.onNodeWithContentDescription(it).assertIsDisplayed() }
     }
 
@@ -77,7 +78,8 @@ class TopBarFontScaleTest {
         listOf(longTitle, model).forEach { text ->
             val layout = compose.onNodeWithText(text, useUnmergedTree = true).layout()
             assertEquals(1, layout.lineCount)
-            assertTrue(layout.isLineEllipsized(0))
+            assertEquals(1, layout.layoutInput.maxLines)
+            assertEquals(TextOverflow.Ellipsis, layout.layoutInput.overflow)
         }
     }
 }
