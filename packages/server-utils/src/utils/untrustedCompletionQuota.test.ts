@@ -20,16 +20,18 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@bike4mind/observability', () => ({ Logger: { globalInstance: { warn: mocks.warn } } }));
 
 vi.mock('@bike4mind/services/userApiKeyService', () => ({ loadApiKeyTrustSettings: mocks.loadSettings }));
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
   cacheRepository: {
     tryAcquireLease: mocks.tryAcquireLease,
     releaseLease: mocks.releaseLease,
     renewLease: mocks.renewLease,
   },
-  usageEventRepository: { userTokensSince: mocks.userTokensSince },
-  User: { findById: mocks.findUser },
 }));
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({
+  usageEventRepository: { userTokensSince: mocks.userTokensSince },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: { findById: mocks.findUser } }));
 vi.mock('./apiKeyTrust', () => ({ resolveApiKeyTrust: mocks.resolveTrust }));
 
 import {

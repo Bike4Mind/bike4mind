@@ -152,6 +152,15 @@ const configureUnsupportedModel = () => {
   vi.mocked(apiKeyService.getEffectiveLLMApiKeys).mockResolvedValue({
     gemini: 'test-gemini-key',
     openai: 'test-openai-key',
+    anthropic: null,
+    bfl: null,
+    xai: null,
+    kimi: null,
+    deepseek: null,
+    voyageai: null,
+    typesafe: null,
+    ollama: null,
+    imageGen: null,
   });
   mockNotes([note]);
   mockConfig({ llmModel: ChatModels.GEMINI_4_NEON });

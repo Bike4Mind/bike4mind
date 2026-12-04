@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { protocol } from 'electron';
+import { protocol, type CustomScheme } from 'electron';
 
 export const MODEL_SCHEME = 'b4m-model';
 
@@ -394,14 +394,13 @@ export function resolveEngineAsset(pathname: string): EngineAsset | null {
 }
 
 /**
- * Declared before the app is ready. `supportFetchAPI` because the worker loads the WASM with
- * fetch; deliberately not `bypassCSP`.
+ * Declared with every other scheme (main/privilegedSchemes.ts). `supportFetchAPI` because the
+ * worker loads the WASM with fetch; deliberately not `bypassCSP`.
  */
-export function registerModelScheme(): void {
-  protocol.registerSchemesAsPrivileged([
-    { scheme: MODEL_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
-  ]);
-}
+export const MODEL_PRIVILEGED_SCHEME: CustomScheme = {
+  scheme: MODEL_SCHEME,
+  privileges: { standard: true, secure: true, supportFetchAPI: true },
+};
 
 /** Must run after the app is ready. `assetDir` holds the manifold files the build copies there. */
 export function registerModelProtocol(assetDir: string = join(__dirname, 'model3d')): void {

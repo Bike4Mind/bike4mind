@@ -116,6 +116,7 @@ import { serverStorageLimitMessage } from '@client/app/utils/storageQuota';
 import { getInsufficientCreditsMessage } from '@client/app/utils/error';
 import type { ReactArtifactGroupRole } from '@client/app/utils/reactArtifactGroup';
 import { reactPublishFiles } from '@client/app/utils/reactArtifactPublish';
+import { useSessionExportActionsDisabled } from '@client/app/components/Session/SessionExportActionsContext';
 
 // Dynamic imports for artifact viewers
 const ReactArtifactViewer = dynamic(() => import('./ReactArtifactViewer'), {
@@ -513,6 +514,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
   const selectedArtifactId = useSessionLayout(s => s.selectedArtifactId);
   const previewFile = useSessionLayout(s => s.previewFile);
   const { canUseAdminTools } = useAdminTools();
+  const exportActionsDisabled = useSessionExportActionsDisabled();
   const isMobile = useIsMobile();
   const { selectedTabIndex, showLineNumbers } = useKnowledgeViewer();
   const layout = useSessionLayout(s => s.layout);
@@ -1780,7 +1782,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
                   </span>
                 </Tooltip>
               )}
-              {canUseAdminTools && (
+              {canUseAdminTools && !exportActionsDisabled && (
                 <Tooltip title="Publish" disableInteractive>
                   <IconButton
                     size="sm"
@@ -1863,7 +1865,8 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
               )}
             </ButtonGroup>
 
-            {knowledgeItems[selectedTabIndex]?.type !== 'file' &&
+            {!exportActionsDisabled &&
+              knowledgeItems[selectedTabIndex]?.type !== 'file' &&
               knowledgeItems[selectedTabIndex]?.type !== 'questmaster' && (
                 <Button
                   size="sm"
@@ -1983,6 +1986,8 @@ const KnowledgeContent: React.FC<{
   refreshKey?: number;
   showLineNumbers?: boolean;
 }> = ({ item, isLoading, currentSession, refreshKey, showLineNumbers = false }) => {
+  // Saving persists the artifact to the library and can promote it to a tool, so it is an export.
+  const exportActionsDisabled = useSessionExportActionsDisabled();
   // Lazy loading state for large code blocks
   const [isCodeContentReady, setIsCodeContentReady] = React.useState(true);
   // Lazy loading effect for large code blocks to prevent UI freeze
@@ -2374,7 +2379,11 @@ const KnowledgeContent: React.FC<{
       const reactData = item.content;
       return (
         <Box sx={{ width: '100%', height: '100%' }}>
-          <ReactArtifactViewer artifact={reactData} group={item.reactGroup} onSave={handleSaveReactArtifact} />
+          <ReactArtifactViewer
+            artifact={reactData}
+            group={item.reactGroup}
+            onSave={exportActionsDisabled ? undefined : handleSaveReactArtifact}
+          />
         </Box>
       );
     }
@@ -2429,7 +2438,10 @@ const KnowledgeContent: React.FC<{
           }
         >
           <Box sx={{ width: '100%', height: '100%' }}>
-            <PythonArtifactViewer artifact={pythonData} onSave={handleSavePythonArtifact} />
+            <PythonArtifactViewer
+              artifact={pythonData}
+              onSave={exportActionsDisabled ? undefined : handleSavePythonArtifact}
+            />
           </Box>
         </ErrorBoundary>
       );

@@ -34,6 +34,12 @@ import { ConnectionsSettings, connectionsAttention, connectionsSummary } from '.
 import { ModelServersSettings, modelServersSummary, useModelServers } from './ModelServersSettings';
 import { WorktreesSettings } from './WorktreesSettings';
 import { AutoFixAttemptsSettings, autoFixAttemptsSummary, useAutoFixAttempts } from './AutoFixAttemptsSettings';
+import {
+  PrAutomationDefaultsSettings,
+  prAutomationDefaultsSummary,
+  usePrAutomationDefaults,
+} from './PrAutomationDefaultsSettings';
+import type { PrAutomationDefaults, PrDefaultKey } from '@shared/prAutomationDefaults';
 import { TurnExtensionsSettings, turnExtensionsSummary, useTurnExtensions } from './TurnExtensionsSettings';
 import { shellSandboxSummary, useShellSandbox } from './ShellSandboxSetting';
 import type { ShellSandboxSetting } from '@shared/chat';
@@ -97,6 +103,10 @@ import {
   type SettingId,
   type SettingsSection,
 } from './settingsNavigation';
+import { ambientGlow, useAmbientGlow, useAmbientGlowPreference } from '../ambientGlow';
+
+/** Centred over the page column rather than the window, since the nav takes the left. */
+const SETTINGS_GLOW = ambientGlow('60%');
 
 const settingsColumnSx = {
   ...contentColumnSx,
@@ -143,6 +153,26 @@ function appearanceEntry(
           </Button>
         ))}
       </ToggleButtonGroup>
+    ),
+  };
+}
+
+function ambientGlowEntry(enabled: boolean, setEnabled: (enabled: boolean) => void): ConfigEntry {
+  return {
+    id: 'ambient-glow',
+    icon: null,
+    label: 'Ambient glow',
+    summary: enabled ? 'On' : 'Off',
+    description: 'A soft glow behind the chat, new chats and Settings. Turn it off for a plain background.',
+    control: (
+      <Switch
+        size="sm"
+        checked={enabled}
+        onChange={event => setEnabled(event.target.checked)}
+        slotProps={{
+          input: { 'aria-label': 'Ambient glow', 'data-testid': 'settings-ambient-glow-switch' },
+        }}
+      />
     ),
   };
 }
@@ -230,6 +260,22 @@ function worktreeEntry(enabled: boolean, toggle: () => void): ConfigEntry {
         }}
       />
     ),
+  };
+}
+
+function prAutomationDefaultsEntry(
+  defaults: PrAutomationDefaults | null,
+  onChange: (option: PrDefaultKey, enabled: boolean) => void,
+  error: string | null
+): ConfigEntry {
+  return {
+    id: 'pr-automation-defaults',
+    icon: <PullRequestIcon />,
+    label: 'Pull request automations',
+    summary: prAutomationDefaultsSummary(defaults),
+    description:
+      'Which boxes on the pull request bar start ticked when a conversation gets a new pull request: one set for your own, one for pull requests you review. You can still change them for each one.',
+    control: <PrAutomationDefaultsSettings defaults={defaults} onChange={onChange} error={error} />,
   };
 }
 
@@ -807,6 +853,8 @@ function useSettingsEntries(
   importFocus?: ClaudeImportKind
 ): { entries: ConfigEntry[]; appVersion: string } {
   const showDollarCosts = useCostDisplayPreference(state => state.showDollarCosts);
+  const glowEnabled = useAmbientGlowPreference(state => state.enabled);
+  const chooseAmbientGlow = useAmbientGlowPreference(state => state.choose);
   const setShowDollarCosts = useCostDisplayPreference(state => state.setShowDollarCosts);
   const replyStatsPrefs = useReplyStatsPrefs();
   const update = useAppUpdate();
@@ -823,6 +871,7 @@ function useSettingsEntries(
   const setSortByAttention = usePrAttentionSort(state => state.setSortByAttention);
   const [orchestratorSound, toggleOrchestratorSound] = useOrchestratorSound();
   const [autoFixAttempts, setAutoFixAttempts, autoFixAttemptsError] = useAutoFixAttempts();
+  const [prDefaults, setPrDefault, prDefaultsError] = usePrAutomationDefaults();
   const [turnExtensions, setTurnExtensions, turnExtensionsError] = useTurnExtensions();
   const [shellSandbox, setShellSandbox, shellSandboxError] = useShellSandbox();
   const [menuBar, toggleMenuBar] = useMenuBarSetting();
@@ -836,6 +885,7 @@ function useSettingsEntries(
   const entries: ConfigEntry[] = [
     launchPlaceEntry(launchPlace, setLaunchPlace),
     appearanceEntry(mode, setMode, theme.palette.mode),
+    ambientGlowEntry(glowEnabled, enabled => chooseAmbientGlow(enabled, 'settings')),
     menuBarEntry(menuBar, toggleMenuBar),
     suggestionsEntry(suggestions, toggleSuggestions, suggestionModel),
     nestedSessionsEntry(nestedSessions, toggleNestedSessions),
@@ -845,6 +895,7 @@ function useSettingsEntries(
     orchestratorSoundMixEntry(),
     spawnLocationEntry(spawnLocation, setSpawnLocation),
     worktreeEntry(worktreeDefault, toggleWorktreeDefault),
+    prAutomationDefaultsEntry(prDefaults, (option, enabled) => void setPrDefault(option, enabled), prDefaultsError),
     autoFixAttemptsEntry(autoFixAttempts, next => void setAutoFixAttempts(next), autoFixAttemptsError),
     turnExtensionsEntry(turnExtensions, next => void setTurnExtensions(next), turnExtensionsError),
     {
@@ -1123,6 +1174,7 @@ export function SettingsScreen({
 }) {
   const focus = section === 'privacy' ? importFocus : undefined;
   const { entries, appVersion } = useSettingsEntries(auth, focus);
+  const glow = useAmbientGlow();
   const [query, setQuery] = useState('');
   const [highlightRequest, setHighlightRequest] = useState(0);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -1181,7 +1233,10 @@ export function SettingsScreen({
   );
 
   return (
-    <Stack sx={{ height: '100vh', bgcolor: 'background.body' }} data-testid="settings-panel">
+    <Stack
+      sx={{ height: '100vh', bgcolor: 'background.body', backgroundImage: glow ? SETTINGS_GLOW : undefined }}
+      data-testid="settings-panel"
+    >
       {/* ProfileScreen's header, with its column set over the page beside the nav rather than the
           whole window, so the back button lines up with the page below it: shares settingsColumnSx with the page column. */}
       <Box sx={{ borderBottom: '1px solid', borderColor: 'divider', pl: `${SETTINGS_NAV_WIDTH}px`, ...columnStackSx }}>

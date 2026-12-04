@@ -366,7 +366,7 @@ import {
   shouldOfferDelegation,
   shouldOfferSkillTool,
 } from './autoAddedToolGating';
-import { resolveMementoGates } from './mementoGating';
+import { mementoRequestForSession, resolveMementoGates } from './mementoGating';
 import { resolveAdminAssistantTools } from './adminAssistantGate';
 import { withAdminAssistantPrompt } from './adminAssistantPrompt';
 import { diffFields, type FieldSnapshot } from './fieldSnapshot';
@@ -2881,7 +2881,8 @@ export class ChatCompletionProcess {
         defaultAdminSettings,
         // Tri-state, deliberately NOT coerced: explicit false is the caller's memory
         // opt-out and must stay distinguishable from absence (#1319, resolveMementoGates).
-        enableMementos,
+        // A temporary session forces that opt-out: no memory is read into it or written from it.
+        mementoRequestForSession(session, enableMementos),
         enableAgents || false,
         fileInputsAllowed ? projectId : undefined,
         // Not built at all under a prompt mode, rather than built and filtered later: these

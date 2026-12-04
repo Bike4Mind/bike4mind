@@ -32,9 +32,10 @@ import {
   type GuardSpellings,
   type SandboxedCommand,
 } from './sandbox';
-import { folderReaches, namesRuleFile, shellReachesProtected } from '../permissions/rules';
+import { folderReaches, namesSettingsPlace, shellReachesProtected } from '../permissions/rules';
 import type { ApprovalReasonCode } from '../permissions/approvalReasons';
 import { refusedShellCommand, shellFloorReasons } from '../permissions/hardFloor';
+import { shellEffectReasons } from '../permissions/shellEffects';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
 import {
@@ -611,7 +612,7 @@ export async function shellApproval(
     scan.unreadScript === true ||
     scan.commands.some(entry => entry.unread || entry.gitUnlisted);
   // The scan cannot rule out a protected write in what it cannot follow, but the command's own words can name one.
-  const uncheckedSettingsWrite = unchecked && !scan.readOnly && namesRuleFile(command);
+  const uncheckedSettingsWrite = unchecked && !scan.readOnly && namesSettingsPlace(command);
   const runsSessionCode = !!script || scriptCheckFailed;
   const partsAsk = parts.some(ask => ask !== undefined && ask.mode !== 'ask');
   // Every condition that stops a mode is a reason here, so the card, the log and the decision share
@@ -803,6 +804,10 @@ export async function shellApproval(
     writes: scan.writes,
   })) {
     reasonList.push(shellReason(code, sentence, { auto: true, full: true }));
+  }
+  // Effects whose question is whether the user meant them: they stop auto, where the judge weighs them.
+  for (const [code, sentence] of shellEffectReasons(scan.commands)) {
+    reasonList.push(shellReason(code, sentence, { auto: true }));
   }
   const scriptAsks = reasonList.some(reason => reason.stopsAuto);
   const scriptAsksInFull = reasonList.some(reason => reason.stopsFull);

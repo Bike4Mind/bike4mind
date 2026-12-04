@@ -24,6 +24,15 @@ data class GenerationModel(
         /** Used when the image list cannot be loaded. Video and music have no safe default. */
         fun fallback(kind: GenerationKind): GenerationModel? =
             if (kind == GenerationKind.IMAGE) GenerationModel("gpt-image-2", "GPT Image 2") else null
+
+        /**
+         * The only image models the server takes `edit_regions` for (the catalog entries with `editRegions` in
+         * b4m-core/common/src/image/catalog.ts). The public models list has no flag for it.
+         */
+        val regionEditModels = listOf(
+            GenerationModel("flux-3-image", "FLUX 3"),
+            GenerationModel("flux-3-image-klein", "FLUX 3 Klein"),
+        )
     }
 }
 
@@ -33,6 +42,8 @@ data class GenerationRequest(
     val prompt: String,
     val modelId: String,
     val params: GenerationParams = GenerationParams(),
+    /** Video only: the attached images and what each is for. */
+    val inputs: List<GenerationInput> = emptyList(),
 )
 
 /** A generation the server accepted: enough to find it again after a relaunch. [id] is the job id. */
@@ -101,6 +112,8 @@ interface StudioApi {
 
     /** One handle per job: an image request for several images starts several. */
     suspend fun generate(request: GenerationRequest, startedAt: Long): List<GenerationHandle>
+
+    suspend fun editImage(request: ImageEditRequest, startedAt: Long): GenerationHandle
 
     suspend fun status(handle: GenerationHandle): GenerationStatus
 

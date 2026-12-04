@@ -1,4 +1,5 @@
-import { PublishedArtifact, User } from '@bike4mind/database';
+import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 

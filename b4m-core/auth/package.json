@@ -54,6 +54,16 @@
         "default": "./dist/mfaService/utils.cjs"
       }
     },
+    "./mfaService/status": {
+      "import": {
+        "types": "./dist/mfaService/status.d.mts",
+        "default": "./dist/mfaService/status.mjs"
+      },
+      "require": {
+        "types": "./dist/mfaService/status.d.cts",
+        "default": "./dist/mfaService/status.cjs"
+      }
+    },
     "./mfaService/totp": {
       "import": {
         "types": "./dist/mfaService/totp.d.mts",

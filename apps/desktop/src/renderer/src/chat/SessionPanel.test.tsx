@@ -99,6 +99,7 @@ const PULL_REQUEST: PrBarState = {
   refreshing: false,
   autoMerge: { mode: null },
   autoFix: { status: 'off', attempts: 0, max: 5 },
+  autoReview: { status: 'off', attempts: 0, max: 5 },
 };
 
 const binding: ProjectBindingController = {

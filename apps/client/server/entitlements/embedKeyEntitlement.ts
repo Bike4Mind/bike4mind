@@ -1,5 +1,6 @@
 import { CreditHolderType, type ApiKeyBillingOwnerType, type IEmbedBranding } from '@bike4mind/common';
-import { organizationRepository, userRepository } from '@bike4mind/database';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { Logger } from '@bike4mind/observability';
 import { EMBED_WHITELABEL_ENTITLEMENT_KEY, normalizeTag } from '@bike4mind/server-utils/lib/entitlements/registry';
 import type { EntitlementKey } from '@bike4mind/server-utils/lib/entitlements/types';

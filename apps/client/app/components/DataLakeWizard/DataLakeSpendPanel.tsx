@@ -1,9 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Alert,
   Box,
   Button,
-  Chip,
   CircularProgress,
   IconButton,
   LinearProgress,
@@ -12,6 +11,8 @@ import {
   Typography,
 } from '@mui/joy';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import type { IDataLakeSpendResponse, UsageEventFeature } from '@bike4mind/common';
 import { formatUsd } from '@client/app/utils/formatUsd';
 import { BreakdownTable } from '@client/app/components/common/BreakdownTable';
@@ -37,9 +38,11 @@ const FEATURE_LABEL: Partial<Record<UsageEventFeature, string>> = {
 };
 const featureLabel = (feature: UsageEventFeature): string => FEATURE_LABEL[feature] ?? feature;
 
+const BUDGET_WARNING_PCT = 80;
+
 const budgetProgressColor = (pct: number): 'primary' | 'warning' | 'danger' => {
   if (pct >= 100) return 'danger';
-  if (pct >= 80) return 'warning';
+  if (pct >= BUDGET_WARNING_PCT) return 'warning';
   return 'primary';
 };
 
@@ -66,6 +69,9 @@ export function DataLakeSpendPanel({
   error,
   onRefetch,
 }: DataLakeSpendPanelProps) {
+  // null until the viewer toggles, so the default can follow data that arrives after mount.
+  const [budgetsToggled, setBudgetsToggled] = useState<boolean | null>(null);
+
   if (isLoading) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }} data-testid="datalake-spend-loading">
@@ -99,6 +105,8 @@ export function DataLakeSpendPanel({
     summary.perLakeBudgetMicroUsd > 0 && ingestionLifetimeUsd !== null
       ? (ingestionLifetimeUsd / lakeBudgetUsd) * 100
       : null;
+  const lakeNearCap = summary.spendEnabled && lakePct !== null && lakePct >= BUDGET_WARNING_PCT;
+  const budgetsOpen = budgetsToggled ?? lakeNearCap;
 
   // A lake with no ledger rows yet is either brand-new (no lifetime spend of either kind) or predates
   // this feature's ship date (lifetime spend nonzero) - the two need distinct copy. Research counts
@@ -140,53 +148,72 @@ export function DataLakeSpendPanel({
         file-ingestion spend is recorded but not charged.
       </Alert>
 
-      <Stack direction="row" gap={1} flexWrap="wrap">
-        <Chip data-testid="datalake-spend-lifetime" variant="soft">
-          Lifetime: {lifetimeUsd !== null ? formatUsd(lifetimeUsd) : 'n/a'}
-        </Chip>
-        <Chip data-testid="datalake-spend-window-total" variant="soft">
-          Last {days}d: {formatUsd(windowUsd)}
-        </Chip>
-      </Stack>
+      <Typography level="body-sm" data-testid="datalake-spend-summary">
+        {formatUsd(windowUsd)} in the last {days} days,{' '}
+        {lifetimeUsd !== null ? `${formatUsd(lifetimeUsd)} lifetime` : 'lifetime total unavailable'}
+        {researchLifetimeUsd > 0 && `, ${formatUsd(researchLifetimeUsd)} on research`}.
+        {lakeNearCap && (
+          <Typography component="span" color={budgetProgressColor(lakePct ?? 0)}>
+            {' '}
+            Per-lake ingestion budget is {Math.round(lakePct ?? 0)}% used.
+          </Typography>
+        )}
+      </Typography>
 
       {!summary.spendEnabled ? (
         <Alert size="sm" color="warning" data-testid="datalake-spend-disabled-alert">
           Indexing is paused: a platform admin turned embedding spend off. Totals above are historical.
         </Alert>
       ) : (
-        <Stack gap={1.5}>
-          {summary.perLakeBudgetMicroUsd > 0 && lakePct !== null ? (
-            <Box data-testid="datalake-spend-lake-progress">
-              <Typography level="body-sm">
-                Per-lake ingestion budget: {formatUsd(ingestionLifetimeUsd ?? 0)} of {formatUsd(lakeBudgetUsd)} (
-                {Math.round(lakePct)}%)
+        <Box>
+          <Button
+            size="sm"
+            variant="plain"
+            color="neutral"
+            onClick={() => setBudgetsToggled(!budgetsOpen)}
+            aria-expanded={budgetsOpen}
+            aria-controls="datalake-spend-budgets"
+            endDecorator={budgetsOpen ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+            data-testid="datalake-spend-budgets-toggle"
+          >
+            Budgets
+          </Button>
+          {budgetsOpen && (
+            <Stack gap={1.5} id="datalake-spend-budgets" sx={{ mt: 1 }}>
+              {summary.perLakeBudgetMicroUsd > 0 && lakePct !== null ? (
+                <Box data-testid="datalake-spend-lake-progress">
+                  <Typography level="body-sm">
+                    Per-lake ingestion budget: {formatUsd(ingestionLifetimeUsd ?? 0)} of {formatUsd(lakeBudgetUsd)} (
+                    {Math.round(lakePct)}%)
+                  </Typography>
+                  <LinearProgress
+                    determinate
+                    value={Math.min(lakePct, 100)}
+                    color={budgetProgressColor(lakePct)}
+                    sx={{ mt: 0.5 }}
+                  />
+                </Box>
+              ) : (
+                <Typography level="body-sm" data-testid="datalake-spend-lake-uncapped">
+                  Per-lake ingestion budget: uncapped
+                </Typography>
+              )}
+              {researchLifetimeUsd > 0 && (
+                <Typography level="body-sm" data-testid="datalake-spend-research-lifetime">
+                  Research: {formatUsd(researchLifetimeUsd)} lifetime (not capped by the per-lake budget; each research
+                  run has its own cost ceiling)
+                </Typography>
+              )}
+              <Typography level="body-sm" data-testid="datalake-spend-perrun-cap">
+                Ingestion per-run budget: {formatUsd(runBudgetUsd)} (applies per upload batch; a research run has its
+                own cost ceiling, set per saved configuration, and is charged against the lake owner&apos;s credits)
               </Typography>
-              <LinearProgress
-                determinate
-                value={Math.min(lakePct, 100)}
-                color={budgetProgressColor(lakePct)}
-                sx={{ mt: 0.5 }}
-              />
-            </Box>
-          ) : (
-            <Typography level="body-sm" data-testid="datalake-spend-lake-uncapped">
-              Per-lake ingestion budget: uncapped
-            </Typography>
+              <Typography level="body-sm">
+                Platform-wide budget: {formatUsd(periodBudgetUsd)} per {summary.periodHours}h (shared across every lake)
+              </Typography>
+            </Stack>
           )}
-          {researchLifetimeUsd > 0 && (
-            <Typography level="body-sm" data-testid="datalake-spend-research-lifetime">
-              Research: {formatUsd(researchLifetimeUsd)} lifetime (not capped by the per-lake budget; each research run
-              has its own cost ceiling)
-            </Typography>
-          )}
-          <Typography level="body-sm" data-testid="datalake-spend-perrun-cap">
-            Ingestion per-run budget: {formatUsd(runBudgetUsd)} (applies per upload batch; a research run has its own
-            cost ceiling, set per saved configuration, and is charged against the lake owner&apos;s credits)
-          </Typography>
-          <Typography level="body-sm">
-            Platform-wide budget: {formatUsd(periodBudgetUsd)} per {summary.periodHours}h (shared across every lake)
-          </Typography>
-        </Stack>
+        </Box>
       )}
 
       {isBrandNew ? (

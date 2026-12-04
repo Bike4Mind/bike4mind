@@ -7,6 +7,7 @@ import type { ChatMessage, ChatSession, ChatSessionSummary, CreationTool } from 
 import type { LoadedModelState } from '@shared/models';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EMPTY_STATE_ATTRIBUTE, useAmbientGlowPreference } from '../ambientGlow';
 import { desktopTheme } from '../theme';
 import { ChatShell } from './ChatShell';
 import { resetCreationToolsCache } from './useCreationTools';
@@ -98,12 +99,15 @@ function stubBridge({
   messages = [],
   model = HOSTED,
   loadedState,
+  web,
 }: {
   tools: CreationTool[];
   mode?: 'chat' | 'code';
   messages?: ChatMessage[];
   model?: string;
   loadedState?: LoadedModelState;
+  /** Web sync for a signed-in account, and the models the server offers a synced chat. */
+  web?: { enabled: boolean; offered: string[] };
 }) {
   const session = summary(mode, model);
   listCreationTools.mockImplementation(async () => tools);
@@ -119,7 +123,23 @@ function stubBridge({
         listCreationTools,
         listArtifacts: async () => ({ artifacts: [], total: 0 }),
         sendMessage,
+        defaultsForNewSession: async () => ({ model, approvalMode: 'auto', reasoningEffort: 'default' }),
+        listWebChatModels: async () => ({
+          models: (web?.offered ?? []).map(id => ({ id, name: id, backend: 'anthropic' })),
+        }),
       }),
+      ...(web
+        ? {
+            claudeImport: quietBridge({
+              getState: async () => ({
+                signedIn: true,
+                hints: { dismissed: [], codeSessions: null, webNotebooks: null },
+                code: { settings: { enabled: false } },
+                web: { settings: { enabled: web.enabled } },
+              }),
+            }),
+          }
+        : {}),
       ...(loadedState ? { models: quietBridge({ getLoadedState: async () => loadedState }) } : {}),
       sidebar: quietBridge({ getSections: async () => EMPTY_SIDEBAR_SECTIONS }),
       // A Code session's chips shorten paths against the home directory.
@@ -178,6 +198,13 @@ async function openBlankSession(auth?: AuthState) {
   await renderShell(auth);
   await act(async () => document.querySelector<HTMLElement>('[data-testid="chat-session-item"]')?.click());
   await act(async () => undefined);
+}
+
+/** The CSS emotion inserted for an element's classes: jsdom cannot compute a gradient background itself. */
+function emotionCssFor(selector: string): string {
+  const classes = [...(document.querySelector(selector)?.classList ?? [])];
+  const css = [...document.querySelectorAll('style')].map(style => style.textContent ?? '').join('\n');
+  return classes.flatMap(name => css.split('}').filter(rule => rule.includes(`.${name}`))).join('}');
 }
 
 const cards = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="chat-empty-suggestion-btn"]')];
@@ -309,6 +336,32 @@ describe('the blank chat', () => {
     expect(document.querySelector('[data-testid="chat-empty-greeting"]')).toBeNull();
     expect(cards()).toHaveLength(0);
     expect(listCreationTools).not.toHaveBeenCalled();
+    expect(document.querySelector(`[${EMPTY_STATE_ATTRIBUTE}]`)).toBeNull();
+  });
+
+  // The thread region lights the full ambient glow while it holds an empty state (a CSS :has rule
+  // jsdom cannot match), so the marker is what has to come and go with the blank chat.
+  it('marks the blank chat as an empty state inside the thread region', async () => {
+    stubBridge({ tools: ALL_TOOLS });
+    await openBlankSession();
+
+    const region = document.querySelector('[data-testid="chat-thread-region"]');
+    expect(region?.querySelector(`[${EMPTY_STATE_ATTRIBUTE}]`)).not.toBeNull();
+  });
+
+  it('drops the shell wash and the empty-state glow when the ambient glow setting is off', async () => {
+    stubBridge({ tools: ALL_TOOLS });
+    await openBlankSession();
+    expect(emotionCssFor('[data-testid="chat-shell"]')).toContain('radial-gradient');
+    expect(emotionCssFor('[data-testid="chat-thread-region"]')).toContain('radial-gradient');
+
+    await act(async () => useAmbientGlowPreference.getState().setEnabled(false));
+    try {
+      expect(emotionCssFor('[data-testid="chat-shell"]')).not.toContain('radial-gradient');
+      expect(emotionCssFor('[data-testid="chat-thread-region"]')).not.toContain('radial-gradient');
+    } finally {
+      useAmbientGlowPreference.setState({ enabled: true });
+    }
   });
 
   it('leaves the Code blank state as it was', async () => {
@@ -320,7 +373,47 @@ describe('the blank chat', () => {
     expect(document.querySelector('[data-testid="chat-code-workspace-setup"]')?.textContent).toContain(
       'Set up this workspace'
     );
+    expect(
+      document.querySelector('[data-testid="chat-code-workspace-setup"]')?.hasAttribute(EMPTY_STATE_ATTRIBUTE)
+    ).toBe(true);
     expect(listCreationTools).not.toHaveBeenCalled();
+  });
+});
+
+// The rule matches main's own check (ClaudeImportService.createWebChat); this keeps the note honest.
+describe('the web sync note on a new chat', () => {
+  const signedIn: AuthState = {
+    status: 'signed-in',
+    environment: { preset: 'hosted', url: 'https://example.com', label: 'Production' },
+    hostedAvailable: true,
+    storage: 'available',
+    busy: 'idle',
+    user: { id: 'account-1' },
+  };
+  const note = () => document.querySelector('[data-testid="chat-empty-web-sync-note"]');
+
+  async function openDraft(web: { enabled: boolean; offered: string[] }) {
+    stubBridge({ tools: [], web });
+    await openBlankSession(signedIn);
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="chat-new-session-btn"]')?.click());
+    await act(async () => undefined);
+  }
+
+  it('shows when web sync is on and the server offers the draft model', async () => {
+    await openDraft({ enabled: true, offered: [HOSTED] });
+    expect(note()?.textContent).toContain('Syncs with Bike4Mind web');
+  });
+
+  it('does not show when web sync is off', async () => {
+    await openDraft({ enabled: false, offered: [HOSTED] });
+    expect(document.querySelector('[data-testid="chat-empty-greeting"]')).not.toBeNull();
+    expect(note()).toBeNull();
+  });
+
+  it('does not show when the server does not offer the draft model', async () => {
+    await openDraft({ enabled: true, offered: ['some-other-model'] });
+    expect(document.querySelector('[data-testid="chat-empty-greeting"]')).not.toBeNull();
+    expect(note()).toBeNull();
   });
 });
 

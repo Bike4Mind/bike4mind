@@ -17,5 +17,15 @@
       "url": "https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-arm64.zip",
       "sha256": "b3cc74a295b39d4f273271e96f58c06dd2b35757ca12abec64c7d0598b434f14"
     }
+  },
+  "remoteOnlyTargets": {
+    "darwin-x64": {
+      "url": "https://nodejs.org/dist/v24.22.3/node-v24.22.3-darwin-x64.tar.gz",
+      "sha256": "977614af0504c81045e7fd85596dbca0e5f951b96681516dadafedcca8c447f7"
+    },
+    "linux-arm64": {
+      "url": "https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-arm64.tar.gz",
+      "sha256": "261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8"
+    }
   }
 }

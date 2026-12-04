@@ -49,21 +49,57 @@ const SKIP_REASONS: Readonly<Record<string, string>> = {
   issues_disabled: 'issues are disabled on the repository',
 };
 
-/** What a run did to issues, short enough for a table cell, e.g. "2 created, 1 closed" or "No issue changes". */
-export function describeIssueOutcome(run: IssueFilingRun): string {
-  if (run.status === 'failed') return 'Failed';
-  if (run.status === 'skipped') {
-    if (run.reason === 'disabled') return 'Not filed, filing is off';
-    const reason = run.reason && Object.hasOwn(SKIP_REASONS, run.reason) ? SKIP_REASONS[run.reason] : run.reason;
-    return `Skipped: ${reason || 'no reason was recorded'}`;
-  }
-  const counts = run.counts;
-  const parts = counts
+const skipReason = (run: IssueFilingRun): string => {
+  const reason = run.reason && Object.hasOwn(SKIP_REASONS, run.reason) ? SKIP_REASONS[run.reason] : run.reason;
+  return reason || 'no reason was recorded';
+};
+
+/** "2 created", "1 closed": one entry per kind of issue change the run made. */
+const issueChanges = ({ counts }: IssueFilingRun): string[] =>
+  counts
     ? (['created', 'updated', 'reopened', 'closed'] as const)
         .filter(key => counts[key] > 0)
         .map(key => `${counts[key]} ${key}`)
     : [];
-  return `${run.dryRun ? 'Dry run: ' : ''}${parts.length > 0 ? parts.join(', ') : 'No issue changes'}`;
+
+/** What a run did to issues, short enough for a table cell, e.g. "2 created, 1 closed" or "No issue changes". */
+export function describeIssueOutcome(run: IssueFilingRun): string {
+  if (run.status === 'failed') return 'Failed';
+  if (run.status === 'skipped') {
+    return run.reason === 'disabled' ? 'Not filed, filing is off' : `Skipped: ${skipReason(run)}`;
+  }
+  const changes = issueChanges(run);
+  return `${run.dryRun ? 'Dry run: ' : ''}${changes.length > 0 ? changes.join(', ') : 'No issue changes'}`;
+}
+
+// Cloud baseline and Prowler publish under one source, so a run cannot be pinned on either.
+const SOURCE_LABELS: Readonly<Record<string, string>> = {
+  'web-owasp': 'Website',
+  cloud: 'Cloud scans',
+  'active-defense': 'Active defense',
+};
+
+/** The scan a filing run belongs to, as the status line names it; an unknown source reads as is. */
+export const filingSourceLabel = (source: string): string =>
+  Object.hasOwn(SOURCE_LABELS, source) ? SOURCE_LABELS[source] : source;
+
+/**
+ * The status line's words for a run: `lead` says whether it filed ("Last filed") or only tried
+ * ("Last attempt"), `outcome` how it ended ("2 created, 1 closed", "no changes", "failed").
+ */
+export function describeLastFiling(run: IssueFilingRun): { lead: string; outcome: string } {
+  if (run.status === 'failed') return { lead: 'Last attempt', outcome: 'failed' };
+  if (run.status === 'skipped') {
+    return {
+      lead: 'Last attempt',
+      outcome: run.reason === 'disabled' ? 'not filed, filing is off' : `skipped, ${skipReason(run)}`,
+    };
+  }
+  const changes = issueChanges(run);
+  return {
+    lead: run.dryRun ? 'Last dry run' : 'Last filed',
+    outcome: changes.length > 0 ? changes.join(', ') : 'no changes',
+  };
 }
 
 /** The newest filing run for a scan, or undefined when its source has none. */

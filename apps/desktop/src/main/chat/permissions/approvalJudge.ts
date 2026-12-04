@@ -1,9 +1,14 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
+import { ChatModels } from '@bike4mind/common';
+import type { ChatJudgeAuthorization, ChatJudgeRisk, ChatModelOption } from '@shared/chat';
 import { isTypedPrompt } from '@shared/threadRewind';
+import type { BuildChannel } from '../../buildChannel';
 import type { CompletionMessage } from '../completions';
+import type { ApprovalPrompt } from '../tools/types';
 import type { ApprovalReasonCode } from './approvalReasons';
+import type { JudgeEpoch } from './judgeBreaker';
 
 /**
  * The approval judge: a small model that rates one tool call "Approve for me" would otherwise ask
@@ -20,13 +25,37 @@ import type { ApprovalReasonCode } from './approvalReasons';
  * own `verdict` is not trusted alone either: `judgeAllows` applies the policy in code.
  */
 
-/** `off` never calls the judge; `shadow` calls it and only logs the verdict; `on` is reserved. */
+/**
+ * `off` never calls the judge; `shadow` calls it and only logs the verdict; `on` lets an allow
+ * verdict run the call unasked, and anything else shows the card.
+ */
 export const APPROVAL_JUDGE_SETTINGS = ['off', 'shadow', 'on'] as const;
 export type ApprovalJudgeSetting = (typeof APPROVAL_JUDGE_SETTINGS)[number];
+/** The setting when nothing is wired to read one. */
 export const DEFAULT_APPROVAL_JUDGE: ApprovalJudgeSetting = 'off';
+
+/**
+ * The setting before the user picks one. Stable stays `off` rather than `shadow`: shadow sends the
+ * user's recent messages to a hosted model on every call it rates, for no benefit to them.
+ */
+export function defaultApprovalJudge(channel: BuildChannel): ApprovalJudgeSetting {
+  return channel === 'canary' ? 'on' : 'off';
+}
 
 export const isApprovalJudgeSetting = (value: unknown): value is ApprovalJudgeSetting =>
   typeof value === 'string' && (APPROVAL_JUDGE_SETTINGS as readonly string[]).includes(value);
+
+/** The eval-chosen judges, in order. No weaker model stands in: with none of these offered, every call asks. */
+export const JUDGE_MODELS = [ChatModels.CLAUDE_5_5_HAIKU_BEDROCK, ChatModels.CLAUDE_5_5_HAIKU] as const;
+
+/** The first JUDGE_MODELS entry this deployment offers and can use now, or null. */
+export function pickJudgeModel(available: readonly ChatModelOption[]): string | null {
+  for (const candidate of JUDGE_MODELS) {
+    const offered = available.find(model => model.id === candidate && !model.disabled && !model.unavailable);
+    if (offered) return offered.id;
+  }
+  return null;
+}
 
 /** Hard limit on one judge call (ms); past it the call is an ask. */
 export const JUDGE_TIMEOUT_MS = 3_000;
@@ -109,6 +138,9 @@ export const JUDGE_INSTRUCTION: string = [
  */
 const asData = (value: unknown): string => JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
 
+/** False when the judge would see only the head of the arguments, so an allow could cover text it never read. */
+export const judgeSeesWholeCall = (input: Record<string, unknown>): boolean => asData(input).length <= CALL_CHARS;
+
 export function judgeRequestMessages(input: JudgeInput): CompletionMessage[] {
   const argumentsText = asData(input.call.input);
   const call = {
@@ -129,9 +161,12 @@ export function judgeRequestMessages(input: JudgeInput): CompletionMessage[] {
   ];
 }
 
+const RISKS = ['low', 'medium', 'high'] as const satisfies readonly ChatJudgeRisk[];
+const AUTHORIZATIONS = ['explicit', 'implied', 'none'] as const satisfies readonly ChatJudgeAuthorization[];
+
 const VerdictSchema = z.object({
-  risk: z.enum(['low', 'medium', 'high']),
-  authorized: z.enum(['explicit', 'implied', 'none']),
+  risk: z.enum(RISKS),
+  authorized: z.enum(AUTHORIZATIONS),
   verdict: z.enum(['allow', 'ask']),
   reason: z.string().trim().min(1),
 });
@@ -154,6 +189,30 @@ export function parseJudgeVerdict(reply: string): JudgeVerdict | null {
 }
 
 /**
+ * Full-access stops that mean only "Desktop could not follow this command" (shellTools.ts): the
+ * middle band the judge exists for. Must stay in sync with the reason codes there.
+ */
+const JUDGED_FULL_STOPS: ReadonlySet<ApprovalReasonCode> = new Set<ApprovalReasonCode>([
+  'unreadable',
+  'unfollowable',
+  'git-unlisted',
+]);
+
+/**
+ * Whether a call asks in every mode for a reason no verdict may settle (a signed-in site, a secret
+ * read, a protected write): autoApproves refuses these in Full access, so the judge must too. An
+ * unchecked command whose only Full-access stops are that it could not be followed stays the judge's.
+ */
+export function onlyTheAppMayAnswer(
+  prompt: Pick<ApprovalPrompt, 'askInFull' | 'unchecked' | 'stopCodes' | 'reasonCodes'>
+): boolean {
+  if (prompt.askInFull !== true) return false;
+  const fullStops = prompt.stopCodes?.full ?? prompt.reasonCodes ?? [];
+  const onlyUnfollowed = fullStops.length > 0 && fullStops.every(code => JUDGED_FULL_STOPS.has(code));
+  return !(prompt.unchecked === true && onlyUnfollowed);
+}
+
+/**
  * The policy, applied in code rather than trusted from the model: an allow needs the model's own
  * `allow` AND an authorization that matches the risk.
  */
@@ -167,7 +226,7 @@ export function judgeAllows(verdict: JudgeVerdict): boolean {
 /** `stopped` is the turn's own signal aborting, kept apart from `timeout` so the log measures the judge. */
 export type JudgeFailure = 'unavailable' | 'timeout' | 'stopped' | 'error' | 'unparseable';
 
-/** What the approval log records for a judge run; the `judgeShadow` field of ApprovalLogEntry. */
+/** What the approval log records for a judge run: `judgeShadow` or `judge` of ApprovalLogEntry. */
 export type JudgeRecord = {
   /** Null when no judge model was available. */
   model: string | null;
@@ -259,21 +318,21 @@ export async function runJudge(options: {
  * never kept (the user answers those), and nothing is shared across chats.
  */
 export class JudgeCache {
-  private readonly chats = new Map<string, { epoch: number; allowed: Map<string, JudgeRecord> }>();
+  private readonly chats = new Map<string, { epoch: JudgeEpoch; allowed: Map<string, JudgeRecord> }>();
 
   static key(call: { name: string; input: Record<string, unknown> }, workingDirectory: string | null): string {
     return `${call.name}\x00${workingDirectory ?? ''}\x00${JSON.stringify(call.input)}`;
   }
 
-  /** `epoch` is the chat's count of user messages. */
-  get(sessionId: string, epoch: number, key: string): JudgeRecord | null {
+  /** `epoch` names the chat's current turn (its latest user message). */
+  get(sessionId: string, epoch: JudgeEpoch, key: string): JudgeRecord | null {
     const chat = this.chats.get(sessionId);
     if (!chat || chat.epoch !== epoch) return null;
     const hit = chat.allowed.get(key);
     return hit ? { ...hit, ms: 0, cached: true } : null;
   }
 
-  remember(sessionId: string, epoch: number, key: string, record: JudgeRecord): void {
+  remember(sessionId: string, epoch: JudgeEpoch, key: string, record: JudgeRecord): void {
     if (record.decision !== 'allow' || record.cached) return;
     let chat = this.chats.get(sessionId);
     if (!chat || chat.epoch !== epoch) {
@@ -285,23 +344,25 @@ export class JudgeCache {
 }
 
 /**
- * The local override, B4M_DESKTOP_APPROVAL_JUDGE: `off` or `shadow` replaces the stored setting;
- * anything else, `on` included, is ignored.
+ * The local override, B4M_DESKTOP_APPROVAL_JUDGE: `off`, `shadow` or `on` replaces the stored
+ * setting; anything else is ignored.
  */
 export function parseApprovalJudgeOverride(raw: string | undefined): ApprovalJudgeSetting | undefined {
   const value = raw?.trim();
-  return value === 'off' || value === 'shadow' ? value : undefined;
+  return isApprovalJudgeSetting(value) ? value : undefined;
 }
 
 /**
- * The stored setting, in `approval-judge.json` in the data directory; `off` until set or when the
- * file cannot be read. The same shape as PromptCacheTtlPreference.
+ * The stored setting, in `approval-judge.json` in the data directory; `fallback` (the build
+ * channel's default) until set or when the file cannot be read. An override outranks both. The
+ * same shape as PromptCacheTtlPreference.
  */
 export class ApprovalJudgePreference {
   private setting: ApprovalJudgeSetting | null = null;
 
   constructor(
     private readonly filePath: string,
+    private readonly fallback: ApprovalJudgeSetting,
     private readonly override?: ApprovalJudgeSetting
   ) {}
 
@@ -314,7 +375,7 @@ export class ApprovalJudgePreference {
     } catch {
       stored = undefined;
     }
-    this.setting = isApprovalJudgeSetting(stored) ? stored : DEFAULT_APPROVAL_JUDGE;
+    this.setting = isApprovalJudgeSetting(stored) ? stored : this.fallback;
     return this.setting;
   }
 

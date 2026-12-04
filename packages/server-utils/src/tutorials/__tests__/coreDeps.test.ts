@@ -1,7 +1,9 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { hasAutoNamePlaceholderName, TUTORIAL_SESSION_PREFIX } from '@bike4mind/common';
-import { sessionRepository } from '@bike4mind/database';
+// The subpath coreDeps.ts imports and the mock below replaces; the root barrel re-exports a shared
+// build chunk that this mock does not reach.
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { getOrCreateSession } from '../../managers/sessionCrud';
 import type { TutorialRequest } from '../routes/types';
 

@@ -37,6 +37,9 @@ export const ANALYTICS_SEARCH_KEYS = {
     countryMeasure: 'countryMeasure',
   },
 } as const;
+/** URL hash that scrolls the Analytics tab to its By country section (linked from the Dashboard card). */
+export const ANALYTICS_BY_COUNTRY_ANCHOR = 'by-country';
+
 export const ANALYTICS_TAB_PARAMS = Object.values(ANALYTICS_SEARCH_KEYS.filters);
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;

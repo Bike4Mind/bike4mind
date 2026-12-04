@@ -77,10 +77,25 @@ export default $config({
     // Runs ahead of every Function's handler module so raw console output is redacted like Logger output.
     const { consoleRedactionBanner, withBundleMark } = await import('./infra/consoleRedactionBanner');
     const CONSOLE_REDACTION_BANNER = withBundleMark(consoleRedactionBanner($cli.paths.root));
+    // Loaded here so the grant below exists before any Function is declared; undefined where the stage has no key.
+    const { secretsAtRestKey, secretsAtRestDecryptPermission, secretsAtRestRoleTags } =
+      await import('./infra/secretsAtRestKey');
+    // Marks every role but the sandbox one as this stage's, which is what the key policy's Decrypt deny checks.
+    if (secretsAtRestKey) {
+      // The sandbox role runs user-supplied code and stays untagged: nothing it holds may reach the key.
+      $transform(aws.iam.Role, (args, _opts, name) => {
+        if (name === 'CallableFunctionRuntimeRole') return;
+        args.tags = $output(args.tags).apply(tags => secretsAtRestRoleTags(tags ?? undefined, $app.stage));
+      });
+    }
     const { resolveDeployCommit } = await import('./infra/deployCommit');
     const { DEPLOY_COMMIT_ENV } = await import('./packages/server-utils/src/utils/deployCommit');
     const DEPLOY_COMMIT = resolveDeployCommit($cli.paths.root);
     $transform(sst.aws.Function, args => {
+      if (secretsAtRestKey) {
+        const grant = secretsAtRestDecryptPermission(secretsAtRestKey.arn, $app.stage);
+        args.permissions = $output(args.permissions).apply(permissions => [...(permissions ?? []), grant]);
+      }
       args.nodejs = $output(args.nodejs).apply(nodejs => {
         const esbuild = { ...(nodejs?.esbuild ?? {}) };
         const external = Array.isArray(esbuild.external) ? [...esbuild.external] : [];
@@ -112,6 +127,13 @@ export default $config({
     // not an input, so it causes no diff or replacement.
     $transform(aws.acm.CertificateValidation, (_args, opts) => {
       opts.customTimeouts = { ...opts.customTimeouts, create: '20m' };
+    });
+
+    // Route 53 records normally reach INSYNC in seconds, but a rare AWS-side lag has outlasted the
+    // provider's 30m default and failed a deploy. 60m still fits under the deploy step's timeout.
+    // Also a resource option, so no diff or replacement.
+    $transform(aws.route53.Record, (_args, opts) => {
+      opts.customTimeouts = { ...opts.customTimeouts, create: '60m', update: '60m', delete: '60m' };
     });
 
     // Watch for changes in the core packages and rebuild them.

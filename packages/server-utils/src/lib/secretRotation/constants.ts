@@ -233,12 +233,6 @@ export const SECRET_ROTATION_CONFIG: { [key: string]: SecretRotationEntry } = {
     isAutomatic: false,
     rotationProcess: 'Generate new token and update SST Secret + corresponding GitHub secret',
   },
-  SECOPS_PROWLER_WORKFLOW_TOKEN: {
-    description: 'SecOps — GitHub PAT (workflow scope) for dispatching Prowler scans',
-    rotationIntervalDays: 180,
-    isAutomatic: false,
-    rotationProcess: 'Generate new PAT at github.com/settings/tokens with workflow scope and update SST Secret',
-  },
   SECOPS_ATTACK_SIMULATION_INGEST_TOKEN: {
     description: 'SecOps — active defense attack simulation ingest token',
     rotationIntervalDays: 180,

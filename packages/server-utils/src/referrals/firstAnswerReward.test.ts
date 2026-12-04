@@ -19,6 +19,42 @@ const {
   mockPayMilestones: vi.fn(),
 }));
 
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    CreditTransaction: root.CreditTransaction,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    User: root.User,
+  };
+});
+vi.mock('@bike4mind/services/creditService', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    payCreditReward: root.creditService.payCreditReward,
+  };
+});
+vi.mock('@bike4mind/utils/settings', async importOriginal => {
+  const root = await import('@bike4mind/utils');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    getSettingsMap: root.getSettingsMap,
+    getSettingsValue: root.getSettingsValue,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   CreditTransaction: { countDocuments: mockCountDocuments },

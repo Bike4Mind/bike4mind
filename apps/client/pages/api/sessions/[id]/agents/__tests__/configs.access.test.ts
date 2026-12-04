@@ -47,6 +47,10 @@ vi.mock('@bike4mind/database', () => ({
     shareable: { findAllAccessibleByIds: (...args: unknown[]) => mockRefs.findAllAccessibleByIds(...args) },
   },
 }));
+// assertSessionAccess reads the session through the model subpath, so it has to see the same repository.
+vi.mock('@bike4mind/database/models/auth/SessionModel', async () => ({
+  sessionRepository: (await import('@bike4mind/database')).sessionRepository,
+}));
 
 // Import after mocks so the chain captures the handler; exercises the real assertSessionAccess.
 import '../configs';

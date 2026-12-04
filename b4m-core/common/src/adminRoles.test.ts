@@ -37,6 +37,15 @@ describe('admin role templates', () => {
     }
   });
 
+  it('offers incident-communications as support lookups plus status:manage', () => {
+    const template = ADMIN_ROLE_TEMPLATES.find(candidate => candidate.id === 'incident-communications');
+    expect(template?.permissions).toEqual(['support:read', 'status:manage']);
+    const holders = ADMIN_ROLE_TEMPLATES.filter(candidate =>
+      (candidate.permissions as readonly AdminPermissionId[]).includes('status:manage')
+    );
+    expect(holders.map(candidate => candidate.id)).toEqual(['incident-communications']);
+  });
+
   it('is a valid create body as is', () => {
     for (const template of ADMIN_ROLE_TEMPLATES) {
       expect(

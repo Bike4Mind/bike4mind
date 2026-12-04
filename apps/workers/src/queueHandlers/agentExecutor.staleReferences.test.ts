@@ -47,6 +47,16 @@ vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getFilesStorage: () => ({ delete: vi.fn(), upload: vi.fn(), getSignedUrl: vi.fn() }),
 }));
 
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/database/models/infra/ops/AdminSettingsModel')>();
+  return {
+    ...actual,
+    adminSettingsRepository: {
+      ...actual.adminSettingsRepository,
+      getSettingsValue: vi.fn().mockResolvedValue(undefined),
+    },
+  };
+});
 vi.mock('@bike4mind/database', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/database')>();
   return {

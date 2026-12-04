@@ -7,7 +7,10 @@ import {
   TOKEN_RATE_LIMIT_EXCEEDED_ERROR_CODE,
   TooManyRequestsError,
 } from '@bike4mind/common';
-import { adminSettingsRepository, cacheRepository, usageEventRepository, User } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 import * as userApiKeyService from '@bike4mind/services/userApiKeyService';
 import type { ActiveSubscriptionsRequest } from '../entitlements/activeSubscriptions';
 import { resolveApiKeyTrust } from './apiKeyTrust';

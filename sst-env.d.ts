@@ -292,10 +292,6 @@ declare module "sst" {
       "type": "sst.sst.Secret"
       "value": string
     }
-    "SECOPS_PROWLER_WORKFLOW_TOKEN": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
     "SECOPS_ZAP_DISPATCH_TOKEN": {
       "type": "sst.sst.Secret"
       "value": string
@@ -317,6 +313,10 @@ declare module "sst" {
       "value": string
     }
     "SECRET_ENCRYPTION_KEY_PREVIOUS": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
+    "SECRET_DATA_KEY_WRAPPED": {
       "type": "sst.sst.Secret"
       "value": string
     }

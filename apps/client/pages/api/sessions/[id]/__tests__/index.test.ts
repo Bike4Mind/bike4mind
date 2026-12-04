@@ -92,6 +92,9 @@ vi.mock('@bike4mind/services/sessionService', async orig => ({
   updateSession: (...a: unknown[]) => mockUpdateSession(...a),
   deleteSession: (...a: unknown[]) => mockDeleteSession(...a),
 }));
+vi.mock('@bike4mind/services/sessionService/get', () => ({
+  getSession: (...a: unknown[]) => mockGetSession(...a),
+}));
 vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   validateUserApiKey: (...a: unknown[]) => mockValidate(...a),

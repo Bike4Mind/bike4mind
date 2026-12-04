@@ -4,6 +4,7 @@ import type { MessageBatchResult } from '@anthropic-ai/sdk/resources/messages/ba
 import { Logger } from '@bike4mind/observability';
 import { withRetry, isRetryableError } from '@bike4mind/common';
 import { isTransportError } from './transportRetry';
+import type { AnthropicEffort } from './thinkingParams';
 
 /**
  * Lean, single-shot Anthropic Message Batches client.
@@ -29,6 +30,8 @@ export interface BatchTransformRequest {
   /** Fully-formed system prompt (consumer assembles it - we pass it through verbatim). */
   system?: string;
   messages: MessageParam[];
+  /** Sent as `output_config.effort`; unset leaves the model's own default. */
+  effort?: AnthropicEffort;
 }
 
 /** Maps the safe Anthropic `custom_id` we generate back to the consumer's `clientRef`. */
@@ -152,6 +155,7 @@ export class AnthropicBatchService {
         max_tokens: r.maxTokens,
         messages: r.messages,
         ...(r.system ? { system: r.system } : {}),
+        ...(r.effort ? { output_config: { effort: r.effort } } : {}),
       };
       return { custom_id: `req_${i}`, params };
     });

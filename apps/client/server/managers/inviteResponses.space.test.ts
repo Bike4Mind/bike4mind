@@ -49,6 +49,7 @@ const db = vi.hoisted(() => ({
     findById: vi.fn(async (id: string) => (id === 'minter' ? { id: 'minter' } : h.state.user)),
     update: h.userUpdate,
   },
+  spaceAuditRepository: { record: vi.fn(async () => undefined) },
   spaceRepository: {
     findLiveById: vi.fn(async () => h.state.space),
     addMember: h.addMember,

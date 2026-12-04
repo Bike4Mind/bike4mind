@@ -9,6 +9,7 @@ import {
 } from '@bike4mind/database';
 import { spaceService } from '@bike4mind/services';
 import { adminApi } from '@server/middlewares/adminApi';
+import { withdrawSpaceListings } from '@bike4mind/server-utils/skillMarket/market';
 import { parseAdminActionReason, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { assertFullAdminForSpaces, notifyOwnerSpaceDeletedByAdmin } from '@server/spaces/adminSpaces';
 import { toAdminSpaceView } from '@server/spaces/spaceAccess';
@@ -62,6 +63,7 @@ const handler = adminApi({
         { spaceId },
         { db: { spaces: spaceRepository, invites: inviteRepository, orgDomainClaims: orgDomainClaimRepository } }
       );
+      await withdrawSpaceListings(space.id);
       await recordAdminActionFromRequest(req, {
         action: 'space.deleted',
         target: { kind: 'space', id: space.id, displayName: space.name },

@@ -61,6 +61,56 @@ vi.mock('@bike4mind/common', async importOriginal => ({
   redactUserSecretsForSelf: (user: unknown) => user,
 }));
 
+vi.mock('@bike4mind/database/models/auth/OAuthGrantModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthGrantRepository: root.oauthGrantRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    User: root.User,
+    userRepository: root.userRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authSessionRepository: root.authSessionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/social/realtimeConnectionRepository', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    realtimeConnectionRepository: root.realtimeConnectionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/security/SecretRotationModel', async importOriginal => {
+  const root = await import('@bike4mind/database/infra');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    secretRotationRepository: root.secretRotationRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/OAuthClientModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthClientRepository: root.oauthClientRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/OAuthAuthorizationCodeModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthAuthorizationCodeRepository: root.oauthAuthorizationCodeRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => {
   const sessions = store.sessions as Map<string, SessionRow>;
   const codes = store.codes as Map<string, CodeRow>;

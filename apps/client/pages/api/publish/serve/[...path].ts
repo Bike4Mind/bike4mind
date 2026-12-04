@@ -1,3 +1,4 @@
+import { ApiKeyScope } from '@bike4mind/common';
 import { recordVerifiedView } from '@server/services/publish/recordVerifiedView';
 import {
   currentPublishedIndexKey,
@@ -53,7 +54,7 @@ import { gateProofSecondsLeft, requestHasGateProof } from '@bike4mind/server-uti
 import { renderPassphraseShell } from '@server/services/publish/renderPassphraseShell';
 import { injectSignupGateBridge } from '@server/services/publish/signupGateBridge';
 import { PUBLISH_HOST } from '@bike4mind/server-utils/services/publish/validateBundle';
-import { displayReplyTitleFromLine, replyFirstLine } from '@server/services/publish/plainTitle';
+import { displayReplyTitleFromBasis, replyTitleBasis, type ReplyTitleBasis } from '@server/services/publish/plainTitle';
 import {
   buildBundleScriptSrc,
   escapeHtml,
@@ -198,7 +199,9 @@ function replyBodyForExport(artifact: PublishedArtifactLean): string {
 // Bearer-JWT first (browser/client loader), then X-API-Key (programmatic). apiKeyAuth
 // early-returns when req.user is already set, so the order lets Bearer win.
 const optionalJwtShim = optionalJwtAuth();
-const optionalAuthShim = apiKeyAuth();
+const optionalAuthShim = apiKeyAuth([ApiKeyScope.ARTIFACTS_PUBLISH, ApiKeyScope.ADMIN], undefined, {
+  grandfatherLegacyKeys: true,
+});
 
 // Anonymous `/a/<shareToken>` requests are the abuse/DoS surface for share links.
 // Bound them per client (keyed by IP for anonymous viewers); a bundle load fans out
@@ -242,18 +245,22 @@ function runShim(
 const APP_HOST_SRC = PUBLISH_HOST ? `https://${PUBLISH_HOST}` : '';
 // Brand-driven fallback for shared-artifact titles; neutral when APP_NAME is unset.
 const SHARED_FALLBACK_TITLE = process.env.APP_NAME ? `Shared from ${process.env.APP_NAME}` : 'Shared';
-// Reply rows saved before deriveTitle stripped markers still carry them, so strip those on read (see
-// displayReplyTitle). Explicit reply titles and fabfile/bundle names are left verbatim.
-// The first line is memoized per artifact object (one per request) so share meta, viewer and export
-// parse the reply body at most once between them.
-const firstLineCache = new WeakMap<object, string | undefined>();
-const cachedReplyFirstLine = (artifact: { renderedBody?: string }): string | undefined => {
-  if (!firstLineCache.has(artifact)) firstLineCache.set(artifact, replyFirstLine(artifact.renderedBody ?? ''));
-  return firstLineCache.get(artifact);
+// Reply rows saved by an older title derivation still carry its markers or table/fence syntax, so
+// re-derive those on read (see displayReplyTitle). Explicit reply titles and fabfile/bundle names are
+// left verbatim. The basis is memoized per artifact object (one per request) so share meta, viewer and
+// export parse the reply body at most once between them.
+const titleBasisCache = new WeakMap<object, ReplyTitleBasis>();
+const cachedReplyTitleBasis = (artifact: { renderedBody?: string }): ReplyTitleBasis => {
+  let basis = titleBasisCache.get(artifact);
+  if (!basis) {
+    basis = replyTitleBasis(artifact.renderedBody ?? '');
+    titleBasisCache.set(artifact, basis);
+  }
+  return basis;
 };
 const plainTitle = (title: string, artifact: { source: { kind: string }; renderedBody?: string }): string =>
   artifact.source.kind === 'reply'
-    ? displayReplyTitleFromLine(title, cachedReplyFirstLine(artifact)) || SHARED_FALLBACK_TITLE
+    ? displayReplyTitleFromBasis(title, cachedReplyTitleBasis(artifact)) || SHARED_FALLBACK_TITLE
     : title;
 const withAppHost = (base: string) => (APP_HOST_SRC ? `${base} ${APP_HOST_SRC}` : base);
 const ASSET_CSP = [
@@ -1790,9 +1797,9 @@ function extractViewerArtifacts(body: string, kind: string): ArtifactParseResult
 
 /**
  * Clean a snapshot title for display. A reply that LEADS with an `<artifact ...>` tag was
- * snapshotted with the raw wrapper tag as its title (deriveTitle took the first line); recover
+ * snapshotted with the raw wrapper tag as its title (the reply title derivation took the first line); recover
  * a sensible title from the first named embedded artifact, else the neutral fallback. New
- * publishes no longer hit this (deriveTitle now skips artifact tags), but existing rows do.
+ * publishes no longer hit this (deriveReplyTitle in plainTitle.ts now skips artifact tags), but existing rows do.
  */
 function cleanViewerTitle(rawTitle: string | undefined, artifacts: ParsedArtifact[]): string {
   const t = (rawTitle ?? '').trim();
