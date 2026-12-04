@@ -11,6 +11,21 @@ const h = vi.hoisted(() => ({
   holdsPaidStanding: vi.fn(),
 }));
 
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/utils/settings', async importOriginal => {
+  const root = await import('@bike4mind/utils');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    getSettingsMap: root.getSettingsMap,
+    getSettingsValue: root.getSettingsValue,
+  };
+});
 vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/utils', () => ({
   getSettingsMap: h.getSettingsMap,

@@ -38,6 +38,14 @@ vi.mock('@bike4mind/services', () => ({
 let inTransaction = false;
 let insideTransactionAtAudit: boolean | undefined;
 const mockUserFindByEmail = vi.fn();
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
 vi.mock('@bike4mind/database', () => ({
   creditLotRepository: {},
   creditTransactionRepository: {},

@@ -14,7 +14,7 @@ afterEach(() => {
   for (const directory of temporaryDirectories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-function runInstall(failures: number, hangs = 0) {
+function runInstall(failures: number, hangs = 0, attemptTimeout: string | null = '1') {
   const directory = mkdtempSync(path.join(tmpdir(), 'ci-sst-install-'));
   temporaryDirectories.push(directory);
   const counterPath = path.join(directory, 'count');
@@ -43,6 +43,21 @@ printf '%s\\n' "$1" >> "$SST_INSTALL_TEST_DELAYS"
     { mode: 0o700 }
   );
 
+  const timeoutArgumentsPath = path.join(directory, 'timeout-arguments');
+  writeFileSync(timeoutArgumentsPath, '');
+  if (attemptTimeout === null) {
+    // Records how the script invokes timeout, then runs the wrapped command without a real bound.
+    writeFileSync(
+      path.join(directory, 'timeout'),
+      `#!/bin/sh
+printf '%s\\n' "$*" >> "$SST_INSTALL_TEST_TIMEOUT_ARGUMENTS"
+shift 2
+exec "$@"
+`,
+      { mode: 0o700 }
+    );
+  }
+
   const result = spawnSync('bash', [INSTALL_SCRIPT], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
@@ -56,7 +71,8 @@ printf '%s\\n' "$1" >> "$SST_INSTALL_TEST_DELAYS"
       SST_INSTALL_TEST_DELAYS: delaysPath,
       SST_INSTALL_TEST_FAILURES: String(failures),
       SST_INSTALL_TEST_HANGS: String(hangs),
-      SST_INSTALL_ATTEMPT_TIMEOUT_SECONDS: '1',
+      SST_INSTALL_TEST_TIMEOUT_ARGUMENTS: timeoutArgumentsPath,
+      ...(attemptTimeout === null ? {} : { SST_INSTALL_ATTEMPT_TIMEOUT_SECONDS: attemptTimeout }),
     },
   });
   if (result.error) throw result.error;
@@ -65,6 +81,7 @@ printf '%s\\n' "$1" >> "$SST_INSTALL_TEST_DELAYS"
     attempts: Number(readFileSync(counterPath, 'utf8')),
     arguments: readFileSync(argumentsPath, 'utf8').trim().split('\n'),
     delays: readFileSync(delaysPath, 'utf8').trim().split('\n').filter(Boolean),
+    timeoutArguments: readFileSync(timeoutArgumentsPath, 'utf8').trim().split('\n').filter(Boolean),
   };
 }
 
@@ -77,12 +94,12 @@ describe('CI SST installation', () => {
     expect(result.delays).toEqual([]);
   });
 
-  it.each([1, 2])('recovers after %i transient installation failures', failures => {
+  it.each([1, 2, 3])('recovers after %i transient installation failures', failures => {
     const result = runInstall(failures);
     expect(result.status).toBe(0);
     expect(result.attempts).toBe(failures + 1);
     expect(result.arguments).toEqual(Array.from({ length: failures + 1 }, () => 'sst install --print-logs'));
-    expect(result.delays).toEqual(failures === 1 ? ['5'] : ['5', '10']);
+    expect(result.delays).toEqual(['5', '10', '15'].slice(0, failures));
     expect(result.stderr).toContain('::warning::SST installation failed (exit 37)');
     expect(result.stderr).not.toContain('::error::');
   });
@@ -97,13 +114,19 @@ describe('CI SST installation', () => {
     }
   );
 
+  it('bounds each attempt at 60 seconds by default, with a kill grace period', () => {
+    const result = runInstall(0, 0, null);
+    expect(result.status).toBe(0);
+    expect(result.timeoutArguments).toEqual(['--kill-after=30 60 pnpm sst install --print-logs']);
+  });
+
   it('preserves failure after the retry limit without a final sleep', () => {
-    const result = runInstall(3);
+    const result = runInstall(4);
     expect(result.status).toBe(37);
-    expect(result.attempts).toBe(3);
-    expect(result.arguments).toEqual(Array.from({ length: 3 }, () => 'sst install --print-logs'));
-    expect(result.delays).toEqual(['5', '10']);
-    expect(result.stderr).toContain('::error::SST installation failed after 3 attempts (exit 37).');
+    expect(result.attempts).toBe(4);
+    expect(result.arguments).toEqual(Array.from({ length: 4 }, () => 'sst install --print-logs'));
+    expect(result.delays).toEqual(['5', '10', '15']);
+    expect(result.stderr).toContain('::error::SST installation failed after 4 attempts (exit 37).');
   });
 
   it('wires every SST type-generation job through the helper without weakening its gate', () => {

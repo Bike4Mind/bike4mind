@@ -103,6 +103,7 @@ export type HostCollaborators = Pick<
   | 'skills'
   | 'spareWorktrees'
   | 'shareableUnderProtected'
+  | 'discardUnsentWebNotebook'
 > & {
   /** Read per call: the monitor is built from the runtime's own store and service, so it exists only after them. */
   pullRequests?(): HostPullRequests;

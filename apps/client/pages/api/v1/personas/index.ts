@@ -15,8 +15,10 @@ import {
   PERSONA_LOGIN_PAGE_PATH,
   mintPersonaContract,
 } from '@bike4mind/common';
-import { AdminSettings, isTransientTransactionError, userRepository, withTransaction } from '@bike4mind/database';
-import { userService } from '@bike4mind/services';
+import { AdminSettings } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { isTransientTransactionError, withTransaction } from '@bike4mind/db-core';
+import { createUser } from '@bike4mind/services/userService/create';
 import { isPersonaExpired } from '@bike4mind/services/userService/accountState';
 import { isProduction } from '@bike4mind/server-utils/utils/config';
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
@@ -113,7 +115,7 @@ const route = nextRouteForContract(mintPersonaContract, {
         });
         if (!identity) return { kind: 'unconfigured' as const };
         const expiresAt = personaExpiresAt(attemptNow, settings.ttlDays);
-        const created = await userService.createUser(
+        const created = await createUser(
           {
             username: identity.username,
             email: identity.email,

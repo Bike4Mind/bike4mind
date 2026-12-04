@@ -1,6 +1,6 @@
 import type { mongo } from 'mongoose';
 import { ConflictError, type IOrgSlackWorkspaceDocument } from '@bike4mind/common';
-import { OrgSlackWorkspace } from '@bike4mind/database/infra';
+import { OrgSlackWorkspace } from '@bike4mind/database/models/infra/integrations/OrgSlackWorkspaceModel';
 
 /** Serializes connection changes with grants; the caller must keep its DB writes in this session. */
 export async function fenceOrgSlackWorkspace(

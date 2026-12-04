@@ -30,6 +30,12 @@ export interface IOrgGitHubConnection {
   /** Organization ID this connection belongs to (null for system default) */
   organizationId: string | null;
 
+  /**
+   * Display name. A non-empty name on a github_app row with no organization and
+   * isSystemDefault false marks a named platform connection.
+   */
+  name?: string;
+
   /** Authentication method */
   connectionType: GitHubConnectionType;
 
@@ -139,6 +145,7 @@ export interface IOrgGitHubConnectionHealth {
 export interface IOrgGitHubConnectionResponse {
   id: string;
   organizationId: string | null;
+  name?: string;
   connectionType: GitHubConnectionType;
 
   // GitHub App (non-sensitive)
@@ -263,6 +270,24 @@ export interface IOrgGitHubConnectionRepository extends IBaseRepository<IOrgGitH
    * Never expose in API responses.
    */
   findByOrganizationIdWithCredentials(organizationId: string): Promise<IOrgGitHubConnectionDocument | null>;
+
+  /** List named platform connections (excludes credentials) */
+  listPlatformConnections(): Promise<IOrgGitHubConnectionDocument[]>;
+
+  /** Find a named platform connection by id (excludes credentials) */
+  findPlatformConnectionById(id: string): Promise<IOrgGitHubConnectionDocument | null>;
+
+  /**
+   * Find a named platform connection by id with credentials included.
+   * SECURITY: Returns encrypted credentials. Use only within server context.
+   */
+  findPlatformConnectionByIdWithCredentials(id: string): Promise<IOrgGitHubConnectionDocument | null>;
+
+  /**
+   * Find named platform connections sharing a GitHub App id, with credentials included.
+   * SECURITY: Returns encrypted credentials. Use only within server context.
+   */
+  findPlatformConnectionsByAppId(appId: string): Promise<IOrgGitHubConnectionDocument[]>;
 
   /** Find the system default connection (excludes credentials) */
   findSystemDefault(): Promise<IOrgGitHubConnectionDocument | null>;

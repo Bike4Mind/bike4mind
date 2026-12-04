@@ -11,7 +11,8 @@ import { CreateMementoSchema } from '@server/validators/mementoValidators';
 import { describeMementoValidationError } from '@server/validators/mementoModelValidation';
 import { apiKeyService } from '@bike4mind/services';
 import { getSettingsByNames } from '@bike4mind/utils';
-import { ApiKeyScope, MEMENTO_EMBEDDING_ID, isZodError } from '@bike4mind/common';
+import { ApiKeyScope, MEMENTO_EMBEDDING_ID, TEMPORARY_SESSION_REFUSAL, isZodError } from '@bike4mind/common';
+import { anyTemporarySession } from '@bike4mind/server-utils/sessions/temporarySessionGuard';
 import { generateMementoSummaryEmbedding } from '@bike4mind/server-utils/utils/mementoEmbedding';
 
 const handler = baseApi({
@@ -31,6 +32,10 @@ const handler = baseApi({
       return res.status(400).json({
         error: 'Session ID is required. Please ensure you have an active session before creating mementos.',
       });
+    }
+
+    if (await anyTemporarySession([sessionId])) {
+      return res.status(403).json({ error: `${TEMPORARY_SESSION_REFUSAL} used for memory.` });
     }
 
     // Synchronous memory limit enforcement: check usage before creating the new memento

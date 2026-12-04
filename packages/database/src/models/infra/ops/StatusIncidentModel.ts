@@ -159,6 +159,7 @@ const StatusIncidentSchema = new Schema<StatusIncidentDoc>(
 // The unique index is built by the status-page-indexes migration.
 StatusIncidentSchema.index({ publicId: 1 }, { unique: true });
 StatusIncidentSchema.index({ published: 1, status: 1, startedAt: -1 });
+StatusIncidentSchema.index({ startedAt: -1, publicId: 1 });
 StatusIncidentSchema.index({ kind: 1, scheduledStartAt: 1 });
 
 export const StatusIncident: IStatusIncidentModel =

@@ -6,8 +6,9 @@ import {
   IUserDocument,
   IUserRepository,
   isAuthSessionActive,
+  TooManyRequestsError,
+  UnauthorizedError,
 } from '@bike4mind/common';
-import { TooManyRequestsError, UnauthorizedError } from '@bike4mind/utils';
 import {
   ABSOLUTE_SESSION_MAX_MS,
   DEFAULT_REFRESH_TTL_MS,

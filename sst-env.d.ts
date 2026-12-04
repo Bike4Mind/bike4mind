@@ -292,10 +292,6 @@ declare module "sst" {
       "type": "sst.sst.Secret"
       "value": string
     }
-    "SECOPS_PROWLER_WORKFLOW_TOKEN": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
     "SECOPS_ZAP_DISPATCH_TOKEN": {
       "type": "sst.sst.Secret"
       "value": string

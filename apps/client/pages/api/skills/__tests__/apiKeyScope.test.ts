@@ -68,11 +68,11 @@ vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: { findById: findUserMock },
   userRepository: { findById: (...args: unknown[]) => findUserMock(...args) },
 }));
+vi.mock('@bike4mind/database/models/ai/SkillModel', () => ({
+  skillRepository: { searchAccessible: searchAccessibleMock, findById: findSkillMock },
+}));
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: {},
-}));
-vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
-  organizationRepository: {},
 }));
 vi.mock('@bike4mind/database/infra', () => ({
   organizationRepository: { findIdsAdministeredBy: vi.fn().mockResolvedValue([]) },

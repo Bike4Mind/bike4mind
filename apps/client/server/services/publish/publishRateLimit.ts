@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { cacheRepository } from '@bike4mind/database';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
 import {
   PUBLISH_RATE_LIMITED,
   PUBLISH_RATE_LIMITS,

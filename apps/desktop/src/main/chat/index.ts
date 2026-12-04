@@ -612,6 +612,7 @@ export function registerChat(
       local,
       artifacts,
       modelServerNames: async () => new Map((await modelServers.views()).map(server => [server.id, server.name])),
+      discardUnsentWebNotebook: notebookId => claudeImport.discardUnsentWebNotebook(notebookId),
     },
     hooks: {
       sessionClosed: hooks.sessionClosed,
@@ -672,6 +673,7 @@ export function registerChat(
     path: join(userData, 'pull-requests.json'),
     reviewsPath: join(userData, 'review-targets.json'),
     autoFixAttemptsPath: join(userData, 'auto-fix-attempts.json'),
+    automationDefaultsPath: join(userData, 'pr-automation-defaults.json'),
     chat: () => service,
     store,
     logger,
@@ -906,6 +908,14 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.capabilitiesRevoke, (_event, grantId: unknown) => capabilityIpc.revoke(grantId));
   registerSessionCreateIpc(ipcMain, {
     createSession: mode => runtime.createSession(mode),
+    createWebSession: async request => {
+      try {
+        return (await service.firstSendStaysLocal(request)) ? null : await claudeImport.createWebChat(request);
+      } catch (error) {
+        logger.warn(`CHAT: starting a local chat, as a web chat could not start: ${String(error)}`);
+        return null;
+      }
+    },
     place: (sessionId, sectionId) =>
       placeNewSession(sidebarSections, sessionId, sectionId, error =>
         logger.warn(`CHAT: could not place new session in its sidebar section: ${String(error)}`)
@@ -1321,6 +1331,7 @@ export function registerChat(
     send,
     logger,
     webApi: () => auth.getApiClient(),
+    notebookApi: () => auth.getApiClient(),
     isReplying: sessionId => service.isReplying(sessionId),
     live: {
       api: () => auth.getApiClient(),

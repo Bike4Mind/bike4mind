@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   handlers: {} as Record<string, Handler>,
   permissions: [] as Record<string, unknown>[],
   txRuns: 0,
+  inTx: false,
   findLiveById: vi.fn(),
   searchAll: vi.fn(),
   findByIds: vi.fn(),
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   adminRemoveMember: vi.fn(),
   audit: vi.fn(),
   notifyOwner: vi.fn(),
+  withdrawSpaceListings: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -39,12 +41,18 @@ vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: Handler)
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({ rateLimit: () => (_r: unknown) => undefined }));
 vi.mock('@bike4mind/database', () => ({
   spaceRepository: { findLiveById: mocks.findLiveById, searchAll: mocks.searchAll },
+  spaceAuditRepository: {},
   userRepository: { findByIds: mocks.findByIds, findAllByEmailsOrUsernames: mocks.findAllByEmailsOrUsernames },
   orgDomainClaimRepository: { countBySpace: mocks.countBySpace, listBySpace: mocks.listBySpace },
   inviteRepository: { findAllByDocumentId: mocks.findAllByDocumentId },
   withTransaction: async (fn: () => Promise<unknown>) => {
     mocks.txRuns += 1;
-    return fn();
+    mocks.inTx = true;
+    try {
+      return await fn();
+    } finally {
+      mocks.inTx = false;
+    }
   },
 }));
 vi.mock('@bike4mind/services', () => ({
@@ -58,6 +66,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => {
     userAuditTarget: async (id: string) => ({ kind: 'user', id, displayName: 'ada@example.com' }),
   };
 });
+vi.mock('@bike4mind/server-utils/skillMarket/market', () => ({ withdrawSpaceListings: mocks.withdrawSpaceListings }));
 vi.mock('@server/spaces/adminSpaces', async importOriginal => {
   const actual = await importOriginal<typeof import('@server/spaces/adminSpaces')>();
   return { ...actual, notifyOwnerSpaceDeletedByAdmin: mocks.notifyOwner };
@@ -110,6 +119,10 @@ beforeEach(() => {
   mocks.adminRemove.mockResolvedValue(buildSpace());
   mocks.adminRemoveMember.mockResolvedValue(buildSpace());
   mocks.audit.mockResolvedValue({});
+  mocks.withdrawSpaceListings.mockImplementation(async () => {
+    expect(mocks.inTx).toBe(true);
+    return 0;
+  });
 });
 
 describe('admin Space routes', () => {
@@ -156,6 +169,7 @@ describe('admin Space routes', () => {
       const res = await call(DETAIL_DELETE, { body: { reason: 'Abuse' } });
       expect(res._getJSONData()).toEqual({ id: SPACE });
       expect(mocks.txRuns).toBe(1);
+      expect(mocks.withdrawSpaceListings).toHaveBeenCalledWith(SPACE);
       expect(mocks.audit).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({

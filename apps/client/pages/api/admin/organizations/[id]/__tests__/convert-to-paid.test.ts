@@ -26,6 +26,10 @@ import { BadRequestError, NotFoundError, HttpStatus } from '@bike4mind/common';
 const mockOrgFindById = vi.fn();
 const mockOrgFindOneAndUpdate = vi.fn();
 const mockGetSettingsValue = vi.fn();
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
 vi.mock('@bike4mind/database', () => ({
   organizationRepository: { findById: (...args: unknown[]) => mockOrgFindById(...args) },
   Organization: { findOneAndUpdate: (...args: unknown[]) => mockOrgFindOneAndUpdate(...args) },

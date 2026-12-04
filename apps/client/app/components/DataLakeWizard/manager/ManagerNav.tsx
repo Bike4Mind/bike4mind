@@ -1,4 +1,5 @@
 import { useMemo, useState, type MouseEvent } from 'react';
+import { useNavigate } from '@tanstack/react-router';
 import {
   Box,
   Button,
@@ -39,7 +40,7 @@ import { HUES, inkFor } from '@client/app/components/datalake/deckChrome';
 import TreeRowLabel from '@client/app/components/datalake/TreeRowLabel';
 import LakeOwnerIcon from '@client/app/components/datalake/LakeOwnerIcon';
 import LakeDraftChip from '@client/app/components/datalake/LakeDraftChip';
-import { isDraftLake } from '@client/app/components/datalake/lakeVisibility';
+import { isBuiltInLake, isDraftLake } from '@client/app/components/datalake/lakeVisibility';
 import { groupLakesByAccess, lakeAccessReasonTooltip } from '@client/app/components/datalake/lakeAccessGroups';
 import DataLakeTreeView, {
   UNCATEGORIZED_KEY,
@@ -75,6 +76,7 @@ import {
 } from '@client/app/hooks/data/dataLakes';
 import { useLakeDriveConnection } from '@client/app/hooks/data/googleDrive';
 import { useFeatureFlags } from '@client/app/hooks/useAdminSettingsCache';
+import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import { RowMenuItem } from '@client/app/components/datalake/rowActionsMenu';
 import FieldTooltip from '@client/app/components/help/FieldTooltip';
 import { FIELD_TOOLTIPS } from '@client/app/components/help/fieldTooltips';
@@ -222,6 +224,8 @@ export default function ManagerNav({
   }, [lakes, searchQuery, sortBy, lakeCount]);
 
   const { EnableLakeFollow: followEnabled } = useFeatureFlags(['EnableLakeFollow']);
+  const navigateToPage = useNavigate();
+  const closeManager = useDataLakeWizardStore(s => s.closeManager);
   const lakeGroups = useMemo(
     () => (followEnabled ? groupLakesByAccess(filteredLakes) : null),
     [followEnabled, filteredLakes]
@@ -246,6 +250,17 @@ export default function ManagerNav({
   const selectLake = (lake: ManagerLake) => {
     setSearchQuery('');
     onSelectLake(lake);
+  };
+  // A lake the caller only follows or reads publicly opens its page (read-only there); every other
+  // row keeps the in-panel tree. A built-in lake is excluded by id: an ungated one is labelled
+  // `public` for a non-admin, but its admin Settings and Rebuild live in this panel.
+  const openLake = (lake: ManagerLake) => {
+    if ((lake.accessReason === 'followed' || lake.accessReason === 'public') && !isBuiltInLake(lake)) {
+      closeManager();
+      navigateToPage({ to: '/lakes/$lakeId', params: { lakeId: lake.id } });
+      return;
+    }
+    selectLake(lake);
   };
   const navigate = (next: string[]) => {
     setSearchQuery('');
@@ -292,7 +307,7 @@ export default function ManagerNav({
     return (
       <ListItem key={lake.id}>
         <ListItemButton
-          onClick={() => selectLake(lake)}
+          onClick={() => openLake(lake)}
           data-testid={`datalake-manager-lake-${lake.id}`}
           // pr aligns the count chip with the section headers' chevrons. The
           // chips are flexShrink: 0, so they wrap onto a second line instead of

@@ -76,6 +76,8 @@ type CreateFabFileByUrlAdapters = {
     // tag on behalf of a principal who may manage that lake by grant rather than by having created
     // it, or the gate silently loses the curator and transferred-owner rungs.
     dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByLake'>;
+    // Forwarded to createFabFile, which records the join when `tags` puts the file in a lake.
+    lakeMembershipChangeEvents?: CreateFabFileAdapters['db']['lakeMembershipChangeEvents'];
   };
   storage: {
     upload: CreateFabFileAdapters['storage']['upload'];

@@ -140,9 +140,6 @@ export const secrets = {
   // Configure these per environment using `sst secret set` and mirror them
   // into the corresponding GitHub environment secrets.
   SECOPS_PROWLER_INGEST_TOKEN: new sst.Secret('SECOPS_PROWLER_INGEST_TOKEN', 'not-configured'),
-  // GitHub PAT (workflow scope) used to dispatch the prowler-only.yml workflow on demand.
-  // Scope required: workflow. Generate at https://github.com/settings/tokens
-  SECOPS_PROWLER_WORKFLOW_TOKEN: new sst.Secret('SECOPS_PROWLER_WORKFLOW_TOKEN', 'not-configured'),
   // Secret for Active Defense (in-product attack simulation) ingest endpoint.
   // Set per stage: sst secret set SECOPS_ATTACK_SIMULATION_INGEST_TOKEN <value> --stage <stage>
   SECOPS_ATTACK_SIMULATION_INGEST_TOKEN: new sst.Secret('SECOPS_ATTACK_SIMULATION_INGEST_TOKEN', 'not-configured'),

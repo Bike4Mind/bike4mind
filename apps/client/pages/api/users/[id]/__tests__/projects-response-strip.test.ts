@@ -18,8 +18,8 @@ vi.mock('@server/middlewares/baseApi', () => {
   };
   return { baseApi: () => chain };
 });
-vi.mock('@bike4mind/database', () => ({
-  userRepository: { findById: h.findById },
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: h.findById } }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({
   projectRepository: { shareable: { findAllAccessible: h.findAllAccessible } },
 }));
 

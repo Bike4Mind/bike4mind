@@ -6,6 +6,14 @@ const { mockEnrollmentRequired, mockLogEvent } = vi.hoisted(() => ({
   mockLogEvent: vi.fn(),
 }));
 
+vi.mock('@bike4mind/auth/mfaService/utils', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    isMfaEnforcementExempt: root.mfaService.isMfaEnforcementExempt,
+    userHasMFAConfigured: root.mfaService.userHasMFAConfigured,
+  };
+});
 vi.mock('@bike4mind/services', () => ({
   mfaService: {
     isMfaEnforcementExempt: (user: IUserDocument) => user.isPersona === true,

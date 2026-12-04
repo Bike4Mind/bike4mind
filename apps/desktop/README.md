@@ -41,7 +41,8 @@ config-defined hooks needs git 2.54 or newer, which is when git began running th
 
 New distribution releases require Developer ID signing and notarization. Legacy unsigned
 builds in the source repository do not gain an updater retroactively: install the first signed
-feed-enabled build manually. `SHA256SUMS.txt` accompanies each release for checksum verification.
+feed-enabled build manually. `SHA256SUMS.txt` accompanies each release for checksum verification,
+with a detached signature and build provenance; see Release integrity below.
 
 ## Running it
 
@@ -431,6 +432,44 @@ are pinned to the version tag, so a later Latest switch cannot break an already 
 update. All assets are uploaded to a draft and downloaded for byte comparison before
 publication promotes the complete release to Latest. A failed upload never exposes a
 partial manifest. Published assets are not overwritten on retry.
+
+#### Release integrity
+
+Every published release carries three checks:
+
+- **Build provenance.** The `attest` job publishes a GitHub artifact attestation for every file
+  listed in `SHA256SUMS.txt`, signed with this workflow's own OIDC identity. `publish` waits for it.
+  Anyone can check a download with
+  `gh attestation verify <file> --repo Bike4Mind/bike4mind --signer-workflow Bike4Mind/bike4mind/.github/workflows/desktop-release.yml`.
+- **Signed checksum list.** With the repository variable `DESKTOP_RELEASE_PUBLIC_KEY` set, the `sign`
+  job signs `SHA256SUMS.txt` with `DESKTOP_RELEASE_SIGNING_KEY` (ECDSA P-256, held only in the
+  `desktop-update-signing` environment) into `SHA256SUMS.txt.sig`, and `publish` refuses to release
+  without it. `validate` bakes the public key into the published `install.sh`, which then refuses a
+  release whose checksum list does not verify before it downloads any installer. The install command
+  fetches `install.sh` from the same release, so this check covers the installer `install.sh`
+  downloads, not `install.sh` itself. Serving `install.sh` from outside the release,
+  with the public key committed in source, is planned. ECDSA P-256 through
+  `openssl dgst` is used because macOS ships LibreSSL, which verifies neither Ed25519 nor
+  Sigstore bundles, and install.sh must not depend on `gh` being installed.
+- **Pinned macOS signer.** `validate` also bakes a codesign requirement into `install.sh`: on the
+  Developer ID path, Apple-anchored with the Team ID from the variable `DESKTOP_APPLE_TEAM_ID`
+  (the signing step checks the built app carries that Team ID); on the self-signed path, the
+  certificate leaf from `DESKTOP_MAC_SELFSIGNED_CERT_SHA1`. Ad-hoc builds name no signer, so they
+  get the plain integrity check.
+
+In-app updates on every platform take only manifests signed with the update key (see Signed
+update manifests); a build without update keys does not update itself.
+
+To enable the signed checksum list:
+
+```bash
+(umask 077 && openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt > desktop-release-signing.pem)
+openssl pkey -in desktop-release-signing.pem -pubout -outform DER | base64 | tr -d '\n'
+```
+
+Add the PEM as the `desktop-update-signing` environment secret `DESKTOP_RELEASE_SIGNING_KEY`, then
+set the printed key as the repository variable `DESKTOP_RELEASE_PUBLIC_KEY`. Each `install.sh`
+trusts the key it was published with, so a rotation takes effect from the next release.
 
 #### Distribution setup checklist
 
@@ -1064,7 +1103,7 @@ packaging config once it lands.
 ### Signed update manifests
 
 `B4M_UPDATE_PUBLIC_KEYS` is baked in exactly like `B4M_UPDATE_FEED_URL`: a comma-separated list
-of base64 Ed25519 public keys (SPKI DER). Unset, the app reads the feed's manifests as before.
+of base64 Ed25519 public keys (SPKI DER). Unset, the build does not check for updates at all.
 Set, it fetches `<manifest>.sig` beside `latest.yml`, `latest-mac.yml` or `latest-linux.yml` and
 offers an update only if that signature verifies under one of the listed keys; a missing or bad
 signature is a failed check, logged and not shown. A downloaded payload must also match the
@@ -1235,6 +1274,13 @@ changes (`git restore`, `git reset --hard`). Merging a pull request, deleting co
 MCP tool whose name deletes ask in every mode, Full access included. Explicit user
 permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user
 without an OS sandbox, so these checks are not filesystem confinement.
+
+On Canary builds an AI check (the approval judge) settles some of those stops in Approve for me: a
+call no rule, hard-floor item or loop holds, such as a `.env` read or a command Desktop cannot
+follow, runs unasked when the check allows it, and shows the card when the check is unsure, fails or
+times out. Stable builds keep it off. `B4M_DESKTOP_APPROVAL_JUDGE` (`off`, `shadow`
+or `on`) overrides the default. After 2 refusals or more than 20 allows in one turn, the check is
+skipped and every such call asks until the next user message.
 
 On macOS, Settings -> Permissions -> "Run commands in a sandbox" (off by default) runs each shell
 command under `sandbox-exec`. The command can write only in the shared folders, their git folders and

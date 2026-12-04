@@ -12,7 +12,8 @@ import {
 } from '@bike4mind/common/status';
 import { StatusIncident } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
-import { mintPublicIncidentId, mintUpdateId, SYSTEM_AUTHOR_ID } from './incidents';
+import { probeFeedsComponent } from './componentState';
+import { mintUpdateId, SYSTEM_AUTHOR_ID, uniquePublicId } from './incidents';
 import type { SnapshotProbe } from './snapshot';
 
 export const AUTO_DRAFT_REPING_MINUTES = [10, 20] as const;
@@ -120,18 +121,27 @@ async function setStateMarker(incident: DraftIncident, body: string, at: Date): 
   );
 }
 
-async function uniquePublicId(): Promise<string> {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const id = mintPublicIncidentId();
-    if (!(await StatusIncident.exists({ publicId: id }))) return id;
-  }
-  throw new Error('Could not mint an unused incident id');
-}
-
 function titleFor(names: readonly string[]): string {
   return names.length > MAX_TITLE_COMPONENTS
     ? 'Investigating issues with multiple components'
     : `Investigating issues with ${names.join(', ')}`;
+}
+
+/** The public probes that are impaired on the candidates, and when the earliest of them changed. */
+export function detectionEvidence(
+  candidates: readonly StatusComponentRuntime[],
+  input: Pick<AutoDraftInput, 'now' | 'probes' | 'probeStates'>
+): { failingProbes: SnapshotProbe[]; firstFailureAt: Date } {
+  const failingProbes = input.probes.filter(
+    p =>
+      candidates.some(c => probeFeedsComponent(p, c.component)) &&
+      p.tier === 'public' &&
+      IMPAIRED.includes(input.probeStates.get(p.key)?.state ?? 'unknown')
+  );
+  const firstFailureAt = new Date(
+    Math.min(input.now.getTime(), ...failingProbes.map(p => input.probeStates.get(p.key)!.lastChangeAt.getTime()))
+  );
+  return { failingProbes, firstFailureAt };
 }
 
 async function createDraft(
@@ -143,15 +153,7 @@ async function createDraft(
     componentKey: c.component.key,
     impact: (c.automaticState === 'major_outage' ? 'major_outage' : 'partial_outage') as ComponentImpact,
   }));
-  const failingProbes = input.probes.filter(
-    p =>
-      candidates.some(c => c.component.key === p.componentKey) &&
-      p.tier === 'public' &&
-      IMPAIRED.includes(input.probeStates.get(p.key)?.state ?? 'unknown')
-  );
-  const firstFailureAt = new Date(
-    Math.min(input.now.getTime(), ...failingProbes.map(p => input.probeStates.get(p.key)!.lastChangeAt.getTime()))
-  );
+  const { failingProbes, firstFailureAt } = detectionEvidence(candidates, input);
   const publicId = await uniquePublicId();
   const created = await StatusIncident.create({
     publicId,
@@ -277,8 +279,9 @@ export async function runAutoDrafts(input: AutoDraftInput, deps: AutoDraftDeps):
     if (recovered && marker === 'recovered') {
       const since = recoveredAt(incident);
       if (since && now.getTime() - since.getTime() >= AUTO_DRAFT_DISCARD_AFTER_RECOVERY_MS) {
+        // Version 1 means no admin has edited the draft; an edited one is theirs to publish or retract.
         const discarded = await StatusIncident.updateOne(
-          { _id: incident._id, published: false, retracted: { $exists: false } },
+          { _id: incident._id, published: false, retracted: { $exists: false }, version: 1 },
           {
             $set: {
               retracted: { at: now, by: SYSTEM_AUTHOR_ID, reason: 'Recovered with no update published; discarded.' },

@@ -25,10 +25,23 @@ export function probeEffectiveState(
   return age > PROBE_STALE_INTERVALS * intervalSec * 1000 ? 'unknown' : state.state;
 }
 
+/** A probe feeds the component it names, and, on a core component, any probe the component lists. */
+export function probeFeedsComponent(
+  probe: Pick<StatusProbe, 'key' | 'componentKey'>,
+  component: { key: string; source?: string; probeKeys?: readonly string[] }
+): boolean {
+  return (
+    probe.componentKey === component.key || (component.source === 'core' && !!component.probeKeys?.includes(probe.key))
+  );
+}
+
 export type ComponentAutomatic = Pick<StatusComponentRuntime, 'automaticState' | 'vendorFeed'>;
 
 export interface ComponentStateInput {
   componentKey: string;
+  source?: string;
+  /** Probes of other components that also feed this one, e.g. the mail probe on a sign-in sub-row. */
+  probeKeys?: readonly string[];
   monitoring: 'probed' | 'manual' | 'vendor';
   probes: readonly Pick<StatusProbe, 'key' | 'componentKey' | 'tier' | 'intervalSec'>[];
   states: ReadonlyMap<string, Pick<ProbeStateRecord, 'state' | 'lastResultAt'>>;
@@ -41,7 +54,9 @@ export interface ComponentStateInput {
  * alone, so our own signals never change them.
  */
 export function computeComponentAutomatic(input: ComponentStateInput): ComponentAutomatic | null {
-  const own = input.probes.filter(probe => probe.componentKey === input.componentKey);
+  const own = input.probes.filter(probe =>
+    probeFeedsComponent(probe, { key: input.componentKey, source: input.source, probeKeys: input.probeKeys })
+  );
 
   if (input.monitoring === 'vendor') {
     const feedProbe = own.find(probe => isVendorProbe(probe) && probe.tier === 'public');

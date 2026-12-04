@@ -63,17 +63,26 @@ const fmtDateTime = (d: Date | string | null | undefined): string =>
  * signal count: an older server, or a response cached from before the field, must not render as a
  * blank line, which would read as "measured, nothing to report".
  */
-const describeCapPressure = (view: LakeAccessView): string => {
+interface PressureCopy {
+  label: string;
+  detail?: string;
+}
+
+const describeCapPressure = (view: LakeAccessView): PressureCopy => {
   const pressure = view.candidateCapPressure;
-  if (!pressure || pressure.turnsWithSignal === 0) return 'Candidate-cap pressure: not reported for this window.';
+  if (!pressure || pressure.turnsWithSignal === 0) {
+    return { label: 'Candidate-cap pressure: not reported for this window.' };
+  }
   const windowScope = view.historyTruncated ? ' in this window' : '';
   const lastRead = pressure.lastAtCapAt ? `, most recently ${fmtDateTime(pressure.lastAtCapAt)}` : '';
-  return (
-    `Candidate-cap pressure: ${pressure.turnsAtCap} of ${pressure.turnsWithSignal} reported turn(s)${windowScope} ` +
-    `hit the forced-retrieval candidate cap${lastRead} - a capped turn considers only part of the readable library. ` +
-    'The cap applies to the whole candidate listing for a turn, so this counts turns that searched this lake and hit ' +
-    'it, not caps this lake caused. Turns, not reads: an empty search counts here too.'
-  );
+  return {
+    label: `Search limit reached on ${pressure.turnsAtCap} of ${pressure.turnsWithSignal} turns${windowScope}.`,
+    detail:
+      `Candidate-cap pressure: ${pressure.turnsAtCap} of ${pressure.turnsWithSignal} reported turn(s)${windowScope} ` +
+      `hit the forced-retrieval candidate cap${lastRead} - a capped turn considers only part of the readable library. ` +
+      'The cap applies to the whole candidate listing for a turn, so this counts turns that searched this lake and hit ' +
+      'it, not caps this lake caused. Turns, not reads: an empty search counts here too.',
+  };
 };
 
 /**
@@ -81,18 +90,63 @@ const describeCapPressure = (view: LakeAccessView): string => {
  * sentence for the same reason - with one extra way to get there: the collapse is admin-gated and
  * ships off, so a lake whose reads never ran it is the COMMON case, not a stale-client edge.
  */
-const describeSupersessionPressure = (view: LakeAccessView): string => {
+const describeSupersessionPressure = (view: LakeAccessView): PressureCopy => {
   const pressure = view.supersessionPressure;
-  if (!pressure || pressure.turnsWithSignal === 0) return 'Superseded-version pressure: not reported for this window.';
+  if (!pressure || pressure.turnsWithSignal === 0) {
+    return { label: 'Superseded-version pressure: not reported for this window.' };
+  }
   const windowScope = view.historyTruncated ? ' in this window' : '';
   const last = pressure.lastSuppressedAt ? `, most recently ${fmtDateTime(pressure.lastSuppressedAt)}` : '';
-  return (
-    `Superseded-version pressure: ${pressure.turnsWithSuppression} of ${pressure.turnsWithSignal} reported ` +
-    `turn(s)${windowScope} withheld an older version of a document this lake also holds a newer copy of ` +
-    `(${pressure.filesSuppressed} withheld in total)${last}. A withheld version leaves the ranking, not the lake - ` +
-    'it is still retrievable by id or name. Turns, not reads: an empty search counts here too.'
-  );
+  return {
+    label:
+      `Older versions held back on ${pressure.turnsWithSuppression} of ${pressure.turnsWithSignal} ` +
+      `turns${windowScope}.`,
+    detail:
+      `Superseded-version pressure: ${pressure.turnsWithSuppression} of ${pressure.turnsWithSignal} reported ` +
+      `turn(s)${windowScope} withheld an older version of a document this lake also holds a newer copy of ` +
+      `(${pressure.filesSuppressed} withheld in total)${last}. A withheld version leaves the ranking, not the lake - ` +
+      'it is still retrievable by id or name. Turns, not reads: an empty search counts here too.',
+  };
 };
+
+/** A short pressure label with its long explanation behind a click toggle (a hover tooltip is unreachable on touch). */
+function PressureLine({ copy, testId }: { copy: PressureCopy; testId: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Box sx={{ mb: 1 }}>
+      <Stack direction="row" alignItems="center" gap={0.5} flexWrap="wrap">
+        <Typography level="body-xs" textColor="text.tertiary" data-testid={testId}>
+          {copy.label}
+        </Typography>
+        {copy.detail && (
+          <Button
+            size="sm"
+            variant="plain"
+            color="neutral"
+            onClick={() => setOpen(o => !o)}
+            aria-expanded={open}
+            aria-controls={`${testId}-detail`}
+            sx={{ minHeight: 0, py: 0, px: 0.5, fontSize: 'xs' }}
+            data-testid={`${testId}-detail-toggle`}
+          >
+            {open ? 'Hide details' : 'Details'}
+          </Button>
+        )}
+      </Stack>
+      {copy.detail && open && (
+        <Typography
+          level="body-xs"
+          textColor="text.tertiary"
+          id={`${testId}-detail`}
+          sx={{ mt: 0.5 }}
+          data-testid={`${testId}-detail`}
+        >
+          {copy.detail}
+        </Typography>
+      )}
+    </Box>
+  );
+}
 
 // Keyed by the role enum so a new role fails the build here rather than silently rendering blank.
 const ROLE_COLOR: Record<DataLakeAccessRole, ColorPaletteProp> = {
@@ -884,17 +938,8 @@ function AccessViewBody({
           that searched this lake and got nothing back; only lake-scoped chat sessions record those, so a 0 there is not
           proof that every search found something.
         </Typography>
-        <Typography level="body-xs" textColor="text.tertiary" sx={{ mb: 1 }} data-testid="datalake-access-cap-pressure">
-          {describeCapPressure(view)}
-        </Typography>
-        <Typography
-          level="body-xs"
-          textColor="text.tertiary"
-          sx={{ mb: 1 }}
-          data-testid="datalake-access-supersession-pressure"
-        >
-          {describeSupersessionPressure(view)}
-        </Typography>
+        <PressureLine copy={describeCapPressure(view)} testId="datalake-access-cap-pressure" />
+        <PressureLine copy={describeSupersessionPressure(view)} testId="datalake-access-supersession-pressure" />
         {view.historyTruncated && (
           <Alert
             size="sm"
@@ -950,16 +995,17 @@ function AccessViewBody({
  * the first row of the grants table this shows - and it is gated on the server's own
  * `canTransferOwnership`, which is narrower than the manage gate that opens the modal. The CSV export
  * carries the artifact only, never that per-viewer capability.
+ *
+ * `DataLakeAccessModal` wraps it in a dialog; the lake page's settings sheet mounts it inline.
  */
-export function DataLakeAccessModal({ lake, onClose }: { lake: AccessViewLake | null; onClose: () => void }) {
-  const { data, isLoading, isError, error } = useLakeAccessView(lake?.id ?? null, !!lake);
+export function DataLakeAccessContent({ lakeId }: { lakeId: string }) {
+  const { data, isLoading, isError, error } = useLakeAccessView(lakeId);
   const [exporting, setExporting] = useState(false);
 
   const handleExport = async () => {
-    if (!lake) return;
     setExporting(true);
     try {
-      await downloadLakeAccessCsv(lake.id);
+      await downloadLakeAccessCsv(lakeId);
     } catch {
       toast.error('Could not export the access view. Please try again.');
     } finally {
@@ -967,6 +1013,51 @@ export function DataLakeAccessModal({ lake, onClose }: { lake: AccessViewLake | 
     }
   };
 
+  if (isLoading) {
+    return (
+      <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }} data-testid="datalake-access-loading">
+        <CircularProgress size="sm" />
+      </Box>
+    );
+  }
+  if (isError) {
+    return (
+      <Alert color="danger" variant="soft" data-testid="datalake-access-error">
+        {/* A 403 here means the caller can read but not manage the lake - the server's manage gate. */}
+        {(error as { response?: { status?: number } })?.response?.status === 403
+          ? 'You must be able to manage this data lake to view its access.'
+          : "Couldn't load the access view. Please try again."}
+      </Alert>
+    );
+  }
+  if (!data) return null;
+  return (
+    <Stack gap={2}>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+        <Typography level="body-xs" textColor="text.tertiary">
+          Generated {fmtDateTime(data.view.generatedAt)}
+        </Typography>
+        <Button
+          size="sm"
+          variant="outlined"
+          color="neutral"
+          loading={exporting}
+          onClick={handleExport}
+          data-testid="datalake-access-export-btn"
+        >
+          Export CSV
+        </Button>
+      </Box>
+      <AccessViewBody
+        view={data.view}
+        canTransferOwnership={data.canTransferOwnership}
+        readerGrantsEnforced={data.readerGrantsEnforced}
+      />
+    </Stack>
+  );
+}
+
+export function DataLakeAccessModal({ lake, onClose }: { lake: AccessViewLake | null; onClose: () => void }) {
   return (
     <Modal open={!!lake} onClose={onClose}>
       <ModalDialog
@@ -975,43 +1066,7 @@ export function DataLakeAccessModal({ lake, onClose }: { lake: AccessViewLake | 
       >
         <ModalClose data-testid="datalake-access-close" />
         <DialogTitle>Access and members{lake ? ` - ${lake.name}` : ''}</DialogTitle>
-        <DialogContent>
-          {isLoading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }} data-testid="datalake-access-loading">
-              <CircularProgress size="sm" />
-            </Box>
-          ) : isError ? (
-            <Alert color="danger" variant="soft" data-testid="datalake-access-error">
-              {/* A 403 here means the caller can read but not manage the lake - the server's manage gate. */}
-              {(error as { response?: { status?: number } })?.response?.status === 403
-                ? 'You must be able to manage this data lake to view its access.'
-                : "Couldn't load the access view. Please try again."}
-            </Alert>
-          ) : data ? (
-            <Stack gap={2}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
-                <Typography level="body-xs" textColor="text.tertiary">
-                  Generated {fmtDateTime(data.view.generatedAt)}
-                </Typography>
-                <Button
-                  size="sm"
-                  variant="outlined"
-                  color="neutral"
-                  loading={exporting}
-                  onClick={handleExport}
-                  data-testid="datalake-access-export-btn"
-                >
-                  Export CSV
-                </Button>
-              </Box>
-              <AccessViewBody
-                view={data.view}
-                canTransferOwnership={data.canTransferOwnership}
-                readerGrantsEnforced={data.readerGrantsEnforced}
-              />
-            </Stack>
-          ) : null}
-        </DialogContent>
+        <DialogContent>{lake && <DataLakeAccessContent lakeId={lake.id} />}</DialogContent>
       </ModalDialog>
     </Modal>
   );

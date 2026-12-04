@@ -8,6 +8,7 @@ import {
   type SecurityDashboardCloudSnapshot,
 } from '@client/app/hooks/data/admin';
 import { useSecurityScanCooldown } from '@client/app/hooks/useSecurityScanCooldown';
+import { scanStartFailure } from './scanStartError';
 
 type RequestState =
   | { kind: 'idle'; error: string | null }
@@ -106,9 +107,9 @@ export function CloudScanRequestProvider({ children }: { children: ReactNode }) 
         // A fresh result can arrive while the POST is still awaiting acknowledgement.
         releaseOnNewResult();
       },
-      onError: () => {
+      onError: cause => {
         if (!mounted.current) return;
-        const error = 'Failed to queue cloud baseline scan.';
+        const error = scanStartFailure('Cloud baseline scan', cause);
         transition({ kind: 'idle', error });
         toast.error(error);
       },

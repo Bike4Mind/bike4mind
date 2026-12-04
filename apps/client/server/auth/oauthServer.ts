@@ -10,13 +10,10 @@ import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { isUnconfiguredSecret, OAUTH_ROLES_SCOPE, requireEnv } from '@bike4mind/common';
 import { Config } from '@bike4mind/server-utils/utils/config';
-import {
-  oauthClientRepository,
-  oauthClientRoleAssignmentRepository,
-  oauthAuthorizationCodeRepository,
-  systemSecretRepository,
-  IOAuthClientDocument,
-} from '@bike4mind/database';
+import { oauthClientRepository, type IOAuthClientDocument } from '@bike4mind/database/models/auth/OAuthClientModel';
+import { oauthClientRoleAssignmentRepository } from '@bike4mind/database/models/auth/OAuthClientRoleAssignmentModel';
+import { oauthAuthorizationCodeRepository } from '@bike4mind/database/models/auth/OAuthAuthorizationCodeModel';
+import { systemSecretRepository } from '@bike4mind/database/models/infra/security/SystemSecretsModel';
 import { decryptStoredSecret, encryptToken } from '@bike4mind/server-utils/security/tokenEncryption';
 import { PKCE_CODE_VERIFIER_RE, PKCE_S256_CHALLENGE_RE } from './pkce';
 import { Logger } from '@bike4mind/observability';

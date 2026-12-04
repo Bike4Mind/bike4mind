@@ -154,7 +154,11 @@ describe('ConnectionManager: connection states', () => {
     });
     expect(history).toEqual(['connecting', 'connected']);
     expect(host.connections[0].requests.map(request => request.method)).toEqual(['host/initialize', 'host/info']);
-    expect(host.connections[0].requests[0].params).toEqual({ ...CLIENT, protocol: HOST_PROTOCOL_VERSION });
+    expect(host.connections[0].requests[0].params).toEqual({
+      ...CLIENT,
+      protocol: HOST_PROTOCOL_VERSION,
+      environmentUrl: ACCOUNT.environmentUrl,
+    });
     expect(manager.list()).toEqual([{ hostId: 'devbox', label: 'devbox', kind: 'remote', state: state() }]);
   });
 
