@@ -3,6 +3,8 @@ import { basename, sep } from 'node:path';
 import { z } from 'zod';
 import {
   PRODUCT_MARKETING_ANGLES,
+  STUDIO_COMPOSITION_LIMITS,
+  StudioCompositionSourceSchema,
   StudioSocialCopySchema,
   defaultStudioTimeline,
   type ProductMarketingAngle,
@@ -18,7 +20,9 @@ import type { MarketingStore } from './MarketingStore';
 const MAX_SCENES = 12;
 const MAX_SCREENSHOTS_PER_SCENE = 20;
 const ASPECTS = ['9:16', '16:9'] as const;
-const COMMIT_SHA = /^[0-9a-f]{7,40}$/;
+const FULL_COMMIT_SHA = /^[0-9a-fA-F]{40}$/;
+const SHORT_SHA_MIN = 7;
+const runIdentitySchema = StudioCompositionSourceSchema.pick({ product: true, runId: true });
 
 const draftInputSchema = z.object({
   title: z.string().trim().min(1).max(200),
@@ -26,7 +30,10 @@ const draftInputSchema = z.object({
   item: z.discriminatedUnion('kind', [
     z.object({
       kind: z.literal('commit'),
-      sha: z.string().regex(COMMIT_SHA),
+      sha: z
+        .string()
+        .regex(FULL_COMMIT_SHA)
+        .transform(sha => sha.toLowerCase()),
       prNumber: z.number().int().positive().nullable(),
     }),
     z.object({ kind: z.literal('feature'), name: z.string().trim().min(1).max(200) }),
@@ -36,7 +43,7 @@ const draftInputSchema = z.object({
     .array(
       z.object({
         title: z.string().trim().min(1).max(200),
-        voiceLine: z.string().optional(),
+        voiceLine: z.string().max(STUDIO_COMPOSITION_LIMITS.shotVoiceLineMaxLength).optional(),
         screenshots: z.array(z.string().min(1)).max(MAX_SCREENSHOTS_PER_SCENE),
       })
     )
@@ -120,6 +127,7 @@ export async function saveDraft(
   rawInput: DraftInput
 ): Promise<{ productionId: string }> {
   const input = draftInputSchema.parse(rawInput);
+  runIdentitySchema.parse({ product: run.productName, runId: run.runId });
   assertAllowed(deps, run, input.angle);
 
   const aspects = input.cuts.map(cut => cut.aspect);
@@ -232,14 +240,23 @@ export type CursorDecisionInput = {
 export function decideCursor(input: CursorDecisionInput): { cursorSha?: string } {
   const { commitCandidatesNewestFirst: commits } = input;
   if (commits.length === 0) return input.headSha === undefined ? {} : { cursorSha: input.headSha };
-  const handled = new Set([
+  const refs = [
     ...input.savedShas,
     ...input.skipped.filter(entry => entry.reason.trim().length > 0).map(entry => entry.ref),
-  ]);
+  ].map(ref => ref.trim().toLowerCase());
+  const candidates = commits.map(sha => sha.toLowerCase());
+  const matches = (ref: string, candidate: string): boolean =>
+    ref === candidate || (/^[0-9a-f]+$/.test(ref) && ref.length >= SHORT_SHA_MIN && candidate.startsWith(ref));
+  // A short ref that fits more than one candidate proves nothing about either, so it counts for none.
+  const handled = new Set<string>();
+  for (const ref of refs) {
+    const hits = candidates.filter(candidate => matches(ref, candidate));
+    if (hits.length === 1 && hits[0] !== undefined) handled.add(hits[0]);
+  }
   let cursorSha: string | undefined;
   for (let index = commits.length - 1; index >= 0; index--) {
     const sha = commits[index];
-    if (sha === undefined || !handled.has(sha)) break;
+    if (sha === undefined || !handled.has(sha.toLowerCase())) break;
     cursorSha = sha;
   }
   return cursorSha === undefined ? {} : { cursorSha };

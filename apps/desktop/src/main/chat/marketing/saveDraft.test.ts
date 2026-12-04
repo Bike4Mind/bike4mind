@@ -10,7 +10,7 @@ import { decideCursor, saveDraft, type DraftInput, type SaveDraftDeps, type Save
 
 const PRODUCT = 'abcdef012345';
 const NOW = new Date('2026-12-04T10:00:00.000Z');
-const SHA = 'a1b2c3d4e5f6';
+const SHA = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 
 type Harness = {
   deps: SaveDraftDeps;
@@ -159,6 +159,79 @@ describe('saveDraft', () => {
     expect(capped.create).not.toHaveBeenCalled();
   });
 
+  it('refuses a second did-you-know draft today without uploading', async () => {
+    await h.store.appendDraft(PRODUCT, {
+      productionId: 'p0',
+      angle: 'did_you_know',
+      savedAt: NOW.toISOString(),
+      chainDepth: 0,
+    });
+
+    await expect(
+      saveDraft(h.deps, h.run, { ...h.input, angle: 'did_you_know', item: { kind: 'feature', name: 'Folders' } })
+    ).rejects.toThrow(/did-you-know/);
+    expect(h.upload).not.toHaveBeenCalled();
+  });
+
+  it('refuses two cuts of the same aspect', async () => {
+    const [first] = h.input.cuts;
+    if (!first) throw new Error('fixture');
+    h.input.cuts = [first, { ...first }];
+
+    await expect(saveDraft(h.deps, h.run, h.input)).rejects.toThrow(/9:16 cut and one 16:9/);
+    expect(h.upload).not.toHaveBeenCalled();
+  });
+
+  it('refuses an over-long voice line before uploading', async () => {
+    const scene = h.input.scenes[0];
+    if (scene) scene.voiceLine = 'x'.repeat(501);
+
+    await expect(saveDraft(h.deps, h.run, h.input)).rejects.toThrow();
+    expect(h.upload).not.toHaveBeenCalled();
+  });
+
+  it('refuses a run identity the server would reject before uploading', async () => {
+    await expect(saveDraft(h.deps, { ...h.run, runId: 'bad id!' }, h.input)).rejects.toThrow();
+    await expect(saveDraft(h.deps, { ...h.run, productName: '' }, h.input)).rejects.toThrow();
+    expect(h.upload).not.toHaveBeenCalled();
+  });
+
+  it('refuses a short commit sha', async () => {
+    await expect(
+      saveDraft(h.deps, h.run, { ...h.input, item: { kind: 'commit', sha: 'a1b2c3d', prNumber: null } })
+    ).rejects.toThrow();
+    expect(h.upload).not.toHaveBeenCalled();
+  });
+
+  it('gives a scene with no screenshots empty fileIds and no chosen file', async () => {
+    h.input.scenes = [{ title: 'Title card', screenshots: [] }];
+
+    await saveDraft(h.deps, h.run, h.input);
+
+    const body = h.create.mock.calls[0]?.[0] as StudioCompositionCreateBody;
+    expect(body.shots).toEqual([{ id: 'scene-1', title: 'Title card', fileIds: [] }]);
+  });
+
+  it('accepts exactly the upload cap and refuses one more', async () => {
+    const shot = h.input.scenes[0]?.screenshots[0] ?? '';
+    const withScreenshots = (count: number) => [
+      { title: 'A', screenshots: Array.from({ length: Math.min(count, 20) }, () => shot) },
+      { title: 'B', screenshots: Array.from({ length: Math.max(count - 20, 0) }, () => shot) },
+    ];
+    h.input.scenes = withScreenshots(MAX_UPLOADS_PER_DRAFT - 4);
+    await saveDraft(h.deps, h.run, h.input);
+    expect(h.upload).toHaveBeenCalledTimes(MAX_UPLOADS_PER_DRAFT);
+
+    const over = await harness({ maxDraftsPerDay: 5 });
+    const overShot = over.input.scenes[0]?.screenshots[0] ?? '';
+    over.input.scenes = [
+      { title: 'A', screenshots: Array.from({ length: 20 }, () => overShot) },
+      { title: 'B', screenshots: Array.from({ length: MAX_UPLOADS_PER_DRAFT - 4 - 20 + 1 }, () => overShot) },
+    ];
+    await expect(saveDraft(over.deps, over.run, over.input)).rejects.toThrow(/file limit/);
+    expect(over.upload).not.toHaveBeenCalled();
+  });
+
   it('refuses a redo past the redo cap before uploading', async () => {
     const run = { ...h.run, supersedes: { id: 'prod-old', depth: MAX_REDOS, note: 'again' } };
 
@@ -299,6 +372,32 @@ describe('decideCursor', () => {
     expect(decideCursor({ commitCandidatesNewestFirst: ['c1'], savedShas: [], skipped: [skip('c1', '  ')] })).toEqual(
       {}
     );
+  });
+
+  it('matches a short saved sha, a short skip ref and an upper-case ref to full candidates', () => {
+    const newest = 'b'.repeat(40);
+    const middle = 'c1d2e3f4'.repeat(5);
+    const oldest = 'd'.repeat(40);
+    expect(
+      decideCursor({
+        commitCandidatesNewestFirst: [newest, middle, oldest],
+        savedShas: [oldest.slice(0, 7)],
+        skipped: [skip(middle.slice(0, 10).toUpperCase(), 'docs only'), skip(newest.slice(0, 8), 'chore')],
+      })
+    ).toEqual({ cursorSha: newest });
+  });
+
+  it('treats a prefix that matches more than one candidate as unmatched', () => {
+    const first = `abcdef1${'0'.repeat(33)}`;
+    const second = `abcdef1${'2'.repeat(33)}`;
+    expect(decideCursor({ commitCandidatesNewestFirst: [second, first], savedShas: ['abcdef1'], skipped: [] })).toEqual(
+      {}
+    );
+  });
+
+  it('does not match a ref shorter than 7 characters by prefix', () => {
+    const sha = 'e'.repeat(40);
+    expect(decideCursor({ commitCandidatesNewestFirst: [sha], savedShas: ['eeeeee'], skipped: [] })).toEqual({});
   });
 
   it('is not moved by feature candidates', () => {
