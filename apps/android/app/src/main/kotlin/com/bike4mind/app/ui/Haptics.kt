@@ -51,7 +51,8 @@ private const val PULL_START_TIMEOUT_MS = 1_000L
  * FAILED when [failed]. Initial loads and background reloads stay silent. A refresh that starts and settles within
  * one frame is never seen as [refreshing], so a change in [failed] since the pull also counts as settled. A pull
  * that shows neither within [PULL_START_TIMEOUT_MS] disarms, ticking FAILED only if the screen is left [failed]
- * (a retry that failed again instantly), so a later unrelated load does not tick.
+ * (a retry that failed again instantly), so a later unrelated load does not tick. [refreshing] must cover the whole
+ * refresh, not only while the indicator shows: an error cleared as a hidden refresh starts would read as settled.
  */
 @Composable
 fun rememberRefreshHaptic(refreshing: Boolean, failed: Boolean, onRefresh: () -> Unit): () -> Unit {

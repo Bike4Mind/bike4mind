@@ -146,4 +146,24 @@ class RefreshHapticTest {
 
         assertEquals(listOf(HapticFeedbackType.Reject), haptics.played)
     }
+
+    @Test
+    fun aRetryThatClearsTheErrorAsItStartsTicksOnlyWhenItSettles() {
+        show(initiallyFailed = true)
+        onPull = {
+            failed = false
+            refreshing = true
+        }
+
+        compose.runOnIdle { pull() }
+        compose.waitForIdle()
+        assertEquals(emptyList<HapticFeedbackType>(), haptics.played)
+        compose.runOnIdle {
+            failed = true
+            refreshing = false
+        }
+        compose.waitForIdle()
+
+        assertEquals(listOf(HapticFeedbackType.Reject), haptics.played)
+    }
 }
