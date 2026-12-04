@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   DialogContent,
   DialogTitle,
@@ -12,23 +12,17 @@ import {
   Tabs,
 } from '@mui/joy';
 import {
-  useCreateDataLakeResearchConfig,
   useDataLakeSpend,
-  useDeleteDataLakeResearchConfig,
   useLakeConfigHistory,
   useUndoLakeConfigChange,
   serverRefusalMessage,
-  useStartDataLakeResearchRun,
-  useUpdateDataLakeResearchConfig,
 } from '@client/app/hooks/data/dataLakes';
-import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
-import { useConfirmation } from '@client/app/hooks/useConfirmation';
-import { researchDefaultModelLabel, researchJudgeModelOptions } from '@client/app/utils/researchJudgeModels';
 import { DataLakeSpendPanel } from './DataLakeSpendPanel';
 import { LakeConfigHistorySection } from './LakeConfigHistorySection';
 import { DataLakeProposalsPanel } from './DataLakeProposalsPanel';
 import { useLakeProposalsPanelProps } from './lakePage/useLakeProposalsPanelProps';
 import { useLakeResearchData } from './lakePage/useLakeResearchData';
+import { useLakeResearchPanelProps } from './lakePage/useLakeResearchPanelProps';
 import { DataLakeResearchPanel } from './DataLakeResearchPanel';
 import OpenLakePageLink from './lakePage/OpenLakePageLink';
 import { useLakeSettingsForm, type EditableLake } from './lakePage/useLakeSettingsForm';
@@ -80,7 +74,6 @@ export function DataLakeSettingsModal({
     canManage: !!lake?.canManage,
     active: needsResearchData,
   });
-  const { researchConfigs, researchRuns } = research;
   // Fetched whenever a manager opens the modal, unlike spend (whose tab is decided by a field the
   // lake list already carries): there is no precomputed "has proposals" signal, and a queue tab
   // that only appears after you click it would never be found. One small read per modal open.
@@ -94,26 +87,17 @@ export function DataLakeSettingsModal({
   // Proposals queue", so the queue has to be findable before the first proposal arrives. The empty
   // state explains how proposals get there.
   const showProposalsTab = !!lake?.canManage && !proposals.isForbidden;
-  const createResearchConfig = useCreateDataLakeResearchConfig(lake?.id ?? '');
-  const updateResearchConfig = useUpdateDataLakeResearchConfig(lake?.id ?? '');
-  const deleteResearchConfig = useDeleteDataLakeResearchConfig(lake?.id ?? '');
-  const startResearchRun = useStartDataLakeResearchRun(lake?.id ?? '');
-  // Shown to a manager even with no configuration: this tab is where one is CREATED.
-  const showResearchTab = !!lake?.canManage && !researchConfigs.isForbidden;
-  const { data: modelCatalog, isLoading: modelsLoading } = useModelInfo();
-  const researchModelOptions = useMemo(() => researchJudgeModelOptions(modelCatalog ?? []), [modelCatalog]);
-  const researchDefaultModel = useMemo(() => researchDefaultModelLabel(modelCatalog ?? []), [modelCatalog]);
-  const confirm = useConfirmation();
-  const confirmDeleteResearchConfig = (configId: string) => {
-    const name = researchConfigs.data?.find(config => config.id === configId)?.name;
-    confirm({
-      type: 'danger',
-      title: 'Delete research configuration',
-      description: `${name ? `"${name}"` : 'This configuration'} will be deleted. Its past runs stay in the history.`,
-      okLabel: 'Delete',
-      onOk: () => deleteResearchConfig.mutate(configId),
-    });
-  };
+  const {
+    showResearchTab,
+    researchDirty,
+    panelProps: researchPanelProps,
+  } = useLakeResearchPanelProps({
+    lakeId: lake?.id ?? null,
+    canManage: !!lake?.canManage,
+    lakeIsDraft: lake?.status === 'draft',
+    research,
+    onReviewProposals: showProposalsTab ? () => setTab('proposals') : undefined,
+  });
   // A tab that has just been retracted must not stay selected, or the panel renders blank.
   const activeTab: DataLakeSettingsTab =
     (tab === 'spend' && !showSpendTab) ||
@@ -128,7 +112,6 @@ export function DataLakeSettingsModal({
   // from it - it would submit the lake settings form the user is not looking at.
   const isReadOnlyTab =
     activeTab === 'spend' || activeTab === 'history' || activeTab === 'proposals' || activeTab === 'research';
-  const [researchDirty, setResearchDirty] = useState(false);
   const form = useLakeSettingsForm({ lake, onClose, researchDirty });
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -241,28 +224,7 @@ export function DataLakeSettingsModal({
                     the same seed-once-per-lake rule the settings form above uses. */}
                 {showResearchTab && (
                   <TabPanel value="research" sx={{ p: 0 }} keepMounted>
-                    <DataLakeResearchPanel
-                      key={lake?.id}
-                      configs={researchConfigs.data}
-                      runs={researchRuns.data}
-                      isLoading={researchConfigs.isLoading}
-                      error={researchConfigs.isForbidden ? null : (researchConfigs.error ?? researchRuns.error)}
-                      pendingProposals={researchConfigs.pendingProposals}
-                      modelOptions={researchModelOptions}
-                      modelsLoading={modelsLoading}
-                      defaultModelLabel={researchDefaultModel}
-                      isCreating={createResearchConfig.isPending}
-                      savingConfigId={updateResearchConfig.isPending ? updateResearchConfig.variables?.configId : null}
-                      deletingConfigId={deleteResearchConfig.isPending ? deleteResearchConfig.variables : null}
-                      startingConfigId={startResearchRun.isPending ? startResearchRun.variables : null}
-                      onCreate={input => createResearchConfig.mutateAsync(input)}
-                      onUpdate={(configId, input) => updateResearchConfig.mutateAsync({ configId, ...input })}
-                      onDelete={confirmDeleteResearchConfig}
-                      onStartRun={configId => startResearchRun.mutate(configId)}
-                      onDirtyChange={setResearchDirty}
-                      onReviewProposals={showProposalsTab ? () => setTab('proposals') : undefined}
-                      lakeIsDraft={lake?.status === 'draft'}
-                    />
+                    <DataLakeResearchPanel key={lake?.id} {...researchPanelProps} />
                   </TabPanel>
                 )}
               </Tabs>
