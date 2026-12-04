@@ -3,6 +3,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AxiosError } from 'axios';
 import { useAddSessionsToProject, useRemoveSessionsFromProject } from './projects';
 
 const h = vi.hoisted(() => ({
@@ -45,6 +46,19 @@ describe('project notebook toasts', () => {
       result.current.mutate({ projectId: 'p1', sessionIds: ['s1'] });
     });
     await waitFor(() => expect(h.toastError).toHaveBeenCalledWith('Failed to add notebooks to project'));
+  });
+
+  it('shows the server message when adding to a project is refused', async () => {
+    h.post.mockRejectedValue(
+      new AxiosError('refused', '403', undefined, undefined, {
+        data: { error: 'Not allowed to attach that notebook' },
+      } as never)
+    );
+    const { result } = renderHook(() => useAddSessionsToProject(), { wrapper });
+    act(() => {
+      result.current.mutate({ projectId: 'p1', sessionIds: ['s1'] });
+    });
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith('Not allowed to attach that notebook'));
   });
 
   it('says notebooks when removing from a project succeeds', async () => {
