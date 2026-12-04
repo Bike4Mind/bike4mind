@@ -80,6 +80,105 @@ export interface OpenAiUsageObservation {
   readonly issues: readonly OpenAiUsageIssue[];
 }
 
+export const OPENAI_NATIVE_USAGE_ATTEMPT_CAP = 32;
+
+const nativeCounterSchema = z
+  .object({ provenance: z.enum(['reported', 'not_reported', 'invalid']), value: tokenCount.optional() })
+  .strict()
+  .refine(counter => (counter.provenance === 'reported') === (counter.value !== undefined));
+
+const nativeRatesSchema = z
+  .object({ input: rate, output: rate, cachedRead: rate, write30m: rate, write12h: rate })
+  .strict();
+
+export const OpenAiNativeUsageAttempt = z
+  .object({
+    attemptId: identity,
+    api: z.literal('responses'),
+    endpoint: z.enum(['native_openai', 'unsupported']),
+    capturedAt: z.iso.datetime(),
+    terminalStatus: z.enum(['pending', 'completed', 'incomplete', 'failed', 'error']),
+    contractStatus: z.enum(['unsupported', 'admitted', 'invalid_context']),
+    contractId: identity.optional(),
+    requestedModel: identity.optional(),
+    returnedModel: identity.optional(),
+    actualServiceTier: identity.optional(),
+    inclusiveInput: nativeCounterSchema,
+    output: nativeCounterSchema,
+    cachedReads: nativeCounterSchema,
+    cacheWrites: nativeCounterSchema,
+    writes30m: nativeCounterSchema,
+    writes12h: nativeCounterSchema,
+    partitionStatus: z.enum(['unknown', 'complete', 'aggregate_writes_only']),
+    issues: z.array(identity).max(16),
+    rateBinding: z.discriminatedUnion('status', [
+      z.object({ status: z.literal('unresolved'), reason: identity }).strict(),
+      z
+        .object({
+          status: z.literal('resolved'),
+          units: z.literal('usd_per_token'),
+          returnedModel: identity,
+          actualServiceTier: identity,
+          maxInputTokens: tokenCount,
+          rates: nativeRatesSchema,
+          priceSourceId: identity,
+          identityContractId: identity,
+          capturedAt: z.iso.datetime(),
+          effectiveAt: z.iso.datetime(),
+        })
+        .strict(),
+    ]),
+  })
+  .strict();
+
+export type IOpenAiNativeUsageAttempt = z.infer<typeof OpenAiNativeUsageAttempt>;
+
+export const OpenAiNativeUsageObservations = z
+  .object({
+    version: z.literal(1),
+    coverage: z.literal('app_visible_attempts'),
+    truncated: z.boolean(),
+    invalidCapture: z.boolean(),
+    attempts: z.array(OpenAiNativeUsageAttempt).max(OPENAI_NATIVE_USAGE_ATTEMPT_CAP),
+  })
+  .strict();
+
+export type IOpenAiNativeUsageObservations = z.infer<typeof OpenAiNativeUsageObservations>;
+
+export function mergeOpenAiNativeUsageObservations(
+  previous: IOpenAiNativeUsageObservations | undefined,
+  incoming: unknown
+): IOpenAiNativeUsageObservations {
+  let parsed: { success: true; data: IOpenAiNativeUsageObservations } | { success: false };
+  try {
+    parsed = OpenAiNativeUsageObservations.safeParse(incoming);
+  } catch {
+    parsed = { success: false };
+  }
+  const attempts = new Map(previous?.attempts.map(attempt => [attempt.attemptId, attempt]));
+  let invalidCapture = previous?.invalidCapture ?? false;
+  let truncated = previous?.truncated ?? false;
+  if (!parsed.success) invalidCapture = true;
+  else {
+    invalidCapture ||= parsed.data.invalidCapture;
+    truncated ||= parsed.data.truncated;
+    for (const attempt of parsed.data.attempts) {
+      const known = attempts.get(attempt.attemptId);
+      if (known && known.terminalStatus !== 'pending') {
+        if (JSON.stringify(known) !== JSON.stringify(attempt)) invalidCapture = true;
+      } else if (known || attempts.size < OPENAI_NATIVE_USAGE_ATTEMPT_CAP) attempts.set(attempt.attemptId, attempt);
+      else truncated = true;
+    }
+  }
+  return freeze({
+    version: 1,
+    coverage: 'app_visible_attempts',
+    truncated,
+    invalidCapture,
+    attempts: [...attempts.values()],
+  }) as IOpenAiNativeUsageObservations;
+}
+
 const ratesSchema = z
   .object({
     input: rate,

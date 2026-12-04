@@ -853,7 +853,7 @@ describe('runBudget', () => {
 
       store = new SessionStore(storeDirectory, 'planner', 'relaunched');
       service = new ChatService({ ...deps, store });
-      expect((await store.get(root.id))?.orchestrate).toBeUndefined();
+      expect((await store.get(root.id))?.orchestrate).toBe(true);
 
       await service.send(root.id, 'Try again after relaunch');
       await idle(root.id);
