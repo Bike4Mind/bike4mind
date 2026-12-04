@@ -108,6 +108,14 @@ export const getMimeTypeByExtension = (ext: string) => {
 };
 
 /**
+ * Is this an MP4 upload: a `.mp4` name that also claims `video/mp4`? Both must agree, so a
+ * renamed file cannot ride the claim. Doors that store video opt in with it; the global extension
+ * allowlist deliberately does not admit `.mp4`.
+ */
+export const isMp4Upload = (fileName: string, claimedMimeType: string | null | undefined): boolean =>
+  claimedMimeType === 'video/mp4' && getFileExtension(fileName).toLowerCase() === 'mp4';
+
+/**
  * Resolve the effective MIME type for an uploaded file: `mimeType` is what to persist (so the
  * chunker keys on a type it can process) and `supported` gates ingest. Under the default
  * `'extension-first'` a name whose extension does not resolve is refused outright, claim or no
@@ -200,10 +208,6 @@ const EXT_TO_MIME: Record<string, string> = Object.assign(Object.create(null), {
   gif: SupportedFabFileMimeTypes.GIF,
   svg: SupportedFabFileMimeTypes.SVG,
   webp: SupportedFabFileMimeTypes.WEBP,
-
-  // Video: resolves so a door can opt in via `isAcceptable`; the default gate still refuses it
-  // because video is never ingested.
-  mp4: 'video/mp4',
 
   // Documents
   pdf: SupportedFabFileMimeTypes.PDF,

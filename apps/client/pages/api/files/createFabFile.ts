@@ -25,7 +25,7 @@ import {
 } from '@bike4mind/services/fabFileService/create';
 import { pickOwnerOrganizationId } from '@bike4mind/services/fabFileService/resolveOwnerOrganization';
 import { checkStorageLimitForOwner } from '@bike4mind/utils/user';
-import { getFileExtension } from '@bike4mind/utils/file';
+import { getFileExtension, isMp4Upload } from '@bike4mind/utils/file';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -69,7 +69,7 @@ const isReleaseNotesMedia = (params: { mimeType: string; fileName: string }) =>
 // here, not by the caller. mp4 stays off the global allowlist (non-image uploads skip the content
 // scan), so only that admin upload admits it.
 const isModalVideo = (params: { mimeType?: string | null; fileName: string }) =>
-  params.mimeType === 'video/mp4' && getFileExtension(params.fileName) === 'mp4';
+  isMp4Upload(params.fileName, params.mimeType);
 
 const handler = baseApi({ requiredScopes: FILES_WRITE_OR_RELEASE_NOTES_SCOPES })
   .use((req, res, next) => {
