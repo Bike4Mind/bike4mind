@@ -10,6 +10,8 @@ import com.bike4mind.kit.approvals.PendingActionDecision
 import com.bike4mind.kit.approvals.PendingActionFailure
 import com.bike4mind.kit.approvals.PendingActionOutcome
 import com.bike4mind.kit.approvals.PendingActionTarget
+import com.bike4mind.kit.feedback.Haptic
+import com.bike4mind.kit.feedback.HapticTrigger
 import com.bike4mind.kit.realtime.RealtimeFrames
 import com.bike4mind.kit.sessions.PendingAction
 import com.bike4mind.kit.sessions.Quest
@@ -44,6 +46,8 @@ data class ChatState(
     val retriedTurnIds: Set<String> = emptySet(),
     /** Turns this screen started as agent runs; [ChatController.retryTurn] never resends them as chat turns. */
     val agentRunTurnIds: Set<String> = emptySet(),
+    /** The latest approval or live-turn edge to feel; loading a transcript never sets it. */
+    val haptic: HapticTrigger? = null,
 ) {
     /** Whether a failed turn still offers [ChatController.retryTurn]. */
     fun canRetryTurn(questId: String): Boolean = questId !in retriedTurnIds && questId !in agentRunTurnIds
@@ -276,7 +280,7 @@ class ChatController(
     }
 
     private fun setApproval(target: PendingActionTarget, card: ApprovalCardState) {
-        mutableState.update { it.copy(approvals = it.approvals + (target to card)) }
+        mutableState.update { it.copy(approvals = it.approvals + (target to card)).withHaptic(Haptic.approval(it.approvals[target], card)) }
     }
 
     private suspend fun loadTranscript(sessionId: String) {
@@ -346,9 +350,13 @@ class ChatController(
             )
             if (existing == null) turns += merged else turns[turns.indexOf(existing)] = merged
             current.copy(turns = turns, statusMessage = if (merged.status.isTerminal) null else statusMessage)
+                .withHaptic(Haptic.turn(existing, merged))
         }
         return true
     }
+
+    private fun ChatState.withHaptic(haptic: Haptic?): ChatState =
+        if (haptic == null) this else copy(haptic = HapticTrigger(haptic, (this.haptic?.sequence ?: 0) + 1))
 
     companion object {
         const val UNTRACKED_RUN_REPLY = "The agent run started. Its progress shows in its notification rather than in this conversation."

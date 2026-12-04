@@ -23,10 +23,13 @@ enum class Haptic {
             ApprovalCardState.Open, is ApprovalCardState.Submitting, null -> null
         }
 
-        /** The edge a turn crossed between two snapshots; a repeated snapshot crosses none. */
+        /**
+         * The edge a turn crossed between two snapshots; a repeated snapshot crosses none. A new pending action wins
+         * over the terminal edge because the server parks actions on done quests.
+         */
         fun turn(old: Quest?, new: Quest): Haptic? = when {
-            new.status.isTerminal && old?.status?.isTerminal != true -> if (new.failed) FAILED else FINISHED
             new.pendingAction != null && new.pendingAction != old?.pendingAction -> NEEDS_ATTENTION
+            new.status.isTerminal && old?.status?.isTerminal != true -> if (new.failed) FAILED else FINISHED
             new.status == QuestStatus.RUNNING && old?.status != QuestStatus.RUNNING -> STARTED
             else -> null
         }

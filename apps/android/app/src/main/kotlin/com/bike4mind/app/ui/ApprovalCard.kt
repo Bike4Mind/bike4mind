@@ -1,5 +1,11 @@
 package com.bike4mind.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -54,7 +60,7 @@ fun ApprovalCard(action: PendingAction, state: ApprovalCardState, onRespond: (Pe
     var clipped by remember(action) { mutableStateOf(false) }
 
     OutlinedCard(modifier = Modifier.fillMaxWidth().testTag("message-pending-action")) {
-        Column(modifier = Modifier.padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+        Column(modifier = Modifier.animateContentSize().padding(Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             Text(action.tool, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             action.connector?.let { connector ->
                 Text(
@@ -88,7 +94,11 @@ fun ApprovalCard(action: PendingAction, state: ApprovalCardState, onRespond: (Pe
                 )
                 if (state is ApprovalCardState.Submitting) CircularProgressIndicator(modifier = Modifier.size(Spacing.m))
             }
-            if (state.offersDecision && !lapsed) {
+            AnimatedVisibility(
+                visible = state.offersDecision && !lapsed,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
                     Button(
                         onClick = { onRespond(PendingActionDecision.APPROVE) },

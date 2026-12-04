@@ -64,6 +64,8 @@ class HapticTest {
         assertNull(Haptic.turn(quest(QuestStatus.RUNNING, pendingAction = action), quest(QuestStatus.RUNNING, pendingAction = action)))
         val next = action.copy(requestedAtMs = 2_000)
         assertEquals(Haptic.NEEDS_ATTENTION, Haptic.turn(quest(QuestStatus.RUNNING, pendingAction = action), quest(QuestStatus.RUNNING, pendingAction = next)))
+        assertEquals(Haptic.NEEDS_ATTENTION, Haptic.turn(quest(QuestStatus.RUNNING), quest(QuestStatus.DONE, pendingAction = action)))
+        assertNull(Haptic.turn(quest(QuestStatus.DONE, pendingAction = action), quest(QuestStatus.DONE)))
     }
 
     @Test
