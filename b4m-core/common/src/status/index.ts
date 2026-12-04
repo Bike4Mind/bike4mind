@@ -16,3 +16,4 @@ export * from './registry';
 export * from './schemas.ecosystem';
 export * from './projectEcosystem';
 export { PUBLIC_SNAPSHOT_KEY_PATHS } from './publicKeyPaths';
+export { QA_STATUS_SEARCH_KEYS, statusPathTarget, isPublicStatusPath, type StatusPathTarget } from './statusPaths';
