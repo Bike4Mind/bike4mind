@@ -6,6 +6,7 @@ export * from './envelope';
 export * from './folders';
 export * from './framing';
 export * from './guards';
+export * from './history';
 export * from './methodRequirements';
 export * from './methods';
 export * from './payloads';

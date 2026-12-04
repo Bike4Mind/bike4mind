@@ -2229,7 +2229,7 @@ export function useConversation(
       if (!sessionId || session?.id !== sessionId) return;
       const version = historyVersion.current;
       try {
-        const updated = await window.b4m.chat.setSessionHistory(sessionId, enabled);
+        const updated = await hostChat.setSessionHistory(sessionId, enabled);
         if (!updated) return;
         outdateOpenRead(sessionId);
         if (version !== historyVersion.current) return;

@@ -166,7 +166,11 @@ describe('ChildSessionCards in the thread', () => {
 
     click(container, 'child-session-gone-toggle');
     expect(toggle.textContent).toBe('Hide 2 archived or deleted');
-    const goneRows = [...container.querySelectorAll<HTMLElement>('[data-testid="child-session-gone-list"] [data-testid="child-session-row"]')];
+    const goneRows = [
+      ...container.querySelectorAll<HTMLElement>(
+        '[data-testid="child-session-gone-list"] [data-testid="child-session-row"]'
+      ),
+    ];
     expect(goneRows.map(row => [row.dataset.sessionId, row.dataset.gone])).toEqual(
       expect.arrayContaining([
         ['shelved', 'archived'],

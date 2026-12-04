@@ -162,7 +162,6 @@ import type {
   ModelViewState,
 } from './model3d';
 import type { SimulatorFrame, SimulatorPaneInput, SimulatorViewDevice, SimulatorViewState } from './simulator';
-import type { LocalHistoryResult, LocalHistoryState } from './history';
 import type { OrchestrateMiniPayload } from './orchestrateMini';
 import type { WatchDecision, WatchPreferences, WatchPreferencesPatch, WatchSnapshot } from './watch';
 
@@ -261,11 +260,6 @@ export const IPC_CHANNELS = {
   chatSpawnLocation: 'chat:spawn-location',
   chatListCreationTools: 'chat:list-creation-tools',
   chatSettleLocalModel: 'chat:settle-local-model',
-  chatSetSessionHistory: 'chat:set-session-history',
-  chatSearchHistory: 'chat:search-history',
-  chatClearHistory: 'chat:clear-history',
-  chatHistoryState: 'chat:history-state',
-  chatHistoryChanged: 'chat:history-changed',
   /** The Settings cap on automatic turn extensions; main validates it, see @shared/turnExtensionSetting. */
   chatGetTurnExtensions: 'chat:get-turn-extensions',
   chatSetTurnExtensions: 'chat:set-turn-extensions',
@@ -1034,11 +1028,6 @@ export interface DesktopApi {
     listCreationTools(model: string): Promise<CreationTool[]>;
     /** Device-local only: moves a conversation whose model is not installed to the pick a send would use. */
     settleLocalModel(sessionId: string): Promise<{ session: ChatSessionSummary; notice?: string } | null>;
-    setSessionHistory(sessionId: string, enabled: boolean): Promise<ChatSessionSummary | null>;
-    searchHistory(query: string): Promise<LocalHistoryResult[]>;
-    clearHistory(): Promise<LocalHistoryState>;
-    historyState(): Promise<LocalHistoryState>;
-    onHistoryChanged(listener: () => void): () => void;
     /** How many times a productive turn is carried on past its budget; 0 always stops. */
     getTurnExtensions(): Promise<number>;
     /** Answers with what was saved: anything out of range lands as the default. */

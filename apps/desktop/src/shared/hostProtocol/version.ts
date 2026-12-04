@@ -60,6 +60,9 @@ export const KNOWN_HOST_CAPABILITIES = [
   'skills',
   // fs/createDirectory, gated by the capability alone like sessionActions.
   'folderCreate',
+  // history/state, history/setForSession, history/search and history/clear, and the history/changed
+  // notification; gated by the capability alone. Withdrawn by a host whose index could not open.
+  'history',
 ] as const;
 export type HostCapability = (typeof KNOWN_HOST_CAPABILITIES)[number];
 

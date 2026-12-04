@@ -167,6 +167,22 @@ const methodSamples: Record<HostMethod, { params: unknown; badParams: unknown; r
     badParams: { window: 'last-year' },
     result: { ok: false, error: 'Could not read local model usage.' },
   },
+  'history/state': { params: undefined, badParams: { extra: 1 }, result: { state: { entries: 3 } } },
+  'history/setForSession': {
+    params: { sessionId: 's1', enabled: true },
+    badParams: { sessionId: 's1', enabled: 'true' },
+    result: { summary: null },
+  },
+  'history/search': {
+    params: { query: 'moon', limit: 10 },
+    badParams: { query: 'moon', limit: 101 },
+    result: {
+      results: [
+        { id: 'h1', kind: 'page', sessionId: 's1', title: 'T', url: 'https://x.test/', snippet: 's', capturedAt: 't' },
+      ],
+    },
+  },
+  'history/clear': { params: undefined, badParams: { extra: 1 }, result: { state: { entries: 0 } } },
   'skills/list': {
     params: { scope: { sessionId: 's1' } },
     badParams: { scope: { sessionId: 's1', draftDirectory: '/repo' } },
@@ -249,6 +265,7 @@ const notificationSamples: Record<HostNotificationName, { params: unknown; badPa
     params: { event: { type: 'context-notice', sessionId: 's1', message: 'Budget at 80%', kind: 'run-budget' } },
     badParams: { event: { type: 'context-notice-cleared', sessionId: 's1' } },
   },
+  'history/changed': { params: { state: { entries: 2 } }, badParams: { state: { entries: -1 } } },
   'session/summaryChanged': { params: { summary }, badParams: { summary: null } },
   'session/statusChanged': { params: { event: sessionStatus }, badParams: { event: {} } },
   'session/queueChanged': {
