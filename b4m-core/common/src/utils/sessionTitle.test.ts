@@ -49,6 +49,10 @@ describe('formatSessionTitle (#8960, #9050)', () => {
     );
   });
 
+  it('keeps the word after an inline fence that has no language tag', () => {
+    expect(formatSessionTitle('Explain ```useEffect``` hook')).toBe('Explain useEffect hook');
+  });
+
   it('keeps single-backtick wrapping behavior unchanged', () => {
     expect(formatSessionTitle('`Hello`')).toBe('Hello');
   });

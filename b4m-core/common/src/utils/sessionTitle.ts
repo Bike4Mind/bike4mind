@@ -45,7 +45,7 @@ export function formatSessionTitle(raw: string | undefined | null, maxLength = M
   // with the language tag glued to them: already-persisted names are one line, so
   // the tag has no trailing newline to anchor on.
   title = title
-    .replace(/`{3,}[\w+#.-]*/g, ' ')
+    .replace(/`{3,}(?:[\w+#.-]+(?=\s|$))?/g, ' ')
     .replace(/[\r\n]+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .replace(/^["'*`_\s]+|["'*`_\s]+$/g, '')
