@@ -174,12 +174,12 @@ class ReleaseWorkflowTest(unittest.TestCase):
         build = job('build')
         self.assertIn('--win --publish never', build)
         self.assertIn(
-            "if: matrix.platform == 'mac' && github.event_name != 'pull_request'\n"
+            "if: matrix.platform == 'mac'\n"
             "        run: pnpm --filter @bike4mind/desktop test",
             build,
         )
         self.assertIn(
-            "if: matrix.platform != 'mac' || github.event_name == 'pull_request'\n"
+            "if: matrix.platform != 'mac'\n"
             "        run: pnpm --filter @bike4mind/desktop exec node --test scripts/test_package_local.cjs",
             build,
         )
