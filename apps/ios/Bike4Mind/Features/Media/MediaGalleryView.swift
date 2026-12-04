@@ -61,7 +61,20 @@ private struct GalleryContent: View {
       .onChange(of: tracker.succeededCount) { Task { await model.refresh() } }
       .background(Tokens.Palette.background)
       .navigationTitle("Studio")
-      .navigationBarTitleDisplayMode(.large)
+      // A system large title takes its leading margin from the window edge, so beside the iPad sidebar it sat
+      // flush against the divider; there the title is drawn here instead, with the page's own margin.
+      .navigationBarTitleDisplayMode(services.navigator.usesSidebarLayout ? .inline : .large)
+      .safeAreaInset(edge: .top, spacing: 0) {
+        if services.navigator.usesSidebarLayout {
+          Text("Studio")
+            .font(.largeTitle.bold())
+            .accessibilityAddTraits(.isHeader)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Tokens.Spacing.l)
+            .padding(.bottom, Tokens.Spacing.s)
+            .background(Tokens.Palette.background)
+        }
+      }
       .toolbar { ToolbarItem(placement: .principal) { filter } }
       .navigationDestination(item: $openItem) { item in
         MediaDetailView(item: item, api: services.media)
