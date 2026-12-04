@@ -14,11 +14,11 @@ const read = (rel: string) => readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 const VPC_CIDR = '10.20.0.0/16';
 
 // Mirrors the args SST builds for the NAT security group before the transform runs.
-function sstNatSecurityGroupArgs() {
+function sstNatSecurityGroupArgs(): aws.ec2.SecurityGroupArgs {
   const egress = [{ protocol: '-1', fromPort: 0, toPort: 0, cidrBlocks: ['0.0.0.0/0'] }];
   return {
     vpcId: 'vpc-example',
-    ingress: [{ protocol: '-1', fromPort: 0, toPort: 0, cidrBlocks: ['0.0.0.0/0'] }] as unknown,
+    ingress: [{ protocol: '-1', fromPort: 0, toPort: 0, cidrBlocks: ['0.0.0.0/0'] }],
     egress,
     tags: { 'sst:is-nat-sg': 'true' },
   };
@@ -54,14 +54,14 @@ describe('restrictNatIngressToVpc', () => {
     ['undefined', undefined],
     ['empty', []],
   ])('sets the VPC-only rule when the incoming ingress is %s', (_label, ingress) => {
-    const args: { ingress?: unknown } = { ingress };
+    const args: aws.ec2.SecurityGroupArgs = { ingress };
     restrictNatIngressToVpc(args, VPC_CIDR);
     expect(args.ingress).toEqual([{ protocol: '-1', fromPort: 0, toPort: 0, cidrBlocks: [VPC_CIDR] }]);
   });
 
   it('passes a non-string CIDR (a Pulumi Output) through as-is', () => {
-    const output = { apply: () => undefined };
-    const args: { ingress?: unknown } = {};
+    const output = { apply: () => undefined } as unknown as $util.Output<string>;
+    const args: aws.ec2.SecurityGroupArgs = {};
     restrictNatIngressToVpc(args, output);
     expect((args.ingress as Array<{ cidrBlocks: unknown[] }>)[0].cidrBlocks[0]).toBe(output);
   });
