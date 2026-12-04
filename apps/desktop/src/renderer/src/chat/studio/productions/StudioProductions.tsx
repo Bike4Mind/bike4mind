@@ -45,6 +45,7 @@ import {
 import type { AutosaveStatus } from './useAutosave';
 import type { FieldSaveStatus } from './useFieldAutosave';
 import { NewProductionMenu } from './NewProductionMenu';
+import { ProductStoryDraft } from './ProductStoryDraft';
 import { ProductsStrip } from './ProductsStrip';
 import { useMarketing, type MarketingAct } from './useMarketing';
 
@@ -668,6 +669,8 @@ function ProductionEditor({
   onOpenInChat,
   directorRunning = false,
   initialDirectSessionId,
+  marketing,
+  onDecided,
 }: {
   api: ProductionsApi & ProductionsEditingApi;
   id: string;
@@ -681,6 +684,9 @@ function ProductionEditor({
   directorRunning?: boolean;
   /** The production's existing directed session, shown beside the editor when it opens. */
   initialDirectSessionId?: string;
+  /** Passed only while the product-marketing experiment is on; a product story is read-only without it. */
+  marketing?: MarketingApi;
+  onDecided?: () => void;
 }) {
   const production = useProduction(api, id);
   const { detail, refresh } = production;
@@ -863,6 +869,14 @@ function ProductionEditor({
         <Stack alignItems="center" sx={{ mt: 6 }}>
           <CircularProgress size="sm" />
         </Stack>
+      </Stack>
+    );
+  }
+  if (detail.template === 'product_story') {
+    return (
+      <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto' }} data-testid="studio-production-editor">
+        {renderHeader(null)}
+        <ProductStoryDraft detail={detail} productions={api} marketing={marketing} onDecided={onDecided} />
       </Stack>
     );
   }
@@ -1071,6 +1085,12 @@ export function StudioProductions({
           onOpenInChat={onOpenInChat}
           directorRunning={directingProductionIds?.has(openId) ?? false}
           initialDirectSessionId={directedSessions?.get(openId)}
+          marketing={marketing}
+          onDecided={() => {
+            // The list is unmounted while a draft is open, so its drafts-waiting watcher misses the decision.
+            list.refresh();
+            needsReviewList.refresh();
+          }}
         />
       ) : marketing ? (
         <MarketingProductionsList

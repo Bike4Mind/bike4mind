@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MarketingApi, MarketingProduct, MarketingState } from '@shared/marketing';
-import type { ProductionSummary, ProductionsApi, ProductionsResult } from '@shared/productions';
+import type { ProductionDetail, ProductionSummary, ProductionsApi, ProductionsResult } from '@shared/productions';
 import { StudioProductions } from './StudioProductions';
 
 window.matchMedia ??= ((query: string) => ({
@@ -361,6 +361,45 @@ describe('StudioProductions with product marketing', () => {
       await openDialog();
       expect(el('studio-productions-from-product-run-btn').hasAttribute('disabled')).toBe(true);
       expect(el('studio-productions-from-product-blocked').textContent).toContain('Another run is in progress');
+    });
+  });
+  describe('a product story draft', () => {
+    const DRAFT_ID = 'b'.repeat(24);
+    const storyDetail = (): ProductionDetail => ({
+      ...summary(DRAFT_ID, 'Draft one', true),
+      durationMs: 18_000,
+      outputs: [],
+      videoTracks: [],
+      otherClipCount: 0,
+      deliverables: [{ aspectRatio: '9:16', fileId: 'a'.repeat(24), durationMs: 18_000 }],
+    });
+    const storyApi = () => ({
+      ...fakeProductionsApi(),
+      get: vi.fn(async () => ok(storyDetail())),
+      media: vi.fn(async () => ok({ url: 'b4m-media://clip', mimeType: 'video/mp4' })),
+    });
+
+    it('opens as the draft view and reloads both lists after a decision', async () => {
+      const api = storyApi();
+      const marketing = fakeMarketing(marketingState(), {
+        decide: vi.fn(async () => ({ ok: true as const, value: { folder: '/Users/test/Downloads/Acme Notes' } })),
+      });
+      await mount(api, marketing);
+      await click(`studio-productions-row-${DRAFT_ID}`);
+      expect(find('product-draft-player-9x16')).not.toBeNull();
+      expect(find('studio-production-clips')).toBeNull();
+      const listCalls = api.list.mock.calls.length;
+      await click('product-draft-approve');
+      expect(marketing.decide).toHaveBeenCalledWith({ productionId: DRAFT_ID, decision: 'approve' });
+      expect(api.list.mock.calls.length).toBe(listCalls + 2);
+    });
+
+    it('is read-only without the experiment', async () => {
+      const api = storyApi();
+      await mount(api);
+      await click(`studio-productions-row-${DRAFT_ID}`);
+      expect(find('product-draft-player-9x16')).not.toBeNull();
+      expect(find('product-draft-approve')).toBeNull();
     });
   });
 });
