@@ -11,10 +11,6 @@ public enum BrandTokens {
     public static let accent = BrandColorPair(
       light: BrandRGBA(0x0B6BCB), dark: BrandRGBA(0x61AFEF))
 
-    /// Glyph on the send button fill (web Joy solid white light; dark is background.body, see apps/client/app/components/Session/SessionBottom/composerActionSx.ts).
-    public static let sendButtonGlyph = BrandColorPair(
-      light: BrandRGBA(0xFFFFFF), dark: BrandRGBA(0x0E1214))
-
     /// Screen background (web background.body).
     public static let backgroundBody = BrandColorPair(
       light: BrandRGBA(0xFBFCFE), dark: BrandRGBA(0x0E1214))
@@ -62,6 +58,10 @@ public enum BrandTokens {
     /// Send button fill (web primary solidBg light; dark is the accent, see apps/client/app/components/Session/SessionBottom/composerActionSx.ts).
     public static let sendButton = BrandColorPair(
       light: BrandRGBA(0x0066C1), dark: BrandRGBA(0x61AFEF))
+
+    /// Glyph on the send button fill (web Joy solid white light; dark is background.body, see apps/client/app/components/Session/SessionBottom/composerActionSx.ts).
+    public static let sendButtonGlyph = BrandColorPair(
+      light: BrandRGBA(0xFFFFFF), dark: BrandRGBA(0x0E1214))
 
     /// Code panel fill inside a reply (web reading.surface).
     public static let codeSurface = BrandColorPair(

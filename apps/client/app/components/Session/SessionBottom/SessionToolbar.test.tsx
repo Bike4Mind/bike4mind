@@ -345,7 +345,7 @@ describe('SessionToolbar - dark send button fill', () => {
     expect(color()).toBe('var(--joy-palette-background-body)');
     unmount();
     render(<SessionToolbar {...baseProps} chatInputValue="hello" />, { wrapper: ModeWrapper('light') });
-    expect(color()).not.toBe('var(--joy-palette-background-body)');
+    expect(color()).toBe('var(--variant-solidColor, var(--joy-palette-primary-solidColor, #FFFFFF))');
   });
 
   it('keeps the disabled glyph on Joy solid disabled color in dark mode', () => {
@@ -366,6 +366,11 @@ describe('SessionToolbar - dark send button fill', () => {
     expect(css).toMatch(
       new RegExp(
         `\\.${cls}:not\\(:disabled\\) \\.MuiCircularProgress-root\\s*\\{[^}]*--CircularProgress-progressColor:\\s*var\\(--joy-palette-background-body\\)`
+      )
+    );
+    expect(css).toMatch(
+      new RegExp(
+        `\\.${cls}:not\\(:disabled\\) \\.MuiCircularProgress-root\\s*\\{[^}]*--CircularProgress-trackColor:\\s*transparent`
       )
     );
   });
