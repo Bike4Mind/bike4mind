@@ -17,6 +17,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -45,13 +47,20 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val NEW_CHAT = ""
 
-/** Choose New chat or a recent chat, add a message, send. Sending only queues; CaptureWorker delivers. */
+/** How long the sent acknowledgement stays up before the sheet closes, in ms. */
+private const val SENT_ACK_MS = 1_500L
+
+/**
+ * Choose New chat or a recent chat, add a message, send. Sending only queues; CaptureWorker delivers. [onQueued] runs
+ * as soon as the job is queued, then a Snackbar acknowledges it briefly before [onDone] closes the sheet.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ShareScreen(app: B4MApplication, content: SharedContent, onSent: () -> Unit, onOpenApp: () -> Unit, onCancel: () -> Unit) {
+fun ShareScreen(app: B4MApplication, content: SharedContent, onQueued: () -> Unit, onDone: () -> Unit, onOpenApp: () -> Unit, onCancel: () -> Unit) {
     val graph = app.graph.collectAsStateWithLifecycle().value ?: return
     val signedIn by graph.session.isSignedIn.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -62,6 +71,8 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onSent: () -> Unit,
     var note by rememberSaveable { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var readFailed by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val sentMessage = stringResource(R.string.share_sending)
     val attached = stringResource(R.string.capture_attached_message, content.files.joinToString(", ") { it.name })
 
     LaunchedEffect(graph) {
@@ -80,6 +91,7 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onSent: () -> Unit,
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar, Modifier.testTag("share-sent-snackbar")) },
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.share_title)) },
@@ -108,13 +120,16 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onSent: () -> Unit,
                             scope.launch {
                                 try {
                                     withContext(Dispatchers.IO) { graph.capture.enqueue(destination, message, content.files) }
-                                    onSent()
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (error: Exception) {
                                     sending = false
                                     readFailed = true
+                                    return@launch
                                 }
+                                onQueued()
+                                withTimeoutOrNull(SENT_ACK_MS) { snackbar.showSnackbar(sentMessage) }
+                                onDone()
                             }
                         },
                     ) { Text(stringResource(R.string.share_send)) }
