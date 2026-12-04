@@ -391,6 +391,17 @@ export const VIEW_REGISTRY: NavigableView[] = [
     requiresAdmin: true,
   },
   {
+    id: 'admin.status_page',
+    section: 'admin',
+    label: 'Status page',
+    description:
+      'Run the public status page: declare and update incidents, schedule maintenance, pin or suppress component states, preview and publish the public files',
+    navigationType: 'tab',
+    target: '86', // AdminTab.StatusPage
+    keywords: ['status page', 'incident', 'outage', 'maintenance', 'uptime', 'components', 'publish status'],
+    requiresAdmin: true,
+  },
+  {
     id: 'admin.llm_dashboard',
     section: 'admin',
     label: 'Models',

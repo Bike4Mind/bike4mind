@@ -38,6 +38,7 @@ import {
   ADMIN_FEEDBACK_TAB_SLUG,
   ADMIN_MODERATION_INCIDENTS_TAB_SLUG,
   ADMIN_SHADOW_DETECTIONS_TAB_SLUG,
+  ADMIN_STATUS_PAGE_TAB_SLUG,
   ADMIN_TAB_PARAM,
   ADMIN_USERS_TAB_SLUG,
   ADMIN_SETTINGS_SECTION_PARAM,
@@ -48,6 +49,11 @@ import {
   MODERATION_INCIDENT_ID_PARAM,
   type AuditLogFilters,
 } from '@bike4mind/common';
+import {
+  STATUS_PAGE_SEARCH_PARSERS,
+  STATUS_PAGE_TAB_PARAMS,
+  type StatusPageSearch,
+} from './StatusPage/statusPageSearch';
 import { optionalStringSearchValue } from '@client/app/utils/optionalStringSearchValue';
 import { parseObjectId } from './adminSearchValues';
 import { FEEDBACK_SEARCH_PARSERS, FEEDBACK_TAB_PARAMS, type FeedbackSearch } from './Feedback/feedbackTabSearch';
@@ -165,6 +171,7 @@ export const ADMIN_TAB_PARAMS = {
   [MODELS_TAB_SLUG]: MODELS_TAB_PARAMS,
   [ADMIN_DLQ_REPLAY_TAB_SLUG]: DLQ_TAB_PARAMS,
   [ADMIN_INTEGRATION_HEALTH_TAB_SLUG]: INTEGRATION_HEALTH_TAB_PARAMS,
+  [ADMIN_STATUS_PAGE_TAB_SLUG]: STATUS_PAGE_TAB_PARAMS,
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 type AdminTabParam = (typeof ADMIN_TAB_PARAMS)[keyof typeof ADMIN_TAB_PARAMS][number];
@@ -188,7 +195,8 @@ type TypedAdminSearch = UsersSearch &
   SecurityDashboardSearch &
   InviteCenterSearch &
   ModelsSearch &
-  CreditTabSearch;
+  CreditTabSearch &
+  StatusPageSearch;
 
 /** Params with a typed parser; every other registered param is an optional string. */
 export type AdminSearch = Partial<Record<Exclude<AdminSearchParam, keyof TypedAdminSearch>, string>> & TypedAdminSearch;
@@ -208,6 +216,7 @@ const TYPED_PARAM_PARSERS: ReadonlyMap<string, (value: unknown, search: Record<s
     ...INVITE_CENTER_SEARCH_PARSERS,
     ...MODELS_SEARCH_PARSERS,
     ...CREDIT_TAB_SEARCH_PARSERS,
+    ...STATUS_PAGE_SEARCH_PARSERS,
     ...RECORD_ID_SEARCH_PARSERS,
   })
 );

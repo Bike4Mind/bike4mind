@@ -21,6 +21,7 @@ export const ADMIN_ACTION_COUNT_KEYS = [
   'sreAgent',
   'feedback',
   'deadLetters',
+  'statusPage',
 ] as const;
 
 export type AdminActionCountKey = (typeof ADMIN_ACTION_COUNT_KEYS)[number];
@@ -50,6 +51,7 @@ export const ADMIN_ACTION_COUNT_LABELS: Record<AdminActionCountKey, string> = {
   sreAgent: 'failed SRE fixes',
   feedback: 'new feedback items',
   deadLetters: 'dead-letter messages',
+  statusPage: 'auto-drafted incidents to review',
 };
 
 /** "99+" once a count reaches the cap, so a huge backlog never widens the sidebar. */

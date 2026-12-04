@@ -57,6 +57,7 @@ const SpacesTab = dynamic(() => import('./Spaces/SpacesTab'), { ssr: false });
 const AiOperationsTab = dynamic(() => import('./AiOperationsTab'), { ssr: false });
 
 const WebhookAuditLogsTab = dynamic(() => import('./WebhookAuditLogs'), { ssr: false });
+const AdminStatusPageTab = dynamic(() => import('./StatusPage/AdminStatusPageTab'), { ssr: false });
 const AuditLogTab = dynamic(() => import('./AuditLog'), { ssr: false });
 const AccessReviewTab = dynamic(() => import('./AccessReview'), { ssr: false });
 const SpendExplorerTab = dynamic(() => import('./SpendExplorer'), { ssr: false });
@@ -296,6 +297,7 @@ const AdminPage = ({ enableUserMigration }: AdminPageProps) => {
           <TabPanel value={AdminTab.SystemHealth}>
             {activeTab === AdminTab.SystemHealth && <AdminSystemHealthTab />}
           </TabPanel>
+          <TabPanel value={AdminTab.StatusPage}>{activeTab === AdminTab.StatusPage && <AdminStatusPageTab />}</TabPanel>
           <TabPanel value={AdminTab.SlackWorkspaces}>
             {activeTab === AdminTab.SlackWorkspaces && <SlackWorkspacesTab />}
           </TabPanel>

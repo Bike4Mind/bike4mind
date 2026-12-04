@@ -18,6 +18,12 @@ describe('admin sidebar <-> VIEW_REGISTRY parity', () => {
       heldGrants: 'open',
     });
   });
+  it('resolves the status page view to its tab slug', () => {
+    const view = VIEW_REGISTRY.find(entry => entry.id === 'admin.status_page');
+    expect(view?.target).toBe(String(AdminTab.StatusPage));
+    expect(adminTabLinkSearch(AdminTab.StatusPage)).toEqual({ tab: 'status-page' });
+  });
+
   it('registers every sidebar tab as an admin tab view', () => {
     const registeredTargets = new Set(adminTabViews.map(view => view.target));
     const missing = sidebarTabs.filter(tab => !registeredTargets.has(String(tab))).map(tab => AdminTab[tab]);

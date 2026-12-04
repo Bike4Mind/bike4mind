@@ -339,4 +339,19 @@ export const OPERATIONS_GUIDE: readonly AdminGuideEntry[] = [
     ],
     keywords: ['packages', 'libraries', 'versions', 'third-party services', 'tech stack'],
   },
+  {
+    id: 'status-page',
+    title: 'Status page',
+    summary:
+      'Runs the public status page: declare and update incidents, schedule maintenance, pin or suppress a component state, preview the public files and publish them. Reading needs support:read or status:manage; changes need status:manage.',
+    views: ['admin.status_page'],
+    settings: [],
+    howTo: [
+      'Open Status page. The Components view lists every component with its automatic state and any pin or suppression. Open a row for probe history; Pin, Suppress, Clear, Edit component and Correct history sit in its menu.',
+      'Click New incident (or Schedule maintenance), pick a template, fill every placeholder and save the draft, then Publish. Warnings from the text check need an acknowledgement before the update goes out.',
+      'In the Incidents view, open an incident to post an update, resolve, reopen, add an internal note or attach a postmortem. Retracting is for full administrators.',
+      'The Preview view shows the exact public files a publish would write and what changed. Publish now writes them.',
+    ],
+    keywords: ['status', 'incident', 'outage', 'maintenance', 'uptime', 'public status', 'declare incident'],
+  },
 ];

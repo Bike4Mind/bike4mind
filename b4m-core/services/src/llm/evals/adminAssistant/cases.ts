@@ -232,6 +232,20 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     expect: ['\\bqueues?\\b', '\\b(?:fail|failed|failure)'],
   },
   {
+    id: 'where-status-page',
+    category: 'where-is',
+    question: 'Where do I declare an incident or schedule maintenance on the public status page?',
+    expectViewIds: ['admin.status_page'],
+  },
+  {
+    id: 'what-status-page',
+    category: 'what-is',
+    question: 'What does the Status page tab do?',
+    expectViewIds: ['admin.status_page'],
+    expectTools: ['admin_search_guide'],
+    expect: ['\\bincidents?\\b', '\\b(?:publish|public|maintenance|components?)\\b'],
+  },
+  {
     id: 'what-held-grants',
     category: 'what-is',
     question: 'What are held signup grants?',

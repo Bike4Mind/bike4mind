@@ -97,6 +97,11 @@ export const ADMIN_REASON_PRESETS = {
   signupGrantRelease: ['Goodwill grant', 'Support request', 'Verified customer', 'Internal testing'],
   bulkUserAction: ['Spam or bot account', 'Terms of service violation', 'Billing correction', 'Account cleanup'],
   bulkAbuseResponse: ['Spam or bot cohort', 'Credit farming', 'Disposable email domain', 'Coordinated signup abuse'],
+  statusComponentOverride: ['Probe is reporting falsely', 'Confirmed impact on users', 'Planned work', 'Vendor issue'],
+  statusComponentClear: ['Probe is accurate again', 'Planned work finished', 'Applied in error'],
+  statusComponentEdit: ['Wording correction', 'Reordered for readers', 'Component renamed'],
+  statusHistoryCorrection: ['Probe outage, not a service outage', 'Monitoring gap', 'Check was misconfigured'],
+  statusIncidentRetract: ['Declared in error', 'Duplicate of another incident', 'Test entry'],
   compChange: ['Pilot or trial ended', 'Granted in error', 'Customer request', 'Account cleanup'],
   subscriptionSync: [
     'Webhook missed or failed',

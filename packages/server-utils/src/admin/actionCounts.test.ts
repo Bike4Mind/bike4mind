@@ -15,6 +15,8 @@ const m = vi.hoisted(() => ({
   countPendingSuggestions: vi.fn(),
   countFailed: vi.fn(),
   countNewFeedback: vi.fn(),
+  countStatusIncidents: vi.fn(),
+  statusMaxTime: vi.fn(),
   getQueueAttributes: vi.fn(),
   getDlqRegistry: vi.fn(),
   loggerError: vi.fn(),
@@ -38,6 +40,14 @@ vi.mock('@bike4mind/database', () => ({
   sreErrorTrackingRepository: { countFailed: m.countFailed },
   countNewFeedback: m.countNewFeedback,
   oldestNewFeedbackAt: vi.fn(),
+  StatusIncident: {
+    countDocuments: (...args: unknown[]) => ({
+      maxTimeMS: (ms: number) => {
+        m.statusMaxTime(ms);
+        return { exec: () => m.countStatusIncidents(...args) };
+      },
+    }),
+  },
 }));
 vi.mock('@bike4mind/observability', () => ({ Logger: { error: m.loggerError } }));
 vi.mock('../utils/dlqRegistry', () => ({
@@ -78,6 +88,7 @@ beforeEach(() => {
     m.countPendingSuggestions,
     m.countFailed,
     m.countNewFeedback,
+    m.countStatusIncidents,
   ]) {
     fn.mockResolvedValue(1);
   }
@@ -121,6 +132,7 @@ describe('computeAdminActionCounts access gating', () => {
       'publishedPages',
       'signupDomainHolds',
       'signupRiskReview',
+      'statusPage',
       'unreviewedAudit',
     ]);
   });
@@ -186,6 +198,7 @@ describe('computeAdminActionCounts failures and caps', () => {
     expect(m.countPendingSuggestions).toHaveBeenCalledWith(limit);
     expect(m.countFailed).toHaveBeenCalledWith(limit);
     expect(m.countNewFeedback).toHaveBeenCalledWith(limit);
+    expect(m.countStatusIncidents).toHaveBeenCalledWith(expect.anything(), limit);
   });
 
   it('uses the capped unreviewed audit count', async () => {
@@ -195,6 +208,51 @@ describe('computeAdminActionCounts failures and caps', () => {
 
     expect(counts.unreviewedAudit).toBe(ADMIN_ACTION_COUNT_CAP);
     expect(m.countUnreviewed).toHaveBeenCalledWith({ viewerUserId: 'admin' }, { limit: ADMIN_ACTION_COUNT_CAP });
+  });
+});
+
+describe('statusPage count', () => {
+  const statusManager = { id: 's', isAdmin: false, adminPermissions: ['status:manage'] };
+  const supportReader = { id: 'r', isAdmin: false, adminPermissions: ['support:read'] };
+
+  it('counts unpublished auto-drafts', async () => {
+    m.countStatusIncidents.mockResolvedValue(2);
+
+    const counts = await computeAdminActionCounts(statusManager, 's', NOW);
+
+    expect(counts.statusPage).toBe(2);
+    expect(m.statusMaxTime).toHaveBeenCalledWith(5000);
+    expect(m.countStatusIncidents).toHaveBeenCalledWith(
+      { published: false, source: 'auto_draft', retracted: { $exists: false } },
+      { limit: ADMIN_ACTION_COUNT_CAP }
+    );
+  });
+
+  it('leaves security-classified drafts out for a reader without status:manage', async () => {
+    await computeAdminActionCounts(supportReader, 'r', NOW);
+
+    expect(m.countStatusIncidents).toHaveBeenCalledWith(
+      expect.objectContaining({ classification: { $ne: 'security' } }),
+      expect.anything()
+    );
+  });
+
+  it('stops at the cap', async () => {
+    m.countStatusIncidents.mockResolvedValue(ADMIN_ACTION_COUNT_CAP);
+
+    const counts = await computeAdminActionCounts(fullAdmin, 'admin', NOW);
+
+    expect(counts.statusPage).toBe(ADMIN_ACTION_COUNT_CAP);
+  });
+
+  it('is hidden from an admin who holds neither permission', async () => {
+    const counts = await computeAdminActionCounts(
+      { id: 'd', isAdmin: false, adminPermissions: ['settings:manage'] },
+      'd',
+      NOW
+    );
+
+    expect(counts).not.toHaveProperty('statusPage');
   });
 });
 

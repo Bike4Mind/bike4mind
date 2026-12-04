@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   ADMIN_AUDIT_LOG_TAB_SLUG,
+  ADMIN_STATUS_PAGE_TAB_SLUG,
   AUDIT_ENTRY_ID_PARAM,
   FEEDBACK_ID_PARAM,
   MODERATION_INCIDENT_ID_PARAM,
@@ -392,6 +393,38 @@ describe('Security tab params', () => {
     expect(switched.securityView).toBeUndefined();
     expect(switched.securityScan).toBeUndefined();
     expect(switched.securityRange).toBeUndefined();
+  });
+});
+
+describe('Status page tab params', () => {
+  const statusSearch = {
+    tab: ADMIN_STATUS_PAGE_TAB_SLUG,
+    statusView: 'incidents',
+    statusIncident: 'abcde12345',
+    statusComponent: 'alpha-service',
+  };
+
+  it('registers the view, incident and component params on the status page tab only', () => {
+    expect(ADMIN_TAB_PARAMS[ADMIN_STATUS_PAGE_TAB_SLUG]).toEqual(['statusView', 'statusIncident', 'statusComponent']);
+    const owners = Object.entries(ADMIN_TAB_PARAMS).filter(([, params]) =>
+      (params as readonly string[]).includes('statusView')
+    );
+    expect(owners.map(([slug]) => slug)).toEqual([ADMIN_STATUS_PAGE_TAB_SLUG]);
+  });
+
+  it('coerces each param in validateSearch and drops invalid ones', () => {
+    expect(parseAdminSearch(statusSearch)).toMatchObject(statusSearch);
+    expect(
+      parseAdminSearch({ statusView: 'database', statusIncident: '../etc', statusComponent: 'A B' })
+    ).toMatchObject({ statusView: undefined, statusIncident: undefined, statusComponent: undefined });
+  });
+
+  it('keeps them on the status page tab and drops them on a switch away', () => {
+    expect(adminSearchForTab(statusSearch, ADMIN_STATUS_PAGE_TAB_SLUG)).toMatchObject(statusSearch);
+    const switched = adminSearchForTab(statusSearch, 'users');
+    expect(switched.statusView).toBeUndefined();
+    expect(switched.statusIncident).toBeUndefined();
+    expect(switched.statusComponent).toBeUndefined();
   });
 });
 

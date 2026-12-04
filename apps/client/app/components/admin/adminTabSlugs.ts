@@ -1,5 +1,6 @@
 import {
   ADMIN_AUDIT_LOG_TAB_SLUG,
+  ADMIN_STATUS_PAGE_TAB_SLUG,
   ADMIN_DLQ_REPLAY_TAB_SLUG,
   ADMIN_FEEDBACK_TAB_SLUG,
   ADMIN_MODERATION_INCIDENTS_TAB_SLUG,
@@ -73,6 +74,7 @@ const ADMIN_TAB_TO_SLUG: Readonly<Record<Exclude<AdminTab, RetiredTab>, string>>
   [AdminTab.EmailVerification]: 'email-verification',
   [AdminTab.Team]: 'team',
   [AdminTab.SystemHealth]: 'system-health',
+  [AdminTab.StatusPage]: ADMIN_STATUS_PAGE_TAB_SLUG,
   [AdminTab.SlackWorkspaces]: 'slack-workspaces',
   [AdminTab.ToolDefinitions]: 'tool-definitions',
   [AdminTab.WhatsNewModals]: 'whats-new-modals',

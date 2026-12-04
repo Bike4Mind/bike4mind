@@ -3,6 +3,7 @@ import {
   isFullAdmin,
   meetsAdminPermissionRequirement,
   MODERATION_PAGE_READ,
+  STATUS_PAGE_READ,
   SETTINGS_PAGE_READ,
   CREDITS_PAGE_READ,
   type AdminPermissionRequirement,
@@ -68,6 +69,9 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   // and gate themselves inside the tab (AdminPermissionAction).
   [AdminTab.SecurityDashboard]: 'support:read',
   [AdminTab.RapidReply]: 'support:read',
+
+  // Read-only for support:read; every status route declares STATUS_PAGE_READ for GET and each write gates itself in the tab.
+  [AdminTab.StatusPage]: STATUS_PAGE_READ,
 
   // Read-only for support:read: the roles routes' GET declares it. Creating, editing and deleting
   // are full-admin only, so the tab hides those controls from a delegate.

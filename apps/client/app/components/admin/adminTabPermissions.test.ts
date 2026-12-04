@@ -6,6 +6,7 @@ import {
   meetsAdminPermissionRequirement,
   MODERATION_PAGE_READ,
   SETTINGS_PAGE_READ,
+  STATUS_PAGE_READ,
   type AdminPermissionRequirement,
 } from '@bike4mind/common';
 import { AdminTab, SIDEBAR_SECTIONS } from './adminSidebarConfig';
@@ -63,6 +64,14 @@ describe('canOpenAdminTab', () => {
     expect(canOpenAdminTab(delegate('support:read'), AdminTab.Roles)).toBe(true);
     expect(canOpenAdminTab(delegate('settings:manage'), AdminTab.Roles)).toBe(false);
     expect(canOpenAdminTab(delegate('credits:adjust', 'users:moderate'), AdminTab.Roles)).toBe(false);
+  });
+
+  it('opens Status page to a delegate holding support:read or status:manage and to no other delegate', () => {
+    expect(canOpenAdminTab(delegate('support:read'), AdminTab.StatusPage)).toBe(true);
+    expect(canOpenAdminTab(delegate('status:manage'), AdminTab.StatusPage)).toBe(true);
+    expect(canOpenAdminTab(delegate('settings:manage', 'users:moderate'), AdminTab.StatusPage)).toBe(false);
+    expect(canOpenAdminTab({ isAdmin: false, adminPermissions: [] }, AdminTab.StatusPage)).toBe(false);
+    expect(DELEGATED_ADMIN_TAB_PERMISSIONS[AdminTab.StatusPage]).toBe(STATUS_PAGE_READ);
   });
 
   it('opens Models to a delegate holding support:read and to no other delegate', () => {
@@ -126,6 +135,7 @@ const NAMED_REQUIREMENTS: Record<string, AdminPermissionRequirement> = {
   SETTINGS_PAGE_READ,
   MODERATION_PAGE_READ,
   CREDITS_PAGE_READ,
+  STATUS_PAGE_READ,
 };
 
 const routeSource = (route: string) => readFileSync(path.join(PAGES_API, route), 'utf8');
@@ -207,6 +217,18 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
       'POST admin/system-health/test-database.ts',
       'POST admin/system-health/test-email.ts',
       'POST admin/system-health/test-oauth.ts',
+    ],
+  ],
+  [
+    AdminTab.StatusPage,
+    [
+      'GET admin/status-page/overview.ts',
+      'GET admin/status-page/components/index.ts',
+      'GET admin/status-page/components/[slug].ts',
+      'GET admin/status-page/incidents/index.ts',
+      'GET admin/status-page/incidents/[id]/index.ts',
+      'GET admin/status-page/probes/[probeKey].ts',
+      'GET admin/status-page/preview.ts',
     ],
   ],
   [AdminTab.IdentityProviders, ['GET admin/identity-providers/index.ts', 'GET admin/identity-providers/[id].ts']],

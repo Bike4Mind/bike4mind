@@ -4,6 +4,7 @@ import {
   isFullAdmin,
   meetsAdminPermissionRequirement,
   MODERATION_PAGE_READ,
+  STATUS_PAGE_READ,
   type AdminPermissionId,
 } from '@bike4mind/common';
 import {
@@ -15,6 +16,7 @@ import {
   signupDomainHoldListRepository,
   signupGrantReleaseRepository,
   sreErrorTrackingRepository,
+  StatusIncident,
   stripeDisputeRepository,
   subscriberRepository,
   userRepository,
@@ -146,6 +148,17 @@ const countLikelyAbuseDetections = async ({ now, cap }: AdminActionCountContext)
 const decidablePermissions = (viewer: AdminActionCountViewer): AdminPermissionId[] =>
   ADMIN_PERMISSIONS.filter(permission => hasAdminPermission(viewer, permission));
 
+/** Unpublished auto-drafts. A security-classified draft counts only for readers who may see it. */
+const countStatusPageItems = ({ viewer, cap }: AdminActionCountContext): Promise<number> => {
+  const draftScope = hasAdminPermission(viewer, 'status:manage') ? {} : { classification: { $ne: 'security' } };
+  return StatusIncident.countDocuments(
+    { published: false, source: 'auto_draft', retracted: { $exists: false }, ...draftScope },
+    { limit: cap }
+  )
+    .maxTimeMS(5000)
+    .exec();
+};
+
 export const ADMIN_ACTION_COUNTERS: Record<AdminActionCountKey, AdminActionCounter> = {
   waitingSubscribers: {
     access: 'credits:adjust',
@@ -217,6 +230,10 @@ export const ADMIN_ACTION_COUNTERS: Record<AdminActionCountKey, AdminActionCount
   deadLetters: {
     access: 'support:read',
     count: countDeadLetters,
+  },
+  statusPage: {
+    access: STATUS_PAGE_READ,
+    count: countStatusPageItems,
   },
 };
 

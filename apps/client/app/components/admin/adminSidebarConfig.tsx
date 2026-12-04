@@ -42,6 +42,7 @@ import {
   LayoutDashboard,
   LifeBuoy,
   Lock,
+  Radio,
   MailCheck,
   Megaphone,
   MessageSquare,
@@ -159,6 +160,7 @@ export enum AdminTab {
   SpendMonitor = 83,
   TextModerationReview = 84,
   Spaces = 85,
+  StatusPage = 86,
 }
 
 /**
@@ -241,6 +243,7 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
       { Icon: LayoutDashboard, tab: AdminTab.Dashboard, label: 'Dashboard', testid: 'admin-dashboard-tab-btn' },
       { Icon: ChartLine, tab: AdminTab.Analytics, label: 'Analytics' },
       { Icon: HeartPulse, tab: AdminTab.SystemHealth, label: 'System health' },
+      { Icon: Radio, tab: AdminTab.StatusPage, label: 'Status page', badge: 'statusPage' },
       { Icon: Activity, tab: AdminTab.EventMetrics, label: 'Event metrics' },
       { Icon: LifeBuoy, tab: AdminTab.HelpAnalytics, label: 'Help analytics', testid: 'admin-help-analytics-btn' },
     ],
