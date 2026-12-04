@@ -12,13 +12,13 @@ import LakeFollowButton from '@client/app/components/datalake/LakeFollowButton';
 import { isBuiltInLake, lakeVisibilityLabel } from '@client/app/components/datalake/lakeVisibility';
 import DataLakeViewer from '../DataLakeViewer';
 import { DataLakeProposalsPanel } from '../DataLakeProposalsPanel';
-import { DataLakeSettingsModal } from '../DataLakeSettingsModal';
 import { toEditableLake } from './toEditableLake';
 import { STATUS_LABEL } from '../LakeConfigHistorySection';
 import { LAKE_PAGE_TAB_LABELS, type LakePageTab } from './lakePageSearch';
 import { useLakeProposalsPanelProps } from './useLakeProposalsPanelProps';
 import { useLakeResearchData } from './useLakeResearchData';
 import LakeFeed from './LakeFeed';
+import LakeSettingsSheet from './LakeSettingsSheet';
 
 const isNotFound = (error: unknown) =>
   isAxiosError(error) && (error.response?.status === 404 || error.response?.status === 403);
@@ -91,8 +91,8 @@ export default function LakePage({
   const activeTab: LakePageTab =
     (requestedTab === 'decisions' && !showDecisions) || (requestedTab === 'new' && !showNew) ? 'knows' : requestedTab;
 
-  // The settings modal edits a list row (it needs the list's editor fields), so Settings waits for
-  // the lake to be on the caller's list.
+  // The settings sheet edits a list row, which defaults the spend meter that gates the Spend tab, so
+  // Settings waits for the lake to be on the caller's list.
   const { data: listLakes } = useGetDataLakes(canManage);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const editableLake = useMemo(() => {
@@ -219,10 +219,10 @@ export default function LakePage({
         </TabPanel>
       </Tabs>
 
-      <DataLakeSettingsModal
+      <LakeSettingsSheet
         lake={settingsOpen ? editableLake : null}
         onClose={() => setSettingsOpen(false)}
-        showOpenPageLink={false}
+        onReviewProposals={showDecisions ? () => onTabChange('decisions') : undefined}
       />
     </Box>
   );
