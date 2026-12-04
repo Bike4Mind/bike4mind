@@ -1,43 +1,40 @@
 import B4MKit
 import SwiftUI
 
-/// Signed-in navigation skeleton: one stack rooted at the start-of-chat home. At regular width the notebook
-/// list sits beside it as a split-view sidebar; at compact width it is a leading drawer instead. The stack's
-/// path and the drawer's open state live in `AppNavigator`, which deep links and notification taps drive, so
-/// a size-class change swaps the chrome without losing the screen.
+/// Signed-in navigation skeleton: one stack rooted at the start-of-chat home. On iPad at regular width the
+/// notebook list sits beside it as a persistent sidebar; everywhere else (every iPhone, in any orientation,
+/// and compact-width iPad multitasking) it is a leading drawer instead. The stack keeps one structural
+/// identity in both layouts, so a size-class change swaps only the chrome around it and every screen,
+/// draft, sheet and push in the stack survives it.
 struct AppShellView: View {
   @Environment(AppServices.self) private var services
   @Environment(\.horizontalSizeClass) private var sizeClass
-  @State private var columns: NavigationSplitViewVisibility = .all
-  /// Owned here rather than by the home view: a size-class change rebuilds the stack, and the draft must
-  /// survive it.
-  @State private var homeModel: NewConversationViewModel
 
-  init(api: any B4MAPI, activities: any QuestActivityTracking) {
-    _homeModel = State(initialValue: NewConversationViewModel(api: api, activities: activities))
+  /// iPhone keeps the drawer even where a Plus/Max reports regular width in landscape.
+  private var usesSidebar: Bool {
+    sizeClass == .regular && UIDevice.current.userInterfaceIdiom != .phone
   }
 
   var body: some View {
     let navigator = services.navigator
-    // A stable container, so the covers below stay presented when the layout branch swaps.
-    ZStack {
-      if sizeClass == .regular {
-        NavigationSplitView(columnVisibility: $columns) {
-          NotebookSidebarList(recents: services.sessionsModel, selection: navigator.sidebarSelection)
-            .background(Tokens.Palette.sidebar.ignoresSafeArea())
-        } detail: {
-          ShellStack(homeModel: homeModel)
-        }
-        .navigationSplitViewStyle(.balanced)
-      } else {
-        ZStack(alignment: .leading) {
-          ShellStack(homeModel: homeModel)
+    HStack(spacing: 0) {
+      if usesSidebar {
+        NotebookSidebarList(recents: services.sessionsModel, selection: navigator.sidebarSelection)
+          .frame(width: Tokens.Layout.sidebarWidth)
+          .frame(maxHeight: .infinity)
+          .background(Tokens.Palette.sidebar.ignoresSafeArea())
+        Rectangle().fill(Tokens.Palette.divider).frame(width: 1).ignoresSafeArea()
+      }
+      // Only the drawer is conditional in here, so `ShellStack` is never rebuilt by a layout change.
+      ZStack(alignment: .leading) {
+        ShellStack()
+        if !usesSidebar {
           HomeDrawer()
         }
       }
     }
-    .onChange(of: sizeClass, initial: true) { _, newValue in
-      navigator.setSidebarLayout(newValue == .regular)
+    .onChange(of: usesSidebar, initial: true) { _, newValue in
+      navigator.setSidebarLayout(newValue)
     }
     .fullScreenCover(
       item: Binding(
@@ -53,16 +50,14 @@ struct AppShellView: View {
   }
 }
 
-/// The one navigation stack both layouts show: the split view's detail column, or the full screen under
-/// the drawer.
+/// The one navigation stack both layouts show: beside the sidebar, or full screen under the drawer.
 private struct ShellStack: View {
   @Environment(AppServices.self) private var services
-  let homeModel: NewConversationViewModel
 
   var body: some View {
     @Bindable var navigator = services.navigator
     NavigationStack(path: $navigator.sessionPath) {
-      NewConversationView(model: homeModel)
+      NewConversationView(api: services.api, activities: services.questActivities)
         .navigationDestination(for: SessionsDestination.self) { destination in
           switch destination {
           case .sessionList:

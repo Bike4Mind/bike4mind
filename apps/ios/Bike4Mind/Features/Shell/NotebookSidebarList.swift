@@ -2,7 +2,7 @@ import B4MKit
 import SwiftUI
 
 /// The notebook navigation list: action rows, recent notebooks and the account row. Shown inside the
-/// compact-width drawer (`HomeDrawer`, no selection) and as the regular-width sidebar, which highlights
+/// drawer (`HomeDrawer`, no selection) and as the iPad regular-width sidebar, which highlights
 /// `selection`. Every row routes through `AppNavigator`, so both layouts land on the same stack.
 struct NotebookSidebarList: View {
   @Environment(AppServices.self) private var services
@@ -39,7 +39,9 @@ struct NotebookSidebarList: View {
       Rectangle().fill(Tokens.Palette.divider).frame(height: 1)
       accountRow
     }
-    .task { await recents.load() }
+    // Keyed on the selection so the sidebar, mounted once, picks up a chat started from home; the drawer
+    // passes no selection and reloads on each open instead.
+    .task(id: selection) { await recents.load() }
     .task { await services.refreshAccountProfile() }
     .task { await services.refreshArtifactsFeature() }
   }

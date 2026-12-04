@@ -18,8 +18,8 @@ public final class AppNavigator {
   public private(set) var externalURL: URL?
   /// The hands-free voice conversation on screen, presented over the whole stack.
   public private(set) var voiceRequest: VoiceRequest?
-  /// Whether the window is wide enough for the persistent notebook sidebar instead of the drawer. Window
-  /// state, not account state: `reset()` leaves it alone, and it never touches `sessionPath`, so the screen
+  /// Whether the shell shows the persistent notebook sidebar (iPad at regular width) instead of the drawer.
+  /// Window state, not account state: `reset()` leaves it alone, and it never touches `sessionPath`, so the screen
   /// on show survives a size-class change.
   public private(set) var usesSidebarLayout = false
 

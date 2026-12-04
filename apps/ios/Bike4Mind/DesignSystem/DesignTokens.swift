@@ -91,8 +91,10 @@ enum Tokens {
   enum Layout {
     /// Keeps the sign-in column readable on iPad and in landscape.
     static let readableWidth: CGFloat = 420
-    /// Caps the content column of list and grid screens (Settings, Brief, Studio) on iPad.
+    /// Caps the content column of list and grid screens (Settings, Brief, Studio) on iPad and in landscape.
     static let pageMaxWidth: CGFloat = 720
+    /// The persistent notebook sidebar at regular width on iPad.
+    static let sidebarWidth: CGFloat = 320
     /// Keeps the transcript column from stretching edge to edge on iPad and in landscape.
     static let transcriptMaxWidth: CGFloat = 760
     /// The web prompt bubble's share of the column (UserPrompt maxWidth 78%).

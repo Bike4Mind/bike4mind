@@ -120,6 +120,9 @@ private struct GalleryContent: View {
           }
         }
       }
+      // The grid below is not a scroll view, so `readablePageWidth()` misses it; cap it to the same column.
+      .frame(maxWidth: Tokens.Layout.pageMaxWidth)
+      .frame(maxWidth: .infinity)
       .accessibilityIdentifier("media-loading")
     case (.failed(let error), true):
       ContentUnavailableView {
