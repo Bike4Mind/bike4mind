@@ -18,6 +18,25 @@ const renderFilter = (type?: 'video') => {
 
 const openTypeSelect = () => fireEvent.click(screen.getByRole('combobox'));
 
+describe('FileBrowserFilter search box', () => {
+  const searchInput = () => screen.getByTestId('file-browser-search-input').querySelector('input') as HTMLInputElement;
+
+  it('empties when the parent clears the committed search', () => {
+    const onChange = vi.fn();
+    const ui = (search: string) => (
+      <CssVarsProvider theme={appTheme}>
+        <FileBrowserFilter value={{ search }} onChange={onChange} />
+      </CssVarsProvider>
+    );
+    const { rerender } = render(ui('zzqq'));
+    expect(searchInput().value).toBe('zzqq');
+
+    rerender(ui(''));
+
+    expect(searchInput().value).toBe('');
+  });
+});
+
 describe('FileBrowserFilter file type', () => {
   it('emits type video when Video is selected', () => {
     const onChange = renderFilter();
