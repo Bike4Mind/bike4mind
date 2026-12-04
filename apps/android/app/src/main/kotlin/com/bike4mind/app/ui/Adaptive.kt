@@ -85,7 +85,8 @@ internal fun ListDetailLayout(twoPane: Boolean, list: @Composable () -> Unit, de
 
 /**
  * Keeps the list-detail panes' saved UI state (composer text, scroll, search) while another screen covers them, so an
- * overlay returns to the chat as it was; [forget] drops it.
+ * overlay returns to the chat as it was; [forget] drops it. A new [owner] starts fresh state; it joins the saved-state
+ * key, so it needs a hash that survives process death (a server URL, not an object identity).
  */
 @Composable
 internal fun rememberPaneState(owner: Any, forget: Boolean): SaveableStateHolder {

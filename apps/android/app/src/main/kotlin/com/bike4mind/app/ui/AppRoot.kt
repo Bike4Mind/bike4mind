@@ -158,7 +158,7 @@ fun AppRoot(
         )
         SideEffect { live?.let(stores::retainOnly) }
         // Like the view models, the next account never sees this one's draft or search.
-        val panes = rememberPaneState(owner = graph, forget = live != null && accountScreenUp)
+        val panes = rememberPaneState(owner = graph.environment.baseUrl, forget = live != null && accountScreenUp)
 
         @Composable
         fun Sessions() = ScreenScope(key = Screen.Sessions(graph)) {
