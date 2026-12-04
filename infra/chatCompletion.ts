@@ -624,6 +624,11 @@ if (!$dev) {
   // service. A top-level path because routing is by prefix and Next serves /api/v1/sessions/*.
   router.route(`${routePrefix}/api/v1/turns`, originUrl);
 
+  // Voice v2 Custom LLM endpoint (server/chatCompletion/external/voiceLlmProxyRoute.ts): ElevenLabs
+  // calls it on every turn of a call, so it needs this origin's streaming and warm process. Only
+  // this prefix moves; Next still serves the rest of /api/voice/v2.
+  router.route(`${routePrefix}/api/voice/v2/llm-proxy`, originUrl);
+
   // The shared preview load balancer's equivalent rule is owned with that load balancer.
   if (!sharedListenerTarget) {
     const defaultSecurityGroupId = aws.ec2

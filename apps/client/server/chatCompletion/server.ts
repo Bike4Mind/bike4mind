@@ -13,6 +13,7 @@ import { registerInternalRoutes } from './internal/route';
 import { registerExternalRoutes } from './external/sseRoute';
 import { registerEmbedRoutes } from './external/embedRoute';
 import { registerTurnsRoutes } from './external/turnsRoute';
+import { registerVoiceLlmProxyRoutes } from './external/voiceLlmProxyRoute';
 import { requireOriginVerify } from './originVerify';
 import { ensureSecretsAtRest } from './secretsAtRestBoot';
 import { createTaskProtection } from './taskProtection';
@@ -146,6 +147,9 @@ export function createApp() {
 
   // Public session turns endpoint: a turn on an existing session, run in-process and streamed back.
   registerTurnsRoutes(app, track);
+
+  // Voice v2 Custom LLM endpoint (ElevenLabs calls it per turn of a call; SSE).
+  registerVoiceLlmProxyRoutes(app, track);
 
   return app;
 }
