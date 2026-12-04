@@ -28,6 +28,7 @@ import { COHORT_MAX_TIME_MS, funnelStepUserIds, withinBudget } from '../../analy
 import { ACQUISITION_BUDGET_MS, acquisitionCohortUserIds } from '../../analytics/acquisitionConversion';
 import { ACQUISITION_UNATTRIBUTED_KEY, acquisitionKeyOf } from '../../app/utils/acquisitionTouch';
 import { signupVerdictUserIds } from '../../analytics/realSignup';
+import { loginCountryUserIds } from '../../analytics/countryRollup';
 import { listAiAbuseAdvisories } from '../aiAdvisory/aiAbuseAdvisories';
 import { adminUserPlans, planUserIds } from './adminUserPlans';
 import {
@@ -71,6 +72,13 @@ async function activeUserIds(fromDay: string, toDay: string, maxTimeMS = LIST_MA
   return rows.map(row => row._id);
 }
 
+function splitByCountry(logins: Map<string, string>, country: string) {
+  const matching: string[] = [];
+  const other: string[] = [];
+  for (const [id, loginCountry] of logins) (loginCountry === country ? matching : other).push(id);
+  return { matching, other };
+}
+
 /**
  * The filter as a single leading `$match`, with organization names, live-key holders and the analytics
  * cohorts (verdict, active window, funnel step) resolved to ids. The list, export, domain groups and the
@@ -107,7 +115,7 @@ export async function adminUsersPipeline(
     : filter.acqSource
       ? acquisitionKeyOf({ source: filter.acqSource, medium: filter.acqMedium, campaign: filter.acqCampaign })
       : undefined;
-  const [verdictUserIds, activeIds, funnelIds, aiAbuseUserIds, acquisitionIds, platformEndUser, plans] =
+  const [verdictUserIds, activeIds, funnelIds, aiAbuseUserIds, acquisitionIds, platformEndUser, plans, loginCountries] =
     await Promise.all([
       filter.verdict
         ? signupVerdictUserIds({ ...cohortWindow(filter, 'verdict'), verdict: filter.verdict }, cohortOptions)
@@ -139,6 +147,7 @@ export async function adminUsersPipeline(
         ? platformEndUserRepository.findByProviderEndUserId(filter.search.toLowerCase())
         : null,
       filter.plan ? planUserIds(now, cohortMaxTimeMS) : undefined,
+      filter.country ? loginCountryUserIds(now, cohortMaxTimeMS) : undefined,
     ]);
   const match = buildAdminUsersMatch(filter, {
     now,
@@ -152,6 +161,7 @@ export async function adminUsersPipeline(
     acquisitionUserIds: acquisitionIds,
     platformEndUserOwnerIds: platformEndUser ? [platformEndUser.keyOwnerId] : undefined,
     planUserIds: plans,
+    countryLoginUserIds: filter.country && loginCountries ? splitByCountry(loginCountries, filter.country) : undefined,
   });
   // adminUsersQuery builds plain objects so it stays mongoose-free and unit-testable.
   return [{ $match: match }] as unknown as mongoose.PipelineStage[];
