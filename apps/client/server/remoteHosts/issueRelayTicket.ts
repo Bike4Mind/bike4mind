@@ -48,7 +48,7 @@ export async function issueRelayTicket(
   if (!signingKey || !env) throw new ServiceUnavailableError('Relay tickets are not configured on this server.');
 
   const hostId = 'hostId' in request ? request.hostId.toLowerCase() : undefined;
-  const deviceId = request.deviceId?.toLowerCase();
+  const deviceId = 'deviceId' in request ? request.deviceId?.toLowerCase() : undefined;
 
   if (deviceId && (await deps.isDeviceRevoked(caller.userId, deviceId))) throw remoteAccessError('device_revoked');
 
@@ -66,16 +66,17 @@ let cachedKey: { pem: string | undefined; key: KeyObject | null } | undefined;
 
 function configuredSigningKey(): KeyObject | null {
   const pem = Config.RELAY_TICKET_SIGNING_KEY;
-  if (cachedKey?.pem !== pem) {
-    cachedKey = { pem, key: parseRelayTicketSigningKey(pem) };
-    // Logged once per value: a set but unusable key otherwise looks exactly like an unset one.
-    if (pem && !cachedKey.key) {
-      Logger.error(
-        '[REMOTE_ACCESS] RELAY_TICKET_SIGNING_KEY is set but is not a PEM P-256 private key; relay tickets are refused.'
-      );
-    }
+  if (cachedKey && cachedKey.pem === pem) return cachedKey.key;
+
+  const key = parseRelayTicketSigningKey(pem);
+  // Logged once per value: a set but unusable key otherwise looks exactly like an unset one.
+  if (pem && !key) {
+    Logger.error(
+      '[REMOTE_ACCESS] RELAY_TICKET_SIGNING_KEY is set but is not a PEM P-256 private key; relay tickets are refused.'
+    );
   }
-  return cachedKey.key;
+  cachedKey = { pem, key };
+  return key;
 }
 
 function stageName(): string | null {
