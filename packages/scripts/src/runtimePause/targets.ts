@@ -7,7 +7,7 @@
 
 export type TargetKind = 'queue-consumer' | 'scheduled-job';
 
-/** `transitioning` covers the in-between states (an ESM that is Updating, Enabling, ...). */
+/** `transitioning` covers the in-between states (an ESM that is Creating, Updating, Deleting, ...). */
 export type ActivationState = 'enabled' | 'disabled' | 'transitioning';
 
 /**

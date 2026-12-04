@@ -39,8 +39,9 @@ pnpm --filter @bike4mind/scripts runtime-pause resume --stage dev --all-jobs --a
   list them, since SST may truncate a very long name. A name that matches nothing fails the whole command before anything changes.
 - `--queue` and `--job` can be repeated. `--all-queues` and `--all-jobs` select everything of
   that kind on the stage.
-- `pause` and `resume` are idempotent, so re-running one is safe, including while a mapping is
-  still settling into its new state.
+- Re-running the same command is safe, including while a mapping is still settling into its new
+  state. Running the opposite command while a mapping is still `Enabling` or `Disabling` can fail
+  partway; wait about a minute and re-run, and `status` shows any half-applied state as drift.
 
 ## What resume restores
 
@@ -77,6 +78,11 @@ whose tags the deploy removed, so after a deploy compare its output with the lis
   `infra/eventBus.ts`) are not pausable. Disabling one drops its events, since EventBridge does
   not hold them, so the tool skips them.
 - Self-host deployments do not use Lambda event sources and are not covered.
+- `renderJobQueue` is not covered on hosted stages either. The `RenderWorker` Fargate service
+  long-polls it (no Lambda event source mapping), so `status` does not list it and `--all-queues`
+  does not pause it. Before maintenance that touches MongoDB, scale the `RenderWorker` ECS
+  service's desired count to 0, and restore it after. Its failed receives otherwise count toward
+  the queue's `retry: 3` and land in `renderJobDLQ`.
 
 ## IAM
 

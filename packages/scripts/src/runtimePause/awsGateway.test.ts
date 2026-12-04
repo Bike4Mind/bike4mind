@@ -168,6 +168,30 @@ describe('createAwsGateway', () => {
     expect(target.state).toBe('disabled');
   });
 
+  it('counts a mapping that is still Enabling as enabled', async () => {
+    stageWith([QUEUE_ARN]);
+    lambda
+      .on(ListEventSourceMappingsCommand)
+      .resolves({ EventSourceMappings: [{ EventSourceMappingArn: MAPPING_ARN, State: 'Enabling' }] });
+    lambda.on(ListTagsCommand).resolves({ Tags: {} });
+
+    const [target] = await gateway().listTargets();
+
+    expect(target.state).toBe('enabled');
+  });
+
+  it('counts a mapping that is Updating as transitioning', async () => {
+    stageWith([QUEUE_ARN]);
+    lambda
+      .on(ListEventSourceMappingsCommand)
+      .resolves({ EventSourceMappings: [{ EventSourceMappingArn: MAPPING_ARN, State: 'Updating' }] });
+    lambda.on(ListTagsCommand).resolves({ Tags: {} });
+
+    const [target] = await gateway().listTargets();
+
+    expect(target.state).toBe('transitioning');
+  });
+
   it('follows pagination for stage resources and mappings', async () => {
     tagging
       .on(GetResourcesCommand)

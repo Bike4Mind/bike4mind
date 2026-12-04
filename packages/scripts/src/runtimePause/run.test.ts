@@ -107,6 +107,21 @@ describe('runRuntimePause', () => {
     expect(stage.calls).toHaveLength(afterFirstResume);
   });
 
+  it('resume on a tagged but enabled target only clears the pause record', async () => {
+    const record: PauseRecord = { priorState: 'ENABLED', pausedAt: 'earlier', pausedBy: 'bob', reason: 'first' };
+    const stage = fakeStage([queue('riskEvidence', 'enabled', record)]);
+    await runRuntimePause(resume({ queues: ['riskEvidence'] }), stage.gateway);
+    expect(stage.calls).toEqual(['untag riskEvidence']);
+    expect(stage.get('riskEvidence')).toMatchObject({ state: 'enabled', pauseRecord: undefined });
+  });
+
+  it('resume on an untagged enabled target is skipped as not paused', async () => {
+    const stage = fakeStage([queue('riskEvidence', 'enabled')]);
+    const result = await runRuntimePause(resume({ queues: ['riskEvidence'] }), stage.gateway);
+    expect(stage.calls).toEqual([]);
+    expect(result.lines[0]).toBe('skip queue-consumer riskEvidence: not paused');
+  });
+
   it('dry run changes nothing and says so', async () => {
     const stage = fakeStage([queue('riskEvidence', 'enabled')]);
     const result = await runRuntimePause(pause({ allQueues: true }, false), stage.gateway);
