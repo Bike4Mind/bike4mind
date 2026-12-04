@@ -63,17 +63,26 @@ const fmtDateTime = (d: Date | string | null | undefined): string =>
  * signal count: an older server, or a response cached from before the field, must not render as a
  * blank line, which would read as "measured, nothing to report".
  */
-const describeCapPressure = (view: LakeAccessView): string => {
+interface PressureCopy {
+  label: string;
+  detail?: string;
+}
+
+const describeCapPressure = (view: LakeAccessView): PressureCopy => {
   const pressure = view.candidateCapPressure;
-  if (!pressure || pressure.turnsWithSignal === 0) return 'Candidate-cap pressure: not reported for this window.';
+  if (!pressure || pressure.turnsWithSignal === 0) {
+    return { label: 'Candidate-cap pressure: not reported for this window.' };
+  }
   const windowScope = view.historyTruncated ? ' in this window' : '';
   const lastRead = pressure.lastAtCapAt ? `, most recently ${fmtDateTime(pressure.lastAtCapAt)}` : '';
-  return (
-    `Candidate-cap pressure: ${pressure.turnsAtCap} of ${pressure.turnsWithSignal} reported turn(s)${windowScope} ` +
-    `hit the forced-retrieval candidate cap${lastRead} - a capped turn considers only part of the readable library. ` +
-    'The cap applies to the whole candidate listing for a turn, so this counts turns that searched this lake and hit ' +
-    'it, not caps this lake caused. Turns, not reads: an empty search counts here too.'
-  );
+  return {
+    label: `Search limit reached on ${pressure.turnsAtCap} of ${pressure.turnsWithSignal} turns${windowScope}.`,
+    detail:
+      `Candidate-cap pressure: ${pressure.turnsAtCap} of ${pressure.turnsWithSignal} reported turn(s)${windowScope} ` +
+      `hit the forced-retrieval candidate cap${lastRead} - a capped turn considers only part of the readable library. ` +
+      'The cap applies to the whole candidate listing for a turn, so this counts turns that searched this lake and hit ' +
+      'it, not caps this lake caused. Turns, not reads: an empty search counts here too.',
+  };
 };
 
 /**
@@ -81,18 +90,63 @@ const describeCapPressure = (view: LakeAccessView): string => {
  * sentence for the same reason - with one extra way to get there: the collapse is admin-gated and
  * ships off, so a lake whose reads never ran it is the COMMON case, not a stale-client edge.
  */
-const describeSupersessionPressure = (view: LakeAccessView): string => {
+const describeSupersessionPressure = (view: LakeAccessView): PressureCopy => {
   const pressure = view.supersessionPressure;
-  if (!pressure || pressure.turnsWithSignal === 0) return 'Superseded-version pressure: not reported for this window.';
+  if (!pressure || pressure.turnsWithSignal === 0) {
+    return { label: 'Superseded-version pressure: not reported for this window.' };
+  }
   const windowScope = view.historyTruncated ? ' in this window' : '';
   const last = pressure.lastSuppressedAt ? `, most recently ${fmtDateTime(pressure.lastSuppressedAt)}` : '';
-  return (
-    `Superseded-version pressure: ${pressure.turnsWithSuppression} of ${pressure.turnsWithSignal} reported ` +
-    `turn(s)${windowScope} withheld an older version of a document this lake also holds a newer copy of ` +
-    `(${pressure.filesSuppressed} withheld in total)${last}. A withheld version leaves the ranking, not the lake - ` +
-    'it is still retrievable by id or name. Turns, not reads: an empty search counts here too.'
-  );
+  return {
+    label:
+      `Older versions held back on ${pressure.turnsWithSuppression} of ${pressure.turnsWithSignal} ` +
+      `turns${windowScope}.`,
+    detail:
+      `Superseded-version pressure: ${pressure.turnsWithSuppression} of ${pressure.turnsWithSignal} reported ` +
+      `turn(s)${windowScope} withheld an older version of a document this lake also holds a newer copy of ` +
+      `(${pressure.filesSuppressed} withheld in total)${last}. A withheld version leaves the ranking, not the lake - ` +
+      'it is still retrievable by id or name. Turns, not reads: an empty search counts here too.',
+  };
 };
+
+/** A short pressure label with its long explanation behind a click toggle (a hover tooltip is unreachable on touch). */
+function PressureLine({ copy, testId }: { copy: PressureCopy; testId: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Box sx={{ mb: 1 }}>
+      <Stack direction="row" alignItems="center" gap={0.5} flexWrap="wrap">
+        <Typography level="body-xs" textColor="text.tertiary" data-testid={testId}>
+          {copy.label}
+        </Typography>
+        {copy.detail && (
+          <Button
+            size="sm"
+            variant="plain"
+            color="neutral"
+            onClick={() => setOpen(o => !o)}
+            aria-expanded={open}
+            aria-controls={`${testId}-detail`}
+            sx={{ minHeight: 0, py: 0, px: 0.5, fontSize: 'xs' }}
+            data-testid={`${testId}-detail-toggle`}
+          >
+            {open ? 'Hide details' : 'Details'}
+          </Button>
+        )}
+      </Stack>
+      {copy.detail && open && (
+        <Typography
+          level="body-xs"
+          textColor="text.tertiary"
+          id={`${testId}-detail`}
+          sx={{ mt: 0.5 }}
+          data-testid={`${testId}-detail`}
+        >
+          {copy.detail}
+        </Typography>
+      )}
+    </Box>
+  );
+}
 
 // Keyed by the role enum so a new role fails the build here rather than silently rendering blank.
 const ROLE_COLOR: Record<DataLakeAccessRole, ColorPaletteProp> = {
@@ -884,17 +938,8 @@ function AccessViewBody({
           that searched this lake and got nothing back; only lake-scoped chat sessions record those, so a 0 there is not
           proof that every search found something.
         </Typography>
-        <Typography level="body-xs" textColor="text.tertiary" sx={{ mb: 1 }} data-testid="datalake-access-cap-pressure">
-          {describeCapPressure(view)}
-        </Typography>
-        <Typography
-          level="body-xs"
-          textColor="text.tertiary"
-          sx={{ mb: 1 }}
-          data-testid="datalake-access-supersession-pressure"
-        >
-          {describeSupersessionPressure(view)}
-        </Typography>
+        <PressureLine copy={describeCapPressure(view)} testId="datalake-access-cap-pressure" />
+        <PressureLine copy={describeSupersessionPressure(view)} testId="datalake-access-supersession-pressure" />
         {view.historyTruncated && (
           <Alert
             size="sm"
