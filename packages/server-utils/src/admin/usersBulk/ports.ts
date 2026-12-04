@@ -27,6 +27,8 @@ export type UsersBulkDb = {
   adjustCredits: (input: {
     userId: string;
     delta: number;
+    /** Only trusted undo of a recorded deduction may return the owner's credits past the cap. */
+    purpose: 'adjustment' | 'deduction_reversal';
     actorId: string;
     previousBalance: number;
     note: string;
@@ -46,7 +48,8 @@ export type UsersBulkStore = Pick<
 >;
 
 export type UsersBulkAuditEntry = {
-  action: Extract<AdminAuditAction, `user.bulk.${string}`>;
+  /** `user.credits.denied` records a credit change the balance cap refused, which rolls back that user's steps. */
+  action: Extract<AdminAuditAction, `user.bulk.${string}`> | 'user.credits.denied';
   user: Pick<BulkUser, 'id' | 'email' | 'username'>;
   summary: string;
   changes?: AuditChange[];

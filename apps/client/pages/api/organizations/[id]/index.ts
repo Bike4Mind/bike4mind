@@ -39,7 +39,11 @@ import {
   orgDomainPathIdSchema,
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { parseAdminActionReason, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import {
+  auditBalanceCapRefusal,
+  parseAdminActionReason,
+  recordAdminActionFromRequest,
+} from '@bike4mind/server-utils/utils/adminAudit';
 import { Request } from 'express';
 import { subscriptionRepository } from '@bike4mind/server-utils/models/Subscription';
 import { recordOrganizationAuditEvent } from '@bike4mind/server-utils/utils/organizationAudit';
@@ -71,6 +75,8 @@ const applyAdminCreditEdit = async (req: Request, orgId: string, requestedBalanc
   const creditAdapters = {
     db: { creditTransactions: creditTransactionRepository, creditLots: creditLotRepository },
     creditHolderMethods: organizationRepository,
+    balanceCap: 'enforce' as const,
+    onBalanceCapExceeded: 'refuse' as const,
   };
 
   // Read the balance inside the transaction so a retry after a write conflict recomputes the delta.
@@ -209,6 +215,9 @@ const handler = baseApi({
                 });
               }
               return updated;
+            }).catch(async (error: unknown) => {
+              await auditBalanceCapRefusal(req, error, 'org.credits.adjusted');
+              throw error;
             })
           : await updateProfile();
 
