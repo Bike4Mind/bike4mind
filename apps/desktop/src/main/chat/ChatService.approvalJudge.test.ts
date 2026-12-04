@@ -556,6 +556,16 @@ describe('ChatService approval judge', () => {
         expect(judged).toHaveLength(1);
         expect(String(judged[0].messages?.[1]?.content)).not.toContain('words typed to a local model');
       });
+
+      it('judges a cached call again after a new message in the root chat', async () => {
+        const { parentId, childId } = await spawn('Get PR 12 mergeable again');
+        await judgeCall(childId);
+        await judgeCall(childId);
+        expect(judged).toHaveLength(1);
+        await store.appendMessage(parentId, typed('root-stop', 'stop, do not push'));
+        await judgeCall(childId);
+        expect(judged).toHaveLength(2);
+      });
     });
 
     it('judges the same call again once the prompt it followed was edited', async () => {
