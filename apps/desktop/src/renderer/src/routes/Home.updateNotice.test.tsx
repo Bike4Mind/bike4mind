@@ -12,7 +12,7 @@ import { chatBackedHostBridge, chatStubs } from '../__fixtures__/chatBackedHostB
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(), useRouterState: () => false }));
 vi.mock('../chat/CustomizePanel', () => ({ CustomizeScreen: () => null, useCustomizeAttention: () => undefined }));
 vi.mock('../chat/Composer', () => ({ Composer: () => null }));
 
