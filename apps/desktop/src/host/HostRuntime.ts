@@ -42,7 +42,12 @@ import { sessionScopeForChat, sessionScopeKey } from '../main/chat/sessionScope'
 import { SessionEventLog } from '../main/chat/SessionEventLog';
 import { SessionStore } from '../main/chat/SessionStore';
 import { TurnExtensionsPreference } from '../main/chat/TurnExtensionsPreference';
-import { ApprovalJudgePreference, parseApprovalJudgeOverride } from '../main/chat/permissions/approvalJudge';
+import {
+  ApprovalJudgePreference,
+  defaultApprovalJudge,
+  parseApprovalJudgeOverride,
+} from '../main/chat/permissions/approvalJudge';
+import { BUILD_CHANNEL } from '../main/buildChannel';
 import { ShellSandboxPreference } from '../main/chat/ShellSandboxPreference';
 import { AccessStore } from '../main/chat/tools/AccessStore';
 import { ApprovalGate } from '../main/chat/tools/ApprovalGate';
@@ -223,6 +228,7 @@ export class HostRuntime {
     this.turnExtensions = new TurnExtensionsPreference(join(dataDirectory, 'turn-extensions.json'));
     const approvalJudge = new ApprovalJudgePreference(
       join(dataDirectory, 'approval-judge.json'),
+      defaultApprovalJudge(BUILD_CHANNEL),
       APPROVAL_JUDGE_OVERRIDE
     );
     this.shellSandbox = new ShellSandboxPreference(join(dataDirectory, 'shell-sandbox.json'));
