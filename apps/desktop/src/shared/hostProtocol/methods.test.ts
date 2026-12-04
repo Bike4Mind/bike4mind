@@ -157,6 +157,34 @@ const methodSamples: Record<HostMethod, { params: unknown; badParams: unknown; r
     badParams: { sessionId: 's1', messageId: 'm1', text: '' },
     result: turnResult,
   },
+  'session/turnCursor': {
+    params: { sessionId: 's1' },
+    badParams: { sessionId: 's1', extra: 1 },
+    result: { turn: { phase: 'replying', turnStart: { epoch: 'e1', seq: 4 }, startedAt: 1_760_000_000_000 } },
+  },
+  'usage/local': {
+    params: { window: 'last-30-days', force: true },
+    badParams: { window: 'last-year' },
+    result: { ok: false, error: 'Could not read local model usage.' },
+  },
+  'skills/list': {
+    params: { scope: { sessionId: 's1' } },
+    badParams: { scope: { sessionId: 's1', draftDirectory: '/repo' } },
+    result: { state: { skills: [], projectDirectory: null, untrustedProject: null } },
+  },
+  'skills/setProjectTrusted': {
+    params: { scope: { draftDirectory: '/repo' }, trusted: true, expectedProjectDirectory: '/repo' },
+    badParams: { scope: { draftDirectory: '/repo' }, trusted: 'yes', expectedProjectDirectory: '/repo' },
+    result: {
+      state: {
+        skills: [
+          { name: 'lint', description: 'Lint.', source: 'global', filePath: '/home/.claude/skills/lint/SKILL.md' },
+        ],
+        projectDirectory: '/repo',
+        untrustedProject: null,
+      },
+    },
+  },
   'turn/regenerate': { params: { sessionId: 's1' }, badParams: { messageId: 'm1' }, result: turnResult },
   'attachment/uploadBegin': {
     params: { sessionId: 'draft-1', name: 'a.png', mediaType: 'image/png', byteSize: 10 },

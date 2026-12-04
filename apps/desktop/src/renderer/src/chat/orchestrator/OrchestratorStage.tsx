@@ -2,6 +2,7 @@ import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Chip from '@mui/joy/Chip';
 import Dropdown from '@mui/joy/Dropdown';
+import IconButton from '@mui/joy/IconButton';
 import Menu from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
@@ -10,6 +11,7 @@ import { keyframes } from '@mui/system';
 import { useCallback, useEffect, useMemo, useRef, type ReactNode, useState } from 'react';
 import { CaretDownIcon } from '../icons';
 import { AgentPeekDrawer } from './AgentPeekDrawer';
+import { AgentPrLinkContext } from './AgentPrDetails';
 import { AgentPrDialog } from './AgentPrDialog';
 import { playSoundEvent } from './chime';
 import { useAgentSoundEvents } from './soundEvents';
@@ -31,7 +33,14 @@ import { PinnedPane, type PaneSessionSource } from './PinnedPane';
 import { assignPersonas, type AgentPersona } from '@shared/agentPersona';
 import { formatRosterCost, summarizeRoster, type AgentView, type ParentView } from './roster';
 import { TableView } from './TableView';
-import { ORCHESTRATOR_VIEW_INFO, ViewSwitcher, useSceneStageCopy, useSceneStageInfo } from './ViewSwitcher';
+import {
+  COMPOSER_SHORTCUT,
+  ORCHESTRATOR_VIEW_INFO,
+  ViewSwitcher,
+  isComposerToggle,
+  useSceneStageCopy,
+  useSceneStageInfo,
+} from './ViewSwitcher';
 import { useApplySkin, useSkinTheme } from './skins';
 import { SKIN_STAGE_VARIABLE } from './statePalette';
 import { useQuickApprovals } from './quickApprovals';
@@ -39,7 +48,8 @@ import { runViewAction, toViewSnapshot } from './viewSnapshot';
 import { acceptViewAction, type ViewAction } from '@shared/viewSnapshot';
 import { useAvatarDetailsPosition } from './useAvatarDetailsPosition';
 import type { FillWindow } from './useFillWindow';
-import { ExpandIcon } from '../icons';
+import { ExpandIcon, PanelBottomIcon } from '../icons';
+import { isMac } from '../platform';
 
 export interface AgentActions {
   open(id: string): void;
@@ -118,7 +128,7 @@ export interface StageAmbient {
 
 /**
  * Agent View's opt-in hidden composer (orchestratorPrefs readHideComposer), owned by the shell, which
- * hides the composer while `tucked` and wires the / shortcut.
+ * hides the composer while `tucked` and wires the / shortcut; the stage wires Mod+Shift+M and the header toggle.
  */
 export interface StageComposer {
   /** The preference: keep the composer hidden until asked for. */
@@ -127,6 +137,10 @@ export interface StageComposer {
   /** Hidden right now; the stage then offers a Message button to bring it back. */
   tucked: boolean;
   onReveal(): void;
+  /** The header button and Mod+Shift+M: reveal when tucked, else tuck (turning the preference on first). */
+  onToggleShown(): void;
+  /** False while the composer region holds something that keeps it shown (a notice, an error, a decision). */
+  canTuck: boolean;
 }
 
 /** An agent archived out of the run; the header and the empty stage list these so they stay one click away. */
@@ -269,6 +283,10 @@ export function OrchestratorStage({
     if (!prAgent) setPrAgentId(null);
   }, [prAgent]);
   useEffect(() => setPrAgentId(null), [rootId]);
+  // The shell passes a fresh arrow each render; a stable context value keeps every PR chip from re-rendering.
+  const prLinkRef = useRef(onOpenPrLink);
+  prLinkRef.current = onOpenPrLink;
+  const openPrLink = useCallback((sessionId: string, url: string) => prLinkRef.current?.(sessionId, url), []);
   const openPr = (id: string) => {
     if (!presenting && agents.some(agent => agent.id === id && agent.pr)) setPrAgentId(id);
   };
@@ -289,6 +307,20 @@ export function OrchestratorStage({
   const selected = rosterAgents.find(agent => agent.id === selectedId) ?? null;
   const hasSelection = selected !== null;
   const settled = ambient?.settled === true;
+  // Mod+Shift+M on the window, so it works while typing in the composer it hides. Not while the
+  // composer is out of view for another reason (quiet or Fill window) or cannot be tucked right now.
+  const composerToggle =
+    composer && !settled && !filling && (composer.tucked || composer.canTuck) ? composer.onToggleShown : undefined;
+  useEffect(() => {
+    if (!composerToggle) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || !isComposerToggle(event)) return;
+      event.preventDefault();
+      composerToggle();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [composerToggle]);
   const handledDetailsClicks = useRef(new WeakSet<Event>());
 
   useEffect(() => {
@@ -528,7 +560,7 @@ export function OrchestratorStage({
     />
   );
 
-  return (
+  const stage = (
     <Box
       data-testid="orchestrator-stage"
       data-agent-details-open={hasSelection && !settled ? 'true' : undefined}
@@ -625,6 +657,33 @@ export function OrchestratorStage({
             </Button>
           )}
           <Box sx={{ flex: 1 }} />
+          {composer && !filling && (
+            // The title sits on a wrapper because a disabled Joy button takes no pointer events, so its own
+            // title would never show the reason it is disabled.
+            <Box
+              component="span"
+              title={
+                !composer.tucked && !composer.canTuck
+                  ? 'The composer stays shown while it has something to show'
+                  : `${composer.tucked ? 'Show' : 'Hide'} composer (${COMPOSER_SHORTCUT})`
+              }
+              sx={{ display: 'inline-flex', flexShrink: 0 }}
+            >
+              <IconButton
+                size="sm"
+                variant="outlined"
+                color="neutral"
+                disabled={!composer.tucked && !composer.canTuck}
+                aria-label={`${composer.tucked ? 'Show' : 'Hide'} composer`}
+                aria-keyshortcuts={isMac ? 'Meta+Shift+M' : 'Control+Shift+M'}
+                data-testid="orchestrator-composer-toggle-btn"
+                data-composer={composer.tucked ? 'hidden' : 'shown'}
+                onClick={composer.onToggleShown}
+              >
+                <PanelBottomIcon shown={!composer.tucked} />
+              </IconButton>
+            </Box>
+          )}
           {fillWindow &&
             (filling ? (
               <Button
@@ -755,6 +814,9 @@ export function OrchestratorStage({
         />
       )}
     </Box>
+  );
+  return (
+    <AgentPrLinkContext.Provider value={onOpenPrLink ? openPrLink : undefined}>{stage}</AgentPrLinkContext.Provider>
   );
 }
 

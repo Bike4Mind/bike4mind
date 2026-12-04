@@ -1,10 +1,11 @@
-import { userApiKeyService } from '@bike4mind/services';
-import { userApiKeyRepository } from '@bike4mind/database/auth';
-import { agentRepository, organizationRepository } from '@bike4mind/database';
+import * as userApiKeyService from '@bike4mind/services/userApiKeyService';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
+import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { baseApi } from '@server/middlewares/baseApi';
 import { getApiKeyLegacyStatus, LEGACY_API_KEY_WINDOW } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { assertNotOrgServiceAccount } from '@server/auth/assertNotOrgServiceAccount';
-import { validateEmbedBranding, validateEmbedKeyOrigins } from '@server/services/publish';
+import { validateEmbedBranding, validateEmbedKeyOrigins } from '@server/services/publish/embedOrigins';
 import {
   embedKeyOwnerHasEntitlement,
   gateEmbedBrandingWrite,

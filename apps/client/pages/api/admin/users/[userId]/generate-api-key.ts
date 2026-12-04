@@ -1,4 +1,5 @@
-import { userApiKeyService, dataLakeService } from '@bike4mind/services';
+import { dataLakeService } from '@bike4mind/services';
+import * as userApiKeyService from '@bike4mind/services/userApiKeyService';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import {
   agentRepository,

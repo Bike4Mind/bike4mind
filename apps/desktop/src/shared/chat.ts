@@ -812,7 +812,9 @@ export type ChatRelayHoldReason = 'other-project' | 'looser-mode';
  * message it becomes, so the thread can say who started it.
  *
  * 'auto-fix' runs on the user's standing instruction for a pull request (see main/pr/autoFix.ts),
- * and a guard holds it to the rules they agreed to (no force-push, no merge). 'background-exit'
+ * and a guard holds it to the rules they agreed to (no force-push, no merge). 'auto-review' re-reviews
+ * someone else's PR on the same kind of standing instruction (see main/pr/autoReview.ts), and its guard
+ * forbids pushing and merging altogether. 'background-exit'
  * tells the model a background command it started has ended (see main/chat/backgroundWake.ts).
  * 'agents-settled' tells an Orchestrate parent that every agent it started has stopped running
  * (see main/chat/agentWake.ts).
@@ -823,6 +825,13 @@ export type ChatAutomaticOrigin =
       prUrl: string;
       prNumber: number;
       /** One line for the thread's collapsed row, e.g. "2 failing checks on #611". */
+      summary: string;
+    }
+  | {
+      kind: 'auto-review';
+      prUrl: string;
+      prNumber: number;
+      /** One line for the thread's collapsed row, e.g. "approval dismissed on #611". */
       summary: string;
     }
   | {
@@ -1894,7 +1903,15 @@ type ChatStreamEventBody =
   /** The conversation's spawn suggestions changed; carries the whole list. No reply in flight. */
   | { type: 'spawn-suggestions'; sessionId: string; suggestions: ChatSpawnSuggestion[] }
   /** Messages from other conversations waiting for this one's user; carries the whole list. */
-  | { type: 'held-relays'; sessionId: string; held: ChatHeldRelay[] };
+  | { type: 'held-relays'; sessionId: string; held: ChatHeldRelay[] }
+  /** A synced send's attachment moved through its upload to the web chat, ahead of the turn's 'start'. */
+  | { type: 'web-upload'; sessionId: string; attachmentId: string; state: WebUploadProgress };
+
+/**
+ * Where one attachment of a synced send stands on its way to the web chat's files. No failed state:
+ * a refused upload refuses the send, whose tile is discarded and whose files go back to the composer.
+ */
+export type WebUploadProgress = 'uploading' | 'scanning' | 'sent';
 
 /**
  * What a session is doing, as the sidebar draws it.
@@ -1952,14 +1969,16 @@ export function backgroundJobLabel(command: string): string {
 }
 
 /**
- * What a session is doing before its first reply: cutting its worktree, or starting the turn
- * itself. A worktree's dependency install is not a step: it runs alongside the first turn.
+ * What a session is doing before a reply streams: cutting its worktree or starting the turn itself
+ * (before the first reply), or uploading a synced web chat's attachments (before any turn that has
+ * files). A worktree's dependency install is not a step: it runs alongside the first turn.
  */
-export type SessionSetupStep = 'worktree' | 'starting';
+export type SessionSetupStep = 'worktree' | 'starting' | 'uploading';
 
 export const SESSION_SETUP_LABEL: Record<SessionSetupStep, string> = {
   worktree: 'Creating worktree',
   starting: 'Starting up',
+  uploading: 'Uploading files',
 };
 
 export interface SendMessageRequest {

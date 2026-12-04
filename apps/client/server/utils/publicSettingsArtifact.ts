@@ -1,6 +1,6 @@
 import { Resource } from 'sst';
-import { S3Storage } from '@bike4mind/fab-pipeline';
-import { AdminSettings } from '@bike4mind/database/infra';
+import { S3Storage } from '@bike4mind/fab-pipeline/storage';
+import { AdminSettings } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import {
   buildPublicSettingsProjection,
   publicSafeSettingKeys,

@@ -75,27 +75,35 @@ vi.mock('@bike4mind/server-utils/utils/errors', () => ({
     statusCode = 403;
   },
 }));
-vi.mock('@bike4mind/services', () => ({
-  organizationService: { get, update },
-  creditService: {
-    addCreditsWithLedgerRow: credits.addCreditsWithLedgerRow,
-    subtractCreditsWithLedgerRow: credits.subtractCreditsWithLedgerRow,
-  },
+vi.mock('@bike4mind/services/organizationService/get', () => ({ get }));
+vi.mock('@bike4mind/services/organizationService/update', () => ({ update }));
+vi.mock('@bike4mind/services/creditService', () => ({
+  addCreditsWithLedgerRow: credits.addCreditsWithLedgerRow,
+  subtractCreditsWithLedgerRow: credits.subtractCreditsWithLedgerRow,
 }));
-vi.mock('@bike4mind/database/infra', () => ({ organizationRepository: { findById: credits.findById } }));
-vi.mock('@bike4mind/database', () => ({
-  creditLotRepository: {},
-  creditTransactionRepository: {},
-  integrationRequestRepository: {},
-  dataLakeRepository: {},
-  dataLakeAccessGrantRepository: {},
-  lakeConfigChangeEventRepository: {},
-  adminSettingsRepository: {},
-  partnerSignupRuleRepository: {},
-  userRepository: {},
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
+  organizationRepository: { findById: credits.findById },
+}));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   withTransaction: credits.withTransaction,
 }));
-vi.mock('@bike4mind/database/social', () => ({ groupRepository: {} }));
+vi.mock('@bike4mind/database/models/billing/CreditLotModel', () => ({ creditLotRepository: {} }));
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', () => ({ creditTransactionRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/integrations/IntegrationRequestModel', () => ({
+  integrationRequestRepository: {},
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', () => ({ lakeConfigChangeEventRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/PartnerSignupRuleModel', () => ({ partnerSignupRuleRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/UserModel')>()),
+  userRepository: {},
+}));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ groupRepository: {} }));
 vi.mock('@bike4mind/server-utils/entitlements/partnerRules', () => ({ invalidatePartnerRuleCache: vi.fn() }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
   isSelfOrImpersonator: (await importOriginal<typeof import('@bike4mind/server-utils/utils/adminAudit')>())
@@ -301,18 +309,18 @@ describe('PUT /api/organizations/[id] - admin credit edit', () => {
     }
   );
 
-  it('refuses to raise the balance of an organization the admin belongs to, pointing at Top up', async () => {
+  it('refuses to raise the balance of an organization an impersonated admin belongs to, pointing at Top up', async () => {
     credits.findById.mockResolvedValueOnce({ id: 'org1', name: 'Acme', userId: 'admin1', currentCredits: 100 });
     const { req, res } = putAsAdmin({ currentCredits: 150, creditReason: 'goodwill grant' });
+    Object.assign((req as unknown as { user: object }).user, { impersonatedBy: 'admin2' });
     await expect(mockRefs.putHandler!(req, res)).rejects.toMatchObject({ statusCode: 403 });
     expect(credits.addCreditsWithLedgerRow).not.toHaveBeenCalled();
     expect(credits.recordAdminAction).not.toHaveBeenCalled();
   });
 
-  it('lets an admin holding credits:self_grant raise their own organization, flagged as a self-grant', async () => {
+  it('lets a Super Admin, who holds credits:self_grant, raise their own organization, flagged as a self-grant', async () => {
     credits.findById.mockResolvedValueOnce({ id: 'org1', name: 'Acme', userId: 'admin1', currentCredits: 100 });
     const { req, res } = putAsAdmin({ currentCredits: 150, creditReason: 'goodwill grant' });
-    Object.assign((req as unknown as { user: object }).user, { adminPermissions: ['credits:self_grant'] });
     await mockRefs.putHandler!(req, res);
     expect(credits.recordAdminAction).toHaveBeenCalledWith(
       expect.anything(),

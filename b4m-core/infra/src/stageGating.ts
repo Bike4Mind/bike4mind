@@ -29,3 +29,11 @@ export function isMonitoredStage(
   if (!monitoredStages || monitoredStages.length === 0) return false;
   return monitoredStages.includes(stage);
 }
+
+export const PREVIEW_STAGE_PATTERN = /^pr(?:\d+|-[a-z]+-\d+)$/;
+
+export const STRICT_PREVIEW_STAGE_PATTERN = /^pr(?:-[a-z]+-)?[1-9][0-9]*$/;
+
+export function isPreviewStageName(stage: string | null | undefined): boolean {
+  return typeof stage === 'string' && PREVIEW_STAGE_PATTERN.test(stage);
+}

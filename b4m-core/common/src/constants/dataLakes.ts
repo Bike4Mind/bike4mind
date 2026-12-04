@@ -448,7 +448,8 @@ export type RetrievabilityLabeledDataLake = ManageableDataLakeConfig & DataLakeR
  * getAccessibleDataLakePrompts, which reads it off the raw documents for the same reason).
  */
 /** Why a lake is on the caller's list (GET /api/data-lakes), in precedence order. */
-export type LakeAccessReason = 'owner' | 'manager' | 'organization' | 'shared' | 'tag' | 'followed' | 'public';
+export const LAKE_ACCESS_REASONS = ['owner', 'manager', 'organization', 'shared', 'tag', 'followed', 'public'] as const;
+export type LakeAccessReason = (typeof LAKE_ACCESS_REASONS)[number];
 
 export interface ManageableDataLakeConfig extends DataLakeConfig {
   /** Why the caller sees this lake. Set by the non-admin list route only; absent on the admin list. */
@@ -796,6 +797,66 @@ export function lakeMatchesAccess(
   const entMatch =
     !!lake.requiredEntitlement && normalizedKeys.includes(normalizeEntitlementKey(lake.requiredEntitlement));
   return tagMatch || entMatch;
+}
+
+/** The caller half of `lakeAccessReason`, resolved once per request. */
+export interface LakeAccessReasonCaller {
+  organizationIds: string[];
+  userTags: string[];
+  entitlementKeys: string[];
+  /** User-principal grant reach, plus the org-principal buckets, from `grantedLakeReachFor`. */
+  grantedLakeIds: string[];
+  orgGrantedLakes: Record<string, string[]>;
+  followedLakeIds: ReadonlySet<string>;
+}
+
+/**
+ * Why a lake is on the caller's list, in precedence order. A Mongo `$or` cannot report which arm
+ * matched and several usually do, so the label is derived from the row and the caller instead.
+ */
+export function lakeAccessReason(
+  row: Pick<
+    ManageableDataLakeConfig,
+    'id' | 'isOwn' | 'canManage' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement'
+  >,
+  caller: LakeAccessReasonCaller
+): LakeAccessReason {
+  if (row.isOwn) return 'owner';
+  if (row.canManage) return 'manager';
+  if (row.organizationId && caller.organizationIds.includes(row.organizationId)) return 'organization';
+  if (
+    caller.grantedLakeIds.includes(row.id) ||
+    Object.values(caller.orgGrantedLakes).some(ids => ids.includes(row.id))
+  ) {
+    return 'shared';
+  }
+  const heldTags = caller.userTags.map(t => t.toLowerCase());
+  const heldKeys = caller.entitlementKeys.map(normalizeEntitlementKey);
+  if (
+    (row.requiredUserTag && heldTags.includes(row.requiredUserTag.toLowerCase())) ||
+    (row.requiredEntitlement && heldKeys.includes(normalizeEntitlementKey(row.requiredEntitlement)))
+  ) {
+    return 'tag';
+  }
+  if (caller.followedLakeIds.has(row.id)) return 'followed';
+  return 'public';
+}
+
+/**
+ * The caller's rights on one lake, as `describeLakeForViewer` (b4m-core services) computes them for
+ * the lake list rows and both single-lake GETs. Returned by GET /api/data-lakes/:id as `viewer`.
+ */
+export interface DataLakeViewer {
+  canManage: boolean;
+  canManageSettings: boolean;
+  canRebuild: boolean;
+  isOwn: boolean;
+  /** Present only when the caller can manage the lake and the count is non-zero. */
+  pendingProposalCount?: number;
+  /** Absent for a platform admin, matching the admin list. */
+  accessReason?: LakeAccessReason;
+  /** Absent while EnableLakeFollow is off. */
+  isFollowed?: boolean;
 }
 
 /**

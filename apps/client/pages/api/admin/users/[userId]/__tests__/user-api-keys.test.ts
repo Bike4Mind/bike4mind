@@ -60,9 +60,7 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({
   describeApiKeyAccess: (...a: unknown[]) => mockDescribeAccess(...a),
 }));
 
-vi.mock('@bike4mind/services', () => ({
-  userApiKeyService: { listUserApiKeys: (...a: unknown[]) => mockListKeys(...a) },
-}));
+vi.mock('@bike4mind/services/userApiKeyService', () => ({ listUserApiKeys: (...a: unknown[]) => mockListKeys(...a) }));
 
 vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', () => ({
   getApiKeyRateLimitUsage: (...a: unknown[]) => mockGetUsage(...a),

@@ -1,16 +1,18 @@
 import { chargedBytes, FileEvents, Permission, storageOwnerOf, sumStorageDeltaByOwner } from '@bike4mind/common';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { FabFile, fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { User, userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { withTransaction } from '@bike4mind/db-core';
+import { favoriteRepository } from '@bike4mind/database/models/content/FavoriteModel';
+import { search as searchFabFiles } from '@bike4mind/services/fabFileService/search';
+import { deleteStoredObjectsAfterCommit } from '@bike4mind/services/fabFileService/deleteStoredObjects';
 import {
-  adminSettingsRepository,
-  FabFile,
-  fabFileRepository,
-  projectRepository,
-  sessionRepository,
-  User,
-  userRepository,
-  withTransaction,
-  favoriteRepository,
-} from '@bike4mind/database';
-import { fabFilesService } from '@bike4mind/services';
+  cleanUpDeletedFileReferences,
+  deletedFileReferences,
+  groupDeletedFileReferences,
+} from '@bike4mind/services/fabFileService/cleanUpDeletedFileReferences';
 import { accessibleBy } from '@casl/mongoose';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { unpublishUserArtifactsBySource } from '@bike4mind/server-utils/services/publish/purgeUserPublishedArtifacts';
@@ -41,7 +43,7 @@ const handler = baseApi({ requiredScopes: FILES_READ_OR_WRITE_SCOPES })
     // string cannot widen that: every scope option now lives outside the parsed params (see
     // SearchFabFilesServerOptions). The shared and curated views still work - they come from
     // `filters`, not `options`, and each carries its own ownership predicate.
-    const results = await fabFilesService.search(userId, qs.parse(req.query as Record<string, any>), {
+    const results = await searchFabFiles(userId, qs.parse(req.query as Record<string, any>), {
       db: {
         fabFiles: fabFileRepository,
         users: userRepository,
@@ -140,7 +142,7 @@ const handler = baseApi({ requiredScopes: FILES_READ_OR_WRITE_SCOPES })
           ]);
 
           if (files.length > 0) {
-            await fabFilesService.deleteStoredObjectsAfterCommit(
+            await deleteStoredObjectsAfterCommit(
               files,
               { files: getFilesStorage(), generated: getGeneratedCopyStore() },
               { session, key: 'storedObjects|deleteAll', logger: req.logger }
@@ -172,10 +174,8 @@ const handler = baseApi({ requiredScopes: FILES_READ_OR_WRITE_SCOPES })
       // and projects are cleaned; group- or lake-held references are left to the turn-time scrub.
       if (deleted.length > 0) {
         try {
-          for (const references of fabFilesService.groupDeletedFileReferences(
-            deleted.map(fabFilesService.deletedFileReferences)
-          )) {
-            await fabFilesService.cleanUpDeletedFileReferences(
+          for (const references of groupDeletedFileReferences(deleted.map(deletedFileReferences))) {
+            await cleanUpDeletedFileReferences(
               references,
               { sessions: sessionRepository, users: userRepository, projects: projectRepository },
               req.logger

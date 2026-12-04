@@ -70,7 +70,7 @@ export default defineConfig(({ mode }) => {
           baked(mode, 'B4M_DEFAULT_API_URL') || (mode === 'development' ? '' : PRODUCTION_API_URL)
         ),
         'process.env.B4M_UPDATE_FEED_URL': JSON.stringify(baked(mode, 'B4M_UPDATE_FEED_URL')),
-        // The keys the feed's manifest signatures must verify under; empty keeps unsigned manifests.
+        // The keys the feed's manifest signatures must verify under; empty turns in-app updates off.
         'process.env.B4M_UPDATE_PUBLIC_KEYS': JSON.stringify(baked(mode, 'B4M_UPDATE_PUBLIC_KEYS')),
         'process.env.B4M_CURATED_MANIFEST_URL': JSON.stringify(curatedUrl),
         __B4M_CURATED_DEV_KEYS__: JSON.stringify(curatedDevKeys),

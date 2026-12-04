@@ -48,11 +48,15 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
   PublishedArtifact: { aggregate: (...a: unknown[]) => aggregate(...a) },
-  // Project.find(...).select(...).lean() -> caller's accessible project ids (empty here).
-  // Only the default visibility branch needs them; the owner-scoped branches must skip it.
+}));
+// Project.find(...).select(...).lean() -> caller's accessible project ids (empty here).
+// Only the default visibility branch needs them; the owner-scoped branches must skip it.
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({
   Project: { find: (...a: unknown[]) => projectFind(...a) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   Organization: { find: (...a: unknown[]) => orgFind(...a) },
 }));
 
@@ -554,7 +558,7 @@ describe('GET /api/publish/artifacts - reply titles', () => {
         {
           $and: [
             { $eq: ['$source.kind', 'reply'] },
-            { $regexMatch: { input: { $ifNull: ['$title', ''] }, regex: '[*_~`\\[]' } },
+            { $regexMatch: { input: { $ifNull: ['$title', ''] }, regex: '[*_~`|\\[]' } },
           ],
         },
         '$renderedBody',

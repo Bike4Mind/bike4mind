@@ -6,10 +6,10 @@ const h = vi.hoisted(() => ({
   smtpSendEmail: vi.fn(),
   users: { kind: 'users' as const },
 }));
-vi.mock('@bike4mind/services', () => ({
-  spaceService: { notifySpaceDomainReleased: h.notifySpaceDomainReleased },
+vi.mock('@bike4mind/services/spaceService', () => ({
+  notifySpaceDomainReleased: h.notifySpaceDomainReleased,
 }));
-vi.mock('@bike4mind/database/auth', () => ({ userRepository: h.users }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: h.users }));
 // The real queuedMailer is the one under test: the event bus is the seam, and the SMTP mailer must stay untouched.
 vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({ EmailEvents: { Send: { publish: h.publish } } }));
 vi.mock('@bike4mind/server-utils/utils/mailer/index', () => ({ default: { sendEmail: h.smtpSendEmail } }));

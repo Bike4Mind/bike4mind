@@ -34,6 +34,14 @@ let inTransaction = false;
 let insideTransactionAtAudit: boolean | undefined;
 const mockUserFindById = vi.fn();
 const mockOrgFindById = vi.fn();
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
 vi.mock('@bike4mind/database', () => ({
   creditLotRepository: {},
   creditTransactionRepository: {},
@@ -420,7 +428,7 @@ describe('POST /api/admin/users/[userId]/grant-subscription - approval gate', ()
       query: { userId: 'admin-1' },
       body: { subscriptionType: 'team', organizationName: 'Acme', seats: 5, reason: REASON },
     });
-    (req as unknown as { user: unknown }).user = { isAdmin: true, id: 'admin-1' };
+    (req as unknown as { user: unknown }).user = { isAdmin: true, id: 'admin-1', impersonatedBy: 'admin-2' };
     (req as unknown as { logger: unknown }).logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     await (handler as unknown as (rq: unknown, rs: unknown) => Promise<unknown>)(req, res);
     expect(res._getStatusCode()).toBe(202);
@@ -435,8 +443,24 @@ describe('POST /api/admin/users/[userId]/grant-subscription - approval gate', ()
     );
   });
 
+  it('runs a Super Admin grant to their own account at once, since they hold credits:self_grant', async () => {
+    mockUserFindById.mockResolvedValue({ id: 'admin-1', email: 'a@example.com' });
+    const { req, res } = createMocks({
+      method: 'POST',
+      query: { userId: 'admin-1' },
+      body: { subscriptionType: 'team', organizationName: 'Acme', seats: 5, reason: REASON },
+    });
+    (req as unknown as { user: unknown }).user = { isAdmin: true, id: 'admin-1' };
+    (req as unknown as { logger: unknown }).logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    await (handler as unknown as (rq: unknown, rs: unknown) => Promise<unknown>)(req, res);
+    expect(approvalMocks.gateOptions).toHaveBeenCalledWith({ heldSelfGrant: false });
+    expect(approvalMocks.request).not.toHaveBeenCalled();
+    expect(res._getStatusCode()).not.toBe(202);
+    expect(mockSubCreate).toHaveBeenCalled();
+  });
+
   it.each([
-    ['direct', undefined],
+    ['impersonated, without the account permission', { impersonatedBy: 'admin-2' }],
     ['impersonated', { impersonatedBy: 'admin-2', adminPermissions: ['credits:self_grant'] }],
   ])('holds a %s self-grant with approvals disabled and answers 202', async (_label, extra) => {
     mockUserFindById.mockResolvedValue({ id: 'admin-1', email: 'a@example.com' });
@@ -510,7 +534,7 @@ describe('team grant crediting an organization the admin belongs to', () => {
       { ...existingOrgBody, organizationId: undefined, organizationName: 'Acme', billingOwnerId: 'admin-1' },
     ],
   ])('holds a grant to %s for credits:approve_self_grant', async (_label, body) => {
-    const { res, run } = callAs(body);
+    const { res, run } = callAs(body, { isAdmin: true, id: 'admin-1', impersonatedBy: 'admin-2' });
     await run();
     expect(approvalMocks.gateOptions).toHaveBeenCalledWith({ heldSelfGrant: true });
     expect(res._getStatusCode()).toBe(202);

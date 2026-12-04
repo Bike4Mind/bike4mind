@@ -225,6 +225,12 @@ const config = defineConfig({
       testMatch: [/(?:^|\/)radio-hit-target\.spec\.tsx$/],
       use: { ...devices['Desktop Chrome'] },
     },
+    // Artifact text extraction against a static paged-book fixture, without authentication or a backend.
+    {
+      name: 'artifact-preview-text',
+      testMatch: [/(?:^|\/)artifact-preview-text\.spec\.ts$/],
+      use: { ...devices['Desktop Chrome'] },
+    },
     // Core setup: admin, manager, invite code (runs first)
     {
       name: 'setup-core',

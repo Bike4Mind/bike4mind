@@ -100,3 +100,42 @@ export const isSpaceMember = (userId: string, space: SpaceAccessShape): boolean 
 
 export const isSpaceManager = (userId: string, space: SpaceAccessShape): boolean =>
   isSpaceOwner(userId, space) || space.members.some(m => m.userId === userId && m.role === 'admin');
+
+export const SPACE_AUDIT_ACTIONS = [
+  'member.role_changed',
+  'ownership.transferred',
+  'member.invited',
+  'member.invite_cancelled',
+  'invite_link.created',
+  'invite_link.revoked',
+  'member.joined',
+  'member.removed',
+] as const;
+
+export type SpaceAuditAction = (typeof SPACE_AUDIT_ACTIONS)[number];
+
+export interface SpaceAuditEventInput {
+  spaceId: string;
+  actorUserId: string;
+  action: SpaceAuditAction;
+  targetUserId?: string;
+  targetLinkId?: string;
+  oldRole?: SpaceMemberRole;
+  newRole?: SpaceMemberRole;
+  metadata?: Record<string, string | number | boolean>;
+}
+
+export interface ISpaceAuditEvent extends SpaceAuditEventInput {
+  id: string;
+  createdAt: Date;
+}
+
+/** Append-only: there is deliberately no update or delete. */
+export interface ISpaceAuditRepository {
+  record: (event: SpaceAuditEventInput) => Promise<void>;
+  /** Newest first. `limit` is capped at 200; `before` returns only events strictly after it in that order. */
+  listBySpace: (
+    spaceId: string,
+    options: { limit: number; before?: { createdAt: Date; id: string } }
+  ) => Promise<ISpaceAuditEvent[]>;
+}

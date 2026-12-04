@@ -1,5 +1,9 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+// The link needs a router context these tests do not mount; lakePage/OpenLakePageLink.test.tsx covers it.
+vi.mock('@client/app/components/DataLakeWizard/lakePage/OpenLakePageLink', () => ({
+  default: ({ testId }: { testId: string }) => <a data-testid={testId}>Open page</a>,
+}));
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -271,6 +275,24 @@ const entitlementGatedLake = {
   canManage: true,
   isOwn: true,
 };
+
+describe('DataLakeSettingsModal - open page link', () => {
+  it('renders the link by default and omits it when showOpenPageLink is false', () => {
+    const { rerender } = render(
+      <Wrapper>
+        <DataLakeSettingsModal lake={gatedLake} onClose={vi.fn()} />
+      </Wrapper>
+    );
+    expect(screen.getByTestId('datalake-settings-open-page-btn')).toBeInTheDocument();
+
+    rerender(
+      <Wrapper>
+        <DataLakeSettingsModal lake={gatedLake} onClose={vi.fn()} showOpenPageLink={false} />
+      </Wrapper>
+    );
+    expect(screen.queryByTestId('datalake-settings-open-page-btn')).toBeNull();
+  });
+});
 
 describe('DataLakeSettingsModal \u2014 clearing an access gate', () => {
   beforeEach(() => {
@@ -1558,6 +1580,8 @@ describe('DataLakeSettingsModal - Research tab', () => {
       </Wrapper>
     );
     expect(useDataLakeResearchConfigsMock).toHaveBeenCalledWith('lake-res-1', { enabled: false });
+    expect(useDataLakeResearchConfigsMock).not.toHaveBeenCalledWith('lake-res-1', { enabled: true });
+    expect(useDataLakeResearchRunsMock).not.toHaveBeenCalledWith('lake-res-1', { enabled: true });
 
     await userEvent.setup({ delay: null }).click(screen.getByTestId('datalake-settings-tab-research'));
 

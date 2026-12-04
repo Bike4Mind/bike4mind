@@ -279,7 +279,10 @@ describe("starting a new session from a section's header", () => {
     expect(createSession).not.toHaveBeenCalled();
     expect(document.querySelector('[data-testid="chat-session-title-text"]')?.textContent).not.toBe('Fresh thread');
     await act(async () => el('test-send').click());
-    expect(createSession).toHaveBeenCalledWith({ sectionId: 'work' });
+    expect(createSession).toHaveBeenCalledWith({
+      sectionId: 'work',
+      web: expect.objectContaining({ prompt: expect.any(String), attachments: 0 }),
+    });
     expect(el('chat-session-title').textContent).toBe('Fresh thread');
     expect(inSection('work', 'chat-session-title-text').textContent).toBe('Fresh thread');
   });

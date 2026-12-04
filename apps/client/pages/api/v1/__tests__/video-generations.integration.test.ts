@@ -50,6 +50,9 @@ vi.mock('@bike4mind/services/videoJobs', async orig =>
 vi.mock('@bike4mind/database', async orig =>
   (await import('@server/generations/__test__/routeHarness')).databaseMock(orig)
 );
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig =>
+  (await import('@server/generations/__test__/routeHarness')).organizationModelMock(orig)
+);
 vi.mock('@bike4mind/database/connect', async () =>
   (await import('@server/generations/__test__/routeHarness')).connectMock()
 );

@@ -4,9 +4,9 @@ import {
   freeTierDailyCreditHeaderValues,
   TooManyRequestsError,
 } from '@bike4mind/common';
-import { adminSettingsRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import type { ILogger } from '@bike4mind/observability';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import type { ActiveSubscriptionsRequest } from '../entitlements/activeSubscriptions';
 import { persistedIsAdmin } from '../auth/apiKeyAdminScope';
 import { recordUserLimitEvent } from './userLimitEvents';

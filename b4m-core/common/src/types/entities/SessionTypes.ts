@@ -3,6 +3,7 @@ import { IBaseRepository, IMongoDocument } from '.';
 import { IFabFileDocument } from './FabFileTypes';
 import { IToolDocument } from './ToolTypes';
 import { PromptMeta } from './PromptMetaTypes';
+import type { SessionRetentionMode } from '../../sessionRetention';
 import { SearchOptions } from '../../search';
 import { ChatModelName } from '../../models';
 import { MessageContentObject } from './MessageTypes';
@@ -434,6 +435,7 @@ export interface IChatHistoryItem {
     }>;
     sources: Array<{
       url: string;
+      type: string;
       title: string;
       description: string;
       status: 'found' | 'analyzing' | 'complete' | 'error';
@@ -835,6 +837,12 @@ export interface ISession {
    * session rail (consumed branchlessly by the surface filter in `SessionModel`).
    */
   surface?: string;
+  /**
+   * Absent or 'standard' for an ordinary notebook; 'temporary' keeps the session out of every list,
+   * search, share, publish, export and memory path and has it deleted after 30 days. Set by the
+   * server at creation (resolveSessionRetentionMode) and immutable. See sessionRetention.ts.
+   */
+  retentionMode?: SessionRetentionMode;
   /**
    * Optional session-level tool allowlist that is always offered to the model,
    * unioned with the per-request tool selection. Generic capability - lets a
@@ -1278,6 +1286,21 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
    * @returns The session
    */
   findRecentlyUpdatedByUserId: (userId: string) => Promise<ISessionDocument | null>;
+  /**
+   * The user's most recently created, live temporary session on `surface` created after
+   * `createdAfter`; null when there is none. One of the few reads that opts in to temporary
+   * sessions (see sessionRetention.ts).
+   */
+  findLatestTemporaryByUserAndSurface: (
+    userId: string,
+    surface: string,
+    createdAfter: Date
+  ) => Promise<ISessionDocument | null>;
+  /**
+   * Ids of temporary sessions (deleted or not) created before `createdBefore`, oldest first, at most
+   * `limit`. Feeds the temporary-session cleanup job.
+   */
+  findExpiredTemporarySessionIds: (createdBefore: Date, limit: number) => Promise<string[]>;
 
   /**
    * Find all sessions by IDs
@@ -1286,7 +1309,10 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
    * @param options - `includeDeleted` opts into soft-deleted sessions (default: exclude)
    * @returns The sessions
    */
-  findAllByIds: (ids: string[], options?: { includeDeleted?: boolean }) => Promise<ISessionDocument[]>;
+  findAllByIds: (
+    ids: string[],
+    options?: { includeDeleted?: boolean; includeTemporary?: boolean }
+  ) => Promise<ISessionDocument[]>;
 
   /**
    * One ascending-by-`_id` page of these ids (live rows only), resuming strictly after `afterId`.

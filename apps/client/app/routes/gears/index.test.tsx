@@ -83,6 +83,12 @@ beforeEach(() => {
 });
 
 describe('GearsPage reward markers', () => {
+  it('names the page in the tab title, replacing the previous page title', () => {
+    document.title = 'New Notebook';
+    renderPage();
+    expect(document.title).toBe('Gears');
+  });
+
   it('logs that the Gears page opened', () => {
     renderPage();
     expect(logEvent).toHaveBeenCalledWith({ type: 'gears_page_opened' });

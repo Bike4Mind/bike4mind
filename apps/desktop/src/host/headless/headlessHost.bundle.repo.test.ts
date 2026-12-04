@@ -173,6 +173,9 @@ describePosix('the built b4m-host program', () => {
       'turnRevision',
       'sessionActions',
       'clientRequests',
+      'localUsage',
+      'turnCursor',
+      'skills',
     ]);
     expect(hello.account).toMatchObject({ userId: USER_ID });
     expect(await result(first.request('host/info'))).toMatchObject({ hostId: hello.hostId });
@@ -319,6 +322,33 @@ describePosix('the built b4m-host program', () => {
       connection.request('attachment/uploadCommit', { uploadId, sha256 })
     );
   }
+
+  it('answers usage/local from its own conversations, to two clients at once', async () => {
+    const [first, second] = [connect(), connect()];
+    await Promise.all([initialize(first), initialize(second)]);
+    type LocalUsageAnswer = { ok: true; usage: { window: string; scope: string } } | { ok: false; error: string };
+    const answers = await Promise.all(
+      [first, second].map(connection =>
+        result<LocalUsageAnswer>(connection.request('usage/local', { window: 'last-30-days' }))
+      )
+    );
+    for (const answer of answers) {
+      expect(answer).toMatchObject({ ok: true, usage: { window: 'last-30-days', scope: 'account' } });
+    }
+    const refused = await first.request('usage/local', { window: 'last-30-days', extra: true });
+    expect('error' in refused).toBe(true);
+    for (const connection of [first, second]) connection.child.kill('SIGKILL');
+  });
+
+  it('answers session/turnCursor: no turn start for a session with no turn running', async () => {
+    const connection = connect();
+    await initialize(connection);
+    const sessionId = await newSession(connection);
+    expect(await result(connection.request('session/turnCursor', { sessionId }))).toEqual({ turn: null });
+    const refused = await connection.request('session/turnCursor', { sessionId, extra: true });
+    expect('error' in refused).toBe(true);
+    connection.child.kill('SIGKILL');
+  });
 
   it('uploads an image, a text file and a multi-chunk PDF, and sends them to the model', async () => {
     const connection = connect();

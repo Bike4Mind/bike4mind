@@ -47,11 +47,21 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
 }));
 vi.mock('@bike4mind/server-utils/utils/sessionAccess', () => ({ assertSessionAccess: vi.fn() }));
 vi.mock('sst', () => ({ Resource: { websocket: { managementEndpoint: 'wss://test' } } }));
+const adminSettingsRepositoryStub = vi.hoisted(() => ({
+  getSettingsValue: async (name: string) => (name === 'EnableRapidReply' ? m.rapidReplyEnabled : undefined),
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: adminSettingsRepositoryStub,
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
+  getSettingsMap: async () => ({}),
+  getSettingsValue: (name: string) => (name === 'enforceCredits' ? m.enforce : undefined),
+  getSettingsByNames: async () => ({}),
+}));
 vi.mock('@bike4mind/database', async () => ({
   ...(await import('@bike4mind/server-utils/__tests__/pendingCreditHoldFake')).pendingCreditHoldFake,
-  adminSettingsRepository: {
-    getSettingsValue: async (name: string) => (name === 'EnableRapidReply' ? m.rapidReplyEnabled : undefined),
-  },
+  adminSettingsRepository: adminSettingsRepositoryStub,
   apiKeyRepository: {},
   rapidReplyMappingRepository: {
     findByMainModel: async () =>

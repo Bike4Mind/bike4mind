@@ -4,9 +4,11 @@ const findByDatalakeTag = vi.fn();
 const findMembershipOrgIds = vi.fn(async () => ['org-1']);
 const recallLakeMemoryMock = vi.fn(async () => []);
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({
   dataLakeRepository: { findByDatalakeTag: (...args: unknown[]) => findByDatalakeTag(...args) },
-  fabFileRepository: {},
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findMembershipOrgIds: (...args: unknown[]) => findMembershipOrgIds(...(args as [])) },
 }));
 vi.mock('../embeddings/effectiveEmbeddingModel', () => ({

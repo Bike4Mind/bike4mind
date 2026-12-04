@@ -10,6 +10,7 @@ import './imageModerationReviewSweep';
 import './llm';
 import './organizationRetention';
 import './sideAppHealthAlerts';
+import './statusPage';
 import './youngAccountSpendAlert';
 import { deadLetterRuleTargetArns } from './eventBusDeadLetter';
 import { web } from './web';

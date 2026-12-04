@@ -57,6 +57,20 @@ describe('dropPreviewDatabase handler', () => {
     expect(result.statusCode).toBe(400);
   });
 
+  it.each(['prod1', 'pr-demo-', 'pr-Demo-1'])('refuses to drop %s', async stage => {
+    const { handler } = await import('./dropPreviewDatabase');
+    const result = await handler({ action: 'cleanup', stage });
+    expect(result.statusCode).toBe(400);
+    expect(result.error).toContain('Refused to drop database');
+  });
+
+  it('drops the database for a tagged preview stage', async () => {
+    const { handler } = await import('./dropPreviewDatabase');
+    const result = await handler({ action: 'cleanup', stage: 'pr-demo-123' });
+    expect(result.statusCode).toBe(200);
+    expect(mockDropDatabase).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses if MONGODB_URI has no %STAGE% placeholder', async () => {
     mockResource.MONGODB_URI.value = 'mongodb+srv://user:pass@cluster.mongodb.net/hardcoded';
     const { handler } = await import('./dropPreviewDatabase');

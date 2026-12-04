@@ -10,7 +10,7 @@ const { mockGetRequestEntitlements, mockFindMembershipOrgIds, mockFindIdsWithAdm
 vi.mock('../entitlements/index', () => ({ getRequestEntitlements: mockGetRequestEntitlements }));
 // toAccessContext resolves the membership set (#1674) and the org-admin set (#1668), both of
 // which reach Mongoose - mock them so these tests don't hit a real DB.
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: {
     findMembershipOrgIds: mockFindMembershipOrgIds,
     findIdsWithAdminRights: mockFindIdsWithAdminRights,

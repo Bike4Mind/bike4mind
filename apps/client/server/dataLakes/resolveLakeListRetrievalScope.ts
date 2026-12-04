@@ -1,10 +1,10 @@
-import { dataLakeService } from '@bike4mind/services';
-import {
-  dataLakeAccessGrantRepository,
-  dataLakeRepository,
-  organizationRepository,
-  sessionRepository,
-} from '@bike4mind/database';
+import { dropUnfollowedPublic, sessionNamesALake } from '@bike4mind/services/dataLakeService/narrowLakeAccessToSession';
+import { resolveSessionLakeAdmission } from '@bike4mind/services/dataLakeService/sessionLakeAdmission';
+import { vetPreauthorizedLakeIds } from '@bike4mind/services/dataLakeService/vetPreauthorizedLakeIds';
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import {
   resolveRetrievalLakeScope,
@@ -36,9 +36,9 @@ export async function resolveLakeListRetrievalScope(
     resolveCallerFollowedLakeIds(userId, req.logger),
   ]);
   const admitted = session ? await admitSessionLakes(scope, session, userId) : scope;
-  return dataLakeService.sessionNamesALake(admitted, session?.retrievalTags)
+  return sessionNamesALake(admitted, session?.retrievalTags)
     ? admitted
-    : dataLakeService.dropUnfollowedPublic(admitted, followedLakeIds);
+    : dropUnfollowedPublic(admitted, followedLakeIds);
 }
 
 type ListSession = NonNullable<Awaited<ReturnType<typeof sessionRepository.findByIdAndUserId>>>;
@@ -53,12 +53,12 @@ export async function admitSessionLakes(
   session: Pick<ListSession, 'userId' | 'retrievalTags' | 'lakeScopeExplicit' | 'preauthorizedLakeIds'>,
   userId: string
 ): Promise<RetrievalLakeScope> {
-  const { admitted } = await dataLakeService.resolveSessionLakeAdmission(
+  const { admitted } = await resolveSessionLakeAdmission(
     scope,
     {
       retrievalTags: session.retrievalTags,
       lakeScopeExplicit: session.lakeScopeExplicit,
-      preauthorizedLakeIds: dataLakeService.vetPreauthorizedLakeIds(session, userId),
+      preauthorizedLakeIds: vetPreauthorizedLakeIds(session, userId),
     },
     userId,
     {

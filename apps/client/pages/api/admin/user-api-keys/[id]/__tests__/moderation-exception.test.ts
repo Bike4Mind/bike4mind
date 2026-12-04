@@ -30,6 +30,19 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 vi.mock('@server/middlewares/csrfProtection', () => ({ csrfProtection: vi.fn() }));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
+vi.mock('@bike4mind/database/models/social/realtimeConnectionRepository', async () => ({
+  realtimeConnectionRepository: (await import('@bike4mind/database')).realtimeConnectionRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', async () => ({
+  userApiKeyRepository: (await import('@bike4mind/database/auth')).userApiKeyRepository,
+}));
+vi.mock('@bike4mind/services/authSessionService/endRealtimeConnections', async () => ({
+  endRealtimeConnections: (await import('@bike4mind/services')).authSessionService.endRealtimeConnections,
+}));
 vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: h.findUser },
   realtimeConnectionRepository: {},

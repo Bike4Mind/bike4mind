@@ -21,6 +21,9 @@ export const HEADLESS_HOST_CAPABILITIES = [
   'turnRevision',
   'sessionActions',
   'clientRequests',
+  'localUsage',
+  'turnCursor',
+  'skills',
 ] as const satisfies readonly HostCapability[];
 
 export type HeadlessHostOptions = {
@@ -98,6 +101,13 @@ export async function composeHeadlessHost(options: HeadlessHostOptions): Promise
         const { verificationUrl, userCode, expiresAt } = await auth.startSignIn();
         return { verificationUrl, userCode, expiresAt };
       },
+      // A failed switch leaves the host on its old server, which the client shows as a mismatch.
+      useEnvironment: apiUrl =>
+        auth.useEnvironment(apiUrl).catch((error: unknown) => {
+          logger.warn(
+            `AUTH: could not switch the host to ${apiUrl}: ${error instanceof Error ? error.message : String(error)}`
+          );
+        }),
       onAuthStateChanged: listener => {
         authListeners.add(listener);
         return () => authListeners.delete(listener);

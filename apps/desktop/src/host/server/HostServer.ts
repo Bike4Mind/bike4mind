@@ -41,6 +41,8 @@ export type HostServerRuntime = Pick<
   HostRuntime,
   | 'listSessions'
   | 'listSessionPage'
+  | 'localUsage'
+  | 'turnCursor'
   | 'getSession'
   | 'contextNotices'
   | 'createSession'
@@ -66,6 +68,8 @@ export type HostServerRuntime = Pick<
   | 'sendQueuedNow'
   | 'forgetRecentFolder'
   | 'inspectProject'
+  | 'listSkills'
+  | 'setProjectSkillsTrusted'
   | 'continueReply'
   | 'editMessage'
   | 'regenerateReply'
@@ -244,6 +248,8 @@ export class HostServer {
         connection.peer.focus();
         return {};
       },
+      'session/turnCursor': ({ sessionId }) => ({ turn: runtime.turnCursor(sessionId) }),
+      'usage/local': ({ window, force }) => runtime.localUsage.usage(window, force === true),
       'session/list': async () => ({ sessions: await runtime.listSessions() }),
       'session/page': request => runtime.listSessionPage(request),
       'session/get': async ({ sessionId, viewed }) => {
@@ -329,6 +335,10 @@ export class HostServer {
       },
       'project/forgetRecent': async ({ path }) => ({ folders: await runtime.forgetRecentFolder(path) }),
       'project/inspect': async ({ directory }) => ({ inspection: await runtime.inspectProject(directory) }),
+      'skills/list': async ({ scope }) => ({ state: await runtime.listSkills(scope) }),
+      'skills/setProjectTrusted': async ({ scope, trusted, expectedProjectDirectory }) => ({
+        state: await runtime.setProjectSkillsTrusted(scope, trusted, expectedProjectDirectory),
+      }),
       'model/list': async ({ force, scope }) => ({
         models:
           scope === 'webChat'

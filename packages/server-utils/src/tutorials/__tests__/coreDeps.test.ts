@@ -1,7 +1,9 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { hasAutoNamePlaceholderName, TUTORIAL_SESSION_PREFIX } from '@bike4mind/common';
-import { sessionRepository } from '@bike4mind/database';
+// The subpath coreDeps.ts imports and the mock below replaces; the root barrel re-exports a shared
+// build chunk that this mock does not reach.
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { getOrCreateSession } from '../../managers/sessionCrud';
 import type { TutorialRequest } from '../routes/types';
 
@@ -17,14 +19,23 @@ const mocks = vi.hoisted(() => ({
   rescope: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', async importOriginal => ({
-  ...(await importOriginal<Record<string, unknown>>()),
+vi.mock('@bike4mind/database/models/auth/SessionModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/SessionModel')>()),
   sessionRepository: { findByIdAndUserId: async () => found.session, update: vi.fn() },
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/content/FabFileModel')>()),
   fabFileRepository: { find: mocks.findFiles, findAllByIds: async () => found.knowledgeFiles },
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/content/ProjectModel')>()),
   projectRepository: { findAllBySessionId: async () => found.projects },
+}));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   withTransaction: mocks.transaction,
 }));
-vi.mock('@bike4mind/services', () => ({ sessionService: { deleteSession: mocks.deleteSession } }));
+vi.mock('@bike4mind/services/sessionService', () => ({ deleteSession: mocks.deleteSession }));
 vi.mock('../../websocket/rescopeUserSubscriptions', () => ({ rescopeUserSubscriptions: mocks.rescope }));
 vi.mock('../../managers/sessionCrud', () => ({ getOrCreateSession: vi.fn() }));
 vi.mock('../sheet', () => ({ tutorialSheets: () => ({}) }));

@@ -25,6 +25,10 @@ import {
   decideDataLakeProposalContract,
   getDataLakeConfigHistoryContract,
   undoDataLakeConfigChangeContract,
+  followDataLakeContract,
+  unfollowDataLakeContract,
+  moveDataLakeResearchSiteContract,
+  listPublicDataLakesContract,
 } from '@bike4mind/common';
 import { methodBlocks } from './scopeCoverageHelpers';
 
@@ -71,6 +75,7 @@ const JWT_ONLY_ROUTES = new Set([
   '[id]/proposals/host-counts.ts',
   '[id]/research/configs/[configId]/sites.ts',
   '[id]/follow.ts',
+  '[id]/feed.ts',
 ]);
 
 /**
@@ -120,6 +125,9 @@ const V1_EXPECTED_SCOPES = [
   [decideDataLakeProposalContract, DATA_LAKE_WRITE_API_KEY_SCOPES] as const,
   [getDataLakeConfigHistoryContract, DATA_LAKE_READ_API_KEY_SCOPES] as const,
   [undoDataLakeConfigChangeContract, DATA_LAKE_WRITE_API_KEY_SCOPES] as const,
+  [followDataLakeContract, DATA_LAKE_WRITE_API_KEY_SCOPES] as const,
+  [unfollowDataLakeContract, DATA_LAKE_WRITE_API_KEY_SCOPES] as const,
+  [moveDataLakeResearchSiteContract, DATA_LAKE_WRITE_API_KEY_SCOPES] as const,
 ];
 
 // Keyed by the identifier a route passes to nextRouteForContract(), so the source scan can tie
@@ -143,6 +151,9 @@ const V1_CONTRACTS_BY_IDENTIFIER = {
   decideDataLakeProposalContract,
   getDataLakeConfigHistoryContract,
   undoDataLakeConfigChangeContract,
+  followDataLakeContract,
+  unfollowDataLakeContract,
+  moveDataLakeResearchSiteContract,
 };
 
 describe('data-lake routes declare an API-key scope gate', () => {
@@ -236,6 +247,16 @@ describe('public /api/v1/data-lakes routes gate scopes through their contract', 
       expect(c.scopes).toBe(expectedScopes);
     }
   );
+});
+
+// The catalog sits outside /api/v1/data-lakes so a lake slugged "public" keeps its own URL.
+describe('GET /api/v1/public-data-lakes gates scopes through its contract', () => {
+  it('is pinned to the read scopes and built by nextRouteForContract', () => {
+    expect(listPublicDataLakesContract.scopes).toBe(DATA_LAKE_READ_API_KEY_SCOPES);
+    const source = readFileSync(path.join(V1_ROUTES_DIR, '..', 'public-data-lakes.ts'), 'utf8');
+    expect(source).not.toContain('baseApi(');
+    expect(source).toMatch(/nextRouteForContract\(\s*listPublicDataLakesContract/);
+  });
 });
 
 describe('methodBlocks splitter', () => {

@@ -8,6 +8,7 @@ import { useGetSessionQuests } from '@client/app/hooks/data/sessions';
 import { useTutorialsEnabled } from '@client/app/hooks/data/tutorials';
 import { useTutorialProgress, useTutorialRunModules } from '@client/app/hooks/tutorials/useTutorialRun';
 import { useTutorialAutoRouteOff } from '../agentMode';
+import { notify } from '../notify';
 import { CORE_TUTORIALS_API_BASE, TutorialHostProvider } from '../TutorialHostContext';
 import { LANDED_EARLIER_NOTICE, LANDED_EARLIER_TOAST, OFF_NOTICE, TutorialRunner } from '../TutorialRunner';
 import { tutorialModulesKey, tutorialProgressKey } from '../tutorialKeys';
@@ -141,7 +142,7 @@ function CoreTutorialHostInner() {
     if (!activeModuleId || !modulesQuery.isSuccess || modules.some(m => m.id === activeModuleId)) return;
     store.getState().end();
     void queryClient.invalidateQueries({ queryKey: tutorialProgressKey(CORE_TUTORIALS_API_BASE) });
-    toast(OFF_NOTICE);
+    notify(OFF_NOTICE);
   }, [activeModuleId, modulesQuery.isSuccess, modules, store, queryClient]);
 
   // Off a notebook with none open, the walk shows wherever the user is; on a notebook, only on its own.

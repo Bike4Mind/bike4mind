@@ -131,7 +131,11 @@ async function generateTags(req: BulkWriteRequest, sessionIds: string[]): Promis
   return { results, okCount: queued.length };
 }
 
-const handler = baseApi()
+// Favoriting needs only notebook read access; DELETE and every other action assert notebooks:write.
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.READ_NOTEBOOKS, ApiKeyScope.WRITE_NOTEBOOKS, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+})
   /**
    * Bulk delete sessions
    */

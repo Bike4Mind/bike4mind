@@ -20,6 +20,7 @@ import {
 import { useState, type ReactNode } from 'react';
 import { SettingFieldRow } from './shared/SettingFieldRow';
 import { StatusChip } from './shared/StatusChip';
+import { AbuseControlBadge } from './shared/AbuseControlBadge';
 import ScopedSettingOverrides from './ScopedSettingOverrides';
 import { moneyChangeWarning, rangeMessage } from './settingFieldHelpers';
 import { useRequiredSettingsDraft } from './SettingsDraftProvider';
@@ -30,7 +31,7 @@ interface SubSetting {
 }
 
 /** Inline toggle row rendered inside a parent card - no card wrapper. */
-const SubSettingToggle = ({ setting, defaultValue }: SubSetting) => {
+const SubSettingToggle = ({ setting, defaultValue, hideAbuseBadge }: SubSetting & { hideAbuseBadge?: boolean }) => {
   const initialValue = (() => {
     if (typeof defaultValue === 'boolean') return defaultValue;
     if (typeof defaultValue === 'number') return defaultValue === 1;
@@ -50,6 +51,7 @@ const SubSettingToggle = ({ setting, defaultValue }: SubSetting) => {
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography level="title-md" sx={{ fontSize: '13px' }}>
             {setting.name}
+            <AbuseControlBadge settingKey={setting.key} abuseControl={setting.abuseControl} hidden={hideAbuseBadge} />
           </Typography>
           <Typography level="body-xs" sx={{ color: 'text.secondary', mt: 0.25 }}>
             {setting.description}
@@ -75,6 +77,7 @@ const AdminSettingInputField = ({
   subSettings,
   lockedNote,
   valueHelper,
+  hideAbuseBadge,
 }: {
   setting: (typeof settingsMap)[keyof typeof settingsMap];
   // null is a clearDeletesRow setting whose platform row is absent: unset, not the declared default.
@@ -84,6 +87,8 @@ const AdminSettingInputField = ({
   /** Locks the setting: its control and Save are disabled and this replaces the description. */
   lockedNote?: string;
   valueHelper?: ReactNode;
+  /** For a page that already groups settings by abuse control, where the badge would repeat the heading. */
+  hideAbuseBadge?: boolean;
 }) => {
   const updateSettings = useUpdateSettings();
   const draft = useRequiredSettingsDraft<string | number | boolean | null>(
@@ -160,6 +165,7 @@ const AdminSettingInputField = ({
                   />
                 </Box>
               )}
+              <AbuseControlBadge settingKey={setting.key} abuseControl={setting.abuseControl} hidden={hideAbuseBadge} />
             </FormLabel>
 
             {setting.type === 'boolean' ? (
@@ -258,7 +264,12 @@ const AdminSettingInputField = ({
           <Divider sx={{ my: 1 }} />
           <Stack spacing={0}>
             {subSettings.map((sub, i) => (
-              <SubSettingToggle key={`${sub.setting.key}-${i}`} setting={sub.setting} defaultValue={sub.defaultValue} />
+              <SubSettingToggle
+                key={`${sub.setting.key}-${i}`}
+                setting={sub.setting}
+                defaultValue={sub.defaultValue}
+                hideAbuseBadge={hideAbuseBadge}
+              />
             ))}
           </Stack>
         </>

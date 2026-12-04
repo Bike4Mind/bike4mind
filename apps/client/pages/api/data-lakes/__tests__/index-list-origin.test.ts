@@ -53,6 +53,69 @@ vi.mock('@server/dataLakes/resolveLakeListRetrievalScope', () => ({ resolveLakeL
 vi.mock('@bike4mind/server-utils/utils/resolveActiveOrg', () => ({ resolveActiveOrg: vi.fn() }));
 vi.mock('@bike4mind/server-utils/dataLakes/lakeConfigAuditDb', () => ({ lakeConfigAuditDb: {} }));
 vi.mock('@server/dataLakes/lakeConfigAuditPrincipal', () => ({ lakeConfigAuditPrincipal: vi.fn() }));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    dataLakeRepository: root.dataLakeRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    dataLakeAccessGrantRepository: root.dataLakeAccessGrantRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/DataLakeProposalModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    dataLakeProposalRepository: root.dataLakeProposalRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    organizationRepository: root.organizationRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userRepository: root.userRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/FallbackLakeSettingModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    fallbackLakeSettingsRepository: root.fallbackLakeSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/integrations/OrgGitHubLakeConnectionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    orgGitHubLakeConnectionRepository: root.orgGitHubLakeConnectionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/LakeFollowModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    lakeFollowRepository: root.lakeFollowRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   dataLakeRepository: {
     find: vi.fn().mockResolvedValue([LAKE]),

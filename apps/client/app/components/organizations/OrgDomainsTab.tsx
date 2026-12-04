@@ -8,6 +8,7 @@ import DialogActions from '@mui/joy/DialogActions';
 import DialogContent from '@mui/joy/DialogContent';
 import DialogTitle from '@mui/joy/DialogTitle';
 import FormControl from '@mui/joy/FormControl';
+import FormHelperText from '@mui/joy/FormHelperText';
 import FormLabel from '@mui/joy/FormLabel';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
@@ -20,6 +21,7 @@ import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import ContentCopyOutlinedIcon from '@mui/icons-material/ContentCopyOutlined';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import {
   addOrgDomainClaim,
   deleteOrgDomainClaim,
@@ -55,11 +57,13 @@ interface DomainCalls {
 interface OwnerConfig {
   calls: DomainCalls;
   policies: readonly OrgDomainJoinPolicy[];
-  noun: string;
   /** Test id prefix and query key root; the organization's are the original ones. */
   prefix: string;
   queryRoot: string;
   intro: string;
+  removeNote: string;
+  /** Helper text under "Who can join" for each policy, once the domain is verified. */
+  policyHelp: Partial<Record<OrgDomainJoinPolicy, string>>;
 }
 
 const OWNER_CONFIG: Record<DomainOwner['kind'], OwnerConfig> = {
@@ -72,11 +76,17 @@ const OWNER_CONFIG: Record<DomainOwner['kind'], OwnerConfig> = {
       remove: (id, claimId) => deleteOrgDomainClaim(id, claimId),
     },
     policies: ['off', 'suggest', 'auto-join'],
-    noun: 'organization',
     prefix: 'org',
     queryRoot: 'orgDomainClaims',
+    removeNote:
+      'People with this email domain will no longer be offered or added to this organization. Existing members stay.',
     intro:
       'Verify a domain your organization owns so people with an email address on it can find and join this organization.',
+    policyHelp: {
+      off: 'No one is offered this organization because of their email domain.',
+      suggest: 'People with a verified email address on this domain are offered this organization to join.',
+      'auto-join': 'People with a verified email address on this domain are added to this organization automatically.',
+    },
   },
   space: {
     calls: {
@@ -90,11 +100,15 @@ const OWNER_CONFIG: Record<DomainOwner['kind'], OwnerConfig> = {
       remove: (id, claimId) => deleteSpaceDomainClaim(id, claimId),
     },
     policies: SPACE_DOMAIN_JOIN_POLICIES,
-    noun: 'space',
     prefix: 'space',
     queryRoot: 'spaceDomainClaims',
+    removeNote: 'People with this email domain will no longer be offered this Space to join. Existing members stay.',
     intro:
-      'Verify a domain you control so people with an email address on it can find and join this space. They always join as members and are never added automatically.',
+      'Verify a domain you control so people with an email address on it can find and join this Space. They always join as members and are never added automatically.',
+    policyHelp: {
+      off: 'No one is offered this Space because of their email domain.',
+      suggest: 'People with a verified email address on this domain see an offer to join this Space.',
+    },
   },
 };
 
@@ -140,7 +154,10 @@ const DomainClaimRow: React.FC<{
 
   const update = useMutation({
     mutationFn: (policy: OrgDomainJoinPolicy) => config.calls.update(ownerId, claim.id, { policy }),
-    onSuccess: onChanged,
+    onSuccess: (_view, policy) => {
+      toast.success(`Who can join set to ${POLICY_LABELS[policy]}`);
+      return onChanged();
+    },
   });
 
   return (
@@ -208,6 +225,9 @@ const DomainClaimRow: React.FC<{
               </Option>
             ))}
           </Select>
+          <FormHelperText data-testid={`${config.prefix}-domains-policy-help`}>
+            {verified ? config.policyHelp[claim.policy] : 'Available once the domain is verified.'}
+          </FormHelperText>
         </FormControl>
       </Box>
       {update.isError && (
@@ -326,8 +346,7 @@ const OrgDomainsTab: React.FC<OrgDomainsTabProps> = ({ organizationId, owner }) 
         <ModalDialog role="alertdialog" data-testid={`${config.prefix}-domains-delete-modal`}>
           <DialogTitle>Remove {pendingDelete?.domain}?</DialogTitle>
           <DialogContent>
-            People with this email domain will no longer be offered or added to this {config.noun}. Existing members
-            stay.
+            {config.removeNote}
             {remove.isError && (
               <Typography level="body-xs" color="danger" sx={{ mt: 1 }}>
                 {getErrorMessage(remove.error)}

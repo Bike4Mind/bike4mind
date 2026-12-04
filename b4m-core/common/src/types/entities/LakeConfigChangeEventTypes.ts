@@ -3,6 +3,7 @@ import { IMongoDocument } from './common';
 import type { IDataLake } from './DataLakeTypes';
 import type { ResearchRunLevers } from './DataLakeResearchTypes';
 import { LAKE_ACCESS_PRINCIPAL_KINDS, type LakeAccessPrincipalKind } from './LakeAccessEventTypes';
+import type { LakeEventPageBefore } from './LakeMembershipChangeEventTypes';
 
 // -- Lake Config Change Event ---------------------------------------------------------------
 //
@@ -544,6 +545,11 @@ export interface ILakeConfigChangeEventRepository extends Pick<
 > {
   record(input: RecordLakeConfigChangeInput): Promise<ILakeConfigChangeEventDocument>;
   listByLake(lakeId: string, opts?: { limit?: number }): Promise<ILakeConfigChangeEventDocument[]>;
+  /**
+   * The lake's `approve-proposal` and `auto-approve-proposal` rows strictly older than `before`,
+   * newest first. Not `restore-proposal`, which carries `admittedFabFileId` but undoes an approval.
+   */
+  listAdmissionsBefore(lakeId: string, page: LakeEventPageBefore): Promise<ILakeConfigChangeEventDocument[]>;
 }
 
 type AssertTrue<T extends true> = T;
@@ -561,7 +567,7 @@ type AssertTrue<T extends true> = T;
 export type LakeConfigChangeEventRepositoryIsAppendOnly = AssertTrue<
   Exclude<
     keyof ILakeConfigChangeEventRepository,
-    'record' | 'listByLake' | 'find' | 'findOne' | 'findById' | 'count'
+    'record' | 'listByLake' | 'listAdmissionsBefore' | 'find' | 'findOne' | 'findById' | 'count'
   > extends never
     ? true
     : false

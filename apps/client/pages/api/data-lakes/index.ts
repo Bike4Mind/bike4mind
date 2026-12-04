@@ -5,17 +5,16 @@ import {
   assertDataLakeWriteScope,
 } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
-import { dataLakeService } from '@bike4mind/services';
-import {
-  dataLakeRepository,
-  dataLakeAccessGrantRepository,
-  dataLakeProposalRepository,
-  organizationRepository,
-  userRepository,
-  adminSettingsRepository,
-  fallbackLakeSettingsRepository,
-  orgGitHubLakeConnectionRepository,
-} from '@bike4mind/database';
+import { createDataLake } from '@bike4mind/services/dataLakeService/createDataLake';
+import { listAllDataLakes, listDataLakes } from '@bike4mind/services/dataLakeService/listDataLakes';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
+import { dataLakeProposalRepository } from '@bike4mind/database/models/ai/DataLakeProposalModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { fallbackLakeSettingsRepository } from '@bike4mind/database/models/infra/ops/FallbackLakeSettingModel';
+import { orgGitHubLakeConnectionRepository } from '@bike4mind/database/models/infra/integrations/OrgGitHubLakeConnectionModel';
 import {
   CreateDataLakeRequestInput,
   BadRequestError,
@@ -30,7 +29,7 @@ import { respond } from '@server/utils/respond';
 import { resolveLakeListRetrievalScope } from '@server/dataLakes/resolveLakeListRetrievalScope';
 import { labelLakeRetrievability } from '@server/dataLakes/labelLakeRetrievability';
 import { labelLakeAccessReasons } from '@server/dataLakes/lakeAccessReason';
-import { resolveCallerFollowedLakeIds } from '@server/dataLakes/resolveCallerFollowedLakeIds';
+import { resolveLakeAccessReasonCaller } from '@server/dataLakes/resolveLakeAccessReasonCaller';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
 import { assertLakePlanAllowed } from '@server/entitlements/lakePlanGate';
@@ -97,8 +96,8 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
     const includeRetrievability = req.query.includeRetrievability === 'true';
     const [dataLakes, retrievalScope] = await Promise.all([
       ctx.isAdmin
-        ? dataLakeService.listAllDataLakes(ctx, { db, logger: req.logger, preauthorizeForUserId })
-        : dataLakeService.listDataLakes(ctx, { db, logger: req.logger }),
+        ? listAllDataLakes(ctx, { db, logger: req.logger, preauthorizeForUserId })
+        : listDataLakes(ctx, { db, logger: req.logger }),
       includeRetrievability
         ? resolveLakeListRetrievalScope(req, req.query.sessionId).catch((err: unknown) => {
             req.logger.warn('data-lakes list: retrieval scope unavailable, rows left unlabeled', { err });
@@ -110,28 +109,8 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
     // Admins keep the unfiltered list and no reason label (the admin branch is "every lake").
     let rows: ManageableDataLakeConfig[] = dataLakes;
     if (!ctx.isAdmin) {
-      const includeReaders = (await dataLakeService.resolveEnforceReadGrantsResult(db.settings, req.logger)).enforced;
-      const [reach, followedIds] = await Promise.all([
-        dataLakeService.grantedLakeReachFor(
-          ctx.userId,
-          ctx.organizationIds ?? [],
-          dataLakeAccessGrantRepository,
-          includeReaders
-        ),
-        resolveCallerFollowedLakeIds(ctx.userId, req.logger),
-      ]);
-      rows = labelLakeAccessReasons(
-        dataLakes,
-        {
-          organizationIds: ctx.organizationIds ?? [],
-          userTags: ctx.userTags,
-          entitlementKeys: ctx.entitlementKeys ?? [],
-          grantedLakeIds: reach.grantedLakeIds,
-          orgGrantedLakes: reach.orgGrantedLakes,
-          followedLakeIds: new Set(followedIds ?? []),
-        },
-        followedIds !== undefined
-      );
+      const { caller, followedLakeIds } = await resolveLakeAccessReasonCaller(ctx, req.logger);
+      rows = labelLakeAccessReasons(dataLakes, caller, followedLakeIds !== undefined);
     }
 
     return respond(res, dataLakeConfigListResponseSchema, {
@@ -153,7 +132,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
     const organizationId = await resolveActiveOrg(req, params.organizationId);
     await assertLakePlanAllowed(req, organizationId);
 
-    const dataLake = await dataLakeService.createDataLake(
+    const dataLake = await createDataLake(
       userId,
       params,
       {

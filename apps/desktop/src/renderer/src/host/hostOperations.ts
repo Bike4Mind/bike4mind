@@ -40,8 +40,11 @@ export type HostOperations = {
   subscribe(listener: () => void): () => void;
   /** Records consent in main and installs; progress arrives meanwhile. */
   install(hostId: string): Promise<void>;
-  /** Without `force` an update never stops a daemon with work running: it parks in needsConfirmation. */
-  update(hostId: string, force: boolean): Promise<void>;
+  /**
+   * Without `force` an update never stops a daemon with work running: it parks in needsConfirmation.
+   * `kind` is how the progress reads: `install` when it replaces a different build of this release.
+   */
+  update(hostId: string, force: boolean, kind?: 'install' | 'update'): Promise<void>;
   /** Drops a failure or a pending confirmation. */
   dismiss(hostId: string): void;
 };
@@ -147,7 +150,7 @@ export function createHostOperations(
       };
     },
     install: hostId => run(hostId, 'install', () => source().install(hostId)),
-    update: (hostId, force) => run(hostId, 'update', () => source().update(hostId, { force })),
+    update: (hostId, force, kind = 'update') => run(hostId, kind, () => source().update(hostId, { force })),
     dismiss(hostId) {
       if (byHost.get(hostId)?.status !== 'running') set(hostId, IDLE);
     },

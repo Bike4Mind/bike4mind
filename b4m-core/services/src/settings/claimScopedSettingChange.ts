@@ -7,7 +7,7 @@ import {
   ScopeRef,
   SettingKey,
 } from '@bike4mind/common';
-import { getSettingsByNames } from '@bike4mind/utils';
+import { getSettingsByNames } from '@bike4mind/utils/settings';
 import { Logger } from '@bike4mind/observability';
 import { parseNumericSetting, type NumericSettingSpec } from './parseNumericSetting';
 

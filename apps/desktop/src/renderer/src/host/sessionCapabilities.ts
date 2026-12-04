@@ -14,8 +14,8 @@ import { useSessionHost } from './sessionHost';
 export type SessionCapabilities = {
   /**
    * Calls Desktop's own main process serves over IPC (`window.b4m.chat.*`): side chats, slash commands,
-   * pinning, export, held relays, spawn suggestions, background processes, workspace changes,
-   * skills and prompt suggestions. They act on the local machine, so they serve local sessions only.
+   * pinning, export, held relays, spawn suggestions, background processes, workspace changes
+   * and prompt suggestions. They act on the local machine, so they serve local sessions only.
    */
   desktopChat: boolean;
   /** The terminal pane (`window.b4m.terminal`). */
@@ -39,6 +39,11 @@ export type SessionCapabilities = {
    * `task/action`), from a host that advertises `sessionActions`.
    */
   sessionActions: boolean;
+  /**
+   * The `/` skill picker listing the session's own host's skills (`skills/list`). A local session
+   * reads them over IPC; a remote one from a host that advertises `skills`.
+   */
+  skills: boolean;
 };
 
 const LOCAL_CAPABILITIES: SessionCapabilities = {
@@ -52,6 +57,7 @@ const LOCAL_CAPABILITIES: SessionCapabilities = {
   sessionSettings: true,
   turnRevision: true,
   sessionActions: true,
+  skills: true,
 };
 
 /**
@@ -81,6 +87,7 @@ function capabilitiesOn(hostId: string, advertised: readonly string[], agreedMin
     attachments: hostServesMethod('attachment/uploadBegin', host),
     sessionSettings: hostServesMethod('session/configure', host),
     turnRevision: hostServesMethod('turn/regenerate', host),
+    skills: hostServesMethod('skills/list', host),
     sessionActions: hostServesMethod('session/clearContext', host),
   };
 }

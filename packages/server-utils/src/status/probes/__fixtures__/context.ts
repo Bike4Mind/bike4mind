@@ -30,6 +30,7 @@ export function makeContext(overrides: Partial<ProbeContext> = {}): ProbeContext
     vendorFeedsEnabled: true,
     integrationHealth: { latest: async () => null, lastSeenRowId: () => null },
     external: null,
+    mail: null,
     ...overrides,
   };
 }

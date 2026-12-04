@@ -1,5 +1,5 @@
 import type { CoreTutorialVisibility } from '@bike4mind/common';
-import { mongoose } from '@bike4mind/database';
+import mongoose from 'mongoose';
 
 export const TUTORIAL_MODULE_STATUSES = ['in_progress', 'finished', 'left'] as const;
 export type TutorialModuleStatus = (typeof TUTORIAL_MODULE_STATUSES)[number];

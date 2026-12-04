@@ -4,6 +4,9 @@ import { clientFocusMethods } from './clientRequests';
 import { hostMethodRequirements, hostServesMethod } from './methodRequirements';
 import { sessionActionsMethods } from './sessionActions';
 import { sessionSettingsMethods, turnRevisionMethods } from './sessionSettings';
+import { skillsMethods } from './skills';
+import { turnCursorMethods } from './turnCursor';
+import { usageMethods } from './usage';
 import { KNOWN_HOST_CAPABILITIES } from './version';
 
 describe('hostMethodRequirements', () => {
@@ -14,7 +17,10 @@ describe('hostMethodRequirements', () => {
         ...sessionSettingsMethods,
         ...turnRevisionMethods,
         ...clientFocusMethods,
+        ...turnCursorMethods,
+        ...usageMethods,
         ...sessionActionsMethods,
+        ...skillsMethods,
       }).sort()
     );
     for (const { capability } of Object.values(hostMethodRequirements)) {
@@ -31,5 +37,8 @@ describe('hostMethodRequirements', () => {
     expect(hostServesMethod('attachment/uploadBeginTruncated', { capabilities, agreedMinor: 5 })).toBe(true);
     expect(hostServesMethod('client/focus', { capabilities: ['clientRequests'], agreedMinor: 5 })).toBe(false);
     expect(hostServesMethod('client/focus', { capabilities: ['clientRequests'], agreedMinor: 6 })).toBe(true);
+    expect(hostServesMethod('skills/list', { capabilities: ['skills'], agreedMinor: 6 })).toBe(true);
+    expect(hostServesMethod('skills/setProjectTrusted', { capabilities: ['skills'], agreedMinor: 5 })).toBe(false);
+    expect(hostServesMethod('skills/list', { capabilities: [], agreedMinor: 6 })).toBe(false);
   });
 });

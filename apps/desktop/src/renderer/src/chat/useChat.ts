@@ -30,6 +30,7 @@ import { summarizeSession } from '@shared/agentOutcome';
 import { HELD_CONTEXT_NOTICE_KINDS, normalizeSessionTitle } from '@shared/chat';
 import { hostChat } from '../host/hostChat';
 import { isLinkedWebSession, type LocalCopyReason } from '@shared/webLinkedChat';
+import { applyWebUploadEvent, NO_WEB_UPLOADS, type WebUploads } from './webUploadState';
 import { isUntouchedImport } from './grouping';
 import type { GenerationSettings } from '@shared/generation';
 import type { CreatedSession } from '@shared/ipc';
@@ -41,6 +42,7 @@ import { useHostEntries, useRemoteHostIds, useServingHostIds } from '../host/hos
 import { receiveRows, sessionDirectory, summaryHostId, withHostStamp } from '../host/sessionDirectory';
 import { sessionListCache } from '../host/sessionListCache';
 import { sessionHostMemory } from '../host/sessionHostMemory';
+import { lastSeenTranscripts } from '../host/lastSeenTranscripts';
 import { useHostResync } from '../host/useSessionEvents';
 import { useSettledTurns } from './useSettledTurns';
 import { SESSION_PAGE_MAX_LIMIT, SESSION_PAGE_SIZE, SESSION_SEARCH_LIMIT } from '@shared/sessionPage';
@@ -479,6 +481,7 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
       sessionListCache.forget(hostId);
       sessionHostMemory.forgetHost(hostId);
       sessionDirectory.forgetHost(hostId);
+      lastSeenTranscripts.forgetHost(hostId);
       setRowsByHost(current => {
         const next = new Map(current);
         next.delete(hostId);
@@ -633,9 +636,8 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
     async (session: ChatSessionSummary) => {
       const updated = await hostChat.setSessionPinned(session.id, !session.pinned);
       if (!updated) return;
-      editHostSessions(summaryHostId(session), current =>
-        current.map(entry => (entry.id === updated.id ? updated : entry))
-      );
+      const row = stamped(updated);
+      editHostSessions(summaryHostId(row), current => current.map(entry => (entry.id === row.id ? row : entry)));
     },
     [editHostSessions]
   );
@@ -645,9 +647,8 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
     async (session: ChatSessionSummary, label: OrchestratorLabel) => {
       const updated = await window.b4m.chat.setSessionOrchestratorLabel(session.id, label);
       if (!updated) return;
-      editHostSessions(summaryHostId(session), current =>
-        current.map(entry => (entry.id === updated.id ? updated : entry))
-      );
+      const row = stamped(updated);
+      editHostSessions(summaryHostId(row), current => current.map(entry => (entry.id === row.id ? row : entry)));
     },
     [editHostSessions]
   );
@@ -1044,6 +1045,8 @@ export interface ProjectBindingController {
 export interface LocalCopyRequest {
   sessionId: string;
   reason: LocalCopyReason;
+  /** The main process's own words for the refusal, when it names a specific cause (a failed upload). */
+  explanation?: string;
   /**
    * The refused send's text and files. Cancel puts them back in the composer; Continue gives the
    * copy its own copy of the files; leaving the chat stashes the text for when it is reopened.
@@ -1055,6 +1058,9 @@ export interface LocalCopyRequest {
   /** Puts back what the refusal took (the typed text) when the user keeps the synced chat. */
   restore?: () => void;
 }
+
+/** Why the open chat's read failed: the error's own words, shown only while its host is connected. */
+export type OpenFailure = { sessionId: string; detail: string };
 
 export interface ConversationController {
   session: ChatSession | null;
@@ -1083,8 +1089,11 @@ export interface ConversationController {
   /** A first turn waiting on its worktree, before `turn` exists. Null otherwise. */
   preparing: WorkspaceProgress | null;
   sendError: string | null;
-  /** The chat whose read failed, so the shell stops treating it as opening; null otherwise. */
-  openFailedFor: string | null;
+  /**
+   * The chat whose read failed and why, so the shell stops treating it as opening; null otherwise.
+   * A remote chat this window showed before is kept on screen from lastSeenTranscripts meanwhile.
+   */
+  openFailure: OpenFailure | null;
   /** One-shot message about something main changed while accepting a turn. Not a failure. */
   notice: string | null;
   dismissNotice: () => void;
@@ -1123,7 +1132,10 @@ export interface ConversationController {
    * Text the queue handed back, for the composer to take in. A new object each time, so a
    * consumer can key an effect on its identity; `clearReturned` acknowledges it.
    */
-  returned: { id: number; messages: ChatQueuedMessage[] } | null;
+  /** `attachments` are a refused turn's files, for the composer to take back with its text. */
+  returned: { id: number; messages: ChatQueuedMessage[]; attachments?: readonly ChatAttachment[] } | null;
+  /** Upload progress of the synced send in flight, per attachment id; see WebUploadsContext. */
+  webUploads?: WebUploads;
   clearReturned: () => void;
   /**
    * Replies this window has watched end, in ANY conversation. Monotonic, and a trigger rather
@@ -1185,15 +1197,16 @@ export function useConversation(
   const [phase, setPhase] = useState<ModelPhase | null>(null);
   const [preparing, setPreparing] = useState<WorkspaceProgress | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
-  const [openFailedFor, setOpenFailedFor] = useState<string | null>(null);
+  const [openFailure, setOpenFailure] = useState<OpenFailure | null>(null);
   const [notices, setNotices] = useState<ContextNotice[]>([]);
   const notice = useMemo(() => noticeText(notices), [notices]);
   const setNotice = useCallback((text: string | null) => setNotices(text ? [{ message: text }] : []), []);
   const [projectBusy, setProjectBusy] = useState(false);
   const [projectError, setProjectError] = useState<ProjectBindingError | null>(null);
   const [queued, setQueued] = useState<ChatQueuedMessage[]>([]);
-  const [returned, setReturned] = useState<{ id: number; messages: ChatQueuedMessage[] } | null>(null);
+  const [returned, setReturned] = useState<ConversationController['returned']>(null);
   const [localCopy, setLocalCopy] = useState<LocalCopyRequest | null>(null);
+  const [webUploads, setWebUploads] = useState<WebUploads>(NO_WEB_UPLOADS);
   const localCopyRef = useRef(localCopy);
   localCopyRef.current = localCopy;
   const settledTurns = useSettledTurns();
@@ -1268,25 +1281,39 @@ export function useConversation(
 
   useEffect(() => {
     setSendError(null);
-    setOpenFailedFor(null);
+    setOpenFailure(null);
     setNotices(backgroundNotices.get(sessionId ?? '') ?? []);
     if (sessionId) backgroundNotices.delete(sessionId);
     setProjectError(null);
     const stashed = sessionId ? backgroundReturned.get(sessionId) : undefined;
     if (sessionId) backgroundReturned.delete(sessionId);
-    setReturned(stashed ? { id: ++returnBatch.current, messages: stashed } : null);
-    // A question left open by switching away keeps its text for when that chat is reopened.
+    const stashedFiles = stashed?.flatMap(message => message.attachments ?? []) ?? [];
+    setReturned(
+      stashed
+        ? {
+            id: ++returnBatch.current,
+            messages: stashed,
+            ...(stashedFiles.length > 0 ? { attachments: stashedFiles } : {}),
+          }
+        : null
+    );
+    // A question left open by switching away keeps its text and files for when that chat is reopened.
     const unanswered = localCopyRef.current;
-    if (unanswered?.prompt && unanswered.sessionId !== sessionId) {
+    const unansweredFiles = unanswered?.attachments ?? [];
+    if (unanswered && (unanswered.prompt || unansweredFiles.length > 0) && unanswered.sessionId !== sessionId) {
       backgroundReturned.set(unanswered.sessionId, [
         ...(backgroundReturned.get(unanswered.sessionId) ?? []),
-        refusedPrompt(unanswered.sessionId, unanswered.prompt),
+        {
+          ...refusedPrompt(unanswered.sessionId, unanswered.prompt ?? ''),
+          ...(unansweredFiles.length > 0 ? { attachments: [...unansweredFiles] } : {}),
+        },
       ]);
     }
     setLocalCopy(null);
     setQueued([]);
     setCommandProgress(null);
     setPreparing(null);
+    setWebUploads(NO_WEB_UPLOADS);
     setPhase(null);
     resetFor.current = sessionId;
     if (!sessionId) {
@@ -1317,12 +1344,13 @@ export function useConversation(
         if (historyBeforeRead !== historyVersion.current) return load();
         if (read.stale) return load();
         if (openRead.current === read) openRead.current = null;
-        setSendError(`Could not open this conversation. ${ipcErrorDetail(error)}`);
-        setSession(null);
-        setMessages([]);
+        // What this window last showed of it stays readable; the shell keeps it read-only.
+        const lastSeen = lastSeenTranscripts.recall(sessionId);
+        setSession(lastSeen?.session ?? null);
+        setMessages(lastSeen ? [...lastSeen.messages] : []);
         setStreaming(false);
         setTurn(null);
-        setOpenFailedFor(sessionId);
+        setOpenFailure({ sessionId, detail: ipcErrorDetail(error) });
       };
       void hostChat
         .readSession(sessionId)
@@ -1341,6 +1369,7 @@ export function useConversation(
             return load();
           }
           if (openRead.current === read) openRead.current = null;
+          setOpenFailure(null);
           setSession(loaded);
           // The read is the only way back to a held notice this window missed, as after a reconnect.
           setNotices(list => withHeldNotices(list, held));
@@ -1365,9 +1394,13 @@ export function useConversation(
     // Read rather than derived: main owns the queue, and a window opening onto a session that
     // was queued into from another one has witnessed no push for it.
     const readQueue = (): void => {
-      void hostChat.getQueuedMessages(sessionId).then(pending => {
-        if (current) setQueued(pending);
-      });
+      // A host that is not connected has no queue to read; the reread on its return brings it.
+      void hostChat
+        .getQueuedMessages(sessionId)
+        .then(pending => {
+          if (current) setQueued(pending);
+        })
+        .catch((error: unknown) => console.warn(`Could not read the queue of ${sessionId}`, error));
     };
     // Subscribed before the read, so the read's cursor is at or past the subscription's and the
     // gate can cut between them. A resync means events were lost: the snapshot is read again.
@@ -1393,7 +1426,17 @@ export function useConversation(
     };
   }, [sessionId]);
 
-  const followsImport = !!session && isUntouchedImport(session);
+  // Kept as shown, so the chat can still be read after its host drops; see lastSeenTranscripts.
+  // Not while another chat opens: the state is still the previous one's and may take edits meant
+  // for the new one until its read lands.
+  useEffect(() => {
+    if (!session || session.id !== sessionId) return;
+    const hostId = hostForSession(session.id);
+    if (hostId !== LOCAL_HOST_ID) lastSeenTranscripts.remember({ hostId, session, messages });
+  }, [session, messages, sessionId]);
+
+  // A copy shown after a failed open is not refreshed: its host is not answering.
+  const followsImport = !!session && isUntouchedImport(session) && openFailure?.sessionId !== sessionId;
   useEffect(() => {
     if (!sessionId || !followsImport) return;
     let current = true;
@@ -1592,6 +1635,11 @@ export function useConversation(
         if (event.type !== 'auto-compact' && event.type !== 'context-trimmed') return;
       }
 
+      if (event.type === 'web-upload') {
+        setWebUploads(current => applyWebUploadEvent(current, event));
+        return;
+      }
+
       if (event.type === 'start') {
         workspaceVersion.current++;
         setPhase(null);
@@ -1676,6 +1724,7 @@ export function useConversation(
 
       setStreaming(false);
       setTurn(null);
+      setWebUploads(NO_WEB_UPLOADS);
       setPhase(null);
       setMessages(current => {
         // Absent when this window opened in the gap between main dropping its live copy and
@@ -1728,6 +1777,7 @@ export function useConversation(
       transcriptVersion.current++;
       setSendError(null);
       setNotice(null);
+      setWebUploads(NO_WEB_UPLOADS);
 
       // A turn already being prepared counts as one in flight: main queues behind it.
       const goingOut = !streaming && !preparing;
@@ -1772,14 +1822,21 @@ export function useConversation(
           if (activeSessionId.current === sessionId) setPreparing(null);
         });
       if (activeSessionId.current !== sessionId) {
-        if (!result.ok && prompt) {
+        if (!result.ok && (prompt || attachments.length > 0)) {
           backgroundReturned.set(sessionId, [
             ...(backgroundReturned.get(sessionId) ?? []),
-            { id: 'refused', sessionId, text: prompt, queuedAt: new Date().toISOString() },
+            {
+              id: 'refused',
+              sessionId,
+              text: prompt,
+              ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+              queuedAt: new Date().toISOString(),
+            },
           ]);
         }
         return result.ok;
       }
+      if (!result.ok) setWebUploads(NO_WEB_UPLOADS);
       if (!result.ok && result.localCopy) {
         discardOptimistic();
         const turn = {
@@ -1790,6 +1847,7 @@ export function useConversation(
         setLocalCopy({
           sessionId,
           reason: result.localCopy,
+          explanation: result.error,
           ...(prompt ? { prompt } : {}),
           ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
           replay: async copyId => {
@@ -1807,11 +1865,12 @@ export function useConversation(
       if (!result.ok) {
         discardOptimistic();
         setSendError(result.error);
-        // The box was cleared on send; a refused turn must not cost the user what they typed.
-        if (prompt)
+        // The box was cleared on send; a refused turn must not cost the user what they typed or attached.
+        if (prompt || attachments.length > 0)
           setReturned({
             id: ++returnBatch.current,
-            messages: [{ id: 'refused', sessionId, text: prompt, queuedAt: new Date().toISOString() }],
+            messages: prompt ? [{ id: 'refused', sessionId, text: prompt, queuedAt: new Date().toISOString() }] : [],
+            ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
           });
         return false;
       }
@@ -2484,7 +2543,7 @@ export function useConversation(
     phase,
     preparing,
     sendError,
-    openFailedFor,
+    openFailure,
     notice,
     dismissNotice,
     send,
@@ -2515,5 +2574,6 @@ export function useConversation(
     offerLocalCopy,
     keepSynced,
     continueAsLocalCopy,
+    webUploads,
   };
 }

@@ -38,9 +38,11 @@ vi.mock('@server/middlewares/defineNextRoute', () => ({
 }));
 // dispatchByMethod (the page also serves GET) pulls the real baseApi, which needs a live DB module.
 vi.mock('@server/middlewares/baseApi', () => ({ methodNotAllowedHandler: () => () => undefined }));
-vi.mock('@bike4mind/database', () => ({
-  dataLakeRepository: {},
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: h.adminSettings,
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({
   dataLakeAccessGrantRepository: {
     listByLake: vi.fn().mockResolvedValue([]),
     listActiveByLakes: vi.fn().mockResolvedValue([]),
@@ -50,32 +52,28 @@ vi.mock('@bike4mind/database', () => ({
     removeGrant: vi.fn().mockResolvedValue(true),
     removeAllForLake: vi.fn().mockResolvedValue(0),
   },
-  projectRepository: {},
-  agentRepository: {},
-  sessionRepository: {},
-  fabFileRepository: {},
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({ agentRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/FallbackLakeSettingModel', () => ({
   fallbackLakeSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   userRepository: {},
-  activityRepository: {},
   User: { findByIdAndUpdate: h.findByIdAndUpdate },
 }));
+vi.mock('@bike4mind/database/models/content/ActivityModel', () => ({ activityRepository: {} }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: h.logEvent }));
 vi.mock('@bike4mind/server-utils/dataLakes/attachmentLakeAccess', () => ({
   createAttachmentLakeAccess: h.createAttachmentLakeAccess,
 }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: h.toAccessContext }));
-vi.mock('@bike4mind/services', async () => {
-  const actual = await vi.importActual<typeof import('@bike4mind/services')>('@bike4mind/services');
-  return {
-    sessionService: {
-      createSession: h.createSession,
-      // REAL resolver - the point is the wiring + precedence, not a re-mock of the mapping.
-      resolveLakeSessionDefaults: actual.sessionService.resolveLakeSessionDefaults,
-    },
-    dataLakeService: { assertLakeAccess: h.assertLakeAccess },
-    projectService: { get: vi.fn() },
-  };
-});
+// resolveLakeSessionDefaults stays REAL - the point is the wiring + precedence, not a re-mock of the mapping.
+vi.mock('@bike4mind/services/sessionService/create', () => ({ createSession: h.createSession }));
+vi.mock('@bike4mind/services/dataLakeService/assertLakeAccess', () => ({ assertLakeAccess: h.assertLakeAccess }));
+vi.mock('@bike4mind/services/projectService', () => ({ get: vi.fn() }));
 
 import handler from '../index';
 

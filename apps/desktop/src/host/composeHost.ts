@@ -40,7 +40,9 @@ export type AppCollaborators = Pick<
   | 'local'
   | 'artifacts'
   | 'spareWorktrees'
+  | 'discardUnsentWebNotebook'
   | 'pullRequests'
+  | 'modelServerNames'
 >;
 
 /**

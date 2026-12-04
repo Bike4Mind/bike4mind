@@ -1,17 +1,21 @@
 import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
-import { spendFreezeRepository, usageEventRepository, userRepository } from '@bike4mind/database';
+import { spendFreezeRepository } from '@bike4mind/database/models/billing/SpendFreezeModel';
+import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import {
   ApiKeyScope,
   LLMApiRequestBody,
   LLMApiRequestBodySchema,
   PROMPT_TEXT_MAX,
+  NotFoundError,
   UnprocessableEntityError,
   redactSessionForClient,
   chatMessageResponseSchema,
   setFreeTierDailyCreditHeaders,
+  requestPublicLakeScope,
 } from '@bike4mind/common';
 import { ChatCompletionInvoke } from '@bike4mind/services/llm/ChatCompletionInvoke';
-import { NotFoundError, SQSService } from '@bike4mind/utils';
+import { SQSService } from '@bike4mind/utils/queue';
 import { getOrCreateSession } from '@bike4mind/server-utils/managers/sessionManager';
 import { fileInputsAllowedFor } from '@bike4mind/server-utils/files/fileScopes';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
@@ -169,6 +173,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
     const deniedTools = [...(isStringArray(requestedDenials) ? requestedDenials : []), ...apiKeyToolsDeniedFor(req)];
 
     const turnAuth = requestTurnAuth(req);
+    const publicLakeScope = requestPublicLakeScope(Boolean(req.apiKeyInfo), undefined);
     const quest = await chatCompletion.invoke({
       contributedToolNames: premiumLlmToolNames,
       body: {
@@ -182,6 +187,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
       userId: req.user.id,
       // The key (when one authenticated the turn) also attributes a lake write a tool drives.
       ...turnAuth,
+      ...(publicLakeScope ? { publicLakeScope } : {}),
       apiKeyBillingOwnerType: req.apiKeyInfo?.billingOwnerType,
       oauthClientId: req.apiKeyInfo?.oauthExchangeClientId,
       adminRoleWithheld: adminRoleWithheldFor(req.apiKeyInfo),

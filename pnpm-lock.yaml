@@ -939,6 +939,9 @@ importers:
       '@aws-sdk/client-cloudwatch-logs':
         specifier: ^3.1150.0
         version: 3.1151.0
+      '@aws-sdk/client-kms':
+        specifier: ^3.1150.0
+        version: 3.1151.0
       '@aws-sdk/client-lambda':
         specifier: ^3.1150.0
         version: 3.1151.0
@@ -2217,6 +2220,9 @@ importers:
       '@aws-sdk/client-cloudfront':
         specifier: ^3.1150.0
         version: 3.1151.0
+      '@aws-sdk/client-kms':
+        specifier: ^3.1150.0
+        version: 3.1151.0
       '@aws-sdk/client-s3':
         specifier: ^3.1150.0
         version: 3.1151.0
@@ -2241,6 +2247,9 @@ importers:
       '@bike4mind/fab-pipeline':
         specifier: workspace:*
         version: link:../../b4m-core/fab-pipeline
+      '@bike4mind/infra':
+        specifier: workspace:*
+        version: link:../../b4m-core/infra
       '@bike4mind/llm-adapters':
         specifier: workspace:*
         version: link:../../b4m-core/llm-adapters
@@ -11394,7 +11403,7 @@ packages:
       react-dom: '>=16.6.0'
 
   react-use-websocket@https://codeload.github.com/MillionOnMars/react-use-websocket/tar.gz/4e449870cc177e04fa6c879e4d35947a601ce684:
-    resolution: {gitHosted: true, tarball: https://codeload.github.com/MillionOnMars/react-use-websocket/tar.gz/4e449870cc177e04fa6c879e4d35947a601ce684}
+    resolution: {gitHosted: true, integrity: sha512-coe6cEGS+ufx7gKtme40KQnbbue1ZM0S+AeL7tlIe4T7NqAXBBeY8EB+qatMSTn0Emsrt2N15xMzIKsiwy9pnw==, tarball: https://codeload.github.com/MillionOnMars/react-use-websocket/tar.gz/4e449870cc177e04fa6c879e4d35947a601ce684}
     version: 4.8.2
     peerDependencies:
       react: '>= 18.0.0'

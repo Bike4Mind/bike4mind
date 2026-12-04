@@ -18,6 +18,7 @@ import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
 import { ChatShell } from './ChatShell';
+import { isMac } from './platform';
 import { TAVERN_SCENE } from './orchestrator/tavern/tavernScene';
 
 const DOOR_POINT = TAVERN_SCENE.map.door;
@@ -344,6 +345,7 @@ describe('orchestrate mode in the chat shell', () => {
       gh: 'ok',
       refreshing: false,
       autoFix: { status: 'off', attempts: 0, max: 5 },
+      autoReview: { status: 'off', attempts: 0, max: 5 },
       autoMerge: { mode: null },
     };
     const watch = vi.fn().mockResolvedValue(null);
@@ -749,6 +751,42 @@ describe('orchestrate mode in the chat shell', () => {
     expect(hidden()).toBe(false);
   });
 
+  it('hides and shows the composer in one step with the header toggle or Mod+Shift+M', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    await openParent();
+    await enterOrchestrate();
+    const hidden = () => getComputedStyle(el('chat-composer-region')).display === 'none';
+    const pressToggle = (target: EventTarget) =>
+      act(() => {
+        target.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            code: 'KeyM',
+            key: 'M',
+            shiftKey: true,
+            metaKey: isMac,
+            ctrlKey: !isMac,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      });
+    expect(hidden()).toBe(false);
+
+    // One click hides it and turns the preference on, so it stays out of the way.
+    act(() => el('orchestrator-composer-toggle-btn').click());
+    expect(hidden()).toBe(true);
+    expect(window.localStorage.getItem('b4m.orchestrator.hideComposer')).toBe('1');
+    act(() => el('orchestrator-composer-toggle-btn').click());
+    expect(hidden()).toBe(false);
+    expect(document.activeElement).toBe(el('chat-composer-input'));
+
+    // The chord works from inside the composer it hides, and brings it back from the stage.
+    pressToggle(el('chat-composer-input'));
+    expect(hidden()).toBe(true);
+    pressToggle(document.body);
+    expect(hidden()).toBe(false);
+  });
+
   it('keeps a revealed composer open on Esc while it holds a draft', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');
     window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
@@ -843,6 +881,29 @@ describe('orchestrate mode in the chat shell', () => {
       expect(hidden()).toBe(false);
     }
   );
+
+  it('leaves the preference alone when the toggle is disabled by a notice in the composer region', async () => {
+    window.localStorage.setItem(INTRO_SEEN_KEY, '1');
+    await openParent();
+    await enterOrchestrate();
+    await act(async () => undefined);
+    act(() => streamHandler()({ type: 'context-trimmed', sessionId: PARENT.id, dropped: 2 }));
+    expect(el('orchestrator-composer-toggle-btn')).toHaveProperty('disabled', true);
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          code: 'KeyM',
+          key: 'm',
+          metaKey: true,
+          ctrlKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(window.localStorage.getItem('b4m.orchestrator.hideComposer')).toBeNull();
+  });
 
   it('keeps the composer shown for an unbound Code session, whose chips live in the region', async () => {
     window.localStorage.setItem(INTRO_SEEN_KEY, '1');

@@ -41,7 +41,7 @@ const deleteOrganization = vi.hoisted(() =>
     return { revokedApiKeyIds: ['key1', 'key2'] };
   })
 );
-vi.mock('@bike4mind/services', () => ({ organizationService: { deleteOrganization } }));
+vi.mock('@bike4mind/services/organizationService/delete', () => ({ deleteOrganization }));
 
 const organizationRepository = vi.hoisted(() => ({ findById: vi.fn(async () => ({ id: 'org1', name: 'Acme' })) }));
 const findSlackWorkspace = vi.hoisted(() => vi.fn());
@@ -49,13 +49,20 @@ const deleteSlackWorkspace = vi.hoisted(() => vi.fn().mockResolvedValue(undefine
 const clearApiPosting = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 const clearAppRead = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 const disableFeedbackChannels = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
   organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/infra/integrations/OrgSlackWorkspaceModel', () => ({
   orgSlackWorkspaceRepository: { findByOrganizationId: findSlackWorkspace, delete: deleteSlackWorkspace },
+}));
+vi.mock('@bike4mind/database/models/infra/integrations/SlackChannelConfigModel', () => ({
   slackChannelConfigRepository: {
     clearApiPostingBySlackTeamId: clearApiPosting,
     clearAppReadBySlackTeamId: clearAppRead,
   },
+}));
+vi.mock('@bike4mind/database/models/infra/integrations/SlackFeedbackModel', () => ({
   SlackFeedbackChannel: { updateMany: disableFeedbackChannels },
 }));
 const fenceWorkspace = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
@@ -64,10 +71,10 @@ vi.mock('@bike4mind/server-utils/integrations/slack/fenceOrgSlackWorkspace', () 
 }));
 
 const groupRepository = vi.hoisted(() => ({}));
-vi.mock('@bike4mind/database/social', () => ({ groupRepository }));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ groupRepository }));
 
 const userApiKeyRepository = vi.hoisted(() => ({}));
-vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository }));
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', () => ({ userApiKeyRepository }));
 
 const endKeyRealtimeConnections = vi.hoisted(() =>
   vi.fn(async () => {
@@ -94,18 +101,30 @@ const withTransaction = vi.hoisted(() =>
 const dataLakeRepository = vi.hoisted(() => ({}));
 const dataLakeAccessGrantRepository = vi.hoisted(() => ({}));
 const lakeConfigChangeEventRepository = vi.hoisted(() => ({}));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/UserModel')>()),
   userRepository: {},
-  partnerSignupRuleRepository: { updateMany },
-  orgDomainClaimRepository: { deleteByOrganization: deleteDomainClaims },
-  integrationRequestRepository: { clearOrganization },
-  inviteRepository: { find: findInvites, closeInvite },
-  withTransaction,
-  dataLakeRepository,
-  dataLakeAccessGrantRepository,
-  lakeConfigChangeEventRepository,
-  adminSettingsRepository: {},
 }));
+vi.mock('@bike4mind/database/models/auth/PartnerSignupRuleModel', () => ({
+  partnerSignupRuleRepository: { updateMany },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrgDomainClaimModel', () => ({
+  orgDomainClaimRepository: { deleteByOrganization: deleteDomainClaims },
+}));
+vi.mock('@bike4mind/database/models/infra/integrations/IntegrationRequestModel', () => ({
+  integrationRequestRepository: { clearOrganization },
+}));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({
+  inviteRepository: { find: findInvites, closeInvite },
+}));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
+  withTransaction,
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository }));
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', () => ({ lakeConfigChangeEventRepository }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 
 const keyPrincipal = vi.hoisted(() => ({ kind: 'api-key' }));
 const lakeConfigAuditPrincipal = vi.hoisted(() => vi.fn(() => keyPrincipal as unknown));

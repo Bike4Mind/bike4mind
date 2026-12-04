@@ -1,5 +1,5 @@
 import { IAdminSettingsRepository, resolveLakeConfigAuditRetentionDays } from '@bike4mind/common';
-import { getSettingsByNames } from '@bike4mind/utils';
+import { getSettingsByNames } from '@bike4mind/utils/settings';
 
 /**
  * The minimal logger the lake services thread (`req.logger` at the routes). Both methods are OPTIONAL

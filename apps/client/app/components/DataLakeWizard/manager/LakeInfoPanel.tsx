@@ -61,6 +61,7 @@ import { REBUILD_PENDING_STALE_MS, isGeneratedLakeTagPrefix, type IDataLakeBatch
 import LakeSourceConnectActions from '../steps/LakeSourceConnectActions';
 import AddExistingFilesModal from './AddExistingFilesModal';
 import FinishSourceConnectBanner from './FinishSourceConnectBanner';
+import OpenLakePageLink from '../lakePage/OpenLakePageLink';
 import type { ManagerLake } from './shared';
 import { sourceCount } from './shared';
 
@@ -242,6 +243,7 @@ export function LakeInfoPanel({
           >
             Start chat
           </StartLakeChatButton>
+          <OpenLakePageLink lakeId={lake.id} testId={`datalake-open-page-btn-${lake.id}`} sx={{ fontSize: '13px' }} />
           {/* The list route only labels a row 'followed' while EnableLakeFollow is on. */}
           {lake.accessReason === 'followed' && <LakeFollowButton lakeId={lake.id} lakeName={lake.name} isFollowed />}
           {/* Add files / Settings / Archive are owner-or-admin only (the backend enforces the

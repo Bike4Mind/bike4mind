@@ -1,5 +1,5 @@
 import type { IUserDocument } from '@bike4mind/common';
-import { getImageJobDeps } from '@bike4mind/server-utils/generationJobs/wiring';
+import { getImageModelAvailabilityDeps } from '@bike4mind/server-utils/generationJobs/modelAvailability';
 import { listUsableImageModels } from '@bike4mind/server-utils/imageGenerations/listUsableImageModels';
 import { filterAdmittedMediaModels } from '@bike4mind/server-utils/billing/assertMediaModelAdmission';
 import { getCallerModelList } from './callerModelList';
@@ -12,5 +12,8 @@ export async function listCallerImageModels(user: IUserDocument, logger: { log: 
   // The caller's model list carries what the catalog cannot: admin-disabled, deprecated and plan-locked models.
   const { models } = await getCallerModelList(user, logger);
   const offered = models.filter(model => model.type === 'image' && !model.disabled);
-  return filterAdmittedMediaModels(user, await listUsableImageModels(user.id, offered, getImageJobDeps()));
+  return filterAdmittedMediaModels(
+    user,
+    await listUsableImageModels(user.id, offered, getImageModelAvailabilityDeps())
+  );
 }

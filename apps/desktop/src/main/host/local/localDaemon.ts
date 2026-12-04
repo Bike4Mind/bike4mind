@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { HostConnectionState, HostEntry, HostInstallProgressEvent, HostRunningWork } from '@shared/hostConnection';
 import { HostConnectError } from '@shared/hostProtocol';
-import { isNewerRelease } from '@shared/update';
+import { relateHostBuild } from '@shared/hostBuild';
 import type { ClientIdentity } from '../handshake';
 import { LOCAL_HOST_ID, type HostConnector } from '../ConnectionManager';
 import { DEFAULT_HOST_LINK_TUNING } from '../HostLink';
@@ -192,7 +192,10 @@ export function createLocalDaemonHost(options: LocalDaemonHostOptions): LocalDae
       if (local?.state.status !== 'connected') return;
       checkedThisFailure = false;
       const running = local.state.info.hostVersion;
-      if (running === version || isNewerRelease(running, version) || tried.has(running)) return;
+      // Only an older build is replaced on its own; a newer one, or a different build of this
+      // release (another Desktop sharing this computer), waits for the user's click.
+      const { kind } = relateHostBuild(running, version);
+      if ((kind !== 'hostOlder' && kind !== 'unknown') || tried.has(running)) return;
       tried.add(running);
       void provisioner.update(LOCAL_HOST_ID, { force: false, startedBy: 'app' }).then(result => {
         log(`HOST local: update from ${running} to ${version}: ${result.status}`);

@@ -218,6 +218,10 @@ describe('presenter', () => {
     credits: 1234,
     plan: { done: 1, total: 3, current: `${SECRET} current`, next: `${SECRET} next` },
     pr: { number: 4242, state: 'open', repo: `${SECRET}/repo` },
+    review: {
+      kind: 'unposted',
+      pr: { owner: SECRET, repo: 'repo', number: 4243, url: `https://github.com/${SECRET}/repo/pull/4243` },
+    },
     branch: `${SECRET}-branch`,
     background: { running: 1, label: `${SECRET} command` },
     oneClickDecision: true,
@@ -361,6 +365,7 @@ describe('presenter', () => {
     decision: 'replace',
     plan: 'drop',
     pr: 'drop',
+    review: 'drop',
     usdCost: 'drop',
     credits: 'drop',
   } as const satisfies Record<keyof ViewAgent, FieldRedaction>;

@@ -15,6 +15,7 @@ interface OrchestratorSurfaceProps extends Omit<
   preparing?: ReadonlyMap<string, SessionSetupStep>;
   background?: ReadonlyMap<string, SessionBackgroundJobs>;
   prSummaries: ReadonlyMap<string, PrSummary>;
+  unreadReplies?: ReadonlySet<string>;
 }
 
 /**
@@ -28,9 +29,18 @@ export function OrchestratorSurface({
   preparing,
   background,
   prSummaries,
+  unreadReplies,
   ...stageProps
 }: OrchestratorSurfaceProps) {
-  const { agents, parent } = useOrchestratorRoster(rootId, sessions, statuses, prSummaries, preparing, background);
+  const { agents, parent } = useOrchestratorRoster(
+    rootId,
+    sessions,
+    statuses,
+    prSummaries,
+    preparing,
+    background,
+    unreadReplies
+  );
   const archivedAgents = useMemo(
     () => archivedAgentsOf(sessions, rootId).map(({ id, title }) => ({ id, title })),
     [sessions, rootId]

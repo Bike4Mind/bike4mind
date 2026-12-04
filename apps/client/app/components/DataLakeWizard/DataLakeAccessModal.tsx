@@ -950,16 +950,17 @@ function AccessViewBody({
  * the first row of the grants table this shows - and it is gated on the server's own
  * `canTransferOwnership`, which is narrower than the manage gate that opens the modal. The CSV export
  * carries the artifact only, never that per-viewer capability.
+ *
+ * `DataLakeAccessModal` wraps it in a dialog; the lake page's settings sheet mounts it inline.
  */
-export function DataLakeAccessModal({ lake, onClose }: { lake: AccessViewLake | null; onClose: () => void }) {
-  const { data, isLoading, isError, error } = useLakeAccessView(lake?.id ?? null, !!lake);
+export function DataLakeAccessContent({ lakeId }: { lakeId: string }) {
+  const { data, isLoading, isError, error } = useLakeAccessView(lakeId);
   const [exporting, setExporting] = useState(false);
 
   const handleExport = async () => {
-    if (!lake) return;
     setExporting(true);
     try {
-      await downloadLakeAccessCsv(lake.id);
+      await downloadLakeAccessCsv(lakeId);
     } catch {
       toast.error('Could not export the access view. Please try again.');
     } finally {
@@ -967,6 +968,51 @@ export function DataLakeAccessModal({ lake, onClose }: { lake: AccessViewLake | 
     }
   };
 
+  if (isLoading) {
+    return (
+      <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }} data-testid="datalake-access-loading">
+        <CircularProgress size="sm" />
+      </Box>
+    );
+  }
+  if (isError) {
+    return (
+      <Alert color="danger" variant="soft" data-testid="datalake-access-error">
+        {/* A 403 here means the caller can read but not manage the lake - the server's manage gate. */}
+        {(error as { response?: { status?: number } })?.response?.status === 403
+          ? 'You must be able to manage this data lake to view its access.'
+          : "Couldn't load the access view. Please try again."}
+      </Alert>
+    );
+  }
+  if (!data) return null;
+  return (
+    <Stack gap={2}>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+        <Typography level="body-xs" textColor="text.tertiary">
+          Generated {fmtDateTime(data.view.generatedAt)}
+        </Typography>
+        <Button
+          size="sm"
+          variant="outlined"
+          color="neutral"
+          loading={exporting}
+          onClick={handleExport}
+          data-testid="datalake-access-export-btn"
+        >
+          Export CSV
+        </Button>
+      </Box>
+      <AccessViewBody
+        view={data.view}
+        canTransferOwnership={data.canTransferOwnership}
+        readerGrantsEnforced={data.readerGrantsEnforced}
+      />
+    </Stack>
+  );
+}
+
+export function DataLakeAccessModal({ lake, onClose }: { lake: AccessViewLake | null; onClose: () => void }) {
   return (
     <Modal open={!!lake} onClose={onClose}>
       <ModalDialog
@@ -975,43 +1021,7 @@ export function DataLakeAccessModal({ lake, onClose }: { lake: AccessViewLake | 
       >
         <ModalClose data-testid="datalake-access-close" />
         <DialogTitle>Access and members{lake ? ` - ${lake.name}` : ''}</DialogTitle>
-        <DialogContent>
-          {isLoading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }} data-testid="datalake-access-loading">
-              <CircularProgress size="sm" />
-            </Box>
-          ) : isError ? (
-            <Alert color="danger" variant="soft" data-testid="datalake-access-error">
-              {/* A 403 here means the caller can read but not manage the lake - the server's manage gate. */}
-              {(error as { response?: { status?: number } })?.response?.status === 403
-                ? 'You must be able to manage this data lake to view its access.'
-                : "Couldn't load the access view. Please try again."}
-            </Alert>
-          ) : data ? (
-            <Stack gap={2}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
-                <Typography level="body-xs" textColor="text.tertiary">
-                  Generated {fmtDateTime(data.view.generatedAt)}
-                </Typography>
-                <Button
-                  size="sm"
-                  variant="outlined"
-                  color="neutral"
-                  loading={exporting}
-                  onClick={handleExport}
-                  data-testid="datalake-access-export-btn"
-                >
-                  Export CSV
-                </Button>
-              </Box>
-              <AccessViewBody
-                view={data.view}
-                canTransferOwnership={data.canTransferOwnership}
-                readerGrantsEnforced={data.readerGrantsEnforced}
-              />
-            </Stack>
-          ) : null}
-        </DialogContent>
+        <DialogContent>{lake && <DataLakeAccessContent lakeId={lake.id} />}</DialogContent>
       </ModalDialog>
     </Modal>
   );

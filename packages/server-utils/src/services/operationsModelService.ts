@@ -1,16 +1,11 @@
-import { getSettingsByNames } from '@bike4mind/utils';
-import {
-  buildApiKeyTable,
-  getAvailableModels,
-  getLlmByModel,
-  resolveSuccessorChain,
-  type ApiKeyTable,
-  type ICompletionBackend,
-} from '@bike4mind/llm-adapters';
+import { getSettingsByNames } from '@bike4mind/utils/settings';
+import type { ApiKeyTable, ICompletionBackend } from '@bike4mind/llm-adapters';
+import { resolveSuccessorChain } from '@bike4mind/llm-adapters/resolveDeprecatedModel';
 import { Logger } from '@bike4mind/observability';
 import { ChatModels, ModelBackend, SpeechToTextModels, type ModelInfo } from '@bike4mind/common';
-import { apiKeyRepository, adminSettingsRepository, AdminSettings } from '@bike4mind/database';
-import { apiKeyService } from '@bike4mind/services';
+import { apiKeyRepository } from '@bike4mind/database/models/auth/ApiKeyModel';
+import { adminSettingsRepository, AdminSettings } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import * as apiKeyService from '@bike4mind/auth/apiKeyService';
 import {
   OperationsModelConfig,
   OperationsModelResult,
@@ -26,6 +21,11 @@ import {
  * summaries and research could never reach a newly added backend.
  */
 type OperationsApiKeyTable = ApiKeyTable;
+
+type LlmAdapters = typeof import('@bike4mind/llm-adapters');
+
+// The LLM backends load at the first model resolution, so config-only callers never pay for them.
+const loadLlmAdapters = (): Promise<LlmAdapters> => import('@bike4mind/llm-adapters');
 
 /**
  * The operations text model used when the `operationsModel` admin setting is missing or names a
@@ -184,6 +184,7 @@ export class OperationsModelService {
    * catalog has been tried and none could build.
    */
   private static pickWorkingImageModel(
+    getLlmByModel: LlmAdapters['getLlmByModel'],
     apiKeyTable: OperationsApiKeyTable,
     models: ModelInfo[],
     candidate: ModelInfo | undefined,
@@ -230,6 +231,7 @@ export class OperationsModelService {
       getSettingsByNames,
     };
     const coreKeys = await apiKeyService.getEffectiveLLMApiKeys('system', dbAdapters);
+    const { buildApiKeyTable, getAvailableModels, getLlmByModel } = await loadLlmAdapters();
     const apiKeyTable = buildApiKeyTable(coreKeys);
     const models = await getAvailableModels(apiKeyTable);
 
@@ -284,6 +286,7 @@ export class OperationsModelService {
         getSettingsByNames,
       };
       const coreKeys = await apiKeyService.getEffectiveLLMApiKeys('system', dbAdapters);
+      const { buildApiKeyTable, getAvailableModels, getLlmByModel } = await loadLlmAdapters();
       const apiKeyTable = buildApiKeyTable(coreKeys);
       const models = await getAvailableModels(apiKeyTable);
 
@@ -318,6 +321,7 @@ export class OperationsModelService {
       // (e.g. self-host with no BFL/OpenAI/local-image key) has none, and
       // text-only operations callers must not fail on that account.
       const imagePick = OperationsModelService.pickWorkingImageModel(
+        getLlmByModel,
         apiKeyTable,
         models,
         imageModelInfo,
@@ -383,6 +387,7 @@ export class OperationsModelService {
       getSettingsByNames,
     };
     const coreKeys = await apiKeyService.getEffectiveLLMApiKeys('system', dbAdapters);
+    const { buildApiKeyTable, getAvailableModels, getLlmByModel } = await loadLlmAdapters();
     const apiKeyTable = buildApiKeyTable(coreKeys);
     const models = await getAvailableModels(apiKeyTable);
 
@@ -410,6 +415,7 @@ export class OperationsModelService {
 
     // Image model is optional - see getOperationsModel's comment.
     const imagePick = OperationsModelService.pickWorkingImageModel(
+      getLlmByModel,
       apiKeyTable,
       models,
       imageModelInfo,
@@ -499,6 +505,7 @@ export class OperationsModelService {
       getSettingsByNames,
     };
     const coreKeys = await apiKeyService.getEffectiveLLMApiKeys('system', dbAdapters);
+    const { buildApiKeyTable, getAvailableModels, getLlmByModel } = await loadLlmAdapters();
     const apiKeyTable = buildApiKeyTable(coreKeys);
     const models = await getAvailableModels(apiKeyTable);
 
@@ -520,6 +527,7 @@ export class OperationsModelService {
 
     // Image model is optional - see getOperationsModel's comment.
     const imagePick = OperationsModelService.pickWorkingImageModel(
+      getLlmByModel,
       apiKeyTable,
       models,
       imageModelInfo,

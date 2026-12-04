@@ -6,6 +6,9 @@ import { attachmentMethods } from './attachments';
 import { clientCapabilitiesSchema, clientFocusMethods } from './clientRequests';
 import { sessionActionsMethods } from './sessionActions';
 import { sessionSettingsMethods, turnRevisionMethods } from './sessionSettings';
+import { skillsMethods } from './skills';
+import { turnCursorMethods } from './turnCursor';
+import { usageMethods } from './usage';
 import { hostProtocolVersionSchema, hostCapabilitiesSchema } from './version';
 import {
   backgroundProcessPayloadSchema,
@@ -58,11 +61,25 @@ const sessionIdParams = z.object({ sessionId: z.string() });
 
 const recentFoldersResult = z.object({ folders: z.array(z.object({ path: z.string(), name: z.string() })) });
 
-/** The facts a client shows before archiving a parent; `status` stays a string so a newer host may add one. */
+/** A review sub-session whose review never reached GitHub; `state` is 'unposted' or 'failed', a string for newer hosts. */
+const archiveReviewSchema = z.object({
+  number: z.number().int().positive(),
+  repo: z.string(),
+  state: z.string(),
+  reason: z.string().optional(),
+});
+
+/**
+ * The facts a client shows before archiving a parent, or a review sub-session with an unposted
+ * review (`review` with no children); `status` stays a string so a newer host may add one.
+ */
 export const archiveConfirmationSchema = z.object({
   parentTitle: z.string(),
-  finished: z.array(z.object({ id: z.string(), title: z.string() })),
-  kept: z.array(z.object({ id: z.string(), title: z.string(), status: z.string() })),
+  review: archiveReviewSchema.optional(),
+  finished: z.array(z.object({ id: z.string(), title: z.string(), review: archiveReviewSchema.optional() })),
+  kept: z.array(
+    z.object({ id: z.string(), title: z.string(), status: z.string(), review: archiveReviewSchema.optional() })
+  ),
 });
 
 /**
@@ -105,6 +122,9 @@ export const hostMethods = {
       // and additive: this schema strips keys it does not know, as every host before 1.6 does,
       // so an older host ignores the field and sends nothing back.
       clientCapabilities: clientCapabilitiesSchema.optional(),
+      // The server the client is signed in to. A host that signs in by itself switches to it before
+      // answering, so its account can match the client's. Optional and additive, like the above.
+      environmentUrl: z.string().optional(),
     }),
     result: hostInfoSchema,
   },
@@ -255,7 +275,10 @@ export const hostMethods = {
   ...sessionSettingsMethods,
   ...clientFocusMethods,
   ...turnRevisionMethods,
+  ...turnCursorMethods,
+  ...usageMethods,
   ...sessionActionsMethods,
+  ...skillsMethods,
 } as const satisfies Record<string, { params: ZodType; result: ZodType }>;
 
 /** The context-notice and context-notice-cleared stream events (ChatStreamEvent). */
