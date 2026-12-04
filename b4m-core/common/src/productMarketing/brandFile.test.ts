@@ -115,4 +115,22 @@ describe('ProductBrandFrontmatterSchema', () => {
     });
     expect(result.success).toBe(true);
   });
+
+  it.each(['/\t/attacker.example/login', '/\n/attacker.example', '/\r/attacker.example', '/ x', '/a\u007f'])(
+    'refuses control characters and spaces in a path (URL parsers strip tab/CR/LF): %j',
+    path => {
+      expect(
+        ProductBrandFrontmatterSchema.safeParse({
+          ...minimal,
+          login: { kind: 'form', path, userEnv: 'DEMO_USER', passwordEnv: 'DEMO_PASSWORD' },
+        }).success
+      ).toBe(false);
+      expect(
+        ProductBrandFrontmatterSchema.safeParse({
+          ...minimal,
+          run: { start: 'pnpm dev', url: 'http://localhost:3000', readyPath: path },
+        }).success
+      ).toBe(false);
+    }
+  );
 });

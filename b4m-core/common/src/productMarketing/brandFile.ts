@@ -18,12 +18,16 @@ const commandSchema = z
   .max(500)
   .refine(value => !/[\r\n]/.test(value), 'Commands must be a single line');
 
-// Same-origin absolute path: one leading "/", no scheme-relative "//", no backslash (URL parsers treat it as "/").
-// Resolving it against run.url can therefore never leave the local origin.
+// Same-origin absolute path: one leading "/", not "//", and no backslash, whitespace, control character or DEL.
+// URL parsers treat "\\" as "/" and silently strip tab/CR/LF, so "/<tab>/host" would otherwise resolve to another host.
+const hasControlOrSpace = (value: string): boolean =>
+  [...value].some(char => char.charCodeAt(0) <= 0x20 || char.charCodeAt(0) === 0x7f);
+
 const sameOriginPathSchema = z
   .string()
   .max(300)
-  .regex(/^\/(?![/\\])[^\\]*$/, 'Must be an absolute path on the same origin, e.g. /login');
+  .regex(/^\/(?![/\\])[^\\]*$/, 'Must be an absolute path on the same origin, e.g. /login')
+  .refine(value => !hasControlOrSpace(value), 'Must not contain spaces or control characters');
 
 const fontFamilySchema = z.string().min(1).max(100);
 
