@@ -11,11 +11,11 @@ to the Next.js or Lambda bundles.
 
 ## Endpoints
 
-| Endpoint | Ticket role | What it is |
-|---|---|---|
-| `GET /health` | none | `200 {"status":"ok"}`, or `503` while draining |
-| `wss /v1/host` | `host` | The machine's one socket per (account, hostId). A newer one replaces the older (4409). |
-| `wss /v1/client?hostId=<uuid>` | `client` | One socket is one channel to that host. |
+| Endpoint                       | Ticket role | What it is                                                                             |
+| ------------------------------ | ----------- | -------------------------------------------------------------------------------------- |
+| `GET /health`                  | none        | `200 {"status":"ok"}`, or `503` while draining                                         |
+| `wss /v1/host`                 | `host`      | The machine's one socket per (account, hostId). A newer one replaces the older (4409). |
+| `wss /v1/client?hostId=<uuid>` | `client`    | One socket is one channel to that host.                                                |
 
 `/v1/pair` (pairing rendezvous) is not served yet.
 
@@ -60,19 +60,19 @@ messages close the socket with 1002: new message types mean a new subprotocol ve
 
 All in [`src/limits.ts`](src/limits.ts), each covered by a test:
 
-| Limit | Value | When exceeded |
-|---|---|---|
-| WebSocket message size | 65,600 bytes on the wire (client frames 65,596 before the prefix) | close 1009 |
-| Control message size | 16 KiB | close 1009 |
-| Channels per host | 32 | close 4429 |
-| Client sockets per (account, device) | 8 | close 4429 |
-| Sockets per account | 256 | HTTP 429 |
-| Queued bytes per socket | 4 MiB | that channel closes with 4413; clients resume by cursor |
-| Connection attempts per account | burst 30, then 1 per 2 s | HTTP 429 |
-| Control messages per socket | burst 64, then 10/s | close 4429 |
-| Sockets per task | 20,000 (`RELAY_MAX_CONNECTIONS`) | HTTP 503 |
-| Liveness | ping every 25 s, dropped after 2 unanswered | socket terminated |
-| Reauth | every 25 minutes | close 4401 |
+| Limit                                | Value                                                             | When exceeded                                           |
+| ------------------------------------ | ----------------------------------------------------------------- | ------------------------------------------------------- |
+| WebSocket message size               | 65,600 bytes on the wire (client frames 65,596 before the prefix) | close 1009                                              |
+| Control message size                 | 16 KiB                                                            | close 1009                                              |
+| Channels per host                    | 32                                                                | close 4429                                              |
+| Client sockets per (account, device) | 8                                                                 | close 4429                                              |
+| Sockets per account                  | 256                                                               | HTTP 429                                                |
+| Queued bytes per socket              | 4 MiB                                                             | that channel closes with 4413; clients resume by cursor |
+| Connection attempts per account      | burst 30, then 1 per 2 s                                          | HTTP 429                                                |
+| Control messages per socket          | burst 64, then 10/s                                               | close 4429                                              |
+| Sockets per task                     | 20,000 (`RELAY_MAX_CONNECTIONS`)                                  | HTTP 503                                                |
+| Liveness                             | ping every 25 s, dropped after 2 unanswered                       | socket terminated                                       |
+| Reauth                               | every 25 minutes                                                  | close 4401                                              |
 
 ## Logs
 
@@ -83,13 +83,13 @@ a test asserts it.
 
 ## Configuration
 
-| Variable | Required | Meaning |
-|---|---|---|
-| `RELAY_ENV` | yes | The environment served; tickets must carry it as `env`. |
-| `RELAY_TICKET_PUBLIC_KEYS` | yes | One or more PEM `PUBLIC KEY` blocks (P-256). Literal `\n` is accepted. |
-| `RELAY_PORT` | no | Default 8080. |
-| `RELAY_BIND_HOST` | no | Default `0.0.0.0`. |
-| `RELAY_MAX_CONNECTIONS` | no | Per-task socket cap, default 20,000. |
+| Variable                   | Required | Meaning                                                                |
+| -------------------------- | -------- | ---------------------------------------------------------------------- |
+| `RELAY_ENV`                | yes      | The environment served; tickets must carry it as `env`.                |
+| `RELAY_TICKET_PUBLIC_KEYS` | yes      | One or more PEM `PUBLIC KEY` blocks (P-256). Literal `\n` is accepted. |
+| `RELAY_PORT`               | no       | Default 8080.                                                          |
+| `RELAY_BIND_HOST`          | no       | Default `0.0.0.0`.                                                     |
+| `RELAY_MAX_CONNECTIONS`    | no       | Per-task socket cap, default 20,000.                                   |
 
 TLS terminates in front of the relay. On SIGTERM it drains: health turns 503, new upgrades are
 refused, every socket closes with 1001 (clients reconnect), then the process exits.
