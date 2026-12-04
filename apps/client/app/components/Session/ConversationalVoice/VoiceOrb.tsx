@@ -112,7 +112,7 @@ export const VoiceOrb: React.FC<{ state: OrbState; size?: number }> = ({ state, 
   return (
     <Root data-testid="voice-orb" data-state={state} style={style}>
       <Orb orbState={state} />
-      {(state === 'connecting' || state === 'reconnecting') && <Ring warn={state === 'reconnecting'} />}
+      {(state === 'connecting' || state === 'reconnecting') && <Ring aria-hidden warn={state === 'reconnecting'} />}
     </Root>
   );
 };

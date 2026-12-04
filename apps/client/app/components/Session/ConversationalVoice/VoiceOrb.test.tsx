@@ -22,4 +22,10 @@ describe('VoiceOrb', () => {
     renderOrb(<VoiceOrb state="muted" />);
     expect(getComputedStyle(screen.getByTestId('voice-orb')).width).toBe('24px');
   });
+
+  it('hides the spinning ring from assistive tech', () => {
+    renderOrb(<VoiceOrb state="connecting" />);
+    const ring = screen.getByTestId('voice-orb').lastElementChild;
+    expect(ring).toHaveAttribute('aria-hidden', 'true');
+  });
 });

@@ -12,6 +12,7 @@ import { useGetSessionQuests } from '@client/app/hooks/data/sessions';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { thinkingForSend } from '@client/app/utils/thinkingPayload';
 import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
+import { getCallStatusLine } from '@client/app/components/Session/ConversationalVoice/callBarState';
 import { LLMSettings, handleLLMCommand } from '../commands/LLMCommand';
 import { selectTurnPreferences } from '../commands/turnPreferences';
 import { useLLM } from '@client/app/contexts/LLMContext';
@@ -398,7 +399,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
   // line (no spinner, no timer) while a call is connected and the agent is
   // waiting for input (not speaking).
   const voicePhase = useConversationalVoiceStore(s => s.phase);
-  const voiceMode = useConversationalVoiceStore(s => s.mode);
+  const voiceStatusLine = useConversationalVoiceStore(s => getCallStatusLine({ mode: s.mode, isMuted: s.isMuted }));
 
   // Filter chat history based on the search term and pinned filter.
   // The streaming quest stays in the array (replaced with merged streaming data)
@@ -603,7 +604,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
                       </Box>
                     </Box>
                   )}
-                  {/* Live voice-call status — a quiet "…Listening" line while a Voice v2
+                  {/* Live voice-call status: a quiet "Listening..." (or "Muted") line while a Voice v2
                       call is connected, the agent isn't speaking, and no quest is streaming. */}
                   {voicePhase === 'connected' && !streamingMessageData && !showOptimisticSpinner && (
                     <Box
@@ -618,7 +619,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
                       }}
                     >
                       <Typography level="body-sm" sx={{ color: 'text.tertiary' }}>
-                        {voiceMode !== 'speaking' && 'Listening...'}
+                        {voiceStatusLine}
                       </Typography>
                     </Box>
                   )}

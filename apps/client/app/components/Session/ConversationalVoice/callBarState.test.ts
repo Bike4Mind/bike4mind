@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Phase } from './useConversationalVoice';
-import { getCallBarKind, getLiveState, formatElapsed } from './callBarState';
+import { getCallBarKind, getCallStatusLine, getLiveState, formatElapsed } from './callBarState';
 
 describe('callBarState', () => {
   it.each([
@@ -30,5 +30,17 @@ describe('callBarState', () => {
     expect(formatElapsed(3_599_000)).toBe('59:59');
     expect(formatElapsed(3_723_000)).toBe('1:02:03');
     expect(formatElapsed(-5)).toBe('00:00');
+  });
+});
+
+describe('getCallStatusLine', () => {
+  it.each([
+    [null, false, 'Listening...'],
+    ['listening', false, 'Listening...'],
+    ['speaking', false, null],
+    ['listening', true, 'Muted'],
+    ['speaking', true, 'Muted'],
+  ] as const)('mode %s, muted %s -> %s', (mode, isMuted, expected) => {
+    expect(getCallStatusLine({ mode, isMuted })).toBe(expected);
   });
 });
