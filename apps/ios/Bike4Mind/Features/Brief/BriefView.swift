@@ -221,12 +221,12 @@ private struct BriefScreen: View {
               .font(Tokens.Typography.body)
               .foregroundStyle(Tokens.Palette.primaryText)
             if let approval = decision.approval {
-              approvalControls(decision, approval)
+              statusContainer { approvalControls(decision, approval) }
                 .animation(statusAnimation, value: model.approvalStates[decision.id])
                 .animation(statusAnimation, value: approval.state)
               openConversationButton(decision, sessionID: approval.sessionID)
             } else if let question = decision.question {
-              questionControls(decision, question)
+              statusContainer { questionControls(decision, question) }
                 .animation(statusAnimation, value: model.replyStates[decision.id])
                 .animation(statusAnimation, value: question.state)
               openConversationButton(decision, sessionID: question.sessionID)
@@ -453,6 +453,13 @@ private struct BriefScreen: View {
   }
 
   private var statusAnimation: Animation? { reduceMotion ? nil : .smooth(duration: 0.25) }
+
+  /// `.animation(_:value:)` on a bare view list attaches to each child, so a swapped-in branch is inserted
+  /// without it. One container carries the animation across the swap, as the generation tile's ZStack does.
+  private func statusContainer<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    VStack(alignment: .leading, spacing: Tokens.Spacing.s) { content() }
+      .frame(maxWidth: .infinity, alignment: .leading)
+  }
 
   private func statusText(_ text: String, id: String) -> some View {
     Text(text)
