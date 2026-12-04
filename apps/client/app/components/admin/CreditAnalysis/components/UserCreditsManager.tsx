@@ -79,14 +79,16 @@ export const UserCreditsManager: React.FC<UserCreditsManagerProps> = ({ onRefres
         count={allUsers.error ? undefined : totalUsers}
         description="Find a user, review their balance and adjust credits."
         actions={
-          <Button
-            variant="outlined"
-            onClick={handleRefresh}
-            disabled={allUsers.isFetching}
-            data-testid="credits-refresh-btn"
-          >
-            Refresh users
-          </Button>
+          canListUsers ? (
+            <Button
+              variant="outlined"
+              onClick={handleRefresh}
+              disabled={allUsers.isFetching}
+              data-testid="credits-refresh-btn"
+            >
+              Refresh users
+            </Button>
+          ) : undefined
         }
       />
       <FilterBar
