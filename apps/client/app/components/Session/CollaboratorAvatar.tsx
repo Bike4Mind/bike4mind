@@ -5,7 +5,10 @@ import type { Collaborator } from '@client/app/hooks/useCollaborator';
 
 const FONT_PX = { 20: 8.5, 26: 10, 28: 10.5, 34: 12 } as const;
 
-/** A person's face in their own colour, the same wherever a shared notebook shows them. */
+/**
+ * A person's face in their own colour, the same wherever a shared notebook shows them. Its callers
+ * live in premium overlays, so nothing in this repo imports it.
+ */
 const CollaboratorAvatar: FC<{
   person: Pick<Collaborator, 'initials' | 'photoUrl' | 'color'>;
   size: keyof typeof FONT_PX;
