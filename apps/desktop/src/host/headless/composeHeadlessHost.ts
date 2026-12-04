@@ -5,6 +5,9 @@ import { ensurePrivateDirectory } from '../auth/privateDirectory';
 import type { HostEnvironment, HostEventSink } from '../ports';
 import type { HostServer } from '../server';
 import type { HostRuntime } from '../HostRuntime';
+import { join } from 'node:path';
+import { LocalHistory } from '../../main/chat/LocalHistory';
+import { sessionScopeForChat, sessionScopeKey } from '../../main/chat/sessionScope';
 import { composeHost } from '../composeHost';
 import { loadHostId } from '../hostIdentity';
 import type { HostLogger } from './logging';
@@ -25,6 +28,7 @@ export const HEADLESS_HOST_CAPABILITIES = [
   'turnCursor',
   'skills',
   'folderCreate',
+  'history',
 ] as const satisfies readonly HostCapability[];
 
 export type HeadlessHostOptions = {
@@ -57,10 +61,17 @@ const noWindowSink: HostEventSink = {
   loopChanged: () => undefined,
 };
 
+/** The index is kept per account and server, like the sessions it was built from. */
+function historyScopeKey(auth: Pick<HeadlessHostAuth, 'getState'>): string | null {
+  const scope = sessionScopeForChat(auth.getState());
+  return scope ? sessionScopeKey(scope) : null;
+}
+
 /**
  * Builds the host runtime with no Electron and serves it over the host protocol. Composed:
  * chat, stop, approvals and questions (the permission stack), the queue, background processes,
- * attachments (stored as sent, without image shrinking), the hosted model catalog and skills.
+ * attachments (stored as sent, without image shrinking), the hosted model catalog, skills and
+ * the local search history (sessions only: no browser pages are captured here).
  * Left out: browser, simulator, 3D model, media and video, MCP, local model servers,
  * pull request monitoring and Studio. Screen capture is reached through a connected app window.
  */
@@ -117,6 +128,10 @@ export async function composeHeadlessHost(options: HeadlessHostOptions): Promise
     // No local model servers on this host: the hosted list is the whole catalog.
     models: { local: { models: async () => [] } },
     events: noWindowSink,
+    optional: {
+      history: changed =>
+        new LocalHistory(join(dataDirectory, 'local-history.sqlite'), () => historyScopeKey(auth), changed),
+    },
   });
 
   return {

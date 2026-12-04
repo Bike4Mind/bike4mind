@@ -151,6 +151,7 @@ export class HostRuntime {
   private readonly logger: ChatServiceLogger;
   private readonly protection: HostProtection;
   private readonly media: HostCollaborators['media'];
+  private readonly history: HostCollaborators['history'];
   /** Null when the app gave no attachment store; the attachment methods are then unavailable. */
   readonly attachments: AttachmentStore | null;
   /** Uploads into `attachments`; null with it. */
@@ -168,6 +169,7 @@ export class HostRuntime {
     this.logger = logger;
     this.protection = protection;
     this.media = passedThrough.media;
+    this.history = passedThrough.history;
     this.attachments = passedThrough.attachments ?? null;
     this.uploads = this.attachments && new AttachmentUploads(this.attachments, { logger });
     this.recentFolders = new RecentFolderStore(join(dataDirectory, 'recent-folders.json'));
@@ -505,6 +507,28 @@ export class HostRuntime {
   /** `/compact`: all or nothing, and refused while a turn is replying. */
   compactContext(sessionId: string, focus?: string) {
     return this.service.compactContext(sessionId, focus);
+  }
+
+  /** Null when nothing was applied: an unknown session, or a newer change to it superseded this one. */
+  setSessionHistory(sessionId: string, enabled: boolean) {
+    return this.service.setSessionHistory(sessionId, enabled);
+  }
+
+  searchHistory(query: string, limit?: number) {
+    return this.service.searchHistory(query, limit);
+  }
+
+  historyState() {
+    return this.availableHistory().state();
+  }
+
+  clearHistory() {
+    return this.availableHistory().clear();
+  }
+
+  private availableHistory(): NonNullable<HostCollaborators['history']> {
+    if (!this.history) throw new Error('Local history is unavailable. Restart the app and try again.');
+    return this.history;
   }
 
   /** Null for an unknown session. */

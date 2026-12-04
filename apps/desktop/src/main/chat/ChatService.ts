@@ -1668,9 +1668,9 @@ export class ChatService {
     }
   }
 
-  searchHistory(query: string): LocalHistoryResult[] {
+  searchHistory(query: string, limit?: number): LocalHistoryResult[] {
     if (!this.deps.history) throw new Error('Local history is unavailable. Restart the app and try again.');
-    return this.deps.history.search(query);
+    return this.deps.history.search(query, limit);
   }
 
   /**

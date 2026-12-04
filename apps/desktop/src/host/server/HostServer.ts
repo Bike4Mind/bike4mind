@@ -79,6 +79,10 @@ export type HostServerRuntime = Pick<
   | 'clearContext'
   | 'compactContext'
   | 'setSessionPinned'
+  | 'setSessionHistory'
+  | 'searchHistory'
+  | 'historyState'
+  | 'clearHistory'
   | 'actOnTask'
   | 'readAttachment'
   | 'discardAttachment'
@@ -388,6 +392,7 @@ export class HostServer {
         return { summary };
       },
       ...this.sessionActionHandlers(),
+      ...this.historyHandlers(),
       'turn/continue': ({ sessionId }) => {
         requireIds(sessionId);
         return runtime.continueReply(sessionId);
@@ -430,6 +435,19 @@ export class HostServer {
         requireIds(sessionId);
         return summaryOrNotFound(sessionId, await runtime.actOnTask(sessionId, action));
       },
+    };
+  }
+
+  private historyHandlers(): Pick<Handlers, Extract<ServedHostMethod, `history/${string}`>> {
+    const runtime = this.runtime;
+    return {
+      'history/state': () => ({ state: runtime.historyState() }),
+      'history/setForSession': async ({ sessionId, enabled }) => {
+        requireIds(sessionId);
+        return { summary: await runtime.setSessionHistory(sessionId, enabled) };
+      },
+      'history/search': ({ query, limit }) => ({ results: runtime.searchHistory(query, limit) }),
+      'history/clear': () => ({ state: runtime.clearHistory() }),
     };
   }
 
@@ -559,6 +577,13 @@ export class HostServer {
       sessionStatus: event => this.broadcast(notification('session/statusChanged', { event })),
       queueChanged: event => this.broadcast(notification('session/queueChanged', { event })),
       taskDecisions: decisions => this.broadcast(notification('session/taskDecisionsChanged', { decisions })),
+      historyChanged: () => {
+        try {
+          this.broadcast(notification('history/changed', { state: this.runtime.historyState() }));
+        } catch (error) {
+          this.logger.warn(`HOST: could not report a history change: ${errorMessage(error)}`);
+        }
+      },
       // The protocol has no loop notification yet; Desktop's renderer still takes it over IPC.
       loopChanged: () => undefined,
     };

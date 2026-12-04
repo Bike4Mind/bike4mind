@@ -15,6 +15,8 @@ import type {
 } from '@shared/chat';
 import type { PlacedCodeSessionRequest, PlacedCodeSessionResult } from '@shared/ipc';
 import type { TaskDecisionAnswer, UserTaskAction } from '@shared/orchestration';
+import type { LocalHistoryResult, LocalHistoryState } from '@shared/history';
+import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import type { NewSessionDefaults } from '@shared/sessionDefaults';
 import type { SessionTreeDeletion } from '@shared/worktreeRemoval';
 import type { SkillsScope, SkillsState } from '@shared/skills';
@@ -356,6 +358,30 @@ export function createHostChat(client: HostClient, local: () => LocalDesktop) {
     /** Makes the folder `name` inside `parent` on the host; resolves to its path. See fs/createDirectory. */
     createFolder(hostId: string, parent: string, name: string): Promise<{ path: string }> {
       return client.request(hostId, 'fs/createDirectory', { parent, name });
+    },
+
+    /**
+     * Opts a session in or out of local search history, on the host it lives on. Null when nothing
+     * was applied: the session is gone, or a newer change to it superseded this one.
+     */
+    async setSessionHistory(sessionId: string, enabled: boolean): Promise<ChatSessionSummary | null> {
+      const { summary } = await client.request(hostForSession(sessionId), 'history/setForSession', {
+        sessionId,
+        enabled,
+      });
+      return summary;
+    },
+
+    /** The sidebar's search of what this computer kept searchable; see `history/search`. */
+    async searchHistory(query: string): Promise<LocalHistoryResult[]> {
+      const { results } = await client.request(LOCAL_HOST_ID, 'history/search', { query });
+      return results;
+    },
+
+    /** Forgets this computer's search history; the sessions themselves are untouched. */
+    async clearHistory(): Promise<LocalHistoryState> {
+      const { state } = await client.request(LOCAL_HOST_ID, 'history/clear');
+      return state;
     },
 
     /** The folders inside `path` on the host (its home directory when absent); see fs/browse. */

@@ -280,7 +280,7 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
             if (!value) throw new Error('Could not apply the draft settings.');
           };
           if (draft.historyEnabled !== undefined)
-            requireSaved(await window.b4m.chat.setSessionHistory(id, draft.historyEnabled));
+            requireSaved(await hostChat.setSessionHistory(id, draft.historyEnabled));
           if (draft.orchestrate) {
             const budget = orchestrateBudget.current;
             requireSaved(
