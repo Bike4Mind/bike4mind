@@ -36,6 +36,8 @@ const PLACEHOLDER_LABELS: Record<TemplatePlaceholder, string> = {
 
 /** The link allowlist belongs to the deployment, so only the server can judge a link: it answers with that warning. */
 const SERVER_ONLY_WARNING = 'link_plain_text';
+// Stable identity, so the memoized check below is not rebuilt on every render.
+const NO_ISSUES: readonly TextIssue[] = [];
 
 export interface PublicTextCheck {
   errors: TextIssue[];
@@ -59,7 +61,7 @@ export function usePublicTextCheck(
   const [serverRaised, setServerRaised] = useState<{ at: string; list: readonly TextIssue[] }>({ at: '', list: [] });
   const supportEmail = useClientConfig().data?.server.support_email || null;
   // Server warnings describe the text as sent, so they lapse the moment it changes.
-  const serverWarnings = serverRaised.at === value ? serverRaised.list : [];
+  const serverWarnings = serverRaised.at === value ? serverRaised.list : NO_ISSUES;
 
   return useMemo(() => {
     const skip = options.optional && value.trim() === '';
