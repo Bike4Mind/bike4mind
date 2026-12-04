@@ -293,6 +293,7 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
       'GET admin/credit-economy.ts',
       'GET admin/elevenlabs-usage.ts',
       'GET admin/model-prices.ts',
+      'GET admin/organizations/picker.ts',
       'GET admin/platform-usage.ts',
       'GET admin/platform-usage/endpoints.ts',
       'GET admin/provider-invoices.ts',
