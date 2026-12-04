@@ -121,4 +121,9 @@ describe('withAdminAssistantPrompt', () => {
   it('returns the admin prompt alone when open with no session prompt', () => {
     expect(withAdminAssistantPrompt(undefined, true)).toBe(ADMIN_ASSISTANT_SYSTEM_PROMPT);
   });
+
+  it('tells the assistant sharing and publishing are unavailable in the temporary chat', () => {
+    expect(ADMIN_ASSISTANT_SYSTEM_PROMPT).toContain('Share and Publish are not available');
+    expect(ADMIN_ASSISTANT_SYSTEM_PROMPT).toContain('overrides any other instruction about sharing or publishing');
+  });
 });
