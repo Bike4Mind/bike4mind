@@ -11,6 +11,8 @@ import {
   type StudioBrandKit,
   type StudioCompositionBrief,
   type StudioCompositionResponse,
+  type StudioReview,
+  type StudioReviewStatus,
   type StudioCompositionSummaryResponse,
   type StudioCompositionTemplate,
   type StudioRenderJob,
@@ -94,7 +96,11 @@ export class ProductionsClient {
     private readonly getPayer: () => BillingPayer | Promise<BillingPayer> = currentBillingPayer
   ) {}
 
-  async list(query: { limit: number; skip: number }): Promise<StudioCompositionSummaryResponse[]> {
+  async list(query: {
+    limit: number;
+    skip: number;
+    review?: StudioReviewStatus;
+  }): Promise<StudioCompositionSummaryResponse[]> {
     try {
       const response = await this.api.get<unknown>(BASE, { params: query, timeout: TIMEOUT_MS.read });
       return ListResponseSchema.parse(response).data;
@@ -112,12 +118,7 @@ export class ProductionsClient {
     }
   }
 
-  async create(body: {
-    title: string;
-    template: StudioCompositionTemplate;
-    brief?: StudioCompositionBrief;
-    timeline?: StudioTimeline;
-  }): Promise<StudioCompositionResponse> {
+  async create(body: StudioCompositionCreateBody): Promise<StudioCompositionResponse> {
     try {
       return ItemResponseSchema.parse(await this.api.post<unknown>(BASE, body, { timeout: TIMEOUT_MS.write }))
         .composition;
@@ -143,7 +144,8 @@ export class ProductionsClient {
       | { timeline: StudioTimeline }
       | { shots: StudioShot[] }
       | { brief: StudioCompositionBrief }
-      | { brandKit: StudioBrandKit },
+      | { brandKit: StudioBrandKit }
+      | { review: StudioReview },
     action: string
   ): Promise<StudioCompositionResponse> {
     try {

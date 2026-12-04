@@ -184,6 +184,49 @@ describe('toProductionsError', () => {
 });
 
 describe('ProductionsService', () => {
+  it('carries review and source on list rows and deliverables on detail', async () => {
+    const source = {
+      kind: 'repo',
+      product: 'acme-notes',
+      angle: 'launch_clip',
+      footage: 'real',
+      runId: 'r'.repeat(24),
+      costCredits: 12,
+    };
+    const deliverable = { aspectRatio: '9:16', fileId: FILE, durationMs: 18_000 };
+    const draft = composition({
+      review: { status: 'needs_review', note: 'tighten the intro' },
+      source,
+      deliverables: [deliverable],
+      socialCopy: { x: 'Acme Notes ships tags' },
+    });
+    const { service, api } = setup();
+    api.get.mockImplementation(async (url: string) => (url.endsWith(ID) ? { composition: draft } : { data: [draft] }));
+
+    const list = await service.list({ review: 'needs_review' });
+    expect(api.get).toHaveBeenCalledWith(
+      '/api/studio/compositions',
+      expect.objectContaining({ params: { limit: PRODUCTIONS_PAGE_SIZE, skip: 0, review: 'needs_review' } })
+    );
+    expect(list).toMatchObject({
+      ok: true,
+      value: { items: [{ review: { status: 'needs_review', note: 'tighten the intro' }, source }] },
+    });
+
+    const detail = await service.get({ id: ID });
+    expect(detail).toMatchObject({
+      ok: true,
+      value: { deliverables: [deliverable], socialCopy: { x: 'Acme Notes ships tags' } },
+    });
+  });
+
+  it('leaves review and source off a hand-made production and returns no deliverables', async () => {
+    const { service } = setup();
+    const list = await service.list({});
+    expect(list.ok && list.value.items[0]).not.toHaveProperty('review');
+    expect(await service.get({ id: ID })).toMatchObject({ ok: true, value: { deliverables: [] } });
+  });
+
   it('lists summaries and pages by skip until a short page', async () => {
     const { service, api } = setup();
     const result = await service.list({});

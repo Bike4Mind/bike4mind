@@ -3,9 +3,7 @@ import { z } from 'zod';
 import axios, { isAxiosError, type AxiosError } from 'axios';
 import { SessionChangedError, type AuthenticatedApiClient } from '@bike4mind/client-auth';
 import {
-  CreateFileUploadResponseSchema,
   CreateImageJobResponseSchema,
-  FileResponseSchema,
   ImageJobSchema,
   ListImageJobsResponseSchema,
   ListVideoGenerationsResponseSchema,
@@ -36,6 +34,7 @@ import {
   RunNotFoundError,
   withRunFallback,
 } from '../completions';
+import { FilesApiClient } from '../files/FilesApiClient';
 import { parseMusicModels } from './musicModels';
 
 /**
@@ -300,44 +299,18 @@ export class MediaApiClient {
 
   /**
    * Upload an image as a file of the user's, for image-to-video: register it, then PUT the bytes
-   * to the URL that answers. The PUT carries no app credential - the URL is the capability - and
-   * a self-hosted server answers with a same-origin path, resolved here against the backend.
+   * to the URL that answers (see FilesApiClient).
    */
   async uploadFile(fileName: string, mimeType: string, bytes: Buffer): Promise<CreateFileUploadResponse> {
-    let upload: CreateFileUploadResponse;
-    try {
-      upload = CreateFileUploadResponseSchema.parse(
-        await this.api.post<unknown>(
-          '/api/v1/files',
-          { file_name: fileName, mime_type: mimeType, file_size: bytes.length },
-          { timeout: TIMEOUT_MS.download }
-        )
-      );
-    } catch (error) {
-      throw toMediaError(error, 'Uploading the input image');
-    }
-    try {
-      const target = new URL(upload.upload_url, this.api.getAxiosInstance().defaults.baseURL ?? undefined);
-      // Create-only: upload_url names a freshly minted key, so the PUT must never overwrite one.
-      await axios.put(target.toString(), bytes, {
-        headers: { 'Content-Type': mimeType, 'If-None-Match': '*' },
-        timeout: TIMEOUT_MS.download,
-        maxBodyLength: Infinity,
-      });
-    } catch (error) {
-      throw toMediaError(error, 'Uploading the input image');
-    }
+    const action = 'Uploading the input image';
+    const files = new FilesApiClient(this.api);
+    const upload = await files.create(fileName, mimeType, bytes, action);
+    await files.put(upload, mimeType, bytes, action);
     return upload;
   }
 
   async getFile(fileId: string): Promise<FileResponse> {
-    try {
-      return FileResponseSchema.parse(
-        await this.api.get<unknown>(`/api/v1/files/${encodeURIComponent(fileId)}`, { timeout: TIMEOUT_MS.download })
-      );
-    } catch (error) {
-      throw toMediaError(error, 'Checking the input image');
-    }
+    return new FilesApiClient(this.api).get(fileId, 'Checking the input image');
   }
 
   /**
