@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import { GenerationJobModel, StatusCronHeartbeat } from '@bike4mind/database';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../database/src/__test__/createMongoServer';
@@ -11,6 +11,8 @@ import {
   readGenerationJobCounts,
 } from './generationJobs';
 
+vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
+
 let database: Awaited<ReturnType<typeof createMongoServer>>;
 
 beforeAll(async () => {
@@ -18,12 +20,12 @@ beforeAll(async () => {
   await mongoose.connect(database.getUri(), { autoIndex: false });
   await GenerationJobModel.createCollection();
   await GenerationJobModel.createIndexes();
-}, MONGO_TEST_TIMEOUT_MS);
+});
 
 afterAll(async () => {
   await mongoose.disconnect();
   await database?.stop();
-}, MONGO_TEST_TIMEOUT_MS);
+});
 
 beforeEach(async () => {
   await GenerationJobModel.deleteMany({});
