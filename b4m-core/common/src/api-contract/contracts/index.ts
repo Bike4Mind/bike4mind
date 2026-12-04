@@ -43,6 +43,12 @@ import {
   updateObligationContract,
 } from './obligations.contract';
 import { registerPushTokenContract, unregisterPushTokenContract } from './pushTokens.contract';
+import {
+  installAppContract,
+  listInstalledAppsContract,
+  revokeInstalledAppContract,
+  getInstalledAppBundleContract,
+} from './installedApps.contract';
 import { listHandoffDevicesContract, sendSessionHandoffContract } from './sessionHandoff.contract';
 import {
   listAssistantInstructionsContract,
@@ -293,6 +299,10 @@ export const CONTRACTS: readonly EndpointContract[] = [
   updateObligationContract,
   registerPushTokenContract,
   unregisterPushTokenContract,
+  installAppContract,
+  listInstalledAppsContract,
+  revokeInstalledAppContract,
+  getInstalledAppBundleContract,
   listHandoffDevicesContract,
   sendSessionHandoffContract,
   getCreditBalanceContract,

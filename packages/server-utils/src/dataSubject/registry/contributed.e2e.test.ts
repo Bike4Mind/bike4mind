@@ -37,6 +37,9 @@ vi.mock('../../premium-generated/premiumDataSubjectRegistry.generated', async ()
 vi.mock('../../services/publish/purgeUserPublishedArtifacts', () => ({
   purgeUserPublishedArtifacts: vi.fn(async () => undefined),
 }));
+vi.mock('../../installedApps/installedAppAdapters', () => ({
+  purgeUserInstalledAppFiles: vi.fn(async () => undefined),
+}));
 vi.mock('../../auth/signupNetworkLimits', () => ({
   retainDeletedSignupTraces: vi.fn(async () => undefined),
 }));
