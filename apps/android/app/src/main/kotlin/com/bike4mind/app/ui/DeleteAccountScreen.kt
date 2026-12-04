@@ -81,7 +81,7 @@ fun DeleteAccountScreen(graph: AppGraph, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.delete_title)) },
+                title = { TopBarTitle(stringResource(R.string.delete_title)) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, enabled = !deleting, modifier = Modifier.testTag("delete-account-back-btn")) },
             )
         },

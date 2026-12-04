@@ -32,6 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -165,7 +169,7 @@ fun SessionListScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.sessions_title)) },
+                title = { TopBarTitle(stringResource(R.string.sessions_title)) },
                 actions = {
                     TopBarIconButton(icon = R.drawable.ic_today, label = stringResource(R.string.sessions_brief), onClick = onOpenBrief, modifier = Modifier.testTag("sessions-brief-btn"))
                     if (state.artifactsEnabled) {
@@ -220,6 +224,7 @@ internal fun SessionListBody(
         )
         // A list that has never loaded shows skeleton rows instead of the pull indicator.
         val loadingLabel = stringResource(R.string.sessions_loading)
+        val openLabel = stringResource(R.string.sessions_open_action)
         PullToRefreshBox(
             isRefreshing = state.refreshing && (state.sessions.isNotEmpty() || state.loaded),
             onRefresh = onRefresh,
@@ -251,12 +256,16 @@ internal fun SessionListBody(
                                 tag = "sessions-error",
                                 action = if (state.loadError.retryable) stringResource(R.string.action_try_again) to onRefresh else null,
                                 actionTag = "sessions-retry-btn",
+                                liveRegion = LiveRegionMode.Assertive,
                             )
                         }
                     }
                 }
-                if (state.loadFailed && state.failedOnFirstPage && state.sessions.isNotEmpty()) {
-                    item(key = "error-inline") { InlineLoadError(retryable = state.loadError.retryable, onRetry = onRefresh) }
+                // Composed before any failure, so a failed refresh is a text change TalkBack announces.
+                if (state.sessions.isNotEmpty()) {
+                    item(key = "error-inline-top") {
+                        InlineLoadError(failed = state.loadFailed && state.failedOnFirstPage, retryable = state.loadError.retryable, onRetry = onRefresh)
+                    }
                 }
                 if (empty) {
                     item(key = "empty") {
@@ -280,9 +289,13 @@ internal fun SessionListBody(
                 }
                 items(visibleSessions, key = { it.id }) { session ->
                     ListItem(
-                        headlineContent = { Text(session.title, maxLines = 1) },
-                        supportingContent = session.lastUsedModel?.let { usedModel -> { Text(usedModel, maxLines = 1) } },
-                        modifier = Modifier.fillMaxWidth().clickable { onOpen(session.id) },
+                        headlineContent = { Text(session.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = session.lastUsedModel?.let { usedModel -> { Text(usedModel, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+                        modifier = Modifier.fillMaxWidth().clickable(
+                            onClickLabel = openLabel,
+                            role = Role.Button,
+                            onClick = { onOpen(session.id) },
+                        ),
                     )
                     HorizontalDivider()
                 }
@@ -294,8 +307,11 @@ internal fun SessionListBody(
                     }
                 }
                 // A failed next page leaves sessions.size unchanged, so the sentinel never refires; this retry is the way back.
-                if (state.loadFailed && !state.failedOnFirstPage && state.sessions.isNotEmpty()) {
-                    item(key = "error-inline") { InlineLoadError(retryable = state.loadError.retryable, onRetry = onLoadMore) }
+                val nextPageFailed = state.loadFailed && !state.failedOnFirstPage
+                if (state.sessions.isNotEmpty() && (state.nextCursor != null || nextPageFailed)) {
+                    item(key = "error-inline-bottom") {
+                        InlineLoadError(failed = nextPageFailed, retryable = state.loadError.retryable, onRetry = onLoadMore)
+                    }
                 }
             }
         }
@@ -315,12 +331,19 @@ private fun loadFailedBody(error: ArtifactError?): String? = when {
 }
 
 @Composable
-private fun InlineLoadError(retryable: Boolean, onRetry: () -> Unit) {
+private fun InlineLoadError(failed: Boolean, retryable: Boolean, onRetry: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.s).testTag("sessions-error-inline"),
+        modifier = Modifier.fillMaxWidth().then(
+            if (failed) Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s).testTag("sessions-error-inline") else Modifier,
+        ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(stringResource(R.string.sessions_load_failed), color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-        if (retryable) TextButton(onClick = onRetry, modifier = Modifier.testTag("sessions-retry-btn")) { Text(stringResource(R.string.action_try_again)) }
+        LiveRegionText(
+            text = if (failed) stringResource(R.string.sessions_load_failed) else null,
+            mode = LiveRegionMode.Assertive,
+            modifier = Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.error,
+        )
+        if (failed && retryable) TextButton(onClick = onRetry, modifier = Modifier.testTag("sessions-retry-btn")) { Text(stringResource(R.string.action_try_again)) }
     }
 }

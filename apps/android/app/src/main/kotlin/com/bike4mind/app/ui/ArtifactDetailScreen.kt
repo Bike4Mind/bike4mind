@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bike4mind.app.AppGraph
@@ -52,7 +53,7 @@ fun ArtifactDetailScreen(graph: AppGraph, id: String, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(loaded?.summary?.title ?: stringResource(R.string.artifacts_title), maxLines = 1) },
+                title = { TopBarTitle(loaded?.summary?.title ?: stringResource(R.string.artifacts_title)) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("artifact-detail-back-btn")) },
                 actions = {
                     // The fallback screen carries its own button; every other type still offers the web app.
@@ -75,6 +76,7 @@ fun ArtifactDetailScreen(graph: AppGraph, id: String, onBack: () -> Unit) {
                     title = stringResource(R.string.artifacts_open_failed),
                     body = errorMessage(current.error),
                     tag = "artifact-detail-error",
+                    liveRegion = LiveRegionMode.Assertive,
                     action = if (current.error.isRetryable) stringResource(R.string.action_try_again) to controller::retry else null,
                     actionTag = "artifact-detail-retry-btn",
                 )

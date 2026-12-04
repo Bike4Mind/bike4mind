@@ -39,6 +39,7 @@ import com.bike4mind.app.B4MApplication
 import com.bike4mind.app.R
 import com.bike4mind.app.ui.Spacing
 import com.bike4mind.app.ui.TopBarIconButton
+import com.bike4mind.app.ui.TopBarTitle
 import com.bike4mind.kit.capture.CaptureDestination
 import com.bike4mind.kit.sessions.SessionSummary
 import kotlinx.coroutines.CancellationException
@@ -82,7 +83,7 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onSent: () -> Unit,
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.share_title)) },
+                title = { TopBarTitle(stringResource(R.string.share_title)) },
                 navigationIcon = {
                     TopBarIconButton(
                         icon = R.drawable.ic_close,
