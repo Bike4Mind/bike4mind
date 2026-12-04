@@ -24,6 +24,12 @@ const scopeTable = buildScopeTable({
     export const PROJECTS_READ_OR_WRITE_SCOPES = [...PROJECTS_READ_SCOPES, ApiKeyScope.WRITE_PROJECTS] as const;
   `,
 });
+const permissionTable = buildScopeTable({
+  'adminPermissions.ts': `
+    export const CREDITS_PAGE_READ = ['support:read', 'credits:adjust'] as const satisfies readonly AdminPermissionId[];
+    export const CREDITS_ANALYTICS_READ = [...CREDITS_PAGE_READ, 'analytics:read'] as const;
+  `,
+});
 const noContracts: ContractIndex = new Map();
 
 const analyze = (text: string, route = '/api/thing', contracts = noContracts, exportName?: string) =>
@@ -95,6 +101,18 @@ describe('analyzeRouteSource', () => {
     ]);
     expect(analyze(`adminApi({ adminPermissions: { GET: SETTINGS_PAGE_READ } }).get(a)`).permissions).toEqual([
       { method: 'GET', requirement: '?' },
+    ]);
+    expect(
+      analyzeRouteSource(
+        'route.ts',
+        `adminApi({ adminPermissions: { GET: CREDITS_ANALYTICS_READ, POST: [...CREDITS_PAGE_READ, UNKNOWN] } }).get(a)`,
+        '/api/thing',
+        permissionTable,
+        noContracts
+      ).permissions
+    ).toEqual([
+      { method: 'GET', requirement: 'support:read | credits:adjust | analytics:read' },
+      { method: 'POST', requirement: 'support:read | credits:adjust | ?' },
     ]);
     expect(analyze(`adminApi({ adminPermissions }).get(a)`).permissions).toEqual([{ method: '*', requirement: '?' }]);
     expect(analyze(`baseApi({ requiredScopes: [ApiKeyScope.ADMIN] }).get(a)`).permissions).toBeUndefined();
