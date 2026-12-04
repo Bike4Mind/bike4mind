@@ -341,6 +341,7 @@ async function runProbePhase(args: {
     files: probeEnv.files,
     agentQueue: probeEnv.agentQueue,
     realtimeAlarms: probeEnv.realtimeAlarms,
+    sites: probeEnv.sites,
   };
 
   const timeoutMs = Math.min(PROBE_TIMEOUT_MS, deadline - clock().getTime());

@@ -23,6 +23,7 @@ const EMPTY: DeriveContext = {
   filesProbed: false,
   agentQueueProbed: false,
   realtimeAlarmsProbed: false,
+  probedSites: [],
 };
 
 const def = (overrides: Partial<ContributedComponentDefinition> = {}): ContributedComponentDefinition => ({
@@ -267,6 +268,7 @@ describe('contributor registration', () => {
     ['a contributed storage.* key', { key: 'storage.files2' }, 'reserved_probe_key'],
     ['a contributed queue.* key', { key: 'queue.agents2' }, 'reserved_probe_key'],
     ['a contributed alarm.* key', { key: 'alarm.realtime2' }, 'reserved_probe_key'],
+    ['a contributed site.* key', { key: 'site.website2' }, 'reserved_probe_key'],
   ])('rejects a contributed probe with %s', (_name, overrides, reason) => {
     registerStatusContributor({
       id: 'extras',

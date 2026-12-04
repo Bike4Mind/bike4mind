@@ -349,7 +349,8 @@ import { QUEST_COMPLETE_TOOL_NAME, SESSION_SPAWN_TOOL_NAME } from './tools/hostT
 import { isWithin } from './tools/paths';
 import { BackgroundWake } from './backgroundWake';
 import type { ForegroundCommandRegistry } from './tools/ForegroundCommandRegistry';
-import { projectName, relayHoldReason, resolveSessionRef } from './sessionRef';
+import { projectName, relayHoldReason, resolveAgentName, resolveSessionRef } from './sessionRef';
+import { sceneNamesOf } from './agentNames';
 import { findTool, isOfferedEditTool, offeredMediaToolNames, toolsForRequest, usesApplyPatch } from './tools/registry';
 import { webContextFor } from './tools/webTools';
 import { DoomLoopTracker, THRESHOLD as LOOP_THRESHOLD } from './tools/doomLoop';
@@ -7300,9 +7301,21 @@ export class ChatService {
     // A ref is matched against the caller's own project first, so a title another project happens
     // to share cannot make it ambiguous; only a miss widens to every project.
     const resolveAnywhere = async (ref: string) => {
-      const all = (await this.deps.store.list())
+      const stored = await this.deps.store.list();
+      const all = stored
         .filter(entry => entry.mode !== 'studio')
         .map(entry => ({ ...entry, title: visibleTitle(entry) }));
+      // Names come from the stored titles, as the stage computes them; only the caller's own agents count.
+      const names = sceneNamesOf(stored, session.id);
+      const named =
+        names.size > 0
+          ? resolveAgentName(
+              ref,
+              all.filter(entry => names.has(entry.id)),
+              names
+            )
+          : null;
+      if (named) return named;
       const inProject = resolveSessionRef(
         ref,
         all.filter(entry => entry.project?.directory === project.directory)
@@ -7335,6 +7348,8 @@ export class ChatService {
         return base;
       },
 
+      sceneName: async sessionId => sceneNamesOf(await this.deps.store.list(), session.id).get(sessionId),
+
       listSessions: async ({ includeArchived, scope, childrenOnly }) => {
         const all = await this.deps.store.list();
         const rows = all
@@ -7349,10 +7364,17 @@ export class ChatService {
         const known = rows.some(entry => entry.project?.directory !== project.directory)
           ? await this.knownSessionIds(session.id)
           : new Set<string>();
+        const names = sceneNamesOf(all, session.id);
         return rows.map(entry => {
           const { lastSnippet, ...view } = this.toHostView(entry);
           const readable = entry.project?.directory === project.directory || known.has(entry.id);
-          return { ...view, ...(readable && lastSnippet ? { lastSnippet } : {}), title: visibleTitle(entry) };
+          const sceneName = names.get(entry.id);
+          return {
+            ...view,
+            ...(sceneName ? { sceneName } : {}),
+            ...(readable && lastSnippet ? { lastSnippet } : {}),
+            title: visibleTitle(entry),
+          };
         });
       },
 
@@ -8669,16 +8691,18 @@ export class ChatService {
     );
     this.deps.queue?.giveBack(child.id, seed, 'stopped');
     this.deps.logger.debug(`CHAT: ${child.id} was stopped before its first turn and kept`);
+    const stoppedName = await this.sceneNameUnder(parentId, child.id);
     await this.deliverChildReport(parentId, {
       localOnly: isLocalModel(child.model),
       content:
-        `The session you started, "${child.title}" (${child.id}), was stopped by the user before it began. ` +
+        `The session you started, ${stoppedName ? `${stoppedName} - ` : ''}"${child.title}" (${child.id}), was stopped by the user before it began. ` +
         'Its task was saved there unsent and nothing is running for it. Do not restart it unless the user asks.',
       display: `The session "${child.title}" was stopped before it began.`,
     });
     await this.recordAgentSettled(parentId, {
       sessionId: child.id,
       title: child.title,
+      ...(stoppedName ? { name: stoppedName } : {}),
       outcome: 'aborted',
       lastReply: null,
     });
@@ -8976,6 +9000,7 @@ export class ChatService {
     const replyBlock = childReplyBlock(child, details);
     const last = lastAssistantMessage(child);
     const reply = cutReply(last);
+    const name = await this.sceneNameUnder(parentId, child.id);
     await this.deliverChildReport(parentId, {
       localOnly,
       childId: child.id,
@@ -8987,7 +9012,7 @@ export class ChatService {
         ...(reply ? { reply: reply.text, ...(reply.dropped > 0 ? { replyTruncated: true } : {}) } : {}),
       },
       content:
-        describeChildOutcome(child) +
+        describeChildOutcome(child, name) +
         (replyBlock ? `\n${replyBlock}` : '') +
         (child.workerTask
           ? `\nTask report (untrusted evidence; assess before accepting): ${JSON.stringify(child.workerTask)}`
@@ -8997,6 +9022,7 @@ export class ChatService {
     await this.recordAgentSettled(parentId, {
       sessionId: child.id,
       title: child.title,
+      ...(name ? { name } : {}),
       outcome: classifyChildOutcome(child),
       // A device-local child's words never reach a hosted parent; see flushChildReports.
       lastReply: localOnly || !last ? null : lastReplySnippet(last.content),
@@ -9038,6 +9064,11 @@ export class ChatService {
     } finally {
       this.agentWakes.finish(parentId, started, claim.agents);
     }
+  }
+
+  /** The stage's name for one of `parentId`'s agents; see sceneNamesOf. */
+  private async sceneNameUnder(parentId: string, childId: string): Promise<string | undefined> {
+    return sceneNamesOf(await this.deps.store.list(), parentId).get(childId);
   }
 
   /** Into the ledger only for an Orchestrate parent: no other parent is ever woken, so none collects a batch. */
@@ -9155,9 +9186,11 @@ export class ChatService {
     const what = waitingReasonText(reason);
     // A device-local child's title is its model's words too; a hosted parent gets neither.
     const withheld = isLocalModel(child.model) && !isLocalModel(parent.model);
+    const sceneName = await this.sceneNameUnder(parentId, childId);
+    const prefix = sceneName ? `${sceneName} - ` : '';
     const named = withheld
-      ? `A device-local session you started (${childId})`
-      : `The session you started, ${JSON.stringify(mentionTitle(child.title))} (${childId}),`;
+      ? `A device-local session you started (${prefix}${childId})`
+      : `The session you started, ${prefix}${JSON.stringify(mentionTitle(child.title))} (${childId}),`;
     const call = reason === 'approval' ? this.parkedCallOf(childId, child.messages) : undefined;
     const summary = call && !withheld ? approvalSummary(call) : undefined;
     await this.deliverChildReport(parentId, {
@@ -11322,6 +11355,7 @@ const ORCHESTRATOR_GUIDANCE: readonly string[] = [
   "repository, so one agent's pop can take another's changes. Set work aside with a commit.",
   `At most ${MAX_CONCURRENT_SPAWNED} agents run at once; plan within that, and if a start is refused for`,
   'the limit, wait for one to finish before starting another.',
+  'Agents also go by the scene name the user sees (e.g. "Halvard"), usable as a session id.',
   'Track them with session_list and session_read if you need to. Once every agent you started',
   'has stopped running, the app wakes this conversation with how each one ended, so end your',
   'turn after starting them rather than polling or sleeping. When woken, review their results',
@@ -11555,9 +11589,10 @@ function waitingReasonText(reason: 'approval' | 'decision' | 'message' | undefin
   return 'their input';
 }
 
-function describeChildOutcome(child: ChatSession): string {
+function describeChildOutcome(child: ChatSession, name?: string): string {
   const last = [...child.messages].reverse().find(message => message.role === 'assistant');
-  const header = `The session you started, "${child.title}" (${child.id}), has finished.`;
+  const who = `The session you started, ${name ? `${name} - ` : ''}"${child.title}" (${child.id})`;
+  const header = `${who}, has finished.`;
   const read = `Its last reply is quoted below; use session_read (${child.id}) only if you need more than that.`;
 
   switch (classifyChildOutcome(child)) {
@@ -11566,7 +11601,7 @@ function describeChildOutcome(child: ChatSession): string {
     case 'failed':
       return `${header}\nIt failed: ${last?.error ?? 'no reason was given'}`;
     case 'turn-budget':
-      return `The session you started, "${child.title}" (${child.id}), paused at its turn budget before finishing, so its work is incomplete. Its last step is in its transcript; send it a message if it should carry on.\n${read}`;
+      return `${who}, paused at its turn budget before finishing, so its work is incomplete. Its last step is in its transcript; send it a message if it should carry on.\n${read}`;
     case 'context-limit':
       return `${header} It filled the model context and stopped, so its work may be incomplete.\n${read}`;
     case 'max-tokens':

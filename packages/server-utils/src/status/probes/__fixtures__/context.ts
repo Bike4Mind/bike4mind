@@ -35,6 +35,7 @@ export function makeContext(overrides: Partial<ProbeContext> = {}): ProbeContext
     files: null,
     agentQueue: null,
     realtimeAlarms: null,
+    sites: { website: null, docs: null },
     ...overrides,
   };
 }

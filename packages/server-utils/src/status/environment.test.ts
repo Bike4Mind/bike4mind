@@ -18,6 +18,7 @@ import {
   realtimeAlarmsTarget,
   resetS3Publishers,
   s3Publishers,
+  siteTarget,
 } from './environment';
 
 describe('buildPageConfig', () => {
@@ -137,6 +138,39 @@ describe('storage, queue and alarm probe targets', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe('site probe targets', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('needs both the address and the marker', () => {
+    expect(siteTarget('website', { WEBSITE_URL: 'https://www.example.test', STATUS_WEBSITE_MARKER: ' ok ' })).toEqual({
+      url: 'https://www.example.test/',
+      marker: 'ok',
+    });
+    expect(siteTarget('docs', { DOCS_URL: 'https://docs.example.test/intro', STATUS_DOCS_MARKER: 'm' })).toEqual({
+      url: 'https://docs.example.test/intro',
+      marker: 'm',
+    });
+    expect(siteTarget('website', { WEBSITE_URL: 'https://www.example.test' })).toBeNull();
+    expect(siteTarget('website', { WEBSITE_URL: '', STATUS_WEBSITE_MARKER: 'ok' })).toBeNull();
+    expect(siteTarget('docs', { DOCS_URL: 'https://docs.example.test', STATUS_DOCS_MARKER: '  ' })).toBeNull();
+  });
+
+  it('refuses an address that is not http(s)', () => {
+    expect(siteTarget('website', { WEBSITE_URL: 'not a url', STATUS_WEBSITE_MARKER: 'ok' })).toBeNull();
+    expect(siteTarget('website', { WEBSITE_URL: 'file:///etc/hosts', STATUS_WEBSITE_MARKER: 'ok' })).toBeNull();
+  });
+
+  it('the deployed environment probes only the configured sites', async () => {
+    vi.stubEnv('WEBSITE_URL', 'https://www.example.test');
+    vi.stubEnv('STATUS_WEBSITE_MARKER', 'ok');
+    vi.stubEnv('DOCS_URL', 'https://docs.example.test');
+    vi.stubEnv('STATUS_DOCS_MARKER', '');
+    const sites = createStatusEnvironment().probes().sites;
+    expect(sites.website).toEqual({ url: 'https://www.example.test/', marker: 'ok' });
+    expect(sites.docs).toBeNull();
   });
 });
 

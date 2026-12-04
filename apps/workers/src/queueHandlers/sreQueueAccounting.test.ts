@@ -120,6 +120,13 @@ describe('SRE queue accounting', () => {
     await expect(recoverSreQueueAccounting(ctx)).rejects.toThrow('recovery_deadline');
     expect(recover).not.toHaveBeenCalled();
   });
+
+  it('keeps back the same persistence reserve as the completion meter it recovers', async () => {
+    const recover = vi.fn();
+    const ctx = { ...withAccounting({ recover }), deadlineAt: Date.now() + 10_000 };
+    await expect(recoverSreQueueAccounting(ctx)).rejects.toThrow('recovery_deadline');
+    expect(recover).not.toHaveBeenCalled();
+  });
 });
 
 it('allows an original live registered intent to reach the atomic first-dispatch claim', async () => {
