@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.ViewModel
@@ -116,6 +117,7 @@ internal fun ArtifactListContent(
                 title = stringResource(R.string.artifacts_load_failed),
                 body = errorMessage(error),
                 tag = "artifacts-error",
+                liveRegion = LiveRegionMode.Assertive,
                 action = if (error.isRetryable) stringResource(R.string.action_try_again) to onRefresh else null,
                 actionTag = "artifacts-retry-btn",
             )

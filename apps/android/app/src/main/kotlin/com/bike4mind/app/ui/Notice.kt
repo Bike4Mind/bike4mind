@@ -10,21 +10,25 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 
 /**
- * A full-screen message (loading failed, nothing here yet) with an optional single action. Its text is a live region,
- * so TalkBack reads it when it appears; pass [LiveRegionMode.Assertive] for a failure.
+ * A full-screen message (loading failed, nothing here yet) with an optional single action. Its title is a live region;
+ * pass [LiveRegionMode.Assertive] for a failure.
  */
 @Composable
 internal fun Notice(
@@ -37,11 +41,16 @@ internal fun Notice(
 ) {
     Centered(tag = tag) {
         Column(
-            modifier = Modifier.padding(Spacing.l).semantics { this.liveRegion = liveRegion },
+            modifier = Modifier.padding(Spacing.l),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(Spacing.m),
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { this.liveRegion = liveRegion },
+            )
             body?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             }
@@ -50,6 +59,28 @@ internal fun Notice(
             }
         }
     }
+}
+
+/**
+ * Status or error text that stays composed, as a 1dp placeholder while [text] is null, so the message arriving is a
+ * text change TalkBack announces. Compose sends live-region events only for a node that was already on screen, and
+ * drops a zero-size node from the accessibility tree, so a Text composed only once the message exists, or collapsed
+ * to nothing while empty, is not announced reliably. [modifier] applies only while there is text.
+ */
+@Composable
+internal fun LiveRegionText(
+    text: String?,
+    mode: LiveRegionMode,
+    modifier: Modifier = Modifier,
+    style: TextStyle = LocalTextStyle.current,
+    color: Color = Color.Unspecified,
+) {
+    Text(
+        text = text.orEmpty(),
+        style = style,
+        color = color,
+        modifier = (if (text == null) Modifier.fillMaxWidth().height(1.dp) else modifier).semantics { liveRegion = mode },
+    )
 }
 
 @Composable

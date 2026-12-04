@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bike4mind.app.AppGraph
@@ -75,6 +76,7 @@ fun ArtifactDetailScreen(graph: AppGraph, id: String, onBack: () -> Unit) {
                     title = stringResource(R.string.artifacts_open_failed),
                     body = errorMessage(current.error),
                     tag = "artifact-detail-error",
+                    liveRegion = LiveRegionMode.Assertive,
                     action = if (current.error.isRetryable) stringResource(R.string.action_try_again) to controller::retry else null,
                     actionTag = "artifact-detail-retry-btn",
                 )

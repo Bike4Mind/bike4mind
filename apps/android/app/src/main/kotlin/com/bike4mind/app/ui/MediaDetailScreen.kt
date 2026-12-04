@@ -53,6 +53,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -153,6 +154,7 @@ fun MediaDetailScreen(
                         title = stringResource(R.string.media_open_failed),
                         body = errorMessage(error),
                         tag = "media-detail-error",
+                        liveRegion = LiveRegionMode.Assertive,
                         action = stringResource(R.string.action_try_again) to controller::retry,
                         actionTag = "media-detail-retry-btn",
                     )

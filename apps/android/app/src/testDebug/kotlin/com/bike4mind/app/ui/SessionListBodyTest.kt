@@ -14,7 +14,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.bike4mind.app.R
@@ -248,7 +247,7 @@ class SessionListBodyTest {
     @Test
     fun aFailedFirstLoadIsAnnouncedAssertively() {
         show(SessionListState(loadFailed = true, failedOnFirstPage = true))
-        compose.onNodeWithText(string(R.string.sessions_load_failed)).onParent().assert(liveRegion(LiveRegionMode.Assertive))
+        compose.onNodeWithText(string(R.string.sessions_load_failed)).assert(liveRegion(LiveRegionMode.Assertive))
     }
 
     @Test

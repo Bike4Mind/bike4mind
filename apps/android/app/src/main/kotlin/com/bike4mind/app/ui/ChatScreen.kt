@@ -38,8 +38,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
@@ -125,41 +123,37 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
                     FailedSendRow(failed, retryEnabled = !state.sending) { model.controller.retry(failed.id) }
                 }
             }
-            state.statusMessage?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = Spacing.m).semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
-            state.error?.let { error ->
-                Text(
-                    text = when (error) {
+            LiveRegionText(
+                state.statusMessage,
+                LiveRegionMode.Polite,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = Spacing.m),
+            )
+            LiveRegionText(
+                state.error?.let { error ->
+                    when (error) {
                         is ChatError.Refused -> error.message ?: stringResource(R.string.chat_refused, error.errorCode ?: stringResource(R.string.chat_refused_unknown))
                         is ChatError.Failed -> error.message
-                    },
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = Spacing.m).semantics { liveRegion = LiveRegionMode.Assertive },
-                )
-            }
-            problem?.let {
-                Text(
-                    it,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = Spacing.m).semantics { liveRegion = LiveRegionMode.Assertive },
-                )
-            }
+                    }
+                },
+                LiveRegionMode.Assertive,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = Spacing.m),
+            )
+            LiveRegionText(
+                problem,
+                LiveRegionMode.Assertive,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = Spacing.m),
+            )
             // The agent-executions route takes no files (ChatController refuses the same send).
             val agentRunWithFiles = state.sendsAsAgentRun && attachments.isNotEmpty()
-            if (agentRunWithFiles) {
-                Text(
-                    stringResource(R.string.chat_agent_no_attachments),
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = Spacing.m)
-                        .semantics { liveRegion = LiveRegionMode.Assertive }
-                        .testTag("chat-composer-agent-no-attachments"),
-                )
-            }
+            LiveRegionText(
+                if (agentRunWithFiles) stringResource(R.string.chat_agent_no_attachments) else null,
+                LiveRegionMode.Assertive,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = Spacing.m).testTag("chat-composer-agent-no-attachments"),
+            )
             AttachmentList(attachments, onRemove = model.attachments::remove, onRetry = model.attachments::retry)
             Row(
                 modifier = Modifier.fillMaxWidth().padding(Spacing.m),
@@ -245,7 +239,10 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
 internal fun composerCanSend(sending: Boolean, agentRunWithFiles: Boolean, filesReady: Boolean, draft: String, hasAttachments: Boolean): Boolean =
     !sending && !agentRunWithFiles && filesReady && (draft.isNotBlank() || hasAttachments)
 
-/** The draft field and Send button. Both the button and the keyboard's Send key go through one path gated on [canSend]. */
+/**
+ * The draft field and Send button. Both the button and the keyboard's Send key go through one path gated on [canSend].
+ * The Send key takes the soft keyboard's Enter, so a newline comes from a hardware Enter or a paste.
+ */
 @Composable
 internal fun RowScope.ComposerInput(
     draft: TextFieldValue,

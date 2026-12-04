@@ -1,5 +1,6 @@
 package com.bike4mind.app.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -12,16 +13,19 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import com.bike4mind.kit.approvals.ApprovalCardState
 import com.bike4mind.kit.approvals.PendingActionFailure
+import com.bike4mind.kit.capture.CaptureFailure
+import com.bike4mind.kit.capture.ComposerAttachment
 import com.bike4mind.kit.sessions.PendingAction
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -68,8 +72,39 @@ class AccessibilitySemanticsTest {
             }
         }
 
-        compose.onNodeWithText("Nothing here yet").onParent().assert(liveRegion(LiveRegionMode.Polite))
-        compose.onNodeWithText("Could not load").onParent().assert(liveRegion(LiveRegionMode.Assertive))
+        compose.onNodeWithText("Nothing here yet").assert(liveRegion(LiveRegionMode.Polite))
+        compose.onNodeWithText("Could not load").assert(liveRegion(LiveRegionMode.Assertive))
+    }
+
+    // Compose reports a live-region change only for a node already in the accessibility tree, so the message must
+    // land on the same, non-empty node that was there before it.
+    @Test
+    fun aLiveRegionTextIsOnScreenBeforeItsMessageArrives() {
+        var message by mutableStateOf<String?>(null)
+        compose.setContent { B4MTheme { Column { LiveRegionText(message, LiveRegionMode.Assertive) } } }
+        val before = compose.onNode(liveRegion(LiveRegionMode.Assertive)).fetchSemanticsNode()
+        assertTrue(before.boundsInRoot.height > 0f)
+
+        message = "Could not send"
+
+        val after = compose.onNodeWithText("Could not send").assert(liveRegion(LiveRegionMode.Assertive)).fetchSemanticsNode()
+        assertEquals(before.id, after.id)
+    }
+
+    @Test
+    fun anAttachmentThatFailsToUploadIsAnnouncedOnTheNodeThatShowedItsProgress() {
+        var phase by mutableStateOf<ComposerAttachment.Phase>(ComposerAttachment.Phase.Uploading)
+        compose.setContent {
+            B4MTheme { AttachmentList(listOf(ComposerAttachment("a1", "photo.jpg", "image/jpeg", phase)), onRemove = {}, onRetry = {}) }
+        }
+        val status = compose.onNodeWithTag("composer-attachment-status")
+        status.assert(liveRegion(LiveRegionMode.Polite))
+        val before = status.fetchSemanticsNode().id
+
+        phase = ComposerAttachment.Phase.Failed(CaptureFailure.Offline)
+
+        status.assert(liveRegion(LiveRegionMode.Assertive))
+        assertEquals(before, status.fetchSemanticsNode().id)
     }
 
     @Test

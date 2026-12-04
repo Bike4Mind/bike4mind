@@ -44,8 +44,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -113,17 +111,17 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                     loading = state.loading && state.profile == null,
                 )
             }
-            state.loadError?.let { error ->
-                item {
-                    Row(modifier = Modifier.padding(horizontal = Spacing.m), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            stringResource(R.string.settings_load_failed) + " " + accountErrorText(error),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Assertive },
-                        )
-                        TextButton(onClick = model.controller::load) { Text(stringResource(R.string.action_try_again)) }
-                    }
+            item(key = "load-error") {
+                val error = state.loadError
+                Row(modifier = Modifier.padding(horizontal = Spacing.m), verticalAlignment = Alignment.CenterVertically) {
+                    LiveRegionText(
+                        error?.let { stringResource(R.string.settings_load_failed) + " " + accountErrorText(it) },
+                        LiveRegionMode.Assertive,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (error != null) TextButton(onClick = model.controller::load) { Text(stringResource(R.string.action_try_again)) }
                 }
             }
 
@@ -164,16 +162,14 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onDeleteAccount: () -> U
                     )
                 }
             }
-            state.saveError?.let { error ->
-                item {
-                    Text(
-                        stringResource(R.string.settings_save_failed) + " " + accountErrorText(error),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.xs)
-                            .semantics { liveRegion = LiveRegionMode.Assertive },
-                    )
-                }
+            item(key = "save-error") {
+                LiveRegionText(
+                    state.saveError?.let { stringResource(R.string.settings_save_failed) + " " + accountErrorText(it) },
+                    LiveRegionMode.Assertive,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.xs),
+                )
             }
             items(NotificationCategory.entries, key = { it.wire }) { category ->
                 val (title, detail) = categoryText(category)
@@ -268,14 +264,8 @@ private fun CreditsRow(state: CreditsState, onRetry: () -> Unit) {
     val error = state.error.takeIf { balance == null }
     ListItem(
         headlineContent = { Text(stringResource(R.string.settings_credits)) },
-        supportingContent = error?.let {
-            {
-                Text(
-                    accountErrorText(it),
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-                )
-            }
+        supportingContent = {
+            LiveRegionText(error?.let { accountErrorText(it) }, LiveRegionMode.Assertive, color = MaterialTheme.colorScheme.error)
         },
         trailingContent = {
             when {

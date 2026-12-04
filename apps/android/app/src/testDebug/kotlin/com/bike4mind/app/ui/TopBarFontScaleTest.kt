@@ -55,7 +55,7 @@ class TopBarFontScaleTest {
             )
         }
 
-        val title = compose.onNodeWithText(longTitle).layout()
+        val title = compose.onNodeWithText(longTitle, useUnmergedTree = true).layout()
         assertEquals(1, title.lineCount)
         assertTrue(title.isLineEllipsized(0))
         labels.forEach { compose.onNodeWithContentDescription(it).assertIsDisplayed() }
@@ -73,7 +73,11 @@ class TopBarFontScaleTest {
             )
         }
 
-        assertEquals(1, compose.onNodeWithText(longTitle).layout().lineCount)
-        assertEquals(1, compose.onNodeWithText(model).layout().lineCount)
+        // The row is clickable, so it merges both texts; read each Text node on its own.
+        listOf(longTitle, model).forEach { text ->
+            val layout = compose.onNodeWithText(text, useUnmergedTree = true).layout()
+            assertEquals(1, layout.lineCount)
+            assertTrue(layout.isLineEllipsized(0))
+        }
     }
 }

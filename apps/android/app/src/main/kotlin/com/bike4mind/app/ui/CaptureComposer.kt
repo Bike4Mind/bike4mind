@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -189,20 +190,22 @@ fun AttachmentList(attachments: List<ComposerAttachment>, onRemove: (String) -> 
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(attachment.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        when (val phase = attachment.phase) {
-                            ComposerAttachment.Phase.Uploading -> {
-                                Text(stringResource(R.string.capture_uploading), style = MaterialTheme.typography.labelSmall)
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            }
-                            is ComposerAttachment.Phase.Ready ->
-                                Text(stringResource(R.string.capture_ready), style = MaterialTheme.typography.labelSmall)
-                            is ComposerAttachment.Phase.Failed -> Text(
-                                captureFailureText(phase.failure),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-                            )
-                        }
+                        val phase = attachment.phase
+                        val failed = phase is ComposerAttachment.Phase.Failed
+                        // One node for every phase, so a failure is a text change TalkBack announces (see LiveRegionText).
+                        Text(
+                            when (phase) {
+                                ComposerAttachment.Phase.Uploading -> stringResource(R.string.capture_uploading)
+                                is ComposerAttachment.Phase.Ready -> stringResource(R.string.capture_ready)
+                                is ComposerAttachment.Phase.Failed -> captureFailureText(phase.failure)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (failed) MaterialTheme.colorScheme.error else Color.Unspecified,
+                            modifier = Modifier
+                                .semantics { liveRegion = if (failed) LiveRegionMode.Assertive else LiveRegionMode.Polite }
+                                .testTag("composer-attachment-status"),
+                        )
+                        if (phase == ComposerAttachment.Phase.Uploading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                     if (attachment.phase is ComposerAttachment.Phase.Failed) {
                         TextButton(onClick = { onRetry(attachment.id) }) { Text(stringResource(R.string.capture_retry)) }
