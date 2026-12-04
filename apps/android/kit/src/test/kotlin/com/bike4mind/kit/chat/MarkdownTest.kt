@@ -148,7 +148,7 @@ class MarkdownTest {
 
     @Test
     fun unclosedOpenersParseInLinearSteps() {
-        listOf("*a ", "_a ", "**a ", "[", "[a](", "`a ", "``a`", "[a]", "*[a](").forEach { unit ->
+        listOf("*a ", "_a ", "**a ", "[", "[a](", "`a ", "``a`", "[a]", "*[a](", "*[a](b*) ", "_[a](b_) [", "**a *b ").forEach { unit ->
             val small = MarkdownInline.parseCountingSteps(unit.repeat(2_000))
             val large = MarkdownInline.parseCountingSteps(unit.repeat(16_000))
             val length = unit.length * 16_000
@@ -170,5 +170,15 @@ class MarkdownTest {
         } ?: 0
         val spans = MarkdownInline.parse("[".repeat(20_000) + "a" + "](https://a.com)".repeat(20_000))
         assertEquals(MarkdownInline.MAX_NESTING + 1, depth(spans))
+        fun deepest(spans: List<InlineSpan>): List<InlineSpan> = spans.firstNotNullOfOrNull { span ->
+            when (span) {
+                is Link -> deepest(span.label)
+                else -> null
+            }
+        } ?: spans
+        assertEquals(
+            listOf(Text("[".repeat(20_000 - MarkdownInline.MAX_NESTING - 1) + "a" + "](https://a.com)".repeat(20_000 - MarkdownInline.MAX_NESTING - 1))),
+            deepest(spans),
+        )
     }
 }
