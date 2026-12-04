@@ -36,3 +36,9 @@ pnpm --filter @bike4mind/workers typecheck
 ```
 
 Tests reuse `apps/client/vitest.setup.ts`. CI runs the unit lane in the `cli-workers` test shard and the integration lane in the `workers-integration` leg.
+
+### Release-note generation recovery
+
+Release-note jobs retain one accounting receipt per `generationId`. Optional repair and omitted-triage calls may retain an already validated draft when their exact provider attempt is durably unresolved. The fallback is authorized before dispatch and recorded in the owned receipt; retries reuse that decision without another provider call. Unknown spend remains unresolved, not zero-cost usage.
+
+A primary call without trustworthy usage remains fenced. Each failed delivery emits a `Failure` metric with its accounting reason and logs operator-recovery guidance. Inspect the unresolved attempt and reconcile the provider outcome before deliberately enqueueing a new job with a fresh `generationId`. A fresh identifier represents a new paid generation; do not automatically replace it on retry or infer zero usage from an HTTP or network error. Ledger and receipt-storage failures continue to fail the job, including when a usable draft exists.
