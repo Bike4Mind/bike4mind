@@ -56,6 +56,6 @@ export const OPERATION_HANDLERS = {
   updatePublishedPageComment: () => import('@pages/api/v1/published-pages/[public_id]/comments/[comment_id]'),
   deletePublishedPageComment: () => import('@pages/api/v1/published-pages/[public_id]/comments/[comment_id]'),
   downloadPublishedPageFile: () => import('@pages/api/v1/published-pages/[public_id]/files/download'),
-  getMcpConfirmation: null,
-  withdrawMcpConfirmation: null,
+  getMcpConfirmation: () => import('@pages/api/v1/mcp-confirmations/[id]/index'),
+  withdrawMcpConfirmation: () => import('@pages/api/v1/mcp-confirmations/[id]/index'),
 } as const satisfies Record<OperationName, RouteLoader | null>;
