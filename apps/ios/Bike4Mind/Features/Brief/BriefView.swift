@@ -18,6 +18,7 @@ private struct BriefScreen: View {
   @State private var model: BriefViewModel
   @Environment(AppServices.self) private var services
   @Environment(\.openURL) private var openURL
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var editingFollowUp: BriefDecision?
   @State private var noMailApp = false
 
@@ -221,9 +222,13 @@ private struct BriefScreen: View {
               .foregroundStyle(Tokens.Palette.primaryText)
             if let approval = decision.approval {
               approvalControls(decision, approval)
+                .animation(statusAnimation, value: model.approvalStates[decision.id])
+                .animation(statusAnimation, value: approval.state)
               openConversationButton(decision, sessionID: approval.sessionID)
             } else if let question = decision.question {
               questionControls(decision, question)
+                .animation(statusAnimation, value: model.replyStates[decision.id])
+                .animation(statusAnimation, value: question.state)
               openConversationButton(decision, sessionID: question.sessionID)
             } else if let followUp = decision.followUp {
               followUpControls(decision, followUp)
@@ -447,8 +452,11 @@ private struct BriefScreen: View {
     }
   }
 
+  private var statusAnimation: Animation? { reduceMotion ? nil : .smooth(duration: 0.25) }
+
   private func statusText(_ text: String, id: String) -> some View {
     Text(text)
+      .contentTransition(.opacity)
       .font(Tokens.Typography.caption)
       .foregroundStyle(Tokens.Palette.secondaryText)
       .accessibilityIdentifier(id)

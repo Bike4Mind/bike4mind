@@ -73,6 +73,7 @@ private struct GenerationTile: View {
 
   private let side: CGFloat = 76
   @State private var showsFailure = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     VStack(alignment: .leading, spacing: Tokens.Spacing.xs) {
@@ -80,7 +81,10 @@ private struct GenerationTile: View {
         RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)
           .fill(Tokens.Palette.groupedBackground)
         preview
+          .id(phaseStage)
+          .transition(.opacity.combined(with: .scale(scale: 0.9)))
       }
+      .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: phaseStage)
       .frame(width: side, height: side)
       .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous))
       .overlay(alignment: .topTrailing) { cornerButton }
@@ -186,6 +190,19 @@ private struct GenerationTile: View {
 
   private func symbol(_ name: String) -> some View {
     Image(systemName: name).font(.title2).foregroundStyle(Tokens.Palette.secondaryText)
+  }
+
+  private enum PhaseStage { case queued, running, succeeded, failed, cancelled }
+
+  /// The phase without its progress value, so progress ticks update in place and only a stage change animates.
+  private var phaseStage: PhaseStage {
+    switch generation.phase {
+    case .queued: .queued
+    case .running: .running
+    case .succeeded: .succeeded
+    case .failed: .failed
+    case .cancelled: .cancelled
+    }
   }
 
   private var statusText: String {
