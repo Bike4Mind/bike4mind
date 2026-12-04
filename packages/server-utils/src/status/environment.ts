@@ -28,6 +28,9 @@ import {
   type MailProbeTarget,
   type ProbeContext,
   type ServerStatusValue,
+  type SiteKey,
+  type SiteProbeTarget,
+  SITE_KEYS,
 } from './registry';
 import type { PublishRuntime, StatusPageConfig } from './snapshot';
 import { VENDOR_CATALOG } from './vendorCatalog';
@@ -48,6 +51,7 @@ export interface ProbeEnvironment {
   external: ExternalCheckFile | null;
   mail: MailProbeTarget | null;
   generationJobs: ProbeContext['generationJobs'];
+  sites: ProbeContext['sites'];
   latestIntegrationHealth(name: string): Promise<IntegrationHealthRow | null>;
 }
 
@@ -140,6 +144,24 @@ function mailTarget(): MailProbeTarget | null {
   };
 }
 
+const SITE_ENV: Readonly<Record<SiteKey, { url: string; marker: string }>> = {
+  website: { url: 'WEBSITE_URL', marker: 'STATUS_WEBSITE_MARKER' },
+  docs: { url: 'DOCS_URL', marker: 'STATUS_DOCS_MARKER' },
+};
+
+/** The site's page and marker, or null unless both are set and the address is http(s). */
+export function siteTarget(site: SiteKey, env: NodeJS.ProcessEnv = process.env): SiteProbeTarget | null {
+  const raw = env[SITE_ENV[site].url]?.trim();
+  const marker = env[SITE_ENV[site].marker]?.trim();
+  if (!raw || !marker) return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? { url: url.href, marker } : null;
+  } catch {
+    return null;
+  }
+}
+
 const vendorFetch: typeof fetch = async (input, init) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
   await assertUrlAllowed(url);
@@ -210,6 +232,7 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         mediaConfigured: backends.includes('bfl'),
         notificationsConfigured: mail.configured,
         mailProbed: mailTarget() !== null,
+        probedSites: SITE_KEYS.filter(site => siteTarget(site) !== null),
       };
     },
 
@@ -224,6 +247,7 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         external: null,
         mail: mailTarget(),
         generationJobs: { counts: readGenerationJobCounts },
+        sites: { website: siteTarget('website'), docs: siteTarget('docs') },
         async latestIntegrationHealth(name) {
           const row = await IntegrationHealthCheck.findOne({ integration: name }).sort({ checkedAt: -1 }).lean();
           return row
