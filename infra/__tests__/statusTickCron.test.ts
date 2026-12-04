@@ -65,13 +65,15 @@ describe('statusTick cron', () => {
     expect(block).toMatch(/\.\.\.statusSnapshotAccess\.environment/);
   });
 
-  it('grants the tick only its dead-letter send and metric publishing in its own namespace', () => {
+  it('grants the tick only metric publishing in its own namespace and object writes under the snapshot prefix', () => {
     const tick = ACCESS.slice(ACCESS.indexOf('tick: ['));
-    expect(tick.match(/actions:/g)).toHaveLength(1);
+    expect(tick.match(/actions:/g)).toHaveLength(2);
+    expect(tick).toMatch(/actions:\s*\['s3:PutObject', 's3:DeleteObject'\]/);
+    expect(tick).toContain('/data/v1/*');
     expect(tick).toMatch(/actions:\s*\['cloudwatch:PutMetricData'\]/);
     expect(tick).toMatch(/resources:\s*\['\*'\]/);
     expect(tick).toMatch(/variable:\s*'cloudwatch:namespace',\s*values:\s*\[STATUS_PAGE_NAMESPACE\]/);
-    expect(ACCESS).not.toMatch(/s3:/);
+    expect(ACCESS).not.toMatch(/s3:(Get|List)/);
   });
 
   it('is loaded by the cron module and the admin DLQ logs policy, and registered with the DLQ surfaces', () => {
