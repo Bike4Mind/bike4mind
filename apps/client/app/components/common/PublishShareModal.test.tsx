@@ -2317,12 +2317,45 @@ describe('PublishShareModal - standing permission for agent updates', () => {
     expect(screen.getByTestId('publish-share-agent-updates-text').textContent).toContain('Paused');
   });
 
-  it('turns off when a share link is created, as the server clears it', async () => {
-    await renderWithGrant({ visibility: 'organization' });
-    await waitFor(() => expect(toggle().checked).toBe(true));
+  // The first read after the reopen is the seed; every later one is the read-back after a mint.
+  const grantThen = (afterMint: { visibility: string } | null) => {
+    let reads = 0;
+    return () => Promise.resolve(manageState(reads++ === 0 ? { visibility: 'organization' } : afterMint));
+  };
+  const mintLink = async () => {
     apiPost.mockResolvedValueOnce({ data: { shareToken: 'TOK', shareUrl: '/a/TOK', id: 'l1', shareLinks: [] } });
     fireEvent.click(await screen.findByTestId('publish-share-token-create'));
+    await waitFor(() => expect(screen.getByTestId('publish-share-token-url')).toBeTruthy());
+  };
+
+  it('turns off when the server cleared the grant on a share link mint', async () => {
+    await renderWithGrant({ visibility: 'organization' }, grantThen(null));
+    await waitFor(() => expect(toggle().checked).toBe(true));
+    await mintLink();
     await waitFor(() => expect(toggle().checked).toBe(false));
+  });
+
+  it('stays on when the server kept the grant on a share link mint', async () => {
+    await renderWithGrant({ visibility: 'organization' }, grantThen({ visibility: 'organization' }));
+    await waitFor(() => expect(toggle().checked).toBe(true));
+    await mintLink();
+    await waitFor(() =>
+      expect(apiGet.mock.calls.filter(([url]) => !String(url).endsWith('/share-token'))).toHaveLength(3)
+    );
+    expect(toggle().checked).toBe(true);
+  });
+
+  it("shows the server's reason when it refuses a grant", async () => {
+    await renderWithGrant(null);
+    apiPut.mockRejectedValueOnce(
+      Object.assign(new Error('Request failed'), {
+        isAxiosError: true,
+        response: { status: 403, data: { error: 'Only the page owner can allow agent updates' } },
+      })
+    );
+    fireEvent.click(toggle());
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Only the page owner can allow agent updates'));
+    expect(toggle().checked).toBe(false);
   });
 
   it('shows a grant from another visibility as paused, not on', async () => {

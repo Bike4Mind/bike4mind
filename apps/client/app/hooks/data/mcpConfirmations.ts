@@ -13,7 +13,8 @@ const confirmationKey = (id: string) => ['mcp-confirmation', id] as const;
 export function useMcpConfirmation(id: string, enabled = true) {
   return useQuery<McpConfirmationResource, AxiosError<McpConfirmationDecisionError>>({
     queryKey: confirmationKey(id),
-    queryFn: async () => (await api.get<McpConfirmationResource>(`/api/v1/mcp-confirmations/${id}`)).data,
+    queryFn: async () =>
+      (await api.get<McpConfirmationResource>(`/api/v1/mcp-confirmations/${encodeURIComponent(id)}`)).data,
     enabled,
     // A missing or foreign id is a 404 that will not change on retry; the page offers a manual retry otherwise.
     retry: false,
@@ -32,7 +33,7 @@ export function useDecideMcpConfirmation(id: string) {
   const queryClient = useQueryClient();
   return useMutation<McpConfirmationResource, AxiosError<McpConfirmationDecisionError>, 'approve' | 'deny'>({
     mutationFn: async action =>
-      (await api.post<McpConfirmationResource>(`/api/v1/mcp-confirmations/${id}/${action}`)).data,
+      (await api.post<McpConfirmationResource>(`/api/v1/mcp-confirmations/${encodeURIComponent(id)}/${action}`)).data,
     onSuccess: data => queryClient.setQueryData(confirmationKey(id), data),
     // A 409 means it lapsed or was answered elsewhere: reload so the page shows how it ended.
     onError: () => queryClient.invalidateQueries({ queryKey: confirmationKey(id) }),

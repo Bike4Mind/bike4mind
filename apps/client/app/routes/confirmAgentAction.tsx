@@ -62,16 +62,17 @@ export default function ConfirmAgentActionPage() {
   const { currentUser } = useUser();
   const query = useMcpConfirmation(id, !!currentUser);
   const decide = useDecideMcpConfirmation(id);
-  const selfPath = `/confirm/agent-action/${id}`;
+  const selfPath = `/confirm/agent-action/${encodeURIComponent(id)}`;
 
   useEffect(() => {
-    if (!currentUser) navigate({ to: '/login', search: { redirectTo: selfPath } });
+    if (!currentUser) navigate({ to: '/login', search: { redirectTo: selfPath }, replace: true });
   }, [currentUser, navigate, selfPath]);
 
   const policyRequired = !!query.error?.response?.data?.policyAcceptanceRequired;
   const goToAcceptPolicies = () => navigate({ to: '/accept-policies', search: { redirectTo: selfPath } });
   useEffect(() => {
-    if (policyRequired) navigate({ to: '/accept-policies', search: { redirectTo: selfPath } });
+    // Replaces this entry, so Back from /accept-policies does not land here and bounce forward again.
+    if (policyRequired) navigate({ to: '/accept-policies', search: { redirectTo: selfPath }, replace: true });
   }, [policyRequired, navigate, selfPath]);
 
   if (!currentUser) return null;

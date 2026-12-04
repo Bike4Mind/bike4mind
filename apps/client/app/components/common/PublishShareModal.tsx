@@ -398,8 +398,8 @@ export function PublishShareModal({
   // Set by a successful clear: the Clear button is gone by then, so focus moves on to Revoke, the
   // action the owner was after.
   const focusRevokeAfterClear = useRef(false);
-  // Set once the owner flips the agent-updates switch, so a seed read answered before that write cannot undo it.
-  const agentToggled = useRef(false);
+  // Counts the owner's agent-updates switch flips, so a server read that a flip overtook cannot undo it.
+  const agentToggles = useRef(0);
   // Explicit acknowledgement of `incompleteWarning`; gates the publish button.
   const [incompleteAck, setIncompleteAck] = useState(false);
   // `resolvePublished` is in flight: hold the create button so a click can't race the lookup.
@@ -416,7 +416,7 @@ export function PublishShareModal({
       setCommentsOn(true);
       setDiscoverableOn(false);
       setAgentGrant(null);
-      agentToggled.current = false;
+      agentToggles.current = 0;
       setBusy(false);
       setExisting(null);
       setMode('new');
@@ -446,7 +446,7 @@ export function PublishShareModal({
       .then(state => {
         if (!active || revision !== gateRevision.current) return;
         setStoredAccess({ status: 'known', gate: state.accessGate?.kind ?? null });
-        if (!agentToggled.current) setAgentGrant(state.agentUpdatePermission);
+        if (agentToggles.current === 0) setAgentGrant(state.agentUpdatePermission);
       })
       .catch(() => {
         if (!active || revision !== gateRevision.current) return;
@@ -713,19 +713,23 @@ export function PublishShareModal({
   };
 
   // Grant or revoke the standing permission. Only offered once published; the server pins a grant to the
-  // visibility at grant time, so a later visibility change lapses it until the owner turns it on again.
+  // visibility at grant time, so a later visibility change pauses it until the page goes back to that
+  // visibility or the owner turns it on again at the new one.
   const onToggleAgentUpdates = async (next: boolean) => {
     if (busy || !result) return;
     const prev = agentGrant;
-    agentToggled.current = true;
+    agentToggles.current += 1;
     setAgentGrant(next ? { visibility } : null);
     setBusy(true);
     try {
       await setAgentUpdatePermission(result.publicId, next);
       toast.success(next ? 'Agents can update this page' : 'Agent updates now ask you first');
-    } catch {
+    } catch (err) {
       setAgentGrant(prev);
-      toast.error('Failed to update agent permission');
+      // A 403 carries the reason (e.g. only the owner can grant), so show it rather than a generic failure.
+      toast.error(
+        isAxiosError(err) && err.response?.status === 403 ? errorMessage(err) : 'Failed to update agent permission'
+      );
     } finally {
       setBusy(false);
     }
@@ -806,6 +810,12 @@ export function PublishShareModal({
     revokeButtonRef.current?.focus();
   }, [confirmingClear]);
 
+  const reloadAgentGrant = async (publicId: string): Promise<void> => {
+    const toggles = agentToggles.current;
+    const state = await getPublishedManageState(publicId).catch(() => null);
+    if (state && toggles === agentToggles.current) setAgentGrant(state.agentUpdatePermission);
+  };
+
   // No-sign-in link (`/a/<token>`): mint on demand, rotate (revokes old links), or revoke.
   const runShareToken = async (
     action: () => Promise<MintedLink | null>,
@@ -816,8 +826,8 @@ export function PublishShareModal({
     setShareBusy(true);
     try {
       const minted = await action();
-      // The server clears the agent grant when a page below public gets its first live link (shareLinks.ts).
-      if (minted && !shareToken && visibility !== 'public') setAgentGrant(null);
+      // A mint can clear the agent grant (shareLinks.ts), so read the grant back rather than re-derive the rule.
+      if (minted) void reloadAgentGrant(result.publicId);
       setShareToken(minted?.shareToken ?? null);
       setShareExpiresAt(minted ? mintedExpiry(minted) : null);
       toast.success(successMsg);

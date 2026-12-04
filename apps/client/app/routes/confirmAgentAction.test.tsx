@@ -120,6 +120,7 @@ describe('ConfirmAgentActionPage', () => {
     expect(m.navigate).toHaveBeenCalledWith({
       to: '/accept-policies',
       search: { redirectTo: '/confirm/agent-action/abc' },
+      replace: true,
     });
   });
 
@@ -167,6 +168,10 @@ describe('ConfirmAgentActionPage', () => {
     m.user = null;
     const { container } = renderPage();
     expect(container.textContent).toBe('');
-    expect(m.navigate).toHaveBeenCalledWith({ to: '/login', search: { redirectTo: '/confirm/agent-action/abc' } });
+    expect(m.navigate).toHaveBeenCalledWith({
+      to: '/login',
+      search: { redirectTo: '/confirm/agent-action/abc' },
+      replace: true,
+    });
   });
 });
