@@ -6,9 +6,10 @@ import { RichTextPlugin } from '@lexical/react/LexicalRichTextPlugin';
 import { ContentEditable } from '@lexical/react/LexicalContentEditable';
 import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
-import { CodeNode, $isCodeNode } from '@lexical/code-core';
+import { CodeNode, CodeHighlightNode, $isCodeNode } from '@lexical/code-core';
 import { $createParagraphNode, $createTextNode, $getRoot, KEY_ENTER_COMMAND, type LexicalEditor } from 'lexical';
 import { CodeBlockPlugin } from '../CodeBlockPlugin';
+import { CodeHighlightPlugin } from '../CodeHighlightPlugin';
 
 let editorRef: LexicalEditor | null = null;
 
@@ -23,7 +24,11 @@ function EditorCapture() {
 function renderEditor() {
   render(
     <LexicalComposer
-      initialConfig={{ namespace: 'Test', nodes: [CodeNode], onError: (error: Error) => console.error(error) }}
+      initialConfig={{
+        namespace: 'Test',
+        nodes: [CodeNode, CodeHighlightNode],
+        onError: (error: Error) => console.error(error),
+      }}
     >
       <RichTextPlugin
         contentEditable={<ContentEditable data-testid="editor" role="textbox" aria-label="Test editor" />}
@@ -31,6 +36,7 @@ function renderEditor() {
         ErrorBoundary={LexicalErrorBoundary}
       />
       <CodeBlockPlugin />
+      <CodeHighlightPlugin />
       <EditorCapture />
     </LexicalComposer>
   );
