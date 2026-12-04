@@ -230,6 +230,16 @@ describe('GET /api/usage - access', () => {
       expect(mockOwnerUsageSummary).toHaveBeenCalledWith(OTHER_USER, 'User', 30);
     });
 
+    it("lets an analytics:read delegate read another user's usage", async () => {
+      const { run } = call({
+        isAdmin: false,
+        adminPermissions: ['analytics:read'],
+        query: { ownerType: 'User', ownerId: OTHER_USER },
+      });
+      await run();
+      expect(mockOwnerUsageSummary).toHaveBeenCalledWith(OTHER_USER, 'User', 30);
+    });
+
     it("refuses a delegate holding a different permission another user's usage", async () => {
       const { run } = call({
         isAdmin: false,
@@ -242,6 +252,14 @@ describe('GET /api/usage - access', () => {
     it('passes the org check once as read-only platform access for a support:read delegate', async () => {
       mockVerifyOrgPermission.mockResolvedValue({ id: ORG, userId: 'someone-else' });
       const { run } = call({ isAdmin: false, adminPermissions: ['support:read'] });
+      await run();
+      expect(mockVerifyOrgPermission).toHaveBeenCalledTimes(1);
+      expect(mockVerifyOrgPermission).toHaveBeenCalledWith({ id: SELF, isAdmin: true }, ORG, 'viewUsage');
+    });
+
+    it('passes the org check once as read-only platform access for an analytics:read delegate', async () => {
+      mockVerifyOrgPermission.mockResolvedValue({ id: ORG, userId: 'someone-else' });
+      const { run } = call({ isAdmin: false, adminPermissions: ['analytics:read'] });
       await run();
       expect(mockVerifyOrgPermission).toHaveBeenCalledTimes(1);
       expect(mockVerifyOrgPermission).toHaveBeenCalledWith({ id: SELF, isAdmin: true }, ORG, 'viewUsage');

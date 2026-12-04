@@ -1377,7 +1377,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'service:infra/chatCompletion.ts:ChatCompletion',
-    'abe9918194be38c675f54505a6d2c0ffba4a903fd8edb9edd96e92e8c0a23fe1',
+    'd7852053645c496d3b6b63289c713452885aa2c96cde560346650df99bd55097',
     [
       'bedrock:*',
       'cloudwatch:PutMetricData',

@@ -34,6 +34,7 @@ import { highlightTextSearch } from '@client/app/components/GenAI/highlight';
 import LegacyQuestMasterNote from '@client/app/components/GenAI/LegacyQuestMasterNote';
 import { isLegacyQuestMasterMessage } from '@client/app/components/GenAI/legacyQuestMasterPlan';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
+import { useUser } from '@client/app/contexts/UserContext';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
 import { useContentTruncation } from '@client/app/hooks/useContentTruncation';
 import QuoteActions from './QuoteActions';
@@ -1231,10 +1232,14 @@ const UiSideEffectDispatcher: FC<{
   completed: boolean;
   dedupeKey: string;
   sessionId?: string;
-}> = ({ effects, completed, dedupeKey, sessionId }) => {
+  /** Another person in a shared notebook sent this turn: its effects are never applied live here. */
+  sentByOther?: boolean;
+}> = ({ effects, completed, dedupeKey, sessionId, sentByOther = false }) => {
   useEffect(() => {
     if (!completed) {
-      noteReplyInFlight(dedupeKey, sessionId);
+      // Someone else's turn never arrives live here, so it is replayed once it finishes, which
+      // cannot overwrite what this viewer has open.
+      if (!sentByOther) noteReplyInFlight(dedupeKey, sessionId);
       return;
     }
     if (!effects?.length) {
@@ -1243,12 +1248,12 @@ const UiSideEffectDispatcher: FC<{
     }
     // Live only for the first dispatch of a reply this client watched finish; anything else
     // is a replay, once per view of the session. See claimLiveDispatch / claimReplayDispatch.
-    if (claimLiveDispatch(dedupeKey, sessionId)) {
+    if (!sentByOther && claimLiveDispatch(dedupeKey, sessionId)) {
       dispatchUiSideEffects(effects, { live: true, dedupeKey });
     } else if (claimReplayDispatch(dedupeKey, sessionId)) {
       dispatchUiSideEffects(effects, { dedupeKey });
     }
-  }, [completed, effects, dedupeKey, sessionId]);
+  }, [completed, effects, dedupeKey, sessionId, sentByOther]);
 
   return null;
 };
@@ -1443,6 +1448,9 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   }, [reply]);
 
   const { settings: userSettings } = useUserSettings();
+  const viewerId = useUser(state => state.currentUser)?.id;
+  const senderId = promptMeta?.session?.userId;
+  const sentByOther = !!senderId && !!viewerId && senderId !== viewerId;
   const { isFeatureEnabled } = useFeatureEnabled();
   const rechartsDisplayMode = isFeatureEnabled('enableArtifacts')
     ? userSettings.rechartsDisplayMode || 'inline'
@@ -2022,6 +2030,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
           completed={completed}
           dedupeKey={messageId}
           sessionId={replySessionId}
+          sentByOther={sentByOther}
         />
       )}
 
