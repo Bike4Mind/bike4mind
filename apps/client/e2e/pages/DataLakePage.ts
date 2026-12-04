@@ -408,6 +408,7 @@ export class DataLakePage extends BasePage {
     // filter on, unlike the upload's.
     const errorToast = this.page.locator('[data-sonner-toast][data-type="error"]');
     const errorsBefore = await errorToast.count();
+    await this.openMoreMenu(id);
     await this.archiveBtn(id).click();
 
     // Archive cancels in-flight batches and soft-hides files server-side, then invalidates and

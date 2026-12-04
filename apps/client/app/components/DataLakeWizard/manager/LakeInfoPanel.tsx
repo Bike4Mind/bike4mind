@@ -496,6 +496,7 @@ export function LakeInfoPanel({
                 endDecorator={<MoreHorizIcon sx={{ fontSize: 16 }} />}
                 aria-label={`More actions for ${lake.name}`}
                 data-testid={`datalake-more-btn-${lake.id}`}
+                loading={promoteLake.isPending || archiveLake.isPending || rechunk.isPending || converge.isPending}
                 sx={{ flexShrink: 0, fontSize: '13px' }}
               >
                 More

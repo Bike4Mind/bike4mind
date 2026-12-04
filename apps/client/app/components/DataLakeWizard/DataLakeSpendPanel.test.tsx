@@ -72,7 +72,7 @@ describe('DataLakeSpendPanel', () => {
 
   it('does not claim "no spend recorded" for a lake with research spend but no embeddings or ledger rows', () => {
     renderPanel({ summary: baseSummary({ embeddingSpendMicroUsd: 0, researchLifetimeUsd: 3 }) });
-    expect(screen.getByTestId('datalake-spend-lifetime')).toHaveTextContent('$3.00');
+    expect(screen.getByTestId('datalake-spend-summary')).toHaveTextContent('$3.00 lifetime');
     const empty = screen.getByTestId('datalake-spend-empty');
     expect(empty).toHaveTextContent(/since this feature shipped/i);
     expect(empty).not.toHaveTextContent(/no spend recorded yet/i);
@@ -219,11 +219,11 @@ describe('DataLakeSpendPanel', () => {
     expect(research).toHaveTextContent(/not capped by the per-lake budget/i);
   });
 
-  it('keeps the combined lifetime chip across ingestion and research spend', () => {
+  it('keeps the combined lifetime total across ingestion and research spend', () => {
     renderPanel({
       summary: baseSummary({ embeddingSpendMicroUsd: 80_000_000, researchLifetimeUsd: 40 }),
     });
-    expect(screen.getByTestId('datalake-spend-lifetime')).toHaveTextContent('$120.00');
+    expect(screen.getByTestId('datalake-spend-summary')).toHaveTextContent('$120.00 lifetime');
   });
 
   it('hides the research line when there is no research spend', () => {
@@ -238,7 +238,7 @@ describe('DataLakeSpendPanel', () => {
         ledger: { ...emptyLedger, totals: { requests: 1, cogsUsd: 0.00005, creditsCharged: 0 } },
       }),
     });
-    expect(screen.getByTestId('datalake-spend-lifetime')).toHaveTextContent('<$0.0001');
+    expect(screen.getByTestId('datalake-spend-summary')).toHaveTextContent('<$0.0001 lifetime');
   });
 
   it('leads with a summary line of window, lifetime and research spend', () => {
@@ -250,7 +250,7 @@ describe('DataLakeSpendPanel', () => {
       }),
     });
     expect(screen.getByTestId('datalake-spend-summary')).toHaveTextContent(
-      "$6.00 in the last 30 days, $10.00 lifetime, $2.00 of it on research (charged to the lake owner's credits)."
+      '$6.00 in the last 30 days, $10.00 lifetime, $2.00 on research.'
     );
   });
 

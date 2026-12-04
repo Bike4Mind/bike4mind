@@ -3,7 +3,6 @@ import {
   Alert,
   Box,
   Button,
-  Chip,
   CircularProgress,
   IconButton,
   LinearProgress,
@@ -152,9 +151,7 @@ export function DataLakeSpendPanel({
       <Typography level="body-sm" data-testid="datalake-spend-summary">
         {formatUsd(windowUsd)} in the last {days} days,{' '}
         {lifetimeUsd !== null ? `${formatUsd(lifetimeUsd)} lifetime` : 'lifetime total unavailable'}
-        {researchLifetimeUsd > 0 &&
-          `, ${formatUsd(researchLifetimeUsd)} of it on research (charged to the lake owner's credits)`}
-        .
+        {researchLifetimeUsd > 0 && `, ${formatUsd(researchLifetimeUsd)} on research`}.
         {lakeNearCap && (
           <Typography component="span" color={budgetProgressColor(lakePct ?? 0)}>
             {' '}
@@ -162,15 +159,6 @@ export function DataLakeSpendPanel({
           </Typography>
         )}
       </Typography>
-
-      <Stack direction="row" gap={1} flexWrap="wrap">
-        <Chip data-testid="datalake-spend-lifetime" variant="soft">
-          Lifetime: {lifetimeUsd !== null ? formatUsd(lifetimeUsd) : 'n/a'}
-        </Chip>
-        <Chip data-testid="datalake-spend-window-total" variant="soft">
-          Last {days}d: {formatUsd(windowUsd)}
-        </Chip>
-      </Stack>
 
       {!summary.spendEnabled ? (
         <Alert size="sm" color="warning" data-testid="datalake-spend-disabled-alert">

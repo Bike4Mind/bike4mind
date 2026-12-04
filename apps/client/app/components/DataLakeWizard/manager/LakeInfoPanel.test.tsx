@@ -65,6 +65,7 @@ vi.mock('@client/app/hooks/useStartChatWithLake', () => ({
 const promoteMutate = vi.fn();
 const promoteMutateAsync = vi.fn();
 const promotePending = vi.fn(() => false);
+const rechunkPending = vi.fn(() => false);
 const demoteMutate = vi.fn();
 const deleteMutate = vi.fn();
 const buildMutate = vi.fn();
@@ -116,7 +117,7 @@ vi.mock('@client/app/hooks/data/dataLakes', () => {
     usePromoteDataLake: () => ({ mutate: promoteMutate, mutateAsync: promoteMutateAsync, isPending: promotePending() }),
     useDemoteDataLake: () => ({ mutate: demoteMutate, isPending: false }),
     useUnderChunkedCount: (...args: unknown[]) => useUnderChunkedCount(...(args as [])),
-    useRechunkDataLake: () => ({ mutate: rechunkMutate, isPending: false }),
+    useRechunkDataLake: () => ({ mutate: rechunkMutate, isPending: rechunkPending() }),
     useLakeConvergencePlan: () => ({ data: undefined }),
     useConvergeDataLake: mutation,
     useGetDataLakeHealth: () => ({ data: undefined, isLoading: false }),
@@ -204,6 +205,8 @@ beforeEach(() => {
   promoteMutate.mockClear();
   promoteMutateAsync.mockReset();
   promotePending.mockReset();
+  rechunkPending.mockReset();
+  rechunkPending.mockReturnValue(false);
   promotePending.mockReturnValue(false);
   promoteMutateAsync.mockResolvedValue(undefined);
   startChat.mockReset();
@@ -1032,6 +1035,15 @@ describe('LakeInfoPanel - action density', () => {
     for (const id of MOVED) expect(screen.queryByTestId(id)).toBeNull();
     expect(actionRowIds().sort()).toEqual([...PRIMARY, 'datalake-more-btn-lake-1'].sort());
     expect(screen.getByTestId('datalake-more-btn-lake-1')).toHaveAttribute('aria-label', 'More actions for Test Lake');
+  });
+
+  it('shows the More button as loading while a menu action is in flight', () => {
+    const { unmount } = renderPanel({ ...baseLake, status: 'active' } as ManagerLake);
+    expect(screen.getByTestId('datalake-more-btn-lake-1')).not.toBeDisabled();
+    unmount();
+    rechunkPending.mockReturnValue(true);
+    renderPanel({ ...baseLake, status: 'active' } as ManagerLake);
+    expect(screen.getByTestId('datalake-more-btn-lake-1')).toBeDisabled();
   });
 
   it('keeps Review proposals beside the primary actions only while proposals are pending', () => {
