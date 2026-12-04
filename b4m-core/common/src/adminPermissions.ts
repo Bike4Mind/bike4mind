@@ -148,6 +148,8 @@ export const FULL_ADMIN_SETTING_KEYS: ReadonlySet<string> = new Set([
   'statusPageEnabled',
   'statusPagePublicEnabled',
   'statusPageSyntheticLlmEnabled',
+  // The kill switch for relay tickets (apps/client/server/remoteHosts).
+  'remoteAccessEnabled',
 ]);
 
 export type AdminIdentity = {

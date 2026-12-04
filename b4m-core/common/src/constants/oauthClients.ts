@@ -20,6 +20,9 @@ export type OAuthDeviceClientId = (typeof OAUTH_DEVICE_CLIENT_IDS)[number];
  */
 export const HOST_DEVICE_CLIENT_ID: OAuthDeviceClientId = 'b4m-host';
 
+/** The Desktop app's own session (apps/desktop), as opposed to the web view it opens. */
+export const DESKTOP_DEVICE_CLIENT_ID: OAuthDeviceClientId = 'b4m-desktop';
+
 /**
  * How a DeviceAuthorization row created before `clientId` was persisted must be
  * read. The CLI was the only client that existed then, and such rows expire
