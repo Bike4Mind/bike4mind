@@ -180,6 +180,7 @@ export async function buildAppBundle(
 
 export type ReleaseAppBundleAdapters = InstalledAppBundleAdapters & {
   db: { installedApps: Pick<InstalledAppStore, 'hasLivePin'> };
+  now?: () => Date;
 };
 
 /**
@@ -193,7 +194,12 @@ export async function releaseAppBundle(source: AppBundleSource, adapters: Releas
   const pinned = () => adapters.db.installedApps.hasLivePin(source.ownerId, source.artifactId, source.artifactVersion);
   if (await pinned()) return;
   const removed = await adapters.db.installedAppBundles.deleteBySource(source);
-  if (!removed || (await pinned())) return;
+  if (!removed) return;
+  if (await pinned()) {
+    // A reinstall may have read this record before the delete; put it back so its pin resolves.
+    await adapters.db.installedAppBundles.insertIfAbsent(source, removed, currentTime(adapters));
+    return;
+  }
   const ownerFiles = removed.content.files.filter(file => !removed.runtimePaths.includes(file.path));
   const hashes = [...new Set(ownerFiles.map(file => file.hash))];
   for (const hash of hashes) {

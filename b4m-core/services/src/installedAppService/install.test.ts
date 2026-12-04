@@ -208,6 +208,25 @@ describe('install', () => {
       const stored = await h.installedAppBundles.findBySource({ ownerId: ALICE, artifactId: ART, artifactVersion: 1 });
       expect(stored?.hash).toBe(record.bundle_hash);
     });
+
+    it('keeps the bundle when a reinstall lands between a release pin check and its delete', async () => {
+      h.addArtifact({ id: ART, userId: ALICE });
+      const first = await installAs(ALICE, ART);
+      const hasLivePin = h.installedApps.hasLivePin.bind(h.installedApps);
+      let reinstall: ReturnType<typeof installAs> | undefined;
+      h.installedApps.hasLivePin = async (...args) => {
+        const live = await hasLivePin(...args);
+        if (!reinstall) {
+          reinstall = installAs(ALICE, ART);
+          await reinstall;
+        }
+        return live;
+      };
+      await revoke(ALICE, first.app_id, h.adapters);
+      const second = await reinstall!;
+      const stored = await h.installedAppBundles.findBySource({ ownerId: ALICE, artifactId: ART, artifactVersion: 1 });
+      expect(stored?.hash).toBe(second.bundle_hash);
+    });
   });
 
   describe('setting', () => {
