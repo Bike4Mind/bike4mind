@@ -22,7 +22,6 @@ const mocks = vi.hoisted(() => ({
   listByRequester: vi.fn(),
   assertAiAccessAllowed: vi.fn(),
   findAccessibleById: vi.fn(),
-  findOrgById: vi.fn(),
   deps: { stub: 'render-deps' },
   flag: { open: true, features: [] as string[] },
 }));
@@ -74,7 +73,6 @@ vi.mock('@bike4mind/server-utils/auth/assertAiAccessAllowed', () => ({
 vi.mock('@bike4mind/server-utils/generationJobs/wiring', () => ({ getCreateRenderJobsDeps: () => mocks.deps }));
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: {
-    findById: mocks.findOrgById,
     shareable: { findAccessibleById: mocks.findAccessibleById },
   },
 }));

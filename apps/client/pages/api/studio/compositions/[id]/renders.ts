@@ -1,6 +1,7 @@
 /**
  * POST /api/studio/compositions/:id/renders - export the Production: one render job per selected output size, under
- *   one groupId; 202 with the jobs. An optional `organization_id` picks the payer, as on the media routes. Credits are held per job and settled on delivery or refunded on failure.
+ *   one groupId; 202 with the jobs. An optional `organization_id` picks the payer, as on the media routes. Credits
+ *   are held per job and settled on delivery or refunded on failure.
  *   Paid-plan only: a free-tier account gets the paid-model ForbiddenError (admins and developers exempt).
  * GET  /api/studio/compositions/:id/renders - the caller's recent render jobs of this Production, newest first.
  *
