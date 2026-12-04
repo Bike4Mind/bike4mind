@@ -4,7 +4,12 @@ import { useUser } from '@client/app/contexts/UserContext';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { useSignupGrantSchedule } from '@client/app/hooks/useSignupGrantSchedule';
 import { advertisedDripCredits, unlockPathsCopy } from '@client/app/components/Session/newUserWelcomeModel';
-import { signupReviewHold, signupReviewSubject } from '@client/app/utils/onboarding';
+import {
+  isSignupGrantBudgetPaused,
+  signupReviewHold,
+  signupReviewSubject,
+  SIGNUP_GRANT_BUDGET_PAUSE_COPY,
+} from '@client/app/utils/onboarding';
 
 const formatUnlockDate = (date: Date | string) =>
   new Date(date).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -15,10 +20,10 @@ export default function SignupGrantStatus() {
   const minActiveSeconds = useGetSettingsValue('signupGrantActivityMinActiveSeconds');
   const paymentHoldHours = useGetSettingsValue('signupUnlockPaymentHoldHours');
   const grant = currentUser?.signupGrant;
-  if (currentUser?.signupGrantHeldReason === 'budget_exhausted' && (!grant || grant.stage === 'pending_email')) {
+  if (isSignupGrantBudgetPaused(currentUser)) {
     return (
       <Typography level="body-sm" data-testid="signup-grant-status">
-        Your free credits are being prepared.
+        {SIGNUP_GRANT_BUDGET_PAUSE_COPY}
       </Typography>
     );
   }
