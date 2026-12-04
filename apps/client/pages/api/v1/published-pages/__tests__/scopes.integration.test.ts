@@ -424,7 +424,8 @@ describe('/api/v1/published-pages scope enforcement (real middleware chain)', ()
   });
 });
 
-it('covers every published-pages operation in the contract', async () => {
+// jwtOnly operations take no key at all; agentPermission.integration.test.ts covers their refusal.
+it('covers every key-reachable published-pages operation in the contract', async () => {
   const contracts = await import('@bike4mind/common');
   const ids = Object.values(contracts)
     .filter(
@@ -432,7 +433,8 @@ it('covers every published-pages operation in the contract', async () => {
         typeof c === 'object' &&
         c !== null &&
         'path' in c &&
-        String((c as { path: unknown }).path).startsWith('/api/v1/published-pages')
+        String((c as { path: unknown }).path).startsWith('/api/v1/published-pages') &&
+        (c as { auth?: unknown }).auth !== 'jwtOnly'
     )
     .map(c => c.operationId)
     .sort();
