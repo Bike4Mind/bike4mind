@@ -1,5 +1,5 @@
 import { cpuUsage } from 'node:process';
-import { beforeAll, describe, it, expect } from 'vitest';
+import { afterEach, beforeAll, describe, it, expect, vi } from 'vitest';
 import {
   convertCodeBlocksToArtifacts as coreConvertCodeBlocksToArtifacts,
   parseArtifacts as coreParseArtifacts,
@@ -13,6 +13,7 @@ import {
   isSvgGraphicallyEmpty,
   shouldWarnElidedArtifact,
   elidedReplyWarning,
+  getArtifactTimestamp,
   validateArtifactContent,
 } from './artifactParser';
 
@@ -1472,5 +1473,37 @@ describe('convertCodeBlocksToArtifacts - server-marked tool output', () => {
   it('leaves unmarked input converting exactly as before', () => {
     const reply = '```html\n' + doc + '\n```';
     expect(convertCodeBlocksToArtifacts(reply)).toContain('<artifact');
+  });
+});
+
+describe('getArtifactTimestamp', () => {
+  const questId = '65f1a2b3c4d5e6f708091a2b';
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('derives the same value from an ObjectId on every call and every fresh module load', async () => {
+    const first = getArtifactTimestamp(questId);
+    expect(getArtifactTimestamp(questId)).toBe(first);
+
+    vi.resetModules();
+    const fresh = await import('./artifactParser');
+    expect(fresh.getArtifactTimestamp(questId)).toBe(first);
+  });
+
+  it('is the ObjectId creation time in ms plus a counter part under 1000', () => {
+    const seconds = parseInt(questId.slice(0, 8), 16);
+    const value = getArtifactTimestamp(questId);
+    expect(Number.isInteger(value)).toBe(true);
+    expect(value - seconds * 1000).toBeGreaterThanOrEqual(0);
+    expect(value - seconds * 1000).toBeLessThan(1000);
+    expect(getArtifactTimestamp('65f1a2b3c4d5e6f708091a2c')).not.toBe(value);
+  });
+
+  it('caches a Date.now() value for an id that is not an ObjectId', () => {
+    vi.spyOn(Date, 'now').mockReturnValueOnce(1234);
+    expect(getArtifactTimestamp('temp-quest-id')).toBe(1234);
+    expect(getArtifactTimestamp('temp-quest-id')).toBe(1234);
   });
 });
