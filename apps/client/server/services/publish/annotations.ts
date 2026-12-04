@@ -122,11 +122,15 @@ interface ArtifactGateLean {
   // Required (explicit null) to match VisibilityCheckArtifact - the gate is enforced off this
   // field, so normalizing it here means no caller can pass a shape that silently bypasses it.
   accessGate: { kind: 'passphrase' | 'domain'; allowedDomains?: string[] } | null;
+  shareTokens?: Parameters<typeof pageAudience>[0]['shareTokens'];
+  agentUpdatePermission?: { visibility: string } | null;
 }
 
 async function loadArtifact(publicId: string): Promise<ArtifactGateLean | null> {
   const doc = await PublishedArtifact.findOne({ publicId, deletedAt: null })
-    .select('publicId visibility ownerId tier scopeId commentPolicy sha256Index accessGate shareTokens')
+    .select(
+      'publicId visibility ownerId tier scopeId commentPolicy sha256Index accessGate shareTokens agentUpdatePermission'
+    )
     .lean<Omit<ArtifactGateLean, 'accessGate'> & { accessGate?: ArtifactGateLean['accessGate'] }>();
   // Same owner check as the serve route: an artifact whose page 404s must not list or take comments.
   if (!doc || !(await loadLiveOwner(doc.ownerId))) return null;
@@ -305,9 +309,10 @@ export async function createAnnotation({
     userId: String(user.id),
     operation: 'createComment',
     publicId,
-    to: () => pageAudience(artifact as Parameters<typeof pageAudience>[0]),
+    to: () => pageAudience(artifact),
     summary: { from: artifact.visibility as PublishVisibility },
     frozen: { params: { input }, visibility: artifact.visibility },
+    page: artifact,
   });
 
   const created = await Annotation.create({
@@ -363,9 +368,10 @@ export async function updateAnnotation({
         userId,
         operation: 'updateComment',
         publicId,
-        to: () => pageAudience(artifact as Parameters<typeof pageAudience>[0]),
+        to: () => pageAudience(artifact),
         summary: { from: artifact.visibility as PublishVisibility },
         frozen: { params: { id, input }, visibility: artifact.visibility, currentBody: ann.body },
+        page: artifact,
       });
     }
     ann.body = input.body;

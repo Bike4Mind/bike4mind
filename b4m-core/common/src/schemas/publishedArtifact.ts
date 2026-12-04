@@ -56,6 +56,21 @@ export const SCOPE_POLICY: Record<
   },
 };
 
+export const AgentUpdatePermissionSchema = z.object({
+  visibility: VisibilitySchema,
+  grantedBy: z.string(),
+  grantedAt: z.date(),
+});
+export type AgentUpdatePermission = z.infer<typeof AgentUpdatePermissionSchema>;
+
+/** True while the page sits at the visibility its standing agent permission was granted at. */
+export function isAgentUpdatePermissionLive(page: {
+  visibility?: string | null;
+  agentUpdatePermission?: { visibility: string } | null;
+}): boolean {
+  return !!page.agentUpdatePermission && page.agentUpdatePermission.visibility === page.visibility;
+}
+
 // ─── Source provenance (B4M-specific) ─────────────────────────────────────────
 
 export const PublishSourceKindSchema = z.enum(['bundle', 'reply', 'fabfile']);
@@ -484,6 +499,12 @@ export const PublishedArtifactSchema = z.object({
    *  Independent of social unfurling - OG/Twitter cards still render either way, so a
    *  non-discoverable link previews correctly in chat without entering a search index. */
   discoverable: z.boolean().prefault(false),
+
+  /** The owner's standing permission for their API keys to republish, restore and comment on this page
+   *  without a browser confirmation. Honored only while the page is still at the visibility it was
+   *  granted at (see isAgentUpdatePermissionLive), so widening the page lapses it with no write.
+   *  Set only through the session-only `/api/v1/published-pages/{public_id}/agent-permission` route. */
+  agentUpdatePermission: AgentUpdatePermissionSchema.nullish(),
 
   /** Exact external origins permitted to embed this artifact (frame-ancestors
    *  grants). Publication-level; empty/absent means app host only. Uses the same

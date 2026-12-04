@@ -446,6 +446,14 @@ describe('annotation services', () => {
       expect(db.create).toHaveBeenCalled();
     });
 
+    it('posts without asking under a live standing permission', async () => {
+      const agentUpdatePermission = { visibility: artifactDoc.visibility, grantedBy: 'u-owner', grantedAt: new Date() };
+      db.artifact.mockResolvedValue({ ...artifactDoc, agentUpdatePermission });
+      await createAnnotation({ user: expressUser(owner), publicId: 'pub1', input, logger, credential: key('private') });
+      expect(db.createConfirmation).not.toHaveBeenCalled();
+      expect(db.create).toHaveBeenCalled();
+    });
+
     it('refuses a replay whose body differs from the approved one', async () => {
       await rejection(
         createAnnotation({ user: expressUser(owner), publicId: 'pub1', input, logger, credential: key('private') })

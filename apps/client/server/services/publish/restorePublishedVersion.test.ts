@@ -160,6 +160,15 @@ describe('restorePublishedVersion exposure ceiling', () => {
     expect(mockCreateConfirmation).not.toHaveBeenCalled();
   });
 
+  it('restores without asking under a live standing permission', async () => {
+    const agentUpdatePermission = { visibility: 'public', grantedBy: 'u1', grantedAt: new Date() };
+    mockLoad.mockResolvedValue(artifact({ visibility: 'public', agentUpdatePermission }));
+    await expect(restorePublishedVersion({ ...base, credential: key('private') })).resolves.toMatchObject({
+      restoredFrom: 'old',
+    });
+    expect(mockCreateConfirmation).not.toHaveBeenCalled();
+  });
+
   it('refuses a replay once the page moved to another version', async () => {
     await expect(restorePublishedVersion({ ...base, credential: key('private') })).rejects.toMatchObject({
       statusCode: 202,

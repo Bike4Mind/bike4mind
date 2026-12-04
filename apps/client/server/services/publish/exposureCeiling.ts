@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { z } from 'zod';
 import {
   VISIBILITY_ORDER,
+  isAgentUpdatePermissionLive,
   type ApiKeyExposureCeiling,
   type NeedsConfirmationResponseSchema,
   type PublishVisibility,
@@ -29,6 +30,18 @@ import { absolutePublishUrl } from './publishedPageUrl';
 export type ExposureOperation = McpConfirmationOperation;
 
 const ALWAYS_CONFIRM: ReadonlySet<ExposureOperation> = new Set(['unpublish', 'unpublishStored']);
+
+/**
+ * What the page's standing agent permission (`agentUpdatePermission`) can cover: content and comments on an
+ * existing page. Unpublish, settings changes, share links and first publishes always ask.
+ */
+const STANDING_PERMISSION_OPERATIONS: ReadonlySet<ExposureOperation> = new Set([
+  'finalize',
+  'republishStored',
+  'restore',
+  'createComment',
+  'updateComment',
+]);
 
 export const CONFIRMATION_STALE_ERROR_CODE = 'confirmation_stale';
 
@@ -92,6 +105,27 @@ export interface ExposureCheck {
   frozen: { params: Record<string, unknown> } & Record<string, unknown>;
   /** The allowance entry an upload already took for this action (finalize only). */
   allowanceActionId?: string;
+  /**
+   * The existing page as it stands before the action, for the operations its standing agent permission can
+   * cover. Absent for a first publish.
+   */
+  page?: Parameters<typeof pageAudience>[0] & {
+    visibility: string;
+    agentUpdatePermission?: { visibility: string } | null;
+  };
+  /**
+   * The action also widens the page in a way its audience does not show (opens comments, adds an embed
+   * origin, changes the gating group), so the standing permission does not cover it.
+   */
+  widensOtherwise?: boolean;
+}
+
+/** The owner let agents update this page at its current visibility, and the action opens it no wider. */
+function coveredByStandingPermission(check: ExposureCheck, to: PublishVisibility): boolean {
+  const { page } = check;
+  if (!page || check.widensOtherwise || !STANDING_PERMISSION_OPERATIONS.has(check.operation)) return false;
+  if (!isAgentUpdatePermissionLive(page)) return false;
+  return VISIBILITY_ORDER.indexOf(to) <= VISIBILITY_ORDER.indexOf(pageAudience(page));
 }
 
 /**
@@ -116,6 +150,7 @@ export async function enforceExposureCeiling(check: ExposureCheck): Promise<void
     }
     return;
   }
+  if (to !== undefined && coveredByStandingPermission(check, to)) return;
   if (!credential.keyId) throw new Error('A credential with an exposure ceiling must name its key');
 
   const pending = await mcpConfirmationRepository.create({

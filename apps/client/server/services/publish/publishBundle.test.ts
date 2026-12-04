@@ -406,6 +406,30 @@ describe('finalizeBundle', () => {
       expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
     });
 
+    describe('onto a page with a standing agent permission', () => {
+      const grant = { visibility: 'public', grantedBy: 'owner1', grantedAt: new Date() };
+      const existing = { publicId: 'pub1', ownerId: 'owner1', visibility: 'public', commentPolicy: 'none' };
+
+      it('republishes without asking at the page audience', async () => {
+        m.findOne.mockReturnValue({ ...existing, agentUpdatePermission: grant });
+        await run({ credential: key('private') });
+        expect(m.createConfirmation).not.toHaveBeenCalled();
+        expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+      });
+
+      it('still asks when the republish opens comments', async () => {
+        m.findOne.mockReturnValue({ ...existing, agentUpdatePermission: grant });
+        setDraft(manifest({ visibility: 'public', allowanceActionId: 'act-1', commentPolicy: 'open' }));
+        expect(await failure(run({ credential: key('private') }))).toMatchObject({ statusCode: 202 });
+        expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+      });
+
+      it('still asks when the grant lapsed with a visibility change', async () => {
+        m.findOne.mockReturnValue({ ...existing, agentUpdatePermission: { ...grant, visibility: 'organization' } });
+        expect(await failure(run({ credential: key('private') }))).toMatchObject({ statusCode: 202 });
+      });
+    });
+
     it('refuses a replay once a draft file changed', async () => {
       await failure(run({ credential: key('private') }));
       const { operation, frozen } = m.createConfirmation.mock.calls[0][0] as Record<string, never>;

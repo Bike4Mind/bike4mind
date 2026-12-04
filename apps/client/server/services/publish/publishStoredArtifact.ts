@@ -101,6 +101,7 @@ interface PreviousPage {
   indexObjectPath?: string | null;
   versions?: Array<{ sha256Index: string; indexBytes?: number }>;
   shareTokens?: PublishedArtifactShareToken[];
+  agentUpdatePermission?: { visibility: string } | null;
 }
 
 // Keep in sync with DOMAIN_RE in pages/api/publish/artifacts/[id].ts, which gates the same field.
@@ -188,7 +189,7 @@ function findPreviousPage(artifactId: string, userId: string) {
   })
     .sort(LATEST_PAGE_FIRST)
     .select(
-      'publicId slug publishedAt ownerId lastPublishedBy visibility size sha256Index storageKeyPrefix indexObjectPath versions shareTokens'
+      'publicId slug publishedAt ownerId lastPublishedBy visibility size sha256Index storageKeyPrefix indexObjectPath versions shareTokens agentUpdatePermission'
     )
     .lean<PreviousPage | null>();
 }
@@ -453,6 +454,7 @@ export async function republishStoredArtifact(input: PublishCommon): Promise<Pub
       pageSha256Index: previous.sha256Index ?? null,
       visibility: previous.visibility,
     },
+    page: previous,
   });
   // A republish can push new content to a page that is public or reachable through a live share link.
   if (previous.visibility === 'public' || liveShareTokens(previous).length > 0) {

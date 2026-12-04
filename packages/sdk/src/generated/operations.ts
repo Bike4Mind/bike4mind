@@ -777,6 +777,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/skills/market/versions/{vid}/review',
   },
+  revokePublishedPageAgentPermission: {
+    method: 'DELETE',
+    path: '/api/v1/published-pages/{public_id}/agent-permission',
+  },
   revokePublishedPageShareLink: {
     method: 'DELETE',
     path: '/api/v1/published-pages/{public_id}/share-links/{link_id}',
@@ -828,6 +832,10 @@ export const operations = {
   setInterruptionFeedback: {
     method: 'PUT',
     path: '/api/v1/assistant/interruptions',
+  },
+  setPublishedPageAgentPermission: {
+    method: 'PUT',
+    path: '/api/v1/published-pages/{public_id}/agent-permission',
   },
   shareFunction: {
     method: 'PUT',

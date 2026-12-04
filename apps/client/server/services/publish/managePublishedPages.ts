@@ -254,6 +254,8 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
               commentPolicy: 1,
               // Seeds the share dialog's "List in search engines" switch.
               discoverable: 1,
+              // Owner-only (not in NON_OWNER_VISIBLE_FIELDS): seeds the agent-updates switch.
+              agentUpdatePermission: 1,
               source: 1,
               size: 1,
               publishedAt: 1,
@@ -632,6 +634,40 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   // The stored thumbnail record never leaves the server.
   delete json.thumbnail;
   return json;
+}
+
+// ---------- standing agent permission ----------
+
+export interface SetAgentUpdatePermissionInput {
+  user: PublishUser;
+  publicId: string;
+  /** True grants at the page's current visibility (replacing an earlier grant); false revokes. */
+  on: boolean;
+}
+
+/**
+ * Grants or revokes the page's standing permission for agent updates (see `agentUpdatePermission` in
+ * @bike4mind/common). Session only: the route that calls this is `jwtOnly`, and no PATCH accepts the field.
+ */
+export async function setAgentUpdatePermission(
+  input: SetAgentUpdatePermissionInput
+): Promise<{ visibility: PublishVisibility; grantedAt: Date } | null> {
+  const { user, publicId, on } = input;
+  const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null }).select(
+    'publicId tier scopeId ownerId visibility'
+  );
+  if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
+  if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to update this artifact');
+  const visibility = artifact.visibility as PublishVisibility;
+  const grant = on ? { visibility, grantedBy: String(user.id), grantedAt: new Date() } : null;
+  // Pinned to the visibility read above, so a concurrent visibility change cannot be granted unseen.
+  const updated = await PublishedArtifact.updateOne(
+    { _id: artifact._id, deletedAt: null, visibility },
+    { $set: { agentUpdatePermission: grant } },
+    { runValidators: true }
+  );
+  if (updated.matchedCount === 0) fail(NotFoundError, 'not_found', 'Artifact not found');
+  return grant && { visibility: grant.visibility, grantedAt: grant.grantedAt };
 }
 
 // ---------- delete ----------

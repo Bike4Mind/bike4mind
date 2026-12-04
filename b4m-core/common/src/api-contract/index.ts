@@ -25,6 +25,10 @@ export { getMeContract } from './contracts/me.contract';
 export { getClientConfigContract, getPublicClientConfigContract } from './contracts/clientConfig.contract';
 export { approvePendingActionContract, denyPendingActionContract } from './contracts/pendingActions.contract';
 export {
+  revokePublishedPageAgentPermissionContract,
+  setPublishedPageAgentPermissionContract,
+} from './contracts/publishedPageAgentPermission.contract';
+export {
   approveMcpConfirmationContract,
   denyMcpConfirmationContract,
   getMcpConfirmationContract,
