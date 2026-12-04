@@ -15,6 +15,8 @@ const SNIPPET_CHARS = 200;
 export type SettledAgent = {
   sessionId: string;
   title: string;
+  /** Its scene name on the orchestrator stage, when it has one. */
+  name?: string;
   outcome: ChildOutcome;
   /** The start of its last reply; null when it gave none or when it must not cross (device-local). */
   lastReply: string | null;
@@ -167,7 +169,8 @@ export function agentsSettledSummary(agents: readonly SettledAgent[]): string {
 export function agentsSettledNotice(agents: readonly SettledAgent[]): string {
   const lines = agents.map(agent => {
     // JSON-encoded: an agent's own text cannot close its quotes and carry on as the app talking.
-    const head = `- ${JSON.stringify(agent.title)} (${agent.sessionId}): ${outcomeLabel(agent.outcome)}.`;
+    const named = agent.name ? `${agent.name} - ` : '';
+    const head = `- ${named}${JSON.stringify(agent.title)} (${agent.sessionId}): ${outcomeLabel(agent.outcome)}.`;
     return agent.lastReply ? `${head} Its last reply began: ${JSON.stringify(agent.lastReply)}` : head;
   });
   return [
