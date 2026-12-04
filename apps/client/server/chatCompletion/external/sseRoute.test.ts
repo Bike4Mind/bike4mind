@@ -10,6 +10,7 @@ import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkin
 import { toApiKeyAuthError } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
 
 import { ServerLlmBackend } from '../../../../../packages/cli/src/llm/ServerLlmBackend';
+import { FallbackLlmBackend } from '../../../../../packages/cli/src/llm/FallbackLlmBackend';
 import type { ApiClient } from '../../../../../packages/cli/src/auth/ApiClient';
 const cliLogs = vi.hoisted(() => ({
   debug: vi.fn(),
@@ -1944,6 +1945,24 @@ describe('actual route to SDK and CLI accounting failure retry boundary', () => 
     expect(text).not.toContain('private');
     expect(text).not.toContain('[DONE]');
     expectMatchesContract(409, JSON.parse(text));
+  });
+
+  it.each([false, true])('stops configured fallback models on accounting failure: ready=%s', async ready => {
+    const failure = new CompletionUsageRecordingError(new Error('provider failed'), new Error('write unconfirmed'));
+    if (ready) mockExecuteCompletion.mockImplementation(bufferedFailure(failure));
+    else mockExecuteCompletion.mockRejectedValue(failure);
+    const { backend, transportFetch } = cli();
+    const onFallback = vi.fn();
+    const fallback = new FallbackLlmBackend(backend, ['fallback-model'], onFallback);
+    const callback = vi.fn(async () => {});
+    await expect(fallback.complete('test-model', COMPLETION.messages, {}, callback)).rejects.toMatchObject({
+      kind: 'refused',
+      code: 'usage_recording_unconfirmed',
+    });
+    expect(transportFetch).toHaveBeenCalledOnce();
+    expect(mockExecuteCompletion).toHaveBeenCalledOnce();
+    expect(onFallback).not.toHaveBeenCalled();
+    expect(callback).not.toHaveBeenCalled();
   });
 
   it('keeps a genuine provider error retryable through the unchanged SDK and CLI policy', async () => {
