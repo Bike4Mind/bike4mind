@@ -243,6 +243,7 @@ void app.whenReady().then(async () => {
     modelSettings,
     capabilityLedger,
     host,
+    marketing,
   } = registerChat(
     auth,
     { version: currentVersion(), onAuthStateChanged },
@@ -341,7 +342,18 @@ void app.whenReady().then(async () => {
   let needsYouScope = chatScopeKeyOf(auth.getState());
   onAuthStateChanged(state => {
     const next = chatScopeKeyOf(state);
-    if (next !== needsYouScope || state.busy === 'signing-out' || state.reauthRequired) chat.clearLoops();
+    // Signed in and settled; start() is a no-op unless the experiment is on and the runner is stopped.
+    const signedIn = next !== null && state.busy !== 'signing-out' && !state.reauthRequired;
+    if (next !== needsYouScope || state.busy === 'signing-out' || state.reauthRequired) {
+      chat.clearLoops();
+      // A run's grant, dev server and session belong to the account that started it.
+      void marketing
+        .stop()
+        .then(() => (signedIn ? marketing.start() : undefined))
+        .catch((error: unknown) => console.warn('MARKETING: could not stop on an account change', error));
+    } else if (signedIn) {
+      void marketing.start().catch((error: unknown) => console.warn('MARKETING: could not start', error));
+    }
     if (next === needsYouScope) return;
     needsYouScope = next;
     needsYou.scopeChanged();
@@ -372,6 +384,8 @@ void app.whenReady().then(async () => {
   const prepareQuit = async () => {
     quitState = 'cleaning-up';
     const results = await Promise.allSettled([
+      // Revokes the run's grant and records it as failed; the shutdown beside it kills what is left.
+      marketing.stop(),
       background.shutdown(),
       mcp.shutdown(),
       terminals.shutdown(),

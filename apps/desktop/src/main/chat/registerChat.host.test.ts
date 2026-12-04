@@ -112,6 +112,7 @@ describe('registerChat composes the local host', () => {
       'discardUnsentWebNotebook',
       'history',
       'local',
+      'marketing',
       'mcp',
       'media',
       'modelServerNames',
@@ -125,6 +126,10 @@ describe('registerChat composes the local host', () => {
       'spareWorktrees',
       'spawnLocation',
       'videoJobs',
+    ]);
+    expect((options.collaborators as { shareableUnderProtected?: string[] }).shareableUnderProtected).toEqual([
+      join(state.userData, 'attachments'),
+      join(state.userData, 'marketing'),
     ]);
     expect(keys(options.hooks)).toEqual(['releaseSessionTerminals', 'sessionClosed']);
     expect(options.environment.appName).toBe('Bike4Mind Test');

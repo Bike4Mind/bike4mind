@@ -12,6 +12,14 @@ import { registerDirect } from './productions/registerDirect';
 import { ProductionsClient, ProductionsError } from './productions/ProductionsClient';
 import { readDirectPricing } from './productions/directPricing';
 import { changedProductionId, isProductionTool } from './productions/productionChanged';
+import { FilesApiClient } from './files/FilesApiClient';
+import { execProcess } from './marketing/exec';
+import type { MarketingGrants } from './marketing/grant';
+import { MarketingRunner } from './marketing/MarketingRunner';
+import { MarketingStore, marketingStatePath } from './marketing/MarketingStore';
+import { discoverProducts } from './marketing/products';
+import { registerMarketing } from './marketing/registerMarketing';
+import { Toolchain } from './marketing/toolchain';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { PERMISSION_LISTS, type PermissionRuleLists, type PermissionScope } from '@shared/permissions';
@@ -294,6 +302,8 @@ export interface RegisteredChat {
   respondToApproval(approvalId: string, answer: ChatApprovalAnswer): void;
   /** The session store, which the profile screen's local usage is counted from. */
   store: SessionStore;
+  /** Product marketing runs: stopped on sign-out, account switch and quit, started again on sign-in. */
+  marketing: Pick<MarketingRunner, 'start' | 'stop'>;
 }
 
 /**
@@ -565,14 +575,27 @@ export function registerChat(
     { available: simulatorToolsPresent(environment.platform) }
   );
 
+  // The runner needs the chat service, which the host below builds with these grants: it is
+  // constructed right after, and the grants answer "none" until then.
+  const marketingLate: { runner?: MarketingRunner } = {};
+  const marketingGrants: MarketingGrants = {
+    grantFor: sessionId => marketingLate.runner?.grantFor(sessionId),
+    services: () => marketingLate.runner?.services(),
+  };
+  const marketingFolder = join(userData, 'marketing');
+
   const events: HostEventSink = {
     streamEvent: observeStreamEvent,
-    sessionSummary: summary => logDownstream('session/summaryChanged', summary),
+    sessionSummary: summary => {
+      logDownstream('session/summaryChanged', summary);
+      marketingLate.runner?.sessionSummary(summary);
+    },
     sessionStatus: (event, statusChanged) => {
       logDownstream('session/statusChanged', event);
       // Only reached once a turn has run, long after pullRequests below exists. A background job
       // starting or ending can re-send the same status without a new turn, so only a real change settles one.
       if (statusChanged && (event.status === 'done' || event.unreadReply)) pullRequests.turnSettled(event.sessionId);
+      marketingLate.runner?.sessionStatus(event);
     },
     queueChanged: event => logDownstream('session/queueChanged', event),
     taskDecisions: decisions => logDownstream('session/taskDecisionsChanged', decisions),
@@ -622,6 +645,9 @@ export function registerChat(
       artifacts,
       modelServerNames: async () => new Map((await modelServers.views()).map(server => [server.id, server.name])),
       discardUnsentWebNotebook: notebookId => claudeImport.discardUnsentWebNotebook(notebookId),
+      marketing: marketingGrants,
+      // Run folders only: the marketing state file sits beside this folder, never in it (F7).
+      shareableUnderProtected: [marketingFolder],
     },
     hooks: {
       sessionClosed: hooks.sessionClosed,
@@ -728,6 +754,43 @@ export function registerChat(
         line => logger.warn(line)
       ),
   });
+
+  const marketingStore = new MarketingStore(marketingStatePath(userData));
+  let marketingUserPath = process.env.PATH ?? '';
+  void resolveUserPath()
+    .then(path => {
+      marketingUserPath = path;
+    })
+    .catch(error => logger.warn(`MARKETING: could not read the login PATH: ${String(error)}`));
+  const runner = new MarketingRunner({
+    store: marketingStore,
+    chat: service,
+    background,
+    discover: () => discoverProducts(projectTrust, marketingStore),
+    toolchain: new Toolchain(execProcess, () => marketingUserPath),
+    exec: execProcess,
+    runFolderRoot: marketingFolder,
+    downloadsDirectory: () => app.getPath('downloads'),
+    reveal: path => shell.showItemInFolder(path),
+    now: () => new Date(),
+    setTimer: setTimeout,
+    clearTimer: clearTimeout,
+    onState: state => send(IPC_CHANNELS.marketingStateChanged, state),
+    connection: () => {
+      const api = auth.getSessionBoundApiClient();
+      return api
+        ? { files: new FilesApiClient(api), productions: new ProductionsClient(api), media: new MediaApiClient(api) }
+        : null;
+    },
+    logger,
+  });
+  marketingLate.runner = runner;
+  registerMarketing({ ipc: ipcMain, runner, store: marketingStore });
+  // Off by default: start() does nothing unless the stored switch is on.
+  void marketingStore
+    .load()
+    .then(() => runner.start())
+    .catch(error => logger.warn(`MARKETING: could not start: ${String(error)}`));
   service.studioDisposed = studioIntegration.dispose;
   service.studioWithSessionDeletion = studioIntegration.withSessionDeletion;
 
@@ -1382,6 +1445,7 @@ export function registerChat(
     capabilityLedger,
     respondToApproval,
     store,
+    marketing: runner,
   };
 }
 
