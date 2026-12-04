@@ -658,10 +658,15 @@ export async function setAgentUpdatePermission(
   );
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
   if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to update this artifact');
+  // The grant waives confirmations only the owner can answer (executeMcpConfirmation), so only the owner
+  // grants it. Revoking only narrows, so any manager may.
+  if (on && String(artifact.ownerId) !== String(user.id)) {
+    fail(ForbiddenError, 'forbidden', 'Only the page owner can allow agent updates');
+  }
   const visibility = artifact.visibility as PublishVisibility;
   const grant = on ? { visibility, grantedBy: String(user.id), grantedAt: new Date() } : null;
   // A grant is pinned to what the owner saw: this visibility and, below public, whether a share link was
-  // live. createShareLink lapses a grant when it opens a page's first live link (see shareLinks.ts).
+  // live. createShareLink clears a below-public grant when it opens a page's first live link (see shareLinks.ts).
   const pin = on
     ? {
         visibility,

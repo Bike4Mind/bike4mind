@@ -112,7 +112,7 @@ export interface ExposureCheck {
   page?: Parameters<typeof pageAudience>[0] & {
     visibility: string;
     ownerId: unknown;
-    agentUpdatePermission?: { visibility: string } | null;
+    agentUpdatePermission?: { visibility: string; grantedBy?: string } | null;
   };
   /**
    * The action also widens the page in a way its audience does not show (opens comments, adds an embed
@@ -129,7 +129,7 @@ function coveredByStandingPermission(check: ExposureCheck, to: PublishVisibility
   const { page } = check;
   if (!page || check.widensOtherwise || !STANDING_PERMISSION_OPERATIONS.has(check.operation)) return false;
   if (String(page.ownerId) !== check.userId) return false;
-  if (!isAgentUpdatePermissionLive(page)) return false;
+  if (!isAgentUpdatePermissionLive(page) || page.agentUpdatePermission?.grantedBy !== check.userId) return false;
   return VISIBILITY_ORDER.indexOf(to) <= VISIBILITY_ORDER.indexOf(pageAudience(page));
 }
 

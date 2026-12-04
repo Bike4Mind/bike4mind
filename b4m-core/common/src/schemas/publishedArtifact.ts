@@ -506,7 +506,8 @@ export const PublishedArtifactSchema = z.object({
   /** The owner's standing permission for their own API keys to republish, restore and comment on this page
    *  without a browser confirmation. Honored only while the page is at the visibility it was granted at
    *  (see isAgentUpdatePermissionLive): a visibility change pauses it with no write, and returning to that
-   *  visibility resumes it. Below public, a page's first live share link clears it (shareLinks.ts).
+   *  visibility resumes it. A grant made below public is cleared by the page's first live share link, at
+   *  whatever visibility the page then has (shareLinks.ts). Only the owner grants; any manager may revoke.
    *  Set only through the session-only `/api/v1/published-pages/{public_id}/agent-permission` route. */
   agentUpdatePermission: AgentUpdatePermissionSchema.nullish(),
 

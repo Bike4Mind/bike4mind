@@ -390,6 +390,19 @@ describe('the standing agent permission', () => {
     expect((await errorOf(grantRun(true, OTHER))).statusCode).toBe(403);
     expect((await errorOf(grantRun(true, OWNER, 0))).statusCode).toBe(404);
   });
+
+  it('lets only the owner grant, while any manager may revoke', async () => {
+    const admin = { id: 'admin-1', isAdmin: true };
+    const refused = await errorOf(grantRun(true, admin));
+    expect(refused).toMatchObject({ statusCode: 403, message: 'Only the page owner can allow agent updates' });
+    expect(mocks.updateOne).not.toHaveBeenCalled();
+    expect(await grantRun(false, admin)).toBeNull();
+    expect(mocks.updateOne).toHaveBeenCalledWith(
+      { _id: 'doc-1', deletedAt: null },
+      { $set: { agentUpdatePermission: null } },
+      { runValidators: true }
+    );
+  });
 });
 
 describe('deletePublishedPage', () => {

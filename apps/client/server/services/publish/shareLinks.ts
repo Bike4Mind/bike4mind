@@ -381,12 +381,13 @@ export async function createShareLink(input: CreateShareLinkInput): Promise<Crea
     [
       {
         $set: {
-          // A page's first live link widens a private, project or org page to every link holder, so it lapses
-          // the standing agent permission granted at the narrower audience (setAgentUpdatePermission pins the
-          // grant to that audience). Both sides read `$shareTokens` before this write.
+          // A page's first live link widens its audience to every link holder, so it lapses a standing agent
+          // permission granted below public (setAgentUpdatePermission pins such a grant to "no live link"). Keyed
+          // on the grant, not the current visibility: a link minted while the page is public would otherwise
+          // survive a return to the grant's narrower visibility. Both sides read `$shareTokens` before this write.
           agentUpdatePermission: {
             $cond: [
-              { $or: [{ $eq: ['$visibility', 'public'] }, { $gt: [liveCount(now), 0] }] },
+              { $or: [{ $eq: ['$agentUpdatePermission.visibility', 'public'] }, { $gt: [liveCount(now), 0] }] },
               '$agentUpdatePermission',
               null,
             ],

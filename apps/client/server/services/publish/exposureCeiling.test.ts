@@ -189,6 +189,13 @@ describe('enforceExposureCeiling with a standing agent permission', () => {
     expect(repo.create).not.toHaveBeenCalled();
   });
 
+  it('confirms under a grant someone other than the owner made', async () => {
+    const page = orgPage({ agentUpdatePermission: { ...grantAt('organization'), grantedBy: 'manager1' } });
+    await expect(
+      enforceExposureCeiling(check({ operation: 'republishStored', to: 'organization', page }))
+    ).rejects.toBeInstanceOf(ConfirmationRequiredError);
+  });
+
   it('confirms with no grant, and with no page', async () => {
     await expect(
       enforceExposureCeiling(
