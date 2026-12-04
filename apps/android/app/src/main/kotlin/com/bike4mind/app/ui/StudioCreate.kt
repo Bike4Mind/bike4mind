@@ -116,11 +116,11 @@ internal fun StudioCreateBar(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f).testTag("studio-create-kind")) {
-                    GenerationKind.entries.forEachIndexed { index, kind ->
+                    GenerationKind.promptable.forEachIndexed { index, kind ->
                         SegmentedButton(
                             selected = kind == state.kind,
                             onClick = { onKind(kind) },
-                            shape = SegmentedButtonDefaults.itemShape(index, GenerationKind.entries.size),
+                            shape = SegmentedButtonDefaults.itemShape(index, GenerationKind.promptable.size),
                             modifier = Modifier.testTag("studio-create-kind-${kind.name.lowercase()}"),
                         ) { Text(kindTitle(kind), maxLines = 1) }
                     }
@@ -471,12 +471,13 @@ private fun kindTitle(kind: GenerationKind): String = when (kind) {
     GenerationKind.IMAGE -> stringResource(R.string.studio_kind_image)
     GenerationKind.VIDEO -> stringResource(R.string.studio_kind_video)
     GenerationKind.MUSIC -> stringResource(R.string.studio_kind_music)
+    GenerationKind.SCENE -> stringResource(R.string.studio_kind_scene)
 }
 
 @Composable
 private fun promptPlaceholder(kind: GenerationKind): String = when (kind) {
     GenerationKind.IMAGE -> stringResource(R.string.studio_prompt_image)
-    GenerationKind.VIDEO -> stringResource(R.string.studio_prompt_video)
+    GenerationKind.VIDEO, GenerationKind.SCENE -> stringResource(R.string.studio_prompt_video)
     GenerationKind.MUSIC -> stringResource(R.string.studio_prompt_music)
 }
 
