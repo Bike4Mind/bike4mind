@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -34,13 +36,16 @@ internal fun SkeletonRow(modifier: Modifier = Modifier) {
     }
 }
 
+/** Not surfaceVariant: that is the brand panel, identical to the light background. */
+internal fun skeletonFill(scheme: ColorScheme): Color = scheme.outline
+
 @Composable
 private fun SkeletonBar(widthFraction: Float, height: Int) {
     Box(
         modifier = Modifier
             .fillMaxWidth(widthFraction)
             .height(height.dp)
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp)),
+            .background(skeletonFill(MaterialTheme.colorScheme), RoundedCornerShape(4.dp)),
     )
 }
 
