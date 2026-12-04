@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -201,7 +200,8 @@ internal fun SessionListBody(
             },
             modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.s).testTag("sessions-search-field"),
         )
-        // An empty list shows the centered spinner below instead of the pull indicator.
+        // An empty list shows skeleton rows instead of the pull indicator.
+        val loadingLabel = stringResource(R.string.sessions_loading)
         PullToRefreshBox(
             isRefreshing = state.refreshing && state.sessions.isNotEmpty(),
             onRefresh = onRefresh,
@@ -217,6 +217,9 @@ internal fun SessionListBody(
                             modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s),
                         )
                     }
+                }
+                if (state.loading && !state.loadFailed && state.sessions.isEmpty()) {
+                    skeletonRows(loadingLabel = loadingLabel, tag = "sessions-skeleton")
                 }
                 if (state.loadFailed && state.sessions.isEmpty()) {
                     item(key = "error") {
@@ -273,9 +276,6 @@ internal fun SessionListBody(
                 if (state.loadFailed && !state.failedOnFirstPage && state.sessions.isNotEmpty()) {
                     item(key = "error-inline") { InlineLoadError(onRetry = onLoadMore) }
                 }
-            }
-            if (state.loading && state.sessions.isEmpty()) {
-                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             }
         }
     }

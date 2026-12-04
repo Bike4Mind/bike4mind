@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -144,5 +145,28 @@ class SessionListBodyTest {
         compose.onNodeWithTag("sessions-retry-btn").performClick()
         assertEquals(sentinelLoads + 1, loads)
         assertEquals(0, refreshes)
+    }
+
+    @Test
+    fun aFirstLoadShowsSkeletonRows() {
+        show(SessionListState(loading = true, refreshing = true))
+        compose.onNodeWithTag("sessions-skeleton").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Loading chats").assertExists()
+        compose.onNodeWithTag("sessions-empty").assertDoesNotExist()
+        compose.onNodeWithTag("sessions-error").assertDoesNotExist()
+    }
+
+    @Test
+    fun loadingWithRowsShowsNoSkeleton() {
+        show(SessionListState(sessions = sessions, loading = true, refreshing = true))
+        compose.onNodeWithText("Trip planning").assertIsDisplayed()
+        compose.onNodeWithTag("sessions-skeleton").assertDoesNotExist()
+    }
+
+    @Test
+    fun theInitialStateShowsNoSkeletonOrError() {
+        show(SessionListState())
+        compose.onNodeWithTag("sessions-skeleton").assertDoesNotExist()
+        compose.onNodeWithTag("sessions-error").assertDoesNotExist()
     }
 }
