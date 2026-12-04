@@ -25,9 +25,11 @@ import VoiceInlineButton, {
 } from '@client/app/components/Session/VoiceSessionModal/VoiceInlineIndicator';
 import ConversationalVoiceButton from '@client/app/components/Session/ConversationalVoice/ConversationalVoiceButton';
 import {
-  isCallActivePhase,
-  useConversationalVoiceStore,
-} from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
+  ConversationalVoiceCallBar,
+  useCallErrorToast,
+} from '@client/app/components/Session/ConversationalVoice/ConversationalVoiceCallBar';
+import { getCallBarKind } from '@client/app/components/Session/ConversationalVoice/callBarState';
+import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
 
 interface SessionToolbarProps {
   // Layout
@@ -131,12 +133,19 @@ export function SessionToolbar(props: SessionToolbarProps) {
   // Toolbar-local state
   const voiceRecordRef = useRef<VoiceRecordButtonRef>(null);
   const [recording, setRecording] = useState(false);
-  const voiceCallActive = useConversationalVoiceStore(s => isCallActivePhase(s.phase));
-  // On phones and when the row is collapsed (a split view, a narrow window) the voice pill takes over
-  // the model, Tools and Agents' space, reaching to the plus button; at full desktop width they keep
-  // their place beside it.
+  const callBarKind = useConversationalVoiceStore(s => getCallBarKind(s.phase, s.dropped));
+  const callOwnsRow = callBarKind !== null && callBarKind !== 'dropped';
+  useCallErrorToast();
+  // The drop belongs to its notebook; mount-time too, since a route change can remount the toolbar.
+  useEffect(() => {
+    const voice = useConversationalVoiceStore.getState();
+    if (voice.dropped && voice.droppedSessionId !== currentSessionId) voice.dismissDropped();
+  }, [currentSessionId]);
+  // On phones and when the row is collapsed (a split view, a narrow window) the dictation pill takes
+  // over the model, Tools and Agents' space, reaching to the plus button; at full desktop width they
+  // keep their place beside it.
   const [rowCompact, setRowCompact] = useState(false);
-  const stretchVoice = (recording || voiceCallActive) && (rowCompact || isMobile);
+  const stretchVoice = recording && (rowCompact || isMobile);
   const [isSettingsExiting] = useState(false);
 
   const sendBlockedLabel = sendBlockedReason ? getSendBlockedLabel(sendBlockedReason, t) : null;
@@ -161,7 +170,27 @@ export function SessionToolbar(props: SessionToolbarProps) {
           // above comes from the editor's own bottom padding.
         }}
       >
-        <Box className="session-bottom-actions-row" sx={{ display: 'flex', alignItems: 'center', width: '100%' }}>
+        {/* One position for every kind, so reconnecting -> dropped keeps the bar (and its frozen time)
+            mounted. A drop sits above the actions; a call in progress hides them instead. */}
+        {callBarKind && (
+          <Box
+            data-testid={callBarKind === 'dropped' ? 'voice-call-dropped-row' : undefined}
+            sx={{ width: '100%', mb: callOwnsRow ? 0 : 1 }}
+          >
+            <ConversationalVoiceCallBar
+              currentSessionId={currentSessionId}
+              reasoningModelId={model}
+              isGenerating={sendBlockedReason === 'generating'}
+              compact={rowCompact || isMobile}
+              text={chatInputValue}
+              onTextSent={() => setChatInputValue('')}
+            />
+          </Box>
+        )}
+        <Box
+          className="session-bottom-actions-row"
+          sx={{ display: callOwnsRow ? 'none' : 'flex', alignItems: 'center', width: '100%' }}
+        >
           <Box
             className="session-bottom-actions-inner"
             sx={{
@@ -178,7 +207,7 @@ export function SessionToolbar(props: SessionToolbarProps) {
                 gap: isMobile ? '12px' : '10px',
               }}
             >
-              {canAttachFiles && (
+              {!callOwnsRow && canAttachFiles && (
                 <AttachFileButton
                   onUploadFromComputer={toggleFileUpload}
                   onAddFromGoogleDrive={fabFile => {
@@ -197,10 +226,9 @@ export function SessionToolbar(props: SessionToolbarProps) {
                 />
               )}
 
-              {/* In a collapsed row, while dictating or on a Voice v2 call, the voice status pill takes
-                  this space (it stretches, see VoiceStatusPill), so the row keeps its width and nothing
-                  shifts. Hidden, not unmounted: remounting would re-run its model hydration. */}
-              <Box sx={{ display: stretchVoice ? 'none' : 'contents' }}>
+              {/* Gives its space to the call bar, or in a collapsed row to the dictation pill (it stretches,
+                  see VoiceStatusPill). Hidden, not unmounted: remounting would re-run its model hydration. */}
+              <Box sx={{ display: callOwnsRow || stretchVoice ? 'none' : 'contents' }}>
                 <AdvancedAISettings
                   stream={stream}
                   setStream={setStream}
@@ -214,7 +242,7 @@ export function SessionToolbar(props: SessionToolbarProps) {
 
               {/* Action buttons: Rephrase, Voice Record, Stop/Send. Once there is text, Rephrase takes
                   the dictation mic's place beside Send, on phones too. */}
-              {!stretchVoice && chatInputValue && chatInputValue.trim() !== '' && (
+              {!callOwnsRow && !stretchVoice && chatInputValue && chatInputValue.trim() !== '' && (
                 <RephraseButton
                   currentText={chatInputValue}
                   onRephrase={text => {
@@ -236,10 +264,9 @@ export function SessionToolbar(props: SessionToolbarProps) {
                   in progress even if the user types - unmounting mid-recording
                   would orphan the live MediaStream (mic stays on) and strand the
                   Confirm button with a null ref. The button disappears once
-                  recording ends. Hidden too while a Voice v2 call is up: the call's own
-                  status pill and end button take the spot. */}
+                  recording ends. */}
               {!(isVoiceSessionEnabled && (voiceEngine.isActive || VOICE_DEBUG_STATE)) &&
-                (!voiceCallActive || recording) &&
+                !callOwnsRow &&
                 (!chatInputValue || chatInputValue.trim() === '' || recording) && (
                   <VoiceRecordButton
                     ref={voiceRecordRef}
@@ -267,14 +294,10 @@ export function SessionToolbar(props: SessionToolbarProps) {
                   Gated by voiceV2Enabled admin setting; renders nothing otherwise.
                   Hidden once the composer has text so only the send button shows, and while a
                   prompt is being dictated so only the recording and its confirm button show. */}
-              {!recording && (!chatInputValue || chatInputValue.trim() === '') && (
-                <ConversationalVoiceButton
-                  currentSessionId={currentSessionId}
-                  reasoningModelId={model}
-                  stretch={stretchVoice}
-                />
+              {!callOwnsRow && !recording && (!chatInputValue || chatInputValue.trim() === '') && (
+                <ConversationalVoiceButton currentSessionId={currentSessionId} reasoningModelId={model} />
               )}
-              {shouldShowStopButton ? (
+              {callOwnsRow ? null : shouldShowStopButton ? (
                 <Tooltip title="Stop Generation">
                   <Button
                     sx={{

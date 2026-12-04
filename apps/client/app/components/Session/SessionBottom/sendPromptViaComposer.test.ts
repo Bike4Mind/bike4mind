@@ -99,4 +99,50 @@ describe('sendPromptViaComposer', () => {
 
     expect(sent).toBe(false);
   });
+
+  describe('into a live voice call', () => {
+    const base = {
+      sendBlockedReason: null,
+      shouldToastBlockedSend: () => true,
+      toastInfo: vi.fn(),
+      t,
+      handleSendClick: vi.fn(),
+    };
+
+    it('sends into a live call even while a turn is generating', async () => {
+      const handleSendClick = vi.fn();
+      const toastInfo = vi.fn();
+      const sent = await sendPromptViaComposer({
+        ...base,
+        prompt: 'APAC too',
+        sendBlockedReason: 'generating',
+        handleSendClick,
+        toastInfo,
+        sendIntoCall: () => true,
+      });
+      expect(sent).toBe(true);
+      expect(handleSendClick).not.toHaveBeenCalled();
+      expect(toastInfo).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the normal gate when the call does not take it', async () => {
+      const handleSendClick = vi.fn();
+      const sent = await sendPromptViaComposer({
+        ...base,
+        prompt: 'hi',
+        sendBlockedReason: 'generating',
+        handleSendClick,
+        sendIntoCall: () => false,
+      });
+      expect(sent).toBe(false);
+      expect(handleSendClick).not.toHaveBeenCalled();
+    });
+
+    it('sends to the chat when the call does not take it and nothing blocks', async () => {
+      const handleSendClick = vi.fn().mockResolvedValue(undefined);
+      const sent = await sendPromptViaComposer({ ...base, handleSendClick, sendIntoCall: () => false });
+      expect(sent).toBe(true);
+      expect(handleSendClick).toHaveBeenCalledTimes(1);
+    });
+  });
 });

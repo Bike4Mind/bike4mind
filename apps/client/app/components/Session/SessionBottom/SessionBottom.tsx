@@ -85,6 +85,12 @@ import {
 } from './sendBlockedReason';
 import { useOthersRunningTurn } from './othersRunningTurn';
 import { sendPromptViaComposer } from './sendPromptViaComposer';
+import {
+  getInCallPlaceholder,
+  sendComposerTextIntoCall,
+} from '@client/app/components/Session/ConversationalVoice/ConversationalVoiceCallBar';
+import { getCallBarKind } from '@client/app/components/Session/ConversationalVoice/callBarState';
+import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
 import { useModerationScanFallback } from './useModerationScanFallback';
 import { useRollDice } from './useRollDice';
 import { useModalState } from './useModalState';
@@ -198,6 +204,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   const hasModels = !!accessibleModels && accessibleModels.length > 0;
   // No model to send with: the placeholder says so instead of inviting a message.
   const noModels = !isModelsLoading && !hasModels;
+  const inCallPlaceholder = useConversationalVoiceStore(s => getInCallPlaceholder(getCallBarKind(s.phase, s.dropped)));
 
   // Keeps enabledMcpServers in sync with the database (init + stale-server cleanup)
   useMcpServerSync();
@@ -406,8 +413,10 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
       t,
       handleSendClick,
       onBlocked: logBlockedSend,
+      // Ahead of the gate: during a call the agent's answer is 'generating', and typing must still go in.
+      sendIntoCall: () => sendComposerTextIntoCall(useChatInput.getState().chatInputValue, () => setChatInputValue('')),
     });
-  }, [sendBlockedReason, shouldToastBlockedSend, t, handleSendClick, logBlockedSend]);
+  }, [sendBlockedReason, shouldToastBlockedSend, t, handleSendClick, logBlockedSend, setChatInputValue]);
 
   // Expose handleSendClick for programmatic use (e.g., InteractiveChessBoard, reply-choice
   // buttons); resolves false when the send was refused before dispatch so a caller can undo
@@ -859,7 +868,9 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
                         onSubmit={handleEditorSubmit}
                         onPaste={handlePaste}
                         placeholder={
-                          noModels ? noModelsPlaceholder(isModelsError) : `${t('session.typeYourMessage')}...`
+                          noModels
+                            ? noModelsPlaceholder(isModelsError)
+                            : (inCallPlaceholder ?? `${t('session.typeYourMessage')}...`)
                         }
                         placeholderContent={
                           noModels ? (

@@ -1,7 +1,6 @@
 /**
- * The composer's voice status pill: animated label + green mini equalizer, shared by dictation
- * (VoiceRecordButton, where the pill also cancels) and the Voice v2 call (ConversationalVoiceButton,
- * where it is display only). Keep the two looking the same.
+ * The composer's voice status pill for dictation (VoiceRecordButton): animated label + green mini
+ * equalizer; the pill also cancels.
  */
 
 import { Box, useTheme } from '@mui/joy';
