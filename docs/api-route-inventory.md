@@ -263,7 +263,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/dlq/queues` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/dlqManagement.ts` |
 | `/api/admin/dlq/replay` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 2: `components/admin/DlqTriageRecommendation.tsx`, `hooks/data/dlqManagement.ts` |
 | `/api/admin/dlq/triage` | GET, POST | jwt | - | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/DlqTriageRecommendation.tsx` |
-| `/api/admin/elevenlabs-usage` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useElevenLabsUsage.ts` |
+| `/api/admin/elevenlabs-usage` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useElevenLabsUsage.ts` |
 | `/api/admin/email/attempts/[id]` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/email/EmailPreviewModal.tsx` |
 | `/api/admin/email/jobs` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/jobs/[id]` | GET, PUT | jwt+key | `admin:*` | GET: `support:read`; PUT: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
@@ -359,22 +359,23 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/organizations/[id]/top-up` | POST | jwt+key | `admin:*` | POST: `credits:adjust` | no | - | 1: `hooks/data/adminOrganizations.ts` |
 | `/api/admin/organizations/grant` | POST | jwt+key | `admin:*` | POST: `credits:adjust` | no | - | 1: `hooks/data/adminOrganizations.ts` |
 | `/api/admin/organizations/grants` | GET | jwt+key | `admin:*` | GET: ? | no | - | 1: `hooks/data/adminOrganizations.ts` |
+| `/api/admin/organizations/picker` | GET | jwt | - | GET: `support:read`, `credits:adjust` or `analytics:read` | no | - | 1: `hooks/data/adminOrganizations.ts` |
 | `/api/admin/overwatch/backfill-first-seen` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 0 |
 | `/api/admin/partner-signup-rules` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `utils/partnerSignupRuleAPICalls.ts` |
 | `/api/admin/partner-signup-rules/[id]` | PUT, DELETE | jwt+key | `admin:*` | PUT: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `utils/partnerSignupRuleAPICalls.ts` |
 | `/api/admin/partner-signup-rules/backfill` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `utils/partnerSignupRuleAPICalls.ts` |
 | `/api/admin/payment-fulfillment` | GET | jwt | - | GET: ? | no | - | 1: `components/admin/Revenue/PaymentFulfillmentReview.tsx` |
-| `/api/admin/payments` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/Revenue/payments/useAdminPayments.ts` |
-| `/api/admin/payments/export` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/Revenue/payments/useAdminPayments.ts` |
-| `/api/admin/payments/summary` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/Revenue/payments/useAdminPayments.ts` |
-| `/api/admin/platform-usage` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/usePlatformUsage.ts` |
-| `/api/admin/platform-usage/endpoints` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useEndpointUsage.ts` |
+| `/api/admin/payments` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/Revenue/payments/useAdminPayments.ts` |
+| `/api/admin/payments/export` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/Revenue/payments/useAdminPayments.ts` |
+| `/api/admin/payments/summary` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/Revenue/payments/useAdminPayments.ts` |
+| `/api/admin/platform-usage` | GET | jwt+key | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/usePlatformUsage.ts` |
+| `/api/admin/platform-usage/endpoints` | GET | jwt+key | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useEndpointUsage.ts` |
 | `/api/admin/pr-report/generate` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/prReport.ts` |
 | `/api/admin/pr-report/send` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/prReport.ts` |
 | `/api/admin/preference-arena/pairs` | GET, POST | jwt | `admin:*` | GET: `settings:manage`; POST: `settings:manage` | no | - | 1: `hooks/data/preferenceArena.ts` |
 | `/api/admin/preference-arena/pairs/[id]` | PATCH | jwt | `admin:*` | PATCH: `settings:manage` | no | - | 1: `hooks/data/preferenceArena.ts` |
 | `/api/admin/preference-arena/stats` | GET | jwt | `admin:*` | GET: `settings:manage` | no | - | 1: `hooks/data/preferenceArena.ts` |
-| `/api/admin/provider-invoices` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/CreditAnalysis/components/MarginDashboard.tsx` |
+| `/api/admin/provider-invoices` | GET, POST | jwt+key | `admin:*` | GET: `analytics:read`; POST: `settings:manage` | no | - | 1: `components/admin/CreditAnalysis/components/MarginDashboard.tsx` |
 | `/api/admin/published-artifacts` | GET | jwt+key | `admin:*` | GET: ? | no | - | 1: `components/admin/PublishedArtifactsTab.tsx` |
 | `/api/admin/published-artifacts/[id]/reports` | GET | jwt+key | `admin:*` | GET: ? | no | - | 1: `components/admin/PublishedArtifactsTab.tsx` |
 | `/api/admin/published-artifacts/[id]/takedown` | POST, DELETE | jwt+key | `admin:*` | POST: `users:moderate`; DELETE: `users:moderate` | no | - | 1: `components/admin/PublishedArtifactsTab.tsx` |
@@ -401,7 +402,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/release-notes/[id]/status` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/ReleaseNotes/useReleaseNotes.ts` |
 | `/api/admin/release-notes/config` | GET, PUT | jwt+key | `admin:*` | GET: `settings:manage`; PUT: `settings:manage` | no | - | 1: `components/admin/ReleaseNotes/useReleaseNotes.ts` |
 | `/api/admin/retrieval-rate` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/RetrievalRateTab.tsx` |
-| `/api/admin/revenue` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/Revenue/useAdminRevenue.ts` |
+| `/api/admin/revenue` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/Revenue/useAdminRevenue.ts` |
 | `/api/admin/saved-views` | GET, POST | jwt | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/Users/List/useUsersSavedViews.ts` |
 | `/api/admin/saved-views/[id]` | PATCH, DELETE | jwt | `admin:*` | PATCH: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `components/admin/Users/List/useUsersSavedViews.ts` |
 | `/api/admin/scoped-settings` | GET, PUT, DELETE | jwt+key | `admin:*` | GET: `settings:manage`; PUT: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `hooks/data/settings.ts` |
@@ -438,8 +439,8 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/shadow-detections/eval-sets/[id]/verdict` | POST | jwt | `admin:*` | POST: `users:moderate` | no | - | 1: `hooks/data/verdictEvalSets.ts` |
 | `/api/admin/shadow-detections/verdict` | POST | jwt | `admin:*` | POST: `users:moderate` | no | - | 1: `hooks/data/shadowDetections.ts` |
 | `/api/admin/shadow-detections/verdict-eval` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/shadowDetections.ts` |
-| `/api/admin/side-apps` | GET | jwt | - | GET: `support:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useSideApps.ts` |
-| `/api/admin/side-apps/[clientId]/users` | GET | jwt | - | GET: `support:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useSideApps.ts` |
+| `/api/admin/side-apps` | GET | jwt | - | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useSideApps.ts` |
+| `/api/admin/side-apps/[clientId]/users` | GET | jwt | - | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useSideApps.ts` |
 | `/api/admin/signup-anomaly` | GET | jwt | - | GET: `support:read` | no | - | 1: `hooks/data/admin.ts` |
 | `/api/admin/signup-domain-holds` | GET, POST | jwt | `admin:*` | GET: ?; POST: `users:moderate` | no | - | 1: `components/admin/SignupDomainHoldsTab.tsx` |
 | `/api/admin/signup-grants/bulk-block` | POST | jwt | - | POST: `credits:adjust` | no | - | 1: `components/admin/InviteCenter/Pending/usePendingBulkActions.ts` |
@@ -467,7 +468,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/spend-freezes/history` | GET | jwt | - | GET: `support:read` | no | - | 0 |
 | `/api/admin/spend-freezes/lift` | POST | jwt | - | POST: `credits:adjust` | no | - | 1: `hooks/data/spendMonitor.ts` |
 | `/api/admin/spend-monitor` | GET | jwt | - | GET: `support:read` | no | - | 1: `hooks/data/spendMonitor.ts` |
-| `/api/admin/spend-reconciliation` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/CreditAnalysis/components/ReconciliationBanner.tsx` |
+| `/api/admin/spend-reconciliation` | GET | jwt+key | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/components/ReconciliationBanner.tsx` |
 | `/api/admin/status-page/components` | GET | jwt | - | GET: ? | no | - | 0 |
 | `/api/admin/status-page/components/[slug]` | GET, PATCH | jwt | - | GET: ?; PATCH: `status:manage` | no | - | 0 |
 | `/api/admin/status-page/components/[slug]/history-correction` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
@@ -525,7 +526,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/transactions` | GET | jwt+key | `admin:*` | - | no | - | 1: `components/admin/CreditAnalysis/hooks/useTransactionLedger.ts` |
 | `/api/admin/upload-logo` | POST, DELETE | jwt+key | `admin:*` | POST: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `components/admin/AdminLogoUpload.tsx` |
 | `/api/admin/usage-by-source` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/EventMetrics/hooks/useUsageBySource.ts` |
-| `/api/admin/usage-margin` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/CreditAnalysis/components/MarginDashboard.tsx` |
+| `/api/admin/usage-margin` | GET | jwt+key | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/components/MarginDashboard.tsx` |
 | `/api/admin/user-api-keys/[id]/end-user-id` | POST | jwt | - | POST: `keys:revoke` | no | - | 0 |
 | `/api/admin/user-api-keys/[id]/moderation-exception` | PUT | jwt | - | PUT: `users:moderate` | no | - | 0 |
 | `/api/admin/user-api-keys/[id]/rate-limit` | PATCH | jwt+key | `admin:*` | PATCH: `users:moderate` | no | - | 0 |

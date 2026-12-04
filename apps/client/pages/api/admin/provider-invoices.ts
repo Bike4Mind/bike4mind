@@ -25,7 +25,7 @@ const InvoiceBody = z.object({
 // enter provider invoices just because its owner is an admin. JWT/browser admins
 // skip that check and still pass the admin permission gate.
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read', POST: 'settings:manage' },
+  adminPermissions: { GET: 'analytics:read', POST: 'settings:manage' },
   requiredScopes: [ApiKeyScope.ADMIN],
 })
   .get(async (req, res) => {

@@ -1,11 +1,12 @@
 import { analyticsByCountryQuerySchema } from '@client/app/utils/analyticsByCountry';
+import { ANALYTICS_PAGE_READ } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { AnalyticsOverviewQueryError } from '@server/analytics/analyticsOverview';
 import { getAnalyticsByCountry } from '@server/analytics/analyticsByCountry';
 
-// Same permission as the rest of Analytics (overview.ts).
-export default adminApi({ auth: 'jwtOnly', adminPermissions: { GET: 'support:read' } })
+// Same requirement as analytics/overview.ts: the Analytics and Dashboard tabs both call it.
+export default adminApi({ auth: 'jwtOnly', adminPermissions: { GET: ANALYTICS_PAGE_READ } })
   .use(rateLimit({ limit: 30, windowMs: 60_000, bucket: 'admin-analytics-by-country' }))
   .get(async (req, res) => {
     const parsed = analyticsByCountryQuerySchema.safeParse(req.query);
