@@ -8,13 +8,15 @@ export {
   INTRO_SECRET_BYTES,
   KEY_BYTES,
   MAX_ENVELOPE_BYTES,
+  MAX_KEY_EPOCH,
   MAX_NOISE_MESSAGE_BYTES,
+  MIN_KEY_EPOCH,
   PSK_BYTES,
   SECURE_CHANNEL_CLOSE_CODES,
   SUPPORTED_CHANNEL_VERSIONS,
 } from './constants';
 export { isSecureChannelError, SecureChannelError, type SecureChannelErrorCode } from './errors';
-export { computeIntro, isHostId, verifyIntro } from './intro';
+export { computeIntro, isHostId, isKeyEpoch, verifyIntro } from './intro';
 export {
   PairingInitiatorHandshake,
   PairingResponderHandshake,
@@ -27,7 +29,9 @@ export {
   RelayHostHandshake,
   type ClientHello,
   type ClientIdentity,
+  type HostIntro,
   type HostTrust,
+  type PinnedHost,
   type RelayClientOptions,
   type RelayClientResult,
   type RelayHostOptions,

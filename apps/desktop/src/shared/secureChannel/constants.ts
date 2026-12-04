@@ -4,13 +4,16 @@
  * channel version.
  */
 
-export const NOISE_PROTOCOL_XX = 'Noise_XX_25519_ChaChaPoly_SHA256';
-export const NOISE_PROTOCOL_XX_PSK3 = 'Noise_XXpsk3_25519_ChaChaPoly_SHA256';
+export const NOISE_PROTOCOL_XX = 'Noise_XX_25519_AESGCM_SHA256';
+export const NOISE_PROTOCOL_XX_PSK3 = 'Noise_XXpsk3_25519_AESGCM_SHA256';
 
 /** Relay channel prologue is `RELAY_PROLOGUE_LABEL || 0x00 || hostId (ASCII)`. */
 export const RELAY_PROLOGUE_LABEL = 'b4m-relay/1';
 export const PAIRING_PROLOGUE = 'b4m-pair/1';
-export const INTRO_LABEL = 'b4m-intro/1';
+export const INTRO_LABEL = 'b4m-intro/2';
+/** Host key epochs are unsigned 64-bit counters: the first key is epoch 1, each new key adds 1. */
+export const MIN_KEY_EPOCH = 1n;
+export const MAX_KEY_EPOCH = 0xffff_ffff_ffff_ffffn;
 export const SEALED_LABEL = 'b4m-sealed/1';
 
 /** Channel versions this build speaks, highest last. */

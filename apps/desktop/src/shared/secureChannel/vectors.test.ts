@@ -19,6 +19,7 @@ import {
 import type { SecureChannel } from './channel';
 import {
   MAX_ENVELOPE_BYTES,
+  MAX_KEY_EPOCH,
   MAX_NOISE_MESSAGE_BYTES,
   MAX_RECORD_DATA_BYTES,
   RECORDS_PER_REKEY,
@@ -28,7 +29,14 @@ import { SecureChannelError, type SecureChannelErrorCode } from './errors';
 import { computeIntro, verifyIntro } from './intro';
 import { CipherState, HandshakeState, type HandshakePattern } from './noise';
 import { PairingInitiatorHandshake, PairingResponderHandshake } from './pairingHandshake';
-import { relayPrologue, RelayClientHandshake, RelayHostHandshake, type HostTrust } from './relayHandshake';
+import {
+  relayPrologue,
+  RelayClientHandshake,
+  RelayHostHandshake,
+  type HostIntro,
+  type HostTrust,
+  type PinnedHost,
+} from './relayHandshake';
 import { openSealedMessage, sealMessage } from './sealed';
 import { withFixedEphemeral } from './testing';
 
@@ -53,15 +61,15 @@ function hostNameOf(vector: RelayVector): string {
 
 function relayClient(
   vector: RelayVector,
-  overrides: { pinnedHostKey?: Uint8Array | null; versions?: number[] } = {}
+  overrides: { pinnedHost?: PinnedHost | null; versions?: number[] } = {}
 ): RelayClientHandshake {
   const identity = identityOf(vector);
   const pinned =
-    overrides.pinnedHostKey === undefined
+    overrides.pinnedHost === undefined
       ? vector.introSecret
         ? undefined
-        : bytes(vector.hostStaticPublic)
-      : (overrides.pinnedHostKey ?? undefined);
+        : { publicKey: bytes(vector.hostStaticPublic), keyEpoch: BigInt(vector.hostKeyEpoch) }
+      : (overrides.pinnedHost ?? undefined);
   return withFixedEphemeral(
     bytes(vector.clientEphemeral),
     () =>
@@ -70,7 +78,7 @@ function relayClient(
         staticPrivateKey: bytes(vector.clientStatic),
         deviceId: identity.deviceId,
         deviceName: identity.deviceName,
-        pinnedHostKey: pinned,
+        pinnedHost: pinned,
         intro:
           vector.introSecretId && vector.introSecret
             ? { introSecretId: vector.introSecretId, introSecret: bytes(vector.introSecret) }
@@ -93,13 +101,22 @@ function relayHost(vector: RelayVector, hostId = vector.hostId): RelayHostHandsh
   );
 }
 
-function hostIntroFor(vector: RelayVector, introSecretId: string | undefined): Uint8Array | undefined {
+function hostIntroFor(vector: RelayVector, introSecretId: string | undefined): HostIntro | undefined {
   if (!introSecretId || !vector.introSecret) return undefined;
-  return computeIntro(bytes(vector.introSecret), vector.hostId, bytes(vector.hostStaticPublic));
+  const keyEpoch = BigInt(vector.hostKeyEpoch);
+  return {
+    intro: computeIntro(bytes(vector.introSecret), vector.hostId, bytes(vector.hostStaticPublic), keyEpoch),
+    keyEpoch,
+  };
 }
 
 /** Runs a relay handshake vector end to end through the public API, checking every byte. */
-function establishRelay(vector: RelayVector): { client: SecureChannel; host: SecureChannel; trust: HostTrust } {
+function establishRelay(vector: RelayVector): {
+  client: SecureChannel;
+  host: SecureChannel;
+  trust: HostTrust;
+  hostKeyEpoch: bigint;
+} {
   const client = relayClient(vector);
   const host = relayHost(vector);
   const message1 = client.writeHello();
@@ -116,7 +133,7 @@ function establishRelay(vector: RelayVector): { client: SecureChannel; host: Sec
   const channel = host.acceptDevice(bytes(vector.clientStaticPublic));
   expect(hex(result.channel.handshakeHash)).toBe(vector.handshakeHash);
   expect(hex(channel.handshakeHash)).toBe(vector.handshakeHash);
-  return { client: result.channel, host: channel, trust: result.trust };
+  return { client: result.channel, host: channel, trust: result.trust, hostKeyEpoch: result.hostKeyEpoch };
 }
 
 function checkTransport(sender: SecureChannel, receiver: SecureChannel, transport: Transport): void {
@@ -184,8 +201,9 @@ describe('secure channel vectors', () => {
 
   describe('relay handshakes', () => {
     it.each(vectors.relayHandshakes.map(vector => [vector.id, vector] as const))('%s', (_id, vector) => {
-      const { client, host, trust } = establishRelay(vector);
+      const { client, host, trust, hostKeyEpoch } = establishRelay(vector);
       expect(trust).toBe(vector.introSecret ? 'introduced' : 'pinned');
+      expect(hostKeyEpoch).toBe(BigInt(vector.hostKeyEpoch));
       for (const transport of vector.transport) {
         if (transport.direction === 'clientToHost') checkTransport(client, host, transport);
         else checkTransport(host, client, transport);
@@ -308,11 +326,14 @@ describe('secure channel vectors', () => {
     it.each(vectors.intros.map(vector => [vector.id, vector] as const))('%s', (_id, vector) => {
       const secret = bytes(vector.introSecret);
       const hostKey = bytes(vector.hostPublicKey);
-      expect(hex(computeIntro(secret, vector.hostId, hostKey))).toBe(vector.intro);
-      expect(verifyIntro(secret, vector.hostId, hostKey, bytes(vector.intro))).toBe(true);
+      const keyEpoch = BigInt(vector.keyEpoch);
+      expect(hex(computeIntro(secret, vector.hostId, hostKey, keyEpoch))).toBe(vector.intro);
+      expect(verifyIntro(secret, vector.hostId, hostKey, keyEpoch, bytes(vector.intro))).toBe(true);
       const altered = bytes(vector.intro);
       altered[0] ^= 0x01;
-      expect(verifyIntro(secret, vector.hostId, hostKey, altered)).toBe(false);
+      expect(verifyIntro(secret, vector.hostId, hostKey, keyEpoch, altered)).toBe(false);
+      const otherEpoch = keyEpoch === MAX_KEY_EPOCH ? keyEpoch - 1n : keyEpoch + 1n;
+      expect(verifyIntro(secret, vector.hostId, hostKey, otherEpoch, bytes(vector.intro))).toBe(false);
     });
   });
 
@@ -371,12 +392,12 @@ describe('secure channel vectors', () => {
 
       const vector = relayVector(failure.handshake);
       const client = relayClient(vector, {
-        pinnedHostKey:
-          failure.pinnedHostKey === undefined
+        pinnedHost:
+          failure.pinnedHost === undefined
             ? undefined
-            : failure.pinnedHostKey === null
+            : failure.pinnedHost === null
               ? null
-              : bytes(failure.pinnedHostKey),
+              : { publicKey: bytes(failure.pinnedHost.publicKey), keyEpoch: BigInt(failure.pinnedHost.keyEpoch) },
         versions: failure.clientVersions,
       });
       const host = relayHost(vector, failure.hostIdSeenByHost);
@@ -394,11 +415,15 @@ describe('secure channel vectors', () => {
         expectError(() => host.writeHostHello(hostIntroFor(vector, hello.introSecretId)), failure.error!);
         return;
       }
-      const intro = failure.hostIntro ? bytes(failure.hostIntro) : hostIntroFor(vector, hello.introSecretId);
+      const intro = failure.hostIntro
+        ? { intro: bytes(failure.hostIntro.intro), keyEpoch: BigInt(failure.hostIntro.keyEpoch) }
+        : hostIntroFor(vector, hello.introSecretId);
       const message2 = replace(1, host.writeHostHello(intro));
       if (failure.side === 'client') {
         if (failure.expectTrust) {
-          expect(client.readHostHello(message2).trust).toBe(failure.expectTrust);
+          const result = client.readHostHello(message2);
+          expect(result.trust).toBe(failure.expectTrust);
+          expect(result.hostKeyEpoch).toBe(BigInt(failure.expectHostKeyEpoch!));
         } else {
           expectError(() => client.readHostHello(message2), failure.error!);
         }

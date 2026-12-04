@@ -1,7 +1,8 @@
 /**
  * The cryptographic primitives the channel is built from, on Node's built-in `crypto` only:
- * X25519, ChaCha20-Poly1305 (IETF, 96-bit nonce), SHA-256 and HMAC-SHA256. Node-only: the
- * renderer never imports this folder (tsconfig.web.json excludes it).
+ * X25519, AES-256-GCM (96-bit nonce, 128-bit tag), SHA-256 and HMAC-SHA256. Node-only: the
+ * renderer never imports this folder (tsconfig.web.json excludes it). Everything here must also
+ * run in Electron's main process, whose BoringSSL-backed `crypto` lacks some OpenSSL ciphers.
  */
 import {
   createCipheriv,
@@ -79,7 +80,7 @@ export function dh(privateKey: Uint8Array, publicKey: Uint8Array): Uint8Array {
   try {
     shared = diffieHellman({ privateKey: importPrivateKey(privateKey), publicKey: importPublicKey(publicKey) });
   } catch {
-    // OpenSSL itself refuses the all-zero output; any import or derive failure lands here too.
+    // The crypto library may itself refuse the all-zero output; any import or derive failure lands here too.
     throw new SecureChannelError('invalidPublicKey');
   }
   const out = new Uint8Array(shared);
@@ -88,28 +89,30 @@ export function dh(privateKey: Uint8Array, publicKey: Uint8Array): Uint8Array {
   return out;
 }
 
-/** The 96-bit ChaCha20-Poly1305 nonce Noise uses: 32 zero bits, then the 64-bit counter little-endian. */
+const AEAD_ALGORITHM = 'aes-256-gcm';
+
+/** The 96-bit AESGCM nonce Noise uses: 32 zero bits, then the 64-bit counter big-endian. */
 function noiseNonce(counter: bigint): Buffer {
   const nonce = Buffer.alloc(12);
-  nonce.writeBigUInt64LE(counter, 4);
+  nonce.writeBigUInt64BE(counter, 4);
   return nonce;
 }
 
 export function aeadEncrypt(key: Uint8Array, counter: bigint, ad: Uint8Array, plaintext: Uint8Array): Uint8Array {
-  const cipher = createCipheriv('chacha20-poly1305', key, noiseNonce(counter), { authTagLength: TAG_BYTES });
-  cipher.setAAD(ad, { plaintextLength: plaintext.byteLength });
+  const cipher = createCipheriv(AEAD_ALGORITHM, key, noiseNonce(counter), { authTagLength: TAG_BYTES });
+  cipher.setAAD(ad);
   const body = cipher.update(plaintext);
   cipher.final();
   return concatBytes(body, cipher.getAuthTag());
 }
 
-/** Throws `decryptFailed` on any authentication failure; the tag check is OpenSSL's, constant-time. */
+/** Throws `decryptFailed` on any authentication failure; the tag check is the crypto library's, constant-time. */
 export function aeadDecrypt(key: Uint8Array, counter: bigint, ad: Uint8Array, ciphertext: Uint8Array): Uint8Array {
   if (ciphertext.byteLength < TAG_BYTES) throw new SecureChannelError('decryptFailed');
   const bodyLength = ciphertext.byteLength - TAG_BYTES;
-  const decipher = createDecipheriv('chacha20-poly1305', key, noiseNonce(counter), { authTagLength: TAG_BYTES });
+  const decipher = createDecipheriv(AEAD_ALGORITHM, key, noiseNonce(counter), { authTagLength: TAG_BYTES });
   decipher.setAuthTag(ciphertext.subarray(bodyLength));
-  decipher.setAAD(ad, { plaintextLength: bodyLength });
+  decipher.setAAD(ad);
   const body = decipher.update(ciphertext.subarray(0, bodyLength));
   try {
     decipher.final();
@@ -167,7 +170,7 @@ export function constantTimeEqual(left: Uint8Array, right: Uint8Array): boolean 
 
 /**
  * Overwrites key material in place. Best effort: JavaScript gives no guarantee the engine kept no
- * other copy, and keys imported into OpenSSL (`KeyObject`) cannot be wiped from here.
+ * other copy, and keys imported into the crypto library (`KeyObject`) cannot be wiped from here.
  */
 export function zeroize(...buffers: (Uint8Array | null | undefined)[]): void {
   for (const buffer of buffers) buffer?.fill(0);

@@ -39,6 +39,8 @@ export type RelayVector = {
   hostEphemeral: string;
   clientVersions: number[];
   hostVersions: number[];
+  /** Decimal. The pinned key's epoch when there is no `introSecret`, else the epoch the host's intro carries. */
+  hostKeyEpoch: string;
   introSecretId?: string;
   introSecret?: string;
   messages: Message[];
@@ -90,7 +92,15 @@ export type CipherVector = {
   rekeyed?: string;
   thenError?: SecureChannelErrorCode;
 };
-export type IntroVector = { id: string; introSecret: string; hostId: string; hostPublicKey: string; intro: string };
+export type IntroVector = {
+  id: string;
+  introSecret: string;
+  hostId: string;
+  hostPublicKey: string;
+  /** Decimal. */
+  keyEpoch: string;
+  intro: string;
+};
 export type SealedVector = {
   id: string;
   hostId: string;
@@ -109,11 +119,15 @@ export type HandshakeFailure = {
   error?: SecureChannelErrorCode;
   closeCode?: number;
   expectTrust?: HostTrust;
+  /** Decimal: the `hostKeyEpoch` the client reports with `expectTrust`. */
+  expectHostKeyEpoch?: string;
   replaceMessage?: { index: number; ciphertext: string };
   hostIdSeenByHost?: string;
   clientVersions?: number[];
-  pinnedHostKey?: string | null;
-  hostIntro?: string;
+  /** Replaces the vector's pin; null means no pin. Epochs are decimal. */
+  pinnedHost?: { publicKey: string; keyEpoch: string } | null;
+  /** Replaces the intro the host sends. */
+  hostIntro?: { intro: string; keyEpoch: string };
   pairedPublicKey?: string | null;
   responderPsk?: string;
   expectedResponderKey?: string;

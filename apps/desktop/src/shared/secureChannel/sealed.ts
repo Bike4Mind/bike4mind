@@ -7,7 +7,7 @@
  *                      ikm  = DH(ephemeral, recipient) || DH(hostStatic, recipient),
  *                      info = "b4m-sealed/1" || hostId || ephemeralPublic || hostPublic || recipientPublic,
  *                      length = 32)
- *   out  = ephemeralPublic || ChaCha20-Poly1305(key, nonce = 12 zero bytes, ad = empty, plaintext)
+ *   out  = ephemeralPublic || AES-256-GCM(key, nonce = 12 zero bytes, ad = empty, plaintext)
  *
  * The zero nonce is safe because every message has a fresh ephemeral key, hence a fresh key.
  * Freshness (`at`) and duplicate (`hostId`, `itemId`) checks belong to the receiver's payload layer.

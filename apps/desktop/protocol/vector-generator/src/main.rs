@@ -6,8 +6,8 @@
 //! cacophony / noise-c vectors passed on the command line are replayed through `snow` before they
 //! are copied in. See ../README.md for the format and how to regenerate.
 
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Key, Nonce};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
@@ -19,8 +19,8 @@ const MAX_RECORD_DATA: usize = 65_518;
 const MAX_NOISE_MESSAGE: usize = 65_535;
 const RECORDS_PER_REKEY: u64 = 65_536;
 const MAX_ENVELOPE: usize = 16 * 1024 * 1024;
-const XX: &str = "Noise_XX_25519_ChaChaPoly_SHA256";
-const XX_PSK3: &str = "Noise_XXpsk3_25519_ChaChaPoly_SHA256";
+const XX: &str = "Noise_XX_25519_AESGCM_SHA256";
+const XX_PSK3: &str = "Noise_XXpsk3_25519_AESGCM_SHA256";
 const HOST_ID: &str = "3f1c2a9e-7b4d-4e8a-9c1f-5a6b7c8d9e0f";
 const OTHER_HOST_ID: &str = "0b7e6d5c-4a3b-4c2d-8e1f-9a8b7c6d5e4f";
 const INLINE_RECORD_LIMIT: usize = 512;
@@ -206,12 +206,12 @@ fn envelope_json(length: usize, index: usize, records: &[Vec<u8>]) -> Value {
 
 fn noise_nonce(counter: u64) -> [u8; 12] {
     let mut nonce = [0u8; 12];
-    nonce[4..].copy_from_slice(&counter.to_le_bytes());
+    nonce[4..].copy_from_slice(&counter.to_be_bytes());
     nonce
 }
 
 fn aead(key: &[u8; 32], counter: u64, ad: &[u8], plaintext: &[u8]) -> Vec<u8> {
-    ChaCha20Poly1305::new(Key::from_slice(key))
+    Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key))
         .encrypt(Nonce::from_slice(&noise_nonce(counter)), Payload { msg: plaintext, aad: ad })
         .expect("aead")
 }
@@ -222,11 +222,13 @@ fn noise_rekey(key: &[u8; 32]) -> [u8; 32] {
     next
 }
 
-fn intro(intro_secret: &[u8; 32], host_id: &str, host_public: &[u8; 32]) -> Vec<u8> {
+fn intro(intro_secret: &[u8; 32], host_id: &str, host_public: &[u8; 32], key_epoch: u64) -> Vec<u8> {
+    assert!(key_epoch >= 1, "key epochs start at 1");
     let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(intro_secret).expect("hmac key");
-    mac.update(b"b4m-intro/1");
+    mac.update(b"b4m-intro/2");
     mac.update(host_id.as_bytes());
     mac.update(host_public);
+    mac.update(&key_epoch.to_be_bytes());
     mac.finalize().into_bytes().to_vec()
 }
 
@@ -339,6 +341,8 @@ struct RelayCase<'a> {
     payloads: [String; 3],
     client_versions: Vec<u32>,
     intro: Option<(&'a str, [u8; 32])>,
+    /// The pinned key's epoch when `intro` is None, else the epoch the host's intro carries.
+    host_key_epoch: u64,
 }
 
 fn relay_prologue(host_id: &str) -> Vec<u8> {
@@ -375,6 +379,7 @@ fn relay_vector(case: &RelayCase) -> Value {
         "hostStaticPublic": hx(&public(&host.static_key)),
         "hostEphemeral": hx(&host.ephemeral),
         "clientVersions": case.client_versions,
+        "hostKeyEpoch": case.host_key_epoch.to_string(),
         "hostVersions": [1],
         "messages": messages_json(&run.messages),
         "handshakeHash": hx(&run.handshake_hash),
@@ -416,7 +421,7 @@ fn main() {
     // Relay handshakes.
     let host_public = public(&key("host/static"));
     let intro_secret = key("intro-secret");
-    let intro_value = intro(&intro_secret, HOST_ID, &host_public);
+    let intro_value = intro(&intro_secret, HOST_ID, &host_public, 1);
     let identity = r#"{"deviceId":"9b2f4c1e-3d5a-4b6c-8d7e-1f2a3b4c5d6e","deviceName":"Vector Phone"}"#.to_string();
     let relay_cases = [
         RelayCase {
@@ -427,6 +432,7 @@ fn main() {
             payloads: [r#"{"v":[1]}"#.into(), r#"{"v":1,"hostName":"Vector Host"}"#.into(), identity.clone()],
             client_versions: vec![1],
             intro: None,
+            host_key_epoch: 1,
         },
         RelayCase {
             id: "relay-introduced",
@@ -435,11 +441,12 @@ fn main() {
             host: "host",
             payloads: [
                 r#"{"v":[1],"introSecretId":"intro-1"}"#.into(),
-                format!(r#"{{"v":1,"hostName":"Vector Host","introSecretId":"intro-1","intro":"{}"}}"#, b64url(&intro_value)),
+                format!(r#"{{"v":1,"hostName":"Vector Host","introSecretId":"intro-1","intro":"{}","keyEpoch":"1"}}"#, b64url(&intro_value)),
                 identity.clone(),
             ],
             client_versions: vec![1],
             intro: Some(("intro-1", intro_secret)),
+            host_key_epoch: 1,
         },
         RelayCase {
             id: "relay-versions",
@@ -449,6 +456,7 @@ fn main() {
             payloads: [r#"{"v":[1,2]}"#.into(), r#"{"v":1,"hostName":"Vector Host"}"#.into(), identity.clone()],
             client_versions: vec![1, 2],
             intro: None,
+            host_key_epoch: 1,
         },
         RelayCase {
             id: "relay-rekey",
@@ -458,6 +466,7 @@ fn main() {
             payloads: [r#"{"v":[1]}"#.into(), r#"{"v":1,"hostName":"Vector Host"}"#.into(), identity.clone()],
             client_versions: vec![1],
             intro: None,
+            host_key_epoch: 1,
         },
     ];
     let relay: Vec<Value> = relay_cases.iter().map(relay_vector).collect();
@@ -549,9 +558,14 @@ fn main() {
     ];
 
     // Intros.
+    let intro_vector = |id: &str, host_id: &str, key_epoch: u64| {
+        json!({ "id": id, "introSecret": hx(&intro_secret), "hostId": host_id, "hostPublicKey": hx(&host_public), "keyEpoch": key_epoch.to_string(), "intro": hx(&intro(&intro_secret, host_id, &host_public, key_epoch)) })
+    };
     let intros = vec![
-        json!({ "id": "intro", "introSecret": hx(&intro_secret), "hostId": HOST_ID, "hostPublicKey": hx(&host_public), "intro": hx(&intro_value) }),
-        json!({ "id": "intro-other-host", "introSecret": hx(&intro_secret), "hostId": OTHER_HOST_ID, "hostPublicKey": hx(&host_public), "intro": hx(&intro(&intro_secret, OTHER_HOST_ID, &host_public)) }),
+        intro_vector("intro", HOST_ID, 1),
+        intro_vector("intro-epoch-2", HOST_ID, 2),
+        intro_vector("intro-max-epoch", HOST_ID, u64::MAX),
+        intro_vector("intro-other-host", OTHER_HOST_ID, 1),
     ];
 
     // Sealed messages.
@@ -585,16 +599,43 @@ fn main() {
     *tampered_message2.last_mut().unwrap() ^= 0x01;
     let mut low_order_message1 = vec![0u8; 32];
     low_order_message1.extend_from_slice(br#"{"v":[1]}"#);
-    let bad_intro = intro(&intro_secret, HOST_ID, &public(&key("impostor/static")));
+    let impostor_public = hx(&public(&key("impostor/static")));
+    let bad_intro = intro(&intro_secret, HOST_ID, &public(&key("impostor/static")), 1);
+    let host_intro = |key_epoch: u64| json!({ "intro": hx(&intro(&intro_secret, HOST_ID, &host_public, key_epoch)), "keyEpoch": key_epoch.to_string() });
+    let pinned_host = |public_key: &str, key_epoch: u64| json!({ "publicKey": public_key, "keyEpoch": key_epoch.to_string() });
+    // Message 2 of relay-introduced with another payload: the host API refuses to write these.
+    let introduced = &relay_cases[1];
+    let introduced_message2 = |payload: String| -> String {
+        let payloads = [introduced.payloads[0].as_bytes(), payload.as_bytes(), introduced.payloads[2].as_bytes()];
+        let run = run_handshake(XX, &relay_prologue(HOST_ID), &party("client"), &party("host"), None, &payloads);
+        hx(&run.messages[1].1)
+    };
+    let introduced_hello = |tail: &str| format!(r#"{{"v":1,"hostName":"Vector Host","introSecretId":"intro-1"{tail}}}"#);
+    let intro_field = format!(r#","intro":"{}""#, b64url(&intro_value));
+    let wire_failure = |id: &str, description: &str, tail: String| {
+        json!({ "id": id, "handshake": "relay-introduced", "description": description, "side": "client", "replaceMessage": { "index": 1, "ciphertext": introduced_message2(introduced_hello(&tail)) }, "error": "handshakeFailed" })
+    };
     let handshake_failures = vec![
         json!({ "id": "relay-tampered-message-2", "handshake": "relay-pinned", "description": "Client reads message 2 with its last byte flipped.", "side": "client", "replaceMessage": { "index": 1, "ciphertext": hx(&tampered_message2) }, "error": "decryptFailed" }),
         json!({ "id": "relay-wrong-host-id", "handshake": "relay-pinned", "description": "Host built for another hostId: prologues differ, so the client cannot read message 2.", "side": "client", "hostIdSeenByHost": OTHER_HOST_ID, "error": "decryptFailed" }),
         json!({ "id": "relay-low-order-ephemeral", "handshake": "relay-pinned", "description": "Message 1 carries the all-zero point as e; the host fails computing ee while writing message 2.", "side": "host", "replaceMessage": { "index": 0, "ciphertext": hx(&low_order_message1) }, "error": "invalidPublicKey" }),
         json!({ "id": "relay-version-mismatch", "handshake": "relay-pinned", "description": "Client offers only version 2.", "side": "host", "clientVersions": [2], "error": "versionMismatch", "closeCode": 4426 }),
-        json!({ "id": "relay-host-unknown", "handshake": "relay-pinned", "description": "Client has no pin and no intro.", "side": "client", "pinnedHostKey": null, "error": "hostRefused" }),
-        json!({ "id": "relay-host-key-changed", "handshake": "relay-pinned", "description": "Client pinned another key for this hostId and has no intro.", "side": "client", "pinnedHostKey": hx(&public(&key("impostor/static"))), "error": "hostKeyChanged" }),
-        json!({ "id": "relay-intro-for-other-key", "handshake": "relay-introduced", "description": "The host presents an intro made for another key.", "side": "client", "hostIntro": hx(&bad_intro), "error": "hostRefused" }),
-        json!({ "id": "relay-intro-replaces-pin", "handshake": "relay-introduced", "description": "Client pinned another key; a valid intro vouches for the presented one.", "side": "client", "pinnedHostKey": hx(&public(&key("impostor/static"))), "expectTrust": "replacedPin" }),
+        json!({ "id": "relay-host-unknown", "handshake": "relay-pinned", "description": "Client has no pin and no intro.", "side": "client", "pinnedHost": null, "error": "hostRefused" }),
+        json!({ "id": "relay-host-key-changed", "handshake": "relay-pinned", "description": "Client pinned another key for this hostId and has no intro.", "side": "client", "pinnedHost": pinned_host(&impostor_public, 1), "error": "hostKeyChanged" }),
+        json!({ "id": "relay-intro-for-other-key", "handshake": "relay-introduced", "description": "The host presents an intro made for another key.", "side": "client", "hostIntro": { "intro": hx(&bad_intro), "keyEpoch": "1" }, "error": "hostRefused" }),
+        json!({ "id": "relay-intro-wrong-epoch", "handshake": "relay-introduced", "description": "The host presents the epoch-1 intro but claims keyEpoch 2.", "side": "client", "hostIntro": { "intro": hx(&intro_value), "keyEpoch": "2" }, "error": "hostRefused" }),
+        json!({ "id": "relay-pin-matches-intro-ignored", "handshake": "relay-introduced", "description": "Client pinned the presented key at epoch 5: trust is pinned and the intro (epoch 1) is ignored.", "side": "client", "pinnedHost": pinned_host(&hx(&host_public), 5), "expectTrust": "pinned", "expectHostKeyEpoch": "5" }),
+        json!({ "id": "relay-intro-newer-epoch-replaces-pin", "handshake": "relay-introduced", "description": "Client pinned another key at epoch 1; a valid intro at epoch 2 vouches for the presented one.", "side": "client", "pinnedHost": pinned_host(&impostor_public, 1), "hostIntro": host_intro(2), "expectTrust": "replacedPin", "expectHostKeyEpoch": "2" }),
+        json!({ "id": "relay-intro-same-epoch-other-key", "handshake": "relay-introduced", "description": "Client pinned another key at epoch 2; a valid intro at the same epoch cannot replace it.", "side": "client", "pinnedHost": pinned_host(&impostor_public, 2), "hostIntro": host_intro(2), "error": "hostKeyChanged" }),
+        json!({ "id": "relay-intro-older-epoch", "handshake": "relay-introduced", "description": "Client pinned another key at epoch 3; a valid intro at epoch 2 cannot replace it.", "side": "client", "pinnedHost": pinned_host(&impostor_public, 3), "hostIntro": host_intro(2), "error": "hostKeyChanged" }),
+        json!({ "id": "relay-pin-at-max-epoch", "handshake": "relay-introduced", "description": "Client pinned another key at epoch 2^64-1; no intro can carry a higher epoch, so the pin cannot be replaced.", "side": "client", "pinnedHost": pinned_host(&impostor_public, u64::MAX), "hostIntro": host_intro(u64::MAX), "error": "hostKeyChanged" }),
+        json!({ "id": "relay-intro-max-epoch", "handshake": "relay-introduced", "description": "Client has no pin; a valid intro at epoch 2^64-1 introduces the key.", "side": "client", "pinnedHost": null, "hostIntro": host_intro(u64::MAX), "expectTrust": "introduced", "expectHostKeyEpoch": u64::MAX.to_string() }),
+        wire_failure("relay-key-epoch-overflow", "Message 2 carries keyEpoch 2^64, one past the largest epoch.", format!(r#"{intro_field},"keyEpoch":"18446744073709551616""#)),
+        wire_failure("relay-key-epoch-zero", "Message 2 carries keyEpoch 0; epochs start at 1.", format!(r#"{intro_field},"keyEpoch":"0""#)),
+        wire_failure("relay-key-epoch-leading-zero", "Message 2 carries keyEpoch \"01\", not a canonical decimal.", format!(r#"{intro_field},"keyEpoch":"01""#)),
+        wire_failure("relay-key-epoch-number", "Message 2 carries keyEpoch as a JSON number, not a string.", format!(r#"{intro_field},"keyEpoch":1"#)),
+        wire_failure("relay-intro-without-key-epoch", "Message 2 carries an intro and no keyEpoch.", intro_field.clone()),
+        wire_failure("relay-key-epoch-without-intro", "Message 2 carries a keyEpoch and no intro.", r#","keyEpoch":"1""#.to_string()),
         json!({ "id": "relay-device-not-paired", "handshake": "relay-pinned", "description": "Host has no key stored for the deviceId.", "side": "host", "pairedPublicKey": null, "error": "deviceRefused", "closeCode": 4403 }),
         json!({ "id": "relay-device-key-mismatch", "handshake": "relay-pinned", "description": "Host stored another key for the deviceId.", "side": "host", "pairedPublicKey": hx(&public(&key("impostor/static"))), "error": "deviceRefused", "closeCode": 4403 }),
         json!({ "id": "pairing-wrong-psk", "handshake": "pairing", "description": "Responder holds another pairing secret: message 3 fails.", "side": "responder", "responderPsk": hx(&key("other-psk")), "error": "decryptFailed" }),
@@ -633,7 +674,7 @@ fn main() {
         "generator": {
             "path": "apps/desktop/protocol/vector-generator",
             "noise": "snow 0.10.3",
-            "cipherIntroSealed": "RustCrypto chacha20poly1305 0.10, hkdf 0.12, hmac 0.12, sha2 0.10, x25519-dalek 2",
+            "cipherIntroSealed": "RustCrypto aes-gcm 0.10, hkdf 0.12, hmac 0.12, sha2 0.10, x25519-dalek 2",
             "keys": "every private key, psk and secret is SHA-256(\"b4m-secure-channel-vectors/1/\" || label)",
         },
         "constants": {

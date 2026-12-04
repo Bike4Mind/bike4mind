@@ -3,25 +3,31 @@
  * `"b4m-relay/1" || 0x00 || hostId`. Payloads are UTF-8 JSON:
  *
  *   1. client -> host  (cleartext, hashed): {v: number[], introSecretId?: string}
- *   2. host -> client  (encrypted):         {v: number, hostName, introSecretId?, intro?: base64url}
+ *   2. host -> client  (encrypted):         {v: number, hostName, introSecretId?, intro?: base64url, keyEpoch?: string}
  *   3. client -> host  (encrypted):         {deviceId, deviceName}
  *
- * The trust checks live here, not with the caller: the client accepts only its pinned host key
- * or one a valid intro vouches for, and the host hands out a channel only for the key it has
- * paired with `deviceId`. Both comparisons are constant-time. Unknown payload fields are ignored
- * so later versions can add them.
+ * `intro` and `keyEpoch` travel together or not at all. `keyEpoch` is the host key's epoch, an
+ * unsigned 64-bit counter starting at 1, as a canonical decimal string ("1".."18446744073709551615");
+ * any other value makes message 2 invalid.
+ *
+ * The trust checks live here, not with the caller: the client accepts its pinned host key, or a
+ * key a valid intro vouches for, replacing a pin only with an intro of a higher epoch than the
+ * pinned one. The host hands out a channel only for the key it has paired with `deviceId`. Key
+ * comparisons are constant-time. Unknown payload fields are ignored so later versions can add them.
  */
 import { z } from 'zod';
 import { SecureChannel } from './channel';
-import { KEY_BYTES, RELAY_PROLOGUE_LABEL, SUPPORTED_CHANNEL_VERSIONS } from './constants';
+import { KEY_BYTES, MAX_KEY_EPOCH, RELAY_PROLOGUE_LABEL, SUPPORTED_CHANNEL_VERSIONS } from './constants';
 import { SecureChannelError } from './errors';
-import { hostIdBytes, verifyIntro } from './intro';
+import { hostIdBytes, isKeyEpoch, verifyIntro } from './intro';
 import { HandshakeState } from './noise';
 import { concatBytes, constantTimeEqual, utf8 } from './primitives';
 
 const MAX_NAME_LENGTH = 256;
 const MAX_ID_LENGTH = 128;
 const BASE64URL_32_BYTES = /^[A-Za-z0-9_-]{43}$/;
+/** A canonical decimal of at most 20 digits, no sign or leading zero; the range check is separate. */
+const CANONICAL_EPOCH = /^[1-9][0-9]{0,19}$/;
 
 const versionSchema = z.number().int().min(1).max(0xffff);
 const idSchema = z.string().min(1).max(MAX_ID_LENGTH);
@@ -31,17 +37,22 @@ const clientHelloSchema = z.object({
   v: z.array(versionSchema).min(1).max(16),
   introSecretId: idSchema.optional(),
 });
-const hostHelloSchema = z.object({
-  v: versionSchema,
-  hostName: nameSchema,
-  introSecretId: idSchema.optional(),
-  intro: z
-    .string()
-    .regex(BASE64URL_32_BYTES)
-    // The last character carries 2 padding bits; refuse non-zero ones so every platform decodes alike.
-    .refine(value => Buffer.from(value, 'base64url').toString('base64url') === value)
-    .optional(),
-});
+// One refine, not regex + refine: zod may run a refine after a failed regex, and BigInt() throws.
+const keyEpochSchema = z.string().refine(value => CANONICAL_EPOCH.test(value) && BigInt(value) <= MAX_KEY_EPOCH);
+const hostHelloSchema = z
+  .object({
+    v: versionSchema,
+    hostName: nameSchema,
+    introSecretId: idSchema.optional(),
+    intro: z
+      .string()
+      .regex(BASE64URL_32_BYTES)
+      // The last character carries 2 padding bits; refuse non-zero ones so every platform decodes alike.
+      .refine(value => Buffer.from(value, 'base64url').toString('base64url') === value)
+      .optional(),
+    keyEpoch: keyEpochSchema.optional(),
+  })
+  .refine(hello => (hello.intro === undefined) === (hello.keyEpoch === undefined));
 const clientIdentitySchema = z.object({
   deviceId: idSchema,
   deviceName: nameSchema,
@@ -92,16 +103,25 @@ function failClosed<T>(handshake: HandshakeState, step: () => T): T {
   }
 }
 
-/** How the client came to trust the host key. `replacedPin`: a valid intro vouched for a key other than the pinned one. */
+/**
+ * How the client came to trust the host key. `replacedPin`: a valid intro of a higher epoch than
+ * the pin vouched for a key other than the pinned one.
+ */
 export type HostTrust = 'pinned' | 'introduced' | 'replacedPin';
+
+/** A pinned host key and its epoch (1..2^64-1). */
+export type PinnedHost = { publicKey: Uint8Array; keyEpoch: bigint };
+
+/** The intro a host stored for a device, with the epoch of the host key it was made for. */
+export type HostIntro = { intro: Uint8Array; keyEpoch: bigint };
 
 export type RelayClientOptions = {
   hostId: string;
   staticPrivateKey: Uint8Array;
   deviceId: string;
   deviceName: string;
-  /** The host key pinned for `hostId`, if any. */
-  pinnedHostKey?: Uint8Array;
+  /** The host key pinned for `hostId`, with its epoch, if any. */
+  pinnedHost?: PinnedHost;
   /**
    * Its id is sent in message 1's cleartext whenever given, and only then. When to pass it is
    * the caller's policy, not this module's.
@@ -118,6 +138,8 @@ export type RelayClientResult = {
   hostName: string;
   /** The authenticated host key: the caller pins it when `trust` is not `pinned`. */
   hostStaticKey: Uint8Array;
+  /** The epoch to pin with `hostStaticKey`: the pinned one for `pinned`, the intro's otherwise. */
+  hostKeyEpoch: bigint;
   trust: HostTrust;
 };
 
@@ -130,8 +152,9 @@ export class RelayClientHandshake {
   constructor(options: RelayClientOptions) {
     this.options = options;
     this.versions = options.versions ?? SUPPORTED_CHANNEL_VERSIONS;
-    if (options.pinnedHostKey && options.pinnedHostKey.byteLength !== KEY_BYTES) {
-      throw new TypeError('pinnedHostKey must be 32 bytes');
+    if (options.pinnedHost) {
+      if (options.pinnedHost.publicKey.byteLength !== KEY_BYTES) throw new TypeError('pinnedHost key must be 32 bytes');
+      if (!isKeyEpoch(options.pinnedHost.keyEpoch)) throw new TypeError('pinnedHost keyEpoch must be in 1..2^64-1');
     }
     this.handshake = new HandshakeState({
       pattern: 'XX',
@@ -157,14 +180,22 @@ export class RelayClientHandshake {
       if (!this.versions.includes(hello.v)) throw new SecureChannelError('versionMismatch');
       const hostStaticKey = this.handshake.getRemoteStaticKey();
       if (!hostStaticKey) throw new SecureChannelError('handshakeFailed');
-      const trust = this.decideTrust(hostStaticKey, hello);
+      const { trust, hostKeyEpoch } = this.decideTrust(hostStaticKey, hello);
       const identity: ClientIdentityPayload = {
         deviceId: this.options.deviceId,
         deviceName: this.options.deviceName,
       };
       const reply = this.handshake.writeMessage(encodePayload(identity));
       const channel = new SecureChannel(this.handshake.takeTransportCiphers());
-      return { message: reply, channel, version: hello.v, hostName: hello.hostName, hostStaticKey, trust };
+      return {
+        message: reply,
+        channel,
+        version: hello.v,
+        hostName: hello.hostName,
+        hostStaticKey,
+        hostKeyEpoch,
+        trust,
+      };
     });
   }
 
@@ -174,16 +205,29 @@ export class RelayClientHandshake {
     this.handshake.destroy();
   }
 
-  private decideTrust(hostStaticKey: Uint8Array, hello: HostHelloPayload): HostTrust {
-    const { pinnedHostKey, intro } = this.options;
-    if (pinnedHostKey && constantTimeEqual(pinnedHostKey, hostStaticKey)) return 'pinned';
-    const introValid =
-      intro !== undefined &&
-      hello.intro !== undefined &&
-      hello.introSecretId === intro.introSecretId &&
-      verifyIntro(intro.introSecret, this.options.hostId, hostStaticKey, Buffer.from(hello.intro, 'base64url'));
-    if (introValid) return pinnedHostKey ? 'replacedPin' : 'introduced';
-    throw new SecureChannelError(pinnedHostKey ? 'hostKeyChanged' : 'hostRefused');
+  private decideTrust(hostStaticKey: Uint8Array, hello: HostHelloPayload): { trust: HostTrust; hostKeyEpoch: bigint } {
+    const { pinnedHost } = this.options;
+    if (pinnedHost && constantTimeEqual(pinnedHost.publicKey, hostStaticKey)) {
+      return { trust: 'pinned', hostKeyEpoch: pinnedHost.keyEpoch };
+    }
+    const introEpoch = this.vouchedEpoch(hostStaticKey, hello);
+    if (!pinnedHost) {
+      if (introEpoch === null) throw new SecureChannelError('hostRefused');
+      return { trust: 'introduced', hostKeyEpoch: introEpoch };
+    }
+    // A pin is replaced only by a strictly newer epoch, so a pin at 2^64-1 is never replaced.
+    if (introEpoch === null || introEpoch <= pinnedHost.keyEpoch) throw new SecureChannelError('hostKeyChanged');
+    return { trust: 'replacedPin', hostKeyEpoch: introEpoch };
+  }
+
+  /** The epoch a valid intro in `hello` vouches for `hostStaticKey` at, or null when there is none. */
+  private vouchedEpoch(hostStaticKey: Uint8Array, hello: HostHelloPayload): bigint | null {
+    const { intro } = this.options;
+    if (intro === undefined || hello.intro === undefined || hello.keyEpoch === undefined) return null;
+    if (hello.introSecretId !== intro.introSecretId) return null;
+    const keyEpoch = BigInt(hello.keyEpoch);
+    const presented = Buffer.from(hello.intro, 'base64url');
+    return verifyIntro(intro.introSecret, this.options.hostId, hostStaticKey, keyEpoch, presented) ? keyEpoch : null;
   }
 
   private advance(expected: typeof this.step, next: typeof this.step): void {
@@ -253,17 +297,21 @@ export class RelayHostHandshake {
     });
   }
 
-  /** Message 2. `intro` is the stored intro for the requested `introSecretId`, when the host has one. */
-  writeHostHello(intro?: Uint8Array): Uint8Array {
+  /**
+   * Message 2. `intro` is the stored intro for the requested `introSecretId`, with the epoch of the
+   * host key it was made for, when the host has one.
+   */
+  writeHostHello(intro?: HostIntro): Uint8Array {
     this.advance('hostHello', 'identity');
     return failClosed(this.handshake, () => {
       const payload: HostHelloPayload = { v: this.version, hostName: this.options.hostName };
       if (intro !== undefined) {
-        if (this.introSecretId === undefined || intro.byteLength !== KEY_BYTES) {
+        if (this.introSecretId === undefined || intro.intro.byteLength !== KEY_BYTES || !isKeyEpoch(intro.keyEpoch)) {
           throw new SecureChannelError('handshakeFailed');
         }
         payload.introSecretId = this.introSecretId;
-        payload.intro = Buffer.from(intro).toString('base64url');
+        payload.intro = Buffer.from(intro.intro).toString('base64url');
+        payload.keyEpoch = intro.keyEpoch.toString();
       }
       return this.handshake.writeMessage(encodePayload(payload));
     });

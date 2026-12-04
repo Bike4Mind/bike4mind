@@ -1,6 +1,6 @@
 /**
  * The Noise Protocol Framework (revision 34) state objects, for the two patterns this channel
- * uses: `XX` and `XXpsk3` over 25519 / ChaChaPoly / SHA256. Section numbers below are the
+ * uses: `XX` and `XXpsk3` over 25519 / AESGCM / SHA256. Section numbers below are the
  * spec's. Deliberately not general: no other pattern, DH, cipher or hash can be configured.
  */
 import {
