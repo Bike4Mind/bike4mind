@@ -303,6 +303,92 @@ describe('verifyJwtPayload', () => {
     expect((user as { oauthGrant?: unknown }).oauthGrant).toBeUndefined();
   });
 
+  describe('session client', () => {
+    const liveSession = (clientId?: string | null) => ({
+      userId: 'user-1',
+      impersonatedBy: null,
+      expiresAt: new Date(Date.now() + 60_000),
+      ...(clientId === undefined ? {} : { clientId }),
+    });
+    const clientIdOf = (done: ReturnType<typeof vi.fn>) => (done.mock.calls[0][1] as { clientId?: unknown }).clientId;
+
+    beforeEach(() => {
+      mockFindById.mockResolvedValue({ id: 'user-1', tokenVersion: 0, isSystem: false });
+    });
+
+    it('surfaces the OAuth client the session was issued to', async () => {
+      mockFindSession.mockResolvedValue(liveSession('b4m-desktop'));
+      const done = vi.fn();
+
+      await verifyJwtPayload({ id: 'user-1', sid: 'sid-1', tokenVersion: 0 }, done);
+
+      expect(clientIdOf(done)).toBe('b4m-desktop');
+    });
+
+    it.each([
+      ['a null client', null],
+      ['no client field (a session issued before the field existed)', undefined],
+    ])('sets null for a session with %s', async (_label, clientId) => {
+      mockFindSession.mockResolvedValue(liveSession(clientId));
+      const done = vi.fn();
+
+      await verifyJwtPayload({ id: 'user-1', sid: 'sid-1', tokenVersion: 0 }, done);
+
+      expect(clientIdOf(done)).toBeNull();
+    });
+
+    it('sets null for a token without a sid, without reading any session', async () => {
+      const done = vi.fn();
+
+      await verifyJwtPayload({ id: 'user-1', tokenVersion: 0 }, done);
+
+      expect(clientIdOf(done)).toBeNull();
+      expect(mockFindSession).not.toHaveBeenCalled();
+    });
+
+    it('takes the client from the session row, never from a client claim in the token', async () => {
+      mockFindSession.mockResolvedValue(liveSession('b4m-desktop'));
+      const done = vi.fn();
+
+      await verifyJwtPayload(
+        { id: 'user-1', sid: 'sid-1', tokenVersion: 0, kind: 'oauth', client_id: 'b4m-host', scope: 'openid' },
+        done
+      );
+
+      expect(clientIdOf(done)).toBe('b4m-desktop');
+    });
+
+    it('surfaces the session client on an impersonated session', async () => {
+      mockFindById.mockResolvedValue({ id: 'customer-1', tokenVersion: 0, isSystem: false });
+      mockFindSession.mockResolvedValue({
+        userId: 'customer-1',
+        impersonatedBy: 'admin-9',
+        expiresAt: new Date(Date.now() + 60_000),
+        impersonationExpiresAt: new Date(Date.now() + 60_000),
+        clientId: 'b4m-desktop',
+      });
+      const done = vi.fn();
+
+      await verifyJwtPayload(
+        { id: 'customer-1', sid: 'support-sid', tokenVersion: 0, impersonatedBy: 'admin-9' },
+        done
+      );
+
+      expect(done).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({ impersonatedBy: 'admin-9', clientId: 'b4m-desktop' })
+      );
+    });
+
+    it('takes no client from a token claim when there is no session', async () => {
+      const done = vi.fn();
+
+      await verifyJwtPayload({ id: 'user-1', tokenVersion: 0, kind: 'oauth', client_id: 'b4m-host' }, done);
+
+      expect(clientIdOf(done)).toBeNull();
+    });
+  });
+
   describe('pending sign-in origin', () => {
     const origin = { signInStrategy: 'google', signInVia: 'oauth' };
 
