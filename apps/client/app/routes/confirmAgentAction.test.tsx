@@ -5,6 +5,7 @@ import { getThemeConfig } from '@client/app/utils/themes';
 
 const m = vi.hoisted(() => ({
   navigate: vi.fn(),
+  id: 'abc',
   user: { id: 'u1' } as { id: string } | null,
   query: {} as Record<string, unknown>,
   mutate: vi.fn(),
@@ -13,7 +14,7 @@ const m = vi.hoisted(() => ({
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => m.navigate,
-  useParams: () => ({ id: 'abc' }),
+  useParams: () => ({ id: m.id }),
 }));
 vi.mock('../contexts/UserContext', () => ({ useUser: () => ({ currentUser: m.user }) }));
 vi.mock('../hooks/data/mcpConfirmations', () => ({
@@ -43,6 +44,7 @@ const action = (overrides: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.id = 'abc';
   m.user = { id: 'u1' };
   m.query = { isPending: false, isError: false, data: action() };
   m.decide = {};
@@ -171,6 +173,18 @@ describe('ConfirmAgentActionPage', () => {
     expect(m.navigate).toHaveBeenCalledWith({
       to: '/login',
       search: { redirectTo: '/confirm/agent-action/abc' },
+      replace: true,
+    });
+  });
+
+  // A route param is decoded, so a crafted confirm link can carry `/`, `?` and `..` into the id.
+  it('encodes a crafted id in the path it sends a signed-out visitor back to', () => {
+    m.id = '../../../api/x?';
+    m.user = null;
+    renderPage();
+    expect(m.navigate).toHaveBeenCalledWith({
+      to: '/login',
+      search: { redirectTo: '/confirm/agent-action/..%2F..%2F..%2Fapi%2Fx%3F' },
       replace: true,
     });
   });
