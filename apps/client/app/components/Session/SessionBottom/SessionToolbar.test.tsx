@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
@@ -58,14 +58,25 @@ vi.mock('@client/app/components/Session/VoiceSessionModal/VoiceInlineIndicator',
   VoiceControlsStrip: () => null,
   VOICE_DEBUG_STATE: false,
 }));
-vi.mock('@client/app/components/Session/ConversationalVoice/ConversationalVoiceButton', () => ({
-  default: () => <div data-testid="conversational-voice-btn" />,
-}));
+// Like the real button: nothing while a call is up.
+vi.mock('@client/app/components/Session/ConversationalVoice/ConversationalVoiceButton', async () => {
+  const voice = await vi.importActual<
+    typeof import('@client/app/components/Session/ConversationalVoice/useConversationalVoice')
+  >('@client/app/components/Session/ConversationalVoice/useConversationalVoice');
+  const ConversationalVoiceButtonStub = () =>
+    voice.useConversationalVoiceStore(s => voice.isCallActivePhase(s.phase)) ? null : (
+      <div data-testid="conversational-voice-btn" />
+    );
+  return { default: ConversationalVoiceButtonStub };
+});
+vi.mock('@client/app/hooks/data/useModelInfo', () => ({ useModelInfo: () => ({ data: [] }) }));
 
 import { SessionToolbar, appendTranscript } from './SessionToolbar';
 import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { act } from '@testing-library/react';
+
+const initialVoiceState = useConversationalVoiceStore.getState();
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const Wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -121,7 +132,7 @@ beforeEach(() => {
   mocks.voiceRecordingStarts.length = 0;
   mocks.rowCompact = false;
   baseProps.onVoiceSendBlocked.mockClear();
-  useConversationalVoiceStore.setState({ phase: 'idle' });
+  useConversationalVoiceStore.setState(initialVoiceState, true);
 });
 
 describe('SessionToolbar - narrow pane layout', () => {
@@ -202,12 +213,63 @@ describe('SessionToolbar - voice pill in a collapsed row or on phones', () => {
 });
 
 describe('SessionToolbar - voice call', () => {
-  it('hides dictation while a Voice v2 call is up, leaving the call controls', () => {
-    render(<SessionToolbar {...baseProps} />, { wrapper: Wrapper });
-    expect(screen.getByTestId('voice-record-btn')).toBeInTheDocument();
-    act(() => useConversationalVoiceStore.setState({ phase: 'connected' }));
+  it('shows the call bar instead of the action row while a call is connected', () => {
+    useConversationalVoiceStore.setState({ phase: 'connected', connectedAt: Date.now() });
+    render(<SessionToolbar {...baseProps} chatInputValue="" />, { wrapper: Wrapper });
+    expect(screen.getByTestId('voice-call-bar')).toBeInTheDocument();
+    expect(screen.queryByTestId('send-message-btn')).toBeNull();
+    expect(screen.queryByTestId('conversational-voice-btn')).toBeNull();
     expect(screen.queryByTestId('voice-record-btn')).toBeNull();
+    expect(screen.getByTestId('ai-settings-row')).not.toBeVisible();
+  });
+
+  it('keeps the Send button and Optimize out of the row while a call has text', () => {
+    useConversationalVoiceStore.setState({ phase: 'connected', connectedAt: Date.now() });
+    render(<SessionToolbar {...baseProps} chatInputValue="draft" />, { wrapper: Wrapper });
+    expect(screen.queryByTestId('send-message-btn')).toBeNull();
+    expect(screen.queryByTestId('rephrase-btn')).toBeNull();
+    expect(screen.getByTestId('voice-call-send-btn')).toBeInTheDocument();
+  });
+
+  it('Send in the bar pushes the composer text into the call and clears it', () => {
+    const sendText = vi.fn().mockReturnValue(true);
+    const setChatInputValue = vi.fn();
+    useConversationalVoiceStore.setState({ phase: 'connected', connectedAt: Date.now(), sendText });
+    render(
+      <SessionToolbar {...baseProps} chatInputValue="Also break out APAC" setChatInputValue={setChatInputValue} />,
+      {
+        wrapper: Wrapper,
+      }
+    );
+    fireEvent.click(screen.getByTestId('voice-call-send-btn'));
+    expect(sendText).toHaveBeenCalledWith('Also break out APAC');
+    expect(setChatInputValue).toHaveBeenCalledWith('');
+  });
+
+  it('sends into the call while the agent is still answering', () => {
+    const sendText = vi.fn().mockReturnValue(true);
+    useConversationalVoiceStore.setState({ phase: 'connected', connectedAt: Date.now(), sendText });
+    render(
+      <SessionToolbar {...baseProps} chatInputValue="APAC too" sendBlockedReason="generating" shouldShowStopButton />,
+      { wrapper: Wrapper }
+    );
+    expect(screen.getByTestId('voice-call-state')).toHaveTextContent('Thinking');
+    fireEvent.click(screen.getByTestId('voice-call-send-btn'));
+    expect(sendText).toHaveBeenCalledWith('APAC too');
+  });
+
+  it('keeps the bar up after a drop so the user can call again', () => {
+    useConversationalVoiceStore.setState({ phase: 'ended', dropped: true });
+    render(<SessionToolbar {...baseProps} chatInputValue="" />, { wrapper: Wrapper });
+    expect(screen.getByTestId('voice-call-bar')).toHaveAttribute('data-kind', 'dropped');
+  });
+
+  it('gives the row back once the call ends normally', () => {
+    useConversationalVoiceStore.setState({ phase: 'ended', dropped: false });
+    render(<SessionToolbar {...baseProps} chatInputValue="" />, { wrapper: Wrapper });
+    expect(screen.queryByTestId('voice-call-bar')).toBeNull();
     expect(screen.getByTestId('conversational-voice-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('voice-record-btn')).toBeInTheDocument();
   });
 });
 
