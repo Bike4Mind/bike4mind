@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import com.bike4mind.kit.artifacts.ArtifactError
 import com.bike4mind.kit.sessions.SessionSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -168,5 +169,40 @@ class SessionListBodyTest {
         show(SessionListState())
         compose.onNodeWithTag("sessions-skeleton").assertDoesNotExist()
         compose.onNodeWithTag("sessions-error").assertDoesNotExist()
+    }
+
+    @Test
+    fun aFailureRetryingCannotFixOffersNoTryAgain() {
+        show(SessionListState(loadFailed = true, failedOnFirstPage = true, loadError = ArtifactError.NotFound))
+        compose.onNodeWithTag("sessions-error").assertIsDisplayed()
+        compose.onNodeWithTag("sessions-retry-btn").assertDoesNotExist()
+        compose.onNodeWithText("Check your connection and try again.").assertDoesNotExist()
+    }
+
+    @Test
+    fun aServerFailureOffersTryAgainWithoutBlamingTheConnection() {
+        show(SessionListState(loadFailed = true, failedOnFirstPage = true, loadError = ArtifactError.Server(500)))
+        compose.onNodeWithTag("sessions-retry-btn").assertIsDisplayed()
+        compose.onNodeWithText("Check your connection and try again.").assertDoesNotExist()
+    }
+
+    @Test
+    fun anInlineFailureRetryingCannotFixOffersNoTryAgain() {
+        show(SessionListState(sessions = sessions, loadFailed = true, failedOnFirstPage = true, loadError = ArtifactError.Unreadable))
+        compose.onNodeWithTag("sessions-error-inline").assertIsDisplayed()
+        compose.onNodeWithTag("sessions-retry-btn").assertDoesNotExist()
+    }
+
+    @Test
+    fun theFullHeightNoticesDropTheDefaultModelRow() {
+        show(SessionListState(loadFailed = true, failedOnFirstPage = true, defaultModel = "claude-sonnet-4"))
+        compose.onNodeWithText("Default model: claude-sonnet-4").assertDoesNotExist()
+        compose.onNodeWithTag("sessions-retry-btn").assertIsDisplayed()
+    }
+
+    @Test
+    fun anEmptyPageWithMoreToComeIsNotTheEmptyState() {
+        show(SessionListState(loaded = true, nextCursor = "next"))
+        compose.onNodeWithTag("sessions-empty").assertDoesNotExist()
     }
 }
