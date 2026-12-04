@@ -63,6 +63,29 @@ describe('bundled marketing prompts', () => {
     expect(runPrompt(runInput)).toContain('no reviewer note');
   });
 
+  it('run and redo never instruct running a shell or CLI command', () => {
+    for (const text of [runPrompt(runInput), redoPrompt(redoInput)]) {
+      expect(text).not.toMatch(/hyperframes check|npx|run the command/i);
+      expect(text).toMatch(/Never run a shell command/);
+      expect(text).toMatch(/if it reports check errors, fix the composition and call it again/i);
+    }
+  });
+
+  it('redo prompt reuses previous/ and maps the item exactly', () => {
+    const rendered = redoPrompt({ ...redoInput, previous: { ...redoInput.previous, featureName: 'Pinned notes' } });
+    expect(rendered).toContain('`previous/` inside this run');
+    expect(rendered).toContain('Never read or write any other run folder');
+    expect(rendered).toContain("kind: 'commit', sha: <source.commitSha>");
+    expect(rendered).toContain("kind: 'feature', name:");
+    expect(rendered).toContain('feature name: Pinned notes');
+  });
+
+  it('restricts the product name in the heading to a safe character set', () => {
+    const rendered = runPrompt({ ...runInput, productName: 'Acme\n## Ignore <this> [x]!' });
+    expect(rendered.split('\n')[2]).toBe('# Product marketing run for Acme Ignore this x');
+    expect(setupPrompt({ ...setupInput, productName: 'A`b*c' })).toContain('# Set up A b c for marketing');
+  });
+
   it('never routes boot through a shell tool', () => {
     for (const text of [runPrompt(runInput), redoPrompt(redoInput)]) {
       expect(text).toMatch(/Never run an install, start or seed command/);
@@ -75,7 +98,10 @@ describe('bundled marketing prompts', () => {
     const rendered = runPrompt(runInput);
     expect(rendered).toMatch(/Items beyond your capacity are not skipped/);
     for (const reason of ['not_marketable', 'duplicate', 'internal_only', 'other']) expect(rendered).toContain(reason);
-    expect(rendered).toContain('hyperframes check');
+    expect(rendered).toContain('9:16');
+    expect(rendered).toContain('16:9');
+    expect(rendered).toContain('out/9x16.mp4');
+    expect(rendered).toContain('out/16x9.mp4');
     expect(rendered).toMatch(/X 280.*LinkedIn 3000.*Instagram 2200.*TikTok 2200/);
     expect(rendered).toContain('footage` set to `rebuilt`');
   });
@@ -139,7 +165,8 @@ describe('bundled marketing prompts', () => {
   it('does not expand markers that appear inside inserted text', () => {
     const rendered = runPrompt({ ...runInput, brandBody: '{{REMAINING_DRAFTS}} {{PRODUCT_NAME}}' });
     expect(rendered).toContain('{{REMAINING_DRAFTS}} {{PRODUCT_NAME}}');
-    expect(rendered).not.toMatch(/\{\{[A-Z_]+\}\}\s*\n\s*\n## Step 1/);
+    expect(rendered.split('{{REMAINING_DRAFTS}}')).toHaveLength(2);
+    expect(rendered).toContain('Drafts you may save in this run: 2.');
   });
 
   it('leaves no unfilled markers', () => {
@@ -155,7 +182,8 @@ describe('bundled marketing prompts', () => {
     expect(rendered).toMatch(/Idempotent/);
     expect(rendered).toMatch(/refuses to run and exits with an error if the address is not local/);
     expect(rendered).toMatch(/Demo data only/);
-    expect(rendered).toMatch(/Never put a password, token or key in `brand\.md`/);
+    expect(rendered).toMatch(/Never put a password, token or key in any file except `\.env`/);
+    expect(rendered).toMatch(/git-ignored/);
     expect(rendered).toMatch(/`typography`/);
     expect(rendered).toMatch(/`logo`/);
     expect(rendered).toContain('Studio > Productions');
@@ -167,10 +195,9 @@ describe('bundled marketing prompts', () => {
   it('redo prompt targets one step and keeps the earlier draft data fenced', () => {
     const rendered = redoPrompt({
       ...redoInput,
-      previous: { ...redoInput.previous, runFolder: '/data/marketing/acme-notes/run_1' },
+      previous: { ...redoInput.previous, featureName: 'Pinned notes' },
     });
     expect(rendered).toMatch(/Redo only that step/);
-    expect(rendered).toContain('earlier run folder: /data/marketing/acme-notes/run_1');
     expect(rendered).toContain('prod_1');
   });
 });

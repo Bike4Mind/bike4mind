@@ -5,7 +5,7 @@ Adapted from brag (MIT); see BRAG-LICENSE.txt.
 This is the one interactive session in the marketing flow: ask the user whenever you are missing something. Later runs are unattended and depend on what you prepare here. The project root is {{ROOT}}.
 
 Hard rules:
-- Never put a password, token or key in `brand.md`, in the seed script or in any file you write. Credentials live in the project's `.env` file, and the brand file names only the variables.
+- Never put a password, token or key in any file except `.env`, and never in `brand.md` or the seed script. Credentials live in the project's `.env` file, and the brand file names only the variables. Make sure `.env` is git-ignored; if it is not, add it to the ignore file (that edit shows an approval card).
 - This session has no pre-approved commands: every shell or background command you run shows the user an approval card, so say what a command does before you run it.
 - Capture targets only the local app (localhost, 127.0.0.1, [::1] or *.localhost).
 - No music files. A music bed may only come from the `generate_music` tool; the default is no music.

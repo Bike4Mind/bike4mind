@@ -28,7 +28,7 @@ export type RedoPromptInput = {
     title: string;
     angle: string;
     source: Readonly<Record<string, unknown>>;
-    runFolder?: string;
+    featureName?: string;
   };
   note: string;
   runFolder?: string;
@@ -68,6 +68,15 @@ function inline(text: string, limit = MAX_FIELD_CHARS): string {
   return printable.join('').trim().slice(0, limit);
 }
 
+/** A heading-safe product name: letters, digits, space, dot, underscore and dash only. */
+function headingName(text: string): string {
+  return text
+    .replace(/[^A-Za-z0-9 ._-]/g, ' ')
+    .replace(/ {2,}/g, ' ')
+    .trim()
+    .slice(0, MAX_NAME_CHARS);
+}
+
 function runFolderSentence(runFolder: string | undefined): string {
   return runFolder ? `, which is ${inline(runFolder, 500)}` : '';
 }
@@ -81,7 +90,7 @@ function draftCapacityLine(didYouKnowLeft: boolean): string {
 export function runPrompt(input: RunPromptInput): string {
   const remaining = Math.max(0, Math.floor(input.remainingDrafts));
   return fill(runTemplate, {
-    PRODUCT_NAME: inline(input.productName, MAX_NAME_CHARS),
+    PRODUCT_NAME: headingName(input.productName),
     REMAINING_DRAFTS: String(remaining),
     DID_YOU_KNOW_SENTENCE: draftCapacityLine(input.didYouKnowLeft),
     BRAND_BLOCK: fenced(BRAND_FENCE, input.brandBody),
@@ -99,10 +108,12 @@ export function redoPrompt(input: RedoPromptInput): string {
     `title: ${inline(previous.title)}`,
     `angle: ${inline(previous.angle)}`,
     `source: ${inline(JSON.stringify(previous.source), 500)}`,
-    previous.runFolder ? `earlier run folder: ${inline(previous.runFolder, 500)}` : 'earlier run folder: not kept',
-  ].join('\n');
+    previous.featureName ? `feature name: ${inline(previous.featureName)}` : undefined,
+  ]
+    .filter((line): line is string => line !== undefined)
+    .join('\n');
   return fill(redoTemplate, {
-    PRODUCT_NAME: inline(input.productName, MAX_NAME_CHARS),
+    PRODUCT_NAME: headingName(input.productName),
     PREVIOUS_BLOCK: fenced(PREVIOUS_FENCE, earlier),
     NOTE_BLOCK: fenced(NOTE_FENCE, input.note),
     RUN_FOLDER_SENTENCE: runFolderSentence(input.runFolder),
@@ -112,7 +123,7 @@ export function redoPrompt(input: RedoPromptInput): string {
 export function setupPrompt(input: SetupPromptInput): string {
   const problems = input.toolchainProblems.map(problem => `- ${inline(problem, 400)}`);
   return fill(setupTemplate, {
-    PRODUCT_LABEL: input.productName ? inline(input.productName, MAX_NAME_CHARS) : 'this product',
+    PRODUCT_LABEL: input.productName ? headingName(input.productName) : 'this product',
     ROOT: inline(input.root, 500),
     TOOLCHAIN_BLOCK: problems.length > 0 ? problems.join('\n') : '- None found.',
   });
