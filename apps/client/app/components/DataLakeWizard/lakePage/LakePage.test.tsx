@@ -28,8 +28,8 @@ vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
 vi.mock('@client/app/components/NotFound', () => ({ default: () => <div data-testid="notfound-page" /> }));
 // The file browser and chat button have their own suites; here only their mounting matters.
 vi.mock('../DataLakeViewer', () => ({
-  default: ({ canManage }: { canManage?: boolean }) => (
-    <div data-testid="lake-page-viewer" data-can-manage={String(!!canManage)} />
+  default: ({ canManage, showHeader }: { canManage?: boolean; showHeader?: boolean }) => (
+    <div data-testid="lake-page-viewer" data-can-manage={String(!!canManage)} data-show-header={String(showHeader)} />
   ),
 }));
 vi.mock('@client/app/components/datalake/StartLakeChatButton', () => ({
@@ -232,6 +232,7 @@ describe('LakePage', () => {
     expect(await screen.findByTestId('lake-page-tab-knows')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('lake-page-tab-decisions')).toBeInTheDocument();
     expect(screen.getByTestId('lake-page-viewer')).toHaveAttribute('data-can-manage', 'true');
+    expect(screen.getByTestId('lake-page-viewer')).toHaveAttribute('data-show-header', 'false');
   });
 
   it('keeps the decisions tab after the last pending proposal is decided and the lake refetches', async () => {
