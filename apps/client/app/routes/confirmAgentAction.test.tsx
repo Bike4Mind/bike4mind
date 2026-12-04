@@ -84,10 +84,66 @@ describe('ConfirmAgentActionPage', () => {
     });
   });
 
+  const failedLoad = (status: number | undefined, data: Record<string, unknown> = {}) => ({
+    isPending: false,
+    isError: true,
+    data: undefined,
+    refetch: vi.fn(),
+    error: { response: status === undefined ? undefined : { status, data } },
+  });
+
   it('shows not-found for a 404', () => {
-    m.query = { isPending: false, isError: true, data: undefined };
+    m.query = failedLoad(404);
     renderPage();
     expect(screen.getByTestId('confirm-agent-action-not-found')).toBeTruthy();
+    expect(screen.queryByTestId('confirm-agent-action-retry-btn')).toBeNull();
+  });
+
+  it.each([
+    ['a server error', 500],
+    ['a rate limit', 429],
+    ['a network failure', undefined],
+  ])('offers a retry, not not-found, for %s', (_, status) => {
+    const query = failedLoad(status);
+    m.query = query;
+    renderPage();
+    expect(screen.getByTestId('confirm-agent-action-load-error')).toBeTruthy();
+    expect(screen.queryByTestId('confirm-agent-action-not-found')).toBeNull();
+    fireEvent.click(screen.getByTestId('confirm-agent-action-retry-btn'));
+    expect(query.refetch).toHaveBeenCalled();
+  });
+
+  it('routes to the policy interstitial when the read needs policies accepted first', () => {
+    m.query = failedLoad(403, { policyAcceptanceRequired: true });
+    renderPage();
+    expect(screen.getByTestId('confirm-agent-action-policy-required')).toBeTruthy();
+    expect(m.navigate).toHaveBeenCalledWith({
+      to: '/accept-policies',
+      search: { redirectTo: '/confirm/agent-action/abc' },
+    });
+  });
+
+  it.each(['unpublish', 'unpublishStored'])('explains %s as a removal, with no widening arrow', operation => {
+    m.query = {
+      isPending: false,
+      isError: false,
+      data: action({ operation, summary: { title: 'Launch notes', from: 'organization', to: 'organization' } }),
+    };
+    renderPage();
+    expect(screen.getByTestId('confirm-agent-action-pending').textContent).toContain('Taking a page down');
+    expect(screen.getByTestId('confirm-agent-action-pending').textContent).not.toContain('more people');
+    expect(screen.queryByLabelText('becomes')).toBeNull();
+    expect(screen.getByTestId('confirm-agent-action-audience').textContent).toBe('Team');
+  });
+
+  it('shows no arrow when the audience does not change', () => {
+    m.query = {
+      isPending: false,
+      isError: false,
+      data: action({ summary: { title: 'x', from: 'public', to: 'public' } }),
+    };
+    renderPage();
+    expect(screen.queryByLabelText('becomes')).toBeNull();
   });
 
   it.each(['approved', 'declined', 'expired', 'withdrawn', 'executing'])(

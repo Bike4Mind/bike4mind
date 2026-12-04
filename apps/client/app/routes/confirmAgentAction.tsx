@@ -26,6 +26,8 @@ const OPERATION_LABELS: Record<string, string> = {
   updateComment: 'Edit a comment on the page',
 };
 
+const REMOVALS = new Set(['unpublish', 'unpublishStored']);
+
 const audienceLabel = (visibility?: string) =>
   (visibility && PUBLISH_ACCESS_META[visibility as PublishAccess]?.label) || visibility || 'Unknown';
 
@@ -66,6 +68,12 @@ export default function ConfirmAgentActionPage() {
     if (!currentUser) navigate({ to: '/login', search: { redirectTo: selfPath } });
   }, [currentUser, navigate, selfPath]);
 
+  const policyRequired = !!query.error?.response?.data?.policyAcceptanceRequired;
+  const goToAcceptPolicies = () => navigate({ to: '/accept-policies', search: { redirectTo: selfPath } });
+  useEffect(() => {
+    if (policyRequired) navigate({ to: '/accept-policies', search: { redirectTo: selfPath } });
+  }, [policyRequired, navigate, selfPath]);
+
   if (!currentUser) return null;
 
   if (query.isPending) {
@@ -74,6 +82,36 @@ export default function ConfirmAgentActionPage() {
         <Stack alignItems="center" sx={{ py: 4 }}>
           <CircularProgress />
         </Stack>
+      </Frame>
+    );
+  }
+
+  if (policyRequired) {
+    return (
+      <Frame testId="confirm-agent-action-policy-required">
+        <Typography level="body-md">
+          Your account needs to accept the Terms of Service and Acceptable Use Policy before you can answer this.
+        </Typography>
+        <Button onClick={goToAcceptPolicies} data-testid="confirm-agent-action-accept-policies-btn">
+          Review policies
+        </Button>
+      </Frame>
+    );
+  }
+
+  if (query.isError && query.error.response?.status !== 404) {
+    return (
+      <Frame testId="confirm-agent-action-load-error">
+        <Typography level="h3">Could not load this action</Typography>
+        <Typography level="body-md">Something went wrong reading it. Nothing was changed.</Typography>
+        <Button
+          variant="outlined"
+          loading={query.isFetching}
+          onClick={() => void query.refetch()}
+          data-testid="confirm-agent-action-retry-btn"
+        >
+          Try again
+        </Button>
       </Frame>
     );
   }
@@ -90,6 +128,8 @@ export default function ConfirmAgentActionPage() {
   }
 
   const action = query.data;
+  const removal = REMOVALS.has(action.operation);
+  const widens = !removal && !!action.summary.from && action.summary.from !== action.summary.to;
   const answer = (choice: 'approve' | 'deny') =>
     decide.mutate(choice, {
       onError: error => {
@@ -119,10 +159,10 @@ export default function ConfirmAgentActionPage() {
       </Box>
       <Box>
         <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
-          Who can see it
+          {removal ? 'Who can see it now' : 'Who can see it'}
         </Typography>
         <Stack direction="row" spacing={1} alignItems="center" data-testid="confirm-agent-action-audience">
-          {action.summary.from && (
+          {widens && (
             <>
               <Chip size="sm" variant="soft">
                 {audienceLabel(action.summary.from)}
@@ -132,8 +172,8 @@ export default function ConfirmAgentActionPage() {
               </Typography>
             </>
           )}
-          <Chip size="sm" variant="soft" color="warning">
-            {audienceLabel(action.summary.to)}
+          <Chip size="sm" variant="soft" color={widens ? 'warning' : 'neutral'}>
+            {audienceLabel(removal ? (action.summary.from ?? action.summary.to) : action.summary.to)}
           </Chip>
         </Stack>
       </Box>
@@ -157,8 +197,9 @@ export default function ConfirmAgentActionPage() {
     <Frame testId="confirm-agent-action-pending">
       <Typography level="h3">Confirm an agent action</Typography>
       <Typography level="body-sm" sx={{ color: 'text.secondary' }}>
-        One of your API keys asked to do this. It needs your approval because it would show the page to more people than
-        the key may reach on its own.
+        {removal
+          ? 'One of your API keys asked to do this. Taking a page down always needs your approval.'
+          : 'One of your API keys asked to do this. It needs your approval because it would show the page to more people than the key may reach on its own.'}
       </Typography>
       {details}
       <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>

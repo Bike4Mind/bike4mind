@@ -11,11 +11,11 @@ import type { McpConfirmationResource } from '@bike4mind/common';
 const confirmationKey = (id: string) => ['mcp-confirmation', id] as const;
 
 export function useMcpConfirmation(id: string, enabled = true) {
-  return useQuery<McpConfirmationResource, AxiosError>({
+  return useQuery<McpConfirmationResource, AxiosError<McpConfirmationDecisionError>>({
     queryKey: confirmationKey(id),
     queryFn: async () => (await api.get<McpConfirmationResource>(`/api/v1/mcp-confirmations/${id}`)).data,
     enabled,
-    // A missing or foreign id is a 404 that will not change on retry.
+    // A missing or foreign id is a 404 that will not change on retry; the page offers a manual retry otherwise.
     retry: false,
     // A page left open picks up an expiry or an answer from another tab.
     refetchOnWindowFocus: true,
