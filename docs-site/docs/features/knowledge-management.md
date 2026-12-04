@@ -71,7 +71,7 @@ constant:
 A lake that declares a **required passage target** can be repaired toward it. Set one in the lake's
 **Settings -> Required passage size**; leaving it blank means the lake inherits the platform default,
 which is the state in which it is only ever measured, never repaired. Once a target is set,
-"Converge to policy" appears on the lake in the manager panel when the lake has files that measurably
+"Converge to policy" appears under **More** on the lake in the manager panel when the lake has files that measurably
 do not satisfy it, and re-chunks those files at the lake's target in bounded waves - safe to repeat
 until the count reaches zero.
 
@@ -488,6 +488,7 @@ opens a compliance surface answering the two questions a lake owner is asked fir
     for this window" means nothing measured it, not that every read saw the whole library. The cap
     applies to a turn's entire candidate list, across every source that turn could read, so read
     this as reads of this lake that hit the cap - not as this lake causing it.
+    The view shows a short count first; **Details** opens the full explanation.
 
 Use **Export CSV** for a downloadable artifact suitable for a compliance review; it contains the
 same four sections plus a note when the history was truncated.
