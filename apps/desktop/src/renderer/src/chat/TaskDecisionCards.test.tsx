@@ -110,6 +110,11 @@ describe('TaskDecisionCards', () => {
     expect(one('task-decision-list')).toBeUndefined();
   });
 
+  it('marks each card as an approval, so an agent driving this app asks before answering it', () => {
+    mount('root', decisions);
+    expect(one('task-decision-card').getAttribute('data-agent-approval')).toBeTruthy();
+  });
+
   it('submits the picked option for that worker and decision', async () => {
     mount('root', decisions);
     await click(one('chat-question-option-0-1'));

@@ -196,6 +196,13 @@ export function SceneDialogue({
       aria-keyshortcuts="A C D O E ArrowLeft ArrowRight Escape"
       tabIndex={-1}
       {...{ [SCENE_DIALOGUE_ATTR]: '' }}
+      // Its letter keys answer the request, so an agent driving this app with app_press asks its own
+      // user first (main/chat/app/appPageScripts.ts INSPECT_REF); this is the request it quotes.
+      data-agent-approval={
+        front.kind === 'approval'
+          ? `${front.call.name}: ${front.call.approvalDetail ?? ''}`.slice(0, 600)
+          : `${name} needs you (${front.kind})`
+      }
       data-testid="scene-dialogue"
       data-look={look}
       data-kind={front.kind}

@@ -99,6 +99,13 @@ describe('NeedsYouBubble', () => {
       expect(query('orchestrator-tavern-bubble-a-actions')).toBeNull();
     });
 
+    it('marks the answers as an approval, so an agent driving this app asks before using them', async () => {
+      await renderTavern([agentFixture('a', 'needs-you')]);
+      expect(el('orchestrator-tavern-bubble-a-actions').getAttribute('data-agent-approval')).toContain(
+        'bash pnpm test'
+      );
+    });
+
     it('denies from the bubble and never offers "always allow"', async () => {
       await renderTavern([agentFixture('a', 'needs-you')]);
       expect(el('orchestrator-tavern-bubble-a').textContent).not.toMatch(/always/i);

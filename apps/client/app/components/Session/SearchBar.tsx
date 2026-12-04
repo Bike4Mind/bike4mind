@@ -79,6 +79,8 @@ const SearchBar: FC<IProps> = ({
           variant="plain"
           color="neutral"
           size="sm"
+          aria-label="Clear search"
+          data-testid="session-search-clear-btn"
           onClick={handleClose}
           sx={{
             visibility: inputValue || (showSearchBar && onClose) ? 'visible' : 'hidden',

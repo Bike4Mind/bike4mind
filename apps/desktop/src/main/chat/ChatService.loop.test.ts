@@ -262,8 +262,12 @@ describe('ChatService /loop', () => {
         });
       }
       await service.loopCommand(id, '30s check');
+      // Preparing the worktree runs real git and also waits on the fake clock, which only each poll advances (5 ms),
+      // so it cannot be awaited. The default 1 s budget is too short for git on a loaded machine; 10 s still moves the
+      // fake clock well short of the 30 s loop interval.
       await vi.waitFor(async () => expect((await store.get(id))?.project?.workingDirectory).not.toBe(directory), {
         interval: 5,
+        timeout: 10_000,
       });
       if (changed !== 'none') {
         await vi.waitFor(() => expect(service.getLoop(id)?.phase).toBe('paused'), { interval: 5 });

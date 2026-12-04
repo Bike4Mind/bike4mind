@@ -129,7 +129,15 @@ function HostBadgeFor({ entry }: { entry: HostEntry }) {
             )}
           </Box>
         </MenuButton>
-        <Menu size="sm" placement="bottom-end" sx={{ p: 1.25 }} data-testid="host-panel-menu">
+        {/* data-agent-no-drive on the portaled Menu itself: connect and install run ssh and a remote
+            shell as the user with no card. */}
+        <Menu
+          size="sm"
+          placement="bottom-end"
+          sx={{ p: 1.25 }}
+          data-testid="host-panel-menu"
+          data-agent-no-drive="the remote host panel"
+        >
           <HostPanel entry={entry} controller={controller} />
         </Menu>
       </Dropdown>

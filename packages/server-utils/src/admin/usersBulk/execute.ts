@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { BadRequestError, ConflictError, type AuditChange } from '@bike4mind/common';
+import {
+  BadRequestError,
+  ConflictError,
+  type CreditBalanceCapExceededError,
+  isCreditBalanceCapExceededError,
+  type AuditChange,
+} from '@bike4mind/common';
 import {
   ADMIN_USERS_BULK_MAX,
   ADMIN_USERS_BULK_MAX_CREDIT_TOTAL,
@@ -161,6 +167,7 @@ async function applySteps(
     ({ creditTransactionId } = await db.adjustCredits({
       userId,
       delta,
+      purpose: 'adjustment',
       actorId,
       previousBalance: user.currentCredits,
       note: reason,
@@ -234,7 +241,33 @@ async function applyToUser(user: BulkUser, context: ApplyContext, deps: ExecuteD
     };
   } catch (error) {
     deps.logger?.error('Users bulk action failed for user', { userId: user.id, error });
+    if (isCreditBalanceCapExceededError(error)) await auditCapRefusal(user, error, context, deps);
     return { status: 'failed', userId: user.id, error: errorMessage(error) };
+  }
+}
+
+/** After the rollback, so the denied entry is not undone with the refused change. Best-effort, as a denial is. */
+async function auditCapRefusal(
+  user: BulkUser,
+  error: CreditBalanceCapExceededError,
+  { action, batchId }: ApplyContext,
+  deps: Pick<ExecuteDeps, 'audit' | 'logger'>
+) {
+  try {
+    await deps.audit({
+      action: 'user.credits.denied',
+      user,
+      summary: `blocked a bulk credit adjustment: ${error.requestedCredits} credits would pass the balance cap`,
+      details: {
+        attemptedAction: AUDIT_ACTION[action.type],
+        batchId,
+        requestedCredits: error.requestedCredits,
+        balance: error.balance,
+        cap: error.cap,
+      },
+    });
+  } catch (auditError) {
+    deps.logger?.error('Users bulk balance cap refusal was not audited', { userId: user.id, error: auditError });
   }
 }
 

@@ -81,7 +81,8 @@ export function PlaceRail({
   needsYou = 0,
   account,
 }: {
-  place: Place;
+  /** Null on a screen outside the places (Settings), where no icon is current. */
+  place: Place | null;
   sidebarCollapsed?: boolean;
   onSelect: (place: Place) => void;
   /** Sessions waiting on the user, badged on Agents: the dock badge's count (needsYouBadgeCount). */

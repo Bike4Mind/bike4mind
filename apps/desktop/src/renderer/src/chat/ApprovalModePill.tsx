@@ -72,7 +72,15 @@ export function ApprovalModePill({
         </MenuButton>
       </Tooltip>
 
-      <Menu size="sm" placement="top-start" sx={{ maxWidth: 380, p: 1 }}>
+      {/* data-agent-no-drive sits on the Menu, not the pill: the menu renders in a portal, so an
+          ancestor marker would not reach its items. "Full access" removes every approval card. */}
+      <Menu
+        size="sm"
+        placement="top-start"
+        sx={{ maxWidth: 380, p: 1 }}
+        data-testid="approval-mode-menu"
+        data-agent-no-drive="the approval mode menu"
+      >
         <Stack spacing={0.25} sx={{ px: 1, pb: 0.75 }}>
           <Typography level="title-sm">How should Bike4Mind actions be approved?</Typography>
           {/* Expands in place rather than opening a page: the app has no docs route, and a

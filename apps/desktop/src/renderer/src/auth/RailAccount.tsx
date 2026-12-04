@@ -14,7 +14,7 @@ import MenuItem from '@mui/joy/MenuItem';
 import Stack from '@mui/joy/Stack';
 import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useRouterState } from '@tanstack/react-router';
 import type { AuthState } from '@shared/auth';
 import { updateAttention } from '@shared/update';
 import {
@@ -157,6 +157,15 @@ function Row({
   );
 }
 
+/** Already on Settings, the row only closes the menu; navigating would reset the open section. */
+function useOpenSettings(): () => void {
+  const navigate = useNavigate();
+  const onSettings = useRouterState({ select: state => state.location.pathname === '/settings' });
+  return () => {
+    if (!onSettings) void navigate({ to: '/settings' });
+  };
+}
+
 function ConfigRows({ context }: { context: RailAccountContext }) {
   return (
     <>
@@ -200,6 +209,7 @@ export function SignedInRailAccount({
   const accountSelection = useAccountSelection(menuOpen, context.spentAt ?? 0);
   const credits = useCreditsGlance(context.spentAt ?? 0, menuOpen, accountSelection.selection?.selected ?? null);
   const navigate = useNavigate();
+  const openSettings = useOpenSettings();
   const settingsAttention = updateAttention(update.state);
   const user = state.user;
   const displayName = displayNameOf(state);
@@ -290,7 +300,7 @@ export function SignedInRailAccount({
         <Row
           icon={<GearIcon />}
           label="Settings"
-          onClick={() => void navigate({ to: '/settings' })}
+          onClick={openSettings}
           end={
             settingsAttention ? (
               <Chip size="sm" variant="soft" color="primary" data-testid="account-settings-attention-chip">
@@ -351,7 +361,7 @@ export function SignedInRailAccount({
  * local models are configured there, and the sidebar no longer carries those rows.
  */
 export function LocalRailAccount({ context, onSignIn }: { context: RailAccountContext; onSignIn: () => void }) {
-  const navigate = useNavigate();
+  const openSettings = useOpenSettings();
   return (
     <RailAccountButton
       dot={context.customizeAttention ? 'warning' : null}
@@ -361,12 +371,7 @@ export function LocalRailAccount({ context, onSignIn }: { context: RailAccountCo
         </Avatar>
       }
     >
-      <Row
-        icon={<GearIcon />}
-        label="Settings"
-        onClick={() => void navigate({ to: '/settings' })}
-        testId="local-chat-settings-btn"
-      />
+      <Row icon={<GearIcon />} label="Settings" onClick={openSettings} testId="local-chat-settings-btn" />
       <ConfigRows context={context} />
       <ListDivider />
       <Row icon={<UserIcon />} label="Sign in" onClick={onSignIn} testId="local-chat-signin-btn" />

@@ -5,6 +5,7 @@ import {
   MODERATION_PAGE_READ,
   SETTINGS_PAGE_READ,
   CREDITS_PAGE_READ,
+  STATUS_PAGE_READ,
   type AdminPermissionRequirement,
 } from '@bike4mind/common';
 import { AdminTab } from './adminSidebarConfig';
@@ -80,6 +81,10 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   // View-only for support:read; replay actions gate on settings:manage inside the tab. Bodies on queues
   // holding user content also need logs:read_restricted; without it the server withholds them.
   [AdminTab.DlqReplay]: 'support:read',
+
+  // Every status page GET declares STATUS_PAGE_READ; incident and component writes need status:manage and gate
+  // themselves inside the tab, and retract stays full-admin only.
+  [AdminTab.StatusPage]: STATUS_PAGE_READ,
 
   // Pages whose writes need settings:manage; their GET routes declare the same SETTINGS_PAGE_READ.
   [AdminTab.ToolDefinitions]: SETTINGS_PAGE_READ,
