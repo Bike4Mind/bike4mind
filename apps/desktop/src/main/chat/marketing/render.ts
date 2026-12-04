@@ -14,6 +14,7 @@ const CHECK_TIMEOUT_MS = 300_000;
 const RENDER_TIMEOUT_MS = 600_000;
 const PROBE_TIMEOUT_MS = 60_000;
 const ISSUE_LIMIT = 20;
+const STDERR_TAIL_LINES = 40;
 const STDERR_TAIL_CHARS = 2000;
 const CHECK_SECTIONS = ['lint', 'runtime', 'layout', 'motion', 'contrast', 'craft', 'audio'] as const;
 
@@ -51,12 +52,14 @@ async function run(
   return result;
 }
 
-function errorIssues(stdout: string): string[] {
+function errorIssues(stdout: string, stderr: string, code: number): string[] {
   let report: unknown;
   try {
     report = JSON.parse(stdout);
   } catch {
-    throw new Error('hyperframes check did not return a readable report.');
+    const tail = stderr.split('\n').slice(-STDERR_TAIL_LINES).join('\n').trim();
+    const detail = code !== 0 ? ` (exit ${code}): ${tail}` : '';
+    throw new Error(`hyperframes check did not return a readable report${detail}`);
   }
   if (typeof report !== 'object' || report === null) throw new Error('hyperframes check did not return a report.');
   const issues: string[] = [];
@@ -95,12 +98,12 @@ export async function renderCut(toolchain: Toolchain, exec: ExecFn, input: Rende
   const { signal } = input;
 
   const check = await exec('npx', hyperframesArgs(['check', '--json', compositionDir]), {
-    cwd: compositionDir,
+    cwd: root,
     env: toolchain.env(),
     timeoutMs: CHECK_TIMEOUT_MS,
     signal,
   });
-  const issues = errorIssues(check.stdout);
+  const issues = errorIssues(check.stdout, check.stderr, check.code);
   if (issues.length > 0) {
     const shown = issues.slice(0, ISSUE_LIMIT);
     const more = issues.length > shown.length ? ` (and ${issues.length - shown.length} more)` : '';
@@ -116,7 +119,7 @@ export async function renderCut(toolchain: Toolchain, exec: ExecFn, input: Rende
     'hyperframes render',
     'npx',
     hyperframesArgs(['render', compositionDir, '--output', videoPath, '--video-bitrate', VIDEO_BITRATE]),
-    { cwd: compositionDir, timeoutMs: RENDER_TIMEOUT_MS, signal }
+    { cwd: root, timeoutMs: RENDER_TIMEOUT_MS, signal }
   );
 
   const probe = await run(

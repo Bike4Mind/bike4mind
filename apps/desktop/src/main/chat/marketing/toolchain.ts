@@ -1,3 +1,5 @@
+import { delimiter, isAbsolute } from 'node:path';
+
 export type ExecFn = (
   file: string,
   args: string[],
@@ -34,7 +36,11 @@ export class Toolchain {
 
   /** Environment for every toolchain process: the user's PATH, not the app's stripped one. */
   env(): NodeJS.ProcessEnv {
-    return { ...process.env, PATH: this.userPath() };
+    // A relative entry ('' and '.' included) would resolve against the process cwd, which can hold agent-authored files.
+    const entries = this.userPath()
+      .split(delimiter)
+      .filter(entry => isAbsolute(entry));
+    return { ...process.env, PATH: entries.join(delimiter) };
   }
 
   /** The exact command lines a run is approved to execute. */
@@ -52,26 +58,26 @@ export class Toolchain {
    * Checks the prerequisites once per app run. Only a passing report is remembered: a user who installs a missing
    * tool should not have to restart the app to get past the setup error.
    */
-  async preflight(): Promise<ToolchainReport> {
+  async preflight(signal?: AbortSignal): Promise<ToolchainReport> {
     if (this.ready !== undefined) return this.ready;
-    const report = await this.check();
+    const report = await this.check(signal);
     if (report.ok) this.ready = Promise.resolve(report);
     return report;
   }
 
-  private async probe(file: string, args: string[]): Promise<string | undefined> {
+  private async probe(file: string, args: string[], signal?: AbortSignal): Promise<string | undefined> {
     try {
-      const result = await this.exec(file, args, { env: this.env(), timeoutMs: PROBE_TIMEOUT_MS });
-      return result.code === 0 ? `${result.stdout}${result.stderr}`.trim() : undefined;
+      const result = await this.exec(file, args, { env: this.env(), timeoutMs: PROBE_TIMEOUT_MS, signal });
+      return result.code === 0 ? result.stdout.trim() : undefined;
     } catch {
       // Not on PATH (ENOENT) and not runnable are the same answer: it is missing.
       return undefined;
     }
   }
 
-  private async check(): Promise<ToolchainReport> {
+  private async check(signal?: AbortSignal): Promise<ToolchainReport> {
     const problems: string[] = [];
-    const nodeVersion = await this.probe('node', ['--version']);
+    const nodeVersion = await this.probe('node', ['--version'], signal);
     const major = nodeVersion === undefined ? NaN : Number.parseInt(nodeVersion.replace(/^v/, ''), 10);
     if (nodeVersion === undefined) {
       problems.push(`Node.js ${MIN_NODE_MAJOR} or newer is not on your PATH. Install it: https://nodejs.org`);
@@ -80,27 +86,28 @@ export class Toolchain {
         `Node.js ${nodeVersion} is too old; version ${MIN_NODE_MAJOR} or newer is needed. Install it: https://nodejs.org`
       );
     }
-    if ((await this.probe('npx', ['--version'])) === undefined) {
+    if ((await this.probe('npx', ['--version'], signal)) === undefined) {
       problems.push('npx is not on your PATH. It ships with Node.js: https://nodejs.org');
     }
-    const ffmpegOutput = await this.probe('ffmpeg', ['-version']);
+    const ffmpegOutput = await this.probe('ffmpeg', ['-version'], signal);
     if (ffmpegOutput === undefined) problems.push('ffmpeg is not on your PATH. Install ffmpeg: brew install ffmpeg');
-    if ((await this.probe('ffprobe', ['-version'])) === undefined) {
+    if ((await this.probe('ffprobe', ['-version'], signal)) === undefined) {
       problems.push('ffprobe is not on your PATH. It ships with ffmpeg. Install ffmpeg: brew install ffmpeg');
     }
     if (problems.length > 0 || nodeVersion === undefined || ffmpegOutput === undefined) return { ok: false, problems };
 
-    const doctorProblems = await this.doctor();
+    const doctorProblems = await this.doctor(signal);
     if (doctorProblems.length > 0) return { ok: false, problems: doctorProblems };
     return { ok: true, node: nodeVersion, ffmpeg: ffmpegOutput.split('\n')[0] ?? ffmpegOutput };
   }
 
-  private async doctor(): Promise<string[]> {
+  private async doctor(signal?: AbortSignal): Promise<string[]> {
     const fix = 'Run `npx -y hyperframes@' + HYPERFRAMES_VERSION + ' doctor` in a terminal for details.';
     try {
       const result = await this.exec('npx', hyperframesArgs(['doctor', '--json']), {
         env: this.env(),
         timeoutMs: DOCTOR_TIMEOUT_MS,
+        signal,
       });
       const parsed: unknown = JSON.parse(result.stdout);
       if (typeof parsed !== 'object' || parsed === null) throw new Error('unexpected output');

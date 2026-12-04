@@ -66,4 +66,37 @@ describe('Toolchain', () => {
       expect(line).toContain(`hyperframes@${HYPERFRAMES_VERSION}`);
     }
   });
+
+  it.each([
+    ['v22.1.0', true],
+    ['v21.9.0', false],
+    ['v100.0.0', true],
+    ['not-a-version', false],
+  ])('judges node %s (ok: %s)', async (version, ok) => {
+    const report = await new Toolchain(
+      fakeExec({ ...healthy, node: { stdout: version } }),
+      () => '/usr/bin'
+    ).preflight();
+    expect(report.ok).toBe(ok);
+  });
+
+  it('ignores stderr noise when reading the node version', async () => {
+    const node = { stdout: 'v22.1.0', stderr: 'v18.0.0 warning' };
+    expect((await new Toolchain(fakeExec({ ...healthy, node }), () => '/usr/bin').preflight()).ok).toBe(true);
+  });
+
+  it('passes the abort signal to every probe and to doctor', async () => {
+    const exec = fakeExec(healthy);
+    const controller = new AbortController();
+    await new Toolchain(exec, () => '/usr/bin').preflight(controller.signal);
+    expect(exec.mock.calls).toHaveLength(5);
+    for (const [, , options] of exec.mock.calls) expect(options.signal).toBe(controller.signal);
+  });
+
+  it('drops relative PATH entries', () => {
+    const toolchain = new Toolchain(fakeExec(healthy), () =>
+      ['/usr/bin', '', '.', 'node_modules/.bin', '/opt/bin'].join(':')
+    );
+    expect(toolchain.env().PATH).toBe('/usr/bin:/opt/bin');
+  });
 });

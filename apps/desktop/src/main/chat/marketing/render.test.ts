@@ -123,4 +123,35 @@ describe('renderCut', () => {
     expect(s.exec.mock.calls.length).toBe(4);
     for (const [, , options] of s.exec.mock.calls) expect(options.signal).toBe(controller.signal);
   });
+
+  it('runs check and render from the run folder, not the composition', async () => {
+    const s = await setup();
+    await renderCut(s.toolchain, s.exec, {
+      compositionDir: s.compositionDir,
+      runFolder: s.runFolder,
+      aspect: '9:16',
+      signal: s.signal,
+    });
+    for (const [, args, options] of s.exec.mock.calls.filter(
+      ([, args]) => args.includes('check') || args.includes('render')
+    )) {
+      expect(options.cwd).toBe(s.runFolder);
+      expect(args).toContain(s.compositionDir);
+    }
+  });
+
+  it('reports the stderr tail when check prints no JSON and fails', async () => {
+    const s = await setup();
+    const stderr = Array.from({ length: 60 }, (_, index) => `line ${index}`).join('\n');
+    s.exec.mockResolvedValueOnce({ stdout: 'Error: boom', stderr, code: 2 });
+    const failure = renderCut(s.toolchain, s.exec, {
+      compositionDir: s.compositionDir,
+      runFolder: s.runFolder,
+      aspect: '9:16',
+      signal: s.signal,
+    });
+    await expect(failure).rejects.toThrow(/exit 2/);
+    await expect(failure).rejects.toThrow(/line 59/);
+    await expect(failure).rejects.not.toThrow(/line 19\b/);
+  });
 });

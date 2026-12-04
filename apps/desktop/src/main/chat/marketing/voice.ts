@@ -12,6 +12,7 @@ export interface SynthesizeVoiceInput {
   brand: Pick<ProductBrandFrontmatter, 'voice'>;
   runFolder: string;
   name: string;
+  signal: AbortSignal;
 }
 
 export interface SynthesizedVoice {
@@ -21,11 +22,43 @@ export interface SynthesizedVoice {
   durationMs: number;
 }
 
-async function audioBytes(response: Awaited<ReturnType<MediaApiClient['synthesizeSpeech']>>, fetchImpl: typeof fetch) {
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_MS = 60_000;
+
+/** Reads a response body, aborting as soon as more than `limit` bytes have arrived. */
+async function readCapped(response: Response, limit: number): Promise<Buffer> {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > limit) throw new Error('The narration audio is larger than 25 MB.');
+  if (response.body === null) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel();
+      throw new Error('The narration audio is larger than 25 MB.');
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
+async function audioBytes(
+  response: Awaited<ReturnType<MediaApiClient['synthesizeSpeech']>>,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal
+) {
   if ('audio' in response) return Buffer.from(response.audio, 'base64');
-  const download = await fetchImpl(response.url);
+  // A relative url would be the backend's own proxy, which this client cannot authenticate; only a CDN https url is accepted.
+  if (!/^https:\/\//i.test(response.url)) throw new Error('Refused: the narration download url is not https.');
+  const download = await fetchImpl(response.url, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)]),
+  });
   if (!download.ok) throw new Error(`Could not download the narration audio (HTTP ${download.status}).`);
-  return Buffer.from(await download.arrayBuffer());
+  return readCapped(download, MAX_AUDIO_BYTES);
 }
 
 /**
@@ -66,7 +99,7 @@ export async function synthesizeVoice(
     throw new Error('The narration was not saved to Files, so it cannot be attached to the Production.');
   }
 
-  const audio = await audioBytes(response, fetchImpl);
+  const audio = await audioBytes(response, fetchImpl, input.signal);
   const root = await realpath(input.runFolder);
   const folder = join(root, 'voice');
   await mkdir(folder, { recursive: true });
@@ -76,6 +109,5 @@ export async function synthesizeVoice(
   await writeFile(path, audio);
   await writeFile(join(folder, `${input.name}.words.json`), JSON.stringify(words));
 
-  const lastWord = words[words.length - 1];
-  return { path, fabFileId: response.fabFileId, words, durationMs: lastWord.end_ms };
+  return { path, fabFileId: response.fabFileId, words, durationMs: Math.max(...words.map(word => word.end_ms)) };
 }
