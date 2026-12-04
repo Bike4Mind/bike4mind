@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AuditEntrySchema } from './AdminAuditLogTypes';
 import { ADMIN_AUDIT_CATALOGUE } from './adminAuditCatalogue';
 
-const CATEGORIES = ['credits', 'access', 'identity', 'account', 'org', 'settings', 'support'];
+const CATEGORIES = ['credits', 'access', 'identity', 'account', 'org', 'settings', 'support', 'status'];
 
 const validEntry = {
   id: '507f1f77bcf86cd799439011',
@@ -55,4 +55,15 @@ describe('ADMIN_AUDIT_CATALOGUE', () => {
       expect(CATEGORIES).toContain(category);
     }
   );
+});
+
+describe('status audit entries', () => {
+  it('writes every status action strictly except internal notes', async () => {
+    const { ADMIN_AUDIT_CATALOGUE } = await import('./adminAuditCatalogue');
+    const status = Object.entries(ADMIN_AUDIT_CATALOGUE).filter(([, entry]) => entry.category === 'status');
+    expect(status.length).toBeGreaterThanOrEqual(18);
+    for (const [action, entry] of status) {
+      expect(entry.write, action).toBe(action === 'status.incident.note_added' ? 'bestEffort' : 'strict');
+    }
+  });
 });

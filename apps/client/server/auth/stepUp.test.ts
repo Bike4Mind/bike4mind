@@ -166,6 +166,38 @@ describe('markStepUp', () => {
   });
 });
 
+describe('windowMs option', () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const aged = (ageMs: number) => session({ stepUpAt: new Date(NOW.getTime() - ageMs) });
+
+  it('accepts a 30-minute-old stamp on a 60-minute window and rejects it on the default window', async () => {
+    mockFindBySid.mockResolvedValue(aged(30 * 60_000));
+    await expect(requireStepUp({ user } as Request, { windowMs: HOUR_MS })).resolves.toBeUndefined();
+    await expect(requireStepUp({ user } as Request)).rejects.toMatchObject({
+      additionalInfo: { code: 'step_up_required' },
+    });
+    expect(await getStepUpUntil(user)).toBeNull();
+    expect((await getStepUpUntil(user, NOW, { windowMs: HOUR_MS }))?.getTime()).toBe(NOW.getTime() + 30 * 60_000);
+  });
+
+  it('accepts a stamp one millisecond inside the override window and rejects it at the boundary', async () => {
+    mockFindBySid.mockResolvedValue(aged(HOUR_MS - 1));
+    await expect(requireStepUp({ user } as Request, { windowMs: HOUR_MS })).resolves.toBeUndefined();
+    mockFindBySid.mockResolvedValue(aged(HOUR_MS));
+    await expect(requireStepUp({ user } as Request, { windowMs: HOUR_MS })).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('rejects a stamp older than the override window', async () => {
+    mockFindBySid.mockResolvedValue(aged(HOUR_MS + 1));
+    await expect(requireStepUp({ user } as Request, { windowMs: HOUR_MS })).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])('throws a RangeError for a window of %s', async windowMs => {
+    await expect(requireStepUp({ user } as Request, { windowMs })).rejects.toBeInstanceOf(RangeError);
+    await expect(getStepUpUntil(user, NOW, { windowMs })).rejects.toBeInstanceOf(RangeError);
+  });
+});
+
 describe('stepUpMethodsFor', () => {
   const asUser = (o: Record<string, unknown>) => ({ id: 'user-1', ...o }) as never;
 
