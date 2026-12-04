@@ -158,6 +158,13 @@ class SessionListBodyTest {
     }
 
     @Test
+    fun refreshingALoadedEmptyListKeepsTheEmptyStateInsteadOfSkeletons() {
+        show(SessionListState(loaded = true, loading = true, refreshing = true))
+        compose.onNodeWithTag("sessions-empty").assertIsDisplayed()
+        compose.onNodeWithTag("sessions-skeleton").assertDoesNotExist()
+    }
+
+    @Test
     fun loadingWithRowsShowsNoSkeleton() {
         show(SessionListState(sessions = sessions, loading = true, refreshing = true))
         compose.onNodeWithText("Trip planning").assertIsDisplayed()
