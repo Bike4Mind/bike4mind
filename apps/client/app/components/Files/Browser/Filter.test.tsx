@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { describe, expect, it, vi } from 'vitest';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -34,6 +34,31 @@ describe('FileBrowserFilter search box', () => {
     rerender(ui(''));
 
     expect(searchInput().value).toBe('');
+  });
+
+  it('keeps a pending commit when a different filter instance is cleared externally', () => {
+    vi.useFakeTimers();
+    try {
+      const onChangeA = vi.fn();
+      const ui = (searchB: string) => (
+        <CssVarsProvider theme={appTheme}>
+          <FileBrowserFilter value={{}} onChange={onChangeA} />
+          <FileBrowserFilter value={{ search: searchB }} onChange={vi.fn()} />
+        </CssVarsProvider>
+      );
+      const { rerender } = render(ui('old'));
+      const inputA = screen.getAllByTestId('file-browser-search-input')[0].querySelector('input') as HTMLInputElement;
+      fireEvent.change(inputA, { target: { value: 'abc' } });
+
+      rerender(ui(''));
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+
+      expect(onChangeA).toHaveBeenCalledWith({ search: 'abc' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
