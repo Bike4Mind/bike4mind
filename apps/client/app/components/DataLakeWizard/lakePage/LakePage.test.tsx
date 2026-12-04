@@ -28,8 +28,8 @@ vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
 vi.mock('@client/app/components/NotFound', () => ({ default: () => <div data-testid="notfound-page" /> }));
 // The file browser and chat button have their own suites; here only their mounting matters.
 vi.mock('../DataLakeViewer', () => ({
-  default: ({ canManage }: { canManage?: boolean }) => (
-    <div data-testid="lake-page-viewer" data-can-manage={String(!!canManage)} />
+  default: ({ canManage, showHeader }: { canManage?: boolean; showHeader?: boolean }) => (
+    <div data-testid="lake-page-viewer" data-can-manage={String(!!canManage)} data-show-header={String(showHeader)} />
   ),
 }));
 vi.mock('@client/app/components/datalake/StartLakeChatButton', () => ({
@@ -232,6 +232,7 @@ describe('LakePage', () => {
     expect(await screen.findByTestId('lake-page-tab-knows')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('lake-page-tab-decisions')).toBeInTheDocument();
     expect(screen.getByTestId('lake-page-viewer')).toHaveAttribute('data-can-manage', 'true');
+    expect(screen.getByTestId('lake-page-viewer')).toHaveAttribute('data-show-header', 'false');
   });
 
   it('keeps the decisions tab after the last pending proposal is decided and the lake refetches', async () => {
@@ -396,5 +397,34 @@ describe('LakePage', () => {
 
     expect(screen.queryByTestId('lake-page-settings-sheet')).toBeNull();
     expect(onTabChange).toHaveBeenCalledWith('decisions');
+  });
+
+  it('hides the inactive fill panels with display none and keeps the selected one flex', async () => {
+    // jsdom lets the UA [hidden] rule beat an author display, so computed style cannot show the bug;
+    // read the generated rule instead.
+    const hiddenRuleDisplays = (el: HTMLElement) => {
+      const classes = [...el.classList].filter(c => c.startsWith('css-'));
+      return [...document.styleSheets]
+        .flatMap(sheet => [...sheet.cssRules])
+        .filter(rule => rule instanceof CSSStyleRule && classes.some(c => rule.selectorText === `.${c}[hidden]`))
+        .map(rule => (rule as CSSStyleRule).style.display);
+    };
+    const { setTab } = renderPage('knows');
+    await screen.findByTestId('lake-page-tab-knows');
+    const panelNew = screen.getByTestId('lake-page-panel-new');
+    const panelKnows = screen.getByTestId('lake-page-panel-knows');
+
+    expect(panelNew).toHaveAttribute('hidden');
+    expect(hiddenRuleDisplays(panelNew)).toEqual(['none']);
+    expect(panelKnows).not.toHaveAttribute('hidden');
+    expect(getComputedStyle(panelKnows).display).toBe('flex');
+
+    setTab('new');
+    await act(async () => {});
+
+    expect(panelKnows).toHaveAttribute('hidden');
+    expect(hiddenRuleDisplays(panelKnows)).toEqual(['none']);
+    expect(panelNew).not.toHaveAttribute('hidden');
+    expect(getComputedStyle(panelNew).display).toBe('flex');
   });
 });

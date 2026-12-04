@@ -71,6 +71,14 @@ describe('host badge', () => {
     expect(byTestId('host-panel-action-disconnect-btn')).not.toBeNull();
   });
 
+  it('marks the portaled panel no-drive, so an agent cannot disconnect or reconnect a host', async () => {
+    await mountWith(connected, <HostBadge hostId={HOST_ID} />);
+    await click('host-badge');
+    await settle();
+    const marked = byTestId('host-panel-action-disconnect-btn')?.closest('[data-agent-no-drive]');
+    expect(marked?.getAttribute('data-agent-no-drive')).toBe('the remote host panel');
+  });
+
   it('counts running sessions from the host, not from the sessions this window loaded', async () => {
     const bridge = await mountWith(connected, <HostBadge hostId={HOST_ID} />, { statuses: [] });
     await click('host-badge');

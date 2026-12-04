@@ -5,6 +5,7 @@ import type { AppMenuAction, RendererErrorReport } from '@shared/appShell';
 import type { SpawnLocation } from '@shared/spawnLocation';
 import type { AccountSelection } from '@shared/account';
 import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth';
+import type { InstalledAppsSnapshot } from '@shared/installedApps';
 import type {
   ChatArtifactPublishProgress,
   ChatArtifactListQuery,
@@ -241,6 +242,17 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.modelsInstalledChanged, handler);
     },
   },
+  installedApps: {
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsList),
+    refresh: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsRefresh),
+    open: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsOpen, appId),
+    uninstall: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsUninstall, appId),
+    onChanged: listener => {
+      const handler = (_event: unknown, snapshot: InstalledAppsSnapshot) => listener(snapshot);
+      ipcRenderer.on(IPC_CHANNELS.installedAppsChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.installedAppsChanged, handler);
+    },
+  },
   auth: {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.authGetState),
     signIn: () => ipcRenderer.invoke(IPC_CHANNELS.authSignIn),
@@ -313,16 +325,6 @@ const api: DesktopApi = {
     },
     listCreationTools: (model: string) => ipcRenderer.invoke(IPC_CHANNELS.chatListCreationTools, model),
     settleLocalModel: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatSettleLocalModel, sessionId),
-    setSessionHistory: (sessionId: string, enabled: boolean) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatSetSessionHistory, sessionId, enabled),
-    searchHistory: (query: string) => ipcRenderer.invoke(IPC_CHANNELS.chatSearchHistory, query),
-    clearHistory: () => ipcRenderer.invoke(IPC_CHANNELS.chatClearHistory),
-    historyState: () => ipcRenderer.invoke(IPC_CHANNELS.chatHistoryState),
-    onHistoryChanged: listener => {
-      const handler = () => listener();
-      ipcRenderer.on(IPC_CHANNELS.chatHistoryChanged, handler);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.chatHistoryChanged, handler);
-    },
     getTurnExtensions: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetTurnExtensions),
     setTurnExtensions: (extensions: number) => ipcRenderer.invoke(IPC_CHANNELS.chatSetTurnExtensions, extensions),
     getShellSandbox: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetShellSandbox),

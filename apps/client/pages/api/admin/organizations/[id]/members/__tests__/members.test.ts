@@ -60,6 +60,7 @@ vi.mock('@bike4mind/database', () => ({
   inviteRepository: {},
   dataLakeRepository: {},
   dataLakeAccessGrantRepository: {},
+  dataLakeGrantOfferRepository: {},
   withTransaction: async (fn: () => Promise<unknown>) => {
     mocks.txRuns += 1;
     return fn();

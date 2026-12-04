@@ -21,6 +21,7 @@ import { taskDecisionReplySchema } from '@shared/orchestration';
 import { sessionForRenderer } from '../../main/chat/ChatService';
 import { isValidSessionId } from '../../main/chat/SessionStore';
 import type { HostRuntime } from '../HostRuntime';
+import type { CreateDirectoryFailureReason } from '../fs/createDirectory';
 import { ClientRequestRouter, type ClientPeer } from './ClientRequestRouter';
 import type { HostEventSink } from '../ports';
 import type { HostEventSource } from './HostEventRelay';
@@ -56,6 +57,7 @@ export type HostServerRuntime = Pick<
   | 'listTaskDecisions'
   | 'stopBackgroundProcess'
   | 'browseDirectory'
+  | 'createDirectory'
   | 'listRecentFolders'
   | 'sendMessage'
   | 'stopReply'
@@ -77,6 +79,11 @@ export type HostServerRuntime = Pick<
   | 'clearContext'
   | 'compactContext'
   | 'setSessionPinned'
+  | 'setSessionHistory'
+  | 'searchHistory'
+  | 'historyState'
+  | 'hasHistory'
+  | 'clearHistory'
   | 'actOnTask'
   | 'readAttachment'
   | 'discardAttachment'
@@ -138,6 +145,28 @@ function requireIds(...ids: string[]): void {
 }
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** The fs/createDirectory refusal a person reads in the folder picker. */
+function createDirectoryMessage(failure: { reason: CreateDirectoryFailureReason; path: string }, name: string): string {
+  switch (failure.reason) {
+    case 'invalidName':
+      return `"${name}" is not a valid folder name`;
+    case 'exists':
+      return `${failure.path} already exists`;
+    case 'notFound':
+      return `Cannot find ${failure.path}`;
+    case 'notDirectory':
+      return `${failure.path} is not a folder`;
+    case 'permissionDenied':
+      return `No permission to create ${failure.path}`;
+    case 'nameTooLong':
+      return `${failure.path} is too long a path`;
+    case 'readOnly':
+      return `${failure.path} is on a read-only disk`;
+    case 'noSpace':
+      return `No space left to create ${failure.path}`;
+  }
+}
 
 function notification<N extends HostNotificationName>(name: N, params: HostNotificationParams<N>): HostNotification {
   return hostNotification(name, params);
@@ -323,6 +352,16 @@ export class HostServer {
         }
         return browsed.listing;
       },
+      'fs/createDirectory': async ({ parent, name }) => {
+        const created = await runtime.createDirectory(parent, name);
+        if (!created.ok) {
+          throw new HostMethodError(HOST_ERROR_CODES.pathUnavailable, createDirectoryMessage(created, name.trim()), {
+            path: created.path,
+            reason: created.reason,
+          } satisfies HostErrorData<'pathUnavailable'>);
+        }
+        return { path: created.path };
+      },
       'project/recent': async () => ({ folders: await runtime.listRecentFolders() }),
       'queue/list': async ({ sessionId }) => ({ queued: await runtime.queuedMessages(sessionId) }),
       'queue/cancel': ({ sessionId, queuedId }) => {
@@ -354,6 +393,7 @@ export class HostServer {
         return { summary };
       },
       ...this.sessionActionHandlers(),
+      ...this.historyHandlers(),
       'turn/continue': ({ sessionId }) => {
         requireIds(sessionId);
         return runtime.continueReply(sessionId);
@@ -395,6 +435,34 @@ export class HostServer {
       'task/action': async ({ sessionId, action }) => {
         requireIds(sessionId);
         return summaryOrNotFound(sessionId, await runtime.actOnTask(sessionId, action));
+      },
+    };
+  }
+
+  private historyHandlers(): Pick<Handlers, Extract<ServedHostMethod, `history/${string}`>> {
+    const runtime = this.runtime;
+    const requireHistory = () => {
+      if (!runtime.hasHistory) {
+        throw new HostMethodError(HOST_ERROR_CODES.capabilityUnavailable, 'Local history is unavailable on this host.');
+      }
+    };
+    return {
+      'history/state': () => {
+        requireHistory();
+        return { state: runtime.historyState() };
+      },
+      'history/setForSession': async ({ sessionId, enabled }) => {
+        requireIds(sessionId);
+        if (enabled) requireHistory();
+        return { summary: await runtime.setSessionHistory(sessionId, enabled) };
+      },
+      'history/search': ({ query, limit }) => {
+        requireHistory();
+        return { results: runtime.searchHistory(query, limit) };
+      },
+      'history/clear': () => {
+        requireHistory();
+        return { state: runtime.clearHistory() };
       },
     };
   }
@@ -525,6 +593,13 @@ export class HostServer {
       sessionStatus: event => this.broadcast(notification('session/statusChanged', { event })),
       queueChanged: event => this.broadcast(notification('session/queueChanged', { event })),
       taskDecisions: decisions => this.broadcast(notification('session/taskDecisionsChanged', { decisions })),
+      historyChanged: () => {
+        try {
+          this.broadcast(notification('history/changed', { state: this.runtime.historyState() }));
+        } catch (error) {
+          this.logger.warn(`HOST: could not report a history change: ${errorMessage(error)}`);
+        }
+      },
       // The protocol has no loop notification yet; Desktop's renderer still takes it over IPC.
       loopChanged: () => undefined,
     };

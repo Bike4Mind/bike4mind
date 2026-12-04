@@ -116,11 +116,11 @@ internal fun StudioCreateBar(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f).testTag("studio-create-kind")) {
-                    GenerationKind.entries.forEachIndexed { index, kind ->
+                    GenerationKind.promptable.forEachIndexed { index, kind ->
                         SegmentedButton(
                             selected = kind == state.kind,
                             onClick = { onKind(kind) },
-                            shape = SegmentedButtonDefaults.itemShape(index, GenerationKind.entries.size),
+                            shape = SegmentedButtonDefaults.itemShape(index, GenerationKind.promptable.size),
                             modifier = Modifier.testTag("studio-create-kind-${kind.name.lowercase()}"),
                         ) { Text(kindTitle(kind), maxLines = 1) }
                     }
@@ -399,7 +399,7 @@ private fun GenerationTile(
     val description = stringResource(R.string.studio_tile_description, kindTitle(generation.handle.kind), generation.handle.prompt, status)
     val canOpen = phase == GenerationPhase.Succeeded && generation.resultUrl != null && generation.resultFileId != null
     // Images and Scenes cannot stop once a provider has them; a queued one can still be withdrawn.
-    val canCancel = !phase.isTerminal && (generation.handle.kind != GenerationKind.IMAGE || phase == GenerationPhase.Queued)
+    val canCancel = !phase.isTerminal && (generation.handle.kind !in UNSTOPPABLE_KINDS || phase == GenerationPhase.Queued)
     Column(modifier = Modifier.width(TILE_SIZE)) {
         Box {
             Box(
@@ -471,12 +471,13 @@ private fun kindTitle(kind: GenerationKind): String = when (kind) {
     GenerationKind.IMAGE -> stringResource(R.string.studio_kind_image)
     GenerationKind.VIDEO -> stringResource(R.string.studio_kind_video)
     GenerationKind.MUSIC -> stringResource(R.string.studio_kind_music)
+    GenerationKind.SCENE -> stringResource(R.string.studio_kind_scene)
 }
 
 @Composable
 private fun promptPlaceholder(kind: GenerationKind): String = when (kind) {
     GenerationKind.IMAGE -> stringResource(R.string.studio_prompt_image)
-    GenerationKind.VIDEO -> stringResource(R.string.studio_prompt_video)
+    GenerationKind.VIDEO, GenerationKind.SCENE -> stringResource(R.string.studio_prompt_video)
     GenerationKind.MUSIC -> stringResource(R.string.studio_prompt_music)
 }
 
@@ -565,6 +566,7 @@ internal fun submitErrorMessage(error: StudioSubmitError): String = when (error)
     is StudioSubmitError.Load -> errorMessage(error.error)
 }
 
+private val UNSTOPPABLE_KINDS = setOf(GenerationKind.IMAGE, GenerationKind.SCENE)
 private val BAR_ELEVATION = Spacing.xs / 2
 private val TILE_SIZE = Spacing.xxl * 2
 private const val PROMPT_MAX_LINES = 5

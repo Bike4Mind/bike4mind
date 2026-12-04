@@ -1,4 +1,5 @@
 import { isPreviewStage } from './constants';
+import { restrictNatIngressToVpc } from './natSecurityGroup';
 
 // The VPC is selected via the VPC_ID env var:
 //  - Our envs set it automatically — CI from tenant config, local dev from
@@ -15,6 +16,12 @@ export const vpc = vpcId
       az: 1,
       nat: {
         type: 'ec2',
+      },
+      transform: {
+        // cidrBlock is the VPC's primary CIDR only, the range SST carves every subnet from.
+        natSecurityGroup: args => {
+          restrictNatIngressToVpc(args, aws.ec2.getVpcOutput({ id: args.vpcId }).cidrBlock);
+        },
       },
     });
 

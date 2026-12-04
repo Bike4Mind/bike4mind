@@ -642,7 +642,7 @@ describe('reply UI side effects: live only on first arrival', () => {
   const replyId = (suffix = '') => `side-effect-quest-${seq}${suffix}`;
   const sessionOf = () => `side-effect-session-${seq}`;
 
-  const reply = (id: string, status: string, withEffects = status === 'done') => (
+  const reply = (id: string, status: string, withEffects = status === 'done', senderId?: string) => (
     <QueryClientProvider client={new QueryClient()}>
       <CssVarsProvider theme={appTheme}>
         <PromptReplies
@@ -654,6 +654,7 @@ describe('reply UI side effects: live only on first arrival', () => {
               replies: ['answer'],
               status,
               ...(withEffects ? { uiSideEffects: effects } : {}),
+              ...(senderId ? { promptMeta: { session: { userId: senderId } } } : {}),
             } as never
           }
           onSendMessage={async () => {}}
@@ -737,6 +738,26 @@ describe('reply UI side effects: live only on first arrival', () => {
     rerender(reply(id, 'done', true));
     expect(liveCalls()).toHaveLength(0);
     expect(replayCalls()).toHaveLength(1);
+  });
+
+  it('replays, never live, a turn another person in the notebook sent', async () => {
+    const { useUser } = await import('@client/app/contexts/UserContext');
+    useUser.setState({ currentUser: { id: 'viewer' } as never });
+    try {
+      const theirs = replyId('-theirs');
+      const theirRender = render(reply(theirs, 'running', false, 'someone-else'));
+      theirRender.rerender(reply(theirs, 'done', true, 'someone-else'));
+      expect(liveCalls()).toHaveLength(0);
+      expect(replayCalls()).toHaveLength(1);
+
+      const mine = replyId('-mine');
+      const myRender = render(reply(mine, 'running', false, 'viewer'));
+      myRender.rerender(reply(mine, 'done', true, 'viewer'));
+      expect(liveCalls()).toHaveLength(1);
+      expect(liveCalls()[0][1]).toEqual({ live: true, dedupeKey: mine });
+    } finally {
+      useUser.setState({ currentUser: null });
+    }
   });
 
   it('does not dispatch a reply the streaming completion already applied live', async () => {

@@ -64,5 +64,15 @@ export const statusSnapshotAccess = {
       resources: ['*'],
       conditions: [{ test: 'StringEquals', variable: 'cloudwatch:namespace', values: [STATUS_PAGE_NAMESPACE] }],
     },
+    ...(environment.STATUS_SNAPSHOT_BUCKET
+      ? [
+          {
+            actions: ['s3:PutObject', 's3:DeleteObject'],
+            resources: [
+              $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_SNAPSHOT_BUCKET}/data/v1/*`,
+            ],
+          },
+        ]
+      : []),
   ],
 };

@@ -210,8 +210,10 @@ export function ConnectionsSettings() {
   const descriptionOf = (route: SshHostRoute | null): SshAliasDescription | undefined =>
     route?.source === 'sshConfigAlias' ? descriptions.get(route.alias) : undefined;
 
+  // data-agent-no-drive: adding, connecting and installing a host run ssh and a remote shell as the
+  // user with no card, so app_* tools refuse the page.
   return (
-    <Stack spacing={1} data-testid="connections-settings">
+    <Stack spacing={1} data-testid="connections-settings" data-agent-no-drive="the remote host settings">
       <AddHostForm />
       {error && (
         <Alert color="danger" size="sm" data-testid="connections-aliases-error">

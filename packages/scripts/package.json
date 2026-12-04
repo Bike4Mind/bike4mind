@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/scripts",
-  "version": "0.1.116",
+  "version": "0.1.117",
   "private": true,
   "type": "module",
   "main": "index.ts",
@@ -116,15 +116,20 @@
     "curated:schema": "tsx src/curatedCatalog/curatedSchema.ts",
     "curated:v2": "tsx src/curatedCatalog/curatedV2.ts",
     "curated:check-build": "tsx src/curatedCatalog/checkDesktopBuild.ts",
-    "mobile-release": "tsx src/mobileRelease/main.ts"
+    "mobile-release": "tsx src/mobileRelease/main.ts",
+    "runtime-pause": "tsx src/runtimePause/main.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.111.0",
     "@aws-sdk/client-cloudfront": "^3.1150.0",
+    "@aws-sdk/client-eventbridge": "^3.1150.0",
     "@aws-sdk/client-kms": "^3.1150.0",
+    "@aws-sdk/client-lambda": "^3.1150.0",
+    "@aws-sdk/client-resource-groups-tagging-api": "^3.1150.0",
     "@aws-sdk/client-s3": "^3.1150.0",
     "@aws-sdk/client-sqs": "^3.1150.0",
     "@aws-sdk/client-ssm": "^3.1150.0",
+    "@aws-sdk/client-sts": "^3.1150.0",
     "@aws-sdk/s3-request-presigner": "^3.1150.0",
     "@bike4mind/common": "workspace:*",
     "@bike4mind/database": "workspace:*",

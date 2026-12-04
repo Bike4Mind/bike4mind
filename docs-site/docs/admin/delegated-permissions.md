@@ -26,6 +26,7 @@ The table gives examples of current route coverage. A permission does not automa
 | `users:export` | Request and download a data subject export of a user's account (step-up verification required) |
 | `settings:manage` | Edit admin settings, manage tags and modals, configure Slack workspaces and start a Slack app install, manage partner signup rules, and recalculate a user's storage usage |
 | `models:curate` | Publish curated model catalog versions |
+| `analytics:read` | Open the Dashboard, Revenue & payments, and Credits tabs and read the reports behind them, which include payer and subscriber names and emails (see [Analytics access](#analytics-access)) |
 | `status:manage` | Create, publish, update, resolve, reopen and annotate status page incidents, and pin or suppress a component's state or edit how it is shown. Changes to public output need a step-up verification that stays valid for an hour. Retracting an incident, correcting component history, lowering an incident's classification, and any public change to a security-classified incident need a full administrator. `support:read` can also read the status page, but not the drafts, internal notes or detection evidence of a security-classified incident |
 | `credits:self_grant` | Add credits to an organization you belong to without a second admin approving (see [Credit grants to your own account](#credit-grants-to-your-own-account)). Grants to your own account still follow the [grant limits](#grant-limits). Super Admins hold it |
 | `credits:approve_self_grant` | Approve credits another admin adds to their own account, or an organization they belong to, and any grant above 100,000 credits in 24 hours; grant other users up to 500,000 directly (see [Grant limits](#grant-limits)). Super Admins hold it |
@@ -54,7 +55,11 @@ A page whose edits need `settings:manage` also opens to `settings:manage` alone 
 
 ## Credit and subscription access
 
-Credit, grant, and subscription reads accept either `support:read` or `credits:adjust`. Writes require `credits:adjust`. Subscription actions and the Held signup grants release button are disabled when you hold only `support:read`. Revenue trend charts and the approvals queue still require `support:read`; credit permission alone does not open them.
+Credit, grant, and subscription reads accept either `support:read` or `credits:adjust`. Writes require `credits:adjust`. Subscription actions and the Held signup grants release button are disabled when you hold only `support:read`. The approvals queue still requires `support:read`; credit permission alone does not open it. The Revenue & payments and Credits tabs need `analytics:read` (see [Analytics access](#analytics-access)).
+
+## Analytics access
+
+`analytics:read` opens the Dashboard, Revenue & payments, and Credits tabs and the reports only they use. `support:read` alone no longer opens those tabs. Reads those tabs share with other pages, such as the model price list and the analytics overview, accept either `support:read` or `analytics:read`. The Analytics tab still opens with `support:read`. The Billing role template includes `analytics:read`. A role created from that template earlier keeps the permissions it was created with, so add `analytics:read` to it to keep its holders on Revenue & payments. Subscription tile sparklines also need `analytics:read`. The Credits tab's User credits list stays full-admin-only: `analytics:read` opens Economy, Margins, Org usage, API usage, Side apps, ElevenLabs, Ledger and Adjustments, but not the user search.
 
 As a credit delegate, you cannot change your own account, an account with admin access, or an organization you belong to. This includes organizations you own, administer, or have joined. Full administrators retain their existing action-specific self-target checks. Grants above the configured approval threshold require a different approver with `credits:adjust`.
 
@@ -109,7 +114,8 @@ Grant limits count the admin-granted credits a user received in any rolling 24 h
 | Tab                                                                                                                                                                                                                       | Opens with                          |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
 | Modals, System health, Identity providers, Slack workspaces, Team                                                                                                                                                         | `settings:manage`                   |
-| Retrieval, Webhook logs, Help analytics, API key scopes, Integration demand, Audit log, Approvals, Stripe disputes, Shadow detections, Analytics, Model metrics, Slack metrics, Revenue & payments, Security, Rapid reply | `support:read`                      |
+| Retrieval, Webhook logs, Help analytics, API key scopes, Integration demand, Audit log, Approvals, Stripe disputes, Shadow detections, Analytics, Model metrics, Slack metrics, Security, Rapid reply | `support:read`                      |
+| Dashboard, Revenue & payments, Credits | `analytics:read` |
 | Subscriptions                                                                                                                                                                                                             | `support:read` or `credits:adjust`  |
 | Held signup grants                                                                                                                                                                                                        | `credits:adjust`                    |
 | Tools, Gears, Stuck executions                                                                                                                                                                                            | `support:read` or `settings:manage` |

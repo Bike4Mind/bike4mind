@@ -1,4 +1,4 @@
-import { protocol } from 'electron';
+import { protocol, type CustomScheme } from 'electron';
 
 export const ARTIFACT_SCHEME = 'b4m-artifact';
 
@@ -80,16 +80,17 @@ export const SANDBOX_CSP = [
 ].join('; ');
 
 /**
- * Declare the scheme before the app is ready, which is the only point it can still be done.
+ * The scheme's privileges, declared once with every other scheme (main/privilegedSchemes.ts).
  *
  * `standard` gives it an origin so the frame is a normal document rather than an opaque
  * one-off, and `secure` keeps it from counting as mixed content. Deliberately NOT `bypassCSP`,
  * and deliberately without `supportFetchAPI`: nothing inside the frame is allowed to make a
  * request, and the CSP above says so too.
  */
-export function registerArtifactScheme(): void {
-  protocol.registerSchemesAsPrivileged([{ scheme: ARTIFACT_SCHEME, privileges: { standard: true, secure: true } }]);
-}
+export const ARTIFACT_PRIVILEGED_SCHEME: CustomScheme = {
+  scheme: ARTIFACT_SCHEME,
+  privileges: { standard: true, secure: true },
+};
 
 /**
  * Serve the sandbox document. Must run after the app is ready.

@@ -4,14 +4,21 @@ import com.bike4mind.kit.media.MediaKind
 import kotlinx.serialization.Serializable
 
 /**
- * What the Studio create bar makes. Video and music run as generation jobs; images run as image jobs. Twin of
- * apps/ios B4MKit/Studio/Generation.swift, without Scenes (composed from existing files, not a prompt).
+ * What Studio makes. Video and music run as generation jobs, images as image jobs, and a Scene as a compose job made
+ * from existing files rather than a prompt. Twin of apps/ios B4MKit/Studio/Generation.swift.
  */
 @Serializable
 enum class GenerationKind(val mediaKind: MediaKind) {
     IMAGE(MediaKind.IMAGE),
     VIDEO(MediaKind.VIDEO),
     MUSIC(MediaKind.AUDIO),
+    SCENE(MediaKind.VIDEO),
+    ;
+
+    companion object {
+        /** The kinds the create bar offers: a Scene starts from a file, not a prompt. */
+        val promptable = listOf(IMAGE, VIDEO, MUSIC)
+    }
 }
 
 /** A model Studio can offer for one kind. [capabilities] null means the list did not describe it: no controls. */
@@ -114,6 +121,8 @@ interface StudioApi {
     suspend fun generate(request: GenerationRequest, startedAt: Long): List<GenerationHandle>
 
     suspend fun editImage(request: ImageEditRequest, startedAt: Long): GenerationHandle
+
+    suspend fun composeScene(request: SceneRequest, startedAt: Long): GenerationHandle
 
     suspend fun status(handle: GenerationHandle): GenerationStatus
 

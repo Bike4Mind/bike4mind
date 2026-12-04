@@ -751,7 +751,17 @@ describe('jumping from the journey panel', () => {
     jumpTo('wrap');
     await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe('answer'));
     expect(landOn).toHaveBeenCalledWith('wrap', 's1');
-    expect(mockToast.info).toHaveBeenCalledWith(LANDED_EARLIER_NOTICE, { position: 'bottom-left' });
+    expect(mockToast.info).toHaveBeenCalledWith(LANDED_EARLIER_NOTICE, { position: 'top-center' });
+  });
+
+  // On a phone the card docks along the bottom edge, so a notice at the Toaster's bottom default covers its buttons.
+  it('raises the step-back notice at the top, off the buttons of a card docked along the bottom', async () => {
+    renderRunner(transport(), undefined, { using: twoTurns, landOn: () => 'answer' });
+    begin('intro');
+    jumpTo('wrap');
+    await waitFor(() => expect(mockToast.info).toHaveBeenCalledWith(LANDED_EARLIER_NOTICE, expect.anything()));
+    const [, options] = mockToast.info.mock.calls.find(([message]) => message === LANDED_EARLIER_NOTICE) ?? [];
+    expect(options?.position).toMatch(/^top-/);
   });
 
   it('goes back to an earlier step', async () => {

@@ -1,5 +1,12 @@
 import { AIImageService, ImageEditOptions, ImageEditResponse } from './AIImageService';
 import OpenAI from 'openai';
+import { randomUUID } from 'node:crypto';
+import {
+  observeImageProviderUsage,
+  sanitizeImageProviderUsage,
+  type ImageProviderUsageObserver,
+  type IImageProviderUsage,
+} from '@bike4mind/common';
 import { ImageGenerateParams } from 'openai/resources/images';
 import { Logger } from '@bike4mind/observability';
 import { toProviderEndUserId } from '@bike4mind/llm-adapters/endUserId';
@@ -190,6 +197,41 @@ export function resolveGptImageOutputOptions(
 }
 
 export class OpenAIImageService extends AIImageService {
+  constructor(
+    apiKey: string,
+    logger: Logger,
+    imageProcessorLambdaName?: string,
+    private readonly usageObserver?: ImageProviderUsageObserver
+  ) {
+    super(apiKey, logger, imageProcessorLambdaName);
+  }
+
+  private observeUsage(
+    response: unknown,
+    method: IImageProviderUsage['method'],
+    requestedModel: string | undefined,
+    client: OpenAI
+  ): void {
+    if (!this.usageObserver) return;
+    let usage: IImageProviderUsage;
+    try {
+      usage = observeImageProviderUsage(
+        response,
+        method,
+        randomUUID(),
+        requestedModel,
+        client.baseURL === 'https://api.openai.com/v1' ? 'native_openai' : 'unverified'
+      );
+    } catch {
+      usage = sanitizeImageProviderUsage(undefined);
+    }
+    try {
+      this.usageObserver(usage);
+    } catch {
+      return;
+    }
+  }
+
   /** Fetches an image (URL or data URL) and prepares it for `model` (see toUploadFile). */
   private async toImageFile(
     source: string,
@@ -370,6 +412,8 @@ export class OpenAIImageService extends AIImageService {
 
       let images: string[] = [];
       let result;
+      let usageMethod: IImageProviderUsage['method'] = 'generate';
+      let usageModel = openaiOptions.model ?? undefined;
 
       if (imagePrompt) {
         const imageFile = await this.toImageFile(imagePrompt, 'image', options.model, trustConfiguredStorageOrigin);
@@ -406,6 +450,8 @@ export class OpenAIImageService extends AIImageService {
             referenceImageCount: imageFiles.length - 1,
             ...gptImageOutputOptions,
           });
+          usageMethod = 'edit';
+          usageModel = editModel;
           result = await openai.images.edit({
             model: editModel,
             image: imageFiles,
@@ -428,6 +474,8 @@ export class OpenAIImageService extends AIImageService {
           const variationSize = IMAGE_SIZE_CONSTRAINTS.DALL_E_2.sizes.find(s => s === openaiOptions.size);
 
           this.logger.log('OpenAI image generation request (variation endpoint):', { ...opts, size: variationSize });
+          usageMethod = 'variation';
+          usageModel = undefined;
           result = await openai.images.createVariation({
             ...opts,
             image: imageFile,
@@ -446,6 +494,7 @@ export class OpenAIImageService extends AIImageService {
         });
       }
 
+      this.observeUsage(result, usageMethod, usageModel, openai);
       images = this.imageResponseToUrl(result);
 
       return images;
@@ -666,6 +715,8 @@ export class OpenAIImageService extends AIImageService {
               user: toProviderEndUserId(user),
             }
       );
+
+      this.observeUsage(response, 'edit', editModel, openai);
 
       // Return the first image URL or base64
       if (response.data && response.data.length > 0) {

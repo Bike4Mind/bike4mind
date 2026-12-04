@@ -46,6 +46,10 @@ export class HostEventRelay implements HostEventSource {
         primary.loopChanged(sessionId, state);
         this.forEach(sink => sink.loopChanged(sessionId, state));
       },
+      historyChanged: () => {
+        primary.historyChanged?.();
+        this.forEach(sink => sink.historyChanged?.());
+      },
     };
   }
 

@@ -363,7 +363,7 @@ export const TRUST_AND_SAFETY_GUIDE: readonly AdminGuideEntry[] = [
     views: ['admin.users'],
     settings: [],
     howTo: [
-      'Permissions: support:read, credits:adjust, users:moderate, users:impersonate, keys:revoke, users:delete, users:export, settings:manage and models:curate.',
+      'Permissions: support:read, credits:adjust, users:moderate, users:impersonate, keys:revoke, users:delete, settings:manage, models:curate and analytics:read.',
       'An admin with credits:adjust can grant any user, their own account included, up to 100,000 credits in 24 hours at once. Above that the whole grant becomes one approval request for another approver, with I UNDERSTAND and a reason. No grant goes above 500,000, except subscription grants.',
       'Super Admins hold credits:approve_self_grant: they grant others up to 500,000 at once, but their own account only 100,000.',
       'support:read is read-only and opens Audit log, Approvals, Stripe disputes, Shadow detections, API key scopes and the Retrieval, Webhook logs, Help analytics and Integration demand tabs.',
