@@ -29,6 +29,7 @@ private struct BriefScreen: View {
 
   var body: some View {
     content
+      .readablePageWidth()
       .background(Tokens.Palette.background)
       .navigationTitle("Brief")
       .navigationBarTitleDisplayMode(.inline)

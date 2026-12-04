@@ -49,6 +49,7 @@ private struct GalleryContent: View {
 
   var body: some View {
     content
+      .readablePageWidth()
       .safeAreaInset(edge: .bottom, spacing: 0) {
         VStack(spacing: 0) {
           GenerationTilesView(
