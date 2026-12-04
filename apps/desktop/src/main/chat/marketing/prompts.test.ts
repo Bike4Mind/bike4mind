@@ -42,11 +42,15 @@ describe('bundled marketing prompts', () => {
     expect(read('run.md')).toContain('load each one by its exact name');
   });
 
-  it('redo and setup prompts name the tools they use', () => {
+  it('redo prompt names every marketing tool; setup names none', () => {
     const redo = redoPrompt(redoInput);
     for (const name of marketingToolNames()) expect(redo).toContain(name);
     const setup = setupPrompt(setupInput);
-    for (const name of ['marketing_boot_app', 'marketing_capture']) expect(setup).toContain(name);
+    expect(setup).not.toMatch(/marketing_/);
+    expect(setup).toContain('browser_navigate');
+    expect(setup).toContain('browser_screenshot');
+    expect(setup).toMatch(/approval card/);
+    expect(setup).toMatch(/stop the dev server/);
   });
 
   it('run prompt carries the remaining draft count and the note', () => {
@@ -60,7 +64,7 @@ describe('bundled marketing prompts', () => {
   });
 
   it('never routes boot through a shell tool', () => {
-    for (const text of [runPrompt(runInput), redoPrompt(redoInput), setupPrompt(setupInput)]) {
+    for (const text of [runPrompt(runInput), redoPrompt(redoInput)]) {
       expect(text).toMatch(/Never run an install, start or seed command/);
       expect(text).toContain('marketing_boot_app');
       expect(text).not.toMatch(/bash_execute|bash_background/);

@@ -6,7 +6,7 @@ This is the one interactive session in the marketing flow: ask the user whenever
 
 Hard rules:
 - Never put a password, token or key in `brand.md`, in the seed script or in any file you write. Credentials live in the project's `.env` file, and the brand file names only the variables.
-- Start the product only with `marketing_boot_app`. Never run an install, start or seed command with a shell tool while proving the setup; the boot tool runs the approved commands for you.
+- This session has no pre-approved commands: every shell or background command you run shows the user an approval card, so say what a command does before you run it.
 - Capture targets only the local app (localhost, 127.0.0.1, [::1] or *.localhost).
 - No music files. A music bed may only come from the `generate_music` tool; the default is no music.
 
@@ -53,7 +53,7 @@ For each one, say what is missing and give the install command to fix it (for ex
 
 ## 6. Prove one dry run
 
-Show it working once, end to end: boot the app with `marketing_boot_app` (the only way to start it here), confirm the seed ran and the login worked, open the main screen with the browser tools and take one screenshot with `marketing_capture`. Fix what fails and run again. Do not start the product with a shell tool.
+Show it working once, end to end, with the ordinary tools. Run the install command, the start command (as a background process) and the seed command from the brand file with the shell and background tools; each one shows the user an approval card, which is expected here. Wait until the app answers, open its local address with `browser_navigate`, sign in with the demo account if the brand file sets a login, and take one `browser_screenshot` of the main screen. Fix what fails and run again. When it works, stop the dev server you started.
 
 ## 7. Hand over to the user
 
