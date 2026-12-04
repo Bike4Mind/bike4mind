@@ -119,7 +119,7 @@ fun BriefScreen(graph: AppGraph, briefId: String?, onBack: () -> Unit, onOpenSes
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.brief_title)) },
+                title = { TopBarTitle(stringResource(R.string.brief_title)) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("brief-back-btn")) },
                 actions = {
                     TopBarIconButton(

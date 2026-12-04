@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
 import com.bike4mind.app.R
 import com.bike4mind.app.capture.CaptureFiles
@@ -187,7 +188,7 @@ fun AttachmentList(attachments: List<ComposerAttachment>, onRemove: (String) -> 
                     horizontalArrangement = Arrangement.spacedBy(Spacing.s),
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(attachment.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                        Text(attachment.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         when (val phase = attachment.phase) {
                             ComposerAttachment.Phase.Uploading -> {
                                 Text(stringResource(R.string.capture_uploading), style = MaterialTheme.typography.labelSmall)

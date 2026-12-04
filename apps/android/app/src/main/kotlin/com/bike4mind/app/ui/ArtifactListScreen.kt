@@ -74,7 +74,7 @@ fun ArtifactListScreen(graph: AppGraph, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.artifacts_title)) },
+                title = { TopBarTitle(stringResource(R.string.artifacts_title)) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("artifacts-back-btn")) },
             )
         },

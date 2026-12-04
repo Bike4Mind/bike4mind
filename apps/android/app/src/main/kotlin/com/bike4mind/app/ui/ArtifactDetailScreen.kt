@@ -52,7 +52,7 @@ fun ArtifactDetailScreen(graph: AppGraph, id: String, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(loaded?.summary?.title ?: stringResource(R.string.artifacts_title), maxLines = 1) },
+                title = { TopBarTitle(loaded?.summary?.title ?: stringResource(R.string.artifacts_title)) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("artifact-detail-back-btn")) },
                 actions = {
                     // The fallback screen carries its own button; every other type still offers the web app.

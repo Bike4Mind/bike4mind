@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -169,7 +170,7 @@ fun SessionListScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.sessions_title)) },
+                title = { TopBarTitle(stringResource(R.string.sessions_title)) },
                 actions = {
                     TopBarIconButton(icon = R.drawable.ic_today, label = stringResource(R.string.sessions_brief), onClick = onOpenBrief, modifier = Modifier.testTag("sessions-brief-btn"))
                     if (state.artifactsEnabled) {
@@ -286,8 +287,8 @@ internal fun SessionListBody(
                 }
                 items(visibleSessions, key = { it.id }) { session ->
                     ListItem(
-                        headlineContent = { Text(session.title, maxLines = 1) },
-                        supportingContent = session.lastUsedModel?.let { usedModel -> { Text(usedModel, maxLines = 1) } },
+                        headlineContent = { Text(session.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = session.lastUsedModel?.let { usedModel -> { Text(usedModel, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
                         modifier = Modifier.fillMaxWidth().clickable(
                             onClickLabel = openLabel,
                             role = Role.Button,

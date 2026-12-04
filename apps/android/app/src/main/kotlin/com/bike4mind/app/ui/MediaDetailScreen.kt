@@ -108,7 +108,7 @@ fun MediaDetailScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(shown.displayTitle ?: kindName(shown.kind), maxLines = 1) },
+                title = { TopBarTitle(shown.displayTitle ?: kindName(shown.kind)) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("media-detail-back-btn")) },
                 actions = {
                     turnInto?.invoke(shown)
