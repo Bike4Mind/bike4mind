@@ -1,6 +1,8 @@
 package com.bike4mind.app.ui
 
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -10,19 +12,24 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.bike4mind.app.R
 import com.bike4mind.kit.sessions.SessionSummary
 import androidx.compose.ui.text.style.TextOverflow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** Android 14's largest font size is a 2x scale; these hold the layouts that would clip or crowd there. */
 @RunWith(RobolectricTestRunner::class)
@@ -81,5 +88,27 @@ class TopBarFontScaleTest {
             assertEquals(1, layout.layoutInput.maxLines)
             assertEquals(TextOverflow.Ellipsis, layout.layoutInput.overflow)
         }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    // Native graphics, or Robolectric measures every glyph as 1px wide and nothing ever crowds.
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theComposerKeepsAUsableFieldAndAOneLineSendButtonOnANarrowScreen() {
+        atMaxFontScale {
+            ComposerBar(tools = {
+                TextButton(onClick = {}) { Text("Attach") }
+                TextButton(onClick = {}) { Text("Agent") }
+            }) {
+                ComposerInput(draft = TextFieldValue(), onDraftChange = {}, placeholder = "Message", canSend = true, onSend = {})
+            }
+        }
+
+        val send = compose.onNodeWithText("Send", useUnmergedTree = true).layout()
+        assertEquals(1, send.lineCount)
+        assertEquals(1, send.layoutInput.maxLines)
+        assertTrue("Send is clipped", send.size.width >= send.multiParagraph.intrinsics.maxIntrinsicWidth)
+        val fieldWidth = compose.onNodeWithTag("chat-composer-field").fetchSemanticsNode().size.width
+        assertTrue("field is $fieldWidth px", fieldWidth >= with(compose.density) { 160.dp.roundToPx() })
     }
 }

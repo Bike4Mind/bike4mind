@@ -1,6 +1,7 @@
 package com.bike4mind.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -35,12 +36,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -155,11 +158,7 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
                 modifier = Modifier.padding(horizontal = Spacing.m).testTag("chat-composer-agent-no-attachments"),
             )
             AttachmentList(attachments, onRemove = model.attachments::remove, onRetry = model.attachments::retry)
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(Spacing.m),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.s),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            ComposerBar(tools = {
                 AttachMenu(
                     onPicked = { picked ->
                         problem = null
@@ -182,6 +181,7 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
                         modifier = Modifier.testTag("chat-composer-agent-toggle"),
                     )
                 }
+            }) {
                 ComposerInput(
                     draft = draft,
                     onDraftChange = { draft = it },
@@ -236,6 +236,31 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
     }
 }
 
+/** Content width (dp at font scale 1) below which the composer's tools leave the field's row; scaled by the font scale. */
+private val ComposerOneRowWidth = 360.dp
+
+/**
+ * The composer: [tools] (attach, agent toggle) beside [input], or on their own row above it when the width is tight
+ * for the font size, which at large fonts otherwise squeezes the field to a sliver and wraps Send a letter per line.
+ */
+@Composable
+internal fun ComposerBar(tools: @Composable RowScope.() -> Unit, input: @Composable RowScope.() -> Unit) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(Spacing.m).testTag("chat-composer")) {
+        val rowArrangement = Arrangement.spacedBy(Spacing.s)
+        if (maxWidth >= ComposerOneRowWidth * LocalDensity.current.fontScale) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = rowArrangement, verticalAlignment = Alignment.CenterVertically) {
+                tools()
+                input()
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                Row(horizontalArrangement = rowArrangement, verticalAlignment = Alignment.CenterVertically) { tools() }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = rowArrangement, verticalAlignment = Alignment.CenterVertically) { input() }
+            }
+        }
+    }
+}
+
 internal fun composerCanSend(sending: Boolean, agentRunWithFiles: Boolean, filesReady: Boolean, draft: String, hasAttachments: Boolean): Boolean =
     !sending && !agentRunWithFiles && filesReady && (draft.isNotBlank() || hasAttachments)
 
@@ -262,7 +287,7 @@ internal fun RowScope.ComposerInput(
         keyboardActions = KeyboardActions(onSend = { send() }),
     )
     Button(modifier = Modifier.testTag("chat-composer-send"), enabled = canSend, onClick = send) {
-        Text(stringResource(R.string.chat_send))
+        Text(stringResource(R.string.chat_send), maxLines = 1, softWrap = false)
     }
 }
 
