@@ -49,17 +49,17 @@ export function installedAppCoreAdapters(): InstalledAppCoreAdapters {
 
 /** Adapters for installedAppService.revoke, which also releases the install's bundle. */
 export function revokeAppAdapters(): RevokeAdapters {
-  return installedAppBundleAdapters();
-}
-
-/** Adapters for installedAppService.getBundle. */
-export function installedAppBundleAdapters(): GetAppBundleAdapters {
   const core = coreAdapters();
   return {
     ...core,
     db: { ...core.db, installedAppBundles: installedAppBundleRepository },
     storage: bundleStorage(),
   };
+}
+
+/** Adapters for installedAppService.getBundle, which rebuilds a bundle that was released or replaced. */
+export function installedAppBundleAdapters(): GetAppBundleAdapters {
+  return installAppAdapters();
 }
 
 /** Adapters for installedAppService.install. */

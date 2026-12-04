@@ -38,20 +38,55 @@ export type InstalledAppStore = {
   liveOrganizationScopes(ownerId: string): Promise<(string | null)[]>;
   /** Deletes the owner's revoked installs beyond the newest `keep`. */
   pruneRevoked(ownerId: string, keep: number): Promise<number>;
+  /**
+   * Moves the install, and the bundle hash its grants and declines record, from bundle `fromHash`
+   * to `toHash`; nothing changes unless it still pins `fromHash`. Whether it changed.
+   */
+  repinBundle(appId: AppId, fromHash: AppContentHash, toHash: AppContentHash, at: Date): Promise<boolean>;
+  /** Deletes one install record outright (an install attempt that failed after inserting it). */
+  deleteByAppId(appId: AppId): Promise<boolean>;
 };
 
 /** Which owner's bundle of which artifact version. */
 export type AppBundleSource = { ownerId: string; artifactId: string; artifactVersion: number };
 
-/** A stored bundle: its hash, hashed content, and which paths are shared runtime scripts. */
-export type StoredAppBundle = { hash: AppContentHash; content: AppBundleContent; runtimePaths: string[] };
+/**
+ * A stored bundle: its hash, hashed content, which paths are shared runtime scripts, and the
+ * generation whose storage prefix holds its owner files (bundle.ts keys). Every build writes a fresh
+ * generation, so two records never share an owner file key.
+ */
+export type StoredAppBundle = {
+  hash: AppContentHash;
+  content: AppBundleContent;
+  runtimePaths: string[];
+  generation: string;
+};
 
-/** Implemented by installedAppBundleRepository in packages/database (InstalledAppBundleModel.ts). */
+/** `releasing`: a release has claimed the record and may be deleting its files; it is never served. */
+export type AppBundleState = 'ready' | 'releasing';
+
+export type AppBundleRecord = StoredAppBundle & { state: AppBundleState };
+
+/** The state and generation a conditional bundle-record update requires the record to still have. */
+export type AppBundleExpectation = { generation: string; state: AppBundleState };
+
+/**
+ * Implemented by installedAppBundleRepository in packages/database (InstalledAppBundleModel.ts).
+ * One record per source; every write is a single-document conditional update, and the record itself
+ * is the lock between a build and a release of the same source (bundle.ts).
+ */
 export type InstalledAppBundleStore = {
-  findBySource(source: AppBundleSource): Promise<StoredAppBundle | null>;
-  insertIfAbsent(source: AppBundleSource, bundle: StoredAppBundle, at: Date): Promise<void>;
-  deleteBySource(source: AppBundleSource): Promise<StoredAppBundle | null>;
-  ownerReferencesFile(ownerId: string, fileHash: AppContentHash): Promise<boolean>;
+  findBySource(source: AppBundleSource): Promise<AppBundleRecord | null>;
+  /** Stores `bundle` as ready unless the source has a record. Whether this call stored it. */
+  insertIfAbsent(source: AppBundleSource, bundle: StoredAppBundle, at: Date): Promise<boolean>;
+  /** Replaces the source's record with `bundle` (ready) only while it still matches `expected`. */
+  replace(source: AppBundleSource, expected: AppBundleExpectation, bundle: StoredAppBundle, at: Date): Promise<boolean>;
+  /** ready -> releasing, only for this generation. */
+  claim(source: AppBundleSource, generation: string): Promise<boolean>;
+  /** releasing -> ready, only for this generation. */
+  unclaim(source: AppBundleSource, generation: string): Promise<boolean>;
+  /** Deletes the record only while it is this generation and releasing. */
+  deleteClaimed(source: AppBundleSource, generation: string): Promise<boolean>;
 };
 
 /** Object storage for bundle file bytes (keys in bundle.ts). */

@@ -100,9 +100,9 @@ describe('createAppFileStorage', () => {
   it('deletes permanently, so a versioned bucket keeps no copy of the owner content', async () => {
     const storage = storageDouble();
     const files = createAppFileStorage(storage);
-    await files.delete('installed-apps/owners/u1/files/sha256/aa');
+    await files.delete('installed-apps/owners/u1/bundles/g1/aa');
     await files.deletePrefix('installed-apps/owners/u1/');
-    expect(storage.deletePermanently).toHaveBeenCalledWith('installed-apps/owners/u1/files/sha256/aa');
+    expect(storage.deletePermanently).toHaveBeenCalledWith('installed-apps/owners/u1/bundles/g1/aa');
     expect(storage.deletePrefixPermanently).toHaveBeenCalledWith('installed-apps/owners/u1/');
   });
 });

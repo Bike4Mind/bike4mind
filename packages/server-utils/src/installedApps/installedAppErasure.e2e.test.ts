@@ -100,10 +100,15 @@ async function seedInstall(ownerId: string, revokedBy?: string) {
   const hash = await computeAppBundleHash(content);
   await installedAppBundleRepository.insertIfAbsent(
     { ownerId, artifactId, artifactVersion: 1 },
-    { hash, content: { manifest: content.manifest, files: [...content.files] }, runtimePaths: ['static/lib/react.js'] },
+    {
+      hash,
+      content: { manifest: content.manifest, files: [...content.files] },
+      runtimePaths: ['static/lib/react.js'],
+      generation: `gen${counter}`,
+    },
     AT
   );
-  objects.set(installedAppService.ownerFileKey(ownerId, entryHash), new Uint8Array([1]));
+  objects.set(installedAppService.ownerFileKey(ownerId, `gen${counter}`, entryHash), new Uint8Array([1]));
   objects.set(installedAppService.runtimeFileKey(`sha256:${'f'.repeat(64)}`), new Uint8Array([2]));
   await installedAppRepository.insert({
     app_id: AppIdSchema.parse(`a${counter.toString(16).padStart(24, '0')}`),

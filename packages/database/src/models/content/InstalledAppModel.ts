@@ -2,6 +2,7 @@ import '../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
 import {
   InstalledAppSchema,
+  type AppContentHash,
   type AppId,
   type InstalledApp,
   type InstalledAppState,
@@ -256,5 +257,31 @@ export const installedAppRepository = {
       'status.state': 'revoked',
     });
     return result.deletedCount;
+  },
+
+  /**
+   * Moves the install, and the bundle hash its grants and declines record, from `fromHash` to
+   * `toHash`, only while it still pins `fromHash`. Whether it changed.
+   */
+  async repinBundle(appId: AppId, fromHash: AppContentHash, toHash: AppContentHash, at: Date): Promise<boolean> {
+    const result = await InstalledAppModel.updateOne(
+      { app_id: appId, bundle_hash: fromHash },
+      {
+        $set: {
+          bundle_hash: toHash,
+          'grants.$[].bundle_hash': toHash,
+          'declined.$[].bundle_hash': toHash,
+          updated_at: at,
+        },
+      },
+      { runValidators: true }
+    );
+    return result.modifiedCount === 1;
+  },
+
+  /** Deletes one install record outright. Whether there was one. */
+  async deleteByAppId(appId: AppId): Promise<boolean> {
+    const result = await InstalledAppModel.deleteOne({ app_id: appId });
+    return result.deletedCount === 1;
   },
 };

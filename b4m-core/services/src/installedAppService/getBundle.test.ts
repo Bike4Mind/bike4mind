@@ -47,7 +47,7 @@ describe('getBundle', () => {
       }))
     );
     expect(response.downloads.map(download => download.url)).toEqual([
-      expect.stringContaining(`installed-apps/owners/${ALICE}/files/`),
+      expect.stringContaining(`installed-apps/owners/${ALICE}/bundles/${stored.generation}/`),
       expect.stringContaining('installed-apps/runtime/'),
     ]);
     expect(response.expires_at).toBe(new Date(T0.getTime() + APP_BUNDLE_DOWNLOAD_TTL_SECONDS * 1000).toISOString());
@@ -160,22 +160,95 @@ describe('getBundle', () => {
     expect((await h.installedApps.findByAppId(installed.app_id))?.status).toEqual({ state: 'active' });
   });
 
-  it('fails closed (a server error, not a bundle) when stored content no longer matches its hash', async () => {
+  const source = { ownerId: ALICE, artifactId: 'a1', artifactVersion: 1 };
+
+  /** Every download URL points at an object that is in storage. */
+  function expectDownloadsExist(response: Awaited<ReturnType<typeof getBundle>>) {
+    for (const download of response.downloads) {
+      const key = new URL(download.url).pathname.slice(1);
+      expect(h.storage.objects.has(key)).toBe(true);
+    }
+  }
+
+  it('rebuilds, never serving it, a stored bundle whose content no longer matches its hash', async () => {
     const installed = await installReact(ALICE, 'a1');
-    const stored = h.installedAppBundles.bundles.get(
-      sourceKey({ ownerId: ALICE, artifactId: 'a1', artifactVersion: 1 })
-    );
+    const stored = h.installedAppBundles.bundles.get(sourceKey(source));
     if (!stored) throw new Error('bundle not stored');
+    const tampered = stored.generation;
     stored.content.files[0] = { ...stored.content.files[0]!, size: stored.content.files[0]!.size + 1 };
 
-    const attempt = getBundle(ALICE, installed.app_id, h.adapters);
-    await expect(attempt).rejects.toThrow(/failed verification \(hash_mismatch\)/);
-    await expect(attempt).rejects.not.toBeInstanceOf(ForbiddenError);
+    const response = await getBundle(ALICE, installed.app_id, h.adapters);
+
+    expect(response.bundle.hash).toBe(installed.bundle_hash);
+    expect((await readAppBundle(response.bundle)).status).toBe('ok');
+    expect(h.installedAppBundles.bundles.get(sourceKey(source))?.generation).not.toBe(tampered);
+    expectDownloadsExist(response);
   });
 
-  it('fails closed when the stored bundle is missing', async () => {
+  it('rebuilds a stored bundle removed out of band from the pinned version, rather than failing', async () => {
     const installed = await installReact(ALICE, 'a1');
     h.installedAppBundles.bundles.clear();
-    await expect(getBundle(ALICE, installed.app_id, h.adapters)).rejects.toThrow(/is missing/);
+    h.storage.objects.clear();
+
+    const response = await getBundle(ALICE, installed.app_id, h.adapters);
+
+    expect(response.bundle.hash).toBe(installed.bundle_hash);
+    expectDownloadsExist(response);
+  });
+
+  it('rebuilds a bundle a release has claimed instead of serving files it may be deleting', async () => {
+    const installed = await installReact(ALICE, 'a1');
+    const claimed = h.installedAppBundles.bundles.get(sourceKey(source))!.generation;
+    await h.installedAppBundles.claim(source, claimed);
+
+    const response = await getBundle(ALICE, installed.app_id, h.adapters);
+
+    expect(response.downloads.some(download => download.url.includes(claimed))).toBe(false);
+    expect(h.installedAppBundles.bundles.get(sourceKey(source))?.state).toBe('ready');
+    expectDownloadsExist(response);
+  });
+
+  it('repins the install when the rebuilt bundle hashes differently, keeping its name', async () => {
+    h.addArtifact({ id: 'a1', userId: ALICE, title: 'Timer', description: 'Old notes' });
+    const installed = await install(ALICE, { artifact_id: 'a1', artifact_version: 1, grants: [] }, h.adapters);
+    h.installedAppBundles.bundles.clear();
+    h.updateArtifact('a1', { title: 'Renamed', description: 'New notes' });
+
+    const response = await getBundle(ALICE, installed.app_id, h.adapters);
+
+    const record = await h.installedApps.findByAppId(installed.app_id);
+    const stored = h.installedAppBundles.bundles.get(sourceKey(source));
+    expect(record?.bundle_hash).not.toBe(installed.bundle_hash);
+    expect(record?.bundle_hash).toBe(stored?.hash);
+    expect(response.bundle.hash).toBe(stored?.hash);
+    expect(response.bundle.manifest).toMatchObject({ name: 'Timer', description: 'New notes' });
+    expectDownloadsExist(response);
+  });
+
+  it('re-reads the bundle when a release claims it while the URLs are being signed', async () => {
+    const installed = await installReact(ALICE, 'a1');
+    const first = h.installedAppBundles.bundles.get(sourceKey(source))!.generation;
+    const sign = h.storage.signedDownloadUrl.bind(h.storage);
+    let claimed = false;
+    h.storage.signedDownloadUrl = async (key, ttl) => {
+      const url = await sign(key, ttl);
+      if (!claimed) {
+        claimed = true;
+        await h.installedAppBundles.claim(source, first);
+      }
+      return url;
+    };
+
+    const response = await getBundle(ALICE, installed.app_id, h.adapters);
+
+    expect(response.downloads.some(download => download.url.includes(first))).toBe(false);
+    expectDownloadsExist(response);
+  });
+
+  it('answers 403, not a server error, when the pinned version can no longer be built', async () => {
+    const installed = await installReact(ALICE, 'a1');
+    h.installedAppBundles.bundles.clear();
+    h.updateArtifact('a1', { versions: {} });
+    await expect(getBundle(ALICE, installed.app_id, h.adapters)).rejects.toThrow(ForbiddenError);
   });
 });

@@ -10,8 +10,15 @@ import {
   type InstalledApp,
 } from '@bike4mind/common';
 import { canUserReadArtifact } from '../artifactService/get';
-import { currentTime, type ArtifactSourceKind, type InstalledAppCoreAdapters } from './adapters';
-import { buildAppBundle, releaseAppBundle, type BuildAppBundleAdapters } from './bundle';
+import { currentTime, type AppBundleSource, type InstalledAppCoreAdapters, type StoredAppBundle } from './adapters';
+import {
+  buildableKind,
+  buildAppBundle,
+  releaseAppBundle,
+  repinInstall,
+  type AppBundleInput,
+  type BuildAppBundleAdapters,
+} from './bundle';
 import { assertGrantsPermitted, installOrganizationId, settleConsent } from './capabilityPolicy';
 import { installedAppsGate, installedAppsOffMessage } from './featureGate';
 import { mintAppId } from './mintAppId';
@@ -37,15 +44,12 @@ export async function findReadableArtifact(
   return artifact;
 }
 
-function buildableKind(type: string): ArtifactSourceKind | null {
-  return type === 'html' || type === 'react' ? type : null;
-}
-
 /**
  * Installs one artifact version as an app for the caller (installAppContract): checks read access,
  * the setting for the install's scope, the machine-tier rule, the one-live-install rule and the
  * per-user install limit, builds (or reuses) the owner's bundle, then records the consent. Throws
- * the contract's 403/404/409/400/422. A bundle built for an install that then fails is released.
+ * the contract's 403/404/409/400/422. An install that fails after storing its record deletes it, and
+ * a bundle built for a failed install is released. The returned record pins the bundle it stored.
  */
 export async function install(
   userId: string,
@@ -75,7 +79,7 @@ export async function install(
   const source = { ownerId: userId, artifactId: artifact.id, artifactVersion: version };
   const buildInput = { kind, source: content.content, title: artifact.title, description: artifact.description };
   const bundle = await buildAppBundle(source, buildInput, adapters);
-  let inserted = false;
+  let inserted: InstalledApp | null = null;
   try {
     const at = currentTime(adapters);
     const consent = settleConsent({
@@ -100,18 +104,35 @@ export async function install(
       updated_at: at.toISOString(),
     };
     if ((await adapters.db.installedApps.insert(record)) === 'duplicate') throw new ConflictError(ALREADY_INSTALLED);
-    inserted = true;
-    // A release that raced this install (the previous install of this version being revoked) may
-    // have removed the bundle after it was looked up; building again restores it.
-    await buildAppBundle(source, buildInput, adapters);
-    return record;
+    inserted = record;
+    return await revalidatePin(record, bundle, source, buildInput, adapters);
   } catch (error) {
-    if (inserted) throw error;
     try {
+      // Without its record a retry is a fresh install, not a 409 against an install that cannot launch.
+      if (inserted) await adapters.db.installedApps.deleteByAppId(inserted.app_id);
       await releaseAppBundle(source, adapters);
-    } catch (releaseError) {
-      throw new AggregateError([error, releaseError], 'Install failed and its bundle could not be released');
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Install failed and could not be rolled back');
     }
     throw error;
   }
+}
+
+/**
+ * Runs after the install's pin is stored: a release that claimed the bundle before it could see the
+ * pin may be deleting its files (bundle.ts releaseAppBundle). If the bundle is no longer the ready
+ * generation this install built or reused, it builds (or adopts) the current one, which no release
+ * can claim without seeing the pin, and moves the install to that bundle's hash.
+ */
+async function revalidatePin(
+  record: InstalledApp,
+  bundle: StoredAppBundle,
+  source: AppBundleSource,
+  buildInput: AppBundleInput,
+  adapters: InstallAppAdapters
+): Promise<InstalledApp> {
+  const current = await adapters.db.installedAppBundles.findBySource(source);
+  if (current?.state === 'ready' && current.generation === bundle.generation) return record;
+  const rebuilt = await buildAppBundle(source, buildInput, adapters);
+  return repinInstall(record, rebuilt, adapters);
 }

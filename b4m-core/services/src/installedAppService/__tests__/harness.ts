@@ -1,7 +1,6 @@
 import {
   SettingScopeLevel,
   UnprocessableEntityError,
-  type AppContentHash,
   type IArtifactDocument,
   type InstalledApp,
   type IScopedSetting,
@@ -9,6 +8,8 @@ import {
 } from '@bike4mind/common';
 import { invalidateScopedSettingsCache, invalidateSettingsCache } from '@bike4mind/utils';
 import type {
+  AppBundleExpectation,
+  AppBundleRecord,
   AppBundleSource,
   AppFileStorage,
   AppSourceRenderer,
@@ -35,10 +36,16 @@ export function createInstalledAppStore() {
   const rows: Array<{ seq: number; record: InstalledApp }> = [];
   let seq = 0;
   const copy = (record: InstalledApp): InstalledApp => structuredClone(record);
-  const store: InstalledAppStore & { rows: typeof rows; forceDuplicate: boolean } = {
+  const store: InstalledAppStore & {
+    rows: typeof rows;
+    forceDuplicate: boolean;
+    /** Runs before an insert checks for a clash, so a test can interleave another flow there. */
+    beforeInsert?: () => Promise<void>;
+  } = {
     rows,
     forceDuplicate: false,
     async insert(record) {
+      if (store.beforeInsert) await store.beforeInsert();
       const clash = rows.some(
         row =>
           row.record.owner_id === record.owner_id &&
@@ -118,6 +125,26 @@ export function createInstalledAppStore() {
       }
       return stale.size;
     },
+    async repinBundle(appId, fromHash, toHash, at) {
+      const row = rows.find(
+        candidate => candidate.record.app_id === appId && candidate.record.bundle_hash === fromHash
+      );
+      if (!row) return false;
+      row.record = {
+        ...row.record,
+        bundle_hash: toHash,
+        grants: row.record.grants.map(grant => ({ ...grant, bundle_hash: toHash })),
+        declined: row.record.declined.map(decline => ({ ...decline, bundle_hash: toHash })),
+        updated_at: at.toISOString(),
+      };
+      return true;
+    },
+    async deleteByAppId(appId) {
+      const index = rows.findIndex(row => row.record.app_id === appId);
+      if (index < 0) return false;
+      rows.splice(index, 1);
+      return true;
+    },
   };
   return store;
 }
@@ -125,31 +152,81 @@ export function createInstalledAppStore() {
 export const sourceKey = (source: AppBundleSource) =>
   `${source.ownerId}|${source.artifactId}|${source.artifactVersion}`;
 
+type Hook = () => Promise<void>;
+type BundleStoreOp = 'findBySource' | 'insertIfAbsent' | 'replace' | 'claim' | 'unclaim' | 'deleteClaimed';
+
+/** A promise the test resolves by hand, to hold one flow at a hook while another runs. */
+export function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(settle => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 export function createBundleStore() {
-  const bundles = new Map<string, StoredAppBundle & { ownerId: string }>();
-  const store: InstalledAppBundleStore & { bundles: typeof bundles; inserts: number } = {
+  const bundles = new Map<string, AppBundleRecord & { ownerId: string }>();
+  /** Runs before the named operation reads or writes, so a test can interleave another flow there. */
+  const before: Partial<Record<BundleStoreOp, Hook>> = {};
+  const hook = async (op: BundleStoreOp) => {
+    const run = before[op];
+    if (run) await run();
+  };
+  const matches = (key: string, expected: AppBundleExpectation) => {
+    const current = bundles.get(key);
+    return current !== undefined && current.generation === expected.generation && current.state === expected.state;
+  };
+  const ready = (source: AppBundleSource, bundle: StoredAppBundle) => ({
+    ...structuredClone(bundle),
+    state: 'ready' as const,
+    ownerId: source.ownerId,
+  });
+  const store: InstalledAppBundleStore & { bundles: typeof bundles; inserts: number; before: typeof before } = {
     bundles,
     inserts: 0,
+    before,
     async findBySource(source) {
+      await hook('findBySource');
       const stored = bundles.get(sourceKey(source));
       if (!stored) return null;
-      const { ownerId: _ownerId, ...bundle } = structuredClone(stored);
-      return bundle;
+      const { ownerId: _ownerId, ...record } = structuredClone(stored);
+      return record;
     },
     async insertIfAbsent(source, bundle) {
+      await hook('insertIfAbsent');
       store.inserts += 1;
       const key = sourceKey(source);
-      if (!bundles.has(key)) bundles.set(key, { ...structuredClone(bundle), ownerId: source.ownerId });
+      if (bundles.has(key)) return false;
+      bundles.set(key, ready(source, bundle));
+      return true;
     },
-    async deleteBySource(source) {
-      const stored = await store.findBySource(source);
-      bundles.delete(sourceKey(source));
-      return stored;
+    async replace(source, expected, bundle) {
+      await hook('replace');
+      const key = sourceKey(source);
+      if (!matches(key, expected)) return false;
+      bundles.set(key, ready(source, bundle));
+      return true;
     },
-    async ownerReferencesFile(ownerId, fileHash: AppContentHash) {
-      return [...bundles.values()].some(
-        bundle => bundle.ownerId === ownerId && bundle.content.files.some(file => file.hash === fileHash)
-      );
+    async claim(source, generation) {
+      await hook('claim');
+      const key = sourceKey(source);
+      if (!matches(key, { generation, state: 'ready' })) return false;
+      bundles.get(key)!.state = 'releasing';
+      return true;
+    },
+    async unclaim(source, generation) {
+      await hook('unclaim');
+      const key = sourceKey(source);
+      if (!matches(key, { generation, state: 'releasing' })) return false;
+      bundles.get(key)!.state = 'ready';
+      return true;
+    },
+    async deleteClaimed(source, generation) {
+      await hook('deleteClaimed');
+      const key = sourceKey(source);
+      if (!matches(key, { generation, state: 'releasing' })) return false;
+      bundles.delete(key);
+      return true;
     },
   };
   return store;
@@ -160,7 +237,13 @@ export type SignedDownload = { key: string; expiresInSeconds: number };
 export function createFileStorage() {
   const objects = new Map<string, { body: Uint8Array; contentType: string }>();
   const signed: SignedDownload[] = [];
-  const storage: AppFileStorage & { objects: typeof objects; puts: number; signed: typeof signed } = {
+  const storage: AppFileStorage & {
+    objects: typeof objects;
+    puts: number;
+    signed: typeof signed;
+    /** Runs before a prefix delete removes anything, so a test can interleave another flow there. */
+    beforeDeletePrefix?: (prefix: string) => Promise<void>;
+  } = {
     objects,
     puts: 0,
     signed,
@@ -177,6 +260,7 @@ export function createFileStorage() {
       objects.delete(key);
     },
     async deletePrefix(prefix) {
+      if (storage.beforeDeletePrefix) await storage.beforeDeletePrefix(prefix);
       for (const key of [...objects.keys()]) if (key.startsWith(prefix)) objects.delete(key);
     },
   };
