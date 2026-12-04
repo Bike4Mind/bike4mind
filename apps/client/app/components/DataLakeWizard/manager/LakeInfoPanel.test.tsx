@@ -1087,3 +1087,18 @@ describe('LakeInfoPanel - action density', () => {
     expect(screen.queryByTestId('datalake-settings-btn-lake-1')).toBeNull();
   });
 });
+
+describe('LakeInfoPanel - More menu layering', () => {
+  // The manager is hosted in a Joy Modal; the menu portals to body and must stack above it.
+  const modalZIndex = extendTheme({ ...getThemeConfig() }).zIndex.modal;
+
+  it('opens the More menu above the manager modal', async () => {
+    const user = userEvent.setup();
+    renderPanel({ ...baseLake, status: 'active' } as ManagerLake);
+    await openMore(user);
+
+    // Joy's popup default resolves to a var() fallback of 1000, which Number() turns into NaN.
+    const zIndex = Number(getComputedStyle(screen.getByTestId('datalake-more-menu-lake-1')).zIndex);
+    expect(zIndex).toBeGreaterThan(modalZIndex);
+  });
+});

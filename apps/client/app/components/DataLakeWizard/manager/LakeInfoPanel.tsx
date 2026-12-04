@@ -501,7 +501,13 @@ export function LakeInfoPanel({
               >
                 More
               </MenuButton>
-              <Menu size="sm" placement="bottom-end" data-testid={`datalake-more-menu-${lake.id}`}>
+              {/* Portals to body, so above the manager Modal; at Joy's popup default it opens behind it. */}
+              <Menu
+                size="sm"
+                placement="bottom-end"
+                sx={theme => ({ zIndex: theme.zIndex.modal + 100 })}
+                data-testid={`datalake-more-menu-${lake.id}`}
+              >
                 {moreMenuGroups.flatMap((group, i) =>
                   i === 0 ? group : [<ListDivider key={`divider-${i}`} />, ...group]
                 )}
