@@ -23,6 +23,8 @@ struct AppShellView: View {
           .frame(width: Tokens.Layout.sidebarWidth)
           .frame(maxHeight: .infinity)
           .background(Tokens.Palette.sidebar.ignoresSafeArea())
+          // The keyboard belongs to the stack beside it; without this the account row rides up with it.
+          .ignoresSafeArea(.keyboard, edges: .bottom)
         Rectangle().fill(Tokens.Palette.divider).frame(width: 1).ignoresSafeArea()
       }
       // Only the drawer is conditional in here, so `ShellStack` is never rebuilt by a layout change.
