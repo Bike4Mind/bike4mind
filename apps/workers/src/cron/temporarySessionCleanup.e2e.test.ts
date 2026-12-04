@@ -77,9 +77,16 @@ async function generatedFile(sessionId: string) {
   return insertedId;
 }
 
-async function artifact(sessionId: string) {
+async function artifact(sessionId: string, extra: Record<string, unknown> = {}) {
   const id = `artifact-${new mongoose.Types.ObjectId()}`;
-  await Artifact.collection.insertOne({ id, sessionId, userId: ownerId, title: 'disposable', deletedAt: null });
+  await Artifact.collection.insertOne({
+    id,
+    sessionId,
+    userId: ownerId,
+    title: 'disposable',
+    deletedAt: null,
+    ...extra,
+  });
   await ArtifactVersion.collection.insertOne({ artifactId: id, version: 1 });
   await ArtifactContent.collection.insertOne({ artifactId: id, version: 1, content: 'disposable' });
   return id;
@@ -182,7 +189,7 @@ describe('cleanupExpiredTemporarySessions', () => {
 
   it("hard-deletes the session's artifacts with their versions and content", async () => {
     const id = await notebook(expired, 'temporary');
-    const artifactId = await artifact(id);
+    const artifactId = await artifact(id, { retentionMode: 'temporary' });
     const kept = await artifact(await notebook(expired));
 
     await expect(run()).resolves.toEqual({ deleted: 1, failed: 0 });
