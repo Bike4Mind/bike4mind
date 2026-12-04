@@ -11,6 +11,7 @@ struct RegionEditView: View {
   @State private var dragRect: CGRect?
   @FocusState private var focusedRegion: UUID?
   @Environment(\.dismiss) private var dismiss
+  @ScaledMetric(relativeTo: .caption) private var badgeSize: CGFloat = 24
 
   init(item: MediaItem, api: any StudioAPI, tracker: GenerationTracker) {
     _model = State(initialValue: RegionEditViewModel(item: item, api: api, tracker: tracker))
@@ -172,7 +173,7 @@ struct RegionEditView: View {
     HStack(spacing: Tokens.Spacing.s) {
       Text("\(index + 1)")
         .font(.caption.weight(.bold))
-        .frame(width: 24, height: 24)
+        .frame(minWidth: min(badgeSize, 48), minHeight: min(badgeSize, 48))
         .background(Tokens.Palette.groupedBackground, in: Circle())
       TextField(
         "What should change here?",

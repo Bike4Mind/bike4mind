@@ -190,11 +190,12 @@ extension StudioSubmitError {
 private struct InputChip: View {
   let input: StudioInput
   let onRemove: () -> Void
+  @ScaledMetric(relativeTo: .body) private var thumbSize: CGFloat = 32
 
   var body: some View {
     HStack(spacing: Tokens.Spacing.xs) {
       CachedThumbnail(url: input.item.url)
-        .frame(width: 32, height: 32)
+        .frame(width: min(thumbSize, 64), height: min(thumbSize, 64))
         .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous))
       Text(input.role.title)
         .font(Tokens.Typography.meta)
