@@ -295,6 +295,7 @@ export const apiKeyAuth = (
         createdAt: validation.createdAt,
         oauthExchangeClientId: validation.oauthExchangeClientId,
         explicitScopeOnly: validation.explicitScopeOnly,
+        exposureCeiling: validation.exposureCeiling,
         payerStanding: validation.payerStanding,
       };
 

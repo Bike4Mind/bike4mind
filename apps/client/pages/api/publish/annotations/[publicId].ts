@@ -3,6 +3,7 @@ import { optionalAuth } from '@server/middlewares/optionalAuth';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { HTTPError } from '@bike4mind/server-utils/utils/errors';
 import type { Response } from 'express';
+import { publicationCredential } from '@server/publish/publicationCredential';
 import { CreateAnnotationRequestSchema, type ListAnnotationsResponse } from '@bike4mind/common';
 import { requestHasGateProof } from '@server/services/publish';
 import { createAnnotation, listAnnotations } from '@server/services/publish/annotations';
@@ -23,7 +24,10 @@ const listRateLimit = rateLimit({ limit: 120, windowMs: 60_000, bucket: 'publish
 
 /** Maps a service's typed HTTP error to the legacy `{ error }` body; anything else is a real failure. */
 function sendServiceError(res: Response, error: unknown) {
-  if (error instanceof HTTPError) return res.status(error.statusCode).json({ error: error.message });
+  // A 2xx (a frozen action awaiting the owner's confirmation) goes to errorHandler, which sends its body.
+  if (error instanceof HTTPError && error.statusCode >= 400) {
+    return res.status(error.statusCode).json({ error: error.message });
+  }
   throw error;
 }
 
@@ -89,6 +93,7 @@ const handler = baseApi({ auth: false })
         input,
         logger: req.logger,
         hasGateProof: requestHasGateProof(req, publicId),
+        credential: publicationCredential(req),
       });
       return res.status(201).json(created);
     } catch (error) {

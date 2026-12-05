@@ -136,6 +136,7 @@ export const AnnotationDtoSchema = z.object({
   artifactVersionSha: z.string().optional(),
   resolvedAt: z.string().nullish(),
   createdAt: z.string(),
+  updatedAt: z.string(),
 });
 export type AnnotationDto = z.infer<typeof AnnotationDtoSchema>;
 

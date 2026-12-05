@@ -6,12 +6,15 @@ import {
   CreatePublishedPageUploadRequestSchema,
   CreatedPublishedPageShareLinkSchema,
   DownloadPublishedPageFileQuerySchema,
+  ListPublishedPageCommentInboxQuerySchema,
+  ListPublishedPageCommentInboxResponseSchema,
   ListPublishedPageCommentsResponseSchema,
   ListPublishedPageShareLinksResponseSchema,
   ListPublishedPagesQuerySchema,
   ListPublishedPagesResponseSchema,
   PublishedPageCommentParamSchema,
   PublishedPageCommentSchema,
+  PublishedPageDetailSchema,
   PublishedPageDraftParamSchema,
   PublishedPageIdParamSchema,
   PublishedPageResourceSchema,
@@ -23,6 +26,7 @@ import {
 } from '../../schemas/publishedPagePublic';
 import { z } from 'zod';
 import { ACCOUNT_SUSPENDED_ERROR_CODE, ACCOUNT_TRUST_REQUIRED_ERROR_CODE } from '../../apiErrorCodes';
+import { NEEDS_CONFIRMATION_202 } from '../../schemas/mcpConfirmations';
 import { ApiErrorSchema, ScopeForbiddenErrorSchema } from '../../schemas/chat';
 import { PaginationQuerySchema } from '../../schemas/pagination';
 import {
@@ -126,6 +130,7 @@ const COMMENT_EXAMPLE = {
   artifact_version_sha: null,
   resolved_at: null,
   created_at: '2026-10-02T09:30:00.000Z',
+  updated_at: '2026-10-02T09:30:00.000Z',
 };
 
 const TAGS = ['Published pages'];
@@ -215,6 +220,7 @@ export const finalizePublishedPageContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The published page.', schema: PublishedPageResourceSchema, example: PAGE_EXAMPLE },
+    202: NEEDS_CONFIRMATION_202,
     400: STALE_BILLING_ORGANIZATION_400,
     403: {
       description:
@@ -276,14 +282,18 @@ export const getPublishedPageContract = defineEndpoint({
   path: '/api/v1/published-pages/{public_id}',
   operationId: 'getPublishedPage',
   summary: 'Get a published page',
-  description: 'Returns the management metadata of a page you own.',
+  description: 'Returns the management metadata of a page you own, with its count of open comments.',
   tags: TAGS,
   auth: 'apiKeyOrJwt',
   scopes: SCOPES,
   pathParams: PublishedPageIdParamSchema,
   emitsRateLimitHeaders: true,
   responses: {
-    200: { description: 'The page.', schema: PublishedPageResourceSchema, example: PAGE_EXAMPLE },
+    200: {
+      description: 'The page.',
+      schema: PublishedPageDetailSchema,
+      example: { ...PAGE_EXAMPLE, open_comment_count: 2 },
+    },
     403: FORBIDDEN,
     404: NOT_YOURS,
     429: RATE_LIMITED,
@@ -305,6 +315,7 @@ export const updatePublishedPageContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The updated page.', schema: PublishedPageResourceSchema, example: PAGE_EXAMPLE },
+    202: NEEDS_CONFIRMATION_202,
     400: STALE_BILLING_ORGANIZATION_400,
     403: FORBIDDEN_OR_POLICY,
     404: NOT_YOURS,
@@ -331,6 +342,7 @@ export const deletePublishedPageContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     204: { description: 'The page was deleted.', noBody: true },
+    202: NEEDS_CONFIRMATION_202,
     403: FORBIDDEN,
     404: NOT_YOURS,
     429: RATE_LIMITED,
@@ -396,6 +408,7 @@ export const createPublishedPageShareLinkContract = defineEndpoint({
       schema: CreatedPublishedPageShareLinkSchema,
       example: { id: '<linkId>', share_url: 'https://example.com/a/<token>', expires_at: null },
     },
+    202: NEEDS_CONFIRMATION_202,
     400: STALE_BILLING_ORGANIZATION_400,
     403: FORBIDDEN_OR_POLICY,
     404: NOT_YOURS,
@@ -449,6 +462,7 @@ export const restorePublishedPageVersionContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The restored page.', schema: PublishedPageResourceSchema, example: PAGE_EXAMPLE },
+    202: NEEDS_CONFIRMATION_202,
     403: FORBIDDEN_OR_TRUST,
     404: NOT_YOURS,
     409: {
@@ -490,6 +504,51 @@ export const listPublishedPageCommentsContract = defineEndpoint({
   },
 });
 
+export const listPublishedPageCommentInboxContract = defineEndpoint({
+  method: 'get',
+  path: '/api/v1/published-pages/comments',
+  operationId: 'listPublishedPageCommentInbox',
+  summary: 'List comments across your pages',
+  description:
+    'Lists the comments on every page you own, least recently changed first, each with the page it is on and ' +
+    "that page's open-comment count. To catch up, pass the largest `updated_at` you have seen as `since`, a few " +
+    'seconds earlier since concurrent writes can commit out of order, and dedupe by `id`: new ' +
+    'comments, edits and reopens appear, and with `status=all` so do resolves. The default `status=open` omits ' +
+    'resolved comments, so one resolved after `since` is simply absent. Deleted comments are never returned; ' +
+    're-list to reconcile. Cursor-paginated: pass `next_cursor` back as `cursor` until it is `null`.',
+  tags: TAGS,
+  auth: 'apiKeyOrJwt',
+  scopes: SCOPES,
+  queryParams: ListPublishedPageCommentInboxQuerySchema,
+  emitsRateLimitHeaders: true,
+  responses: {
+    200: {
+      description: 'One page of comments.',
+      schema: ListPublishedPageCommentInboxResponseSchema,
+      example: {
+        data: [
+          {
+            ...COMMENT_EXAMPLE,
+            page: {
+              public_id: PAGE_EXAMPLE.public_id,
+              title: PAGE_EXAMPLE.title,
+              url: PAGE_EXAMPLE.url,
+              open_comment_count: 1,
+            },
+          },
+        ],
+        next_cursor: null,
+      },
+    },
+    403: FORBIDDEN,
+    422: {
+      description: '`status`, `since` or `limit` is invalid, or `cursor` is malformed.',
+      schema: ApiErrorSchema,
+    },
+    429: RATE_LIMITED,
+  },
+});
+
 export const createPublishedPageCommentContract = defineEndpoint({
   method: 'post',
   path: '/api/v1/published-pages/{public_id}/comments',
@@ -504,6 +563,7 @@ export const createPublishedPageCommentContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     201: { description: 'The comment.', schema: PublishedPageCommentSchema, example: COMMENT_EXAMPLE },
+    202: NEEDS_CONFIRMATION_202,
     403: FORBIDDEN_OR_TRUST,
     404: NOT_YOURS,
     422: INVALID,
@@ -526,6 +586,7 @@ export const updatePublishedPageCommentContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: { description: 'The comment.', schema: PublishedPageCommentSchema, example: COMMENT_EXAMPLE },
+    202: NEEDS_CONFIRMATION_202,
     403: AUTHOR_OR_TRUST,
     404: { description: 'No such page of yours, or no such comment.', schema: ApiErrorSchema },
     422: INVALID,

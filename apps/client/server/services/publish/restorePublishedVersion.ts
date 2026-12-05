@@ -22,6 +22,8 @@ import { planPublishVersions, versionsPushUpdate } from '@server/services/publis
 import type { MinimalLogger } from '@bike4mind/server-utils/services/publish/minimalLogger';
 import { PublishServiceError } from './publishServiceError';
 import { mayManagePublication } from './publicationControl';
+import { enforceExposureCeiling, pageAudience } from './exposureCeiling';
+import type { PublicationCredential } from './organizationPolicy';
 
 /**
  * Rolls a published bundle back to a prior version (the given known version, or the
@@ -52,6 +54,7 @@ export interface RestorePublishedVersionInput {
   publicId: string;
   /** A known prior version to restore; defaults to the immediately-previous one. */
   sha?: string;
+  credential?: PublicationCredential;
 }
 
 export interface RestoredPublishedVersion {
@@ -81,6 +84,9 @@ interface RestoreArtifactLean {
   source: { kind: 'bundle' | 'reply' | 'fabfile' };
   previousVersionMeta?: { sha256Index: string };
   versions?: Array<{ sha256Index: string; indexBytes?: number }>;
+  title?: string;
+  shareTokens?: Parameters<typeof pageAudience>[0]['shareTokens'];
+  agentUpdatePermission?: { visibility: string } | null;
 }
 
 export async function restorePublishedVersion(input: RestorePublishedVersionInput): Promise<RestoredPublishedVersion> {
@@ -106,6 +112,18 @@ export async function restorePublishedVersion(input: RestorePublishedVersionInpu
   }
   const targetSha = requested || artifact.previousVersionMeta?.sha256Index;
   if (!targetSha) throw new PublishServiceError(400, 'No previous version to restore');
+
+  // Restored content is served to whoever can see the page now.
+  await enforceExposureCeiling({
+    credential: input.credential,
+    userId: String(user.id),
+    operation: 'restore',
+    publicId,
+    to: () => pageAudience(artifact),
+    summary: { title: artifact.title, from: artifact.visibility },
+    frozen: { params: { sha: input.sha ?? null }, targetSha, currentSha, visibility: artifact.visibility },
+    page: artifact,
+  });
 
   // Acquire the shared revise/restore lock (steal if stale).
   const lockNow = new Date();

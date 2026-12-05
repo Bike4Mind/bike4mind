@@ -14,6 +14,10 @@ export const envelope = <T extends z.ZodTypeAny>(result: T) => ({
   status: z.enum(['done', 'pending', 'needs_confirmation']),
   result: result.optional(),
   job: z.string().optional().describe('Job id; pass it to wait_for_job or stop_job.'),
+  confirm_url: z
+    .string()
+    .optional()
+    .describe('With needs_confirmation: where the user approves the action. Show it to them; it is not yours to open.'),
 });
 
 /** `limit` (default 20) and `cursor` for a paginated list; the matching output field is `next_cursor`. */
@@ -48,6 +52,15 @@ export const withStatus = (status: ToolStatus, result: unknown): CallToolResult 
 
 export const pending = (job: string, result?: unknown): CallToolResult =>
   structured({ status: 'pending', job, ...(result === undefined ? {} : { result }) });
+
+/** The action waits for the user to approve it at `confirmUrl`; `job` reports the outcome. */
+export const needsConfirmation = (job: string, confirmUrl: string, result?: unknown): CallToolResult =>
+  structured({
+    status: 'needs_confirmation',
+    job,
+    confirm_url: confirmUrl,
+    ...(result === undefined ? {} : { result }),
+  });
 
 /** An error the model can act on: say what was wrong and what to do next. */
 export const fail = (message: string): CallToolResult => ({

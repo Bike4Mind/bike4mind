@@ -9,6 +9,7 @@ import {
   type CompletionSource,
   type IEmbedBranding,
   type OAuthClientUnpaidAccountLimits,
+  type ApiKeyExposureCeiling,
   type PayerStanding,
   isAuthSessionActive,
 } from '@bike4mind/common';
@@ -79,6 +80,8 @@ export interface ApiKeyInfo {
   oauthExchangeClientId?: string;
   /** An MCP key: admitted only on routes naming a scope it holds. */
   explicitScopeOnly?: boolean;
+  /** Widest audience the key may publish or share to before the owner must confirm (MCP keys). */
+  exposureCeiling?: ApiKeyExposureCeiling;
   /** The exchange key owner's paid standing at mint; absent when the mint could not read it. */
   payerStanding?: PayerStanding;
 }
@@ -257,6 +260,7 @@ function toApiKeyInfo(v: {
   createdByUserId?: string;
   oauthExchangeClientId?: string;
   explicitScopeOnly?: boolean;
+  exposureCeiling?: ApiKeyExposureCeiling;
   payerStanding?: PayerStanding;
 }): ApiKeyInfo {
   return {
@@ -275,6 +279,7 @@ function toApiKeyInfo(v: {
     createdByUserId: v.createdByUserId,
     oauthExchangeClientId: v.oauthExchangeClientId,
     explicitScopeOnly: v.explicitScopeOnly,
+    exposureCeiling: v.exposureCeiling,
     payerStanding: v.payerStanding,
   };
 }

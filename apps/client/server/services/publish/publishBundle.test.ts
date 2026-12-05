@@ -20,22 +20,41 @@ const m = vi.hoisted(() => ({
   refund: vi.fn(),
   policy: vi.fn(),
   liveTokens: vi.fn(),
+  createConfirmation: vi.fn(),
+  deleteFile: vi.fn(),
 }));
 
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getPublishedArtifactsStorage: () => ({
     download: m.download,
     upload: m.upload,
-    delete: vi.fn(() => Promise.resolve()),
+    delete: m.deleteFile,
   }),
 }));
 vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: {
-    findOne: () => ({ select: () => ({ lean: () => Promise.resolve(m.findOne()) }) }),
+    // Drops the gate's fields a query does not select, so a field dropped from a projection fails a test.
+    findOne: () => ({
+      select: (fields: string) => ({ lean: () => Promise.resolve(m.findOne()).then(doc => projectGated(doc, fields)) }),
+    }),
     findOneAndUpdate: (...a: unknown[]) => Promise.resolve(m.findOneAndUpdate(...a)),
   },
   liveShareTokens: (...a: unknown[]) => m.liveTokens(...a),
+  mcpConfirmationRepository: { create: (...a: unknown[]) => m.createConfirmation(...a) },
 }));
+const GATED_FIELDS = [
+  'ownerId',
+  'visibility',
+  'commentPolicy',
+  'embedOrigins',
+  'gatedToGroupId',
+  'agentUpdatePermission',
+];
+function projectGated(doc: unknown, fields: string): unknown {
+  if (!doc || typeof doc !== 'object') return doc;
+  const selected = new Set(fields.split(/\s+/));
+  return Object.fromEntries(Object.entries(doc).filter(([k]) => !GATED_FIELDS.includes(k) || selected.has(k)));
+}
 vi.mock('@server/services/publish/organizationPolicy', () => ({
   assertPublicationPublicLink: (...a: unknown[]) => m.policy(...a),
 }));
@@ -93,6 +112,7 @@ beforeEach(() => {
   m.quota.mockReset().mockResolvedValue({ ok: true });
   m.policy.mockReset().mockResolvedValue(undefined);
   m.liveTokens.mockReset().mockReturnValue([]);
+  m.deleteFile.mockReset().mockResolvedValue(undefined);
 });
 
 const credential = { billingOrganizationId: 'key-org' };
@@ -320,6 +340,26 @@ describe('finalizeBundle', () => {
     expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'page-owner', credential }));
   });
 
+  // An MCP finalize hold refunds only while this manifest exists (executeMcpConfirmation refundAllowance).
+  it('deletes the draft manifest first, and awaits it before resolving', async () => {
+    setDraft(manifest());
+    let release!: () => void;
+    m.deleteFile.mockImplementation((key: string) =>
+      key.endsWith('_manifest.json') ? new Promise<void>(r => (release = r)) : Promise.resolve()
+    );
+    let settled = false;
+    const done = run().then(() => (settled = true));
+
+    await vi.waitFor(() => expect(m.deleteFile).toHaveBeenCalledWith(`drafts/${DRAFT_ID}/_manifest.json`));
+    await new Promise(r => setTimeout(r, 10));
+    expect(settled).toBe(false);
+    expect(m.deleteFile.mock.calls[0][0]).toBe(`drafts/${DRAFT_ID}/_manifest.json`);
+
+    release();
+    await done;
+    expect(settled).toBe(true);
+  });
+
   describe('a page with live share links', () => {
     const shared = { publicId: 'p', ownerId: 'page-owner', publishedAt: new Date(), size: {}, shareTokens: [{}] };
     beforeEach(() => {
@@ -346,6 +386,123 @@ describe('finalizeBundle', () => {
     setDraft(manifest({ visibility: 'public' }));
     await run();
     expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ credential: undefined }));
+  });
+
+  describe('under an exposure ceiling', () => {
+    const key = (exposureCeiling: string, extra: Record<string, unknown> = {}) =>
+      ({ billingOrganizationId: null, keyId: 'k1', exposureCeiling, ...extra }) as never;
+
+    beforeEach(() => {
+      vi.stubEnv('APP_URL', 'https://app.test');
+      m.createConfirmation.mockResolvedValue({ _id: 'conf-1', expiresAt: new Date('2026-01-01T01:00:00Z') });
+      setDraft(manifest({ visibility: 'public', allowanceActionId: 'act-1' }));
+    });
+
+    it('holds a publish above the ceiling, freezing the file hashes and the upload allowance', async () => {
+      const err = await failure(run({ credential: key('organization') }));
+      expect(err).toMatchObject({
+        statusCode: 202,
+        additionalInfo: { status: 'needs_confirmation', confirmation_id: 'conf-1' },
+      });
+      expect(m.createConfirmation).toHaveBeenCalledTimes(1);
+      const [pending] = m.createConfirmation.mock.calls[0] as [Record<string, Record<string, unknown>>];
+      expect(pending).toMatchObject({ operation: 'finalize', credentialKeyId: 'k1', allowanceActionId: 'act-1' });
+      expect(pending.frozen).toMatchObject({
+        params: { draftId: DRAFT_ID },
+        visibility: 'public',
+        files: [{ path: 'index.html', sha256: sha(page) }],
+      });
+      expect(m.upload).not.toHaveBeenCalled();
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('publishes within the ceiling without asking', async () => {
+      await run({ credential: key('public') });
+      expect(m.createConfirmation).not.toHaveBeenCalled();
+      expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+    });
+
+    describe('onto a page with a standing agent permission', () => {
+      const grant = { visibility: 'public', grantedBy: 'owner1', grantedAt: new Date() };
+      const existing = { publicId: 'pub1', ownerId: 'owner1', visibility: 'public', commentPolicy: 'none' };
+
+      it('republishes without asking at the page audience', async () => {
+        m.findOne.mockReturnValue({ ...existing, agentUpdatePermission: grant });
+        await run({ credential: key('private') });
+        expect(m.createConfirmation).not.toHaveBeenCalled();
+        expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+      });
+
+      it('still asks when the republish opens comments', async () => {
+        m.findOne.mockReturnValue({ ...existing, agentUpdatePermission: grant });
+        setDraft(manifest({ visibility: 'public', allowanceActionId: 'act-1', commentPolicy: 'open' }));
+        expect(await failure(run({ credential: key('private') }))).toMatchObject({ statusCode: 202 });
+        expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['adds an embed origin', { embedOrigins: ['https://new.example'] }],
+        ['changes the gating group', { gatedToGroupId: 'group-2' }],
+      ])('still asks when the republish %s', async (_, change) => {
+        m.findOne.mockReturnValue({
+          ...existing,
+          embedOrigins: [],
+          gatedToGroupId: 'group-1',
+          agentUpdatePermission: grant,
+        });
+        setDraft(manifest({ visibility: 'public', allowanceActionId: 'act-1', ...change }));
+        expect(await failure(run({ credential: key('private') }))).toMatchObject({ statusCode: 202 });
+        expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+      });
+
+      // Pins the projection: drop embedOrigins, gatedToGroupId or commentPolicy from the select and the
+      // unchanged values read as newly added, so this asks.
+      it('republishes without asking when embed origins, group and open comments are unchanged', async () => {
+        const settings = { embedOrigins: ['https://kept.example'], gatedToGroupId: 'group-1', commentPolicy: 'open' };
+        m.findOne.mockReturnValue({ ...existing, ...settings, agentUpdatePermission: grant });
+        setDraft(manifest({ visibility: 'public', allowanceActionId: 'act-1', ...settings }));
+        await run({ credential: key('private') });
+        expect(m.createConfirmation).not.toHaveBeenCalled();
+        expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+      });
+
+      it('still asks when a live share link hides a raise of the stored visibility', async () => {
+        m.findOne.mockReturnValue({
+          ...existing,
+          visibility: 'private',
+          agentUpdatePermission: { ...grant, visibility: 'private' },
+        });
+        m.liveTokens.mockReturnValue([{}]);
+        expect(await failure(run({ credential: key('private') }))).toMatchObject({ statusCode: 202 });
+        expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+      });
+
+      it('still asks for a key that is not the page owner', async () => {
+        m.findOne.mockReturnValue({ ...existing, agentUpdatePermission: grant });
+        const coManager = { ...user, id: 'co-manager', isAdmin: true };
+        expect(await failure(run({ user: coManager, credential: key('private') }))).toMatchObject({ statusCode: 202 });
+      });
+
+      it('still asks when the grant lapsed with a visibility change', async () => {
+        m.findOne.mockReturnValue({ ...existing, agentUpdatePermission: { ...grant, visibility: 'organization' } });
+        expect(await failure(run({ credential: key('private') }))).toMatchObject({ statusCode: 202 });
+      });
+    });
+
+    it('refuses a replay once a draft file changed', async () => {
+      await failure(run({ credential: key('private') }));
+      const { operation, frozen } = m.createConfirmation.mock.calls[0][0] as Record<string, never>;
+      const credential = key('private', { confirmation: { id: 'conf-1', operation, frozen } });
+
+      setDraft(manifest({ visibility: 'public', allowanceActionId: 'act-1' }), page.replace('Hi', 'Bye'));
+      const err = await failure(run({ credential }));
+      expect(err).toMatchObject({ statusCode: 409, additionalInfo: { errorCode: 'confirmation_stale' } });
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+
+      setDraft(manifest({ visibility: 'public', allowanceActionId: 'act-1' }));
+      await run({ credential });
+      expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('promotes nothing when the policy refuses a key publish', async () => {

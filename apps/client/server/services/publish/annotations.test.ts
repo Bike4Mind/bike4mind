@@ -24,12 +24,26 @@ const db = vi.hoisted(() => ({
   create: vi.fn(),
   loadLiveOwner: vi.fn(),
   checkVisibility: vi.fn(),
+  createConfirmation: vi.fn(),
 }));
 vi.mock('@bike4mind/database', () => ({
   Organization: {
     findById: () => ({ select: () => ({ lean: () => Promise.resolve(mockOrg()) }) }),
   },
-  PublishedArtifact: { findOne: () => ({ select: () => ({ lean: db.artifact }) }) },
+  // Drops the gate's fields the query does not select, so a field dropped from the projection fails a test.
+  PublishedArtifact: {
+    findOne: () => ({
+      select: (fields: string) => ({
+        lean: async () => {
+          const doc = (await db.artifact()) as Record<string, unknown> | null;
+          if (!doc) return doc;
+          const selected = new Set(fields.split(/\s+/));
+          const gated = ['ownerId', 'visibility', 'shareTokens', 'agentUpdatePermission'];
+          return Object.fromEntries(Object.entries(doc).filter(([k]) => !gated.includes(k) || selected.has(k)));
+        },
+      }),
+    }),
+  },
   Annotation: {
     find: (filter: unknown) => {
       db.findFilter(filter);
@@ -44,6 +58,8 @@ vi.mock('@bike4mind/database', () => ({
     countDocuments: db.count,
     create: db.create,
   },
+  liveShareTokens: (a: { shareTokens?: { token?: string }[] }) => (a.shareTokens ?? []).filter(t => t.token),
+  mcpConfirmationRepository: { create: db.createConfirmation },
 }));
 vi.mock('@server/services/publish', () => ({
   checkVisibility: db.checkVisibility,
@@ -170,10 +186,27 @@ describe('toAnnotationDto', () => {
       createdAt: '2026-06-16T12:00:00.000Z',
       resolvedAt: null,
     });
-    // No deletedAt / deletedBy / updatedAt leak into the public DTO.
+    // No deletedAt / deletedBy leak into the public DTO; updatedAt falls back to createdAt.
+    expect(dto.updatedAt).toBe('2026-06-16T12:00:00.000Z');
     expect(Object.keys(dto)).not.toContain('deletedAt');
     expect(Object.keys(dto)).not.toContain('deletedBy');
     expect(Object.keys(dto)).not.toContain('authorId');
+  });
+
+  it('carries a stored updatedAt rather than createdAt', () => {
+    const dto = toAnnotationDto({
+      _id: { toString: () => 'a3' },
+      publicId: 'pub1',
+      kind: 'comment',
+      authorId: 'u1',
+      authorDisplayName: 'Bob',
+      body: 'edited',
+      threadRootId: null,
+      createdAt: new Date('2026-06-16T12:00:00.000Z'),
+      updatedAt: new Date('2026-06-17T08:00:00.000Z'),
+      resolvedAt: null,
+    });
+    expect(dto.updatedAt).toBe('2026-06-17T08:00:00.000Z');
   });
 
   it('returns anchor.elementText when stored and an anchor without it for a legacy row', () => {
@@ -407,6 +440,174 @@ describe('annotation services', () => {
       await deleteAnnotation({ user: expressUser(viewer), publicId: 'pub1', id, logger });
       expect(ann.softDelete).toHaveBeenCalledWith('u-viewer');
       expect(logger.info).toHaveBeenCalledWith(`[ANNOTATE] delete publicId=pub1 id=${id} by=u-viewer`);
+    });
+  });
+
+  describe('create under an exposure ceiling', () => {
+    const key = (exposureCeiling: string, extra: Record<string, unknown> = {}) =>
+      ({ billingOrganizationId: null, keyId: 'k1', exposureCeiling, ...extra }) as never;
+    const input = { body: 'hi' };
+    const created = {
+      id: 'a1',
+      toObject: () => ({ _id: 'a1', publicId: 'pub1', kind: 'comment', createdAt: new Date(0) }),
+    };
+
+    beforeEach(() => {
+      vi.stubEnv('APP_URL', 'https://app.test');
+      db.createConfirmation.mockResolvedValue({ _id: 'conf-1', expiresAt: new Date('2026-01-01T01:00:00Z') });
+      db.create.mockResolvedValue(created);
+    });
+
+    it('holds a comment on a page seen more widely than the ceiling and posts nothing', async () => {
+      expect(
+        await rejection(
+          createAnnotation({ user: expressUser(owner), publicId: 'pub1', input, logger, credential: key('private') })
+        )
+      ).toMatchObject({ statusCode: 202, additionalInfo: { status: 'needs_confirmation', confirmation_id: 'conf-1' } });
+      expect(db.createConfirmation).toHaveBeenCalledWith(
+        expect.objectContaining({ operation: 'createComment', credentialKeyId: 'k1', publicId: 'pub1' })
+      );
+      expect(db.create).not.toHaveBeenCalled();
+    });
+
+    it('posts within the ceiling without asking', async () => {
+      await createAnnotation({ user: expressUser(owner), publicId: 'pub1', input, logger, credential: key('public') });
+      expect(db.createConfirmation).not.toHaveBeenCalled();
+      expect(db.create).toHaveBeenCalled();
+    });
+
+    it('posts without asking under a live standing permission', async () => {
+      const agentUpdatePermission = { visibility: artifactDoc.visibility, grantedBy: 'u-owner', grantedAt: new Date() };
+      db.artifact.mockResolvedValue({ ...artifactDoc, agentUpdatePermission });
+      await createAnnotation({ user: expressUser(owner), publicId: 'pub1', input, logger, credential: key('private') });
+      expect(db.createConfirmation).not.toHaveBeenCalled();
+      expect(db.create).toHaveBeenCalled();
+    });
+
+    it("holds a non-owner's capped key on an open page even under the owner's standing permission", async () => {
+      const agentUpdatePermission = { visibility: artifactDoc.visibility, grantedBy: 'u-owner', grantedAt: new Date() };
+      db.artifact.mockResolvedValue({ ...artifactDoc, agentUpdatePermission });
+      expect(
+        await rejection(
+          createAnnotation({ user: expressUser(viewer), publicId: 'pub1', input, logger, credential: key('private') })
+        )
+      ).toMatchObject({ statusCode: 202 });
+      expect(db.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses a replay whose body differs from the approved one', async () => {
+      await rejection(
+        createAnnotation({ user: expressUser(owner), publicId: 'pub1', input, logger, credential: key('private') })
+      );
+      const { operation, frozen } = db.createConfirmation.mock.calls[0][0];
+      const credential = key('private', { confirmation: { id: 'conf-1', operation, frozen } });
+
+      await createAnnotation({ user: expressUser(owner), publicId: 'pub1', input, logger, credential });
+      expect(db.create).toHaveBeenCalledTimes(1);
+
+      expect(
+        await rejection(
+          createAnnotation({ user: expressUser(owner), publicId: 'pub1', input: { body: 'other' }, logger, credential })
+        )
+      ).toMatchObject({ statusCode: 409, additionalInfo: { errorCode: 'confirmation_stale' } });
+      expect(db.create).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('edit under an exposure ceiling', () => {
+    const id = 'b'.repeat(24);
+    const key = (exposureCeiling: string, extra: Record<string, unknown> = {}) =>
+      ({ billingOrganizationId: null, keyId: 'k1', exposureCeiling, ...extra }) as never;
+    const row = () => ({
+      authorId: 'u-owner',
+      body: 'approved text',
+      resolvedAt: null as Date | null,
+      resolvedBy: null as string | null,
+      save: vi.fn(),
+      toObject() {
+        return { _id: id, publicId: 'pub1', kind: 'comment', body: this.body, createdAt: new Date(0) };
+      },
+    });
+    const edit = (body: string, credential?: never) =>
+      updateAnnotation({ user: expressUser(owner), publicId: 'pub1', id, input: { body }, credential });
+
+    beforeEach(() => {
+      vi.stubEnv('APP_URL', 'https://app.test');
+      db.createConfirmation.mockResolvedValue({ _id: 'conf-2', expiresAt: new Date('2026-01-01T01:00:00Z') });
+    });
+
+    it('holds new text on a page seen more widely than the ceiling and saves nothing', async () => {
+      const ann = row();
+      db.findOne.mockResolvedValue(ann);
+      expect(await rejection(edit('rewritten', key('private')))).toMatchObject({
+        statusCode: 202,
+        additionalInfo: { status: 'needs_confirmation', confirmation_id: 'conf-2' },
+      });
+      expect(db.createConfirmation).toHaveBeenCalledWith(
+        expect.objectContaining({ operation: 'updateComment', credentialKeyId: 'k1', publicId: 'pub1' })
+      );
+      expect(ann.save).not.toHaveBeenCalled();
+      expect(ann.body).toBe('approved text');
+    });
+
+    it('saves without asking under a live standing permission', async () => {
+      const agentUpdatePermission = { visibility: artifactDoc.visibility, grantedBy: 'u-owner', grantedAt: new Date() };
+      db.artifact.mockResolvedValue({ ...artifactDoc, agentUpdatePermission });
+      const ann = row();
+      db.findOne.mockResolvedValue(ann);
+      expect((await edit('rewritten', key('private'))).body).toBe('rewritten');
+      expect(ann.save).toHaveBeenCalledTimes(1);
+      expect(db.createConfirmation).not.toHaveBeenCalled();
+    });
+
+    it('treats a live share link as a public audience', async () => {
+      db.artifact.mockResolvedValue({ ...artifactDoc, visibility: 'private', shareTokens: [{ token: 't' }] });
+      db.findOne.mockResolvedValue(row());
+      expect(await rejection(edit('rewritten', key('private')))).toMatchObject({ statusCode: 202 });
+    });
+
+    it('saves within the ceiling, for a session, and for a resolve-only change', async () => {
+      for (const credential of [key('public'), undefined]) {
+        const ann = row();
+        db.findOne.mockResolvedValue(ann);
+        expect((await edit('rewritten', credential)).body).toBe('rewritten');
+        expect(ann.save).toHaveBeenCalledTimes(1);
+      }
+      const ann = row();
+      db.findOne.mockResolvedValue(ann);
+      await updateAnnotation({
+        user: expressUser(owner),
+        publicId: 'pub1',
+        id,
+        input: { resolved: true },
+        credential: key('private'),
+      });
+      expect(ann.save).toHaveBeenCalledTimes(1);
+      expect(db.createConfirmation).not.toHaveBeenCalled();
+    });
+
+    it('refuses a replay whose body, or the comment it replaces, differs from the approved one', async () => {
+      db.findOne.mockResolvedValue(row());
+      await rejection(edit('rewritten', key('private')));
+      const { operation, frozen } = db.createConfirmation.mock.calls[0][0];
+      const credential = key('private', { confirmation: { id: 'conf-2', operation, frozen } });
+
+      expect(await rejection(edit('something else', credential))).toMatchObject({
+        statusCode: 409,
+        additionalInfo: { errorCode: 'confirmation_stale' },
+      });
+      const changed = { ...row(), body: 'edited meanwhile' };
+      db.findOne.mockResolvedValue(changed);
+      expect(await rejection(edit('rewritten', credential))).toMatchObject({
+        statusCode: 409,
+        additionalInfo: { errorCode: 'confirmation_stale' },
+      });
+      expect(changed.save).not.toHaveBeenCalled();
+
+      const ann = row();
+      db.findOne.mockResolvedValue(ann);
+      expect((await edit('rewritten', credential)).body).toBe('rewritten');
+      expect(ann.save).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -31,6 +31,8 @@ const {
   mockUpdateComment,
   mockDeleteComment,
   mockDownload,
+  mockInbox,
+  mockCountOpen,
 } = vi.hoisted(() => ({
   mockValidate: vi.fn(),
   mockFindUser: vi.fn(),
@@ -50,6 +52,8 @@ const {
   mockUpdateComment: vi.fn(),
   mockDeleteComment: vi.fn(),
   mockDownload: vi.fn(),
+  mockInbox: vi.fn(),
+  mockCountOpen: vi.fn(),
 }));
 
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({
@@ -131,6 +135,10 @@ vi.mock('@server/services/publish/annotations', async orig => ({
   updateAnnotation: (...a: unknown[]) => mockUpdateComment(...a),
   deleteAnnotation: (...a: unknown[]) => mockDeleteComment(...a),
 }));
+vi.mock('@server/services/publish/commentInbox', () => ({
+  listCommentInbox: (...a: unknown[]) => mockInbox(...a),
+  countOpenComments: (...a: unknown[]) => mockCountOpen(...a),
+}));
 vi.mock('@server/services/publish/resolveBundleDownload', () => ({
   resolveBundleDownload: (...a: unknown[]) => mockDownload(...a),
 }));
@@ -155,6 +163,7 @@ import linkRoute from '../[public_id]/share-links/[link_id]';
 import commentsRoute from '../[public_id]/comments/index';
 import commentRoute from '../[public_id]/comments/[comment_id]';
 import downloadRoute from '../[public_id]/files/download';
+import inboxRoute from '../comments';
 
 const USER_ID = '65a000000000000000000001';
 const DRAFT_ID = '5b1f6a0e-0000-4000-8000-000000000000';
@@ -236,6 +245,7 @@ const COMMENT_DTO = {
   threadRootId: null,
   resolvedAt: null,
   createdAt: '2026-10-02T09:30:00.000Z',
+  updatedAt: '2026-10-02T09:30:00.000Z',
 };
 const LINK_VIEW = {
   id: LINK_ID,
@@ -275,6 +285,8 @@ const deleteComment = () =>
     url: `${pageUrl}/comments/${COMMENT_ID}`,
     query: { public_id: PUBLIC_ID, comment_id: COMMENT_ID },
   });
+const listInbox = (query: object = {}) =>
+  fire(inboxRoute, { method: 'GET', url: '/api/v1/published-pages/comments', query });
 const download = () =>
   fire(downloadRoute, {
     method: 'GET',
@@ -304,6 +316,8 @@ beforeEach(() => {
   mockCreateComment.mockResolvedValue(COMMENT_DTO);
   mockUpdateComment.mockResolvedValue(COMMENT_DTO);
   mockDeleteComment.mockResolvedValue(undefined);
+  mockInbox.mockResolvedValue({ items: [], hasMore: false });
+  mockCountOpen.mockResolvedValue(new Map([[PUBLIC_ID, 0]]));
   mockDownload.mockResolvedValue({ key: 'k', disposition: 'attachment', url: 'https://storage.example.com/signed' });
 });
 afterEach(() => {
@@ -369,6 +383,7 @@ const OPERATIONS: Operation[] = [
     badBody: {},
   },
   { name: 'deletePublishedPageComment', call: () => deleteComment(), service: mockDeleteComment, okStatus: 204 },
+  { name: 'listPublishedPageCommentInbox', call: () => listInbox(), service: mockInbox, okStatus: 200 },
   { name: 'downloadPublishedPageFile', call: () => download(), service: mockDownload, okStatus: 303 },
 ];
 
@@ -422,19 +437,37 @@ describe('/api/v1/published-pages scope enforcement (real middleware chain)', ()
     expect((await listPages({ cursor: 'not-a-cursor' }))._getStatusCode()).toBe(422);
     expect(mockList).not.toHaveBeenCalled();
   });
+
+  it('an unknown inbox status or a non-ISO since is a 422', async () => {
+    withScopes([ApiKeyScope.ARTIFACTS_PUBLISH]);
+    expect((await listInbox({ status: 'resolved' }))._getStatusCode()).toBe(422);
+    expect((await listInbox({ since: 'yesterday' }))._getStatusCode()).toBe(422);
+    expect(mockInbox).not.toHaveBeenCalled();
+  });
 });
 
-it('covers every published-pages operation in the contract', async () => {
+// These take no key at all (jwtOnly); agentPermission.integration.test.ts covers their refusal. Named, so a new
+// jwtOnly operation fails here until its key refusal is tested somewhere and it is added to this list.
+const SESSION_ONLY_OPERATIONS = ['revokePublishedPageAgentPermission', 'setPublishedPageAgentPermission'];
+
+it('covers every key-reachable published-pages operation in the contract', async () => {
   const contracts = await import('@bike4mind/common');
-  const ids = Object.values(contracts)
-    .filter(
-      (c): c is { operationId: string; path: string } =>
-        typeof c === 'object' &&
-        c !== null &&
-        'path' in c &&
-        String((c as { path: unknown }).path).startsWith('/api/v1/published-pages')
-    )
+  const all = Object.values(contracts).filter(
+    (c): c is { operationId: string; path: string; auth?: unknown } =>
+      typeof c === 'object' &&
+      c !== null &&
+      'path' in c &&
+      String((c as { path: unknown }).path).startsWith('/api/v1/published-pages')
+  );
+  expect(
+    all
+      .filter(c => c.auth === 'jwtOnly')
+      .map(c => c.operationId)
+      .sort()
+  ).toEqual(SESSION_ONLY_OPERATIONS);
+  const ids = all
     .map(c => c.operationId)
+    .filter(id => !SESSION_ONLY_OPERATIONS.includes(id))
     .sort();
   expect(OPERATIONS.map(o => o.name).sort()).toEqual(ids);
 });

@@ -14,6 +14,7 @@ import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAl
 import { createAnnotation, listAnnotations } from '@server/services/publish/annotations';
 import { fromCommentAnchor, loadManagedPage, toCommentResource } from '@server/publish/publishedPageSubresources';
 import { withStatusMap } from '@server/publish/v1PublishedPageRoute';
+import { publicationCredential } from '@server/publish/publicationCredential';
 import { decodeTimeIdCursor, encodeTimeIdCursor } from '@server/utils/cursorPagination';
 
 const cursorScope = (publicId: string) => `v1.published-page-comments:${publicId}`;
@@ -58,6 +59,7 @@ const createRoute = nextRouteForContract(createPublishedPageCommentContract, {
           anchor: anchor && fromCommentAnchor(anchor),
           threadRootId: thread_root_id,
         },
+        credential: publicationCredential(req),
       }),
     // A disabled comment policy and a bad thread root are request problems, not a missing scope.
     error => (error.statusCode === 400 || error.additionalInfo?.errorCode === 'comments_disabled' ? 422 : undefined)

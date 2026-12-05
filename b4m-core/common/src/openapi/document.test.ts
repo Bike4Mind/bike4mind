@@ -362,7 +362,23 @@ describe('buildOpenApiDocument', () => {
       '/api/v1/data-lakes/{id}/research/runs': '/api/v1/data-lakes/{id}/research/runs/{run_id}',
       '/api/v1/functions/{id}/invoke': '/api/v1/functions/calls/{call_id}',
     };
+    // A publish an API key's exposure ceiling holds for confirmation is polled at its confirmation.
+    const heldForConfirmation = new Set([
+      '/api/v1/artifacts/{id}/publish',
+      '/api/v1/artifacts/{id}/republish',
+      '/api/v1/published-pages/uploads/{draft_id}/finalize',
+      '/api/v1/published-pages/{public_id}',
+      '/api/v1/published-pages/{public_id}/comments',
+      '/api/v1/published-pages/{public_id}/comments/{comment_id}',
+      '/api/v1/published-pages/{public_id}/restore',
+      '/api/v1/published-pages/{public_id}/share-links',
+    ]);
     for (const path of queued) {
+      if (heldForConfirmation.has(path)) {
+        expect(asyncJobs).toContain(`${path}\``);
+        expect(asyncJobs).toContain('GET /api/v1/mcp-confirmations/{id}');
+        continue;
+      }
       if (path in polledElsewhere) {
         expect(asyncJobs).toContain(`POST ${path}`);
         expect(asyncJobs).toContain(`GET ${polledElsewhere[path]}`);

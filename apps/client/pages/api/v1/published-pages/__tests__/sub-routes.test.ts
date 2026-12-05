@@ -77,6 +77,7 @@ const dto = (over: Record<string, unknown> = {}) => ({
   threadRootId: null,
   resolvedAt: null,
   createdAt: '2026-10-02T09:30:00.000Z',
+  updatedAt: '2026-10-03T08:00:00.000Z',
   ...over,
 });
 
@@ -132,6 +133,7 @@ describe('published page sub-routes', () => {
       expect(body.next_cursor).toBeNull();
       expect(body.data[0]).toMatchObject({ anchor: { x: 0.5, scroll_section: 'intro' }, artifact_version_sha: 'sha1' });
       expect(body.data[1]).toMatchObject({ anchor: null, artifact_version_sha: null, thread_root_id: null });
+      expect(body.data[1].updated_at).toBe('2026-10-03T08:00:00.000Z');
     });
 
     it('pages the list by limit, hands out a cursor and rejects a malformed one', async () => {

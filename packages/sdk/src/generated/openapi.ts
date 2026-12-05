@@ -486,6 +486,94 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/mcp-confirmations/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get a pending publish action
+     * @description Reports whether the owner approved, denied or has yet to answer the action. An action is answered once, and only within an hour of being asked for; after that it is `expired`. An approved action runs as the key that asked for it, and fails (`status: failed`) if that key was revoked or the page changed in between.
+     */
+    get: operations['getMcpConfirmation'];
+    put?: never;
+    post?: never;
+    /**
+     * Withdraw a pending publish action
+     * @description Cancels an action nobody answered yet; it never runs.
+     */
+    delete: operations['withdrawMcpConfirmation'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/mcp-confirmations/{id}/approve': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Approve a pending publish action
+     * @description Runs the action as the key that asked for it. An action is answered once, and only within an hour of being asked for; after that it is `expired`. An approved action runs as the key that asked for it, and fails (`status: failed`) if that key was revoked or the page changed in between. Authenticate with a JWT access token of the signed-in owner: an API key cannot answer its own action.
+     */
+    post: operations['approveMcpConfirmation'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/mcp-confirmations/{id}/deny': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Deny a pending publish action
+     * @description Declines the action; it never runs. Authenticate with a JWT access token of the signed-in owner: an API key cannot answer its own action.
+     */
+    post: operations['denyMcpConfirmation'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/published-pages/{public_id}/agent-permission': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Let your agents update a page without confirmation
+     * @description Grants the permission at the page's current visibility, replacing any earlier grant. While the page stays at the visibility it was granted at, a republish, restore or comment from your API keys that opens the page to no wider audience runs without asking you to confirm it in a browser. Unpublishing, settings changes and share links always ask. The permission is honored only while the page is at the visibility it was granted at: it pauses while the visibility differs, and resumes if it returns. A grant made below public is removed when the page gets its first share link. Only the page's owner can grant it; any manager of the page can revoke it. Authenticate with a JWT access token of a signed-in user: an API key cannot set it.
+     */
+    put: operations['setPublishedPageAgentPermission'];
+    post?: never;
+    /**
+     * Stop letting your agents update a page without confirmation
+     * @description Removes the permission; later agent updates ask for confirmation again. While the page stays at the visibility it was granted at, a republish, restore or comment from your API keys that opens the page to no wider audience runs without asking you to confirm it in a browser. Unpublishing, settings changes and share links always ask. The permission is honored only while the page is at the visibility it was granted at: it pauses while the visibility differs, and resumes if it returns. A grant made below public is removed when the page gets its first share link. Only the page's owner can grant it; any manager of the page can revoke it. Authenticate with a JWT access token of a signed-in user: an API key cannot set it.
+     */
+    delete: operations['revokePublishedPageAgentPermission'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/briefs': {
     parameters: {
       query?: never;
@@ -2473,7 +2561,7 @@ export interface paths {
     };
     /**
      * Get a published page
-     * @description Returns the management metadata of a page you own.
+     * @description Returns the management metadata of a page you own, with its count of open comments.
      */
     get: operations['getPublishedPage'];
     put?: never;
@@ -2574,6 +2662,26 @@ export interface paths {
      * @description Adds a comment to a page you manage. The page's comment policy must allow it.
      */
     post: operations['createPublishedPageComment'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/published-pages/comments': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List comments across your pages
+     * @description Lists the comments on every page you own, least recently changed first, each with the page it is on and that page's open-comment count. To catch up, pass the largest `updated_at` you have seen as `since`, a few seconds earlier since concurrent writes can commit out of order, and dedupe by `id`: new comments, edits and reopens appear, and with `status=all` so do resolves. The default `status=open` omits resolved comments, so one resolved after `since` is simply absent. Deleted comments are never returned; re-list to reconcile. Cursor-paginated: pass `next_cursor` back as `cursor` until it is `null`.
+     */
+    get: operations['listPublishedPageCommentInbox'];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -7115,6 +7223,169 @@ export interface components {
      */
     denyPendingActionRequest: {
       pendingActionTs: number;
+    };
+    /**
+     * @example {
+     *       "id": "6f1c2a9e-3b7d-4c1e-9a0f-2d5b8e7c4a11",
+     *       "status": "pending",
+     *       "operation": "updateSettings",
+     *       "public_id": "pg_abc123",
+     *       "summary": {
+     *         "title": "Launch notes",
+     *         "from": "private",
+     *         "to": "public"
+     *       },
+     *       "expires_at": "2026-10-01T13:00:00.000Z"
+     *     }
+     */
+    getMcpConfirmationResponse200: {
+      id: string;
+      /** @enum {string} */
+      status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
+      /** @description The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`. */
+      operation: string;
+      public_id: string | null;
+      /** @description The page and the audience the action opens it to. */
+      summary: {
+        title?: string;
+        from?: string;
+        to: string;
+      };
+      expires_at: string;
+      /** @description With `approved`: what the action produced. */
+      result?: {
+        [key: string]: unknown;
+      };
+      /** @description With `failed`: the machine-readable reason, e.g. `credential_revoked` (the key can no longer act), `confirmation_stale` (the page changed after it was confirmed), `outcome_unknown` (the run was interrupted and may or may not have taken effect), or the `errorCode` the publish route would return. */
+      error_code?: string;
+      /** @description With `failed`: why the approved action did not run, for a person. */
+      error?: string;
+    };
+    withdrawMcpConfirmationResponse200: {
+      id: string;
+      /** @enum {string} */
+      status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
+      /** @description The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`. */
+      operation: string;
+      public_id: string | null;
+      /** @description The page and the audience the action opens it to. */
+      summary: {
+        title?: string;
+        from?: string;
+        to: string;
+      };
+      expires_at: string;
+      /** @description With `approved`: what the action produced. */
+      result?: {
+        [key: string]: unknown;
+      };
+      /** @description With `failed`: the machine-readable reason, e.g. `credential_revoked` (the key can no longer act), `confirmation_stale` (the page changed after it was confirmed), `outcome_unknown` (the run was interrupted and may or may not have taken effect), or the `errorCode` the publish route would return. */
+      error_code?: string;
+      /** @description With `failed`: why the approved action did not run, for a person. */
+      error?: string;
+    };
+    withdrawMcpConfirmationResponse409: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'action_expired' | 'action_already_resolved';
+      /**
+       * @description With `action_already_resolved`: the status the action already has.
+       * @enum {string}
+       */
+      status?: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
+    };
+    approveMcpConfirmationResponse200: {
+      id: string;
+      /** @enum {string} */
+      status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
+      /** @description The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`. */
+      operation: string;
+      public_id: string | null;
+      /** @description The page and the audience the action opens it to. */
+      summary: {
+        title?: string;
+        from?: string;
+        to: string;
+      };
+      expires_at: string;
+      /** @description With `approved`: what the action produced. */
+      result?: {
+        [key: string]: unknown;
+      };
+      /** @description With `failed`: the machine-readable reason, e.g. `credential_revoked` (the key can no longer act), `confirmation_stale` (the page changed after it was confirmed), `outcome_unknown` (the run was interrupted and may or may not have taken effect), or the `errorCode` the publish route would return. */
+      error_code?: string;
+      /** @description With `failed`: why the approved action did not run, for a person. */
+      error?: string;
+    };
+    approveMcpConfirmationResponse409: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'action_expired' | 'action_already_resolved';
+      /**
+       * @description With `action_already_resolved`: the status the action already has.
+       * @enum {string}
+       */
+      status?: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
+    };
+    denyMcpConfirmationResponse200: {
+      id: string;
+      /** @enum {string} */
+      status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
+      /** @description The publish action that waits, e.g. `updateSettings`, `finalize`, `unpublish`. */
+      operation: string;
+      public_id: string | null;
+      /** @description The page and the audience the action opens it to. */
+      summary: {
+        title?: string;
+        from?: string;
+        to: string;
+      };
+      expires_at: string;
+      /** @description With `approved`: what the action produced. */
+      result?: {
+        [key: string]: unknown;
+      };
+      /** @description With `failed`: the machine-readable reason, e.g. `credential_revoked` (the key can no longer act), `confirmation_stale` (the page changed after it was confirmed), `outcome_unknown` (the run was interrupted and may or may not have taken effect), or the `errorCode` the publish route would return. */
+      error_code?: string;
+      /** @description With `failed`: why the approved action did not run, for a person. */
+      error?: string;
+    };
+    denyMcpConfirmationResponse409: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'action_expired' | 'action_already_resolved';
+      /**
+       * @description With `action_already_resolved`: the status the action already has.
+       * @enum {string}
+       */
+      status?: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
+    };
+    setPublishedPageAgentPermissionResponse200: {
+      /** @description `null` when none is granted. */
+      agent_update_permission: {
+        /**
+         * @description The visibility it was granted at.
+         * @enum {string}
+         */
+        visibility: 'private' | 'project' | 'organization' | 'public';
+        /** @description ISO 8601 timestamp of the grant. */
+        granted_at: string;
+      } | null;
+    };
+    revokePublishedPageAgentPermissionResponse200: {
+      /** @description `null` when none is granted. */
+      agent_update_permission: {
+        /**
+         * @description The visibility it was granted at.
+         * @enum {string}
+         */
+        visibility: 'private' | 'project' | 'organization' | 'public';
+        /** @description ISO 8601 timestamp of the grant. */
+        granted_at: string;
+      } | null;
     };
     composeBriefResponse202: {
       id: string;
@@ -14753,6 +15024,16 @@ export interface components {
       /** @description ISO 8601 timestamp of the latest publish. */
       published_at: string;
     };
+    publishArtifactResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
+    };
     publishArtifactResponse400: {
       error: string;
       request_id?: string;
@@ -14857,6 +15138,16 @@ export interface components {
       /** @description ISO 8601 timestamp of the latest publish. */
       published_at: string;
     };
+    republishArtifactResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
+    };
     republishArtifactResponse400: {
       error: string;
       request_id?: string;
@@ -14895,6 +15186,16 @@ export interface components {
         file?: string;
         line?: number;
       }[];
+    };
+    unpublishArtifactResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
     };
     /**
      * @example {
@@ -15069,6 +15370,16 @@ export interface components {
       published_at: string;
       updated_at: string;
     };
+    finalizePublishedPageResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
+    };
     finalizePublishedPageResponse400: {
       error: string;
       request_id?: string;
@@ -15190,7 +15501,8 @@ export interface components {
      *       "size_bytes": 20480,
      *       "file_count": 3,
      *       "published_at": "2026-10-01T12:00:00.000Z",
-     *       "updated_at": "2026-10-01T12:00:00.000Z"
+     *       "updated_at": "2026-10-01T12:00:00.000Z",
+     *       "open_comment_count": 2
      *     }
      */
     getPublishedPageResponse200: {
@@ -15222,6 +15534,8 @@ export interface components {
       /** @description ISO 8601 timestamp of the latest publish. */
       published_at: string;
       updated_at: string;
+      /** @description Comments on the page that are not resolved. */
+      open_comment_count: number;
     };
     /**
      * @example {
@@ -15275,6 +15589,16 @@ export interface components {
       /** @description ISO 8601 timestamp of the latest publish. */
       published_at: string;
       updated_at: string;
+    };
+    updatePublishedPageResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
     };
     updatePublishedPageResponse400: {
       error: string;
@@ -15335,6 +15659,16 @@ export interface components {
         | null;
       embed_origins?: string[];
     };
+    deletePublishedPageResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
+    };
     /**
      * @example {
      *       "data": [
@@ -15374,6 +15708,16 @@ export interface components {
       /** @description The absolute link. Returned only here: store it, the list does not repeat it. */
       share_url: string;
       expires_at: string | null;
+    };
+    createPublishedPageShareLinkResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
     };
     createPublishedPageShareLinkResponse400: {
       error: string;
@@ -15471,6 +15815,16 @@ export interface components {
       published_at: string;
       updated_at: string;
     };
+    restorePublishedPageVersionResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
+    };
     restorePublishedPageVersionResponse403: {
       error: string;
       request_id?: string;
@@ -15516,7 +15870,8 @@ export interface components {
      *           "thread_root_id": null,
      *           "artifact_version_sha": null,
      *           "resolved_at": null,
-     *           "created_at": "2026-10-02T09:30:00.000Z"
+     *           "created_at": "2026-10-02T09:30:00.000Z",
+     *           "updated_at": "2026-10-02T09:30:00.000Z"
      *         }
      *       ],
      *       "next_cursor": null
@@ -15537,6 +15892,61 @@ export interface components {
         artifact_version_sha: string | null;
         resolved_at: string | null;
         created_at: string;
+        /** @description ISO 8601 timestamp of the last edit, resolve or reopen. */
+        updated_at: string;
+      }[];
+      next_cursor: string | null;
+    };
+    /**
+     * @example {
+     *       "data": [
+     *         {
+     *           "id": "<commentId>",
+     *           "author_display_name": "Ada",
+     *           "body": "Looks right.",
+     *           "anchor": null,
+     *           "thread_root_id": null,
+     *           "artifact_version_sha": null,
+     *           "resolved_at": null,
+     *           "created_at": "2026-10-02T09:30:00.000Z",
+     *           "updated_at": "2026-10-02T09:30:00.000Z",
+     *           "page": {
+     *             "public_id": "k3x9d2",
+     *             "title": "Q3 report",
+     *             "url": "https://example.com/p/u/<user>/q3-report",
+     *             "open_comment_count": 1
+     *           }
+     *         }
+     *       ],
+     *       "next_cursor": null
+     *     }
+     */
+    listPublishedPageCommentInboxResponse200: {
+      data: {
+        id: string;
+        author_display_name: string;
+        body: string;
+        anchor: {
+          x?: number;
+          y?: number;
+          selector?: string;
+          scroll_section?: string;
+        } | null;
+        thread_root_id: string | null;
+        artifact_version_sha: string | null;
+        resolved_at: string | null;
+        created_at: string;
+        /** @description ISO 8601 timestamp of the last edit, resolve or reopen. */
+        updated_at: string;
+        /** @description The page the comment is on. */
+        page: {
+          public_id: string;
+          title: string;
+          /** @description The absolute URL of the page. */
+          url: string;
+          /** @description Comments on the page that are not resolved. */
+          open_comment_count: number;
+        };
       }[];
       next_cursor: string | null;
     };
@@ -15549,7 +15959,8 @@ export interface components {
      *       "thread_root_id": null,
      *       "artifact_version_sha": null,
      *       "resolved_at": null,
-     *       "created_at": "2026-10-02T09:30:00.000Z"
+     *       "created_at": "2026-10-02T09:30:00.000Z",
+     *       "updated_at": "2026-10-02T09:30:00.000Z"
      *     }
      */
     createPublishedPageCommentResponse201: {
@@ -15566,6 +15977,18 @@ export interface components {
       artifact_version_sha: string | null;
       resolved_at: string | null;
       created_at: string;
+      /** @description ISO 8601 timestamp of the last edit, resolve or reopen. */
+      updated_at: string;
+    };
+    createPublishedPageCommentResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
     };
     createPublishedPageCommentResponse403: {
       error: string;
@@ -15616,7 +16039,8 @@ export interface components {
      *       "thread_root_id": null,
      *       "artifact_version_sha": null,
      *       "resolved_at": null,
-     *       "created_at": "2026-10-02T09:30:00.000Z"
+     *       "created_at": "2026-10-02T09:30:00.000Z",
+     *       "updated_at": "2026-10-02T09:30:00.000Z"
      *     }
      */
     updatePublishedPageCommentResponse200: {
@@ -15633,6 +16057,18 @@ export interface components {
       artifact_version_sha: string | null;
       resolved_at: string | null;
       created_at: string;
+      /** @description ISO 8601 timestamp of the last edit, resolve or reopen. */
+      updated_at: string;
+    };
+    updatePublishedPageCommentResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
     };
     updatePublishedPageCommentResponse403: {
       error: string;
@@ -24600,6 +25036,659 @@ export interface operations {
         };
       };
       /** @description The body is not `{ pendingActionTs }`. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  getMcpConfirmation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The action. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['getMcpConfirmationResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `artifacts:publish`. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No such action, or it is not yours. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  withdrawMcpConfirmation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The withdrawn action. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['withdrawMcpConfirmationResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `artifacts:publish`. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No such action, or it is not yours. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The action lapsed (`errorCode: action_expired`) or was already answered or withdrawn (`action_already_resolved`). Do not retry. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['withdrawMcpConfirmationResponse409'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  approveMcpConfirmation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The settled action: `approved` with its `result`, or `failed` with the reason. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['approveMcpConfirmationResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No such action, or it is not yours. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The action lapsed (`errorCode: action_expired`) or was already answered or withdrawn (`action_already_resolved`). Do not retry. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['approveMcpConfirmationResponse409'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  denyMcpConfirmation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The declined action. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['denyMcpConfirmationResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No such action, or it is not yours. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The action lapsed (`errorCode: action_expired`) or was already answered or withdrawn (`action_already_resolved`). Do not retry. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['denyMcpConfirmationResponse409'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  setPublishedPageAgentPermission: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The id of the published page. */
+        public_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The permission now in effect. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['setPublishedPageAgentPermissionResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No such page, you do not manage it, or (granting) you manage it but do not own it. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  revokePublishedPageAgentPermission: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The id of the published page. */
+        public_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The permission now in effect. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['revokePublishedPageAgentPermissionResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description No such page, you do not manage it, or (granting) you manage it but do not own it. */
+      404: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -43903,6 +44992,29 @@ export interface operations {
           'application/json': components['schemas']['publishArtifactResponse201'];
         };
       };
+      /** @description Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['publishArtifactResponse202'];
+        };
+      };
       /** @description Your storage quota would be exceeded by this page (`errorCode: storage_limit_exceeded`), or the organization-billed API key's organization no longer exists (`errorCode: billing_organization_unavailable`; re-mint the key). */
       400: {
         headers: {
@@ -44101,6 +45213,29 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
+      /** @description Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['unpublishArtifactResponse202'];
+        };
+      };
       /** @description The page was taken down. */
       204: {
         headers: {
@@ -44295,6 +45430,29 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['republishArtifactResponse200'];
+        };
+      };
+      /** @description Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['republishArtifactResponse202'];
         };
       };
       /** @description Your storage quota would be exceeded by this page (`errorCode: storage_limit_exceeded`), or the organization-billed API key's organization no longer exists (`errorCode: billing_organization_unavailable`; re-mint the key). */
@@ -44740,6 +45898,29 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['finalizePublishedPageResponse200'];
+        };
+      };
+      /** @description Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['finalizePublishedPageResponse202'];
         };
       };
       /** @description The organization-billed API key's organization no longer exists (`errorCode: billing_organization_unavailable`). Re-mint the key. */
@@ -45273,6 +46454,29 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
+      /** @description Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['deletePublishedPageResponse202'];
+        };
+      };
       /** @description The page was deleted. */
       204: {
         headers: {
@@ -45472,6 +46676,29 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['updatePublishedPageResponse200'];
+        };
+      };
+      /** @description Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['updatePublishedPageResponse202'];
         };
       };
       /** @description The organization-billed API key's organization no longer exists (`errorCode: billing_organization_unavailable`). Re-mint the key. */
@@ -45854,6 +47081,29 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['createPublishedPageShareLinkResponse201'];
+        };
+      };
+      /** @description Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createPublishedPageShareLinkResponse202'];
         };
       };
       /** @description The organization-billed API key's organization no longer exists (`errorCode: billing_organization_unavailable`). Re-mint the key. */
@@ -46281,6 +47531,29 @@ export interface operations {
           'application/json': components['schemas']['restorePublishedPageVersionResponse200'];
         };
       };
+      /** @description Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['restorePublishedPageVersionResponse202'];
+        };
+      };
       /** @description Missing or invalid credentials. */
       401: {
         headers: {
@@ -46663,6 +47936,29 @@ export interface operations {
           'application/json': components['schemas']['createPublishedPageCommentResponse201'];
         };
       };
+      /** @description Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['createPublishedPageCommentResponse202'];
+        };
+      };
       /** @description Missing or invalid credentials. */
       401: {
         headers: {
@@ -46734,6 +48030,163 @@ export interface operations {
         };
       };
       /** @description The request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  listPublishedPageCommentInbox: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        /** @description `open` (default) returns unresolved comments only; `all` includes resolved ones. */
+        status?: 'open' | 'all';
+        /** @description Only comments created or changed at or after this ISO 8601 time. Pass the largest `updated_at` you have seen, a few seconds earlier since concurrent writes can commit out of order, and dedupe by `id`. Resolved comments need `status=all`. */
+        since?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of comments. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['listPublishedPageCommentInboxResponse200'];
+        };
+      };
+      /** @description Missing or invalid credentials. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The API key lacks `artifacts:publish`. */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `status`, `since` or `limit` is invalid, or `cursor` is malformed. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -47019,6 +48472,29 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['updatePublishedPageCommentResponse200'];
+        };
+      };
+      /** @description Above the API key's exposure ceiling, and for every unpublish: nothing was done yet. The action waits for its owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['updatePublishedPageCommentResponse202'];
         };
       };
       /** @description Missing or invalid credentials. */

@@ -4,7 +4,7 @@ import {
   liveShareTokens,
   type PublishedArtifactShareToken,
 } from '@bike4mind/database';
-import { requireEnv, type PublishScopeTier } from '@bike4mind/common';
+import { requireEnv, type PublishScopeTier, type PublishVisibility } from '@bike4mind/common';
 import { Types } from 'mongoose';
 import * as z from 'zod';
 import { generateShareToken } from '@server/services/publish';
@@ -16,6 +16,7 @@ import {
 import { PublishServiceError } from './publishServiceError';
 import { mayManagePublication } from './publicationControl';
 import { consumePublishAction, type PublishActor } from './publishRateLimit';
+import { enforceExposureCeiling } from './exposureCeiling';
 
 /**
  * Owner-only management of a published artifact's no-sign-in share links (the capability behind
@@ -94,6 +95,7 @@ interface ShareTokenArtifactLean extends PublicationPolicyContext {
   shareTokens?: PublishedArtifactShareToken[];
   visibility?: string;
   accessGate?: unknown;
+  title?: string;
 }
 
 /** Joins a view's relative `shareUrl` to the app origin. Throws when APP_URL is unset, so only v1 doors call it. */
@@ -101,13 +103,17 @@ export function absoluteShareLinkUrl(shareUrl: string): string {
   return `${requireEnv('APP_URL', process.env.APP_URL).trim().replace(/\/+$/, '')}${shareUrl}`;
 }
 
-/** The requested expiry: absent -> null (never expires); otherwise an ISO datetime 1 hour to 365 days away. */
-function parseShareLinkExpiry(raw: unknown, now: Date): Date | null | 'invalid' {
+/**
+ * The requested expiry: absent -> null (never expires); otherwise an ISO datetime 1 hour to 365 days away.
+ * `minMs` drops to 1 ms for an owner-confirmed replay: its expiry passed the full check when it was frozen,
+ * and the owner may answer within the hour, so it need only still lie ahead.
+ */
+function parseShareLinkExpiry(raw: unknown, now: Date, minMs = MIN_SHARE_LINK_LIFETIME_MS): Date | null | 'invalid' {
   if (raw === undefined) return null;
   if (!isoDateTime.safeParse(raw).success) return 'invalid';
   const expiresAt = new Date(raw as string);
   const ms = expiresAt.getTime() - now.getTime();
-  return ms >= MIN_SHARE_LINK_LIFETIME_MS && ms <= MAX_SHARE_LINK_LIFETIME_MS ? expiresAt : 'invalid';
+  return ms >= minMs && ms <= MAX_SHARE_LINK_LIFETIME_MS ? expiresAt : 'invalid';
 }
 
 async function loadOwnedArtifact(user: ShareLinkUser, publicId: string): Promise<ShareTokenArtifactLean> {
@@ -302,7 +308,7 @@ export async function createShareLink(input: CreateShareLinkInput): Promise<Crea
   const regenerate = opts.regenerate === true;
   const additional = opts.additional === true;
   const now = new Date();
-  const expiresAt = parseShareLinkExpiry(opts.expiresAt, now);
+  const expiresAt = parseShareLinkExpiry(opts.expiresAt, now, credential?.confirmation ? 1 : undefined);
   if (expiresAt === 'invalid') {
     throw new PublishServiceError(
       400,
@@ -319,6 +325,21 @@ export async function createShareLink(input: CreateShareLinkInput): Promise<Crea
   }
 
   const live = liveLinkViews(artifact, now);
+
+  // Anyone holding a link can view the page, so a link is public exposure; handing back an existing one counts too.
+  await enforceExposureCeiling({
+    credential,
+    userId: String(user.id),
+    operation: 'createShareLink',
+    publicId: artifact.publicId,
+    to: 'public',
+    summary: { title: artifact.title, from: artifact.visibility as PublishVisibility | undefined },
+    frozen: {
+      params: { regenerate, additional, expiresAt: opts.expiresAt ?? null },
+      visibility: artifact.visibility ?? null,
+      liveLinkIds: live.map(link => link.id),
+    },
+  });
 
   // Fast path: a link is live and we are neither rotating nor adding -> return it (idempotent).
   if (!regenerate && !additional && live.length) return createResult(newestShareLink(live)!, live);
@@ -360,6 +381,17 @@ export async function createShareLink(input: CreateShareLinkInput): Promise<Crea
     [
       {
         $set: {
+          // A page's first live link widens its audience to every link holder, so it lapses a standing agent
+          // permission granted below public (setAgentUpdatePermission pins such a grant to "no live link"). Keyed
+          // on the grant, not the current visibility: a link minted while the page is public would otherwise
+          // survive a return to the grant's narrower visibility. Both sides read `$shareTokens` before this write.
+          agentUpdatePermission: {
+            $cond: [
+              { $or: [{ $eq: ['$agentUpdatePermission.visibility', 'public'] }, { $gt: [liveCount(now), 0] }] },
+              '$agentUpdatePermission',
+              null,
+            ],
+          },
           shareTokens: capShareTokens(
             {
               $concatArrays: [

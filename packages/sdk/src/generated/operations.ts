@@ -17,6 +17,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/projects/{id}/system-prompts',
   },
+  approveMcpConfirmation: {
+    method: 'POST',
+    path: '/api/v1/mcp-confirmations/{id}/approve',
+  },
   approvePendingAction: {
     method: 'POST',
     path: '/api/v1/pending-actions/{questId}/approve',
@@ -229,6 +233,10 @@ export const operations = {
     method: 'DELETE',
     path: '/api/v1/sessions/{id}/messages/{messageId}',
   },
+  denyMcpConfirmation: {
+    method: 'POST',
+    path: '/api/v1/mcp-confirmations/{id}/deny',
+  },
   denyPendingAction: {
     method: 'POST',
     path: '/api/v1/pending-actions/{questId}/deny',
@@ -420,6 +428,10 @@ export const operations = {
   getInterruptionFeedback: {
     method: 'GET',
     path: '/api/v1/assistant/interruptions',
+  },
+  getMcpConfirmation: {
+    method: 'GET',
+    path: '/api/v1/mcp-confirmations/{id}',
   },
   getMe: {
     method: 'GET',
@@ -617,6 +629,10 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/public-data-lakes',
   },
+  listPublishedPageCommentInbox: {
+    method: 'GET',
+    path: '/api/v1/published-pages/comments',
+  },
   listPublishedPageComments: {
     method: 'GET',
     path: '/api/v1/published-pages/{public_id}/comments',
@@ -765,6 +781,10 @@ export const operations = {
     method: 'POST',
     path: '/api/v1/skills/market/versions/{vid}/review',
   },
+  revokePublishedPageAgentPermission: {
+    method: 'DELETE',
+    path: '/api/v1/published-pages/{public_id}/agent-permission',
+  },
   revokePublishedPageShareLink: {
     method: 'DELETE',
     path: '/api/v1/published-pages/{public_id}/share-links/{link_id}',
@@ -816,6 +836,10 @@ export const operations = {
   setInterruptionFeedback: {
     method: 'PUT',
     path: '/api/v1/assistant/interruptions',
+  },
+  setPublishedPageAgentPermission: {
+    method: 'PUT',
+    path: '/api/v1/published-pages/{public_id}/agent-permission',
   },
   shareFunction: {
     method: 'PUT',
@@ -916,6 +940,10 @@ export const operations = {
   updateSkill: {
     method: 'PUT',
     path: '/api/v1/skills/{id}',
+  },
+  withdrawMcpConfirmation: {
+    method: 'DELETE',
+    path: '/api/v1/mcp-confirmations/{id}',
   },
   withdrawSkillMarketListing: {
     method: 'DELETE',

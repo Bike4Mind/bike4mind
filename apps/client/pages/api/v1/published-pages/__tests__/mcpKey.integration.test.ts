@@ -239,6 +239,10 @@ describe("an MCP key on its owner's private page", () => {
     expect((await comments(OWN_PAGE, 'POST'))._getStatusCode()).toBe(201);
     expect((await comment(OWN_PAGE, 'PATCH'))._getStatusCode()).toBe(200);
     expect((await comment(OWN_PAGE, 'DELETE'))._getStatusCode()).toBe(204);
+    // An edit carries the key, so the service can hold new text above the key's exposure ceiling.
+    expect(mockUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ credential: expect.objectContaining({ keyId: 'k1' }) })
+    );
   });
 
   it('downloads a file of that page through a 303', async () => {

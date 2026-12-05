@@ -22,6 +22,16 @@ import { getMeContract } from './me.contract';
 import { getClientConfigContract, getPublicClientConfigContract } from './clientConfig.contract';
 import { approvePendingActionContract, denyPendingActionContract } from './pendingActions.contract';
 import {
+  revokePublishedPageAgentPermissionContract,
+  setPublishedPageAgentPermissionContract,
+} from './publishedPageAgentPermission.contract';
+import {
+  approveMcpConfirmationContract,
+  denyMcpConfirmationContract,
+  getMcpConfirmationContract,
+  withdrawMcpConfirmationContract,
+} from './mcpConfirmations.contract';
+import {
   composeBriefContract,
   composeFollowUpBriefContract,
   listBriefsContract,
@@ -132,6 +142,7 @@ import {
   revokePublishedPageShareLinkContract,
   restorePublishedPageVersionContract,
   listPublishedPageCommentsContract,
+  listPublishedPageCommentInboxContract,
   createPublishedPageCommentContract,
   updatePublishedPageCommentContract,
   deletePublishedPageCommentContract,
@@ -285,6 +296,12 @@ export const CONTRACTS: readonly EndpointContract[] = [
   getPublicClientConfigContract,
   approvePendingActionContract,
   denyPendingActionContract,
+  getMcpConfirmationContract,
+  withdrawMcpConfirmationContract,
+  approveMcpConfirmationContract,
+  denyMcpConfirmationContract,
+  setPublishedPageAgentPermissionContract,
+  revokePublishedPageAgentPermissionContract,
   composeBriefContract,
   composeFollowUpBriefContract,
   listBriefsContract,
@@ -416,6 +433,7 @@ export const CONTRACTS: readonly EndpointContract[] = [
   revokePublishedPageShareLinkContract,
   restorePublishedPageVersionContract,
   listPublishedPageCommentsContract,
+  listPublishedPageCommentInboxContract,
   createPublishedPageCommentContract,
   updatePublishedPageCommentContract,
   deletePublishedPageCommentContract,

@@ -86,6 +86,7 @@ vi.mock('@bike4mind/server-utils/entitlements/index', () => ({
 import { API_KEY_RATE_LIMIT_HEADER_NAMES, ApiKeyScope, MCP_API_KEY_SCOPES } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import { createInProcessTransport, dispatchUserAgent } from './inProcessTransport';
+import { OPERATION_HANDLERS } from './operationHandlers';
 
 const USER_ID = '65a000000000000000000001';
 const outer = {
@@ -170,7 +171,9 @@ describe('createInProcessTransport through real routes', () => {
   }, 60_000);
 
   it('answers a pending operation with 501 and never dispatches it', async () => {
-    const res = await transport().call('getMcpConfirmation', { params: { id: 'x' } });
+    const res = await transport({ ...OPERATION_HANDLERS, getMcpConfirmation: null }).call('getMcpConfirmation', {
+      params: { id: 'x' },
+    });
     expect(res.status).toBe(501);
     expect(mockValidate).not.toHaveBeenCalled();
   });

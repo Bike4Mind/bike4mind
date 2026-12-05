@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockLoad = vi.fn();
 const mockCurrent = vi.fn();
@@ -7,15 +7,20 @@ const mockUpdateOne = vi.fn();
 const mockRefund = vi.fn(async () => undefined);
 const mockConsume = vi.fn(async (_actor: unknown) => ({ refund: mockRefund }));
 const mockPolicy = vi.fn(async (_context: unknown) => undefined);
+const mockCreateConfirmation = vi.fn(async (_input: Record<string, unknown>) => ({
+  _id: 'conf-1',
+  expiresAt: new Date('2026-01-01T01:00:00Z'),
+}));
 
 vi.mock('@bike4mind/database', () => ({
   liveShareTokenMatch: () => ({ revokedAt: null }),
+  mcpConfirmationRepository: { create: (input: Record<string, unknown>) => mockCreateConfirmation(input) },
   PublishedArtifact: {
     findOne: () => ({
       select: () => ({ lean: () => Promise.resolve(mockCurrent()) }),
       lean: () => Promise.resolve(mockLoad()),
     }),
-    findOneAndUpdate: () => ({ lean: () => Promise.resolve(mockFindOneAndUpdate()) }),
+    findOneAndUpdate: (...a: unknown[]) => ({ lean: () => Promise.resolve(mockFindOneAndUpdate(...a)) }),
     updateOne: (...a: unknown[]) => Promise.resolve(mockUpdateOne(...a)),
   },
   liveShareTokens: (artifact: { shareTokens?: { token?: string; revokedAt?: Date | null }[] }) =>
@@ -97,6 +102,93 @@ describe('createShareLink', () => {
     expect(mockRefund).not.toHaveBeenCalled();
   });
 
+  describe('the standing agent permission on mint', () => {
+    // Evaluates the subset of aggregation operators the mint's `agentUpdatePermission` expression uses,
+    // so the test checks what the real expression yields for a page rather than its shape.
+    function evaluate(expr: unknown, doc: Record<string, unknown>, vars: Record<string, unknown> = {}): unknown {
+      const path = (root: unknown, keys: string[]) =>
+        keys.reduce<unknown>((value, key) => (value as Record<string, unknown> | null | undefined)?.[key], root);
+      if (typeof expr === 'string' && expr.startsWith('$$')) {
+        const [name, ...rest] = expr.slice(2).split('.');
+        return path(vars[name], rest);
+      }
+      if (typeof expr === 'string' && expr.startsWith('$')) return path(doc, expr.slice(1).split('.'));
+      if (Array.isArray(expr) || expr === null || typeof expr !== 'object' || expr instanceof Date) return expr;
+      const [[op, arg]] = Object.entries(expr);
+      const args = arg as unknown[];
+      const at = (i: number) => evaluate(args[i], doc, vars);
+      switch (op) {
+        case '$cond':
+          return at(0) ? at(1) : at(2);
+        case '$and':
+          return args.every((_, i) => at(i));
+        case '$or':
+          return args.some((_, i) => at(i));
+        case '$eq':
+          return at(0) === at(1);
+        case '$ne':
+          return at(0) !== at(1);
+        case '$gt':
+          return (at(0) as number) > (at(1) as number);
+        case '$type':
+          return typeof evaluate(arg, doc, vars);
+        case '$ifNull':
+          return at(0) ?? at(1);
+        case '$size':
+          return (evaluate(arg, doc, vars) as unknown[]).length;
+        case '$filter': {
+          const { input, as, cond } = arg as { input: unknown; as: string; cond: unknown };
+          return (evaluate(input, doc, vars) as unknown[]).filter(item => evaluate(cond, doc, { ...vars, [as]: item }));
+        }
+        default:
+          throw new Error(`unsupported operator ${op}`);
+      }
+    }
+
+    async function grantAfterMint(page: Record<string, unknown>): Promise<unknown> {
+      mockFindOneAndUpdate.mockResolvedValue(artifact([entry('x', 'TESTTOKEN')]));
+      await createShareLink(base);
+      const [, pipeline] = mockFindOneAndUpdate.mock.lastCall as unknown as [
+        unknown,
+        Array<{ $set: Record<string, unknown> }>,
+      ];
+      return evaluate(pipeline[0].$set.agentUpdatePermission, page);
+    }
+    const grant = (visibility: string) => ({ visibility, grantedBy: 'owner1' });
+    const liveLink = { token: 'old', revokedAt: null, expiresAt: null };
+
+    it('clears a below-public grant on the first live link, even while the page is public', async () => {
+      // public -> mint -> private: had the grant survived, it would resume over link holders.
+      expect(
+        await grantAfterMint({ visibility: 'public', agentUpdatePermission: grant('private'), shareTokens: [] })
+      ).toBeNull();
+      expect(await grantAfterMint({ visibility: 'private', agentUpdatePermission: grant('private') })).toBeNull();
+    });
+
+    it('treats revoked, expired and tokenless entries as no live link', async () => {
+      const dead = [
+        { ...liveLink, revokedAt: new Date() },
+        { ...liveLink, expiresAt: new Date(Date.now() - 1000) },
+        { ...liveLink, token: '' },
+      ];
+      expect(
+        await grantAfterMint({
+          visibility: 'organization',
+          agentUpdatePermission: grant('organization'),
+          shareTokens: dead,
+        })
+      ).toBeNull();
+    });
+
+    it('keeps a public grant, and a grant on a page a live link already reached', async () => {
+      const publicGrant = grant('public');
+      expect(await grantAfterMint({ visibility: 'private', agentUpdatePermission: publicGrant })).toBe(publicGrant);
+      const linked = grant('organization');
+      const page = { visibility: 'organization', agentUpdatePermission: linked, shareTokens: [liveLink] };
+      expect(await grantAfterMint(page)).toBe(linked);
+    });
+  });
+
   it.each([
     ['user-bound', { tier: 'user', scopeId: 'owner1' }],
     ['tier-bound', { tier: 'project', scopeId: 'project1' }],
@@ -162,6 +254,97 @@ describe('createShareLink', () => {
     mockFindOneAndUpdate.mockResolvedValue(null);
     mockCurrent.mockResolvedValue(artifact());
     expect((await refusal(createShareLink(base))).errorCode).toBe('SHARE_LINK_RACED');
+  });
+});
+
+describe('createShareLink exposure ceiling', () => {
+  const key = (exposureCeiling: string, extra: Record<string, unknown> = {}) =>
+    ({ billingOrganizationId: null, keyId: 'k1', exposureCeiling, ...extra }) as never;
+
+  beforeEach(() => {
+    vi.stubEnv('APP_URL', 'https://app.test');
+    mockLoad.mockResolvedValue(artifact([], { visibility: 'private', title: 'Page' }));
+    mockFindOneAndUpdate.mockResolvedValue(artifact([entry('a', 'TESTTOKEN')]));
+  });
+
+  it('holds a mint below a public ceiling, since a link opens the page to anyone holding it', async () => {
+    await expect(createShareLink({ ...base, credential: key('organization') })).rejects.toMatchObject({
+      statusCode: 202,
+      additionalInfo: { status: 'needs_confirmation', confirmation_id: 'conf-1' },
+    });
+    expect(mockCreateConfirmation).toHaveBeenCalledTimes(1);
+    expect(mockCreateConfirmation).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'createShareLink', credentialKeyId: 'k1', publicId: 'pub1' })
+    );
+    expect(mockConsume).not.toHaveBeenCalled();
+    expect(mockFindOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('mints within a public ceiling without asking', async () => {
+    await createShareLink({ ...base, credential: key('public') });
+    expect(mockCreateConfirmation).not.toHaveBeenCalled();
+    expect(mockFindOneAndUpdate).toHaveBeenCalled();
+  });
+
+  it('refuses a replay once the page gained a link since it was approved', async () => {
+    await expect(createShareLink({ ...base, credential: key('private') })).rejects.toMatchObject({ statusCode: 202 });
+    const { operation, frozen } = mockCreateConfirmation.mock.calls[0][0];
+    const confirmation = { id: 'conf-1', operation, frozen };
+
+    await createShareLink({ ...base, credential: key('private', { confirmation }) });
+    expect(mockFindOneAndUpdate).toHaveBeenCalledTimes(1);
+
+    mockLoad.mockResolvedValue(artifact([entry('a', 'T1')], { visibility: 'private', title: 'Page' }));
+    await expect(createShareLink({ ...base, credential: key('private', { confirmation }) })).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { errorCode: 'confirmation_stale' },
+    });
+    expect(mockCreateConfirmation).toHaveBeenCalledTimes(1);
+  });
+
+  describe('an expiry close to the one-hour minimum', () => {
+    const T0 = new Date('2026-10-01T12:00:00.000Z');
+    const expiresAt = new Date(T0.getTime() + 65 * 60_000).toISOString();
+    beforeEach(() => vi.useFakeTimers({ now: T0 }));
+    afterEach(() => vi.useRealTimers());
+
+    it('still mints when the owner approves after the remaining lifetime fell under an hour', async () => {
+      await expect(createShareLink({ ...base, expiresAt, credential: key('private') })).rejects.toMatchObject({
+        statusCode: 202,
+      });
+      const { operation, frozen } = mockCreateConfirmation.mock.calls[0][0];
+      vi.setSystemTime(new Date(T0.getTime() + 10 * 60_000));
+
+      await createShareLink({
+        ...base,
+        expiresAt,
+        credential: key('private', { confirmation: { id: 'c', operation, frozen } }),
+      });
+      expect(mockFindOneAndUpdate).toHaveBeenCalledTimes(1);
+    });
+
+    it('still refuses, without a confirmation, an expiry under an hour away', async () => {
+      vi.setSystemTime(new Date(T0.getTime() + 10 * 60_000));
+      await expect(createShareLink({ ...base, expiresAt, credential: key('public') })).rejects.toMatchObject({
+        statusCode: 400,
+      });
+    });
+
+    it('refuses a confirmed replay whose expiry already passed', async () => {
+      await expect(createShareLink({ ...base, expiresAt, credential: key('private') })).rejects.toMatchObject({
+        statusCode: 202,
+      });
+      const { operation, frozen } = mockCreateConfirmation.mock.calls[0][0];
+      vi.setSystemTime(new Date(T0.getTime() + 66 * 60_000));
+      await expect(
+        createShareLink({
+          ...base,
+          expiresAt,
+          credential: key('private', { confirmation: { id: 'c', operation, frozen } }),
+        })
+      ).rejects.toMatchObject({ statusCode: 400, errorCode: 'INVALID_SHARE_LINK_EXPIRY' });
+      expect(mockFindOneAndUpdate).not.toHaveBeenCalled();
+    });
   });
 });
 

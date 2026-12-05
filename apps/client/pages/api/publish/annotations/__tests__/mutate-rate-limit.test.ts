@@ -50,6 +50,8 @@ vi.mock('@server/middlewares/optionalAuth', () => ({
   optionalAuth: (req: any, _res: unknown, next: () => void) => {
     const id = req.headers['x-test-user'];
     if (id) req.user = { id, _id: id };
+    const keyId = req.headers['x-test-key'];
+    if (keyId) req.apiKeyInfo = { keyId, exposureCeiling: 'private', billingOwnerType: 'user' };
     next();
   },
 }));
@@ -59,18 +61,19 @@ vi.mock('@server/services/publish/annotations', async orig => ({
   deleteAnnotation: (...a: unknown[]) => mockDelete(...a),
 }));
 
+import { ConfirmationRequiredError } from '@server/services/publish/exposureCeiling';
 import handler from '../[publicId]/[id]';
 
 const LIMIT = 30;
 
-async function fire(method: 'PATCH' | 'DELETE', user: string, id = 'a1') {
+async function fire(method: 'PATCH' | 'DELETE', user: string, id = 'a1', extraHeaders: Record<string, string> = {}) {
   const { req, res } = createMocks(
     {
       method,
       url: `/api/publish/annotations/pub1/${id}`,
       query: { publicId: 'pub1', id },
       body: method === 'PATCH' ? { resolved: true } : undefined,
-      headers: { 'x-test-user': user, 'content-type': 'application/json' },
+      headers: { 'x-test-user': user, 'content-type': 'application/json', ...extraHeaders },
     } as never,
     { eventEmitter: EventEmitter }
   );
@@ -112,5 +115,20 @@ describe('legacy annotation edit/delete rate limit', () => {
   it('leaves the response under the limit unchanged', async () => {
     const res = await fire('PATCH', 'user-1');
     expect(res._getJSONData()).toEqual({ id: 'a1', resolvedAt: '2026-10-02T09:30:00.000Z' });
+  });
+});
+
+describe('legacy annotation edit with an API key', () => {
+  it('passes the key to the service and answers a held edit with the confirmation body', async () => {
+    vi.stubEnv('APP_URL', 'https://app.test');
+    mockUpdate.mockRejectedValueOnce(
+      new ConfirmationRequiredError({ _id: 'conf-1', expiresAt: new Date('2026-10-02T10:30:00.000Z') })
+    );
+    const res = await fire('PATCH', 'user-1', 'a1', { 'x-test-key': 'k1' });
+    expect(mockUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ credential: expect.objectContaining({ keyId: 'k1', exposureCeiling: 'private' }) })
+    );
+    expect(res._getStatusCode()).toBe(202);
+    expect(res._getJSONData()).toMatchObject({ status: 'needs_confirmation', confirmation_id: 'conf-1' });
   });
 });

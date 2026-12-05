@@ -1,7 +1,8 @@
+import type { ApiKeyExposureCeiling } from '@bike4mind/common';
 import type { ApiTransport } from './transport/types';
 import type { ToolsetId } from './toolsets';
 
-export type ExposureCeiling = 'private' | 'org' | 'public';
+export type ExposureCeiling = ApiKeyExposureCeiling;
 
 /** Everything transport-specific a tool may depend on. The package itself does no I/O. */
 export interface ToolContext {

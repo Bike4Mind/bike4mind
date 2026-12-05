@@ -153,7 +153,10 @@ describe('/api/v1/published-pages/{public_id}/share-links', () => {
       apiKeyInfo: { keyId: 'k1', billingOwnerType: CreditHolderType.Organization, organizationId: 'org-1' },
     });
     await callRoute(shareLinks, { method: 'POST', query: PAGE, body: {} });
-    expect(store.createInputs.map(input => input.credential)).toEqual([{ billingOrganizationId: 'org-1' }, undefined]);
+    expect(store.createInputs.map(input => input.credential)).toEqual([
+      { billingOrganizationId: 'org-1', keyId: 'k1' },
+      undefined,
+    ]);
   });
 
   it('answers an organization policy refusal as 403 with its message and errorCode, not 404', async () => {
