@@ -523,6 +523,7 @@ export const PromptMetaSchema: Schema<PromptMeta> = new Schema<PromptMeta>(
       projectId: { type: String, required: false },
       agentId: { type: String, required: false },
       agentName: { type: String, required: false },
+      inputMode: { type: String, enum: ['voice'], required: false },
     },
     prompt: { type: String, required: false },
     questId: { type: String, required: false },

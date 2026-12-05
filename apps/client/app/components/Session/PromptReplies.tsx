@@ -1,4 +1,6 @@
 import { ReplyMarkdownImage } from './ReplyMarkdownImage';
+import { isSpokenTurn, voiceWordsSx } from '@client/app/components/Session/ConversationalVoice/VoiceChatVisuals';
+import { rehypeVoiceWords } from '@client/app/components/Session/ConversationalVoice/rehypeVoiceWords';
 import ImageContainer from '@client/app/components/Session/ImageContainer';
 import VideoContainer from '@client/app/components/Session/VideoContainer';
 import { GeneratedAudioPlayer } from '@client/app/components/Session/GeneratedAudioPlayer';
@@ -165,6 +167,8 @@ const SearchResultCardsInReply: FC<{ content: string }> = ({ content }) => {
 
 const NO_CITABLES: readonly CitableSource[] = [];
 const REPLY_REHYPE_PLUGINS: ReactMarkdownOptions['rehypePlugins'] = [rehypeKatex];
+// A spoken reply fades in word by word while it streams; the words are wrapped after KaTeX renders.
+const VOICE_REPLY_REHYPE_PLUGINS: ReactMarkdownOptions['rehypePlugins'] = [rehypeKatex, rehypeVoiceWords];
 
 // The web_search places of the reply being rendered, keyed by place id - the only source of map
 // pins. Context for the same identity-stability reason as ReplyCompleteContext above.
@@ -1298,6 +1302,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   jupyterNotebook,
   notebookContent,
 }) => {
+  const voiceWords = streaming && isSpokenTurn(promptMeta);
   const { currentSessionId } = useSessions();
   const [isEditMode, setIsEditMode] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -1936,7 +1941,12 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
                           // and nothing else: the banners, media grids and artifact
                           // chrome are siblings above, and must not inherit the
                           // reading typography or land in the `> *` measure rules.
-                          <div className="b4m-md" data-testid="ai-response-markdown">
+                          <Box
+                            component="div"
+                            className="b4m-md"
+                            data-testid="ai-response-markdown"
+                            sx={voiceWords ? voiceWordsSx : undefined}
+                          >
                             <ReplyCompleteContext.Provider value={!!completed}>
                               <ReplyPlacesContext.Provider value={placesById}>
                                 <ReplyCitablesContext.Provider value={promptMeta?.citables ?? NO_CITABLES}>
@@ -1945,13 +1955,13 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
                                     streaming={streaming}
                                     components={replyComponents}
                                     remarkPlugins={replyRemarkPlugins}
-                                    rehypePlugins={REPLY_REHYPE_PLUGINS}
+                                    rehypePlugins={voiceWords ? VOICE_REPLY_REHYPE_PLUGINS : REPLY_REHYPE_PLUGINS}
                                     remarkRehypeOptions={replyRemarkRehypeOptions}
                                   />
                                 </ReplyCitablesContext.Provider>
                               </ReplyPlacesContext.Provider>
                             </ReplyCompleteContext.Provider>
-                          </div>
+                          </Box>
                         )}
                       </>
                     )}

@@ -218,6 +218,7 @@ async function runFullPipeline(
     apiKeyBillingOwnerType: sessionCtx.apiKeyBillingOwnerType,
     ...(sessionCtx.publicLakeScope ? { publicLakeScope: sessionCtx.publicLakeScope } : {}),
     contributedToolNames: premiumLlmToolNames,
+    inputMode: 'voice',
   });
   if (!quest) throw new Error('Voice v2: failed to create quest');
   // Surface the quest id so the handler can stop it if the client disconnects.

@@ -718,6 +718,22 @@ describe('ChatCompletionInvoke.invoke - deprecated model redirect', () => {
     expect((invoke as any).questStartParams).not.toBeNull();
   });
 
+  it('marks a quest from a voice call as spoken, and leaves a typed one unmarked', async () => {
+    mockedGetAvailableModels.mockResolvedValue([successor] as never);
+
+    await makeInvoke().invoke({
+      body: bodyFor(SUCCESSOR_ID),
+      userId: OWNER_ID,
+      authOrigin: 'session',
+      inputMode: 'voice',
+    });
+    await makeInvoke().invoke({ body: bodyFor(SUCCESSOR_ID), userId: OWNER_ID, authOrigin: 'session' });
+
+    const sessions = mockDb.quests.create.mock.calls.map(([quest]) => quest.promptMeta.session);
+    expect(sessions[0]).toMatchObject({ inputMode: 'voice' });
+    expect(sessions[1]).not.toHaveProperty('inputMode');
+  });
+
   it("refuses a model outside the request organization's model policy, and runs it with no organization", async () => {
     mockedGetAvailableModels.mockResolvedValue([successor] as never);
     mockDb.organizations.findById.mockResolvedValue({

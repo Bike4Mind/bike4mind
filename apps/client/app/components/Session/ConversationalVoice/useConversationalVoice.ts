@@ -53,6 +53,8 @@ interface ConversationalVoiceState {
   /** The most recent thing the user said (live STT), for status display. */
   lastUserMessage: string | null;
   isMuted: boolean;
+  /** The caller is talking right now, from the mic level (drives the chat's speaking bubble). */
+  callerSpeaking: boolean;
   /** Date.now() at the call's first connect; kept across reconnects so the timer does not reset. */
   connectedAt: number | null;
   /** A connected call was lost and the reconnect budget is spent. */
@@ -186,11 +188,22 @@ const SPEECH_LEVEL_POLL_MS = 50;
 const SPEECH_INPUT_LEVEL = 0.05;
 let speechLevelTimer: ReturnType<typeof setInterval> | null = null;
 
-function startSpeechLevelPoll(isMuted: () => boolean): void {
+// A word gap shorter than this keeps the caller "speaking" (ms).
+const SPEECH_HANGOVER_MS = 600;
+
+function startSpeechLevelPoll(set: VoiceSet, get: VoiceGet): void {
   if (speechLevelTimer) clearInterval(speechLevelTimer);
+  let lastSpeechAt = 0;
   speechLevelTimer = setInterval(() => {
     const level = conversation?.getInputVolume?.();
-    if (typeof level === 'number') latency?.vadScore(level >= SPEECH_INPUT_LEVEL ? 1 : 0, isMuted());
+    if (typeof level !== 'number') return;
+    const { isMuted, mode, callerSpeaking } = get();
+    const loud = level >= SPEECH_INPUT_LEVEL;
+    latency?.vadScore(loud ? 1 : 0, isMuted);
+    const now = Date.now();
+    if (loud && !isMuted && mode !== 'speaking') lastSpeechAt = now;
+    const speaking = now - lastSpeechAt < SPEECH_HANGOVER_MS;
+    if (speaking !== callerSpeaking) set({ callerSpeaking: speaking });
   }, SPEECH_LEVEL_POLL_MS);
 }
 
@@ -412,7 +425,7 @@ async function establishConnection(
         clearReconnectTimer();
         latency?.connected();
         startHeartbeat(activeSessionId, bootstrap.clientBootstrap.sessionToken);
-        startSpeechLevelPoll(() => get().isMuted);
+        startSpeechLevelPoll(set, get);
         set({ phase: 'connected', errorMessage: null, connectedAt: get().connectedAt ?? Date.now() });
         if (get().isMuted) conversation?.setMicMuted(true);
       },
@@ -434,6 +447,7 @@ async function establishConnection(
         set({
           phase: 'ended',
           mode: null,
+          callerSpeaking: false,
           ...(details.reason === 'error' ? { errorMessage: null, dropped: true, droppedSessionId: sid } : {}),
         });
         void queueSettle(sid);
@@ -496,6 +510,7 @@ export const useConversationalVoiceStore = create<ConversationalVoiceState>((set
   mode: null,
   lastUserMessage: null,
   isMuted: false,
+  callerSpeaking: false,
   connectedAt: null,
   dropped: false,
   droppedSessionId: null,
@@ -528,6 +543,7 @@ export const useConversationalVoiceStore = create<ConversationalVoiceState>((set
       mode: null,
       lastUserMessage: null,
       isMuted: false,
+      callerSpeaking: false,
       connectedAt: null,
       dropped: false,
     });
@@ -563,7 +579,7 @@ export const useConversationalVoiceStore = create<ConversationalVoiceState>((set
     const sid = activeSessionId;
     conversation = null;
     activeSessionId = null;
-    set({ phase: 'ended', mode: null, isMuted: false, connectedAt: null, dropped: false });
+    set({ phase: 'ended', mode: null, isMuted: false, callerSpeaking: false, connectedAt: null, dropped: false });
     // Chained synchronously so a restart issued before the transport closes still waits for this /end.
     const closed = conv ? boundForChain(conv.endSession().catch(() => {})) : Promise.resolve();
     pendingSettles = pendingSettles.then(() => closed);

@@ -1,4 +1,5 @@
 import ConfirmActionModal from '@client/app/components/ConfirmActionModal';
+import { isSpokenTurn, SpokenTag } from '@client/app/components/Session/ConversationalVoice/VoiceChatVisuals';
 import CopyTextButton from '@client/app/components/Session/CopyTextButton';
 import { chatActionButtonSx } from '@client/app/components/Session/chatActionButtonSx';
 import { messageMetaChipSx } from '@client/app/components/Session/messageMetaChipSx';
@@ -979,6 +980,7 @@ const MessageContent: React.FC<ContentProps> = memo(
               search={search}
               messageId={messageData.id}
             />
+            {isSpokenTurn(messageData.promptMeta) && <SpokenTag />}
           </PromptAuthor>
         )}
         {/* Rapid reply - the instant acknowledgement, above the streaming reply body
