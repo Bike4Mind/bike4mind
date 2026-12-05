@@ -1,4 +1,4 @@
-import { FUNCTION_CONTRACT_LIMITS } from './functionContract';
+import { FUNCTION_CONTRACT_LIMITS, FUNCTION_MCP_LIMITS } from './functionContract';
 
 /** The Pyodide release both runtimes load: the browser sandbox from its CDN, the server runtime from local disk. */
 export const PYODIDE_VERSION = '0.25.1';
@@ -19,15 +19,87 @@ export const functionResultTooLargeMessage = (maxResultBytes: number): string =>
 export const FUNCTION_RESULT_TOO_LARGE_MESSAGE = functionResultTooLargeMessage(FUNCTION_CONTRACT_LIMITS.maxResultBytes);
 
 /**
+ * Module `b4m_tools` for one run. Answers replay from the journal (`[{request, answer}]`, both JSON text) in call
+ * order; the first request past the journal stops the run, and the dispatcher makes the call on the caller's own
+ * connection and runs the function again with the answer appended
+ * (`packages/server-utils/src/callableFunctions/functionToolRuns.ts`).
+ */
+const toolHelperPy = (toolLimit: number): string => `import types as _b4m_types
+
+_B4M_TOOL_LIMIT = ${toolLimit}
+_B4M_TOOL_ARGUMENTS_BYTES = ${FUNCTION_MCP_LIMITS.argumentsBytes}
+
+# A BaseException, so a function's own except Exception passes it on.
+class _B4mToolCallPending(BaseException):
+    pass
+
+def _b4m_install_tools(journal_json):
+    journal = json.loads(journal_json) if journal_json else []
+    state = {'index': 0, 'pending': None}
+
+    def call_tool(server, tool, arguments=None):
+        if state['pending'] is not None:
+            raise _B4mToolCallPending()
+        if arguments is None:
+            arguments = {}
+        if not isinstance(server, str) or not isinstance(tool, str) or not isinstance(arguments, dict):
+            return {'ok': False, 'reason': 'args_invalid'}
+        try:
+            request = json.dumps({'server': server, 'tool': tool, 'arguments': arguments}, sort_keys=True, allow_nan=False)
+        except (TypeError, ValueError):
+            return {'ok': False, 'reason': 'args_invalid'}
+        if len(request.encode('utf-8')) > _B4M_TOOL_ARGUMENTS_BYTES:
+            return {'ok': False, 'reason': 'args_invalid'}
+        if _B4M_TOOL_LIMIT == 0:
+            return {'ok': False, 'reason': 'undeclared_tool'}
+        index = state['index']
+        if index >= _B4M_TOOL_LIMIT:
+            return {'ok': False, 'reason': 'call_limit'}
+        state['index'] = index + 1
+        if index < len(journal):
+            if journal[index]['request'] != request:
+                return {'ok': False, 'reason': 'replay_mismatch'}
+            return json.loads(journal[index]['answer'])
+        state['pending'] = request
+        raise _B4mToolCallPending()
+
+    module = _b4m_types.ModuleType('b4m_tools')
+    module.call_tool = call_tool
+    sys.modules['b4m_tools'] = module
+    return state
+
+`;
+
+// A pending request wins over whatever `run` did after catching the stop, so only the request leaves the run.
+const TOOL_PENDING_PY = `    tool_call_json = tool_state['pending']
+    if tool_call_json is not None:
+        value_json = None
+        output_problems = []
+        error = None
+        error_class = None
+`;
+
+/**
  * The Python that loads function code as module `b4m_function`, reads FUNCTION and, given params, calls
  * `run(**params)`, with the number type refusals and a result cap. It expects the globals `_fn_code` and
  * `_fn_params_json` and evaluates to a dict of strings.
+ *
+ * With `toolLimit` (the server runtime only) it also defines module `b4m_tools`, expects `_fn_tool_journal_json`,
+ * and reports a pending tool request as `tool_call_json`; without it the text is the browser's.
  */
-export function functionCallGluePy(maxResultBytes: number): string {
+export function functionCallGluePy(maxResultBytes: number, options: { toolLimit?: number } = {}): string {
   // The cap is written into Python source.
   if (!Number.isSafeInteger(maxResultBytes) || maxResultBytes <= 0) {
     throw new RangeError('maxResultBytes must be a positive whole number');
   }
+  const { toolLimit } = options;
+  if (
+    toolLimit !== undefined &&
+    (!Number.isSafeInteger(toolLimit) || toolLimit < 0 || toolLimit > FUNCTION_MCP_LIMITS.callsPerRun)
+  ) {
+    throw new RangeError(`toolLimit must be a whole number from 0 to ${FUNCTION_MCP_LIMITS.callsPerRun}`);
+  }
+  const tools = toolLimit !== undefined;
   return `
 import sys
 import json
@@ -70,7 +142,7 @@ def _error_class(e):
     except Exception:
         return 'Exception'
 
-def _b4m_call_function(code, params_json):
+${tools ? toolHelperPy(toolLimit) : ''}def _b4m_call_function(code, params_json${tools ? ', tool_journal_json' : ''}):
     stdout = StringIO()
     stderr = StringIO()
     original_stdout = sys.stdout
@@ -82,7 +154,7 @@ def _b4m_call_function(code, params_json):
     output_problems = []
     error = None
     error_class = None
-    try:
+${tools ? '    tool_state = _b4m_install_tools(tool_journal_json)\n' : ''}    try:
         namespace = {'__name__': 'b4m_function'}
         exec(compile(code, 'function.py', 'exec'), namespace)
         contract = namespace.get('FUNCTION')
@@ -112,7 +184,7 @@ def _b4m_call_function(code, params_json):
                 raise _FunctionCallError('${functionResultTooLargeMessage(maxResultBytes)}')
             value_json = value_text
             _output_type_problems(contract.get('outputs'), value, '', output_problems)
-    except _FunctionCallError as e:
+${tools ? '    except _B4mToolCallPending:\n        pass\n' : ''}    except _FunctionCallError as e:
         error = str(e)
     except BaseException as e:
         error = traceback.format_exc()
@@ -120,7 +192,7 @@ def _b4m_call_function(code, params_json):
     finally:
         sys.stdout = original_stdout
         sys.stderr = original_stderr
-    return {
+${tools ? TOOL_PENDING_PY : ''}    return {
         'contract_json': contract_json,
         'value_json': value_json,
         'output_problems_json': json.dumps(output_problems) if output_problems else None,
@@ -128,9 +200,9 @@ def _b4m_call_function(code, params_json):
         'stderr': stderr.getvalue()[:_MAX_OUTPUT_CHARS],
         'error': None if error is None else error[:_MAX_OUTPUT_CHARS],
         'error_class': error_class,
-    }
+${tools ? "        'tool_call_json': tool_call_json,\n" : ''}    }
 
-_b4m_call_function(_fn_code, _fn_params_json)
+_b4m_call_function(_fn_code, _fn_params_json${tools ? ', _fn_tool_journal_json' : ''})
 `;
 }
 

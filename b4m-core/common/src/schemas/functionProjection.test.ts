@@ -219,6 +219,14 @@ describe('reviewHash', () => {
     expect(await reviewHash(change(contract) as FunctionContract)).not.toBe(await reviewHash(contract));
   });
 
+  it('covers the MCP tools a function declares, so a new server or tool needs a new review', async () => {
+    const declared = { ...contract, mcp: [{ server: 'mcp.example.org', tools: ['describe_tool'] }] };
+    const widened = { ...contract, mcp: [{ server: 'mcp.example.org', tools: ['describe_tool', 'run_tool'] }] };
+    expect(await reviewHash(declared)).not.toBe(await reviewHash(contract));
+    expect(await reviewHash(widened)).not.toBe(await reviewHash(declared));
+    expect(Object.keys(projectFunctionSchema(declared, 'mcp'))).not.toContain('mcp');
+  });
+
   it('leaves declared tests out of every projection and the hash, so editing a test needs no new review', async () => {
     const tested = parsed({
       ...functionProjectionSample(),
