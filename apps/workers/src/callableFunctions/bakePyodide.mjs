@@ -7,8 +7,9 @@ import path from 'node:path';
 // installed pyodide package, then the baked packages' wheels, each checked against the sha256 its lock file records.
 // `--check <dir>` then compares the baked lock file with PYODIDE_VERSION, which needs @bike4mind/common built.
 
-// The first five are SUPPORTED_PYTHON_PACKAGES in apps/client/app/utils/pythonPackages.ts; lzma and Brotli are codecs.
-const BAKED_PACKAGES = ['numpy', 'pandas', 'matplotlib', 'scipy', 'scikit-learn', 'lzma', 'brotli'];
+// The first five are SUPPORTED_PYTHON_PACKAGES in apps/client/app/utils/pythonPackages.ts; lzma and Brotli are codecs;
+// pyerfa (ERFA, the IAU's SOFA routines) and pyproj (PROJ geodesy) are server-only.
+const BAKED_PACKAGES = ['numpy', 'pandas', 'matplotlib', 'scipy', 'scikit-learn', 'lzma', 'brotli', 'pyerfa', 'pyproj'];
 const CORE_FILES = ['pyodide.mjs', 'pyodide.asm.js', 'pyodide.asm.wasm', 'python_stdlib.zip', 'pyodide-lock.json'];
 
 function closure(lock, names) {
