@@ -143,6 +143,23 @@ describe('runWithFunctionTools', () => {
     }
   });
 
+  it('ends as a timeout, without another run, once the runs have spent the whole time limit', async () => {
+    const run = vi.fn(async (sent: CallPayload): Promise<FunctionToolRunResult> => ({
+      ...pending(toolRequest('a')),
+      startMs: 100,
+      durationMs: 100 + sent.limits!.timeoutMs! + 1,
+    }));
+    const { result } = await runWithFunctionTools(payload, {
+      limit: 8,
+      deadline: deadline(),
+      run,
+      callTool: async () => okAnswer('record'),
+    });
+    expect(result.outcome).toBe('timeout');
+    expect(result.reason).toBeUndefined();
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it('ends at the deadline when a tool call does not answer', async () => {
     const { run } = scriptedRuntime(['a']);
     const callTool = vi.fn(() => new Promise<FunctionToolAnswer>(() => {}));
