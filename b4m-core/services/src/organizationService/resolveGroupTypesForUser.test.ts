@@ -35,11 +35,11 @@ describe('resolveGroupTypesForUser (#1235)', () => {
   });
 
   it('sorts by catalog priority (lower first), not membership order', async () => {
-    // customer=30, sales=10 -> sales must come first regardless of the order held.
-    const { adapters } = makeAdapters([group('g-customer', 'customer'), group('g-sales', 'sales')]);
+    // research=20, sales=10 -> sales must come first regardless of the order held.
+    const { adapters } = makeAdapters([group('g-research', 'research'), group('g-sales', 'sales')]);
     await expect(
-      resolveGroupTypesForUser({ user: user(['g-customer', 'g-sales']), organizationId: ORG }, adapters)
-    ).resolves.toEqual(['sales', 'customer']);
+      resolveGroupTypesForUser({ user: user(['g-research', 'g-sales']), organizationId: ORG }, adapters)
+    ).resolves.toEqual(['sales', 'research']);
   });
 
   it('excludes group ids the user holds that do not belong to this org (cross-tenant / stale)', async () => {
@@ -74,11 +74,11 @@ describe('resolveGroupTypesForUser (#1235)', () => {
           {
             user: admin([]),
             organizationId: ORG,
-            override: { organizationId: ORG, groupTypes: ['customer', 'sales'] },
+            override: { organizationId: ORG, groupTypes: ['research', 'sales'] },
           },
           adapters
         )
-      ).resolves.toEqual(['sales', 'customer']);
+      ).resolves.toEqual(['sales', 'research']);
       expect(findByOrganization).not.toHaveBeenCalled();
     });
 
