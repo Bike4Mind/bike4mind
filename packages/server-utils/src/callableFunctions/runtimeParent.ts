@@ -457,7 +457,7 @@ export function parseToolRequest(request: unknown): CallableFunctionToolRequest 
 function validToolRun(tools: unknown): tools is CallableFunctionToolRun {
   if (!isObject(tools) || !Number.isSafeInteger(tools.limit) || !Array.isArray(tools.journal)) return false;
   const limit = tools.limit as number;
-  if (limit < 0 || limit > FUNCTION_MCP_LIMITS.callsPerRun || tools.journal.length > limit) return false;
+  if (limit < 0 || limit > FUNCTION_MCP_LIMITS.callsPerCall || tools.journal.length > limit) return false;
   return tools.journal.every(
     entry =>
       isObject(entry) &&

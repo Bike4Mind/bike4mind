@@ -488,11 +488,13 @@ describe('invokeRemoteMcp - round trips against the fixture', () => {
         if (seen.length === 1) throw new RemoteMcpAuthRequiredError({});
         return listed;
       });
+      const sent: string[][] = [];
       await invokeRemoteMcp(
         { action: 'listTools', connectionId: id, userId: 'user-1' },
-        { runner: flaky, context: context() }
+        { runner: flaky, context: context(), onAuthHeaders: values => sent.push(values) }
       );
       expect(seen).toEqual(['Bearer stale', 'Bearer fresh']);
+      expect(sent).toEqual([['Bearer stale'], ['Bearer fresh']]);
       expect(tokenManager.getOAuthAccessToken).toHaveBeenNthCalledWith(
         1,
         expect.anything(),
@@ -965,6 +967,12 @@ describe('invokeRemoteMcp - checks before any network', () => {
         { runner, context: strict }
       )
     ).rejects.toMatchObject({ statusCode: 403, additionalInfo: { reason: 'write_tools_not_allowed' } });
+    expect(fixture.requests).toHaveLength(0);
+
+    const required = { action: 'callTool' as const, connectionId: writeTool, userId: 'user-1', toolName: 'echo' };
+    await expect(
+      invokeRemoteMcp({ ...required, approved: true, requireReadOnly: true }, { runner, context: context() })
+    ).rejects.toMatchObject({ statusCode: 409, additionalInfo: { code: 'tool_not_read_only' } });
     expect(fixture.requests).toHaveLength(0);
 
     const readOnly = seed('/mcp');

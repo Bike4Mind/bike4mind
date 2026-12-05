@@ -1,6 +1,7 @@
 import {
   ConflictError,
   FUNCTION_MCP_LIMITS,
+  MCP_DISPLAY_URL_MASK_MIN_SEGMENT,
   NotFoundError,
   TooManyRequestsError,
   functionJsonBytes,
@@ -59,12 +60,62 @@ export interface FunctionMcpToolDeps {
   /** The caller's own enabled, connected connections; never a platform connector or another owner's. */
   listOwnConnections: (userId: string) => Promise<IMcpConnectionDocument[]>;
   callTool: (request: InvokeRemoteMcpCallTool, options?: InvokeRemoteMcpOptions) => Promise<RemoteMcpCallToolResult>;
-  /** Every credential string the connection holds, decrypted, read owner-scoped. */
+  /** Every credential string the connection holds and what its URL carries, decrypted, read owner-scoped. */
   connectionSecrets: (connectionId: string, userId: string) => Promise<string[]>;
   decrypt: (valueEnc: string | null | undefined) => string | null;
 }
 
 const REDACTED = '[redacted]';
+
+/** A shorter value from the URL is a flag or a mode (`true`, `json`, `v2`), and matching it would corrupt answers. */
+const MIN_URL_SECRET_CHARS = 8;
+/** A shorter base64 fragment matches unrelated text too often to redact. */
+const MIN_BASE64_FORM_CHARS = 8;
+
+const percentDecoded = (value: string): string[] =>
+  [value, value.replace(/\+/g, ' ')].flatMap(text => {
+    try {
+      return [decodeURIComponent(text)];
+    } catch {
+      return [];
+    }
+  });
+
+/**
+ * What the connection URL carries that may be a key, as written and percent-decoded: every query value (a bare
+ * `?token` counts) and every path segment long enough that `toMcpDisplayUrl` masks it.
+ */
+export function connectionUrlSecrets(url: string): string[] {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return [];
+  }
+  const query = parsed.search
+    .slice(1)
+    .split('&')
+    .map(pair => (pair.includes('=') ? pair.slice(pair.indexOf('=') + 1) : pair));
+  const path = parsed.pathname.split('/').filter(segment => segment.length >= MCP_DISPLAY_URL_MASK_MIN_SEGMENT);
+  const values = [...query, ...path].flatMap(value => [value, ...percentDecoded(value)]);
+  return [...new Set(values)].filter(value => value.length >= MIN_URL_SECRET_CHARS);
+}
+
+/** The base64 and base64url text of `secret` that does not depend on the bytes around it, at each byte alignment. */
+function base64Forms(secret: string): string[] {
+  const bytes = Buffer.from(secret, 'utf8');
+  return [0, 1, 2].flatMap(offset => {
+    const encoded = Buffer.concat([Buffer.alloc(offset), bytes]).toString('base64');
+    const stable = encoded.slice(Math.ceil((offset * 8) / 6), Math.floor(((offset + bytes.length) * 8) / 6));
+    if (stable.length < MIN_BASE64_FORM_CHARS) return [];
+    return [stable, stable.replace(/\+/g, '-').replace(/\//g, '_')];
+  });
+}
+
+/** Each form a secret can take in a serialized answer: as written, JSON-escaped, percent-encoded, and base64. */
+export function secretForms(secret: string): string[] {
+  return [secret, JSON.stringify(secret).slice(1, -1), encodeURIComponent(secret), ...base64Forms(secret)];
+}
 
 async function storedSecrets(connectionId: string, userId: string): Promise<string[]> {
   const connection = await mcpConnectionRepository.findByIdWithCredentials(connectionId, {
@@ -72,14 +123,18 @@ async function storedSecrets(connectionId: string, userId: string): Promise<stri
     ownerKey: userId,
   });
   if (!connection) return [];
-  return [
-    connection.auth.apiKey?.valueEnc,
-    connection.auth.oauth?.accessTokenEnc,
-    connection.auth.oauth?.refreshTokenEnc,
+  const { apiKey, oauth } = connection.auth;
+  const credentials = [
+    apiKey?.valueEnc,
+    oauth?.accessTokenEnc,
+    oauth?.refreshTokenEnc,
+    oauth?.manualClientSecretEnc,
   ].flatMap(valueEnc => {
     const value = valueEnc ? decryptToken(valueEnc) : null;
     return value ? [value] : [];
   });
+  const url = connection.urlEnc ? decryptToken(connection.urlEnc) : null;
+  return [...credentials, ...(url ? connectionUrlSecrets(url) : [])];
 }
 
 const defaultDeps: FunctionMcpToolDeps = {
@@ -101,6 +156,7 @@ function refusalFor(error: unknown): FunctionToolRefusal {
     const code = error.additionalInfo?.code;
     if (code === 'connection_not_ready') return 'connection_not_ready';
     if (code === 'tool_not_approved') return 'tool_not_enabled';
+    if (code === 'tool_not_read_only') return 'write_tool';
   }
   if (error instanceof RemoteMcpError) {
     if (error.code === 'timeout') return 'timeout';
@@ -145,7 +201,7 @@ export async function callFunctionMcpTool(
 
   let answer: FunctionToolAnswer;
   let connection: IMcpConnectionDocument | undefined;
-  const sentKeys: string[] = [];
+  const sentSecrets: string[] = [];
   try {
     const matches = (await listOwnConnections(callerUserId)).filter(
       candidate =>
@@ -158,7 +214,11 @@ export async function callFunctionMcpTool(
     }
     connection = matches[0]!;
     const tool = connection.tools.find(candidate => candidate.name === request.tool);
-    if (tool && !isReadOnlyMcpConnectionTool(tool)) {
+    if (!tool) {
+      log('tool_not_enabled');
+      return refuse('tool_not_enabled');
+    }
+    if (!isReadOnlyMcpConnectionTool(tool)) {
       log('write_tool');
       return refuse('write_tool');
     }
@@ -171,12 +231,17 @@ export async function callFunctionMcpTool(
         args: request.arguments,
         // No one can answer an approval card while a function runs.
         approved: false,
+        // Checked again on the credentialed row, which may differ from the listing read above.
+        requireReadOnly: true,
         limits: { callTimeoutMs: FUNCTION_MCP_LIMITS.callTimeoutMs, maxBodyBytes: 2 * FUNCTION_MCP_LIMITS.answerBytes },
       },
       {
         onApiKeyLoaded: valueEnc => {
           const value = decrypt(valueEnc);
-          if (value) sentKeys.push(value);
+          if (value) sentSecrets.push(value);
+        },
+        onAuthHeaders: values => {
+          for (const value of values) sentSecrets.push(value, value.replace(/^Bearer\s+/i, ''));
         },
       }
     );
@@ -201,10 +266,13 @@ export async function callFunctionMcpTool(
   let redacted: FunctionToolAnswer;
   let bytes: number;
   try {
-    const secrets = [...sentKeys, ...(await connectionSecrets(connection.id, callerUserId))];
-    // Each secret as written and as JSON escapes it, since the match runs on the serialized answer.
-    const forms = secrets.flatMap(secret => [secret, JSON.stringify(secret).slice(1, -1)]);
-    const text = redactSecrets(JSON.stringify(answer), forms);
+    // What was sent, then what is stored: a token rotated or a row deleted after the call is still covered.
+    const secrets = [...sentSecrets, ...(await connectionSecrets(connection.id, callerUserId))].filter(Boolean);
+    if (connection.auth.kind === 'oauth' && secrets.length === 0) {
+      log('tool_failed');
+      return refuse('tool_failed');
+    }
+    const text = redactSecrets(JSON.stringify(answer), secrets.flatMap(secretForms));
     bytes = functionJsonBytes(text);
     redacted = JSON.parse(text) as FunctionToolAnswer;
   } catch {

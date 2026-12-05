@@ -8,7 +8,12 @@ vi.mock('@bike4mind/database/models/ai/McpConnectionModel', () => ({ mcpConnecti
 vi.mock('../security/tokenEncryption', () => ({ decryptToken: () => null }));
 
 import { callFunctionMcpTool, type FunctionToolAnswer } from './functionMcpTools';
-import { MAX_FUNCTION_TOOL_RUNS, runWithFunctionTools, type FunctionToolRunResult } from './functionToolRuns';
+import {
+  MAX_FUNCTION_TOOL_RUNS,
+  MIN_FUNCTION_TOOL_RERUN_WAIT_MS,
+  runWithFunctionTools,
+  type FunctionToolRunResult,
+} from './functionToolRuns';
 import { parseToolRequest, type CallableFunctionRunPayload, type CallableFunctionToolRequest } from './runtimeParent';
 
 type CallPayload = Extract<CallableFunctionRunPayload, { op: 'call' }>;
@@ -68,7 +73,7 @@ describe('runWithFunctionTools', () => {
     const { run, payloads } = scriptedRuntime(['a', 'b']);
     const callTool = vi.fn(async (request: CallableFunctionToolRequest) => okAnswer(`record ${request.arguments.id}`));
     const { result, toolCalls } = await runWithFunctionTools(payload, {
-      limit: FUNCTION_MCP_LIMITS.callsPerRun,
+      limit: FUNCTION_MCP_LIMITS.callsPerCall,
       deadline: deadline(),
       run,
       callTool,
@@ -99,8 +104,43 @@ describe('runWithFunctionTools', () => {
     const run = vi.fn(async () => pending(toolRequest('x')));
     const callTool = vi.fn(async () => okAnswer('again'));
     await runWithFunctionTools(payload, { limit: 99, deadline: deadline(), run, callTool });
-    expect(callTool).toHaveBeenCalledTimes(FUNCTION_MCP_LIMITS.callsPerRun);
+    expect(callTool).toHaveBeenCalledTimes(FUNCTION_MCP_LIMITS.callsPerCall);
     expect(run.mock.calls.length).toBeLessThanOrEqual(MAX_FUNCTION_TOOL_RUNS);
+  });
+
+  // Control: giving each rerun the caller's whole time limit, or starting one with too little wait left for its start,
+  // fails this.
+  it('spends one time limit across all runs and starts no rerun without the wait to finish its start', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const limitMs = 10_000;
+      const startMs = 1_000;
+      const deadline = Date.now() + limitMs + 4 * startMs;
+      const limits: number[] = [];
+      let guestMs = 0;
+      let asked = 0;
+      // Each run spends most of the time limit it is given, plus its start.
+      const run = vi.fn(async (sent: CallPayload): Promise<FunctionToolRunResult> => {
+        const given = sent.limits!.timeoutMs!;
+        const spent = Math.floor(given * 0.9);
+        limits.push(given);
+        guestMs += spent;
+        vi.setSystemTime(Date.now() + startMs + spent);
+        return { ...pending(toolRequest(`n${asked++}`)), startMs, durationMs: startMs + spent };
+      });
+      const callTool = vi.fn(async () => okAnswer('record'));
+      const { result } = await runWithFunctionTools(
+        { ...payload, limits: { ...payload.limits, timeoutMs: limitMs } },
+        { limit: FUNCTION_MCP_LIMITS.callsPerCall, deadline, run, callTool }
+      );
+      expect(result).toMatchObject({ outcome: 'timeout', reason: 'wait_exceeded' });
+      expect(limits).toEqual([10_000, 1_000, 100]);
+      expect(run).toHaveBeenCalledTimes(3);
+      expect(guestMs).toBeLessThanOrEqual(limitMs);
+      expect(deadline - Date.now()).toBeLessThan(MIN_FUNCTION_TOOL_RERUN_WAIT_MS);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('ends at the deadline when a tool call does not answer', async () => {

@@ -189,11 +189,21 @@ export function projectFunctionSchema(
 /**
  * sha256 hex of the canonical JSON of the contract's interface, never of a projection, so one review
  * covers every surface. Web Crypto rather than node:crypto because the client bundles this module too.
- * The MCP tools a function may call are part of what a review accepts; without them the hash is unchanged.
+ * The MCP tools a function may call are part of what a review accepts, in sorted order so reordering them is not a
+ * change; without them the hash is unchanged.
  */
 export async function reviewHash(contract: FunctionContract): Promise<string> {
   const { name, description, inputs, outputs, mcp } = contract;
-  const text = canonicalJson({ name, description, inputs, outputs, ...(mcp === undefined ? {} : { mcp }) });
+  const sortedMcp = mcp
+    ?.map(({ server, tools }) => ({ server, tools: [...tools].sort() }))
+    .sort((a, b) => (a.server < b.server ? -1 : a.server > b.server ? 1 : 0));
+  const text = canonicalJson({
+    name,
+    description,
+    inputs,
+    outputs,
+    ...(sortedMcp === undefined ? {} : { mcp: sortedMcp }),
+  });
   const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }

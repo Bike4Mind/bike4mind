@@ -22,10 +22,13 @@ export type FunctionToolRunResult<Reason extends string = string> = Omit<Callabl
 };
 
 /** One run per call made, one to finish, and one spare; a runtime still asking after that is cut off. */
-export const MAX_FUNCTION_TOOL_RUNS = FUNCTION_MCP_LIMITS.callsPerRun + 2;
+export const MAX_FUNCTION_TOOL_RUNS = FUNCTION_MCP_LIMITS.callsPerCall + 2;
+
+/** Least wait (ms) a rerun starts with: about one cold runtime start, which a shorter wait would waste. */
+export const MIN_FUNCTION_TOOL_RERUN_WAIT_MS = 2_000;
 
 export interface FunctionToolRunOptions<Reason extends string> {
-  /** Calls this function call may make: `FUNCTION_MCP_LIMITS.callsPerRun` unless lowered. */
+  /** Calls this function call may make: `FUNCTION_MCP_LIMITS.callsPerCall` unless lowered. */
   limit: number;
   /** When the caller's wait ends (epoch ms); every run and every tool call spends it. */
   deadline: number;
@@ -64,7 +67,7 @@ export async function runWithFunctionTools<Reason extends string>(
   options: FunctionToolRunOptions<Reason>
 ): Promise<FunctionToolRunOutcome<Reason>> {
   const started = Date.now();
-  const limit = Math.max(0, Math.min(options.limit, FUNCTION_MCP_LIMITS.callsPerRun));
+  const limit = Math.max(0, Math.min(options.limit, FUNCTION_MCP_LIMITS.callsPerCall));
   const timeoutMs = payload.limits?.timeoutMs;
   const journal: CallableFunctionToolJournalEntry[] = [];
   const elapsed = () => Date.now() - started;
@@ -72,12 +75,19 @@ export async function runWithFunctionTools<Reason extends string>(
     result: { outcome: 'timeout', reason: 'wait_exceeded', durationMs: elapsed() },
     toolCalls: journal.length,
   });
+  // The caller's time limit bounds guest time across every run; each run's start is outside it, as for one run.
+  let guestMs = 0;
 
   for (let runs = 1; ; runs++) {
     const waitMs = options.deadline - Date.now();
-    if (waitMs <= 0) return waitExceeded();
-    const limits = { ...payload.limits, timeoutMs: Math.max(1, Math.floor(Math.min(timeoutMs ?? waitMs, waitMs))) };
+    if (waitMs <= 0 || (runs > 1 && waitMs < MIN_FUNCTION_TOOL_RERUN_WAIT_MS)) return waitExceeded();
+    const timeLeftMs = timeoutMs === undefined ? waitMs : timeoutMs - guestMs;
+    if (timeLeftMs < 1) {
+      return { result: { outcome: 'timeout', durationMs: elapsed() }, toolCalls: journal.length };
+    }
+    const limits = { ...payload.limits, timeoutMs: Math.max(1, Math.floor(Math.min(timeLeftMs, waitMs))) };
     const result = await options.run({ ...payload, limits, tools: { limit, journal: [...journal] } }, waitMs);
+    guestMs += Math.max(0, result.durationMs - (result.startMs ?? 0));
     if (result.outcome !== 'refused' || result.reason !== 'tool_call_pending') {
       return { result: { ...result, durationMs: elapsed() }, toolCalls: journal.length };
     }

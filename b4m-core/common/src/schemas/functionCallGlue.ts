@@ -95,9 +95,9 @@ export function functionCallGluePy(maxResultBytes: number, options: { toolLimit?
   const { toolLimit } = options;
   if (
     toolLimit !== undefined &&
-    (!Number.isSafeInteger(toolLimit) || toolLimit < 0 || toolLimit > FUNCTION_MCP_LIMITS.callsPerRun)
+    (!Number.isSafeInteger(toolLimit) || toolLimit < 0 || toolLimit > FUNCTION_MCP_LIMITS.callsPerCall)
   ) {
-    throw new RangeError(`toolLimit must be a whole number from 0 to ${FUNCTION_MCP_LIMITS.callsPerRun}`);
+    throw new RangeError(`toolLimit must be a whole number from 0 to ${FUNCTION_MCP_LIMITS.callsPerCall}`);
   }
   const tools = toolLimit !== undefined;
   return `

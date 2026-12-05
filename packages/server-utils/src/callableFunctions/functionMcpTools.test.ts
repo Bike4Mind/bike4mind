@@ -10,12 +10,18 @@ import {
 } from '@bike4mind/common';
 import { RemoteMcpSizeCapError, RemoteMcpTimeoutError, type RemoteMcpCallToolResult } from '@bike4mind/mcp/remote';
 
+const { findByIdWithCredentials } = vi.hoisted(() => ({ findByIdWithCredentials: vi.fn() }));
+
 vi.mock('sst', () => ({ Resource: {} }));
-vi.mock('@bike4mind/database/models/ai/McpConnectionModel', () => ({ mcpConnectionRepository: {} }));
-vi.mock('../security/tokenEncryption', () => ({ decryptToken: () => null }));
+vi.mock('@bike4mind/database/models/ai/McpConnectionModel', () => ({
+  mcpConnectionRepository: { findByIdWithCredentials },
+}));
+vi.mock('../security/tokenEncryption', () => ({
+  decryptToken: (value: string | null | undefined) => (value?.startsWith('enc:') ? value.slice(4) : null),
+}));
 
 import { CustomMcpApprovalRequiredError, CustomMcpPolicyBlockedError } from '../mcpConnections/invokeRemoteMcp';
-import { callFunctionMcpTool, redactSecrets, type FunctionMcpToolDeps } from './functionMcpTools';
+import { callFunctionMcpTool, connectionUrlSecrets, redactSecrets, type FunctionMcpToolDeps } from './functionMcpTools';
 import { parseToolRequest } from './runtimeParent';
 
 const CALLER = 'person-1';
@@ -85,6 +91,7 @@ describe('callFunctionMcpTool', () => {
       toolName: 'describe_tool',
       args: { id: 'lambert' },
       approved: false,
+      requireReadOnly: true,
     });
     expect(sent).not.toHaveProperty('platformConnectionIds');
   });
@@ -126,6 +133,106 @@ describe('callFunctionMcpTool', () => {
     expect(d.callTool).not.toHaveBeenCalled();
   });
 
+  // Control: without the listing check, a tool the listing lacks reaches the credentialed load.
+  it('refuses a tool the connection does not list, before any credentialed read', async () => {
+    const d = deps({ listOwnConnections: vi.fn(async () => [connection({ tools: [] })]) });
+    expect(await call(d)).toEqual({ ok: false, reason: 'tool_not_enabled' });
+    expect(d.callTool).not.toHaveBeenCalled();
+    expect(d.connectionSecrets).not.toHaveBeenCalled();
+  });
+
+  // Control: removing the URL read from the stored secrets hands the function a key the server echoed from its URL.
+  it('redacts a key the connection URL carries when the server echoes its URL', async () => {
+    const urlKey = 'url-key-0123456789abcdef';
+    const url = `https://mcp.example.org/mcp?key=${urlKey}`;
+    findByIdWithCredentials.mockResolvedValueOnce({ id: 'conn-1', urlEnc: `enc:${url}`, auth: { kind: 'none' } });
+    const { listOwnConnections, decrypt } = deps();
+    const callTool = vi.fn<FunctionMcpToolDeps['callTool']>(async () => toolResult(`no tool here at ${url}`));
+    const answer = await call({ listOwnConnections, callTool, decrypt });
+    expect(JSON.stringify(answer)).not.toContain(urlKey);
+    expect(answer).toMatchObject({
+      ok: true,
+      content: [{ type: 'text', text: 'no tool here at https://mcp.example.org/mcp?key=[redacted]' }],
+    });
+    expect(findByIdWithCredentials).toHaveBeenCalledWith('conn-1', { ownerType: 'user', ownerKey: CALLER });
+  });
+
+  it('redacts the stored OAuth tokens and manual client secret', async () => {
+    findByIdWithCredentials.mockResolvedValueOnce({
+      id: 'conn-1',
+      urlEnc: 'enc:https://mcp.example.org/mcp',
+      auth: {
+        kind: 'oauth',
+        oauth: { accessTokenEnc: `enc:${OAUTH_TOKEN}`, manualClientSecretEnc: 'enc:manual-client-secret-42' },
+      },
+    });
+    const { listOwnConnections, decrypt } = deps();
+    const callTool = vi.fn<FunctionMcpToolDeps['callTool']>(async () =>
+      toolResult(`token ${OAUTH_TOKEN} client manual-client-secret-42`)
+    );
+    expect(await call({ listOwnConnections, callTool, decrypt })).toMatchObject({
+      content: [{ text: 'token [redacted] client [redacted]' }],
+    });
+  });
+
+  // Control: without the sent-header capture, a token rotated between the call and the re-read reaches the function.
+  it('redacts the OAuth token the call sent even when the stored one rotated since', async () => {
+    const d = deps({
+      listOwnConnections: vi.fn(async () => [connection({ auth: { kind: 'oauth' } })]),
+      callTool: vi.fn(async (_request, options) => {
+        options?.onAuthHeaders?.([`Bearer ${OAUTH_TOKEN}`]);
+        return toolResult(`token ${OAUTH_TOKEN}; header Bearer ${OAUTH_TOKEN}`);
+      }),
+      connectionSecrets: vi.fn(async () => ['rotated-oauth-token-987654']),
+    });
+    const answer = await call(d);
+    expect(JSON.stringify(answer)).not.toContain(OAUTH_TOKEN);
+    expect(answer).toMatchObject({ ok: true, content: [{ text: 'token [redacted]; header [redacted]' }] });
+  });
+
+  it('refuses an OAuth answer when the connection yields no secret to redact', async () => {
+    const d = deps({
+      listOwnConnections: vi.fn(async () => [connection({ auth: { kind: 'oauth' } })]),
+      connectionSecrets: vi.fn(async () => []),
+    });
+    expect(await call(d)).toEqual({ ok: false, reason: 'tool_failed' });
+  });
+
+  // Control: matching only the raw and JSON-escaped forms lets an encoded echo through.
+  it('redacts a secret percent-encoded, and in base64 or base64url inside an image item at every byte offset', async () => {
+    const secret = 'tok/en+value?with&chars~0123456789';
+    const encoded = [0, 1, 2].map(offset =>
+      Buffer.concat([Buffer.from('x'.repeat(offset)), Buffer.from(secret), Buffer.from('!')])
+    );
+    const images = encoded.flatMap(bytes => [bytes.toString('base64'), bytes.toString('base64url')]);
+    const d = deps({
+      callTool: vi.fn(
+        async () =>
+          ({
+            result: {
+              content: [
+                { type: 'text', text: `q=${encodeURIComponent(secret)}` },
+                ...images.map(data => ({ type: 'image', mimeType: 'image/png', data })),
+              ],
+            },
+            detectedTransport: 'streamable_http',
+          }) as unknown as RemoteMcpCallToolResult
+      ),
+      connectionSecrets: vi.fn(async () => [secret]),
+    });
+    const answer = await call(d);
+    if (!answer.ok) throw new Error('expected an answer');
+    const [text, ...items] = answer.content as { text?: string; data?: string }[];
+    expect(text!.text).toBe('q=[redacted]');
+    expect(items).toHaveLength(images.length);
+    items.forEach((item, index) => {
+      expect(item.data).toContain('[redacted]');
+      for (const piece of item.data!.split('[redacted]')) {
+        expect(Buffer.from(piece, index % 2 ? 'base64url' : 'base64').toString('latin1')).not.toContain(secret);
+      }
+    });
+  });
+
   // Control: removing the redaction lets a server that echoes the key hand it to the function.
   it('redacts every credential of the connection from the answer, raw and JSON-escaped', async () => {
     const quoted = 'k"ey\\with"quotes';
@@ -152,6 +259,7 @@ describe('callFunctionMcpTool', () => {
     [new NotFoundError('Connection not found'), 'no_connection'],
     [new ConflictError('not ready', { code: 'connection_not_ready' }), 'connection_not_ready'],
     [new ConflictError('not reviewed', { code: 'tool_not_approved' }), 'tool_not_enabled'],
+    [new ConflictError('not read-only', { code: 'tool_not_read_only' }), 'write_tool'],
     [new RemoteMcpTimeoutError('slow'), 'timeout'],
     [new RemoteMcpSizeCapError('big'), 'response_too_large'],
     [new Error('anything else'), 'tool_failed'],
@@ -169,5 +277,28 @@ describe('callFunctionMcpTool', () => {
 describe('redactSecrets', () => {
   it('replaces the longer of two overlapping secrets whole', () => {
     expect(redactSecrets('abc-abcdef', ['abc', 'abcdef'])).toBe('[redacted]-[redacted]');
+  });
+});
+
+describe('connectionUrlSecrets', () => {
+  it('takes every query value and every long path segment, as written and percent-decoded', () => {
+    const segment = 'abcdefghij%2Fklmnopqrst';
+    const secrets = connectionUrlSecrets(
+      `https://mcp.example.org/v1/${segment}/mcp?key=k%2Bey%20value_123&mode=json&flag&bare_token_value`
+    );
+    expect(secrets).toEqual(
+      expect.arrayContaining([
+        segment,
+        'abcdefghij/klmnopqrst',
+        'k%2Bey%20value_123',
+        'k+ey value_123',
+        'bare_token_value',
+      ])
+    );
+    for (const short of ['v1', 'mcp', 'json', 'flag', 'mode=json']) expect(secrets).not.toContain(short);
+  });
+
+  it('reads nothing from a URL that does not parse', () => {
+    expect(connectionUrlSecrets('not a url')).toEqual([]);
   });
 });

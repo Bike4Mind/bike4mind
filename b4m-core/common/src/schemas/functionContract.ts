@@ -47,7 +47,7 @@ export const FUNCTION_CONTRACT_LIMITS = {
 export const FUNCTION_MCP_LIMITS = {
   maxServers: 4,
   maxToolsPerServer: 16,
-  callsPerRun: 8,
+  callsPerCall: 8,
   callTimeoutMs: 10_000,
   argumentsBytes: 64 * 1024,
   answerBytes: 256 * 1024,
@@ -824,7 +824,9 @@ export type FunctionContractChangeKind =
   | 'no_longer_required'
   | 'bounds_narrowed'
   | 'bounds_widened'
-  | 'default_changed';
+  | 'default_changed'
+  | 'mcp_tool_added'
+  | 'mcp_tool_removed';
 
 export interface FunctionContractChange {
   /** Readable path such as `inputs.load.unit`; list items read `points[]`. */
@@ -1118,7 +1120,33 @@ export function diffFunctionContracts(rawPrevious: unknown, rawNext: unknown): F
   for (const side of ['inputs', 'outputs'] as const) {
     diffField({ side, diff }, previous[side], next[side], '');
   }
+  diffMcpTools(previous.mcp, next.mcp, diff);
   return diff;
+}
+
+const mcpToolPairs = (mcp: FunctionMcpServer[] | undefined): Set<string> =>
+  new Set((mcp ?? []).flatMap(({ server, tools }) => tools.map(tool => `${server}/${tool}`)));
+
+/**
+ * Each `server/tool` pair added or removed. Callers' code cannot break on these, so they are compatible; the review
+ * hash still covers them, so a recipient reviews again and reads them in the changes list.
+ */
+function diffMcpTools(
+  previous: FunctionMcpServer[] | undefined,
+  next: FunctionMcpServer[] | undefined,
+  diff: FunctionContractDiff
+): void {
+  const [before, after] = [mcpToolPairs(previous), mcpToolPairs(next)];
+  for (const pair of [...before].sort()) {
+    if (!after.has(pair)) {
+      diff.compatible.push({ path: `mcp.${pair}`, side: null, field: '', kind: 'mcp_tool_removed', before: pair });
+    }
+  }
+  for (const pair of [...after].sort()) {
+    if (!before.has(pair)) {
+      diff.compatible.push({ path: `mcp.${pair}`, side: null, field: '', kind: 'mcp_tool_added', after: pair });
+    }
+  }
 }
 
 function changeWords(change: FunctionContractChange): string {
@@ -1159,6 +1187,10 @@ function changeWords(change: FunctionContractChange): string {
       if (before === undefined) return `now defaults to ${after}`;
       if (after === undefined) return 'no longer has a default';
       return `changed its default from ${before} to ${after}`;
+    case 'mcp_tool_added':
+      return `may now call the MCP tool ${after}`;
+    case 'mcp_tool_removed':
+      return `no longer calls the MCP tool ${before}`;
   }
 }
 

@@ -624,7 +624,7 @@ export async function dispatchFunctionCall(
     const run: RunResult = contract.mcp?.length
       ? (
           await runWithFunctionTools<CallableFunctionCallReason>(runPayload, {
-            limit: FUNCTION_MCP_LIMITS.callsPerRun,
+            limit: FUNCTION_MCP_LIMITS.callsPerCall,
             deadline: Date.now() + waitMs,
             run: (payload, runWaitMs) => runWithin(runner, payload, runWaitMs, tenant),
             callTool: request =>

@@ -6,6 +6,7 @@ import {
   describeFunctionContractChange,
   type FunctionContract,
   type FunctionContractChange,
+  type FunctionMcpServer,
   type FunctionTestTolerance,
 } from '../../schemas/functionContract';
 import { IBaseRepository } from './BaseTypes';
@@ -408,6 +409,8 @@ export interface ICallableFunctionShared {
   ownerName: string;
   inputs: FunctionContract['inputs'];
   outputs: FunctionContract['outputs'];
+  /** The MCP tools the function may call on the recipient's own connections; empty when it declares none. */
+  mcp: FunctionMcpServer[];
   /** The live pin's interface hash; a review names it, so an interface changed since is not approved unseen. */
   reviewHash: string;
   review: ICallableFunctionReviewView | null;
@@ -510,6 +513,7 @@ export function toCallableFunctionShared(
     ownerName: context.ownerName,
     inputs: doc.contract.inputs,
     outputs: doc.contract.outputs,
+    mcp: (doc.contract.mcp ?? []).map(({ server, tools }) => ({ server, tools: [...tools] })),
     reviewHash,
     review: review
       ? {

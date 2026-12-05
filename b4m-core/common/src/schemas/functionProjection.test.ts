@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { canonicalJson } from '../utils/canonicalJson';
 import {
   FUNCTION_FIELD_KEYWORDS,
   parseFunctionContract,
@@ -225,6 +227,32 @@ describe('reviewHash', () => {
     expect(await reviewHash(declared)).not.toBe(await reviewHash(contract));
     expect(await reviewHash(widened)).not.toBe(await reviewHash(declared));
     expect(Object.keys(projectFunctionSchema(declared, 'mcp'))).not.toContain('mcp');
+  });
+
+  it('hashes a contract that declares no MCP tools exactly as before, so existing reviews stay valid', async () => {
+    const { name, description, inputs, outputs } = contract;
+    const before = createHash('sha256').update(canonicalJson({ name, description, inputs, outputs })).digest('hex');
+    expect(await reviewHash(contract)).toBe(before);
+  });
+
+  it('ignores the order of declared servers and of each server tools', async () => {
+    const declared = {
+      ...contract,
+      mcp: [
+        { server: 'a.example.org', tools: ['describe_tool', 'search_tools'] },
+        { server: 'b.example.org', tools: ['lambert'] },
+      ],
+    };
+    const reordered = {
+      ...contract,
+      mcp: [
+        { server: 'b.example.org', tools: ['lambert'] },
+        { server: 'a.example.org', tools: ['search_tools', 'describe_tool'] },
+      ],
+    };
+    expect(await reviewHash(reordered)).toBe(await reviewHash(declared));
+    expect(declared.mcp[0]!.tools).toEqual(['describe_tool', 'search_tools']);
+    expect(reordered.mcp[1]!.tools).toEqual(['search_tools', 'describe_tool']);
   });
 
   it('leaves declared tests out of every projection and the hash, so editing a test needs no new review', async () => {
