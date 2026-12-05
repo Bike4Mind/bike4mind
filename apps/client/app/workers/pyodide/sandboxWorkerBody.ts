@@ -429,6 +429,16 @@ def _error_class(e):
     except Exception:
         return 'Exception'
 
+import types as _b4m_types
+
+def _b4m_install_tool_stub():
+    def call_tool(server, tool, arguments=None):
+        return {'ok': False, 'reason': 'unavailable'}
+
+    module = _b4m_types.ModuleType('b4m_tools')
+    module.call_tool = call_tool
+    sys.modules['b4m_tools'] = module
+
 def _b4m_call_function(code, params_json):
     stdout = StringIO()
     stderr = StringIO()
@@ -441,6 +451,7 @@ def _b4m_call_function(code, params_json):
     output_problems = []
     error = None
     error_class = None
+    _b4m_install_tool_stub()
     try:
         namespace = {'__name__': 'b4m_function'}
         exec(compile(code, 'function.py', 'exec'), namespace)

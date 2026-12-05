@@ -87,3 +87,30 @@ describe('the call glue output type check, run under Pyodide', () => {
     });
   });
 });
+
+describe('the browser glue b4m_tools stub, run under Pyodide', () => {
+  // The editor reads FUNCTION by running the whole module, so a module-level import must load there.
+  it('loads a module-level import of call_tool and answers every call unavailable', async () => {
+    const code = [
+      'from b4m_tools import call_tool',
+      '',
+      'FUNCTION = {"name": "uses_tools", "mcp": [{"server": "mcp.example.org", "tools": ["describe_tool"]}]}',
+      '',
+      'def run():',
+      '    return {"answer": call_tool("mcp.example.org", "describe_tool", {"id": "x"})}',
+      '',
+    ].join('\n');
+    for (const params of [null, '{}']) {
+      pyodide.globals.set('_fn_code', code);
+      pyodide.globals.set('_fn_params_json', params);
+      const result = await pyodide.runPythonAsync(FUNCTION_CALL_GLUE_PY);
+      const fields = result.toJs({ dict_converter: Object.fromEntries }) as Record<string, unknown>;
+      result.destroy();
+      expect(fields.error ?? null).toBeNull();
+      expect(JSON.parse(fields.contract_json as string)).toMatchObject({ name: 'uses_tools' });
+      if (params !== null) {
+        expect(JSON.parse(fields.value_json as string)).toEqual({ answer: { ok: false, reason: 'unavailable' } });
+      }
+    }
+  });
+});

@@ -70,6 +70,19 @@ def _b4m_install_tools(journal_json):
 
 `;
 
+// The browser has no connection to call: a stub lets code that imports b4m_tools at module level still load there.
+const TOOL_STUB_PY = `import types as _b4m_types
+
+def _b4m_install_tool_stub():
+    def call_tool(server, tool, arguments=None):
+        return {'ok': False, 'reason': 'unavailable'}
+
+    module = _b4m_types.ModuleType('b4m_tools')
+    module.call_tool = call_tool
+    sys.modules['b4m_tools'] = module
+
+`;
+
 // A pending request wins over whatever `run` did after catching the stop, so only the request leaves the run.
 const TOOL_PENDING_PY = `    tool_call_json = tool_state['pending']
     if tool_call_json is not None:
@@ -84,8 +97,9 @@ const TOOL_PENDING_PY = `    tool_call_json = tool_state['pending']
  * `run(**params)`, with the number type refusals and a result cap. It expects the globals `_fn_code` and
  * `_fn_params_json` and evaluates to a dict of strings.
  *
- * With `toolLimit` (the server runtime only) it also defines module `b4m_tools`, expects `_fn_tool_journal_json`,
- * and reports a pending tool request as `tool_call_json`; without it the text is the browser's.
+ * With `toolLimit` (the server runtime only) its module `b4m_tools` makes calls, it expects `_fn_tool_journal_json`,
+ * and it reports a pending tool request as `tool_call_json`; without it the text is the browser's, whose `b4m_tools`
+ * answers every call `unavailable`.
  */
 export function functionCallGluePy(maxResultBytes: number, options: { toolLimit?: number } = {}): string {
   // The cap is written into Python source.
@@ -142,7 +156,7 @@ def _error_class(e):
     except Exception:
         return 'Exception'
 
-${tools ? toolHelperPy(toolLimit) : ''}def _b4m_call_function(code, params_json${tools ? ', tool_journal_json' : ''}):
+${tools ? toolHelperPy(toolLimit) : TOOL_STUB_PY}def _b4m_call_function(code, params_json${tools ? ', tool_journal_json' : ''}):
     stdout = StringIO()
     stderr = StringIO()
     original_stdout = sys.stdout
@@ -154,7 +168,7 @@ ${tools ? toolHelperPy(toolLimit) : ''}def _b4m_call_function(code, params_json$
     output_problems = []
     error = None
     error_class = None
-${tools ? '    tool_state = _b4m_install_tools(tool_journal_json)\n' : ''}    try:
+${tools ? '    tool_state = _b4m_install_tools(tool_journal_json)\n' : '    _b4m_install_tool_stub()\n'}    try:
         namespace = {'__name__': 'b4m_function'}
         exec(compile(code, 'function.py', 'exec'), namespace)
         contract = namespace.get('FUNCTION')

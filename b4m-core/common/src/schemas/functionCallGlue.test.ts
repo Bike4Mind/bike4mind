@@ -28,12 +28,14 @@ describe('functionCallGluePy', () => {
     }
   });
 
-  it('defines b4m_tools only when the server asks for it, leaving the browser glue as it was', () => {
+  it('makes tool calls only when the server asks for it; the browser glue answers every call unavailable', () => {
     const plain = functionCallGluePy(1024);
     const tools = functionCallGluePy(1024, { toolLimit: 3 });
-    expect(plain).not.toContain('b4m_tools');
+    expect(plain).not.toContain('_B4M_TOOL_LIMIT');
     expect(plain).not.toContain('_fn_tool_journal_json');
-    expect(FUNCTION_CALL_GLUE_PY).not.toContain('b4m_tools');
+    expect(plain).toContain("        return {'ok': False, 'reason': 'unavailable'}\n");
+    expect(plain).toContain('    _b4m_install_tool_stub()\n    try:\n');
+    expect(tools).not.toContain('_b4m_install_tool_stub');
     expect(tools).toContain("sys.modules['b4m_tools'] = module");
     expect(tools).toContain('_B4M_TOOL_LIMIT = 3\n');
     expect(tools).toContain("'tool_call_json': tool_call_json,");
