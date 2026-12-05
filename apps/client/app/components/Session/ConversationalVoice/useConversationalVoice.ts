@@ -180,6 +180,20 @@ function reportFinalMetrics(): void {
   lastBeat = null;
 }
 
+// The agent's server-side VAD events are off by default, so speech for the latency tracker comes from
+// the mic level instead. Level is the SDK's 0..1 input volume; the threshold sits above room noise.
+const SPEECH_LEVEL_POLL_MS = 50;
+const SPEECH_INPUT_LEVEL = 0.05;
+let speechLevelTimer: ReturnType<typeof setInterval> | null = null;
+
+function startSpeechLevelPoll(isMuted: () => boolean): void {
+  if (speechLevelTimer) clearInterval(speechLevelTimer);
+  speechLevelTimer = setInterval(() => {
+    const level = conversation?.getInputVolume?.();
+    if (typeof level === 'number') latency?.vadScore(level >= SPEECH_INPUT_LEVEL ? 1 : 0, isMuted());
+  }, SPEECH_LEVEL_POLL_MS);
+}
+
 function startHeartbeat(sessionId: string | null, sessionToken: string): void {
   stopHeartbeat();
   if (!sessionId) return;
@@ -189,6 +203,10 @@ function startHeartbeat(sessionId: string | null, sessionToken: string): void {
 }
 
 function stopHeartbeat(): void {
+  if (speechLevelTimer) {
+    clearInterval(speechLevelTimer);
+    speechLevelTimer = null;
+  }
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer);
     heartbeatTimer = null;
@@ -394,6 +412,7 @@ async function establishConnection(
         clearReconnectTimer();
         latency?.connected();
         startHeartbeat(activeSessionId, bootstrap.clientBootstrap.sessionToken);
+        startSpeechLevelPoll(() => get().isMuted);
         set({ phase: 'connected', errorMessage: null, connectedAt: get().connectedAt ?? Date.now() });
         if (get().isMuted) conversation?.setMicMuted(true);
       },
@@ -428,14 +447,6 @@ async function establishConnection(
         latency?.modeChanged(m);
         set({ mode: m });
       },
-      onVadScore: ({ vadScore }) => {
-        if (isStale()) return;
-        latency?.vadScore(vadScore, get().isMuted);
-      },
-      onConversationMetadata: metadata => {
-        if (isStale()) return;
-        latency?.connected(metadata.conversation_id);
-      },
       onMessage: ({ message, source }) => {
         if (isStale()) return;
         if (source === 'user' && message) set({ lastUserMessage: message });
@@ -448,6 +459,7 @@ async function establishConnection(
       return;
     }
     conversation = conv;
+    latency?.connected(conv.getId?.());
     if (get().isMuted) conv.setMicMuted(true);
   } catch (err) {
     if (isStale()) return;

@@ -1,9 +1,10 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
   stripSpokenThinking,
   currentTurnUserMessage,
   extractSystemPrompt,
-  emitInitialBuffer,
+  scheduleInitialBuffer,
+  INITIAL_BUFFER_DELAY_MS,
   pickInitialBufferPhrase,
   INITIAL_BUFFER_PHRASES,
 } from './turnHelpers';
@@ -74,24 +75,32 @@ describe('pickInitialBufferPhrase', () => {
   });
 });
 
-describe('emitInitialBuffer', () => {
-  it('always emits a configured filler phrase', () => {
-    const emit = vi.fn();
-    emitInitialBuffer(emit);
-    expect(emit).toHaveBeenCalledTimes(1);
-    expect(INITIAL_BUFFER_PHRASES).toContain(emit.mock.calls[0][0]);
-  });
+describe('scheduleInitialBuffer', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
 
-  it('emits on every call (no per-session dedupe)', () => {
+  it('speaks a filler when no reply text went out within the delay', () => {
     const emit = vi.fn();
-    emitInitialBuffer(emit);
-    emitInitialBuffer(emit);
-    expect(emit).toHaveBeenCalledTimes(2);
-  });
-
-  it('emits a custom phrase when provided', () => {
-    const emit = vi.fn();
-    emitInitialBuffer(emit, 'One moment... ');
+    scheduleInitialBuffer(emit, 1500, 'One moment... ');
+    vi.advanceTimersByTime(1499);
+    expect(emit).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
     expect(emit).toHaveBeenCalledWith('One moment... ');
+  });
+
+  it('stays silent once cancelled by the first reply chunk', () => {
+    const emit = vi.fn();
+    const cancel = scheduleInitialBuffer(emit, 1500);
+    vi.advanceTimersByTime(800);
+    cancel();
+    vi.advanceTimersByTime(5000);
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('defaults to a configured phrase after the default delay', () => {
+    const emit = vi.fn();
+    scheduleInitialBuffer(emit);
+    vi.advanceTimersByTime(INITIAL_BUFFER_DELAY_MS);
+    expect(INITIAL_BUFFER_PHRASES).toContain(emit.mock.calls[0][0]);
   });
 });

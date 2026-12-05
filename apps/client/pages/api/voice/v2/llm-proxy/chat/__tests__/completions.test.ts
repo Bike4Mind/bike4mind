@@ -128,7 +128,7 @@ vi.mock('@bike4mind/voice', () => ({
   currentTurnUserMessage: () => 'hello there',
   diffAccumulated: (sent: string, visible: string) => visible.slice(sent.length),
   extractSystemPrompt: () => '',
-  emitInitialBuffer: () => {},
+  scheduleInitialBuffer: () => () => {},
   openAiSseChunk: (...args: unknown[]) => {
     mockSseChunk(...args);
     return 'chunk';

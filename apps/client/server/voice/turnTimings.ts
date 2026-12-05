@@ -6,7 +6,7 @@ export type TurnStage =
   | 'userLoaded'
   | 'settingsLoaded'
   | 'questCreated'
-  | 'firstToken'
+  | 'firstText'
   | 'done';
 
 export interface TurnTimer {

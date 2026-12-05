@@ -18,7 +18,7 @@ import {
   currentTurnUserMessage,
   diffAccumulated,
   extractSystemPrompt,
-  emitInitialBuffer,
+  scheduleInitialBuffer,
   openAiSseChunk,
   openAiSseDone,
   stripSpokenThinking,
@@ -382,11 +382,12 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   const chunkId = `chatcmpl-v2-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const created = Math.floor(Date.now() / 1000);
 
-  // Emit an ElevenLabs "buffer words" chunk as the initial chunk of every turn so
-  // the agent speaks a brief filler while the pipeline runs (cold-start work, RAG,
-  // tools) before any real reply tokens land. Out-of-band - the emit deliberately
-  // does NOT advance `sent`, so the actual reply diff stays clean.
-  emitInitialBuffer(phrase => res.write(openAiSseChunk({ id: chunkId, model, created, contentDelta: phrase })));
+  // A filler ("One moment... ") only when the reply is slow to start, so ElevenLabs has something to
+  // say. Out-of-band: it does not advance `sent`, so the reply diff stays clean.
+  const cancelInitialBuffer = scheduleInitialBuffer(phrase => {
+    if (!res.writableEnded && !res.destroyed)
+      res.write(openAiSseChunk({ id: chunkId, model, created, contentDelta: phrase }));
+  });
 
   // Relay streamed reply updates as OpenAI SSE token deltas. ChatCompletionProcess
   // hands us the full accumulated reply each tick; we strip any <think> reasoning
@@ -399,7 +400,8 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
     const visible = stripSpokenThinking(fullReply);
     const delta = diffAccumulated(sent, visible);
     if (delta) {
-      timer.mark('firstToken');
+      cancelInitialBuffer();
+      timer.mark('firstText');
       res.write(openAiSseChunk({ id: chunkId, model, created, contentDelta: delta }));
     }
     // Advance the baseline to the longest text seen so we never re-emit
@@ -415,6 +417,7 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   let settled = false;
   let outcome: 'ok' | 'aborted' | 'error' = 'ok';
   res.on('close', () => {
+    cancelInitialBuffer();
     if (settled || !questId) return;
     logger.warn(
       { sessionId: sessionCtx.sessionId, questId },
@@ -512,6 +515,7 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
     // The turn finished on its own - a subsequent connection 'close' is the normal
     // end of the stream, not a client abort, so the disconnect handler must no-op.
     settled = true;
+    cancelInitialBuffer();
     timer.mark('done');
     // One line per turn: the source for per-stage p50/p95 in log queries.
     logger.info(

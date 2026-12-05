@@ -86,14 +86,20 @@ export function pickInitialBufferPhrase(): string {
   return INITIAL_BUFFER_PHRASES[Math.floor(Math.random() * INITIAL_BUFFER_PHRASES.length)];
 }
 
+// Speak a filler only when the reply is this slow (ms); a faster turn starts with its own words.
+export const INITIAL_BUFFER_DELAY_MS = 1500;
+
 /**
- * Emit the ElevenLabs "buffer words" filler as the initial chunk of a turn.
- * Always emits: every turn opens with a brief spoken filler so ElevenLabs has
- * immediate audio while the pipeline runs (cold-start, RAG, tools) before any
- * real reply tokens land, keeping it under the time-to-first-token timeout. The
- * caller's `emit` must NOT advance the streamed-reply baseline (`sent`) - the
+ * Emit the ElevenLabs "buffer words" filler as the first chunk of a turn, but only if no reply text
+ * has gone out within `delayMs`. Returns a cancel the caller runs on its first real chunk and when
+ * the turn ends. The caller's `emit` must NOT advance the streamed-reply baseline (`sent`): the
  * filler is out-of-band, so the real reply diff stays clean.
  */
-export function emitInitialBuffer(emit: (phrase: string) => void, phrase: string = pickInitialBufferPhrase()): void {
-  emit(phrase);
+export function scheduleInitialBuffer(
+  emit: (phrase: string) => void,
+  delayMs: number = INITIAL_BUFFER_DELAY_MS,
+  phrase: string = pickInitialBufferPhrase()
+): () => void {
+  const timer = setTimeout(() => emit(phrase), delayMs);
+  return () => clearTimeout(timer);
 }
