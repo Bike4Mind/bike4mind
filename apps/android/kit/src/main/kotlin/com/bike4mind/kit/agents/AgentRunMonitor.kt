@@ -19,6 +19,13 @@ interface AgentRunTracker {
     fun runEnded(run: AgentRunWatch) {}
 }
 
+/** Reports every run to each of [trackers] in order: the ongoing notification and the home-screen widget. */
+class AgentRunTrackers(private vararg val trackers: AgentRunTracker) : AgentRunTracker {
+    override fun runChanged(run: AgentRunWatch, progress: AgentRunProgress) = trackers.forEach { it.runChanged(run, progress) }
+
+    override fun runEnded(run: AgentRunWatch) = trackers.forEach { it.runEnded(run) }
+}
+
 /**
  * Follows started agent runs by polling `GET /api/v1/agent-executions/{id}` and reports each poll to [tracker].
  * Twin of apps/ios B4MKit/Agents/AgentRunMonitor.swift. REST-started runs have no realtime stream, so polling is
