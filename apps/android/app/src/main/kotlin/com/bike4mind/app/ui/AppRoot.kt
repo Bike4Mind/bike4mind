@@ -132,6 +132,7 @@ fun AppRoot(
                 openSettings = null
                 openStudio = false
                 openArtifacts = false
+                startedChat = null
                 openChat = null
                 openBrief = pending.briefId
             }
@@ -164,7 +165,7 @@ fun AppRoot(
         fun Sessions() = ScreenScope(key = Screen.Sessions(graph)) {
             SessionListScreen(
                 graph = graph,
-                onOpen = { if (it != startedChat) showChat(it) },
+                onOpen = { if (it != startedChatShown(openChat, startedChat)) showChat(it) },
                 onNewChat = {
                     chatLaunch++
                     showChat(NEW_CHAT)
@@ -173,7 +174,7 @@ fun AppRoot(
                 onOpenStudio = { openStudio = true },
                 onOpenArtifacts = { openArtifacts = true },
                 onOpenSettings = { openSettings = SETTINGS },
-                selectedId = if (twoPane) openChat?.takeUnless { it == NEW_CHAT } ?: startedChat else null,
+                selectedId = if (twoPane) openChat?.takeUnless { it == NEW_CHAT } ?: startedChatShown(openChat, startedChat) else null,
                 refreshSignal = listRefresh,
             )
         }
@@ -255,7 +256,10 @@ private sealed interface Screen {
 }
 
 private const val TAG = "B4MAuth"
-private const val NEW_CHAT = ""
+internal const val NEW_CHAT = ""
 private const val LATEST_BRIEF = ""
 private const val SETTINGS = "settings"
 private const val DELETE_ACCOUNT = "delete-account"
+
+// The session a new chat's first message created counts only while that new chat is still the one open.
+internal fun startedChatShown(openChat: String?, startedChat: String?): String? = startedChat.takeIf { openChat == NEW_CHAT }
