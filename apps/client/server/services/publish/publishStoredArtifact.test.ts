@@ -397,6 +397,23 @@ describe('exposure ceiling', () => {
     expect(m.consumePublishAction).not.toHaveBeenCalled();
   });
 
+  it('republishes without asking under a live standing permission', async () => {
+    const grant = { visibility: 'public', grantedBy: 'user-1', grantedAt: new Date() };
+    // Hands the grant back only to a query that selects it, so a dropped field in the projection fails here.
+    const page = { ...previousPage, agentUpdatePermission: grant };
+    m.findOne.mockReturnValue({
+      sort: () => ({
+        select: (fields: string) => ({
+          lean: () =>
+            Promise.resolve(fields.includes('agentUpdatePermission') ? page : { ...page, agentUpdatePermission: null }),
+        }),
+      }),
+    });
+    await republishStoredArtifact({ user, artifact, content: 'graph TD; A-->C', logger, credential: key('private') });
+    expect(m.createConfirmation).not.toHaveBeenCalled();
+    expect(m.findOneAndUpdate).toHaveBeenCalled();
+  });
+
   it('always holds an unpublish for a key with a ceiling', async () => {
     m.findOne.mockReturnValue(query({ publicId: 'p1', visibility: 'private', softDelete: m.softDelete }));
     await expect(

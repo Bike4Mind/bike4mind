@@ -206,6 +206,7 @@ export const contentHolders = {
       { path: 'lastPublishedBy', matchBy: 'userId', action: 'anonymize' },
       { path: 'previousVersionMeta.publishedBy', matchBy: 'userId', action: 'anonymize' },
       { path: 'versions.publishedBy', matchBy: 'userId', action: 'anonymize' },
+      { path: 'agentUpdatePermission.grantedBy', matchBy: 'userId', action: 'anonymize' },
     ],
     secretPaths: ['shareTokens.token', 'accessGate.passphraseHash'],
   },

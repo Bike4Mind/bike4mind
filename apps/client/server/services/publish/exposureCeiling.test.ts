@@ -130,3 +130,99 @@ describe('enforceExposureCeiling', () => {
     expect(repo.create).not.toHaveBeenCalled();
   });
 });
+
+describe('enforceExposureCeiling with a standing agent permission', () => {
+  const grantAt = (visibility: string) => ({ visibility, grantedBy: 'u1', grantedAt: new Date() });
+  const orgPage = (overrides: Record<string, unknown> = {}) => ({
+    ownerId: 'u1',
+    visibility: 'organization',
+    shareTokens: [],
+    agentUpdatePermission: grantAt('organization'),
+    ...overrides,
+  });
+
+  it.each(['republishStored', 'restore', 'createComment', 'updateComment', 'finalize'] as const)(
+    'lets %s through at the page audience while the grant is live',
+    async operation => {
+      await enforceExposureCeiling(check({ operation, to: 'organization', page: orgPage() }));
+      expect(repo.create).not.toHaveBeenCalled();
+    }
+  );
+
+  it('covers a page whose live share link already makes it public', async () => {
+    const page = orgPage({ shareTokens: [{ token: 't' }] });
+    await enforceExposureCeiling(check({ operation: 'republishStored', to: 'public', page }));
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('confirms an action that opens the page wider than it is now', async () => {
+    await expect(
+      enforceExposureCeiling(check({ operation: 'finalize', to: 'public', page: orgPage() }))
+    ).rejects.toBeInstanceOf(ConfirmationRequiredError);
+  });
+
+  it('confirms an action that widens in a way the audience does not show', async () => {
+    await expect(
+      enforceExposureCeiling(
+        check({ operation: 'finalize', to: 'organization', page: orgPage(), widensOtherwise: true })
+      )
+    ).rejects.toBeInstanceOf(ConfirmationRequiredError);
+  });
+
+  it('confirms once the page moved off the visibility it was granted at', async () => {
+    const page = orgPage({ visibility: 'public', agentUpdatePermission: grantAt('organization') });
+    await expect(
+      enforceExposureCeiling(check({ operation: 'republishStored', to: 'public', page }))
+    ).rejects.toBeInstanceOf(ConfirmationRequiredError);
+  });
+
+  it("confirms another user's key on the owner's granted page", async () => {
+    await expect(
+      enforceExposureCeiling(check({ userId: 'u2', operation: 'createComment', to: 'organization', page: orgPage() }))
+    ).rejects.toBeInstanceOf(ConfirmationRequiredError);
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ userId: 'u2', operation: 'createComment' }));
+  });
+
+  it('matches an ObjectId owner by its string form', async () => {
+    const ownerId = { toString: () => 'u1' };
+    await enforceExposureCeiling(check({ operation: 'restore', to: 'organization', page: orgPage({ ownerId }) }));
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('confirms under a grant someone other than the owner made', async () => {
+    const page = orgPage({ agentUpdatePermission: { ...grantAt('organization'), grantedBy: 'manager1' } });
+    await expect(
+      enforceExposureCeiling(check({ operation: 'republishStored', to: 'organization', page }))
+    ).rejects.toBeInstanceOf(ConfirmationRequiredError);
+  });
+
+  it('confirms with no grant, and with no page', async () => {
+    await expect(
+      enforceExposureCeiling(
+        check({ operation: 'republishStored', to: 'organization', page: orgPage({ agentUpdatePermission: null }) })
+      )
+    ).rejects.toBeInstanceOf(ConfirmationRequiredError);
+    await expect(enforceExposureCeiling(check({ operation: 'finalize', to: 'organization' }))).rejects.toBeInstanceOf(
+      ConfirmationRequiredError
+    );
+  });
+
+  it.each(['unpublish', 'unpublishStored', 'updateSettings', 'createShareLink', 'publishStored'] as const)(
+    'never covers %s',
+    async operation => {
+      await expect(
+        enforceExposureCeiling(check({ operation, to: 'organization', page: orgPage() }))
+      ).rejects.toBeInstanceOf(ConfirmationRequiredError);
+    }
+  );
+
+  it('still checks a replayed confirmation for staleness rather than waving it through', async () => {
+    const credential = {
+      ...key('private'),
+      confirmation: { id: 'c1', operation: 'republishStored' as const, frozen: { params: { other: 1 } } },
+    };
+    await expect(
+      enforceExposureCeiling(check({ credential, operation: 'republishStored', to: 'organization', page: orgPage() }))
+    ).rejects.toBeInstanceOf(ConflictError);
+  });
+});

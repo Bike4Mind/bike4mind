@@ -86,6 +86,7 @@ interface RestoreArtifactLean {
   versions?: Array<{ sha256Index: string; indexBytes?: number }>;
   title?: string;
   shareTokens?: Parameters<typeof pageAudience>[0]['shareTokens'];
+  agentUpdatePermission?: { visibility: string } | null;
 }
 
 export async function restorePublishedVersion(input: RestorePublishedVersionInput): Promise<RestoredPublishedVersion> {
@@ -121,6 +122,7 @@ export async function restorePublishedVersion(input: RestorePublishedVersionInpu
     to: () => pageAudience(artifact),
     summary: { title: artifact.title, from: artifact.visibility },
     frozen: { params: { sha: input.sha ?? null }, targetSha, currentSha, visibility: artifact.visibility },
+    page: artifact,
   });
 
   // Acquire the shared revise/restore lock (steal if stale).

@@ -20,7 +20,7 @@ vi.mock('@bike4mind/database', () => ({
       select: () => ({ lean: () => Promise.resolve(mockCurrent()) }),
       lean: () => Promise.resolve(mockLoad()),
     }),
-    findOneAndUpdate: () => ({ lean: () => Promise.resolve(mockFindOneAndUpdate()) }),
+    findOneAndUpdate: (...a: unknown[]) => ({ lean: () => Promise.resolve(mockFindOneAndUpdate(...a)) }),
     updateOne: (...a: unknown[]) => Promise.resolve(mockUpdateOne(...a)),
   },
   liveShareTokens: (artifact: { shareTokens?: { token?: string; revokedAt?: Date | null }[] }) =>
@@ -100,6 +100,93 @@ describe('createShareLink', () => {
     expect(created.shareLinks).toHaveLength(1);
     expect(mockConsume).toHaveBeenCalledWith(base.user);
     expect(mockRefund).not.toHaveBeenCalled();
+  });
+
+  describe('the standing agent permission on mint', () => {
+    // Evaluates the subset of aggregation operators the mint's `agentUpdatePermission` expression uses,
+    // so the test checks what the real expression yields for a page rather than its shape.
+    function evaluate(expr: unknown, doc: Record<string, unknown>, vars: Record<string, unknown> = {}): unknown {
+      const path = (root: unknown, keys: string[]) =>
+        keys.reduce<unknown>((value, key) => (value as Record<string, unknown> | null | undefined)?.[key], root);
+      if (typeof expr === 'string' && expr.startsWith('$$')) {
+        const [name, ...rest] = expr.slice(2).split('.');
+        return path(vars[name], rest);
+      }
+      if (typeof expr === 'string' && expr.startsWith('$')) return path(doc, expr.slice(1).split('.'));
+      if (Array.isArray(expr) || expr === null || typeof expr !== 'object' || expr instanceof Date) return expr;
+      const [[op, arg]] = Object.entries(expr);
+      const args = arg as unknown[];
+      const at = (i: number) => evaluate(args[i], doc, vars);
+      switch (op) {
+        case '$cond':
+          return at(0) ? at(1) : at(2);
+        case '$and':
+          return args.every((_, i) => at(i));
+        case '$or':
+          return args.some((_, i) => at(i));
+        case '$eq':
+          return at(0) === at(1);
+        case '$ne':
+          return at(0) !== at(1);
+        case '$gt':
+          return (at(0) as number) > (at(1) as number);
+        case '$type':
+          return typeof evaluate(arg, doc, vars);
+        case '$ifNull':
+          return at(0) ?? at(1);
+        case '$size':
+          return (evaluate(arg, doc, vars) as unknown[]).length;
+        case '$filter': {
+          const { input, as, cond } = arg as { input: unknown; as: string; cond: unknown };
+          return (evaluate(input, doc, vars) as unknown[]).filter(item => evaluate(cond, doc, { ...vars, [as]: item }));
+        }
+        default:
+          throw new Error(`unsupported operator ${op}`);
+      }
+    }
+
+    async function grantAfterMint(page: Record<string, unknown>): Promise<unknown> {
+      mockFindOneAndUpdate.mockResolvedValue(artifact([entry('x', 'TESTTOKEN')]));
+      await createShareLink(base);
+      const [, pipeline] = mockFindOneAndUpdate.mock.lastCall as unknown as [
+        unknown,
+        Array<{ $set: Record<string, unknown> }>,
+      ];
+      return evaluate(pipeline[0].$set.agentUpdatePermission, page);
+    }
+    const grant = (visibility: string) => ({ visibility, grantedBy: 'owner1' });
+    const liveLink = { token: 'old', revokedAt: null, expiresAt: null };
+
+    it('clears a below-public grant on the first live link, even while the page is public', async () => {
+      // public -> mint -> private: had the grant survived, it would resume over link holders.
+      expect(
+        await grantAfterMint({ visibility: 'public', agentUpdatePermission: grant('private'), shareTokens: [] })
+      ).toBeNull();
+      expect(await grantAfterMint({ visibility: 'private', agentUpdatePermission: grant('private') })).toBeNull();
+    });
+
+    it('treats revoked, expired and tokenless entries as no live link', async () => {
+      const dead = [
+        { ...liveLink, revokedAt: new Date() },
+        { ...liveLink, expiresAt: new Date(Date.now() - 1000) },
+        { ...liveLink, token: '' },
+      ];
+      expect(
+        await grantAfterMint({
+          visibility: 'organization',
+          agentUpdatePermission: grant('organization'),
+          shareTokens: dead,
+        })
+      ).toBeNull();
+    });
+
+    it('keeps a public grant, and a grant on a page a live link already reached', async () => {
+      const publicGrant = grant('public');
+      expect(await grantAfterMint({ visibility: 'private', agentUpdatePermission: publicGrant })).toBe(publicGrant);
+      const linked = grant('organization');
+      const page = { visibility: 'organization', agentUpdatePermission: linked, shareTokens: [liveLink] };
+      expect(await grantAfterMint(page)).toBe(linked);
+    });
   });
 
   it.each([

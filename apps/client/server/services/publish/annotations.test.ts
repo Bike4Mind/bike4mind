@@ -30,7 +30,20 @@ vi.mock('@bike4mind/database', () => ({
   Organization: {
     findById: () => ({ select: () => ({ lean: () => Promise.resolve(mockOrg()) }) }),
   },
-  PublishedArtifact: { findOne: () => ({ select: () => ({ lean: db.artifact }) }) },
+  // Drops the gate's fields the query does not select, so a field dropped from the projection fails a test.
+  PublishedArtifact: {
+    findOne: () => ({
+      select: (fields: string) => ({
+        lean: async () => {
+          const doc = (await db.artifact()) as Record<string, unknown> | null;
+          if (!doc) return doc;
+          const selected = new Set(fields.split(/\s+/));
+          const gated = ['ownerId', 'visibility', 'shareTokens', 'agentUpdatePermission'];
+          return Object.fromEntries(Object.entries(doc).filter(([k]) => !gated.includes(k) || selected.has(k)));
+        },
+      }),
+    }),
+  },
   Annotation: {
     find: (filter: unknown) => {
       db.findFilter(filter);
@@ -463,6 +476,25 @@ describe('annotation services', () => {
       expect(db.create).toHaveBeenCalled();
     });
 
+    it('posts without asking under a live standing permission', async () => {
+      const agentUpdatePermission = { visibility: artifactDoc.visibility, grantedBy: 'u-owner', grantedAt: new Date() };
+      db.artifact.mockResolvedValue({ ...artifactDoc, agentUpdatePermission });
+      await createAnnotation({ user: expressUser(owner), publicId: 'pub1', input, logger, credential: key('private') });
+      expect(db.createConfirmation).not.toHaveBeenCalled();
+      expect(db.create).toHaveBeenCalled();
+    });
+
+    it("holds a non-owner's capped key on an open page even under the owner's standing permission", async () => {
+      const agentUpdatePermission = { visibility: artifactDoc.visibility, grantedBy: 'u-owner', grantedAt: new Date() };
+      db.artifact.mockResolvedValue({ ...artifactDoc, agentUpdatePermission });
+      expect(
+        await rejection(
+          createAnnotation({ user: expressUser(viewer), publicId: 'pub1', input, logger, credential: key('private') })
+        )
+      ).toMatchObject({ statusCode: 202 });
+      expect(db.create).not.toHaveBeenCalled();
+    });
+
     it('refuses a replay whose body differs from the approved one', async () => {
       await rejection(
         createAnnotation({ user: expressUser(owner), publicId: 'pub1', input, logger, credential: key('private') })
@@ -516,6 +548,16 @@ describe('annotation services', () => {
       );
       expect(ann.save).not.toHaveBeenCalled();
       expect(ann.body).toBe('approved text');
+    });
+
+    it('saves without asking under a live standing permission', async () => {
+      const agentUpdatePermission = { visibility: artifactDoc.visibility, grantedBy: 'u-owner', grantedAt: new Date() };
+      db.artifact.mockResolvedValue({ ...artifactDoc, agentUpdatePermission });
+      const ann = row();
+      db.findOne.mockResolvedValue(ann);
+      expect((await edit('rewritten', key('private'))).body).toBe('rewritten');
+      expect(ann.save).toHaveBeenCalledTimes(1);
+      expect(db.createConfirmation).not.toHaveBeenCalled();
     });
 
     it('treats a live share link as a public audience', async () => {

@@ -29,6 +29,7 @@ import {
   EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
   BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
   normalizePublishTags,
+  VISIBILITY_ORDER,
   type ArtifactFile,
   type PublishResult,
   type PublishVisibility,
@@ -60,7 +61,7 @@ import {
 } from '@server/services/publish';
 import { decodeReactPublishUpload } from '@client/app/utils/reactArtifactPublish';
 import type { PublishFileSourceResolver } from '@server/services/publish/resolvePublishFileSource';
-import { enforceExposureCeiling } from '@server/services/publish/exposureCeiling';
+import { enforceExposureCeiling, opensComments } from '@server/services/publish/exposureCeiling';
 
 /**
  * Business logic of the bundle publish flow: `createBundleUpload` issues a draft and its upload
@@ -503,7 +504,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     deletedAt: null,
   })
     .select(
-      'publicId publishedAt ownerId lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility shareTokens source.artifactId v1ArtifactId manifest'
+      'publicId publishedAt ownerId lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission'
     )
     .lean<{
       publicId: string;
@@ -520,6 +521,10 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       source?: { artifactId?: string };
       v1ArtifactId?: string;
       manifest?: ArtifactFile[];
+      commentPolicy?: string;
+      embedOrigins?: string[];
+      gatedToGroupId?: string;
+      agentUpdatePermission?: { visibility: string } | null;
     } | null>();
 
   if (
@@ -668,6 +673,17 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       previousVisibility: previous?.visibility ?? null,
     },
     allowanceActionId: manifest.allowanceActionId,
+    page: previous ? { ...previous, visibility: previous.visibility ?? 'private' } : undefined,
+    // Raw origins against the stored normalized list: a spelling difference reads as new, which only confirms.
+    // A raised stored visibility counts too: a live share link already reads as `public` in `to`, so the
+    // audience comparison alone cannot see it, and the raise outlives the link.
+    widensOtherwise:
+      !!previous &&
+      (VISIBILITY_ORDER.indexOf(manifest.visibility) >
+        VISIBILITY_ORDER.indexOf((previous.visibility ?? 'private') as PublishVisibility) ||
+        opensComments(previous.commentPolicy, manifest.commentPolicy ?? previous.commentPolicy) ||
+        (manifest.embedOrigins ?? []).some(origin => !(previous.embedOrigins ?? []).includes(origin)) ||
+        (manifest.gatedToGroupId !== undefined && manifest.gatedToGroupId !== previous.gatedToGroupId)),
   });
 
   // 5. Locate index.html (required)

@@ -305,3 +305,16 @@ export const UpdatePublishedPageCommentRequestSchema = z
 export const DownloadPublishedPageFileQuerySchema = z.object({
   path: z.string().min(1).describe('Path of the file within the bundle, e.g. `assets/app.js`.'),
 });
+
+// Standing permission for agent updates (session only; see agentUpdatePermission in publishedArtifact.ts)
+
+export const PublishedPageAgentPermissionResourceSchema = z.object({
+  agent_update_permission: z
+    .object({
+      visibility: VisibilitySchema.describe('The visibility it was granted at.'),
+      granted_at: z.string().describe('ISO 8601 timestamp of the grant.'),
+    })
+    .nullable()
+    .describe('`null` when none is granted.'),
+});
+export type PublishedPageAgentPermissionResource = z.infer<typeof PublishedPageAgentPermissionResourceSchema>;

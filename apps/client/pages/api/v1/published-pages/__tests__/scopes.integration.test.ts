@@ -446,17 +446,28 @@ describe('/api/v1/published-pages scope enforcement (real middleware chain)', ()
   });
 });
 
-it('covers every published-pages operation in the contract', async () => {
+// These take no key at all (jwtOnly); agentPermission.integration.test.ts covers their refusal. Named, so a new
+// jwtOnly operation fails here until its key refusal is tested somewhere and it is added to this list.
+const SESSION_ONLY_OPERATIONS = ['revokePublishedPageAgentPermission', 'setPublishedPageAgentPermission'];
+
+it('covers every key-reachable published-pages operation in the contract', async () => {
   const contracts = await import('@bike4mind/common');
-  const ids = Object.values(contracts)
-    .filter(
-      (c): c is { operationId: string; path: string } =>
-        typeof c === 'object' &&
-        c !== null &&
-        'path' in c &&
-        String((c as { path: unknown }).path).startsWith('/api/v1/published-pages')
-    )
+  const all = Object.values(contracts).filter(
+    (c): c is { operationId: string; path: string; auth?: unknown } =>
+      typeof c === 'object' &&
+      c !== null &&
+      'path' in c &&
+      String((c as { path: unknown }).path).startsWith('/api/v1/published-pages')
+  );
+  expect(
+    all
+      .filter(c => c.auth === 'jwtOnly')
+      .map(c => c.operationId)
+      .sort()
+  ).toEqual(SESSION_ONLY_OPERATIONS);
+  const ids = all
     .map(c => c.operationId)
+    .filter(id => !SESSION_ONLY_OPERATIONS.includes(id))
     .sort();
   expect(OPERATIONS.map(o => o.name).sort()).toEqual(ids);
 });
