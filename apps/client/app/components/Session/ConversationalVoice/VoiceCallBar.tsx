@@ -167,26 +167,37 @@ export function VoiceCallBar({
       ) : (
         orb
       )}
-      <Box data-testid="voice-call-state" sx={{ fontWeight: 600, fontSize: 13, whiteSpace: 'nowrap', ...labelSx }}>
-        {label}
-      </Box>
-      {elapsedText !== null && (
+      <Box sx={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0, flex: 1 }}>
         <Box
-          data-testid="voice-call-elapsed"
+          data-testid="voice-call-state"
           sx={{
+            fontWeight: 600,
             fontSize: 13,
-            fontVariantNumeric: 'tabular-nums',
-            color: 'text.tertiary',
-            minWidth: 0,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
+            lineHeight: 1.25,
             whiteSpace: 'nowrap',
+            alignSelf: 'flex-start',
+            ...labelSx,
           }}
         >
-          {elapsedText}
+          {label}
         </Box>
-      )}
-      <Box sx={{ flex: 1 }} />
+        {elapsedText !== null && (
+          <Box
+            data-testid="voice-call-elapsed"
+            sx={{
+              fontSize: 12,
+              lineHeight: 1.25,
+              fontVariantNumeric: 'tabular-nums',
+              color: 'text.tertiary',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {elapsedText}
+          </Box>
+        )}
+      </Box>
       {kind === 'dropped' ? (
         <>
           <Button
