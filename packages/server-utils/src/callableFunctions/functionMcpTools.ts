@@ -83,7 +83,8 @@ const percentDecoded = (value: string): string[] =>
 
 /**
  * What the connection URL carries that may be a key, as written and percent-decoded: every query value (a bare
- * `?token` counts) and every path segment long enough that `toMcpDisplayUrl` masks it.
+ * `?token` counts) and every path segment long enough that `toMcpDisplayUrl` masks it, each form at least
+ * `MIN_URL_SECRET_CHARS` long.
  */
 export function connectionUrlSecrets(url: string): string[] {
   let parsed: URL;
@@ -113,7 +114,7 @@ function base64Forms(secret: string): string[] {
 }
 
 /** Each form a secret can take in a serialized answer: as written, JSON-escaped, percent-encoded, and base64. */
-export function secretForms(secret: string): string[] {
+function secretForms(secret: string): string[] {
   return [secret, JSON.stringify(secret).slice(1, -1), encodeURIComponent(secret), ...base64Forms(secret)];
 }
 

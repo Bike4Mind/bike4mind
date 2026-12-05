@@ -72,7 +72,9 @@ async function check(bakedDir) {
       continue;
     }
     const sha256 = createHash('sha256').update(bytes).digest('hex');
-    if (sha256 !== entry.sha256) problems.push(`${entry.file_name}: sha256 ${sha256}, but the lock records ${entry.sha256}`);
+    if (sha256 !== entry.sha256) {
+      problems.push(`${entry.file_name}: sha256 ${sha256}, but the lock records ${entry.sha256}`);
+    }
   }
   if (problems.length > 0) throw new Error(`the baked directory does not match the lock: ${problems.join('; ')}`);
   console.log(`${packages.length} baked packages match pyodide-lock.json`);
