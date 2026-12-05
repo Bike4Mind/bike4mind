@@ -35,11 +35,24 @@ describe('bypassesServiceWorker', () => {
     ).toBe(true);
   });
 
+  it.each([
+    'https://www.googletagmanager.com/gtag/js?id=G-TEST',
+    'https://www.redditstatic.com/ads/pixel.js',
+    'https://connect.facebook.net/en_US/fbevents.js',
+    // fbevents.js pulls its per-pixel config from the same origin after it loads.
+    'https://connect.facebook.net/signals/config/123?v=2.9.1&r=stable',
+  ])('lets the analytics and ad-pixel script %s bypass the worker', url => {
+    expect(bypassesServiceWorker(new URL(url))).toBe(true);
+  });
+
   it('keeps every other request on the normal caching path', () => {
     expect(bypassesServiceWorker(new URL('https://app.bike4mind.com/login'))).toBe(false);
     expect(bypassesServiceWorker(new URL('https://app.bike4mind.com/challenges.cloudflare.com'))).toBe(false);
     expect(bypassesServiceWorker(new URL('https://challenges.cloudflare.com.example.com/x'))).toBe(false);
+    expect(bypassesServiceWorker(new URL('https://connect.facebook.net.example.com/en_US/fbevents.js'))).toBe(false);
     expect(bypassesServiceWorker(new URL('https://fonts.gstatic.com/s/inter.woff2'))).toBe(false);
+    // Pixel beacons are on connect-src, so the worker's re-fetch of them already succeeds.
+    expect(bypassesServiceWorker(new URL('https://www.facebook.com/tr?id=123&ev=Subscribe'))).toBe(false);
   });
 });
 
