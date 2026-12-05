@@ -118,7 +118,8 @@ export const infraHolders = {
       { path: 'targetId', matchBy: 'userId', action: 'retain', ...AUDIT_LOG, where: { action: 'member.removed' } },
     ],
   },
-  // Append-only, like OrganizationAuditEvent: the model rejects every update, so references are retained.
+  // Append-only, like OrganizationAuditEvent: erasure cannot anonymize in place. The retention job does,
+  // through the raw collection, once the period ends.
   SpaceAuditEvent: {
     kind: 'holder',
     references: [

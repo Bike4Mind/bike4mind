@@ -40,6 +40,7 @@ export const RETENTION_ANCHOR_FIELDS: Readonly<Record<string, string>> = {
   PaymentRiskAction: 'updatedAt',
   ReferralSubscriptionReward: 'updatedAt',
   SignupGrantReleaseBatch: 'createdAt',
+  SpaceAuditEvent: 'createdAt',
   SpendAlert: 'updatedAt',
   SpendFreeze: 'updatedAt',
   Subscription: 'updatedAt',
