@@ -77,7 +77,7 @@ describe('callFunctionMcpTool', () => {
     });
     expect(d.listOwnConnections).toHaveBeenCalledWith(CALLER);
     expect(d.callTool).toHaveBeenCalledTimes(1);
-    const [sent] = d.callTool.mock.calls[0]!;
+    const [sent] = vi.mocked(d.callTool).mock.calls[0]!;
     expect(sent).toMatchObject({
       action: 'callTool',
       connectionId: 'conn-1',
