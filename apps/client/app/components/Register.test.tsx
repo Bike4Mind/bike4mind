@@ -215,6 +215,21 @@ describe('Register', () => {
     expect(mocks.startOAuthSignIn).toHaveBeenCalledWith('/api/auth/google?inviteCode=REF%201%26x');
   });
 
+  it('prefills the invite code from ?code= and strips it from the address bar', async () => {
+    mocks.startOAuthSignIn.mockResolvedValue(undefined);
+    window.history.replaceState(null, '', '/register?code=WELCOME-1&redirectTo=%2Fquest');
+    try {
+      const user = userEvent.setup();
+      renderRegister();
+      expect(within(screen.getByTestId('register-invite-input')).getByRole('textbox')).toHaveValue('WELCOME-1');
+      expect(window.location.search).toBe('?redirectTo=%2Fquest');
+      await user.click(screen.getByTestId('register-google-btn'));
+      expect(mocks.startOAuthSignIn).toHaveBeenCalledWith('/api/auth/google?inviteCode=WELCOME-1');
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
   it('hides the Apple sign-up button unless the deployment enables it', () => {
     renderRegister();
     expect(screen.queryByTestId('register-apple-btn')).toBeNull();

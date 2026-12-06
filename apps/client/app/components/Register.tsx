@@ -93,7 +93,9 @@ const Register: React.FC = () => {
   const [otcCode, setOtcCode] = useState('');
   const [pendingToken, setPendingToken] = useState<string | null>(null);
   const [submittedData, setSubmittedData] = useState<RegisterFormData | null>(null);
-  const [inviteCode, setInviteCode] = useState('');
+  const [inviteCode, setInviteCode] = useState(() =>
+    typeof window === 'undefined' ? '' : (new URLSearchParams(window.location.search).get('code') ?? '').trim()
+  );
 
   // MFA state - the verify call can come back as a LOGIN when the email already has an
   // account (the user forgot they registered, or a prior attempt created it), and that
@@ -159,6 +161,15 @@ const Register: React.FC = () => {
       applyRedirect(router.history, searchParams.get('redirectTo'), '/', true);
     }
   }, [currentUser, router]);
+
+  // An invite link carries its code as ?code= and prefills the field, so both sign-up paths see it.
+  // It is dropped from the address bar so the code is not left in history or shared screenshots.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('code')) return;
+    url.searchParams.delete('code');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  }, []);
 
   // Cleanup cooldown timer
   useEffect(() => {
