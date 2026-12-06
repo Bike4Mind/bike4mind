@@ -1,5 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { SendMessageCommand, type SQSClient } from '@aws-sdk/client-sqs';
-import { RELEASE_NOTES_SCHEMA_VERSION, type ReleaseNotesJobPayload, type ReleaseNotesJobPr } from '@bike4mind/common';
+import {
+  RELEASE_NOTES_SCHEMA_VERSION,
+  ReleaseNotesJobPayloadSchema,
+  type ReleaseNotesJobPayload,
+  type ReleaseNotesJobPr,
+} from '@bike4mind/common';
 import { extractPRNumber, parseConventionalCommit } from '../generateChangelog';
 import { resolveCommitSha, type GitHubCommit, type GitHubRelease, type PRSummary } from '../utils/githubApi';
 
@@ -172,5 +178,14 @@ export async function enqueueReleaseNotes(
   queueUrl: string,
   payload: ReleaseNotesJobPayload
 ): Promise<void> {
-  await sqs.send(new SendMessageCommand({ QueueUrl: queueUrl, MessageBody: JSON.stringify(payload) }));
+  await sqs.send(
+    new SendMessageCommand({
+      QueueUrl: queueUrl,
+      MessageBody: JSON.stringify(
+        capPayloadSize(
+          ReleaseNotesJobPayloadSchema.parse({ ...payload, generationId: payload.generationId ?? randomUUID() })
+        )
+      ),
+    })
+  );
 }
