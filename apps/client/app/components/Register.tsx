@@ -45,7 +45,7 @@ import { useBrandingSettings, usePublicConfig } from '../hooks/data/settings';
 import { gray, brand } from '@client/app/utils/themes/colors';
 import { trackSignupConversion } from '@client/app/utils/signupConversion';
 import { markFirstSignupSession } from '@client/app/utils/firstSignupSession';
-import { applyRedirect } from '@client/app/utils/authRedirect';
+import { applyRedirect, resolveSignInRedirect } from '@client/app/utils/authRedirect';
 import { isSubmittableOtcCode, OTC_CODE_PLACEHOLDER, sanitizeOtcInput } from '@client/app/utils/otcCode';
 import { resetRefreshCoordinator } from '@client/app/utils/refreshCoordinator';
 import { resetSessionBootstrap } from '@client/app/utils/sessionBootstrap';
@@ -100,9 +100,14 @@ const Register: React.FC = () => {
   // MFA state - the verify call can come back as a LOGIN when the email already has an
   // account (the user forgot they registered, or a prior attempt created it), and that
   // login can demand MFA. Mirrors MultiStepLogin.
+  // The one-time landing the sign-in response carried; read by the redirect effect below.
+  const firstLandingPathRef = useRef<string | null>(null);
   const mfaChallenge = useMfaChallenge({
     // Setting currentUser triggers the redirect effect.
-    onComplete: ({ user }) => setCurrentUser(user),
+    onComplete: ({ user }) => {
+      firstLandingPathRef.current = user.firstLandingPath ?? null;
+      setCurrentUser(user);
+    },
     onCancel: mode => {
       // The nonce behind the held pendingToken was consumed by the submit that raised the MFA
       // challenge, so the code step can't be resumed (any retry dies as "Invalid code.").
@@ -158,7 +163,12 @@ const Register: React.FC = () => {
     if (currentUser && !hasRedirectedRef.current) {
       hasRedirectedRef.current = true;
       const searchParams = new URLSearchParams(window.location.search);
-      applyRedirect(router.history, searchParams.get('redirectTo'), '/', true);
+      applyRedirect(
+        router.history,
+        resolveSignInRedirect(searchParams.get('redirectTo'), firstLandingPathRef.current),
+        '/',
+        true
+      );
     }
   }, [currentUser, router]);
 
@@ -317,6 +327,9 @@ const Register: React.FC = () => {
       resetSessionBootstrap();
 
       const registeredUser = user as Parameters<typeof setCurrentUser>[0];
+      const firstLandingPath =
+        typeof registeredUser?.firstLandingPath === 'string' ? registeredUser.firstLandingPath : null;
+      firstLandingPathRef.current = firstLandingPath;
       if (result.user) {
         // Ad-conversion signal (GA4 sign_up + Reddit SignUp). Fires exactly once per
         // created account, before the auth-state swap below unmounts the component.
@@ -334,7 +347,7 @@ const Register: React.FC = () => {
       }
 
       const searchParams = new URLSearchParams(window.location.search);
-      applyRedirect(router.history, searchParams.get('redirectTo'), '/');
+      applyRedirect(router.history, resolveSignInRedirect(searchParams.get('redirectTo'), firstLandingPath), '/');
     } catch (error: unknown) {
       const errorMessage = (error as Error).message || 'Verification failed';
       // useVerifyOTC normalizes the AxiosError and surfaces any re-issued pending token

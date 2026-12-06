@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { MFA_SETUP_SIGNED_OUT_TOAST } from '@client/app/utils/mfaSetupCopy';
 import { useNavigate, useRouter } from '@tanstack/react-router';
-import { applyRedirect } from '@client/app/utils/authRedirect';
+import { applyRedirect, resolveSignInRedirect } from '@client/app/utils/authRedirect';
 import {
   getLoginErrorMessage,
   isBlockedAccountLoginError,
@@ -135,9 +135,14 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
   const redirectProduct = useRedirectProduct();
   // Non-null once sign-in is refused for an admin suspension; the stored reason category ('' if unknown).
   const [suspendedCategory, setSuspendedCategory] = useState<string | null>(null);
+  // The one-time landing the sign-in response carried; read by the logged-in redirect effect below.
+  const firstLandingPathRef = useRef<string | null>(null);
   const mfaChallenge = useMfaChallenge({
     allowRememberDevice: publicConfig?.allowTrustedDevices ?? false,
-    onComplete: ({ user }) => setCurrentUser(user),
+    onComplete: ({ user }) => {
+      firstLandingPathRef.current = user.firstLandingPath ?? null;
+      setCurrentUser(user);
+    },
     onCancel: mode => {
       // The nonce behind the held pendingToken was consumed by the submit that raised the MFA
       // challenge, so the OTC/username steps can't be resumed (any retry dies as "Invalid
@@ -184,7 +189,12 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
   useEffect(() => {
     if (isLoggedIn) {
       const searchParams = new URLSearchParams(window.location.search);
-      applyRedirect(router.history, searchParams.get('redirectTo'), '/new', true);
+      applyRedirect(
+        router.history,
+        resolveSignInRedirect(searchParams.get('redirectTo'), firstLandingPathRef.current),
+        '/new',
+        true
+      );
     }
   }, [isLoggedIn, router]);
 
@@ -404,9 +414,11 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
     // protected navigation must not reuse the "no session" answer from before login.
     resetSessionBootstrap();
     useAccessToken.getState().setVerifiedSession(user.accessToken);
+    const firstLandingPath = typeof user.firstLandingPath === 'string' ? user.firstLandingPath : null;
+    firstLandingPathRef.current = firstLandingPath;
     setCurrentUser(user as unknown as Parameters<typeof setCurrentUser>[0]);
     const searchParams = new URLSearchParams(window.location.search);
-    applyRedirect(router.history, searchParams.get('redirectTo'));
+    applyRedirect(router.history, resolveSignInRedirect(searchParams.get('redirectTo'), firstLandingPath));
   };
 
   // Second leg of the inline-registration flow: the code was already verified on the

@@ -5,6 +5,7 @@ import {
   newSignupGrant,
   PENDING_FREE_CREDITS_TAG,
   resolveUserStorageLimit,
+  sanitizeLandingPath,
 } from '@bike4mind/common';
 import {
   User,
@@ -139,11 +140,19 @@ async function fallBackToDefaultSignupGrant(
   const tags = [...new Set([...(user.tags ?? []).filter(tag => !packageOnlyTags.has(tag)), PENDING_FREE_CREDITS_TAG])];
   const signupGrant = await newSignupGrant(adminSettingsRepository);
   const storageLimit = resolveUserStorageLimit({ storageLimitOverride: null }).limitMb;
+  // A landing that came only from the package is dropped with the package; the invite's own survives.
+  const firstLandingPath = sanitizeLandingPath(resolved.invite.landingPath);
   await User.updateOne(
     { _id: user._id },
     {
-      $set: { signupGrant, tags, storageLimitOverride: null, storageLimit },
-      $unset: { grantPackageId: 1, pendingCreditGrant: 1 },
+      $set: {
+        signupGrant,
+        tags,
+        storageLimitOverride: null,
+        storageLimit,
+        ...(firstLandingPath ? { firstLandingPath } : {}),
+      },
+      $unset: { grantPackageId: 1, pendingCreditGrant: 1, ...(firstLandingPath ? {} : { firstLandingPath: 1 }) },
     },
     { runValidators: true }
   );
@@ -155,6 +164,7 @@ async function fallBackToDefaultSignupGrant(
     storageLimit,
     pendingCreditGrant: null,
     grantPackageId: undefined,
+    firstLandingPath: firstLandingPath ?? undefined,
   });
 }
 
@@ -468,6 +478,7 @@ const authenticateUser = async (
               : null,
             takesDefaultGrant: preparedInvite.grant.takesDefaultGrant,
             pendingFreeCredits: preparedInvite.grant.pendingFreeCredits,
+            landingPath: preparedInvite.grant.landingPath,
           }
         : undefined;
       const signupClientId = await resolveSignupClientId(signupRedirectTo);

@@ -55,6 +55,35 @@ describe('createUniqueOAuthUser', () => {
     });
   });
 
+  it('stamps the one-time landing from the invite grant, and nothing without one', async () => {
+    const grant = {
+      tags: [],
+      storageLimitOverride: null,
+      pendingCreditGrant: null,
+      grantPackageId: 'pkg-1',
+      takesDefaultGrant: true,
+      pendingFreeCredits: false,
+    };
+    await createUniqueOAuthUser({
+      name: 'Pat',
+      baseUsername: 'pat',
+      email: 'pat@example.test',
+      oauthCredentials,
+      inviteGrant: { ...grant, landingPath: '/some/route' },
+    });
+    expect(mockCreate.mock.calls[0][0]).toMatchObject({ firstLandingPath: '/some/route' });
+
+    mockCreate.mockClear();
+    await createUniqueOAuthUser({
+      name: 'Pat',
+      baseUsername: 'pat2',
+      email: 'pat2@example.test',
+      oauthCredentials,
+      inviteGrant: { ...grant, landingPath: null },
+    });
+    expect(mockCreate.mock.calls[0][0]).not.toHaveProperty('firstLandingPath');
+  });
+
   it('keeps the default signup grant for an invite that sizes no amount', async () => {
     await createUniqueOAuthUser({
       name: 'Pat',

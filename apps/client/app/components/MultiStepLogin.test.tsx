@@ -757,7 +757,7 @@ describe('MultiStepLogin \u2014 already-logged-in redirect guard', () => {
 
     // isLoggedIn short-circuits the render to null and the effect bounces to the app shell.
     expect(screen.queryByTestId('login-email-input')).not.toBeInTheDocument();
-    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), null, '/new', true);
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), undefined, '/new', true);
   });
 });
 
@@ -993,6 +993,31 @@ describe('MultiStepLogin - second-factor handoff', () => {
     await enterText(user, otcInput, '12345678');
     await user.click(screen.getByTestId('login-verify-btn'));
   };
+
+  describe('first landing', () => {
+    afterEach(() => window.history.replaceState({}, '', '/'));
+
+    it('lands on the one-time first landing when the URL carries no redirectTo', async () => {
+      mocks.verifyOTC.mockResolvedValueOnce({ id: 'u1', accessToken: 'atk', firstLandingPath: '/some/route' });
+      renderLogin();
+
+      await submitCode(userEvent.setup());
+
+      await waitFor(() => expect(mocks.applyRedirect).toHaveBeenCalled());
+      expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/some/route');
+    });
+
+    it('keeps an explicit redirectTo ahead of the first landing', async () => {
+      window.history.replaceState({}, '', '/login?redirectTo=%2Fprojects%2Fp1');
+      mocks.verifyOTC.mockResolvedValueOnce({ id: 'u1', accessToken: 'atk', firstLandingPath: '/some/route' });
+      renderLogin();
+
+      await submitCode(userEvent.setup());
+
+      await waitFor(() => expect(mocks.applyRedirect).toHaveBeenCalled());
+      expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/projects/p1');
+    });
+  });
 
   it('begins a verify challenge when the code step answers mfaRequired', async () => {
     mocks.verifyOTC.mockResolvedValueOnce({
