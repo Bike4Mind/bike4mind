@@ -1,5 +1,5 @@
 import { BadRequestError, InternalServerError } from '@bike4mind/utils';
-import { getLlmByModel, type ApiKeyTable } from '@bike4mind/llm-adapters';
+import { clampReasoningEffort, getLlmByModel, reasoningEffortsFor, type ApiKeyTable } from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
 import { getTextModelCost, RESEARCH_RELEVANCE_MODEL_DEFAULT, type ModelInfo } from '@bike4mind/common';
 import { z } from 'zod';
@@ -140,9 +140,13 @@ export class RelevanceJudgeService {
         model,
         [{ role: 'user', content: buildRelevanceJudgePrompt(question, title, url, snippet) }],
         // Low temperature for the same reason extraction uses one: this is a judgment we want to be
-        // reproducible run to run, not a creative act. Thinking off: the default judges think unasked,
-        // and thinking would spend the 300-token budget before any JSON is written.
-        { temperature: 0.1, maxTokens: JUDGE_MAX_TOKENS, reasoningEffort: 'none' },
+        // reproducible run to run, not a creative act. Least thinking the model accepts: the default
+        // judges think unasked, which would spend the 300-token budget before any JSON is written.
+        {
+          temperature: 0.1,
+          maxTokens: JUDGE_MAX_TOKENS,
+          reasoningEffort: clampReasoningEffort('none', reasoningEffortsFor(modelInfo)),
+        },
         async (texts, completionInfo) => {
           responseContent += texts.join('');
           // Assigned, not accumulated: providers report a running total per stream, and adding the

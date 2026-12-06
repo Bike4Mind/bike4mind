@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import type { ApiKeyTable } from '@bike4mind/llm-adapters';
-import { ChatModels, type CompletionInfo, type ModelInfo } from '@bike4mind/common';
+import { ChatModels, ModelBackend, type CompletionInfo, type ModelInfo } from '@bike4mind/common';
 
 // Fake backend whose `complete` streams whatever the test set, and reports whatever usage the test
 // set. Mirrors LakeMemoryExtractionService.test.ts.
@@ -119,10 +119,30 @@ describe('RelevanceJudgeService.judge', () => {
     });
   });
 
-  it('turns thinking off, so a default model that thinks unasked cannot spend the token budget', async () => {
-    nextResponse = JSON.stringify({ relevance: 0.5 });
-    await judge();
-    expect(lastOpts).toMatchObject({ maxTokens: 300, reasoningEffort: 'none' });
+  describe('asks for the least thinking the model accepts, so it cannot spend the token budget', () => {
+    const judgeWith = (id: string, backend: ModelBackend, extra: Partial<ModelInfo> = {}) => {
+      nextResponse = JSON.stringify({ relevance: 0.5 });
+      const modelInfo = { ...judgeModel, id, backend, ...extra } as ModelInfo;
+      return judge({ models: [modelInfo], model: id });
+    };
+
+    it('turns thinking off on a Claude model with an off switch', async () => {
+      await judgeWith(ChatModels.CLAUDE_5_5_HAIKU_BEDROCK, ModelBackend.Bedrock, {
+        can_think: true,
+        thinkingStyle: 'adaptive',
+      });
+      expect(lastOpts).toMatchObject({ maxTokens: 300, reasoningEffort: 'none' });
+    });
+
+    it('sends the lowest level an OpenAI reasoning model accepts, never none', async () => {
+      await judgeWith(ChatModels.GPT5, ModelBackend.OpenAI, { can_think: true });
+      expect(lastOpts).toMatchObject({ reasoningEffort: 'low' });
+    });
+
+    it('sends no level to a model that takes none', async () => {
+      await judgeWith(ChatModels.GPT4_1_MINI, ModelBackend.OpenAI);
+      expect((lastOpts as { reasoningEffort?: unknown }).reasoningEffort).toBeUndefined();
+    });
   });
 
   it('reads the judgment out of a response wrapped in prose or a code fence', async () => {
