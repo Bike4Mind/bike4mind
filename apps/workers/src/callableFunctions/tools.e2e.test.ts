@@ -138,33 +138,70 @@ describe('b4m_tools in the server runtime', () => {
     expect(result.outputs).toEqual({ answers: ['refused:undeclared_tool'] });
   }, 120_000);
 
-  it('refuses a call_tool made at module level, at the contract read and at the call', async () => {
-    const source = `
+  it.each([
+    ['at module level', `CATALOG = call_tool("${SERVER}", "describe_tool", {"id": "catalog"})`],
+    ['in a helper called at module level', `CATALOG = describe("catalog")`],
+  ])(
+    'refuses a call_tool made %s, at the contract read and at the call',
+    async (_where, catalogLine) => {
+      const source = `
 from b4m_tools import call_tool
 
 FUNCTION = ${pythonLiteral(READER_CONTRACT)}
 
-CATALOG = call_tool("${SERVER}", "describe_tool", {"id": "catalog"})
+
+def describe(record_id):
+    return call_tool("${SERVER}", "describe_tool", {"id": record_id})
+
+
+${catalogLine}
 
 
 def run(ids):
     return {"answers": [str(CATALOG)]}
 `;
+      const read = await runner({ op: 'read_contract', code: source, limits: { timeoutMs: 30_000 } });
+      const callTool = vi.fn(async () => okAnswer('catalog'));
+      const { result, toolCalls } = await runWithFunctionTools(callPayload(source, READER_CONTRACT, { ids: ['a'] }), {
+        limit: 2,
+        deadline: Date.now() + 120_000,
+        run: payload => runner(payload),
+        callTool,
+      });
+      const refusal = { outcome: 'error', reason: 'tool_call_outside_run', errorClass: 'FunctionCallError' };
+      expect({ outcome: read.outcome, reason: read.reason, errorClass: read.errorClass }).toEqual(refusal);
+      expect({ outcome: result.outcome, reason: result.reason, errorClass: result.errorClass }).toEqual(refusal);
+      expect(toolCalls).toBe(0);
+      expect(callTool).not.toHaveBeenCalled();
+    },
+    180_000
+  );
+
+  it('makes a call_tool from a helper that run calls', async () => {
+    const source = `
+from b4m_tools import call_tool
+
+FUNCTION = ${pythonLiteral(READER_CONTRACT)}
+
+
+def describe(record_id):
+    answer = call_tool("${SERVER}", "describe_tool", {"id": record_id})
+    return answer["content"][0]["text"] if answer["ok"] else "refused:" + answer["reason"]
+
+
+def run(ids):
+    return {"answers": [describe(record_id) for record_id in ids]}
+`;
     const read = await runner({ op: 'read_contract', code: source, limits: { timeoutMs: 30_000 } });
-    const callTool = vi.fn(async () => okAnswer('catalog'));
-    const { result, toolCalls } = await runWithFunctionTools(callPayload(source, READER_CONTRACT, { ids: ['a'] }), {
-      limit: 2,
-      deadline: Date.now() + 120_000,
-      run: payload => runner(payload),
-      callTool,
-    });
-    expect({ outcome: read.outcome, reason: read.reason }).toEqual({ outcome: 'ok', reason: undefined });
-    expect({ outcome: result.outcome, reason: result.reason }).toEqual({
-      outcome: 'output_invalid',
-      reason: 'contract_not_json',
-    });
-    expect(toolCalls).toBe(0);
-    expect(callTool).not.toHaveBeenCalled();
+    const callTool = vi.fn(async (request: CallableFunctionToolRequest) => okAnswer(`record ${request.arguments.id}`));
+    const { result, toolCalls } = await runWithFunctionTools(
+      callPayload(source, READER_CONTRACT, { ids: ['a', 'b'] }),
+      { limit: 2, deadline: Date.now() + 120_000, run: payload => runner(payload), callTool }
+    );
+    expect(read.outcome).toBe('ok');
+    expect(result.outcome).toBe('ok');
+    expect(result.outputs).toEqual({ answers: ['record a', 'record b'] });
+    expect(toolCalls).toBe(2);
   }, 180_000);
 
   // Control: with the server path's redaction removed, the echoed key reaches the answer, stdout and the heap.
