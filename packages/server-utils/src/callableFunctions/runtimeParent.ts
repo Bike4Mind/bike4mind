@@ -9,6 +9,7 @@ import {
   FUNCTION_CONTRACT_LIMITS,
   FUNCTION_MCP_LIMITS,
   FUNCTION_RESULT_TOO_LARGE_PREFIX,
+  FUNCTION_TOOL_CALL_OUTSIDE_RUN_MESSAGE,
   PYODIDE_VERSION,
   canonicalJson,
   functionCallGluePy,
@@ -80,6 +81,7 @@ export const CALLABLE_FUNCTION_REASONS = [
   'data_unavailable',
   'data_hash_mismatch',
   'tool_call_pending',
+  'tool_call_outside_run',
 ] as const;
 export type CallableFunctionReason = (typeof CALLABLE_FUNCTION_REASONS)[number];
 
@@ -531,6 +533,7 @@ const GLUE_REFUSALS: ReadonlyArray<[string, CallableFunctionReason]> = [
   ['run must return a dict', 'result_not_dict'],
   ['run returned a value that is not valid JSON', 'result_not_json'],
   [FUNCTION_RESULT_TOO_LARGE_PREFIX, 'result_too_large'],
+  [FUNCTION_TOOL_CALL_OUTSIDE_RUN_MESSAGE, 'tool_call_outside_run'],
 ];
 
 /** The call log's `errorClass` pattern (`CallableFunctionCallModel`); a remote reply is held to it too. */

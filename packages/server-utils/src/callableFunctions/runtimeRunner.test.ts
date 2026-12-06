@@ -114,6 +114,11 @@ describe('parseCallableFunctionRunResult', () => {
     expect(error(7)).toBeNull();
   });
 
+  it('keeps the refusal of a tool call made before run started', () => {
+    const reply = { outcome: 'error', reason: 'tool_call_outside_run', errorClass: 'FunctionCallError', durationMs: 1 };
+    expect(parseCallableFunctionRunResult(reply)).toEqual(reply);
+  });
+
   it('rebuilds a pending tool request from its text and refuses one it cannot parse', () => {
     const request = JSON.stringify({ arguments: { id: 'a' }, server: 'mcp.example.org', tool: 'describe_tool' });
     const pending = (toolCall: unknown) =>
