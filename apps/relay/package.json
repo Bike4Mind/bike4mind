@@ -1,0 +1,35 @@
+{
+  "name": "@bike4mind/relay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bike4Mind relay: routes end-to-end encrypted frames between a machine and its clients",
+  "license": "BUSL-1.1",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "bundle": "esbuild src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/relay.mjs --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\"",
+    "start": "node dist/relay.mjs",
+    "dev": "node scripts/dev.ts",
+    "ticket": "node scripts/ticket.ts",
+    "capacity": "node --expose-gc scripts/capacity.ts",
+    "typecheck:tsc": "tsc --noEmit",
+    "typecheck": "tsgo --noEmit",
+    "test": "vitest run",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "ws": "^8.23.0",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@bike4mind/tsgo": "workspace:*",
+    "@bike4mind/typescript-config": "workspace:*",
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.1",
+    "esbuild": "0.28.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}
