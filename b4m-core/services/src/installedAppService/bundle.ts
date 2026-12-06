@@ -153,9 +153,12 @@ async function storeFiles(
   const keyOf = (file: HashedFile) =>
     file.runtime ? runtimeFileKey(file.entry.hash) : ownerFileKey(ownerId, generation, file.entry.hash);
   const unique = new Map(files.map(file => [keyOf(file), file]));
-  await Promise.all(
+  // allSettled, so no write is still in flight when a failed store deletes the generation's prefix.
+  const results = await Promise.allSettled(
     [...unique].map(([key, file]) => adapters.storage.putIfAbsent(key, file.bytes, file.entry.content_type))
   );
+  const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+  if (failure) throw failure.reason;
 }
 
 export type BuildAppBundleAdapters = InstalledAppBundleAdapters & {
@@ -188,7 +191,13 @@ async function renderGeneration(
     runtimePaths: files.filter(file => file.runtime).map(file => file.entry.path),
     generation: mintGeneration(),
   };
-  await storeFiles(ownerId, built.generation, files, adapters);
+  try {
+    await storeFiles(ownerId, built.generation, files, adapters);
+  } catch (error) {
+    // No record names this generation yet, so nothing else would ever delete what landed.
+    await adapters.storage.deletePrefix(generationFilesPrefix(ownerId, built.generation));
+    throw error;
+  }
   return built;
 }
 

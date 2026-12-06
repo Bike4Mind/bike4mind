@@ -261,12 +261,15 @@ export function createFileStorage() {
     signed: typeof signed;
     /** Runs before a prefix delete removes anything, so a test can interleave another flow there. */
     beforeDeletePrefix?: (prefix: string) => Promise<void>;
+    /** Makes the write of a matching key fail after the other writes of the batch land. */
+    failPut?: (key: string) => boolean;
   } = {
     objects,
     puts: 0,
     signed,
     async putIfAbsent(key, body, contentType) {
       storage.puts += 1;
+      if (storage.failPut?.(key)) throw new Error(`Storage write failed: ${key}`);
       if (!objects.has(key)) objects.set(key, { body, contentType });
     },
     async signedDownloadUrl(key, expiresInSeconds) {
