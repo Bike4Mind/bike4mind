@@ -4,7 +4,7 @@ import { cluster } from './vpc';
 
 /**
  * The ECS services the status page ops signals view reports (apps/client/server/admin/statusPage/opsSignalsSources.ts
- * reads STATUS_ECS_SERVICES). The service name is the SST component name, as in infra/serviceHealthAlarms.ts.
+ * reads Resource.statusEcsServices.list). The service name is the SST component name, as in infra/serviceHealthAlarms.ts.
  * Holding the components keeps this list honest: deleting a service breaks this file at compile time.
  * Not under `sst dev`, where the services run locally and the view reports ECS as not configured.
  */
@@ -14,15 +14,11 @@ const SERVICES = [
 ];
 
 export const statusOpsSignalsForWeb = $dev
-  ? { environment: {}, permissions: [] }
+  ? { servicesJson: '', permissions: [] }
   : (() => {
       const clusterName = cluster.nodes.cluster.name;
       return {
-        environment: {
-          STATUS_ECS_SERVICES: $jsonStringify(
-            SERVICES.map(({ label, service }) => ({ label, cluster: clusterName, service }))
-          ),
-        },
+        servicesJson: $jsonStringify(SERVICES.map(({ label, service }) => ({ label, cluster: clusterName, service }))),
         permissions: [
           {
             actions: ['ecs:DescribeServices'],
@@ -34,3 +30,11 @@ export const statusOpsSignalsForWeb = $dev
         ],
       };
     })();
+
+/**
+ * The services as a JSON list, read as Resource.statusEcsServices.list. Linked rather than set in the environment,
+ * which the web Lambda keeps under the 4 KB limit (infra/lambdaEnvironmentSize.ts).
+ */
+export const statusEcsServicesLink = new sst.Linkable('statusEcsServices', {
+  properties: { list: statusOpsSignalsForWeb.servicesJson },
+});
