@@ -103,6 +103,18 @@ describe('buildAppBundle', () => {
     );
   });
 
+  it('deletes the files of a generation whose store failed partway, keeping no record', async () => {
+    const adapters = bundleAdapters();
+    adapters.storage.failPut = key => key.startsWith('installed-apps/runtime/');
+    await expect(buildAppBundle(source, input, adapters)).rejects.toThrow('Storage write failed');
+
+    expect(adapters.storage.puts).toBe(2);
+    expect(
+      [...adapters.storage.objects.keys()].filter(key => key.startsWith(`installed-apps/owners/${ALICE}/`))
+    ).toEqual([]);
+    expect(adapters.db.installedAppBundles.bundles.size).toBe(0);
+  });
+
   it('answers 422 for source over the byte cap without rendering it', async () => {
     const adapters = bundleAdapters();
     const tooBig = { ...input, source: 'x'.repeat(APP_BUNDLE_MAX_TOTAL_BYTES + 1) };
