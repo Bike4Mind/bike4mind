@@ -150,6 +150,8 @@ use to build a typed client). They are deliberately not repeated here, so the tw
   \`/api/v1/artifacts/{id}/versions[/{version}]\` (list, create, get), \`/api/v1/artifacts/search\`,
   \`/api/v1/artifacts/types\`, \`/api/v1/artifacts/{id}/publish\` (publish, unpublish),
   \`/api/v1/artifacts/{id}/republish\`
+- Installed apps (desktop, JWT only): \`/api/v1/installed-apps\` (install, list),
+  \`/api/v1/installed-apps/{appId}\` (revoke), \`/api/v1/installed-apps/{appId}/bundle\`
 - Agents (custom personas; \`agents:read\` or \`agents:write\` to read, \`agents:write\` for the rest): \`/api/v1/agents\`,
   \`/api/v1/agents/{id}\`, \`/api/v1/agents/from-context\`, \`/api/v1/agents/{id}/transfer-credits\`,
   and the authoring assistants \`/api/v1/agents/{id}/generate-avatar\`, \`generate-description\`,

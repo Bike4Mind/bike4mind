@@ -74,7 +74,7 @@ describe('responses', () => {
   it('types app.info strictly: artifact id, version and a granted capability set', () => {
     const parse = (result: object) =>
       AppBridgeSuccessResponseSchema.safeParse({ ...appBridgeSuccess(appInfo, appInfoResult), result });
-    expect(issuePaths(parse({ ...appInfoResult, artifactId: 'abc' }))).toEqual(['result.artifactId']);
+    expect(issuePaths(parse({ ...appInfoResult, artifactId: '   ' }))).toEqual(['result.artifactId']);
     expect(issuePaths(parse({ ...appInfoResult, artifactVersion: 0 }))).toEqual(['result.artifactVersion']);
     expect(issuePaths(parse({ ...appInfoResult, grantedCapabilities: [{ kind: 'run_programs' }] }))).toEqual([
       'result.grantedCapabilities.0.scope',
