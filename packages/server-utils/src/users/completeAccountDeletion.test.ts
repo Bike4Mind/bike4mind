@@ -191,6 +191,7 @@ describe('completeAccountDeletion', () => {
         new: true,
         projection: {
           email: 1,
+          previousEmails: 1,
           'deletion.source': 1,
           'deletion.requestedBy': 1,
           'deletion.erasureScope': 1,
