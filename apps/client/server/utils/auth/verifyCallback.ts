@@ -161,33 +161,32 @@ async function fallBackToDefaultSignupGrant(
 /**
  * Counts the package redemption and closes the invite once the account exists. Runs before the credit
  * release, which pays from the user's pending grant. A package that refuses (cap reached) leaves the
- * account on the default grant; a failure to count it releases the code and does the same.
+ * account on the default grant; a failure to count it does the same and still closes the code.
  */
 async function settleOAuthInvite(
   user: Parameters<typeof fallBackToDefaultSignupGrant>[0],
   newUserId: string,
   invite: PreparedOAuthInvite
 ): Promise<void> {
-  const { resolved, claim, grant } = invite;
+  const { resolved, grant } = invite;
   if (grant?.grantPackage) {
+    let refused = false;
     try {
       const reservation = await grantPackageRepository.reserveRedemption(grant.grantPackage.id, newUserId);
       if (reservation.outcome === 'refused') {
+        // A cap refusal limits the grant, not entry: the invitee keeps the account even on an invite-only instance.
         Logger.globalInstance.info(
           `[oauth signup] grant package refused the redemption (${reservation.reason}); default signup grant applies`
         );
-        await fallBackToDefaultSignupGrant(user, invite);
+        refused = true;
       }
     } catch (e) {
       Logger.globalInstance.error('[oauth signup] grant package redemption failed; default signup grant applies', {
         error: e,
       });
-      await claim.release().catch(() => {
-        Logger.globalInstance.warn('[oauth signup] invite claim release failed; the code may remain claimed');
-      });
-      await fallBackToDefaultSignupGrant(user, invite);
-      return;
+      refused = true;
     }
+    if (refused) await fallBackToDefaultSignupGrant(user, invite);
   }
   try {
     await userService.redeemRegistrationInvite(resolved, newUserId, registrationInviteRepository);

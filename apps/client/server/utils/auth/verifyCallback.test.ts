@@ -2174,7 +2174,7 @@ describe('OAuth signup with an email-bound invite carried through state', () => 
     expect(mockUpdateOne.mock.calls[0][1].$set.tags).toEqual(['cohort-a', PENDING_FREE_CREDITS_TAG]);
   });
 
-  it('reopens the code and takes the default grant when counting the redemption fails', async () => {
+  it('keeps the code closed and takes the default grant when counting the redemption fails', async () => {
     mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
     mockFindPackage.mockResolvedValue(pkg());
     mockReserveRedemption.mockRejectedValue(new Error('db down'));
@@ -2182,12 +2182,28 @@ describe('OAuth signup with an email-bound invite carried through state', () => 
 
     const { err, user } = await runSelfServe();
 
-    const [claimedId, claimedAt] = mockClaimInvite.mock.calls[0];
     expect(err).toBeNull();
     expect(user).toBeDefined();
-    expect(mockReleaseInviteClaim).toHaveBeenCalledWith(claimedId, claimedAt, expect.any(String));
-    expect(mockUpdateInvite).not.toHaveBeenCalled();
+    expect(mockReleaseInviteClaim).not.toHaveBeenCalled();
+    expect(mockUpdateOne).toHaveBeenCalledTimes(1);
     expect(mockUpdateOne.mock.calls[0][1].$unset).toMatchObject({ grantPackageId: 1 });
+    redeemed();
+  });
+
+  it('propagates a failing default-grant fallback once, without releasing the claim', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockResolvedValue(pkg());
+    mockReserveRedemption.mockResolvedValue({ outcome: 'refused', reason: 'daily_cap' });
+    mockUpdateOne.mockRejectedValueOnce(new Error('write failed'));
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    const { user, info } = await runSelfServe();
+
+    expect(user).toBeUndefined();
+    expect(info).toMatchObject({ code: 'internal', message: 'write failed' });
+    expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+    expect(mockReleaseInviteClaim).not.toHaveBeenCalled();
+    expect(mockUpdateInvite).not.toHaveBeenCalled();
   });
 
   it('sizes a subscriber invite as the email path does', async () => {
@@ -2240,6 +2256,23 @@ describe('OAuth signup with an email-bound invite carried through state', () => 
 
       expect(err).toBeNull();
       expect(user.isNewUser).toBe(true);
+      redeemed();
+    });
+
+    it('keeps the account when the package cap refuses the grant', async () => {
+      mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+      mockFindPackage.mockResolvedValue(pkg());
+      mockReserveRedemption.mockResolvedValue({ outcome: 'refused', reason: 'daily_cap' });
+
+      const { err, user, info } = await runSelfServe();
+
+      expect(err).toBeNull();
+      expect(user.isNewUser).toBe(true);
+      expect(info).not.toMatchObject({ code: 'registration_closed' });
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+      expect(mockUpdateOne).toHaveBeenCalledTimes(1);
+      expect(mockUpdateOne.mock.calls[0][1].$unset).toMatchObject({ grantPackageId: 1 });
+      expect(mockReleaseInviteClaim).not.toHaveBeenCalled();
       redeemed();
     });
 
