@@ -88,9 +88,9 @@ vi.mock('@bike4mind/common', async importOriginal => ({
 
 import handler from '../verify-setup';
 
-const run = () => {
+const run = (mfaSignIn?: unknown) => {
   const { req, res } = createMocks({ method: 'POST', body: { token: '123456' } });
-  (req as any).user = { id: 'u1' };
+  (req as any).user = { id: 'u1', mfaSignIn };
   return { res, promise: (handler as any)(req, res) as Promise<void> };
 };
 
@@ -114,11 +114,19 @@ describe('POST /api/auth/mfa/verify-setup - response boundary', () => {
 
   it('carries the one-time landing on the user after the session is issued', async () => {
     mockIssueSession.mockResolvedValue({ accessToken: 'tok' });
-    const { res, promise } = run();
+    const { res, promise } = run({ createdVia: 'otc', strategy: 'otc' });
     await promise;
     expect(res._getJSONData().user.firstLandingPath).toBe('/some/route');
     expect(mockConsumeLanding).toHaveBeenCalledWith('u1');
     expect(mockIssueSession.mock.invocationCallOrder[0]).toBeLessThan(mockConsumeLanding.mock.invocationCallOrder[0]);
+  });
+
+  it('leaves the landing when enrolling from an existing session', async () => {
+    mockIssueSession.mockResolvedValue({ accessToken: 'tok' });
+    const { res, promise } = run();
+    await promise;
+    expect(res._getJSONData().user.firstLandingPath ?? null).toBeNull();
+    expect(mockConsumeLanding).not.toHaveBeenCalled();
   });
 
   it('does not consume the landing when the setup code is rejected', async () => {

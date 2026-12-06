@@ -46,6 +46,6 @@ export async function completeMfaEnrollment(
   await logAuthAudit(req, { userId, event: 'mfa_enrolled' });
   await recordForcedEnrollmentStep(req, userBeforeEnrollment, MfaEnrollmentEvents.COMPLETED);
   if (signInOrigin) await logSecondFactorSignIn(req, userId, signInOrigin);
-  const firstLandingPath = await consumeFirstLandingPath(userId);
+  const firstLandingPath = signInOrigin ? await consumeFirstLandingPath(userId) : null;
   return { accessToken, firstLandingPath };
 }

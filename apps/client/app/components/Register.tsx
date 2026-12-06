@@ -163,7 +163,8 @@ const Register: React.FC = () => {
   const registrationClosed = !isPublicConfigLoading && publicConfig?.allowOpenRegistration !== true;
 
   useEffect(() => {
-    if (currentUser && !hasRedirectedRef.current) {
+    // A remount can run this before the sign-in's own navigation has reached the address bar.
+    if (currentUser && !hasRedirectedRef.current && router.history.location.pathname.startsWith('/register')) {
       hasRedirectedRef.current = true;
       const searchParams = new URLSearchParams(window.location.search);
       applyRedirect(router.history, resolveSignInRedirect(searchParams.get('redirectTo'), null), '/', true);

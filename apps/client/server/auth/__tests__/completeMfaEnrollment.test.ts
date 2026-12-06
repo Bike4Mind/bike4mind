@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   logAuthAudit: vi.fn(),
   logSecondFactorSignIn: vi.fn(),
   recordForcedEnrollmentStep: vi.fn(),
+  signInOrigin: undefined as unknown,
 }));
 
 vi.mock('@bike4mind/services', () => ({ userService: { revokeUserSessions: mocks.revokeUserSessions } }));
@@ -19,7 +20,7 @@ vi.mock('@server/auth/issueSession', () => ({ issueBrowserSession: mocks.issueBr
 vi.mock('@server/auth/firstLandingPath', () => ({ consumeFirstLandingPath: mocks.consumeFirstLandingPath }));
 vi.mock('@server/utils/authAudit', () => ({ logAuthAudit: mocks.logAuthAudit }));
 vi.mock('@server/auth/signInSecondFactor', () => ({
-  readSignInOrigin: () => undefined,
+  readSignInOrigin: () => mocks.signInOrigin,
   logSecondFactorSignIn: mocks.logSecondFactorSignIn,
 }));
 vi.mock('@server/auth/mfaEnrollmentFunnel', () => ({ recordForcedEnrollmentStep: mocks.recordForcedEnrollmentStep }));
@@ -33,6 +34,7 @@ beforeEach(() => {
   mocks.revokeUserSessions.mockResolvedValue(4);
   mocks.issueBrowserSession.mockResolvedValue({ accessToken: 'full-access' });
   mocks.consumeFirstLandingPath.mockResolvedValue('/some/route');
+  mocks.signInOrigin = { createdVia: 'otc' };
 });
 
 describe('completeMfaEnrollment', () => {
@@ -44,6 +46,15 @@ describe('completeMfaEnrollment', () => {
     expect(mocks.issueBrowserSession.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.consumeFirstLandingPath.mock.invocationCallOrder[0]
     );
+  });
+
+  it('leaves the landing alone when enrolling from an existing session', async () => {
+    mocks.signInOrigin = undefined;
+
+    const result = await call();
+
+    expect(result).toEqual({ accessToken: 'full-access', firstLandingPath: null });
+    expect(mocks.consumeFirstLandingPath).not.toHaveBeenCalled();
   });
 
   it('does not consume when the session cannot be issued', async () => {

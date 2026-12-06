@@ -97,7 +97,7 @@ vi.mock('@client/app/hooks/data/passkeys', () => ({
 }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
-  useRouter: () => ({ history: {} }),
+  useRouter: () => ({ history: { location: { pathname: '/login' } } }),
 }));
 // finishLogin calls applyRedirect(router.history, ...); stub it so the empty history is inert.
 vi.mock('@client/app/utils/authRedirect', async importOriginal => ({

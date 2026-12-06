@@ -79,7 +79,7 @@ vi.mock('@client/app/hooks/useAccessToken', () => ({
 }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
-  useRouter: () => ({ history: {} }),
+  useRouter: () => ({ history: { location: { pathname: '/register' } } }),
 }));
 vi.mock('@client/app/utils/authRedirect', async importOriginal => ({
   ...(await importOriginal<typeof import('@client/app/utils/authRedirect')>()),
