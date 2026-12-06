@@ -1,5 +1,11 @@
 # @bike4mind/sdk
 
+## 7.1.0
+
+### Minor Changes
+
+- [#9675](https://github.com/Bike4Mind/bike4mind/pull/9675) [`499c974`](https://github.com/Bike4Mind/bike4mind/commit/499c974dab79f5c7350203324d200b523525e6ef) Thanks [@maconard](https://github.com/maconard)! - call tools on MCP servers the user has connected
+
 ## 7.0.0
 
 ### Major Changes

@@ -1,5 +1,20 @@
 # @bike4mind/slack
 
+## 8.2.2
+
+### Patch Changes
+
+- [#9670](https://github.com/Bike4Mind/bike4mind/pull/9670) [`69bc306`](https://github.com/Bike4Mind/bike4mind/commit/69bc306ab1f01cadd9f3b4b6833fbe0841082cb2) Thanks [@maconard](https://github.com/maconard)! - raise overrides past open Dependabot advisories
+
+- Updated dependencies [[`4a1b4d7`](https://github.com/Bike4Mind/bike4mind/commit/4a1b4d759d183733087c4170fde17d83417aa0c6), [`0c2cbed`](https://github.com/Bike4Mind/bike4mind/commit/0c2cbed56757b4e44e6bd8eb6e92b4280575a1c1), [`69bc306`](https://github.com/Bike4Mind/bike4mind/commit/69bc306ab1f01cadd9f3b4b6833fbe0841082cb2), [`499c974`](https://github.com/Bike4Mind/bike4mind/commit/499c974dab79f5c7350203324d200b523525e6ef)]:
+  - @bike4mind/common@33.1.0
+  - @bike4mind/fab-pipeline@4.0.2
+  - @bike4mind/services-core@33.0.1
+  - @bike4mind/agents@1.9.3
+  - @bike4mind/llm-adapters@2.13.1
+  - @bike4mind/mcp@2.3.2
+  - @bike4mind/utils@13.3.1
+
 ## 8.2.1
 
 ### Patch Changes
