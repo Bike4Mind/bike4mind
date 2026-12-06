@@ -62,6 +62,12 @@ describe('researchDefaultModelLabel', () => {
     );
   });
 
+  it("names the admin's default judge when one is passed", () => {
+    expect(
+      researchDefaultModelLabel([model({ id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' })], 'claude-haiku-5-5')
+    ).toBe('Default (Claude Haiku 5.5)');
+  });
+
   it('says only "Default" when the catalog does not carry it', () => {
     expect(researchDefaultModelLabel([])).toBe('Default');
   });

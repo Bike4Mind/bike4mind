@@ -50,7 +50,7 @@ export type RelevanceJudgement = (
   cacheCreationInputTokens?: number;
 };
 
-/** The model used when a config names none, or names one this deployment no longer offers. */
+/** Code-default judge. runLakeResearch prefers the ResearchJudgeDefaultModel admin setting when it is offered. */
 export const RELEVANCE_JUDGE_DEFAULT_MODEL: string = RESEARCH_RELEVANCE_MODEL_DEFAULT;
 
 /** Snippets are short; a judgment that needs more than this is not a judgment. */

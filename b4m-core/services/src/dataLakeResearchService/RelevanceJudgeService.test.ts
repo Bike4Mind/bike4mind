@@ -222,6 +222,6 @@ describe('RelevanceJudgeService.judge', () => {
   });
 
   it('names a default model, so a config that sets none still has a consumer', () => {
-    expect(RELEVANCE_JUDGE_DEFAULT_MODEL).toBe(ChatModels.GPT4_1_MINI);
+    expect(RELEVANCE_JUDGE_DEFAULT_MODEL).toBe(ChatModels.CLAUDE_5_5_HAIKU_BEDROCK);
   });
 });

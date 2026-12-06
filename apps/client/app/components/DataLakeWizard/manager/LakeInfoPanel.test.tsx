@@ -311,6 +311,13 @@ describe('LakeInfoPanel - source card', () => {
     );
   });
 
+  it("places the source card below the lake's own actions", () => {
+    renderPanel({ ...baseLake, organizationId: 'org-1', canManage: true } as ManagerLake);
+    const actions = screen.getByTestId(`datalake-lakeinfo-actions-${baseLake.id}`);
+    const source = screen.getByTestId('datalake-selected-lake-source');
+    expect(actions.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('mounts the source card for the creator of a personal lake', () => {
     renderPanel({ ...baseLake, organizationId: '', isCreator: true } as ManagerLake);
     expect(screen.getByTestId('datalake-selected-lake-source')).toContainElement(

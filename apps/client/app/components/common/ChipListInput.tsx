@@ -19,6 +19,8 @@ interface ChipListInputProps {
   normalize?: (raw: string) => string | null;
   /** Shown under the input when `normalize` rejects a non-empty entry; cleared on the next keystroke. */
   rejectedMessage?: string;
+  /** A note to show when an accepted entry was stored in a changed form, or null for none. */
+  adjustedMessage?: (raw: string, entry: string) => string | null;
 }
 
 const PASTE_SEPARATOR = /[,\s]+/;
@@ -36,23 +38,29 @@ export const ChipListInput: React.FC<ChipListInputProps> = ({
   color = 'neutral',
   normalize,
   rejectedMessage,
+  adjustedMessage,
 }) => {
   const [draft, setDraft] = useState('');
   const [rejected, setRejected] = useState<string[]>([]);
+  const [adjusted, setAdjusted] = useState<string[]>([]);
 
   const addEntries = useCallback(
     (raws: string[]) => {
       const next = [...values];
       const dropped: string[] = [];
+      const notes: string[] = [];
       for (const raw of raws) {
         const entry = (normalize ? normalize(raw) : raw.trim())?.trim();
         if (entry && !next.includes(entry)) next.push(entry);
         else if (!entry && raw.trim()) dropped.push(raw.trim());
+        const note = entry && adjustedMessage?.(raw.trim(), entry);
+        if (note) notes.push(note);
       }
       setRejected(dropped);
+      setAdjusted(notes);
       if (next.length !== values.length) onChange(next);
     },
-    [normalize, onChange, values]
+    [adjustedMessage, normalize, onChange, values]
   );
 
   const commit = useCallback(() => {
@@ -71,6 +79,7 @@ export const ChipListInput: React.FC<ChipListInputProps> = ({
           onChange={e => {
             setDraft(e.target.value);
             setRejected([]);
+            setAdjusted([]);
           }}
           onKeyDown={e => {
             if (e.key === 'Enter' || e.key === ',') {
@@ -126,6 +135,11 @@ export const ChipListInput: React.FC<ChipListInputProps> = ({
       {rejectedMessage && rejected.length > 0 && (
         <Typography level="body-xs" color="danger" sx={{ mt: 0.5 }} data-testid={`${testId}-rejected`}>
           {rejectedMessage} Not added: {rejected.join(', ')}
+        </Typography>
+      )}
+      {adjusted.length > 0 && (
+        <Typography level="body-xs" color="warning" sx={{ mt: 0.5 }} data-testid={`${testId}-adjusted`}>
+          {adjusted.join(' ')}
         </Typography>
       )}
       {helper && (
