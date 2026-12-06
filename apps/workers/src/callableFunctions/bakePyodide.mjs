@@ -1,14 +1,16 @@
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
 // Builds the runtime image's Pyodide directory (apps/workers/Dockerfile.callablefunction): the core files of the
 // installed pyodide package, then the baked packages' wheels, each checked against the sha256 its lock file records.
-// `--check <dir>` then compares the baked lock file with PYODIDE_VERSION, which needs @bike4mind/common built.
+// `--check <dir>` then compares the baked lock file with PYODIDE_VERSION, which needs @bike4mind/common built, and
+// checks that every core file and every wheel of the baked packages' closure is there with the lock's sha256.
 
-// The first five are SUPPORTED_PYTHON_PACKAGES in apps/client/app/utils/pythonPackages.ts; lzma and Brotli are codecs.
-const BAKED_PACKAGES = ['numpy', 'pandas', 'matplotlib', 'scipy', 'scikit-learn', 'lzma', 'brotli'];
+// The first five are SUPPORTED_PYTHON_PACKAGES in apps/client/app/utils/pythonPackages.ts; lzma and Brotli are codecs;
+// pyerfa (ERFA, the IAU's SOFA routines) and pyproj (PROJ geodesy) are server-only.
+const BAKED_PACKAGES = ['numpy', 'pandas', 'matplotlib', 'scipy', 'scikit-learn', 'lzma', 'brotli', 'pyerfa', 'pyproj'];
 const CORE_FILES = ['pyodide.mjs', 'pyodide.asm.js', 'pyodide.asm.wasm', 'python_stdlib.zip', 'pyodide-lock.json'];
 
 function closure(lock, names) {
@@ -57,6 +59,25 @@ async function check(bakedDir) {
     throw new Error(`pyodide ${lock.info.version} is baked, but the runtime pins ${PYODIDE_VERSION}`);
   }
   console.log(`pyodide ${lock.info.version} matches PYODIDE_VERSION`);
+
+  const problems = [];
+  for (const file of CORE_FILES) {
+    await access(path.join(bakedDir, file)).catch(() => problems.push(`${file} is missing`));
+  }
+  const packages = closure(lock, BAKED_PACKAGES);
+  for (const entry of packages) {
+    const bytes = await readFile(path.join(bakedDir, entry.file_name)).catch(() => null);
+    if (!bytes) {
+      problems.push(`${entry.file_name} is missing`);
+      continue;
+    }
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    if (sha256 !== entry.sha256) {
+      problems.push(`${entry.file_name}: sha256 ${sha256}, but the lock records ${entry.sha256}`);
+    }
+  }
+  if (problems.length > 0) throw new Error(`the baked directory does not match the lock: ${problems.join('; ')}`);
+  console.log(`${packages.length} baked packages match pyodide-lock.json`);
 }
 
 const [flag, dir] = process.argv[2] === '--check' ? ['--check', process.argv[3]] : [undefined, process.argv[2]];

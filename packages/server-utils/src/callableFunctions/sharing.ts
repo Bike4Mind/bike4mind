@@ -249,8 +249,8 @@ export async function findCallableFunctionRecipient(
 
 /** The interface a review covers, kept beside it so a later change can be listed. */
 export function reviewedInterface(contract: FunctionContract): CallableFunctionReviewedInterface {
-  const { name, description, inputs, outputs } = contract;
-  return { name, description, inputs, outputs };
+  const { name, description, inputs, outputs, mcp } = contract;
+  return { name, description, inputs, outputs, ...(mcp ? { mcp } : {}) };
 }
 
 /**
