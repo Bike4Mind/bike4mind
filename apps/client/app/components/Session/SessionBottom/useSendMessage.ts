@@ -8,6 +8,7 @@ import { createOptimisticPromptBubble, createOptimisticSessionId } from '@client
 import { thinkingForSend } from '@client/app/utils/thinkingPayload';
 import { useSessionRouter } from '@client/app/hooks/useSessionRouter';
 import { withSubmitMutex } from './withSubmitMutex';
+import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
 import useDataLakeMode from '@client/app/hooks/useDataLakeMode';
 import useCreateDataLakeSession from '@client/app/hooks/useCreateDataLakeSession';
 
@@ -452,6 +453,8 @@ export function useSendMessage({
       options?.onRefused?.();
       return;
     }
+    // The message is going out as a normal chat turn, so a dropped call's notice has served its purpose.
+    useConversationalVoiceStore.getState().dismissDropped();
     const systemContext = resolvedSystemContext.kind === 'ok' ? resolvedSystemContext.systemContext : undefined;
     const systemContextField = systemContext ? { systemContext } : {};
     if (currentSession && newestTurn?.suggestedChoices && choiceKey?.pickedIndex != null) {

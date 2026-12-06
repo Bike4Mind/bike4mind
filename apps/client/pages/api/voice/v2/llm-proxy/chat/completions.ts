@@ -46,6 +46,7 @@ import { buildAudioToolJobs } from '@bike4mind/server-utils/generationJobs/audio
 import { getVoiceVideoToolConfigResolver } from '@server/videoGenerations/voiceVideoToolConfig';
 import { verifyVoiceSessionToken, type VoiceSessionContext } from '@server/voice/voiceSessionToken';
 import { voiceSessionTokenExpiresAtMs } from '@bike4mind/server-utils/voice/voiceSessionLimits';
+import { createTurnTimer, type TurnStage } from '@server/voice/turnTimings';
 
 // Built-in tools enabled for voice turns. Curated to ones that execute INLINE
 // (no SQS/Lambda dispatch): web search, knowledge-base RAG, datetime,
@@ -132,10 +133,12 @@ async function runFullPipeline(
   onQuestCreated: (questId: string) => void,
   // ElevenLabs system tools (end_call, ...) the model may call; passed through to
   // the pipeline so it offers them to the model and we can echo the calls back.
-  clientTools: Record<string, ToolDefinition>
+  clientTools: Record<string, ToolDefinition>,
+  onStage: (stage: TurnStage) => void
 ): Promise<string> {
   const storedUser = await userRepository.findById(sessionCtx.userId);
   if (!storedUser) throw new Error(`Voice v2: user not found for id ${sessionCtx.userId}`);
+  onStage('userLoaded');
   const user = sessionCtx.adminRoleWithheld ? withholdAdminRole(storedUser) : storedUser;
 
   const settings = await getSettingsMap(
@@ -143,6 +146,7 @@ async function runFullPipeline(
     { names: ['defaultEmbeddingModel'] }
   );
   const embeddingModel = getSettingsValue('defaultEmbeddingModel', settings);
+  onStage('settingsLoaded');
   const organizationId = sessionCtx.organizationId || undefined;
   const videoToolConfigResolver = getVoiceVideoToolConfigResolver(sessionCtx, userId =>
     buildVideoToolConfig(userId, { availability: getVideoJobDeps(), createDeps: getCreateVideoJobDeps() })
@@ -224,6 +228,7 @@ async function runFullPipeline(
   if (!quest) throw new Error('Voice v2: failed to create quest');
   // Surface the quest id so the handler can stop it if the client disconnects.
   onQuestCreated(quest.id);
+  onStage('questCreated');
 
   const processService = new ChatCompletionProcess(chatCompletionOptions);
   await processService.process({
@@ -277,6 +282,7 @@ export const config = {
 const ipGatedApi = baseApi({ auth: false }).use(checkBlockedIP({ surface: 'app' }));
 
 const handler = ipGatedApi.post(async (req, res) => {
+  const timer = createTurnTimer();
   const body = req.body as OpenAIChatRequest & {
     elevenlabs_extra_body?: { b4m_session?: unknown };
   };
@@ -302,6 +308,8 @@ const handler = ipGatedApi.post(async (req, res) => {
     return res.status(401).json({ error: 'Invalid or expired b4m_session token' });
   }
 
+  timer.mark('tokenVerified');
+
   const model = sessionCtx.reasoningModelId;
 
   // ElevenLabs calling the proxy with a valid token is server-to-server proof the call is live
@@ -325,6 +333,8 @@ const handler = ipGatedApi.post(async (req, res) => {
     return res.status(402).json({ error: 'Voice session has ended', request_id: req.requestId });
   }
 
+  timer.mark('holdChecked');
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -345,6 +355,7 @@ const handler = ipGatedApi.post(async (req, res) => {
   // If that turn already started a video job the original stream may be gone, so
   // say so instead of staying silent - and never start a second billed job.
   const duplicate = await findDuplicateTurn(sessionCtx.sessionId, message);
+  timer.mark('dedupChecked');
   if (duplicate) {
     req.logger.info({ sessionId: sessionCtx.sessionId, duplicate }, '[voice-v2/llm-proxy] duplicate turn - skipping');
     writeStaticCompletion(
@@ -383,7 +394,10 @@ const handler = ipGatedApi.post(async (req, res) => {
     if (res.writableEnded) return;
     const visible = stripSpokenThinking(fullReply);
     const delta = diffAccumulated(sent, visible);
-    if (delta) res.write(openAiSseChunk({ id: chunkId, model, created, contentDelta: delta }));
+    if (delta) {
+      timer.mark('firstToken');
+      res.write(openAiSseChunk({ id: chunkId, model, created, contentDelta: delta }));
+    }
     // Advance the baseline to the longest text seen so we never re-emit
     // already-spoken content and a post-reasoning extension diffs cleanly.
     if (visible.length > sent.length) sent = visible;
@@ -395,6 +409,7 @@ const handler = ipGatedApi.post(async (req, res) => {
   // cancellation watcher aborts the underlying request when the quest goes 'stopped'.
   let questId: string | null = null;
   let settled = false;
+  let outcome: 'ok' | 'aborted' | 'error' = 'ok';
   res.on('close', () => {
     if (settled || !questId) return;
     req.logger.warn(
@@ -414,7 +429,8 @@ const handler = ipGatedApi.post(async (req, res) => {
       id => {
         questId = id;
       },
-      clientTools
+      clientTools,
+      timer.mark
     );
     if (!res.writableEnded) {
       // Call ElevenLabs system tools (e.g end_call)
@@ -448,6 +464,7 @@ const handler = ipGatedApi.post(async (req, res) => {
       err instanceof Error &&
       (err.name === 'AbortError' || err.message.includes('aborted') || err.message === 'Aborted');
     if (isAbort) {
+      outcome = 'aborted';
       req.logger.debug({ err }, '[voice-v2/llm-proxy] request aborted (client disconnect)');
       if (!res.writableEnded) res.end();
       return;
@@ -455,6 +472,7 @@ const handler = ipGatedApi.post(async (req, res) => {
     // Flat strings next to `err`: the alert sink prints each field with `${value}`, which turned
     // the nested error object into `[object Object]`.
     // A credit refusal or a missing session is an expected outcome, not a pipeline fault; the spoken fallback below still runs.
+    outcome = 'error';
     const failureFields = {
       err,
       errorName: err instanceof Error ? err.name : typeof err,
@@ -490,6 +508,12 @@ const handler = ipGatedApi.post(async (req, res) => {
     // The turn finished on its own - a subsequent connection 'close' is the normal
     // end of the stream, not a client abort, so the disconnect handler must no-op.
     settled = true;
+    timer.mark('done');
+    // One line per turn: the source for per-stage p50/p95 in log queries.
+    req.logger.info(
+      { sessionId: sessionCtx.sessionId, questId, model, outcome, replyChars: sent.length, timings: timer.timings() },
+      '[voice-v2/llm-proxy] turn timings'
+    );
   }
 });
 
