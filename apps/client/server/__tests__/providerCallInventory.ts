@@ -30,6 +30,7 @@ const USAGE_BOUNDARIES = new Set([
   'settleCompletion',
 ]);
 const PLATFORM_BOUNDARIES: Record<string, string> = {
+  'packages/server-utils/src/utils/telemetryAnalysis.ts#generateLLMAnalysis': 'new PlatformCompletionMeter',
   'apps/client/server/utils/resolveImagePrompt.ts#resolveImagePrompt': 'new PlatformCompletionMeter',
   'apps/workers/src/queueHandlers/whatsNewHighlights.ts#processHighlightsGeneration': 'new PlatformCompletionMeter',
   'b4m-core/services/src/sreAgentService/index.ts#SreAgentService/diagnose': 'new SreCompletionMeter',
