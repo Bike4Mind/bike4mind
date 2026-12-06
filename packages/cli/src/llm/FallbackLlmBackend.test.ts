@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { FallbackLlmBackend } from './FallbackLlmBackend';
+import { ModelCallError } from './modelCallError';
 import type { ICompletionBackend, ICompletionOptions, CompletionInfo } from '@bike4mind/llm-adapters';
 import type { IMessage, ModelInfo } from '@bike4mind/common';
 
@@ -55,6 +56,20 @@ describe('FallbackLlmBackend', () => {
     expect(inner.complete).toHaveBeenCalledWith('model-a', expect.anything(), expect.anything(), expect.any(Function));
     expect(onFallback).not.toHaveBeenCalled();
     expect(callback).toHaveBeenCalledOnce();
+  });
+
+  it.each([undefined, 409])('preserves terminal accounting errors without fallback: status=%s', async status => {
+    const error = new ModelCallError('refused', 'Usage recording is unconfirmed', {
+      code: 'usage_recording_unconfirmed',
+      status,
+    });
+    const inner = createMockBackend({ failWith: error });
+    const fallback = new FallbackLlmBackend(inner, ['model-b'], onFallback);
+
+    await expect(fallback.complete('model-a', makeMessages(), makeOptions(), callback)).rejects.toBe(error);
+    expect(inner.complete).toHaveBeenCalledOnce();
+    expect(onFallback).not.toHaveBeenCalled();
+    expect(callback).not.toHaveBeenCalled();
   });
 
   it('falls back to next model when primary fails', async () => {

@@ -13,6 +13,7 @@ export const CONCURRENCY_LIMIT_EXCEEDED_ERROR_CODE = 'concurrency_limit_exceeded
 export const API_KEY_RATE_LIMIT_EXCEEDED_ERROR_CODE = 'api_key_rate_limit_exceeded';
 export const API_KEY_DAILY_LIMIT_EXCEEDED_ERROR_CODE = 'api_key_daily_limit_exceeded';
 export const OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE = 'output_budget_exhausted';
+export const USAGE_RECORDING_UNCONFIRMED_ERROR_CODE = 'usage_recording_unconfirmed';
 export const DAILY_FREE_LIMIT_REACHED_ERROR_CODE = 'daily_free_limit_reached';
 export const UPGRADE_REQUIRED_ERROR_CODE = 'upgrade_required';
 export const SPEND_FROZEN_ERROR_CODE = 'spend_frozen';
@@ -92,6 +93,7 @@ export const API_ERROR_CODES = [
   API_KEY_DAILY_LIMIT_EXCEEDED_ERROR_CODE,
   /** A reasoning model spent the caller's whole `max_tokens` thinking; remediation is raising it or omitting it. */
   OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE,
+  USAGE_RECORDING_UNCONFIRMED_ERROR_CODE,
   /** A 426: the declared X-Client-Version is below the minimum set for that X-Client-Name; remediation is upgrading the client. */
   UPGRADE_REQUIRED_ERROR_CODE,
   /** A 404: the completion's `run` (or the run whose usage is read) was not created by this user and billing owner, or does not exist; mint one with POST /api/v1/completion-runs. */
