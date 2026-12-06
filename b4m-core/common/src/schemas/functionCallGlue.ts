@@ -29,7 +29,7 @@ const toolHelperPy = (toolLimit: number): string => `import types as _b4m_types
 _B4M_TOOL_LIMIT = ${toolLimit}
 _B4M_TOOL_ARGUMENTS_BYTES = ${FUNCTION_MCP_LIMITS.argumentsBytes}
 
-# A BaseException, so a function's own except Exception passes it on.
+# A BaseException, so an except Exception in the function passes it on.
 class _B4mToolCallPending(BaseException):
     pass
 

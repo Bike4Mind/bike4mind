@@ -23,7 +23,10 @@ import {
 import { decryptToken } from '../security/tokenEncryption';
 import type { CallableFunctionToolRequest } from './runtimeParent';
 
-/** Every code `b4m_tools.call_tool` can return in place of an answer; the glue's own are listed in its source. */
+/**
+ * Every code `b4m_tools.call_tool` can return in place of an answer; the codes the glue raises are listed in its
+ * source.
+ */
 export const FUNCTION_TOOL_REFUSALS = [
   'args_invalid',
   'undeclared_tool',

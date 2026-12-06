@@ -83,7 +83,10 @@ export const CALLABLE_FUNCTION_REASONS = [
 ] as const;
 export type CallableFunctionReason = (typeof CALLABLE_FUNCTION_REASONS)[number];
 
-/** One answered tool request: the glue's own JSON text of the request, and the answer `call_tool` returns, as JSON. */
+/**
+ * One answered tool request: the request's JSON text as the glue wrote it, and the answer `call_tool` returns, as
+ * JSON.
+ */
 export interface CallableFunctionToolJournalEntry {
   request: string;
   answer: string;
@@ -453,7 +456,7 @@ export function parseToolRequest(request: unknown): CallableFunctionToolRequest 
   return { request, server: raw.server, tool: raw.tool, arguments: raw.arguments };
 }
 
-/** The journal's own bound: one entry per call made, each within the request and answer caps. */
+/** The journal's bound: one entry per call made, each within the request and answer caps. */
 function validToolRun(tools: unknown): tools is CallableFunctionToolRun {
   if (!isObject(tools) || !Number.isSafeInteger(tools.limit) || !Array.isArray(tools.journal)) return false;
   const limit = tools.limit as number;

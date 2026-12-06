@@ -114,7 +114,7 @@ describe('parseCallableFunctionRunResult', () => {
     expect(error(7)).toBeNull();
   });
 
-  it('rebuilds a pending tool request from its own text and refuses one it cannot parse', () => {
+  it('rebuilds a pending tool request from its text and refuses one it cannot parse', () => {
     const request = JSON.stringify({ arguments: { id: 'a' }, server: 'mcp.example.org', tool: 'describe_tool' });
     const pending = (toolCall: unknown) =>
       parseCallableFunctionRunResult({ outcome: 'refused', reason: 'tool_call_pending', durationMs: 1, toolCall });
