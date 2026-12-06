@@ -1,5 +1,14 @@
 # @bike4mind/db-core
 
+## 1.0.2
+
+### Patch Changes
+
+- [#9670](https://github.com/Bike4Mind/bike4mind/pull/9670) [`69bc306`](https://github.com/Bike4Mind/bike4mind/commit/69bc306ab1f01cadd9f3b4b6833fbe0841082cb2) Thanks [@maconard](https://github.com/maconard)! - raise overrides past open Dependabot advisories
+
+- Updated dependencies [[`4a1b4d7`](https://github.com/Bike4Mind/bike4mind/commit/4a1b4d759d183733087c4170fde17d83417aa0c6), [`0c2cbed`](https://github.com/Bike4Mind/bike4mind/commit/0c2cbed56757b4e44e6bd8eb6e92b4280575a1c1), [`499c974`](https://github.com/Bike4Mind/bike4mind/commit/499c974dab79f5c7350203324d200b523525e6ef)]:
+  - @bike4mind/common@33.1.0
+
 ## 1.0.1
 
 ### Patch Changes
