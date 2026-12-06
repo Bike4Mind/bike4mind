@@ -63,8 +63,10 @@ describe('frontend server wiring', () => {
     expect(web).toContain('args.environment = $output(args.environment ?? {}).apply(withoutEmptyValues);');
   });
 
-  it('sizes the final function environment on every deploy', () => {
-    expect(web).toContain("checkLambdaEnvironmentSize('frontend server', environment?.variables ?? {})");
+  it('sizes the Lambda input environment, ahead of the AWS call', () => {
+    expect(web).toContain("checkLambdaEnvironmentSize('frontend server', environment.variables ?? {})");
+    expect(web).toContain('fnArgs.environment = $output(fnArgs.environment ?? {}).apply(');
+    expect(web).not.toMatch(/fn\.environment\.apply/);
   });
 
   it('keeps the JSON lists in linked resources, not the environment', () => {

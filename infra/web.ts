@@ -805,6 +805,19 @@ export const web = new sst.aws.Nextjs(
         // Lambda drops the empty ones: every runtime reader treats an empty variable and an unset one alike,
         // and each dropped key is bytes back under the 4 KB environment limit.
         args.environment = $output(args.environment ?? {}).apply(withoutEmptyValues);
+        // Sizes the Lambda's input environment, SST's own variables included, so an oversized one fails here
+        // with the largest variables named, before AWS rejects the update with a bare byte count.
+        args.transform = {
+          ...args.transform,
+          function: fnArgs => {
+            fnArgs.environment = $output(fnArgs.environment ?? {}).apply(environment => {
+              const verdict = checkLambdaEnvironmentSize('frontend server', environment.variables ?? {});
+              if (verdict.status === 'over-limit') throw new Error(verdict.message);
+              if (verdict.status === 'near-limit') console.warn(`::warning::${verdict.message}`);
+              return environment;
+            });
+          },
+        };
         // Loads the OpenNext bundle during Lambda init, ahead of the warmer's early return. Skipped in
         // `sst dev`, where this transform also shapes SST's placeholder dev server, which has no index.mjs.
         if (!$dev) {
@@ -821,16 +834,6 @@ export const web = new sst.aws.Nextjs(
     // migratorInvocation is undefined outside CI (no migration runs → nothing to wait on).
   },
   { dependsOn: migratorInvocation ? [migratorInvocation] : [] }
-);
-
-// Sizes the server function's final environment, SST's own variables included. Fails with the largest
-// variables named where AWS would reject the update with a bare byte count, and warns while there is room.
-web.nodes.server?.nodes.function.apply(fn =>
-  fn.environment.apply(environment => {
-    const verdict = checkLambdaEnvironmentSize('frontend server', environment?.variables ?? {});
-    if (verdict.status === 'over-limit') throw new Error(verdict.message);
-    if (verdict.status === 'near-limit') console.warn(`::warning::${verdict.message}`);
-  })
 );
 
 // Admin DLQ "View logs" reads each consumer's LoggingConfig. Granted on the exact subscriber ARNs:
