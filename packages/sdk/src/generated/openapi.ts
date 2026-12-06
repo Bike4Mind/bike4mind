@@ -16606,7 +16606,7 @@ export interface components {
          * @enum {string|null}
          */
         shared_via: 'person' | 'project' | 'organization' | 'signed_in' | null;
-        /** @description The MCP tools the function may call on the key owner's own connections, by server host; empty when it declares none. Covered by review_hash. */
+        /** @description The MCP tools the function may call on the key owner's connections, by server host; empty when it declares none. Covered by review_hash. */
         mcp_tools: {
           server: string;
           tools: string[];
@@ -16658,7 +16658,7 @@ export interface components {
          * @enum {string|null}
          */
         shared_via: 'person' | 'project' | 'organization' | 'signed_in' | null;
-        /** @description The MCP tools the function may call on the key owner's own connections, by server host; empty when it declares none. Covered by review_hash. */
+        /** @description The MCP tools the function may call on the key owner's connections, by server host; empty when it declares none. Covered by review_hash. */
         mcp_tools: {
           server: string;
           tools: string[];

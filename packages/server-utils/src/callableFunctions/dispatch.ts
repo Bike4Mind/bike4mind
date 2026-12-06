@@ -155,7 +155,7 @@ export interface CallableFunctionDispatchOptions {
   dataReachable?: boolean;
   /** The fetcher, store, origins, and limits for the function's sources; the environment's by default. */
   sources?: CallableFunctionSourceDeps;
-  /** Makes one `b4m_tools.call_tool` request on the caller's own connection; `callFunctionMcpTool` by default. */
+  /** Makes one `b4m_tools.call_tool` request on the caller's connection; `callFunctionMcpTool` by default. */
   callFunctionTool?: (input: FunctionToolCallInput) => Promise<FunctionToolAnswer>;
 }
 

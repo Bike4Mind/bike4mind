@@ -57,7 +57,7 @@ export interface FunctionToolCallInput {
 }
 
 export interface FunctionMcpToolDeps {
-  /** The caller's own enabled, connected connections; never a platform connector or another owner's. */
+  /** The caller's enabled, connected connections; never a platform connector or another user's. */
   listOwnConnections: (userId: string) => Promise<IMcpConnectionDocument[]>;
   callTool: (request: InvokeRemoteMcpCallTool, options?: InvokeRemoteMcpOptions) => Promise<RemoteMcpCallToolResult>;
   /** Every credential string the connection holds and what its URL carries, decrypted, read owner-scoped. */
@@ -175,7 +175,7 @@ export function redactSecrets(text: string, secrets: string[]): string {
 }
 
 /**
- * Makes one tool call a function asked for, on the caller's own connection to the declared server, and returns the
+ * Makes one tool call a function asked for, on the caller's connection to the declared server, and returns the
  * answer Python receives. Refusals come back as values; nothing here throws. The answer is redacted of every
  * credential the connection holds before it is serialized, since it is the only thing that enters the sandbox.
  */

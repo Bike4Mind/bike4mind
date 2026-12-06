@@ -9,14 +9,14 @@ import type {
 
 /**
  * The dispatcher's side of `b4m_tools.call_tool`. The runtime has no route out and holds no credential, so a run
- * that asks for a tool stops with `tool_call_pending`; the call is made here, on the caller's own connection, and the
+ * that asks for a tool stops with `tool_call_pending`; the call is made here, on the caller's connection, and the
  * function runs again from the start with every answer so far, which the glue replays in order
  * (`b4m-core/common/src/schemas/functionCallGlue.ts`). Only answers enter the sandbox.
  */
 
 type CallPayload = Extract<CallableFunctionRunPayload, { op: 'call' }>;
 
-/** A run result whose reason may also be one of the caller's own codes, and this loop's two. */
+/** A run result whose reason may also be one of the caller's codes, and this loop's two. */
 export type FunctionToolRunResult<Reason extends string = string> = Omit<CallableFunctionRunResult, 'reason'> & {
   reason?: Reason | 'wait_exceeded' | 'tool_call_limit';
 };

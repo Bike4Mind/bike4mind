@@ -20,7 +20,7 @@ export const FUNCTION_RESULT_TOO_LARGE_MESSAGE = functionResultTooLargeMessage(F
 
 /**
  * Module `b4m_tools` for one run. Answers replay from the journal (`[{request, answer}]`, both JSON text) in call
- * order; the first request past the journal stops the run, and the dispatcher makes the call on the caller's own
+ * order; the first request past the journal stops the run, and the dispatcher makes the call on the caller's
  * connection and runs the function again with the answer appended
  * (`packages/server-utils/src/callableFunctions/functionToolRuns.ts`).
  */

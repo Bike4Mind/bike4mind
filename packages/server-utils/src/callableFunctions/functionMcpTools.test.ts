@@ -72,7 +72,7 @@ const call = (d: Partial<FunctionMcpToolDeps>, req = request(), withContract: Fu
   callFunctionMcpTool({ callerUserId: CALLER, functionId: 'fn-1', contract: withContract, request: req }, d);
 
 describe('callFunctionMcpTool', () => {
-  it('calls the declared tool on the caller own connection, unapproved, and returns the answer as data', async () => {
+  it("calls the declared tool on the caller's connection, unapproved, and returns the answer as data", async () => {
     const d = deps();
     const answer = await call(d);
     expect(answer).toEqual({

@@ -110,7 +110,7 @@ export interface FunctionTestCase {
   tolerance?: FunctionTestTolerance;
 }
 
-/** An MCP server, by the host of the caller's own connection, and the tools a function may call on it. */
+/** An MCP server, by the host of the caller's connection, and the tools a function may call on it. */
 export interface FunctionMcpServer {
   server: string;
   tools: string[];

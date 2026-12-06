@@ -409,7 +409,7 @@ export interface ICallableFunctionShared {
   ownerName: string;
   inputs: FunctionContract['inputs'];
   outputs: FunctionContract['outputs'];
-  /** The MCP tools the function may call on the recipient's own connections; empty when it declares none. */
+  /** The MCP tools the function may call on the recipient's connections; empty when it declares none. */
   mcp: FunctionMcpServer[];
   /** The live pin's interface hash; a review names it, so an interface changed since is not approved unseen. */
   reviewHash: string;
