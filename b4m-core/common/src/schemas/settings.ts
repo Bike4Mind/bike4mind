@@ -1950,10 +1950,43 @@ const textFeatureConfig = (title: string) =>
     .meta({ title });
 
 /**
+ * The admin assistant chat (the floating chat in admin). When enabled, the platform pays for an admin's
+ * assistant turns out of this budget instead of the admin's credits, and a limit hit refuses the turn.
+ * Disabled, the assistant bills the admin like any other chat. Read by
+ * packages/server-utils/src/admin/ai/adminAssistantBudget.ts.
+ */
+const adminAssistantFeatureConfig = z
+  .object({
+    enabled: z.boolean().prefault(false).meta({
+      title: 'Platform pays',
+      description:
+        "Bill admin assistant turns to this budget instead of the admin's credits. Off bills the admin as usual.",
+    }),
+    model: supportedChatModels.prefault(ChatModels.CLAUDE_4_5_HAIKU).meta({
+      title: 'Model',
+      description: 'Model every platform-paid assistant turn runs on. Admins cannot change it in the panel.',
+    }),
+    dailyBudgetUsd: adminAiFeatureLimits.dailyBudgetUsd.meta({
+      title: 'Daily budget (USD)',
+      description: 'Assistant spend per day across all admins. 0 makes no calls.',
+    }),
+    maxCallsPerDay: z.number().int().min(0).max(10_000).prefault(0).meta({
+      title: 'Turns per day',
+      description: 'Assistant turns per day across all admins. 0 makes no calls.',
+    }),
+    perAdminDailyBudgetUsd: z.number().min(0).max(100).prefault(0).meta({
+      title: 'Daily budget per admin (USD)',
+      description: 'Assistant spend per day for any one admin. 0 makes no calls.',
+    }),
+  })
+  .prefault({})
+  .meta({ title: 'Admin assistant' });
+
+/**
  * Switches and spend limits for admin AI suggestions (contract in schemas/adminAi.ts). Every default
  * spends nothing: disabled, a zero monthly cap, and every feature off with a zero budget. Feature keys
  * are explicit (not a record) so the admin settings form renders each as its own group; they must stay
- * in sync with ADMIN_AI_FEATURES and ADMIN_AI_FEATURE_ENGINE.
+ * in sync with ADMIN_AI_SPEND_FEATURES and ADMIN_AI_FEATURE_ENGINE.
  */
 export const AdminAiConfigSchema = z.object({
   enabled: z.boolean().prefault(false).meta({
@@ -1972,6 +2005,7 @@ export const AdminAiConfigSchema = z.object({
       feedbackTriage: decisionFeatureConfig('Feedback triage'),
       dlqTriage: textFeatureConfig('DLQ triage'),
       morningBrief: textFeatureConfig('Morning brief'),
+      adminAssistant: adminAssistantFeatureConfig,
     })
     .prefault({})
     .meta({ title: 'Features' }),

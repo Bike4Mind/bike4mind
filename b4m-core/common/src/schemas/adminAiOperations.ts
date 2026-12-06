@@ -1,10 +1,11 @@
-import type { AdminAiFeature } from './adminAi';
+import type { AdminAiFeature, AdminAiSpendFeature } from './adminAi';
 import type { AdminAiMode } from './settings';
 
 export type AdminAiAttempt = {
-  feature: AdminAiFeature;
+  feature: AdminAiSpendFeature;
   policyVersion: string;
-  outcome: 'suggestion' | 'cached' | 'skip' | 'running';
+  /** turn: one platform-paid admin assistant chat turn. */
+  outcome: 'suggestion' | 'cached' | 'skip' | 'running' | 'turn';
   skipReason?: string;
   suggestionId?: string;
   calls: number;
@@ -12,6 +13,13 @@ export type AdminAiAttempt = {
   costUnknown: boolean;
   startedAt: Date;
   finishedAt?: Date;
+  /** Set on admin assistant turns: the admin whose turn the platform paid for. */
+  actorUserId?: string;
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  sessionId?: string;
+  questId?: string;
 };
 
 export type AdminAiClassEvidence = {
