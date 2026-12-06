@@ -1,6 +1,12 @@
 package com.bike4mind.app.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -25,8 +31,8 @@ class SessionListBodyTest {
 
     private val sessions = listOf(session("1", "Trip planning"), session("2", "Quarterly metrics review"), session("3", "Recipe ideas"))
 
-    private fun show(state: SessionListState = SessionListState(sessions = sessions), opened: MutableList<String> = mutableListOf(), loadMore: () -> Unit = {}) =
-        compose.setContent { SessionListBody(state = state, onOpen = { opened += it }, onLoadMore = loadMore) }
+    private fun show(state: SessionListState = SessionListState(sessions = sessions), opened: MutableList<String> = mutableListOf(), loadMore: () -> Unit = {}, selectedId: String? = null) =
+        compose.setContent { SessionListBody(state = state, onOpen = { opened += it }, onLoadMore = loadMore, selectedId = selectedId) }
 
     @Test
     fun typingNarrowsTheListAndClearingRestoresIt() {
@@ -72,5 +78,22 @@ class SessionListBodyTest {
         compose.waitForIdle()
         assertTrue("expected a page load while filtering", loads >= 1)
         compose.onNodeWithTag("sessions-no-matches").assertDoesNotExist()
+    }
+
+    @Test
+    fun theSelectedSessionsRowIsMarkedSelected() {
+        show(selectedId = "2")
+        compose.onNodeWithTag("sessions-row-2").assertIsSelected()
+        compose.onNodeWithTag("sessions-row-1").assertIsNotSelected()
+        compose.onNodeWithTag("sessions-row-3").assertIsNotSelected()
+    }
+
+    @Test
+    fun withoutASelectionRowsCarryNoSelectedState() {
+        // The phone list: a screen reader should not announce every row as not selected.
+        show()
+        listOf("1", "2", "3").forEach {
+            compose.onNodeWithTag("sessions-row-$it").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected)).assertHasClickAction()
+        }
     }
 }
