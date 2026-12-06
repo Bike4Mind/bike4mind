@@ -203,6 +203,7 @@ const ALLOWED_ENDPOINTS = [
   'POST /api/v1/voice/sessions',
   'POST /api/v1/voice/sessions/:id/end',
   'POST /api/voice/v2/sessions/:id/activity',
+  'POST /api/mcp',
   'POST /api/mcp/functions',
   'GET /api/v1/functions',
   'GET /api/v1/functions/:id',

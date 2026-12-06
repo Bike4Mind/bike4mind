@@ -531,6 +531,12 @@ export const API_KEY_RATE_LIMIT_DEFAULTS: Readonly<IUserApiKeyRateLimit> = Objec
   requestsPerDay: 1000,
 });
 
+/** Ceilings an MCP key (`explicitScopeOnly`) gets when minted without explicit ones: one per tools/call. */
+export const MCP_API_KEY_RATE_LIMIT_DEFAULTS: Readonly<IUserApiKeyRateLimit> = Object.freeze({
+  requestsPerMinute: 240,
+  requestsPerDay: 5000,
+});
+
 /**
  * White-label config for an embed key (epic #41), rendered by the widget serve
  * route. Writes are validated by EmbedBrandingSchema (schemas/embedKey.ts);

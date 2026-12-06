@@ -71,7 +71,9 @@ import {
   listAgentsContract,
   listDataLakesContract,
   listFunctionsContract,
+  API_KEY_RATE_LIMIT_DEFAULTS,
   MCP_API_KEY_DEFAULT_TTL_DAYS,
+  MCP_API_KEY_RATE_LIMIT_DEFAULTS,
   MCP_API_KEY_SCOPES,
   type ApiKeyExposureCeiling,
 } from '@bike4mind/common';
@@ -241,6 +243,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
     },
   });
   const [expirationDays, setExpirationDays] = useState<string>('never');
+  const [editedRateLimits, setEditedRateLimits] = useState({ requestsPerMinute: false, requestsPerDay: false });
 
   // Opti access can resolve after mount (entitlement fetch) or be revoked mid-session, so
   // re-seed the selection whenever the offered scopes change: a preset selection follows
@@ -283,6 +286,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
       },
     });
     setExpirationDays('never');
+    setEditedRateLimits({ requestsPerMinute: false, requestsPerDay: false });
   };
 
   const handleSubmit = () => {
@@ -301,9 +305,25 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
     : PRESETS.find(p => sameScopeSet(formData.scopes, scopeModel.presetScopes[p.id]))?.id;
   const isCustom = !activePreset && !functionsOnly && !mcpKey;
 
+  // Switching key kind moves each ceiling to the new kind's default, unless the user already changed it.
+  const swapRateDefaults = (
+    rateLimit: CreateUserApiKeyRequest['rateLimit'],
+    to: typeof API_KEY_RATE_LIMIT_DEFAULTS
+  ) => ({
+    requestsPerMinute: editedRateLimits.requestsPerMinute
+      ? (rateLimit?.requestsPerMinute ?? to.requestsPerMinute)
+      : to.requestsPerMinute,
+    requestsPerDay: editedRateLimits.requestsPerDay
+      ? (rateLimit?.requestsPerDay ?? to.requestsPerDay)
+      : to.requestsPerDay,
+  });
   const leaveMcp = (fd: CreateUserApiKeyRequest): CreateUserApiKeyRequest => {
+    if (!fd.explicitScopeOnly) return fd;
     const { explicitScopeOnly: _flag, exposureCeiling: _ceiling, ...rest } = fd;
-    return rest;
+    return {
+      ...rest,
+      rateLimit: swapRateDefaults(fd.rateLimit, API_KEY_RATE_LIMIT_DEFAULTS),
+    };
   };
   const applyPreset = (id: PresetId) =>
     setFormData(fd => ({ ...leaveMcp(fd), scopes: [...scopeModel.presetScopes[id]] }));
@@ -317,6 +337,8 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
       scopes: MCP_SCOPES.filter(scope => scopeModel.scopeValues.includes(scope)),
       explicitScopeOnly: true,
       exposureCeiling: 'private',
+      // An MCP key is charged once per tool call, so it starts with higher ceilings than an ordinary key.
+      rateLimit: swapRateDefaults(fd.rateLimit, MCP_API_KEY_RATE_LIMIT_DEFAULTS),
     }));
     setExpirationDays(String(MCP_API_KEY_DEFAULT_TTL_DAYS));
   };
@@ -613,10 +635,12 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                         <FormLabel className="project-api-keys-rate-limit-label">Requests per minute</FormLabel>
                         <Input
                           type="number"
+                          data-testid="api-key-rate-per-minute-input"
                           value={formData.rateLimit?.requestsPerMinute}
                           onChange={e => {
                             const val = parseInt(e.target.value);
                             if (!isNaN(val) && val >= 0) {
+                              setEditedRateLimits(edited => ({ ...edited, requestsPerMinute: true }));
                               setFormData({
                                 ...formData,
                                 rateLimit: { ...formData.rateLimit!, requestsPerMinute: val },
@@ -630,10 +654,12 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                         <FormLabel>Requests per day</FormLabel>
                         <Input
                           type="number"
+                          data-testid="api-key-rate-per-day-input"
                           value={formData.rateLimit?.requestsPerDay}
                           onChange={e => {
                             const val = parseInt(e.target.value);
                             if (!isNaN(val) && val >= 0) {
+                              setEditedRateLimits(edited => ({ ...edited, requestsPerDay: true }));
                               setFormData({
                                 ...formData,
                                 rateLimit: { ...formData.rateLimit!, requestsPerDay: val },

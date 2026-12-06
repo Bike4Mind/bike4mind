@@ -124,6 +124,19 @@ describe('ApiKeyUsageManager.logUsage', () => {
     expect(beginMock.mock.calls.at(-1)?.[0]).not.toHaveProperty('mcpClient');
   });
 
+  it('stamps mcpTool on both writers and omits it when absent', async () => {
+    const params = { ...baseParams, source: 'mcp' as const, ownerType: CreditHolderType.User } as const;
+    await ApiKeyUsageManager.logUsage({ ...params, mcpTool: 'whats_new' });
+    await ApiKeyUsageManager.beginCompletionUsage({ ...params, mcpTool: 'whats_new' });
+    expect(createMock).toHaveBeenCalledWith(expect.objectContaining({ mcpTool: 'whats_new' }));
+    expect(beginMock).toHaveBeenCalledWith(expect.objectContaining({ mcpTool: 'whats_new' }));
+
+    await ApiKeyUsageManager.logUsage(params);
+    await ApiKeyUsageManager.beginCompletionUsage(params);
+    expect(createMock.mock.calls.at(-1)?.[0]).not.toHaveProperty('mcpTool');
+    expect(beginMock.mock.calls.at(-1)?.[0]).not.toHaveProperty('mcpTool');
+  });
+
   it('drops a standing that has no app and stamps nothing for a personal key', async () => {
     await ApiKeyUsageManager.logUsage({
       ...baseParams,

@@ -21,3 +21,6 @@ export interface ToolContext {
 
 /** Hard ceiling per transport: a hosted request must return inside the platform timeout, stdio may wait longer. */
 export const WAIT_BUDGET_SECONDS = { http: 25, stdio: 900 } as const;
+
+/** Largest inline content a tool may send in one call, in bytes; the tools that take inline content enforce it. */
+export const MCP_INLINE_CONTENT_MAX_BYTES = 4 * 1024 * 1024;
