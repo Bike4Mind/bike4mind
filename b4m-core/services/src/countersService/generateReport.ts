@@ -15,6 +15,7 @@ const generateDailyReportSchema = z.object({
 type GenerateDailyReportParameters = z.infer<typeof generateDailyReportSchema>;
 
 interface GenerateDailyReportAdapters {
+  privacySubjectLimit?: number;
   db: {
     counterLogs: ICounterLogRepository;
   };
@@ -61,8 +62,21 @@ export async function generateDailyReport(
     userEmail: log.user?.email || '',
   }));
 
-  return {
-    ...data,
-    logs,
-  };
+  const privacySubjectIds =
+    adapters.privacySubjectLimit === undefined
+      ? undefined
+      : [
+          ...new Set([
+            ...(data.privacySubjectIds ?? []),
+            ...logs.map(log => log.userId),
+            ...data.userActivity.topUsers.map(user => user._id),
+          ]),
+        ];
+  if (
+    privacySubjectIds &&
+    (privacySubjectIds.some(id => typeof id !== 'string' || !id) ||
+      privacySubjectIds.length > adapters.privacySubjectLimit!)
+  )
+    throw new Error('Activity report subject provenance is incomplete or exceeds its limit');
+  return { ...data, logs, ...(privacySubjectIds && { privacySubjectIds: privacySubjectIds as string[] }) };
 }

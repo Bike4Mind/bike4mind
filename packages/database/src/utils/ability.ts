@@ -120,7 +120,7 @@ export function applyOrganizationShareableRules(
 }
 
 export function defineAbilitiesFor(user: IUserDocument | undefined) {
-  const { can: allow, build } = new AbilityBuilder(createMongoAbility);
+  const { can: allow, cannot: deny, build } = new AbilityBuilder(createMongoAbility);
 
   if (user) {
     /*
@@ -245,6 +245,7 @@ export function defineAbilitiesFor(user: IUserDocument | undefined) {
       allow(Permission.delete, Prompt);
     }
   }
+  deny(['read', 'update'], User, ['activityInsightsReportAdmissions']);
   return build({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- CASL framework requires any for dynamic constructor types
     detectSubjectType: item => item.constructor as ExtractSubjectType<any>,

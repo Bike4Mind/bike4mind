@@ -337,6 +337,7 @@ export const authHolders = {
     // Declared `ref: 'User'`, but `recordReferrals` stores the ids of the invites this user created.
     unrelatedPaths: ['regInvites', 'roleAssignmentVersion'],
     secretPaths: [
+      'activityInsightsReportAdmissions',
       'password',
       'personaLoginCodeHash',
       'mfa.totpSecret',
