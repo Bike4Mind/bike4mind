@@ -27,6 +27,81 @@ describe('createUniqueOAuthUser', () => {
     );
   });
 
+  it('replaces the default signup grant with an invite-sized one', async () => {
+    await createUniqueOAuthUser({
+      name: 'Pat',
+      baseUsername: 'pat',
+      email: 'pat@example.test',
+      oauthCredentials,
+      pendingFreeCredits: true,
+      inviteGrant: {
+        tags: ['partner'],
+        storageLimitOverride: 2000,
+        pendingCreditGrant: 250,
+        grantPackageId: 'pkg-1',
+        takesDefaultGrant: false,
+        pendingFreeCredits: true,
+      },
+    });
+
+    const doc = mockCreate.mock.calls[0][0];
+    expect(doc).not.toHaveProperty('signupGrant');
+    expect(doc).toMatchObject({
+      tags: ['partner', PENDING_FREE_CREDITS_TAG],
+      pendingCreditGrant: 250,
+      grantPackageId: 'pkg-1',
+      storageLimitOverride: 2000,
+      storageLimit: 2000,
+    });
+  });
+
+  it('keeps the default signup grant for an invite that sizes no amount', async () => {
+    await createUniqueOAuthUser({
+      name: 'Pat',
+      baseUsername: 'pat',
+      email: 'pat@example.test',
+      oauthCredentials,
+      pendingFreeCredits: true,
+      inviteGrant: {
+        tags: ['cohort'],
+        storageLimitOverride: null,
+        pendingCreditGrant: null,
+        grantPackageId: null,
+        takesDefaultGrant: true,
+        pendingFreeCredits: true,
+      },
+    });
+
+    const doc = mockCreate.mock.calls[0][0];
+    expect(doc.signupGrant).toBeDefined();
+    expect(doc.tags).toEqual(['cohort', PENDING_FREE_CREDITS_TAG]);
+    expect(doc).not.toHaveProperty('storageLimitOverride');
+    expect(doc).not.toHaveProperty('grantPackageId');
+  });
+
+  it('leaves the pending tag off a 0-credit package grant', async () => {
+    await createUniqueOAuthUser({
+      name: 'Pat',
+      baseUsername: 'pat',
+      email: 'pat@example.test',
+      oauthCredentials,
+      pendingFreeCredits: true,
+      inviteGrant: {
+        tags: [],
+        storageLimitOverride: null,
+        pendingCreditGrant: 0,
+        grantPackageId: 'pkg-1',
+        takesDefaultGrant: false,
+        pendingFreeCredits: false,
+      },
+    });
+
+    const doc = mockCreate.mock.calls[0][0];
+    expect(doc).not.toHaveProperty('tags');
+    expect(doc).not.toHaveProperty('signupGrant');
+    expect(doc.pendingCreditGrant).toBe(0);
+  });
+
   it('leaves email and verification unset when there is no email', async () => {
     await createUniqueOAuthUser({ name: 'Pat', baseUsername: 'pat', email: null, oauthCredentials });
 
