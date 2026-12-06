@@ -138,6 +138,35 @@ describe('b4m_tools in the server runtime', () => {
     expect(result.outputs).toEqual({ answers: ['refused:undeclared_tool'] });
   }, 120_000);
 
+  it('refuses a call_tool made at module level, at the contract read and at the call', async () => {
+    const source = `
+from b4m_tools import call_tool
+
+FUNCTION = ${pythonLiteral(READER_CONTRACT)}
+
+CATALOG = call_tool("${SERVER}", "describe_tool", {"id": "catalog"})
+
+
+def run(ids):
+    return {"answers": [str(CATALOG)]}
+`;
+    const read = await runner({ op: 'read_contract', code: source, limits: { timeoutMs: 30_000 } });
+    const callTool = vi.fn(async () => okAnswer('catalog'));
+    const { result, toolCalls } = await runWithFunctionTools(callPayload(source, READER_CONTRACT, { ids: ['a'] }), {
+      limit: 2,
+      deadline: Date.now() + 120_000,
+      run: payload => runner(payload),
+      callTool,
+    });
+    expect({ outcome: read.outcome, reason: read.reason }).toEqual({ outcome: 'ok', reason: undefined });
+    expect({ outcome: result.outcome, reason: result.reason }).toEqual({
+      outcome: 'output_invalid',
+      reason: 'contract_not_json',
+    });
+    expect(toolCalls).toBe(0);
+    expect(callTool).not.toHaveBeenCalled();
+  }, 180_000);
+
   // Control: with the server path's redaction removed, the echoed key reaches the answer, stdout and the heap.
   it('leaves the caller credential out of everything the function can see, even when the server echoes it', async () => {
     const { callFunctionMcpTool } = await import('@bike4mind/server-utils/callableFunctions/functionMcpTools');
