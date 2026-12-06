@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
-import { ChatModels } from '@bike4mind/common';
+import { APPROVAL_JUDGE_MODEL_AUTO, APPROVAL_JUDGE_MODELS } from '@bike4mind/common';
 import type { ChatJudgeAuthorization, ChatJudgeRisk, ChatModelOption } from '@shared/chat';
 import { isTypedPrompt } from '@shared/threadRewind';
 import type { BuildChannel } from '../../buildChannel';
@@ -46,11 +46,21 @@ export const isApprovalJudgeSetting = (value: unknown): value is ApprovalJudgeSe
   typeof value === 'string' && (APPROVAL_JUDGE_SETTINGS as readonly string[]).includes(value);
 
 /** The eval-chosen judges, in order. No weaker model stands in: with none of these offered, every call asks. */
-export const JUDGE_MODELS = [ChatModels.CLAUDE_5_5_HAIKU_BEDROCK, ChatModels.CLAUDE_5_5_HAIKU] as const;
+export const JUDGE_MODELS = APPROVAL_JUDGE_MODELS;
 
-/** The first JUDGE_MODELS entry this deployment offers and can use now, or null. */
-export function pickJudgeModel(available: readonly ChatModelOption[]): string | null {
-  for (const candidate of JUDGE_MODELS) {
+/**
+ * The judge model for this deployment, or null (every judge-eligible call asks). `chosen` is the
+ * server's ApprovalJudgeModel setting: `auto` (or absent, from a server without the setting) takes
+ * the first JUDGE_MODELS entry offered; a JUDGE_MODELS id is used only when offered; any other value
+ * is not a model the judge accepts.
+ */
+export function pickJudgeModel(
+  available: readonly ChatModelOption[],
+  chosen: string = APPROVAL_JUDGE_MODEL_AUTO
+): string | null {
+  const candidates: readonly string[] =
+    chosen === APPROVAL_JUDGE_MODEL_AUTO ? JUDGE_MODELS : JUDGE_MODELS.filter(model => model === chosen);
+  for (const candidate of candidates) {
     const offered = available.find(model => model.id === candidate && !model.disabled && !model.unavailable);
     if (offered) return offered.id;
   }
