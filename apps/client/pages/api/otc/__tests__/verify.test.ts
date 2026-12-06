@@ -20,6 +20,15 @@ import { signupCreditsForEmail } from '@bike4mind/server-utils/lib/entitlements/
 import { secretUserFields, expectSelfUserStripped } from '@server/auth/__tests__/sessionUserSecrets';
 
 const mockConsumeLanding = vi.hoisted(() => vi.fn(async (_id: string): Promise<string | null> => null));
+const { mockResolveSecondFactor } = vi.hoisted(() => ({ mockResolveSecondFactor: vi.fn() }));
+vi.mock('@server/auth/signInSecondFactor', async importOriginal => {
+  const actual = await importOriginal<typeof import('@server/auth/signInSecondFactor')>();
+  mockResolveSecondFactor.mockImplementation(actual.resolveSecondFactor);
+  return {
+    ...actual,
+    resolveSecondFactor: (...a: Parameters<typeof actual.resolveSecondFactor>) => mockResolveSecondFactor(...a),
+  };
+});
 vi.mock('@server/auth/firstLandingPath', () => ({ consumeFirstLandingPath: mockConsumeLanding }));
 
 const { refreshSignupRiskScore } = vi.hoisted(() => ({ refreshSignupRiskScore: vi.fn(async () => undefined) }));
@@ -1415,6 +1424,21 @@ describe('/api/otc/verify - existing user verification and pending free credits'
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData().firstLandingPath).toBe('/some/route');
     expect(mockConsumeLanding).toHaveBeenCalledWith('u-existing');
+  });
+
+  it.each([
+    ['challenge', { kind: 'challenge', mfaToken: 'pending-tok', passkeyAvailable: false }, { mfaRequired: true }],
+    ['enroll', { kind: 'enroll', mfaToken: 'pending-tok' }, { mfaSetupRequired: true }],
+  ])('leaves the landing for the full session when the existing user hits an MFA %s', async (_n, outcome, body) => {
+    mockFindByEmail.mockResolvedValue(pendingUser({ emailVerified: true, tags: ['Customer'] }));
+    mockResolveSecondFactor.mockResolvedValueOnce(outcome as never);
+
+    const { req, res } = makeReqRes(NON_DOMAIN_EMAIL);
+    await handler(req, res);
+
+    expect(res._getJSONData()).toMatchObject(body);
+    expect(res._getJSONData().firstLandingPath).toBeUndefined();
+    expect(mockConsumeLanding).not.toHaveBeenCalled();
   });
 
   it('returns a null landing when none was stamped', async () => {

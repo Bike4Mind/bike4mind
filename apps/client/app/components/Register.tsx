@@ -100,13 +100,18 @@ const Register: React.FC = () => {
   // MFA state - the verify call can come back as a LOGIN when the email already has an
   // account (the user forgot they registered, or a prior attempt created it), and that
   // login can demand MFA. Mirrors MultiStepLogin.
-  // The one-time landing the sign-in response carried; read by the redirect effect below.
-  const firstLandingPathRef = useRef<string | null>(null);
+  const hasRedirectedRef = useRef(false);
   const mfaChallenge = useMfaChallenge({
-    // Setting currentUser triggers the redirect effect.
+    // Navigate before setCurrentUser's root swap remounts this page and drops any local state.
     onComplete: ({ user }) => {
-      firstLandingPathRef.current = user.firstLandingPath ?? null;
+      hasRedirectedRef.current = true;
       setCurrentUser(user);
+      const searchParams = new URLSearchParams(window.location.search);
+      applyRedirect(
+        router.history,
+        resolveSignInRedirect(searchParams.get('redirectTo'), user.firstLandingPath ?? null),
+        '/'
+      );
     },
     onCancel: mode => {
       // The nonce behind the held pendingToken was consumed by the submit that raised the MFA
@@ -153,8 +158,6 @@ const Register: React.FC = () => {
   const usernameField = register('username');
   const usernameShowError = usernameBlurred && !usernameFocused && !!errors.username;
 
-  const hasRedirectedRef = useRef(false);
-
   const { data: publicConfig, isLoading: isPublicConfigLoading } = usePublicConfig();
   // Only an explicit true opens registration; a failed or partial config request counts as closed.
   const registrationClosed = !isPublicConfigLoading && publicConfig?.allowOpenRegistration !== true;
@@ -163,12 +166,7 @@ const Register: React.FC = () => {
     if (currentUser && !hasRedirectedRef.current) {
       hasRedirectedRef.current = true;
       const searchParams = new URLSearchParams(window.location.search);
-      applyRedirect(
-        router.history,
-        resolveSignInRedirect(searchParams.get('redirectTo'), firstLandingPathRef.current),
-        '/',
-        true
-      );
+      applyRedirect(router.history, resolveSignInRedirect(searchParams.get('redirectTo'), null), '/', true);
     }
   }, [currentUser, router]);
 
@@ -329,7 +327,6 @@ const Register: React.FC = () => {
       const registeredUser = user as Parameters<typeof setCurrentUser>[0];
       const firstLandingPath =
         typeof registeredUser?.firstLandingPath === 'string' ? registeredUser.firstLandingPath : null;
-      firstLandingPathRef.current = firstLandingPath;
       if (result.user) {
         // Ad-conversion signal (GA4 sign_up + Reddit SignUp). Fires exactly once per
         // created account, before the auth-state swap below unmounts the component.
@@ -341,6 +338,7 @@ const Register: React.FC = () => {
       }
 
       useAccessToken.getState().setVerifiedSession(accessToken);
+      hasRedirectedRef.current = true;
       setCurrentUser(registeredUser);
       if (result.user) {
         logEvent({ type: FirstRunEvents.POLICIES_ACCEPTED, metadata: { path: 'registration' } });

@@ -135,13 +135,19 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
   const redirectProduct = useRedirectProduct();
   // Non-null once sign-in is refused for an admin suspension; the stored reason category ('' if unknown).
   const [suspendedCategory, setSuspendedCategory] = useState<string | null>(null);
-  // The one-time landing the sign-in response carried; read by the logged-in redirect effect below.
-  const firstLandingPathRef = useRef<string | null>(null);
+  // Set once a sign-in handler has navigated, so the logged-in effect does not navigate again without the landing.
+  const signInNavigatedRef = useRef(false);
   const mfaChallenge = useMfaChallenge({
     allowRememberDevice: publicConfig?.allowTrustedDevices ?? false,
+    // Navigate before setCurrentUser's root swap remounts this page and drops any local state.
     onComplete: ({ user }) => {
-      firstLandingPathRef.current = user.firstLandingPath ?? null;
+      signInNavigatedRef.current = true;
       setCurrentUser(user);
+      const searchParams = new URLSearchParams(window.location.search);
+      applyRedirect(
+        router.history,
+        resolveSignInRedirect(searchParams.get('redirectTo'), user.firstLandingPath ?? null)
+      );
     },
     onCancel: mode => {
       // The nonce behind the held pendingToken was consumed by the submit that raised the MFA
@@ -187,14 +193,9 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
 
   // Redirect if already logged in
   useEffect(() => {
-    if (isLoggedIn) {
+    if (isLoggedIn && !signInNavigatedRef.current) {
       const searchParams = new URLSearchParams(window.location.search);
-      applyRedirect(
-        router.history,
-        resolveSignInRedirect(searchParams.get('redirectTo'), firstLandingPathRef.current),
-        '/new',
-        true
-      );
+      applyRedirect(router.history, resolveSignInRedirect(searchParams.get('redirectTo'), null), '/new', true);
     }
   }, [isLoggedIn, router]);
 
@@ -415,7 +416,7 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
     resetSessionBootstrap();
     useAccessToken.getState().setVerifiedSession(user.accessToken);
     const firstLandingPath = typeof user.firstLandingPath === 'string' ? user.firstLandingPath : null;
-    firstLandingPathRef.current = firstLandingPath;
+    signInNavigatedRef.current = true;
     setCurrentUser(user as unknown as Parameters<typeof setCurrentUser>[0]);
     const searchParams = new URLSearchParams(window.location.search);
     applyRedirect(router.history, resolveSignInRedirect(searchParams.get('redirectTo'), firstLandingPath));

@@ -120,6 +120,7 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('sonner', () => ({ toast: mocks.toast }));
 
+import { applyRedirect } from '@client/app/utils/authRedirect';
 import Register from './Register';
 import en from '@client/app/locales/en.json';
 
@@ -486,6 +487,24 @@ describe('Register - second-factor handoff', () => {
     mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1' } });
 
     expect(mocks.setCurrentUser).toHaveBeenCalledWith({ id: 'u1' });
+  });
+
+  it('navigates to the first landing from the completed challenge', () => {
+    renderRegister();
+
+    mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1', firstLandingPath: '/some/route' } });
+
+    expect(applyRedirect).toHaveBeenCalledWith(expect.anything(), '/some/route', '/');
+  });
+
+  it('lets an explicit redirectTo win over the first landing after the challenge', () => {
+    window.history.replaceState(null, '', '/register?redirectTo=%2Fprojects%2Fp1');
+    renderRegister();
+
+    mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1', firstLandingPath: '/some/route' } });
+
+    expect(applyRedirect).toHaveBeenCalledWith(expect.anything(), '/projects/p1', '/');
+    window.history.replaceState(null, '', '/');
   });
 
   it.each([

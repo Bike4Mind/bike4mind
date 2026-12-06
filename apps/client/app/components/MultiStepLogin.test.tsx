@@ -1080,6 +1080,24 @@ describe('MultiStepLogin - second-factor handoff', () => {
     expect(mocks.setCurrentUser).toHaveBeenCalledWith({ id: 'u1' });
   });
 
+  it('navigates to the first landing from the completed challenge', () => {
+    renderLogin();
+
+    mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1', firstLandingPath: '/some/route' } });
+
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/some/route');
+  });
+
+  it('lets an explicit redirectTo win over the first landing after the challenge', () => {
+    window.history.replaceState({}, '', '/login?redirectTo=%2Fprojects%2Fp1');
+    renderLogin();
+
+    mocks.mfa.options!.onComplete({ accessToken: 'full', user: { id: 'u1', firstLandingPath: '/some/route' } });
+
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), '/projects/p1');
+    window.history.replaceState({}, '', '/');
+  });
+
   it.each([
     ['verify', 'error'],
     ['setup', 'info'],
