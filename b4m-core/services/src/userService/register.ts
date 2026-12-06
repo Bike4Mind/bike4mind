@@ -209,6 +209,7 @@ export const registerUser = async (
   let storageLimitOverride: number | null = null;
   let pendingCreditGrant: number | null = null;
   let takesDefaultGrant = false;
+  let firstLandingPath: string | null = null;
   const isReferralInvite = resolvedInvite?.isReferral ?? false;
 
   if (resolvedInvite) {
@@ -225,6 +226,7 @@ export const registerUser = async (
     storageLimitOverride = grant.storageLimitOverride;
     pendingCreditGrant = grant.pendingCreditGrant;
     takesDefaultGrant = grant.takesDefaultGrant;
+    firstLandingPath = grant.landingPath;
   } else {
     // No invite code - only permitted when open registration is enabled or invite check is skipped
     // (e.g., OTC registration where email ownership is already verified).
@@ -301,6 +303,7 @@ export const registerUser = async (
     currentCredits: 0,
     pendingCreditGrant,
     ...(packageGrantsCredits ? { grantPackageId: grantPackage!.id } : {}),
+    ...(firstLandingPath ? { firstLandingPath } : {}),
     ...(signupMeta ? { signupMeta } : {}),
     ...(referralGrant ? { signupGrant: referralGrant } : {}),
     level: 'DemoUser',
