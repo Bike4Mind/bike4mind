@@ -171,7 +171,7 @@ describe('buildAtomFeed', () => {
         input([detail(1, [{}, {}]), detail(2, [{}], { url: null, body: 'x', publishedAt: '2026-11-25T00:00:00Z' })])
       )
     );
-    const ids = [...doc.getElementsByTagName('entry')].map(
+    const ids = Array.from(doc.getElementsByTagName('entry')).map(
       entry => entry.getElementsByTagName('id')[0].textContent ?? ''
     );
     expect(ids).toHaveLength(4);
@@ -226,7 +226,7 @@ describe('buildRssFeed', () => {
     const doc = parseXml(
       buildRssFeed(input([detail(7, [{ id: 'u0000001' }, { id: 'u0000002', at: '2026-11-23T19:30:00Z' }])]))
     );
-    const guids = [...doc.getElementsByTagName('guid')];
+    const guids = Array.from(doc.getElementsByTagName('guid'));
     expect(guids.map(guid => guid.textContent)).toEqual([`${link(7)}#u0000002`, `${link(7)}#u0000001`]);
     expect(guids.every(guid => guid.getAttribute('isPermaLink') === 'false')).toBe(true);
     const item = doc.getElementsByTagName('item')[0];
