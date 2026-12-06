@@ -1,6 +1,7 @@
 {
   "extends": "@tsconfig/node24/tsconfig.json",
   "compilerOptions": {
+    "types": ["node"],
     "target": "es2023",
     "lib": ["es2023"],
     "module": "esnext",
