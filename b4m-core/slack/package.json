@@ -61,7 +61,7 @@
     "@types/mdast": "^4.0.4",
     "mongoose": "^8.24.7",
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   },
   "peerDependencies": {
