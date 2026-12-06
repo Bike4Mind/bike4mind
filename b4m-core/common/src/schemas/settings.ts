@@ -445,6 +445,7 @@ export const SettingKeySchema = z.enum([
   'statusPagePublicEnabled',
   'statusPageVendorFeedsEnabled',
   'statusPageSyntheticLlmEnabled',
+  'remoteAccessEnabled',
   'CSMandCTAFlag',
   'showDesktopAppPromo',
   'SystemFiles',
@@ -2982,6 +2983,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'statusPagePublicEnabled', order: 5 },
       { key: 'statusPageVendorFeedsEnabled', order: 6 },
       { key: 'statusPageSyntheticLlmEnabled', order: 7 },
+      { key: 'remoteAccessEnabled', order: 8 },
     ],
   },
   REGISTRATION: {
@@ -5336,6 +5338,17 @@ export const settingsMap = {
     category: 'Admin',
     group: API_SERVICE_GROUPS.ADMIN.id,
     order: 4,
+  }),
+  remoteAccessEnabled: makeBooleanSetting({
+    key: 'remoteAccessEnabled',
+    name: 'Remote Access Relay',
+    defaultValue: false,
+    description:
+      'Whether relay tickets are issued, so machines and devices can reach each other through the relay. ' +
+      'Turning it off stops new tickets; connected sockets end at their next re-ticket (within 25 minutes).',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 8,
   }),
   statusPagePublicEnabled: makeBooleanSetting({
     key: 'statusPagePublicEnabled',
