@@ -4,6 +4,8 @@ import {
   installScript,
   isUsableNodePath,
   launcherScript,
+  pruneScript,
+  uninstallScript,
   type InstallScriptInput,
 } from './remoteScripts';
 
@@ -62,6 +64,42 @@ describe('activateScript', () => {
 
   it('refuses a version that is not one', () => {
     expect(() => activateScript({ ...locked, version: '1.2.3.tmp' })).toThrow();
+  });
+});
+
+describe('pruneScript', () => {
+  const locked = { version: '1.2.3', nodePath: '/usr/local/bin/node', token: '0123456789abcdef' };
+
+  it("keeps the named version and the running daemon's, without switching the launcher", () => {
+    const script = pruneScript(locked);
+    expect(script).toContain("V='1.2.3'");
+    expect(script).toContain('if [ "$name" = "$V" ] || [ "$name" = "$running" ]; then continue; fi');
+    expect(script).not.toContain('phase activating');
+    expect(script).not.toContain('B4M_PAYLOAD_END');
+  });
+
+  it.each<[string, Partial<typeof locked>]>([
+    ['a version that is not one', { version: '1.2.3.tmp' }],
+    ['a short token', { token: 'abc' }],
+  ])('refuses %s', (_name, overrides) => {
+    expect(() => pruneScript({ ...locked, ...overrides })).toThrow();
+  });
+});
+
+describe('uninstallScript', () => {
+  it('takes the lock with the checked token and needs no version or Node.js', () => {
+    const script = uninstallScript({ token: '0123456789abcdef' });
+    expect(script).toContain("TOKEN='0123456789abcdef'");
+    expect(script).not.toMatch(/^(V|NODE)=/m);
+    expect(script).not.toContain('mkdir -p');
+    expect(script).toContain('phase removed');
+  });
+
+  it.each([
+    ['a short token', { token: 'abc' }],
+    ['a negative lock wait', { token: '0123456789abcdef', lockWaitSeconds: -1 }],
+  ])('refuses %s', (_name, input) => {
+    expect(() => uninstallScript(input)).toThrow();
   });
 });
 

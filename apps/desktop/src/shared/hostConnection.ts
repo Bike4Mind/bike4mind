@@ -180,6 +180,8 @@ export type HostInstallFailure = { kind: HostInstallFailureKind; detail: string;
  * the uploaded build, `activating` it, `restarting` (stopping the old daemon and reconnecting,
  * only when one ran), then `done`, `failed`, or `confirmationRequired` for an update that stopped
  * because work is running (nothing changed; the user decides whether to stop that work).
+ * An uninstall reports `probing`, `stopping` (the daemon is stopped and the install removed), then
+ * `removed`, `failed` or `confirmationRequired`.
  */
 export type HostInstallProgress =
   | { phase: 'preparing' }
@@ -190,7 +192,9 @@ export type HostInstallProgress =
   | { phase: 'restarting' }
   | { phase: 'done'; version: string }
   | { phase: 'failed'; failure: HostInstallFailure }
-  | { phase: 'confirmationRequired' };
+  | { phase: 'confirmationRequired' }
+  | { phase: 'stopping' }
+  | { phase: 'removed' };
 
 /**
  * One step of an install or update. `attempt` numbers the installs and updates main runs, rising for
@@ -201,7 +205,7 @@ export type HostInstallProgressEvent = {
   hostId: string;
   attempt: number;
   startedBy: 'user' | 'app';
-  kind: 'install' | 'update';
+  kind: 'install' | 'update' | 'uninstall';
   progress: HostInstallProgress;
 };
 
@@ -232,9 +236,22 @@ export type HostInstallResult =
   | { status: 'failed'; failure: HostInstallFailure };
 
 /**
- * Installing and updating the host program on a remote machine over SSH. Both resolve, never
- * reject, for a registered remote host; progress arrives through `onInstallProgress` meanwhile.
- * One install or update runs per host at a time; a second call waits for the first.
+ * `uninstalled`: the host program is gone from the machine and the host from this Desktop.
+ * `confirmationRequired`: its daemon has work running; nothing changed. `failed`: the host stays,
+ * disconnected unless the failure came before the daemon was touched (e.g. the probe could not
+ * reach the machine). When the daemon would not stop or the removal failed, the detail names a
+ * command that does it by hand.
+ */
+export type HostUninstallResult =
+  | { status: 'uninstalled' }
+  | { status: 'confirmationRequired'; work: HostRunningWork }
+  | { status: 'failed'; failure: HostInstallFailure };
+
+/**
+ * Installing, updating and uninstalling the host program on a remote machine over SSH. Each
+ * resolves, never rejects, for a registered remote host with an SSH alias; progress arrives through
+ * `onInstallProgress` meanwhile. One operation runs per host at a time; a second call waits for
+ * the first.
  */
 export type HostInstallApi = {
   /**
@@ -245,6 +262,11 @@ export type HostInstallApi = {
   install(hostId: string): Promise<HostInstallResult>;
   /** Installs this Desktop's version over another one; see HostUpdateOptions for running work. */
   update(hostId: string, options: HostUpdateOptions): Promise<HostInstallResult>;
+  /**
+   * Stops the host program and removes it, its data and its sign-in from the machine, then removes
+   * the host and its saved host key from this Desktop. `force` as for `update`.
+   */
+  uninstall(hostId: string, options: HostUpdateOptions): Promise<HostUninstallResult>;
   /**
    * Install and update steps as they happen. Also sends, once, main's snapshot of where each host's
    * operation stands now (`onSnapshot`): the latest step of each one that has not finished, a

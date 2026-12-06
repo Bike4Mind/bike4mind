@@ -6,8 +6,14 @@ import Typography from '@mui/joy/Typography';
 import type { HostEntry, HostInstallFailure, HostInstallProgress } from '@shared/hostConnection';
 import type { HostConnectFailure } from '@shared/hostProtocol';
 import { sshRouteCommand, type SshHostRoute } from '@shared/sshTarget';
-import { failureMessage, failureNextStep, failureTitle, type HostTone } from '../host/hostPresentation';
-import type { HostOperation } from '../host/hostOperations';
+import {
+  failureMessage,
+  failureNextStep,
+  failureTitle,
+  type HostTone,
+  UNINSTALL_FAILED_TITLE,
+} from '../host/hostPresentation';
+import { OPERATION_LABEL, type HostOperation } from '../host/hostOperations';
 import { CopyMessageButton } from './CopyMessageButton';
 
 const DOT_COLOR: Record<HostTone, string> = {
@@ -41,9 +47,12 @@ export function HostErrorDetail({
   hostKind = 'remote',
   route,
   testId,
+  title,
 }: {
   failure: HostConnectFailure | HostInstallFailure;
   hostKind?: HostEntry['kind'];
+  /** Replaces failureTitle's, for a failure whose kind alone does not say what was attempted. */
+  title?: string;
   /** How the machine is reached; its ssh command is offered to reproduce the failure. */
   route: SshHostRoute | null;
   testId: string;
@@ -53,7 +62,7 @@ export function HostErrorDetail({
   return (
     <Sheet variant="soft" color="danger" sx={{ borderRadius: 'sm', p: 1.25 }} data-testid={testId}>
       <Typography level="title-sm" data-testid={`${testId}-title`}>
-        {failureTitle(failure, hostKind)}
+        {title ?? failureTitle(failure, hostKind)}
       </Typography>
       <Typography
         level="body-xs"
@@ -82,7 +91,7 @@ export function HostErrorDetail({
 }
 
 const PHASE_LABEL: Record<
-  Exclude<HostInstallProgress['phase'], 'uploading' | 'done' | 'failed' | 'confirmationRequired'>,
+  Exclude<HostInstallProgress['phase'], 'uploading' | 'done' | 'failed' | 'confirmationRequired' | 'removed'>,
   string
 > = {
   preparing: 'Preparing',
@@ -90,6 +99,7 @@ const PHASE_LABEL: Record<
   verifying: 'Verifying the upload',
   activating: 'Switching to the new version',
   restarting: 'Restarting the host',
+  stopping: 'Stopping and removing the host',
 };
 
 function progressView(progress: HostInstallProgress | null): { text: string; value?: number } {
@@ -98,7 +108,12 @@ function progressView(progress: HostInstallProgress | null): { text: string; val
     const value = progress.totalBytes > 0 ? Math.round((progress.sentBytes / progress.totalBytes) * 100) : undefined;
     return { text: 'Uploading', ...(value === undefined ? {} : { value }) };
   }
-  if (progress.phase === 'done' || progress.phase === 'failed' || progress.phase === 'confirmationRequired') {
+  if (
+    progress.phase === 'done' ||
+    progress.phase === 'failed' ||
+    progress.phase === 'confirmationRequired' ||
+    progress.phase === 'removed'
+  ) {
     return { text: 'Finishing' };
   }
   return { text: PHASE_LABEL[progress.phase] };
@@ -121,18 +136,30 @@ export function HostOperationNotice({
     return (
       <Stack spacing={0.5} data-testid={`${testId}-progress`}>
         <Typography level="body-xs">
-          {operation.kind === 'install' ? 'Installing' : 'Updating'}: {text}
+          {OPERATION_LABEL[operation.kind].running}: {text}
         </Typography>
         <LinearProgress
           determinate={value !== undefined}
           value={value ?? 0}
           size="sm"
-          aria-label={`${operation.kind === 'install' ? 'Install' : 'Update'} progress`}
+          aria-label={`${OPERATION_LABEL[operation.kind].noun} progress`}
         />
       </Stack>
     );
   }
   if (operation.status === 'failed')
-    return <HostErrorDetail failure={operation.failure} hostKind={hostKind} route={route} testId={testId} />;
+    return (
+      <HostErrorDetail
+        failure={operation.failure}
+        hostKind={hostKind}
+        route={route}
+        testId={testId}
+        title={
+          operation.kind === 'uninstall' && operation.failure.kind === 'installFailed'
+            ? UNINSTALL_FAILED_TITLE
+            : undefined
+        }
+      />
+    );
   return null;
 }

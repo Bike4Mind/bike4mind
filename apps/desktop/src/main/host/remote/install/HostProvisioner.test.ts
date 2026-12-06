@@ -38,10 +38,14 @@ function setup(probe: HostProbe, options: { consent?: boolean; work?: HostRunnin
     install: vi.fn(async () => undefined),
     activate: vi.fn(async () => undefined),
     stopDaemon: vi.fn(async () => undefined),
+    pruneVersions: vi.fn(async () => undefined),
+    uninstall: vi.fn(async (): Promise<void> => undefined),
   };
   const consent = { value: options.consent ?? false };
   const progress: HostInstallProgressEvent[] = [];
   const reconnect = vi.fn();
+  const disconnect = vi.fn();
+  const forget = vi.fn(async (): Promise<void> => undefined);
   const runningWork = vi.fn(async () => options.work ?? { kind: 'sessions' as const, sessions: [] });
   const settings: HostProvisionerOptions = {
     installer,
@@ -54,13 +58,15 @@ function setup(probe: HostProbe, options: { consent?: boolean; work?: HostRunnin
       },
     },
     reconnect,
+    disconnect,
+    forget,
     runningWork,
     onProgress: event => progress.push(event),
     log: () => undefined,
   };
   const provisioner = new HostProvisioner(settings);
   const phases = () => progress.map(event => event.progress.phase);
-  return { provisioner, installer, consent, reconnect, runningWork, phases };
+  return { provisioner, installer, consent, reconnect, disconnect, forget, runningWork, progress, phases };
 }
 
 describe('HostProvisioner.beforeConnect', () => {
@@ -351,6 +357,36 @@ describe('HostProvisioner.install and update', () => {
     expect(phases()).toEqual(['preparing', 'probing', 'restarting', 'done']);
   });
 
+  it("prunes the old daemon's version once the restart has stopped it, before reconnecting", async () => {
+    const { provisioner, installer, reconnect } = setup(machine({ daemon: { state: 'running', version: '1.0.0' } }));
+    await provisioner.update('h1', { force: false });
+    expect(installer.pruneVersions).toHaveBeenCalledWith('box', VERSION, expect.anything());
+    const order = (mock: { mock: { invocationCallOrder: number[] } }) => mock.mock.invocationCallOrder[0];
+    expect(order(installer.stopDaemon)).toBeLessThan(order(installer.pruneVersions));
+    expect(order(installer.pruneVersions)).toBeLessThan(order(reconnect));
+  });
+
+  it('still reports the update installed when pruning fails', async () => {
+    const { provisioner, installer, reconnect, phases } = setup(
+      machine({ daemon: { state: 'running', version: '1.0.0' } })
+    );
+    installer.pruneVersions.mockRejectedValueOnce(new Error('ssh dropped'));
+    await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
+      status: 'installed',
+      version: VERSION,
+      restarted: true,
+    });
+    expect(phases()).toEqual(['preparing', 'probing', 'restarting', 'done']);
+    expect(reconnect).toHaveBeenCalledWith('h1');
+  });
+
+  it('does not prune separately when no restart was needed', async () => {
+    const { provisioner, installer } = setup(machine(), { consent: true });
+    await provisioner.install('h1');
+    expect(installer.install).toHaveBeenCalled();
+    expect(installer.pruneVersions).not.toHaveBeenCalled();
+  });
+
   it('interrupts running work only with force, without asking again', async () => {
     const { provisioner, installer, runningWork } = setup(machine({ daemon: { state: 'running', version: '1.0.0' } }), {
       work: BUSY,
@@ -522,6 +558,94 @@ describe('HostProvisioner.install and update', () => {
     await expect(connect).resolves.toBeUndefined();
     // The install left the host ready, so the connection needed no probe of its own.
     expect(installer.probe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('HostProvisioner.uninstall', () => {
+  const running = machine({ daemon: { state: 'running', version: '1.0.0' } });
+
+  it('disconnects, removes the install, then forgets the host, in that order', async () => {
+    const { provisioner, installer, disconnect, forget, progress, phases } = setup(running);
+    await expect(provisioner.uninstall('h1', { force: false })).resolves.toEqual({ status: 'uninstalled' });
+    expect(installer.uninstall).toHaveBeenCalledWith('box');
+    const order = (mock: { mock: { invocationCallOrder: number[] } }) => mock.mock.invocationCallOrder[0];
+    expect(order(disconnect)).toBeLessThan(order(installer.uninstall));
+    expect(order(installer.uninstall)).toBeLessThan(order(forget));
+    expect(forget).toHaveBeenCalledTimes(1);
+    expect(forget).toHaveBeenCalledWith('h1');
+    expect(phases()).toEqual(['probing', 'stopping', 'removed']);
+    expect(progress.every(event => event.kind === 'uninstall' && event.startedBy === 'user')).toBe(true);
+  });
+
+  it('asks before stopping a daemon with work running, and force skips the question', async () => {
+    const { provisioner, installer, disconnect, forget, runningWork } = setup(running, { work: BUSY });
+    await expect(provisioner.uninstall('h1', { force: false })).resolves.toEqual({
+      status: 'confirmationRequired',
+      work: BUSY,
+    });
+    expect(disconnect).not.toHaveBeenCalled();
+    expect(installer.uninstall).not.toHaveBeenCalled();
+    expect(forget).not.toHaveBeenCalled();
+
+    runningWork.mockClear();
+    await expect(provisioner.uninstall('h1', { force: true })).resolves.toEqual({ status: 'uninstalled' });
+    expect(runningWork).not.toHaveBeenCalled();
+  });
+
+  it('asks when the daemon cannot list its work', async () => {
+    const { provisioner, installer } = setup(machine({ daemon: { state: 'unknown' } }), { work: { kind: 'unknown' } });
+    await expect(provisioner.uninstall('h1', { force: false })).resolves.toMatchObject({
+      status: 'confirmationRequired',
+    });
+    expect(installer.uninstall).not.toHaveBeenCalled();
+  });
+
+  it('does not ask when no daemon runs', async () => {
+    const { provisioner, runningWork } = setup(machine(), { work: BUSY });
+    await expect(provisioner.uninstall('h1', { force: false })).resolves.toEqual({ status: 'uninstalled' });
+    expect(runningWork).not.toHaveBeenCalled();
+  });
+
+  it('keeps the host when the machine cannot be reached', async () => {
+    const { provisioner, installer, disconnect, forget, phases } = setup(running);
+    const failure = { kind: 'sshFailed' as const, detail: 'ssh: connect to host box: refused', stderrTail: '' };
+    installer.probe.mockRejectedValueOnce(new HostInstallError(failure));
+    await expect(provisioner.uninstall('h1', { force: false })).resolves.toEqual({ status: 'failed', failure });
+    expect(disconnect).not.toHaveBeenCalled();
+    expect(forget).not.toHaveBeenCalled();
+    expect(phases()).toEqual(['probing', 'failed']);
+  });
+
+  it('never forgets the host when removing the install fails', async () => {
+    const { provisioner, installer, disconnect, forget } = setup(running);
+    const failure = { kind: 'installFailed' as const, detail: 'could not stop', stderrTail: '' };
+    installer.uninstall.mockRejectedValueOnce(new HostInstallError(failure));
+    await expect(provisioner.uninstall('h1', { force: false })).resolves.toEqual({ status: 'failed', failure });
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(forget).not.toHaveBeenCalled();
+  });
+
+  it('runs after a connection check in flight for the same host', async () => {
+    const { provisioner, installer } = setup(machine({ launcher: { state: 'works', version: VERSION } }));
+    let release: () => void = () => undefined;
+    installer.probe.mockImplementationOnce(
+      () => new Promise<HostProbe>(resolve => (release = () => resolve(machine())))
+    );
+    const connect = provisioner.beforeConnect('h1', 'box');
+    await vi.waitFor(() => expect(installer.probe).toHaveBeenCalledTimes(1));
+    const uninstall = provisioner.uninstall('h1', { force: false });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(installer.uninstall).not.toHaveBeenCalled();
+
+    release();
+    await connect.catch(() => undefined);
+    await expect(uninstall).resolves.toEqual({ status: 'uninstalled' });
+  });
+
+  it('rejects for a host it has no alias for', async () => {
+    const { provisioner, installer } = setup(machine());
+    await expect(provisioner.uninstall('nope', { force: false })).rejects.toThrow(/no SSH alias/);
+    expect(installer.probe).not.toHaveBeenCalled();
   });
 });
 
