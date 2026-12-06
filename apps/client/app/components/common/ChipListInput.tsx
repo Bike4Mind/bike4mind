@@ -51,10 +51,11 @@ export const ChipListInput: React.FC<ChipListInputProps> = ({
       const notes: string[] = [];
       for (const raw of raws) {
         const entry = (normalize ? normalize(raw) : raw.trim())?.trim();
-        if (entry && !next.includes(entry)) next.push(entry);
-        else if (!entry && raw.trim()) dropped.push(raw.trim());
-        const note = entry && adjustedMessage?.(raw.trim(), entry);
-        if (note) notes.push(note);
+        if (entry && !next.includes(entry)) {
+          next.push(entry);
+          const note = adjustedMessage?.(raw.trim(), entry);
+          if (note) notes.push(note);
+        } else if (!entry && raw.trim()) dropped.push(raw.trim());
       }
       setRejected(dropped);
       setAdjusted(notes);

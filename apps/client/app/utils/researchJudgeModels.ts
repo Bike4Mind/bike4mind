@@ -42,3 +42,16 @@ export function researchDefaultModelLabel(
   const defaultModel = models.find(model => model.id === defaultModelId);
   return defaultModel ? `Default (${defaultModel.name})` : 'Default';
 }
+
+/**
+ * The judge a config with no model runs on. Mirrors runLakeResearch's offered() fallback: the admin
+ * default only when the catalog offers it, else the code default. Before the catalog loads, the
+ * stored value is trusted.
+ */
+export function resolveResearchDefaultModelId(models: ModelInfo[] | undefined, storedDefault: unknown): string {
+  if (typeof storedDefault !== 'string' || !storedDefault) return RESEARCH_RELEVANCE_MODEL_DEFAULT;
+  if (models && !models.some(model => model.id === storedDefault && !model.disabled)) {
+    return RESEARCH_RELEVANCE_MODEL_DEFAULT;
+  }
+  return storedDefault;
+}

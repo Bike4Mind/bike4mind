@@ -75,6 +75,15 @@ describe('SiteListsEditor', () => {
     );
   });
 
+  it('adds no note when the reduced site is already listed', () => {
+    const { onListChange } = renderEditor({ lists: { trusted: [], review: ['example.com'], blocked: [] } });
+    const input = screen.getByTestId('research-sites-review-input');
+    fireEvent.change(input, { target: { value: 'https://example.com/blog/post' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onListChange).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('research-sites-review-adjusted')).toBeNull();
+  });
+
   it('adds no note when only the scheme or a trailing slash was dropped', () => {
     renderEditor();
     const input = screen.getByTestId('research-sites-review-input');

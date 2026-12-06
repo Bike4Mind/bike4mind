@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { RESEARCH_RELEVANCE_MODEL_DEFAULT } from '@bike4mind/common';
 import {
   useCreateDataLakeResearchConfig,
   useDeleteDataLakeResearchConfig,
@@ -9,7 +8,11 @@ import {
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { useConfirmation } from '@client/app/hooks/useConfirmation';
 import { useAdminSettings } from '@client/app/contexts/AdminSettingsContext';
-import { researchDefaultModelLabel, researchJudgeModelOptions } from '@client/app/utils/researchJudgeModels';
+import {
+  researchDefaultModelLabel,
+  researchJudgeModelOptions,
+  resolveResearchDefaultModelId,
+} from '@client/app/utils/researchJudgeModels';
 import type { DataLakeResearchPanelProps } from '../DataLakeResearchPanel';
 import type { LakeResearchData } from './useLakeResearchData';
 
@@ -45,8 +48,7 @@ export function useLakeResearchPanelProps({
   const researchModelOptions = useMemo(() => researchJudgeModelOptions(modelCatalog ?? []), [modelCatalog]);
   const { getSetting } = useAdminSettings();
   const storedDefault = getSetting('ResearchJudgeDefaultModel');
-  const defaultModelId =
-    typeof storedDefault === 'string' && storedDefault ? storedDefault : RESEARCH_RELEVANCE_MODEL_DEFAULT;
+  const defaultModelId = resolveResearchDefaultModelId(modelCatalog, storedDefault);
   const researchDefaultModel = useMemo(
     () => researchDefaultModelLabel(modelCatalog ?? [], defaultModelId),
     [modelCatalog, defaultModelId]

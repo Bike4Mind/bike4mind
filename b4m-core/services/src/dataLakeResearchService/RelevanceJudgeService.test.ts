@@ -15,6 +15,7 @@ let usageFrames: JudgeUsage[] | undefined;
 let lastPrompt = '';
 let llmAvailable = true;
 let completeError: Error | undefined;
+let lastOpts: unknown;
 
 vi.mock('@bike4mind/llm-adapters', async () => {
   const actual = await vi.importActual<typeof import('@bike4mind/llm-adapters')>('@bike4mind/llm-adapters');
@@ -26,10 +27,11 @@ vi.mock('@bike4mind/llm-adapters', async () => {
             complete: async (
               _model: string,
               messages: Array<{ content: string }>,
-              _opts: unknown,
+              opts: unknown,
               callback: (texts: string[], info?: unknown) => Promise<void>
             ) => {
               lastPrompt = messages[0].content;
+              lastOpts = opts;
               if (completeError) throw completeError;
               if (usageFrames) {
                 for (const frame of usageFrames) await callback([''], frame);
@@ -115,6 +117,12 @@ describe('RelevanceJudgeService.judge', () => {
       cacheReadInputTokens: 0,
       cacheCreationInputTokens: 0,
     });
+  });
+
+  it('turns thinking off, so a default model that thinks unasked cannot spend the token budget', async () => {
+    nextResponse = JSON.stringify({ relevance: 0.5 });
+    await judge();
+    expect(lastOpts).toMatchObject({ maxTokens: 300, reasoningEffort: 'none' });
   });
 
   it('reads the judgment out of a response wrapped in prose or a code fence', async () => {
