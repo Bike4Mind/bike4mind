@@ -181,6 +181,8 @@ export interface InvokeRemoteMcpOptions {
   onApiKeyLoaded?: (valueEnc: string | null) => void;
   /** Called with the credential header values before each attempt sends them, so a caller can redact them. */
   onAuthHeaders?: (values: string[]) => void;
+  /** Called with the decrypted connection URL before the call sends it, so a caller can redact it. */
+  onRequestUrl?: (url: string) => void;
 }
 
 function sha256(value: string): string {
@@ -516,6 +518,7 @@ export async function invokeRemoteMcp(
       limits: clampLimits(request.limits),
       network: context.network,
     };
+    options.onRequestUrl?.(payload.url);
     // An injected runner is a test seam: on a hosted runtime it must not bypass the fail-closed guard.
     const runner =
       options.runner && (inProcessAllowed() || process.env.NODE_ENV === 'test')

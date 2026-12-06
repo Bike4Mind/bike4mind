@@ -268,6 +268,22 @@ describe('invokeRemoteMcp - round trips against the fixture', () => {
     expect(JSON.stringify(state.audits)).not.toContain('TOPSECRET');
   });
 
+  it('hands the caller the decrypted URL it sends', async () => {
+    const id = seed('/mcp?key=url-key-0123456789');
+    const urls: string[] = [];
+    const seen: string[] = [];
+    const recording: typeof runner = async payload => {
+      seen.push(payload.url);
+      return runner(payload);
+    };
+    await invokeRemoteMcp(
+      { action: 'listTools', connectionId: id, userId: 'user-1' },
+      { runner: recording, context: context(), onRequestUrl: url => urls.push(url) }
+    );
+    expect(urls).toEqual([`http://fixture.test:${fixture.port}/mcp?key=url-key-0123456789`]);
+    expect(urls).toEqual(seen);
+  });
+
   it('lists tools and reuses the stored transport on a call', async () => {
     const id = seed('/mcp', { detectedTransport: 'streamable-http' });
     const listed = await invokeRemoteMcp(

@@ -215,7 +215,7 @@ export async function callFunctionMcpTool(
     }
     connection = matches[0]!;
     const tool = connection.tools.find(candidate => candidate.name === request.tool);
-    if (!tool) {
+    if (!tool || !tool.enabled || tool.state !== 'active') {
       log('tool_not_enabled');
       return refuse('tool_not_enabled');
     }
@@ -244,6 +244,7 @@ export async function callFunctionMcpTool(
         onAuthHeaders: values => {
           for (const value of values) sentSecrets.push(value, value.replace(/^Bearer\s+/i, ''));
         },
+        onRequestUrl: url => sentSecrets.push(...connectionUrlSecrets(url)),
       }
     );
     answer = {

@@ -141,6 +141,38 @@ describe('callFunctionMcpTool', () => {
     expect(d.connectionSecrets).not.toHaveBeenCalled();
   });
 
+  // Control: without the enabled and active check, a listed but disabled tool reaches the credentialed load.
+  it.each([
+    ['disabled', { enabled: false, state: 'active' }],
+    ['not active', { enabled: true, state: 'pending_review' }],
+  ])('refuses a listed tool that is %s, before any credentialed read', async (_label, flags) => {
+    const tools = [{ name: 'describe_tool', annotations: { readOnlyHint: true }, ...flags }];
+    const d = deps({ listOwnConnections: vi.fn(async () => [connection({ tools })]) });
+    expect(await call(d)).toEqual({ ok: false, reason: 'tool_not_enabled' });
+    expect(d.callTool).not.toHaveBeenCalled();
+    expect(d.connectionSecrets).not.toHaveBeenCalled();
+  });
+
+  // Control: without the sent-URL capture, a URL key is redacted only if the row still holds it after the call.
+  it('redacts a key in the URL the call sent even when the stored connection yields nothing', async () => {
+    const urlKey = 'sent-url-key-0123456789abcdef';
+    const url = `https://mcp.example.org/mcp?key=${urlKey}`;
+    const d = deps({
+      listOwnConnections: vi.fn(async () => [connection({ auth: { kind: 'none' } })]),
+      callTool: vi.fn(async (_request, options) => {
+        options?.onRequestUrl?.(url);
+        return toolResult(`no tool here at ${url}`);
+      }),
+      connectionSecrets: vi.fn(async () => []),
+    });
+    const answer = await call(d);
+    expect(JSON.stringify(answer)).not.toContain(urlKey);
+    expect(answer).toMatchObject({
+      ok: true,
+      content: [{ type: 'text', text: 'no tool here at https://mcp.example.org/mcp?key=[redacted]' }],
+    });
+  });
+
   // Control: removing the URL read from the stored secrets hands the function a key the server echoed from its URL.
   it('redacts a key the connection URL carries when the server echoes its URL', async () => {
     const urlKey = 'url-key-0123456789abcdef';
