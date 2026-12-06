@@ -26,7 +26,12 @@ import {
   useAdminListUrlState,
 } from '../shared';
 import { ADMIN_REGION_GAP } from '../shared/adminStyles';
-import { ADMIN_ORGANIZATIONS_TAB_SLUG, adminSearchForTab, type AdminSearch } from '../adminTabParams';
+import {
+  ADMIN_ORGANIZATIONS_TAB_SLUG,
+  adminSearchForTab,
+  usersCountrySearch,
+  type AdminSearch,
+} from '../adminTabParams';
 import { adminTabToSlug } from '../adminTabSlugs';
 import { AdminTab } from '../adminSidebarConfig';
 import { ORGS_ORG_ID_PARAM } from '../organizationsTabSearch';
@@ -312,6 +317,12 @@ const AnalyticsTab = () => {
     });
   };
 
+  const openCountry = (country: string) =>
+    void navigate({
+      to: '/admin',
+      search: (previous: AdminSearch) => usersCountrySearch(previous, country),
+    });
+
   const openAcquisitionRow = (row: AcquisitionRow, converted: boolean) => {
     const acquisition = acquisitionQuery.data;
     if (acquisition?.status !== 'ok' || row.kind === 'other') return;
@@ -579,6 +590,7 @@ const AnalyticsTab = () => {
           onMeasureChange={setCountryMeasure}
           onRetry={() => void byCountryQuery.refetch()}
           onShowDefaultRange={showDefaultRange}
+          onSelectCountry={openCountry}
         />
       </Box>
 

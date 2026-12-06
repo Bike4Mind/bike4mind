@@ -17,13 +17,14 @@ import { countryName, formatSignedCount } from './countryFormat';
 const MEASURE_OPTIONS = [
   { value: 'active', label: 'Active users' },
   { value: 'signups', label: 'New signups' },
+  { value: 'paying', label: 'Paying customers' },
 ] as const satisfies readonly { value: AnalyticsCountryMeasure; label: string }[];
 
 const measureLabel = (measure: AnalyticsCountryMeasure) =>
   MEASURE_OPTIONS.find(option => option.value === measure)?.label ?? measure;
 
 const HELP =
-  "A user's country is where they last signed in during the past 90 days, else where they signed up. Active users splits the 28-day MAU behind the Active users (MAU) tile; new signups add up the range's complete days, like the New signups tile. External accounts only.";
+  "A user's country is where they last signed in during the past 90 days, else where they signed up. Active users splits the 28-day MAU behind the Active users (MAU) tile; new signups add up the range's complete days, like the New signups tile. Paying customers counts paying subscriptions as of the range's last nightly snapshot, by the payer's country: the subscriber, or an organization's owner. External accounts only. Click a country to see its users.";
 
 type ByCountrySectionProps = {
   data: AnalyticsByCountry | undefined;
@@ -34,6 +35,8 @@ type ByCountrySectionProps = {
   onMeasureChange: (measure: AnalyticsCountryMeasure) => void;
   onRetry: () => void;
   onShowDefaultRange?: () => void;
+  /** Opens the users in a country (ISO alpha-2 or UNKNOWN_COUNTRY). */
+  onSelectCountry?: (country: string) => void;
 };
 
 function columnsFor(measure: AnalyticsCountryMeasure, maxShare: number): DataColumn<CountryRow>[] {
@@ -55,7 +58,7 @@ function columnsFor(measure: AnalyticsCountryMeasure, maxShare: number): DataCol
       id: 'value',
       label: measureLabel(measure),
       numeric: true,
-      width: '8rem',
+      width: '10rem',
       sortValue: row => row.value,
       render: row => formatCount(row.value),
     },
@@ -87,7 +90,11 @@ function captionFor(data: AnalyticsByCountry): string | undefined {
   if (data.total === null || data.total === 0) return undefined;
   const top = data.countries[0];
   const unknownShare = formatPercent(data.unknown.share);
-  const scope = data.measure === 'active' && data.asOfDay ? ` (28 days to ${formatDayLabel(data.asOfDay)})` : ' (UTC)';
+  const scope = !data.asOfDay
+    ? ' (UTC)'
+    : data.measure === 'active'
+      ? ` (28 days to ${formatDayLabel(data.asOfDay)})`
+      : ` (as of ${formatDayLabel(data.asOfDay)})`;
   if (!top)
     return `No known country for ${formatCount(data.total)} ${measureLabel(data.measure).toLowerCase()}${scope}.`;
   return `${countryName(top.country)} leads with ${formatPercent(top.share)} of ${formatCount(data.total)} ${measureLabel(data.measure).toLowerCase()}${scope}; ${unknownShare} unknown.`;
@@ -106,6 +113,7 @@ export function ByCountrySection({
   onMeasureChange,
   onRetry,
   onShowDefaultRange,
+  onSelectCountry,
 }: ByCountrySectionProps) {
   const rows = useMemo(() => (data && data.total !== null ? [...data.countries, data.unknown] : []), [data]);
   const values = useMemo(
@@ -152,6 +160,7 @@ export function ByCountrySection({
               label={label}
               formatValue={formatCount}
               testId="analytics-by-country-map"
+              onSelectCountry={onSelectCountry}
             />
           </Box>
           <DataTable
@@ -161,6 +170,7 @@ export function ByCountrySection({
             rowTestId={row => `analytics-by-country-row-${row.country}`}
             label={label}
             onRetry={onRetry}
+            onRowActivate={onSelectCountry ? row => onSelectCountry(row.country) : undefined}
             pagination={false}
             maxHeight="28rem"
             testId="analytics-by-country-table"
