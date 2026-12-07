@@ -44,13 +44,13 @@ export enum InboxTabList {
   Feedback = 2,
 }
 
-// Tabs share the row equally but may shrink below their content (minWidth: 0), so a long label wraps
-// inside its own tab instead of spilling over the neighbouring icon.
+// Same narrow-strip approach as components/common/profileTabListSx: tabs never shrink below their
+// content, so a long label can't spill over the neighbouring icon; the row scrolls instead, and on a
+// phone the icon stacks above the label.
 const tabSx = (selectedUsesBodyBg: boolean): SxProps => ({
-  flex: '1 1 0',
-  minWidth: 0,
-  px: 1,
-  height: '48px',
+  flex: '1 0 auto',
+  minHeight: '48px',
+  padding: '4px 12px',
   borderTopLeftRadius: '12px',
   borderTopRightRadius: '12px',
   borderBottomLeftRadius: 0,
@@ -68,16 +68,13 @@ const tabSx = (selectedUsesBodyBg: boolean): SxProps => ({
     zIndex: 1,
   },
   display: 'flex',
+  flexDirection: { xs: 'column', sm: 'row' },
   alignItems: 'center',
   justifyContent: 'center',
-  gap: 0.75,
+  gap: { xs: 0.5, sm: 1.5 },
   fontWeight: '400',
-  fontSize: '14px',
-  lineHeight: 1.2,
+  fontSize: '16px',
   textAlign: 'center',
-  // Lets one long word (e.g. a translated label) break inside the tab instead of forcing the tab wider.
-  overflowWrap: 'anywhere',
-  '& > svg, & > .MuiBadge-root': { flexShrink: 0 },
 });
 
 const InboxTabs: FC = () => {
@@ -121,6 +118,8 @@ const InboxTabs: FC = () => {
           variant="plain"
           sx={{
             fontSize: 'small',
+            flexWrap: 'nowrap',
+            overflowX: 'auto',
             padding: '0 0 10px 0',
             boxShadow: 'unset',
             mb: '4px',
