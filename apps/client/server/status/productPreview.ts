@@ -6,6 +6,7 @@
 import {
   LenientPublicEcosystemProductSchema,
   PUBLIC_SLUG_PATTERN,
+  ecosystemProductFile,
   parsePublicFile,
   type PublicEcosystemProduct,
 } from '@bike4mind/common/status';
@@ -38,7 +39,7 @@ async function read(slug: string): Promise<ProductPreviewSource | null> {
   if (getSettingsValue('statusPagePublicEnabled', settings, false) !== true) return null;
 
   const [productBody, summaryBody] = await Promise.all([
-    storedBody(`ecosystem/products/${slug}.json`),
+    storedBody(ecosystemProductFile(slug)),
     storedBody('summary.json'),
   ]);
   if (!productBody || !summaryBody) return null;

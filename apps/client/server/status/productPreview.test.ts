@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ecosystemProductFile } from '@bike4mind/common/status';
 
 const mocks = vi.hoisted(() => ({
   siteConfigured: vi.fn(() => false),
@@ -19,6 +20,7 @@ vi.mock('@bike4mind/utils/settings', () => ({
 vi.mock('@bike4mind/server-utils/status/config', () => ({ statusSiteConfigured: mocks.siteConfigured }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 'mongodb://x/%STAGE%', STAGE: 't' } }));
 
+import { summaryBody } from '../../pages/api/status/__tests__/harness';
 import { readProductPreview } from './productPreview';
 
 const bodyFor = (bodies: Record<string, unknown>) => (query: { key: string }) => ({
@@ -59,6 +61,30 @@ describe('readProductPreview', () => {
     expect(await readProductPreview('example-app')).toBeNull();
     mocks.findOne.mockImplementation(bodyFor({}));
     expect(await readProductPreview('example-app')).toBeNull();
+  });
+
+  it('reads the product from the key the public route serves it under', async () => {
+    const product = {
+      schemaVersion: 1,
+      seq: 1,
+      generatedAt: '2026-11-23T10:00:00.000Z',
+      product: {
+        slug: 'example-app',
+        name: 'Example App',
+        description: null,
+        url: null,
+        order: 1,
+        state: 'operational',
+        dependsOn: ['chat'],
+        sites: [],
+      },
+    };
+    mocks.findOne.mockImplementation(
+      bodyFor({ [ecosystemProductFile('example-app')]: product, 'summary.json': summaryBody() })
+    );
+    const preview = await readProductPreview('example-app');
+    expect(preview?.file.product.name).toBe('Example App');
+    expect(preview?.page.title).toBe('Example Status');
   });
 
   it('gives up at the deadline rather than holding the page render', async () => {
