@@ -1,5 +1,7 @@
 import {
   ConflictError,
+  ForbiddenError,
+  hasTeamOrgPermission,
   IArtifactRepository,
   IGroupRepository,
   IOrganizationRepository,
@@ -73,6 +75,9 @@ export async function reassignMemberContent(
   const { id: organizationId, userId: memberId, reassignTo } = secureParameters(parameters, parametersSchema);
   const { db } = adapters;
   const organization = await loadOffboardableOrganization(actor, organizationId, memberId, db.organizations);
+  if (!hasTeamOrgPermission(actor, organization, 'manageMembers')) {
+    throw new ForbiddenError("Only the organization's owner, a manager or a full administrator can transfer content.");
+  }
   if (reassignTo === memberId) {
     throw new BadRequestError('Content cannot be transferred to the member being removed.');
   }

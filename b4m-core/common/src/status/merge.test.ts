@@ -12,7 +12,13 @@ import {
   minutesAgo,
 } from './__fixtures__/statusFixtures';
 import { projectPublicSnapshot } from './project';
-import { clampBreakGlassEntry, mergeStatusSources, parseSourceFile } from './merge';
+import {
+  breakGlassClampViolations,
+  clampBreakGlassEntry,
+  mergeStatusSources,
+  parseSourceFile,
+  summaryOutageStartMs,
+} from './merge';
 import type { PublicBreakglassEntry, PublicSummary } from './schemas.public';
 
 const secondsAgo = (seconds: number) => isoSeconds(new Date(NOW.getTime() - seconds * 1000));
@@ -835,6 +841,26 @@ describe('break-glass timestamp bounds', () => {
     expect(merged.incidents.map(i => i.id)).not.toContain('bg00000003');
   });
 
+  describe('inherited start of a follow-up', () => {
+    const startedMs = NOW.getTime() - 2 * 60 * 60_000;
+    const followUp = entry({
+      updatedAt: isoSeconds(NOW),
+      startedAt: isoSeconds(new Date(startedMs)),
+      latestUpdates: [],
+    });
+
+    it('keeps a start equal to the published one even when it is far behind a fresh summary', () => {
+      const ctx = { nowMs: NOW.getTime(), outageStartMs: null, publishedStartMs: startedMs };
+      expect(breakGlassClampViolations(followUp, ctx)).toEqual([]);
+      expect(clampBreakGlassEntry(followUp, ctx)!.startedAt).toBe(followUp.startedAt);
+    });
+
+    it('still floors a start that differs from the published one', () => {
+      const ctx = { nowMs: NOW.getTime(), outageStartMs: null, publishedStartMs: NOW.getTime() - 3 * 60 * 60_000 };
+      expect(breakGlassClampViolations(followUp, ctx)).toEqual(['startedAt']);
+    });
+  });
+
   describe('external override window', () => {
     const state = (ignoreUntil: string, now: Date, updatedAt = new Date(NOW.getTime() - 60_000)) => {
       const summary = makeSummary({
@@ -877,6 +903,7 @@ describe('break-glass file with a bad entry', () => {
     const result = parseSourceFile('breakglass', body([entry(), bad, { nonsense: true }]));
     expect(result.ok && result.data.entries.map(e => e.id)).toEqual(['bg00000001']);
     expect(result.ok && result.droppedEntries).toBe(2);
+    expect(result.ok && result.rejectedEntries).toEqual([bad, { nonsense: true }]);
   });
 
   it('keeps every entry when all parse', () => {
@@ -950,5 +977,68 @@ describe('headline for an incident that touches no component on the page', () =>
     expect(mergeStatusSources(summary([]), null, null, NOW).headline.kind).toBe('maintenance');
     const raised = mergeStatusSources(summary([noComponents({ id: 'inc0000001' })]), null, null, NOW).headline;
     expect(raised).toEqual({ kind: 'state', state: 'major_outage', text: null });
+  });
+});
+
+describe('breakGlassClampViolations', () => {
+  const context = { nowMs: NOW.getTime(), outageStartMs: null };
+  const W = NOW.getTime() - 60_000;
+  const at = (offsetMs: number) => isoSeconds(new Date(W + offsetMs));
+  const cases: [string, Partial<PublicBreakglassEntry>][] = [
+    ['in range', { startedAt: at(-60 * 60_000) }],
+    ['start past the 24h floor', { startedAt: at(-25 * 60 * 60_000) }],
+    ['start in the future', { startedAt: at(10 * 60_000) }],
+    ['resolved in the future', { startedAt: at(-60_000), resolvedAt: at(10 * 60_000) }],
+    ['update outside the window', { latestUpdates: [{ ...makeHead().latestUpdates[0], at: at(-60 * 60_000) }] }],
+    ['schedule too far ahead', { scheduledStartAt: at(40 * 24 * 60 * 60_000) }],
+    ['unparseable start', { startedAt: 'nope' }],
+  ];
+
+  it.each(cases)('agrees with clampBreakGlassEntry: %s', (_name, overrides) => {
+    const input = entry({ updatedAt: at(0), startedAt: at(-60_000), latestUpdates: [], ...overrides });
+    const clamped = clampBreakGlassEntry(input, context);
+    const violations = breakGlassClampViolations(input, context);
+    const unchanged = clamped !== null && JSON.stringify(clamped) === JSON.stringify(input);
+    expect(violations.length === 0).toBe(unchanged);
+  });
+
+  it('names the field the clamp would move', () => {
+    const input = entry({ updatedAt: at(0), startedAt: at(-25 * 60 * 60_000), latestUpdates: [] });
+    expect(breakGlassClampViolations(input, context)).toEqual(['startedAt']);
+  });
+
+  it.each([
+    ['completedEarlyAt', { completedEarlyAt: at(10 * 60_000) }],
+    ['scheduledEndAt', { scheduledEndAt: at(40 * 24 * 60 * 60_000) }],
+    ['scheduledStartAt', { scheduledStartAt: at(40 * 24 * 60 * 60_000) }],
+  ])('names %s when the clamp would move it', (field, overrides) => {
+    const input = entry({ updatedAt: at(0), startedAt: at(-60_000), latestUpdates: [], ...overrides });
+    expect(breakGlassClampViolations(input, context)).toEqual([field]);
+  });
+
+  it('names an update editedAt the clamp would move', () => {
+    const update = { ...makeHead().latestUpdates[0], at: at(0), editedAt: at(10 * 60_000) };
+    const input = entry({ updatedAt: at(0), startedAt: at(-60_000), latestUpdates: [update] });
+    expect(breakGlassClampViolations(input, context)).toEqual(['latestUpdates[0].editedAt']);
+  });
+});
+
+describe('summaryOutageStartMs', () => {
+  const nowMs = NOW.getTime();
+
+  it('is null without a summary', () => {
+    expect(summaryOutageStartMs(null, nowMs)).toBeNull();
+  });
+
+  it('is null while the summary is fresh', () => {
+    expect(summaryOutageStartMs(summaryAged(10), nowMs)).toBeNull();
+  });
+
+  it('is the last probe time once the summary is stale', () => {
+    expect(summaryOutageStartMs(summaryAged(3_600), nowMs)).toBe(nowMs - 3_600_000);
+  });
+
+  it('is null for a future-dated summary', () => {
+    expect(summaryOutageStartMs(summaryAged(-3_600), nowMs)).toBeNull();
   });
 });

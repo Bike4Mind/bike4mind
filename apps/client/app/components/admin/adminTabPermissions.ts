@@ -113,7 +113,12 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   // verdicts and escalation need users:moderate and gate themselves inside the tab.
   [AdminTab.ModelLogs]: 'logs:read_restricted',
   [AdminTab.ModerationIncidents]: 'logs:read_restricted',
-  // Spaces stays full-admin: every admin spaces route refuses delegates (cross-tenant member emails).
+  // Every admin spaces route declares orgs:manage, with no full-admin check in its handler.
+  [AdminTab.Spaces]: 'orgs:manage',
+  // The org list, create and roster routes admit orgs:manage, and the org services give it every org's
+  // manageMembers (isPlatformRosterAdmin). The tab's credit, billing, segment, group-type, API key,
+  // storage and profile-edit controls need other permissions, so they skip their reads and disable.
+  [AdminTab.Organizations]: 'orgs:manage',
 };
 
 export function canOpenAdminTab(user: AdminIdentity, tab: AdminTab): boolean {

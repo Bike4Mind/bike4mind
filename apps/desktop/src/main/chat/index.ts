@@ -154,9 +154,6 @@ function sameSubject(left: CapabilitySubject, right: CapabilitySubject): boolean
   return left.kind === 'session' && right.kind === 'session' && left.sessionId === right.sessionId;
 }
 
-/** How much of a background process's output the panel asks for when it rejoins after a reload. */
-const PANEL_TAIL_CHARS = 20_000;
-
 /** Window (ms) that gathers late server listings into one chat model list reload; see lateReload.ts. */
 const LATE_RELOAD_DEBOUNCE_MS = 250;
 
@@ -646,7 +643,7 @@ export function registerChat(
     writeClipboard: text => clipboard.writeText(text),
     logger,
   });
-  const { service, store, access, approvals, approvalLog, background, foreground } = runtime;
+  const { service, store, access, approvals, approvalLog, background } = runtime;
   const capabilitiesReady = Promise.all([
     access.list(),
     projectTrust.list(),
@@ -1078,13 +1075,6 @@ export function registerChat(
   );
   ipcMain.handle(IPC_CHANNELS.chatReadArtifactPublishState, (_event, artifactId: string) =>
     sharePublisher.readState(artifactId)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatListBackground, (_event, sessionId: string) => background.list(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatReadBackground, (_event, sessionId: string, processId: string) =>
-    background.tail(processId, sessionId, PANEL_TAIL_CHARS)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatMoveToBackground, (_event, sessionId: string, callId: string) =>
-    foreground.moveToBackground(sessionId, callId)
   );
 
   // Every mutation returns the whole state rather than the one row: a change to one server can

@@ -56,6 +56,9 @@ export type HostServerRuntime = Pick<
   | 'answerTaskDecision'
   | 'listTaskDecisions'
   | 'stopBackgroundProcess'
+  | 'listBackgroundProcesses'
+  | 'readBackgroundOutput'
+  | 'moveToBackground'
   | 'browseDirectory'
   | 'createDirectory'
   | 'listRecentFolders'
@@ -332,16 +335,6 @@ export class HostServer {
         await runtime.answerTaskDecision(reply.data.sessionId, reply.data.decisionId, reply.data.answer);
         return {};
       },
-      'background/stop': async ({ sessionId, processId }) => {
-        const stopped = await runtime.stopBackgroundProcess(sessionId, processId);
-        if (!stopped.ok) {
-          throw new HostMethodError(HOST_ERROR_CODES.processNotFound, `No background process ${processId}`, {
-            sessionId,
-            processId,
-          } satisfies HostErrorData<'processNotFound'>);
-        }
-        return { process: stopped.process };
-      },
       'fs/browse': async params => {
         const browsed = await runtime.browseDirectory(params?.path);
         if (!browsed.ok) {
@@ -394,6 +387,7 @@ export class HostServer {
       },
       ...this.sessionActionHandlers(),
       ...this.historyHandlers(),
+      ...this.backgroundHandlers(),
       'turn/continue': ({ sessionId }) => {
         requireIds(sessionId);
         return runtime.continueReply(sessionId);
@@ -464,6 +458,34 @@ export class HostServer {
         requireHistory();
         return { state: runtime.clearHistory() };
       },
+    };
+  }
+
+  private backgroundHandlers(): Pick<Handlers, Extract<ServedHostMethod, `background/${string}`>> {
+    const runtime = this.runtime;
+    return {
+      'background/stop': async ({ sessionId, processId }) => {
+        const stopped = await runtime.stopBackgroundProcess(sessionId, processId);
+        if (!stopped.ok) {
+          throw new HostMethodError(HOST_ERROR_CODES.processNotFound, `No background process ${processId}`, {
+            sessionId,
+            processId,
+          } satisfies HostErrorData<'processNotFound'>);
+        }
+        return { process: stopped.process };
+      },
+      'background/list': ({ sessionId }) => ({ processes: runtime.listBackgroundProcesses(sessionId) }),
+      'background/read': ({ sessionId, processId, cursor }) => {
+        const read = runtime.readBackgroundOutput(sessionId, processId, cursor);
+        if (!read) {
+          throw new HostMethodError(HOST_ERROR_CODES.processNotFound, `No background process ${processId}`, {
+            sessionId,
+            processId,
+          } satisfies HostErrorData<'processNotFound'>);
+        }
+        return { process: read.info, text: read.text, cursor: read.cursor, missed: read.missed };
+      },
+      'background/moveToBackground': ({ sessionId, callId }) => runtime.moveToBackground(sessionId, callId),
     };
   }
 
@@ -593,6 +615,10 @@ export class HostServer {
       sessionStatus: event => this.broadcast(notification('session/statusChanged', { event })),
       queueChanged: event => this.broadcast(notification('session/queueChanged', { event })),
       taskDecisions: decisions => this.broadcast(notification('session/taskDecisionsChanged', { decisions })),
+      backgroundChanged: sessionId =>
+        this.broadcast(
+          notification('background/changed', { sessionId, processes: this.runtime.listBackgroundProcesses(sessionId) })
+        ),
       historyChanged: () => {
         try {
           this.broadcast(notification('history/changed', { state: this.runtime.historyState() }));

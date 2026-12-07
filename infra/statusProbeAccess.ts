@@ -8,8 +8,8 @@ import {
   STATUS_REALTIME_ALARMS_ENV,
 } from '../packages/server-utils/src/status/probes/probeTargets';
 
-// Read-only grants for the status tick's storage, queue and alarm probes. Each target is named in
-// the environment only alongside its grant; the runtime skips a probe whose target is unset.
+// Read-only grants for the status tick's storage, queue and alarm probes, and the env naming their
+// targets. The runtime skips a probe whose target is unset; a named target without the grant reads as not authorized.
 const alarms = realtimeHealthAlarms;
 
 export const statusProbeAccess = {

@@ -42,12 +42,12 @@ import {
 } from '@shared/chat';
 import { useHasComposerDraft } from './composerDrafts';
 import { useLocalHistory } from './localHistory';
+import type { SessionCopyKind } from './useSessionCopy';
 import { refLabel } from '@shared/githubRefs';
 import { findSessionsByRef } from './sessionRefSearch';
 import { prAttentionRank } from '@shared/prAttention';
 import type { PrSummary } from '@shared/pullRequest';
-import type { ReviewStatus } from '@shared/reviewStatus';
-import { ReviewChip } from './orchestrator/ReviewSeal';
+import { reviewStatusLabel, type ReviewStatus } from '@shared/reviewStatus';
 import { reviewStatusForSession, useReviewRecords } from './reviewRecords';
 import { pendingDecisionOf } from '@shared/orchestration';
 import { sectionOf, type SidebarSection, type SidebarSectionsState } from '@shared/sidebarSections';
@@ -375,6 +375,8 @@ interface RowActions {
   setOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => void;
   rename: (session: ChatSessionSummary, title: string) => void;
   download: (session: ChatSessionSummary) => void;
+  /** Absent hides the Copy items; see useSessionCopy. */
+  copy?: (session: ChatSessionSummary, kind: SessionCopyKind) => void;
   /** Opens the dialog that sends a message into this session without opening it. */
   message: (session: ChatSessionSummary) => void;
   /** Null takes the session out of its section. */
@@ -759,6 +761,29 @@ const SessionRow = memo(function SessionRow({
                         </MenuItem>
                       </>
                     )}
+                    {actions.copy && (
+                      <>
+                        <ListDivider />
+                        <MenuItem
+                          onClick={() => actions.copy?.(session, 'id')}
+                          data-testid="chat-copy-session-id-btn"
+                          data-shortcut="C"
+                          aria-keyshortcuts="C"
+                        >
+                          <Box sx={{ flex: 1 }}>Copy session ID</Box>
+                          <MenuShortcut letter="C" />
+                        </MenuItem>
+                        <MenuItem
+                          onClick={() => actions.copy?.(session, 'debug')}
+                          data-testid="chat-copy-session-debug-btn"
+                          data-shortcut="I"
+                          aria-keyshortcuts="I"
+                        >
+                          <Box sx={{ flex: 1 }}>Copy debug info</Box>
+                          <MenuShortcut letter="I" />
+                        </MenuItem>
+                      </>
+                    )}
                     {!session.pinned && !session.archived && (
                       <>
                         <ListDivider />
@@ -845,6 +870,7 @@ const SessionRow = memo(function SessionRow({
               pr={pr}
               outcome={session.lastOutcome}
               deciding={pendingDecisionOf(session.workerTask) !== undefined}
+              label={review ? `${reviewStatusLabel(review)}, PR #${review.pr.number}` : undefined}
             />
             {orchestrator && <OrchestratorGlyph />}
           </Box>
@@ -887,7 +913,6 @@ const SessionRow = memo(function SessionRow({
               Draft
             </Typography>
           )}
-          {!editing && review && <ReviewChip review={review} />}
           {!editing && hintTitle && (
             <Typography
               level="body-xs"
@@ -1220,6 +1245,7 @@ export function SessionList({
   onSetOrchestratorLabel,
   onRename,
   onDownload,
+  onCopySession,
   renameError,
   onDismissRenameError,
   downloadError,
@@ -1265,6 +1291,8 @@ export function SessionList({
   onSetOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => void;
   onRename: (session: ChatSessionSummary, title: string) => void;
   onDownload: (session: ChatSessionSummary) => void;
+  /** Copies a session's ID or debug info; absent leaves the Copy items out of the row menu. */
+  onCopySession?: (session: ChatSessionSummary, kind: SessionCopyKind) => void;
   /** Set when a rename was refused and rolled back; cleared by clicking it. */
   renameError?: string | null;
   onDismissRenameError?: () => void;
@@ -1443,6 +1471,7 @@ export function SessionList({
     onSetOrchestratorLabel,
     onRename,
     onDownload,
+    onCopySession,
     sectionActions,
   });
   target.current = {
@@ -1456,6 +1485,7 @@ export function SessionList({
     onSetOrchestratorLabel,
     onRename,
     onDownload,
+    onCopySession,
     sectionActions,
   };
 
@@ -1468,6 +1498,7 @@ export function SessionList({
     target.current.sectionActions.move(sessionId, sectionId);
   }, []);
 
+  const canCopy = !!onCopySession;
   const actions = useMemo<RowActions>(
     () => ({
       select: sessionId => target.current.onSelect(sessionId),
@@ -1477,6 +1508,7 @@ export function SessionList({
       setOrchestratorLabel: (session, label) => target.current.onSetOrchestratorLabel(session, label),
       rename: (session, title) => target.current.onRename(session, title),
       download: session => target.current.onDownload(session),
+      ...(canCopy ? { copy: (session, kind) => target.current.onCopySession?.(session, kind) } : {}),
       message: session => setMessageTarget(session),
       moveToSection: (sessionId, sectionId) => moveSession(sessionId, sectionId),
       requestNewSection: sessionId => setNameRequest({ kind: 'create', sessionId }),
@@ -1492,7 +1524,7 @@ export function SessionList({
         dragFrame.current = requestAnimationFrame(() => setDraggedSession(sessionId));
       },
     }),
-    [moveSession]
+    [moveSession, canCopy]
   );
 
   /**

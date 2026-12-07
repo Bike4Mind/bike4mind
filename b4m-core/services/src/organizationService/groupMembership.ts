@@ -6,6 +6,7 @@ import {
   IUserDocument,
   IUserRepository,
   hasOrgPermission,
+  hasTeamOrgPermission,
   type OrgRoleSubject,
   BadRequestError,
   ForbiddenError,
@@ -104,6 +105,13 @@ export async function assignUserToGroup(
   adapters: GroupMembershipAdapters
 ): Promise<void> {
   await authorizeAndValidate(actingUser, params, adapters, true);
+  // Group membership gates shared content, so an orgs:manage delegate must not enroll itself (see addMember).
+  if (String(params.userId) === String(actingUser.id)) {
+    const organization = await adapters.db.organizations.findById(params.organizationId);
+    if (!organization || !hasTeamOrgPermission(actingUser, organization, 'manageMembers')) {
+      throw new ForbiddenError('Delegated admins cannot add themselves to a group');
+    }
+  }
   await adapters.db.users.addGroupToUser(params.userId, params.groupId);
 }
 
