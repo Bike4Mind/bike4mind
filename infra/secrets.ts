@@ -161,6 +161,10 @@ export const secrets = {
   // Generate with: openssl genrsa 2048 | base64 | tr -d '\n'
   // If not set, an ephemeral key is generated at runtime (dev only — NOT safe for production).
   OAUTH_RSA_PRIVATE_KEY: new sst.Secret('OAUTH_RSA_PRIVATE_KEY', 'not-configured'),
+  // P-256 private key (PEM) that signs relay tickets (ES256); the relay holds only the public half.
+  // Optional: unset, ticket minting answers 503 and nothing else is affected. Store the PEM itself
+  // (not base64-wrapped): openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt
+  RELAY_TICKET_SIGNING_KEY: new sst.Secret('RELAY_TICKET_SIGNING_KEY', 'not-configured'),
   // Header secret for the E2E test endpoints (/api/test/*). The deployer seeds a per-tier value
   // on every deploy; local stages: sst secret set E2E_CLEANUP_SECRET <value> --stage <stage>
   E2E_CLEANUP_SECRET: new sst.Secret('E2E_CLEANUP_SECRET', 'not-configured'),
@@ -215,6 +219,16 @@ export const secrets = {
   // incoming-webhook URL: {"<product>": "https://hooks..."}. A product without an entry logs only.
   // Set per stage: sst secret set QA_ALARM_SLACK_WEBHOOKS '<json>' --stage <stage>
   QA_ALARM_SLACK_WEBHOOKS: new sst.Secret('QA_ALARM_SLACK_WEBHOOKS', 'not-configured'),
+  // Optional Atlas Administration API service account for the status page database view
+  // (apps/client/server/admin/statusPage/atlasReader.ts). Give it only the Project Read Only role on
+  // this stage's project, and add the stage's egress addresses to its API access list. Left at the
+  // placeholder, the view shows driver checks only. Set per stage:
+  //   sst secret set STATUS_ATLAS_CLIENT_ID '<client id>' --stage <stage>
+  //   sst secret set STATUS_ATLAS_CLIENT_SECRET '<client secret>' --stage <stage>
+  //   sst secret set STATUS_ATLAS_PROJECT_ID '<project id>' --stage <stage>
+  STATUS_ATLAS_CLIENT_ID: new sst.Secret('STATUS_ATLAS_CLIENT_ID', 'not-configured'),
+  STATUS_ATLAS_CLIENT_SECRET: new sst.Secret('STATUS_ATLAS_CLIENT_SECRET', 'not-configured'),
+  STATUS_ATLAS_PROJECT_ID: new sst.Secret('STATUS_ATLAS_PROJECT_ID', 'not-configured'),
 };
 
 assertContractLevels(contributedContractLevels);

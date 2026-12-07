@@ -21,9 +21,18 @@ export type PublicFile =
   | { kind: 'archive'; key: string; data: PublicArchive }
   | { kind: 'uptime'; key: 'uptime.json'; data: PublicUptime }
   | { kind: 'ecosystemIndex'; key: string; data: PublicEcosystemIndex }
-  | { kind: 'ecosystemProduct'; key: string; data: PublicEcosystemProduct };
+  | { kind: 'ecosystemProduct'; key: string; data: PublicEcosystemProduct }
+  | { kind: 'feedAtom'; key: 'feed.atom'; data: string }
+  | { kind: 'feedRss'; key: 'feed.rss'; data: string };
 
 export type PublishFileKind = PublicFile['kind'];
+export type FeedFileKind = Extract<PublishFileKind, 'feedAtom' | 'feedRss'>;
+
+/** Feed files are XML built from the other files; only a status site serves them from the bucket. */
+export function isFeedKind(kind: PublishFileKind): kind is FeedFileKind {
+  return kind === 'feedAtom' || kind === 'feedRss';
+}
+
 export type EcosystemFileKind = Extract<PublishFileKind, 'ecosystemIndex' | 'ecosystemProduct'>;
 
 export function isEcosystemKind(kind: PublishFileKind): kind is EcosystemFileKind {
@@ -87,7 +96,7 @@ export interface SerializedPublicFile {
 }
 
 /** Content-addressed kinds hash without `generatedAt`, so an unchanged file keeps its etag. */
-const CONTENT_ADDRESSED: ReadonlySet<PublishFileKind> = new Set(['incident', 'archive']);
+const CONTENT_ADDRESSED: ReadonlySet<PublishFileKind> = new Set(['incident', 'archive', 'feedAtom', 'feedRss']);
 
 export function isContentAddressed(kind: PublishFileKind): boolean {
   return CONTENT_ADDRESSED.has(kind);
@@ -105,6 +114,11 @@ function strictParse(file: PublicFile): { ok: true; data: unknown } | { ok: fals
 
 /** Re-parses with the strict schema, so a field the projection never meant to emit cannot be written. */
 export function serializePublicFile(file: PublicFile): SerializedPublicFile {
+  if (isFeedKind(file.kind)) {
+    // The feed builders escape every value themselves; the strict parse applies to their JSON inputs.
+    if (typeof file.data !== 'string' || file.data.length === 0) throw new PublishValidationError(file.kind);
+    return { body: file.data, etag: createHash('sha256').update(file.data).digest('hex') };
+  }
   const parsed = strictParse(file);
   if (!parsed.ok) throw new PublishValidationError(file.kind);
   const body = JSON.stringify(parsed.data);

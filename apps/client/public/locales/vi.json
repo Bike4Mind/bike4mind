@@ -447,9 +447,14 @@
     "pending": "Đang chờ"
   },
   "notebooks": {
-    "view_info": "Xem Thông tin Sổ tay",
+    "view_info": "Thông tin",
     "clone": "Nhân bản Sổ tay",
-    "download": "Tải xuống Sổ tay",
+    "edit_name": "Sửa tên",
+    "export": "Xuất",
+    "export_plain_text": "Văn bản thuần (.txt)",
+    "clone_to": "Sao chép sang",
+    "move_to": "Di chuyển đến",
+    "ai_tools": "Công cụ AI",
     "summarize": "Tóm tắt Sổ tay",
     "delete": "Xóa Sổ tay",
     "delete_confirm": "Bạn có chắc chắn muốn xóa vĩnh viễn \"{{ name }}\"? Hành động này không thể hoàn tác.",

@@ -24,7 +24,9 @@ const hooks = vi.hoisted(() => ({
   isPending: false,
   refetch: vi.fn(),
   refreshOrganization: vi.fn(),
+  viewer: { id: 'admin', isAdmin: true } as Record<string, unknown>,
 }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: hooks.viewer }) }));
 vi.mock('@client/app/hooks/data/organizations', () => ({
   useMemberOffboardingInventory: () => ({ ...hooks.inventory, refetch: hooks.refetch }),
   useGetOrganization: () => ({
@@ -70,6 +72,7 @@ describe('OffboardMemberDialog', () => {
   beforeEach(() => {
     hooks.mutateAsync.mockReset().mockResolvedValue(0);
     hooks.isPending = false;
+    hooks.viewer = { id: 'admin', isAdmin: true };
     hooks.refetch.mockReset().mockResolvedValue(undefined);
     hooks.refreshOrganization.mockReset().mockResolvedValue(undefined);
     hooks.inventory = {
@@ -104,6 +107,17 @@ describe('OffboardMemberDialog', () => {
     expect(confirmButton()).toBeEnabled();
     fireEvent.click(confirmButton());
     await waitFor(() => expect(hooks.mutateAsync).toHaveBeenCalledWith({ organizationId: 'org1', userId: 'pending' }));
+  });
+
+  it('offers no content transfer to an orgs:manage delegate, and still removes', async () => {
+    hooks.viewer = { id: 'delegate', isAdmin: false, adminPermissions: ['orgs:manage'] };
+    renderDialog();
+
+    expect(screen.getByTestId('offboard-dialog-inventory')).toBeTruthy();
+    expect(screen.queryByTestId('offboard-dialog-transfer-radio')).toBeNull();
+    fireEvent.click(confirmButton());
+
+    await waitFor(() => expect(hooks.mutateAsync).toHaveBeenCalledWith({ organizationId: 'org1', userId: 'b' }));
   });
 
   it('lists counts and samples, keeping content with the member by default', async () => {

@@ -25,6 +25,9 @@ export type InstallStepProgress = Extract<
  * - uninstall: stops the daemon and removes the host program with its data and sign-in. Omitted
  *   where the machine's host program is not Desktop's to remove.
  * - installBlocker: why `probe` shows the machine cannot take an install, or null.
+ * - launcherUsesMachineNode: whether the active launcher runs on the machine's own Node.js, as an
+ *   older Desktop wrote it, rather than on the runtime Desktop installs; such a launcher works but
+ *   an install moves it.
  */
 export type HostInstallDriver<Probe extends HostProbe = HostProbe> = {
   probe(target: string): Promise<Probe>;
@@ -45,4 +48,5 @@ export type HostInstallDriver<Probe extends HostProbe = HostProbe> = {
   pruneVersions?(target: string, keep: string, probe: Probe): Promise<void>;
   uninstall?(target: string): Promise<void>;
   installBlocker(probe: Probe, target: string): HostInstallFailure | null;
+  launcherUsesMachineNode(probe: Probe): boolean;
 };

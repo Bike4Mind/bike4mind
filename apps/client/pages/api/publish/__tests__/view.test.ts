@@ -48,20 +48,28 @@ vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
     find: (...a: unknown[]) => ({ lean: () => mocks.userFind(...a) }),
   },
 }));
-vi.mock('@bike4mind/database', () => ({
-  PublishedArtifact: {
-    findOne: (...a: unknown[]) => {
-      mocks.findOne(...a);
-      return { select: () => ({ lean: () => Promise.resolve(mocks.lean()) }) };
+const { databaseMock } = vi.hoisted(() => ({
+  databaseMock: () => ({
+    PublishedArtifact: {
+      findOne: (...a: unknown[]) => {
+        mocks.findOne(...a);
+        return { select: () => ({ lean: () => Promise.resolve(mocks.lean()) }) };
+      },
+      updateOne: (...a: unknown[]) => mocks.updateOne(...a),
     },
-    updateOne: (...a: unknown[]) => mocks.updateOne(...a),
-  },
-  shareTokenFilter: (token: string) => ({ __shareFilterFor: token }),
+    shareTokenFilter: (token: string) => ({ __shareFilterFor: token }),
+  }),
 }));
+vi.mock('@bike4mind/database', databaseMock);
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', databaseMock);
 vi.mock('@server/services/publish', () => ({
-  checkVisibility: (...a: unknown[]) => mocks.checkVisibility(...a),
-  checkShareGrant: (...a: unknown[]) => mocks.checkShareGrant(...a),
   toPublishUser: (u?: { id?: string }) => (u?.id ? { id: u.id } : undefined),
+}));
+vi.mock('@server/services/publish/checkVisibility', () => ({
+  checkVisibility: (...a: unknown[]) => mocks.checkVisibility(...a),
+}));
+vi.mock('@server/services/publish/checkShareGrant', () => ({
+  checkShareGrant: (...a: unknown[]) => mocks.checkShareGrant(...a),
 }));
 vi.mock('@server/services/publish/parsePublishPath', () => ({
   segmentsFromViewerPathname: (p: string) => (p === '/bad' ? null : ['u', 'scope', 'slug']),

@@ -220,6 +220,8 @@ const productSites = z
 /** Component public slugs; stored as the components' internal keys. */
 const dependsOn = z.array(slug).max(MAX_PRODUCT_DEPENDENCIES);
 const ownerIds = z.array(objectId).max(20);
+/** An OAuth client id; the server checks a client with this id exists. */
+const linkedClientId = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/, 'Must be a connected app client id');
 const contactEmail = z.email().max(320);
 const internalNotes = z.string().max(4_000);
 const productDescription = z.string().max(1_000);
@@ -238,6 +240,7 @@ export const ProductCreateSchema = z
     dependsOn: dependsOn.default([]),
     sites: productSites.default([]),
     ownerIds: ownerIds.default([]),
+    linkedClientId: linkedClientId.optional(),
     contactEmail: contactEmail.optional(),
     internalNotes: internalNotes.optional(),
     acknowledgedWarnings,
@@ -259,6 +262,7 @@ export const ProductPatchSchema = withAtLeastOne(
       dependsOn: dependsOn.optional(),
       sites: productSites.optional(),
       ownerIds: ownerIds.optional(),
+      linkedClientId: clearable(linkedClientId).optional(),
       contactEmail: clearable(contactEmail).optional(),
       internalNotes: internalNotes.optional(),
       acknowledgedWarnings,

@@ -7,7 +7,8 @@ import { FC } from 'react';
  * which also drives the Add Member gate, so the two never disagree.
  */
 const OrgSeatSummary: FC<{ organizationId: string }> = ({ organizationId }) => {
-  const { maxSeats, currentSeats, pendingSeats, activeSeats, availableSeats } = useOrganizationSeats(organizationId);
+  const { maxSeats, currentSeats, pendingSeats, pendingSeatsKnown, activeSeats, availableSeats } =
+    useOrganizationSeats(organizationId);
   const usage = maxSeats > 0 ? Math.min(100, (currentSeats / maxSeats) * 100) : 0;
   const color = usage >= 90 ? 'danger' : usage >= 75 ? 'warning' : 'success';
 
@@ -20,9 +21,11 @@ const OrgSeatSummary: FC<{ organizationId: string }> = ({ organizationId }) => {
             No Active Plan
           </Chip>
         ) : (
-          <Chip size="sm" color={color} variant="soft" data-testid="organization-members-seats-available">
-            {availableSeats} available
-          </Chip>
+          pendingSeatsKnown && (
+            <Chip size="sm" color={color} variant="soft" data-testid="organization-members-seats-available">
+              {availableSeats} available
+            </Chip>
+          )
         )}
       </Stack>
       <Typography level="body-sm" data-testid="organization-members-seats-count">
@@ -38,8 +41,10 @@ const OrgSeatSummary: FC<{ organizationId: string }> = ({ organizationId }) => {
         />
       )}
       <Typography level="body-xs" color="neutral" data-testid="organization-members-seats-breakdown">
-        {activeSeats} {activeSeats === 1 ? 'member' : 'members'}, {pendingSeats} pending{' '}
-        {pendingSeats === 1 ? 'invitation' : 'invitations'}
+        {activeSeats} {activeSeats === 1 ? 'member' : 'members'}
+        {pendingSeatsKnown
+          ? `, ${pendingSeats} pending ${pendingSeats === 1 ? 'invitation' : 'invitations'}`
+          : ', pending invitations not visible to you'}
       </Typography>
     </Card>
   );

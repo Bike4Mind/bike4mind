@@ -26,7 +26,7 @@ import { StatusSnapshot, adminSettingsRepository } from '@bike4mind/database';
 import { connectDB } from '@bike4mind/database/connect';
 import { Logger } from '@bike4mind/observability';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
-import { buildAtomFeed, buildFeedEntries, buildRssFeed } from '@bike4mind/server-utils/status/feeds';
+import { buildAtomFeed, buildFeedInput, buildRssFeed, feedIncidentIds } from '@bike4mind/server-utils/status/feeds';
 import { statusSiteConfigured } from '@bike4mind/server-utils/status/config';
 import { Config } from '@bike4mind/server-utils/utils/config';
 
@@ -39,7 +39,6 @@ const MAX_MISSES = 512;
 const MISS_TTL_MS = 5_000;
 // Past this age without a successful read a copy is no longer served, so the page can reach unavailable.
 const MAX_COPY_AGE_MS = STATUS_HARD_STALE_AFTER_SECONDS * 1000;
-const FEED_MAX_INCIDENTS = 20;
 
 type StoredKind = Exclude<PublicFileKind, 'breakglass' | 'external'> | 'ecosystemIndex' | 'ecosystemProduct';
 export type Target =
@@ -262,11 +261,8 @@ async function loadFeed(format: 'atom' | 'rss'): Promise<{ body: string; type: s
   if (!summaryFile?.body || !incidentsFile?.body) return null;
   const summary = JSON.parse(summaryFile.body) as PublicSummary;
   const index = JSON.parse(incidentsFile.body) as PublicIncidentsIndex;
-  const rows = [...index.incidents]
-    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.id < b.id ? -1 : 1))
-    .slice(0, FEED_MAX_INCIDENTS);
   const loaded = await Promise.all(
-    rows.map(row => load(`incidents/${row.id}.json`, 'incident', false).catch(() => null))
+    feedIncidentIds(index).map(id => load(`incidents/${id}.json`, 'incident', false).catch(() => null))
   );
   const present = loaded.filter((file): file is Cached => file?.body != null);
 
@@ -277,18 +273,7 @@ async function loadFeed(format: 'atom' | 'rss'): Promise<{ body: string; type: s
   }
   const appUrl = summary.page.appUrl.replace(/\/+$/, '');
   const details = present.map(file => JSON.parse(file.body as string) as PublicIncidentDetail);
-  const entries = buildFeedEntries(
-    details,
-    { linkHosts: summary.page.linkHosts, supportEmail: summary.page.supportEmail },
-    `${appUrl}/status`
-  );
-  const input = {
-    title: summary.page.title,
-    siteUrl: `${appUrl}/status`,
-    feedUrl: `${appUrl}/api/status/feed.${format}`,
-    updatedAt: entries[0]?.at ?? index.generatedAt,
-    entries,
-  };
+  const input = buildFeedInput(summary, index, details, `${appUrl}/status`, `${appUrl}/api/status/feed.${format}`);
   const built = {
     builtAt: Date.now(),
     sig,
