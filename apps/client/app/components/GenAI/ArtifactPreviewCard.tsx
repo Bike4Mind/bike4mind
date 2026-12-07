@@ -27,6 +27,7 @@ import { reactPublishFiles } from '@client/app/utils/reactArtifactPublish';
 import { actionButtonSx } from '@client/app/components/common/actionButtonSx';
 import HighlightedCode from '@client/app/components/common/HighlightedCode';
 import { useSessionExportActionsDisabled } from '@client/app/components/Session/SessionExportActionsContext';
+import { useArtifactViewerAvailable } from '@client/app/components/Session/ArtifactViewerContext';
 import { CodeBlockActionControls, useCodeBlockActionOutlet } from '@client/app/components/common/CodeBlockActions';
 
 /** How much of a non-rendering artifact's source a card shows before offering the rest. */
@@ -126,6 +127,7 @@ const ArtifactPreviewCard: React.FC<ArtifactPreviewCardProps> = ({
 }) => {
   const { currentSession, setCurrentSession, currentSessionId } = useSessions();
   const exportActionsDisabled = useSessionExportActionsDisabled();
+  const viewerAvailable = useArtifactViewerAvailable();
   const workBenchFiles = useWorkBenchFiles(currentSessionId);
   const { setWorkBenchFiles } = useWorkBenchActions();
   const queryClient = useQueryClient();
@@ -295,13 +297,16 @@ const ArtifactPreviewCard: React.FC<ArtifactPreviewCardProps> = ({
         borderWidth: 1,
         borderColor: theme.palette.reading.cardLine,
         transition: 'all 0.2s ease-in-out',
-        cursor: 'pointer',
-        '&:hover': {
-          transform: 'translateY(-2px)',
-          boxShadow: 'sm',
-        },
+        // With no viewer to open, the card is not clickable, so it does not lift either.
+        ...(viewerAvailable && {
+          cursor: 'pointer',
+          '&:hover': {
+            transform: 'translateY(-2px)',
+            boxShadow: 'sm',
+          },
+        }),
       })}
-      onClick={handleOpenInViewer}
+      onClick={viewerAvailable ? handleOpenInViewer : undefined}
     >
       {/* Type badge: the icon and the type label are one pill overhanging the card
           corner, so the header row carries only the title and the actions. */}
@@ -401,18 +406,20 @@ const ArtifactPreviewCard: React.FC<ArtifactPreviewCardProps> = ({
               </Tooltip>
             )}
 
-            <Tooltip title="Open in full viewer" placement="top">
-              <IconButton
-                size="sm"
-                variant="plain"
-                color="neutral"
-                sx={actionButtonSx}
-                onClick={handleOpenInViewer}
-                data-testid={`${testIdPrefix}-artifact-expand-btn`}
-              >
-                <ExpandIcon />
-              </IconButton>
-            </Tooltip>
+            {viewerAvailable && (
+              <Tooltip title="Open in full viewer" placement="top">
+                <IconButton
+                  size="sm"
+                  variant="plain"
+                  color="neutral"
+                  sx={actionButtonSx}
+                  onClick={handleOpenInViewer}
+                  data-testid={`${testIdPrefix}-artifact-expand-btn`}
+                >
+                  <ExpandIcon />
+                </IconButton>
+              </Tooltip>
+            )}
 
             {source && !exportActionsDisabled && (
               // The card's own onClick opens the viewer, so swallow clicks meant for the button.

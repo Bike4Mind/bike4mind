@@ -66,6 +66,8 @@ export const API_ERROR_CODES = [
   'insufficient_credits',
   /** The owner is solvent but this key hit its admin-set ceiling; remediation is raising the cap. */
   'spend_cap_exceeded',
+  /** A platform-paid admin assistant turn hit an admin AI budget limit; remediation is waiting for it to reset. */
+  'admin_ai_budget_exhausted',
   /** A free-tier user spent their daily credit allowance; remediation is waiting for UTC midnight or upgrading. */
   DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   /** WE have no usable key for the provider. Do not confuse with the next one. */

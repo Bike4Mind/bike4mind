@@ -1,5 +1,6 @@
 import type { AudioToolJobs } from './tools/implementation/audioGeneration';
 import type { ClientFrameSender } from './StatusManager';
+import type { AdminAssistantBudget } from './chatPayer';
 import {
   type EmbeddingRuntime,
   bindEmbeddingModel,
@@ -514,6 +515,11 @@ export interface IChatCompletionServiceOptions {
     // `sourceDate` (YYYY-MM-DD of the originating document) is optional for the same bivariance
     // reason called out above: a host that does not supply it renders undated rather than failing.
   }) => Promise<{ fact: string; relevance: number; sources: string[]; sourceDate?: string }[]>;
+  /**
+   * The admin AI budget that pays for an admin's own admin assistant turns (chatPayer.ts). Optional: a
+   * host without it bills those turns to the admin like any other chat.
+   */
+  adminAssistantBudget?: AdminAssistantBudget;
   /**
    * Resolve a session-activatable registry prompt's CURRENT content by id (e.g. 'triage_router').
    * Injected so the core takes no dependency on the app-layer prompt registry; the injector also

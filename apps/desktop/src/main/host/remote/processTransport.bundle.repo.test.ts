@@ -215,6 +215,8 @@ describePosix('the process transport against the built b4m-host', () => {
           label: destination,
         };
       },
+      // Adding a machine only probes it; nothing is installed.
+      runtime: { ensure: () => Promise.reject(new Error('adding a host installs nothing')) },
     });
     const states: ManualHostAddState[] = [];
     const adder = new ManualHostAdder({

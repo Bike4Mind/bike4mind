@@ -158,7 +158,7 @@ const search = async (term: string) => {
   } finally {
     vi.useRealTimers();
   }
-  expect(searchParams).toContain(term);
+  expect(searchParams).toContain(term.trim() || undefined);
 };
 
 describe('FileBrowserContent - list survives the unfiltered/filtered switch', () => {

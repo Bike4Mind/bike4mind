@@ -12,6 +12,7 @@ import { createOauthDiscoveryProbe, hasDiscoveryDocument, oauthProbeKey } from '
 import { realtimeAlarmsProbe } from './probes/realtimeAlarms';
 import { selfhostWsProbe } from './probes/selfhostWs';
 import { serverStatusProbe } from './probes/serverStatus';
+import { SIGN_IN_PROVIDER_COMPONENT_KEY, signInProviderProbe } from './probes/signInProvider';
 import { createSiteMarkerProbe, siteProbeKey } from './probes/siteMarker';
 import { createVendorFeedProbe } from './probes/vendorFeed';
 import {
@@ -74,6 +75,7 @@ const SITE_ROWS: Readonly<Record<SiteKey, CoreSlot>> = {
 
 /** Past any strategy row, which counts up from 601. */
 const EMAIL_SIGN_IN_ORDER = 650;
+const SIGN_IN_PROVIDER_ORDER = 660;
 
 const STRATEGY_LABELS: Readonly<Record<string, string>> = { google: 'Google', github: 'GitHub', apple: 'Apple' };
 
@@ -225,6 +227,26 @@ export function deriveCoreComponents(ctx: DeriveContext): StatusComponentDefinit
     );
   }
 
+  if (ctx.signInProviderProbed) {
+    rows.push(
+      base(
+        {
+          key: SIGN_IN_PROVIDER_COMPONENT_KEY,
+          name: 'Sign-in provider',
+          description: 'Signing in to apps built on this platform.',
+          order: SIGN_IN_PROVIDER_ORDER,
+        },
+        {
+          group: 'platform',
+          visibility: 'admin',
+          monitoring: 'probed',
+          parentKey: 'sign-in',
+          probeKeys: [signInProviderProbe.key],
+        }
+      )
+    );
+  }
+
   if (ctx.mediaConfigured) {
     rows.push(
       base(
@@ -297,6 +319,7 @@ export function deriveCoreProbes(ctx: DeriveContext): StatusProbe[] {
   if (ctx.agentQueueProbed) probes.push(agentQueueProbe);
   if (ctx.mediaConfigured) probes.push(generationJobsProbe);
   if (ctx.notificationsConfigured && ctx.mailProbed) probes.push(mailTransportProbe);
+  if (ctx.signInProviderProbed) probes.push(signInProviderProbe);
   for (const site of SITE_KEYS) if (ctx.probedSites.includes(site)) probes.push(createSiteMarkerProbe(site));
   for (const strategy of uniq(ctx.signInStrategies)) {
     if (STRATEGY_PATTERN.test(strategy) && hasDiscoveryDocument(strategy)) {
