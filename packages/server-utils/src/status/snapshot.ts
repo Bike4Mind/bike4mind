@@ -29,6 +29,7 @@ import {
 } from '@bike4mind/database';
 import { computeComponentAutomatic } from './componentState';
 import { CORE_GROUPS } from './derive';
+import { buildEcosystemFiles, loadListedProducts, staleProductKeys } from './ecosystem';
 import { DUE_TOLERANCE_MS, PROBE_STALE_INTERVALS } from './schedule';
 import type { StatusProbe } from './registry';
 import { toUptimeComponentInput } from './rollup';
@@ -37,6 +38,7 @@ import { buildStatusJson } from './statusJson';
 import {
   archiveFileKey,
   incidentFileKey,
+  isEcosystemKind,
   type PublicFile,
   type PublishBatch,
   type StatusPublisher,
@@ -330,7 +332,7 @@ export function buildSnapshot(
     ...dropped.map(drop => `dropped_${drop.file}:${drop.ref}:${drop.reason}`),
   ];
   for (const file of files) {
-    if (file.kind === 'summary') continue;
+    if (file.kind === 'summary' || isEcosystemKind(file.kind)) continue;
     if (!checkFileSize(SIZE_KEY[file.kind], JSON.stringify(file.data)).withinCap)
       warnings.push(`${file.kind}_over_cap`);
   }
@@ -461,6 +463,7 @@ export async function publishSnapshotInLease(
     .lean<{ generatedAt: Date }>();
   const since = await oldestSync(stored?.generatedAt ?? null, runtime.publishers);
   const summaryIncidents = options.full || since === null ? [] : await loadSummaryIncidents(now);
+  let components: StatusComponentRuntime[] = [];
   const build = async (fullRun: boolean, rewriteIds: readonly string[] = []) => {
     const inputs = await loadSnapshotInputs({
       now,
@@ -468,6 +471,7 @@ export async function publishSnapshotInLease(
       scope: { full: fullRun, since: since ?? new Date(0), rewriteIds },
       summaryIncidents,
     });
+    components = inputs.components;
     return buildSnapshot(
       projectionInputFor(runtime, runState, now, inputs),
       inputs.retractedIds,
@@ -489,6 +493,13 @@ export async function publishSnapshotInLease(
     built = await build(true, missing);
   }
 
+  const ecosystem = await buildEcosystemBatch(now, runState.seq, components);
+  const batch: PublishBatch = {
+    files: [...ecosystem.files, ...built.batch.files],
+    deleteKeys: [...ecosystem.deleteKeys, ...built.batch.deleteKeys],
+  };
+  const warnings = [...built.warnings, ...ecosystem.warnings];
+
   const ctx = {
     seq: runState.seq,
     now,
@@ -500,16 +511,34 @@ export async function publishSnapshotInLease(
   let written = 0;
   for (const publisher of runtime.publishers) {
     try {
-      written += (await publisher.publish(built.batch, ctx)).written;
+      written += (await publisher.publish(batch, ctx)).written;
     } catch (error) {
       failures.push(error);
     }
   }
   await StatusRunState.updateOne(
     { _id: STATUS_RUN_STATE_ID },
-    { $set: { publishWarnings: built.warnings.slice(-MAX_PUBLISH_WARNINGS) } },
+    { $set: { publishWarnings: warnings.slice(-MAX_PUBLISH_WARNINGS) } },
     { runValidators: true }
   );
   if (failures.length > 0) throw failures[0];
-  return { seq: runState.seq, warnings: built.warnings, written, full };
+  return { seq: runState.seq, warnings, written, full };
+}
+
+/** A registry that cannot be read or projected costs only the ecosystem files; the hub files still publish. */
+async function buildEcosystemBatch(
+  now: Date,
+  seq: number,
+  components: readonly StatusComponentRuntime[]
+): Promise<{ files: PublicFile[]; deleteKeys: string[]; warnings: string[] }> {
+  try {
+    const built = buildEcosystemFiles({ now, seq, products: await loadListedProducts(), components });
+    return { files: built.files, deleteKeys: await staleProductKeys(built.files), warnings: built.warnings };
+  } catch (error) {
+    return {
+      files: [],
+      deleteKeys: [],
+      warnings: [`ecosystem_skipped:${error instanceof Error ? error.name : 'unknown'}`],
+    };
+  }
 }

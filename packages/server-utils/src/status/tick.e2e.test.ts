@@ -9,6 +9,7 @@ import {
   StatusOverride,
   StatusProbeResult,
   StatusProbeState,
+  StatusProduct,
   StatusRunState,
   StatusSnapshot,
   STATUS_RUN_STATE_ID,
@@ -127,6 +128,7 @@ const probeEnvironment = (): ReturnType<StatusEnvironment['probes']> => ({
   agentQueue: null,
   realtimeAlarms: null,
   sites: { website: null, docs: null },
+  oidcDiscoveryUrl: null,
   latestIntegrationHealth: async () => null,
 });
 
@@ -272,6 +274,7 @@ beforeEach(async () => {
     StatusOverride.deleteMany({}),
     StatusProbeResult.deleteMany({}),
     StatusProbeState.deleteMany({}),
+    StatusProduct.deleteMany({}),
     StatusRunState.deleteMany({}),
     StatusSnapshot.deleteMany({}),
   ]);
@@ -1957,5 +1960,79 @@ describe('maintenance messages', () => {
 
     expect(result).toEqual({ posted: 0, warnings: ['maintenance_message_not_posted:maint00001:start'] });
     expect((await StatusIncident.findOne({ publicId: 'maint00001' }).lean())?.updates).toEqual([]);
+  });
+});
+
+describe('ecosystem rows', () => {
+  const createProduct = (overrides: Record<string, unknown> = {}) =>
+    StatusProduct.create({
+      key: 'example-app',
+      publicSlug: 'example-app',
+      name: 'Example App',
+      order: 1,
+      lifecycle: 'published',
+      hosting: 'hub',
+      monitoring: 'derived',
+      dependsOn: ['web-app'],
+      sites: [],
+      createdBy: 'admin-1',
+      ...overrides,
+    });
+  const productState = async () =>
+    (await storedFile('ecosystem/products/example-app.json')) as unknown as { product: { state: string } } | null;
+  const openInterval = () => StatusComponentInterval.findOne({ componentKey: 'product:example-app', to: null }).lean();
+
+  it('turns a derived row major when a dependency probe fails and records it in history', async () => {
+    await createProduct();
+    outcomes['web-app'] = 'fail';
+
+    await run();
+
+    expect((await productState())?.product.state).toBe('major_outage');
+    expect((await openInterval())?.state).toBe('major_outage');
+  });
+
+  it('shows a pin on a dependency but keeps history operational', async () => {
+    await createProduct();
+    await StatusOverride.create({
+      componentKey: 'web-app',
+      kind: 'pin',
+      state: 'major_outage',
+      from: new Date(T0.getTime() - 3_600_000),
+      to: new Date(T0.getTime() + 86_400_000),
+      reason: 'planned',
+      actorId: 'admin-1',
+    });
+
+    await run();
+
+    expect((await productState())?.product.state).toBe('major_outage');
+    expect((await openInterval())?.state).toBe('operational');
+  });
+
+  it('lists a published product in the index while the hub summary ignores it', async () => {
+    await createProduct({ hosting: 'external', monitoring: 'manual', dependsOn: [] });
+    await createProduct({ key: 'draft-app', publicSlug: 'draft-app', lifecycle: 'pending' });
+
+    await run();
+
+    const index = (await storedFile('ecosystem/index.json')) as unknown as { products: { slug: string }[] };
+    expect(index.products.map(row => row.slug)).toEqual(['example-app']);
+    const summary = await storedFile('summary.json');
+    expect(summary?.components.map(row => row.slug)).toEqual(['web-app']);
+    expect(JSON.stringify(summary)).not.toContain('example-app');
+    expect(await StatusComponentInterval.countDocuments({ componentKey: /^product:/ })).toBe(0);
+  });
+
+  it('removes the summary of a product that is no longer published', async () => {
+    await createProduct();
+    await run();
+    expect(await productState()).not.toBeNull();
+
+    await StatusProduct.updateOne({ key: 'example-app' }, { $set: { lifecycle: 'pending' } });
+    advance(60_000);
+    await run();
+
+    expect(await productState()).toBeNull();
   });
 });

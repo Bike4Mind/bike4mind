@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest';
+import type { StatusProductDoc } from '@bike4mind/common/status';
+import { NOW, runtimeOf } from './__fixtures__/projectionInput';
+import {
+  buildEcosystemFiles,
+  buildProductRuntimes,
+  deriveProductState,
+  productIntervalEntries,
+  productIntervalKey,
+} from './ecosystem';
+import { serializePublicFile } from './publish/types';
+
+const product = (overrides: Partial<StatusProductDoc> = {}): StatusProductDoc => ({
+  key: 'example-app',
+  publicSlug: 'example-app',
+  name: 'Example App',
+  order: 1,
+  lifecycle: 'published',
+  hosting: 'hub',
+  monitoring: 'derived',
+  dependsOn: ['chat', 'web-app'],
+  sites: [{ key: 'web', publicSlug: 'web-site', name: 'Web', url: 'https://app.example.org', order: 0, probeKeys: [] }],
+  ownerIds: ['owner-1'],
+  createdBy: 'admin-1',
+  createdAt: NOW,
+  updatedAt: NOW,
+  ...overrides,
+});
+
+const pinned = (key: string, automatic: 'operational' | 'major_outage', pin: 'operational' | 'major_outage') => ({
+  ...runtimeOf(key, automatic),
+  activePin: pin,
+});
+
+describe('deriveProductState', () => {
+  it('takes the worst dependency state', () => {
+    const state = deriveProductState(product(), [runtimeOf('chat', 'major_outage'), runtimeOf('web-app')]);
+    expect(state).toEqual({ automaticState: 'major_outage', displayedState: 'major_outage' });
+  });
+
+  it('shows a pin but keeps the raw state for history', () => {
+    const state = deriveProductState(product(), [pinned('chat', 'operational', 'major_outage'), runtimeOf('web-app')]);
+    expect(state).toEqual({ automaticState: 'operational', displayedState: 'major_outage' });
+  });
+
+  it('reads unknown when no dependency is known', () => {
+    expect(deriveProductState(product({ dependsOn: ['gone'] }), [runtimeOf('chat')])).toEqual({
+      automaticState: 'unknown',
+      displayedState: 'unknown',
+    });
+  });
+
+  it('is null for an external or non-derived product', () => {
+    expect(deriveProductState(product({ hosting: 'external' }), [runtimeOf('chat')])).toBeNull();
+    expect(deriveProductState(product({ monitoring: 'manual' }), [runtimeOf('chat')])).toBeNull();
+  });
+});
+
+describe('buildProductRuntimes', () => {
+  it('gives derived sites the product state and other modes their fallback', () => {
+    const [derived, manual, contract] = buildProductRuntimes(
+      [product(), product({ key: 'm', monitoring: 'manual' }), product({ key: 'c', monitoring: 'contract' })],
+      [runtimeOf('chat', 'partial_outage')]
+    );
+    expect(derived).toMatchObject({ automaticState: 'partial_outage', siteStates: { web: 'partial_outage' } });
+    expect(manual.automaticState).toBe('operational');
+    expect(contract.automaticState).toBe('unknown');
+  });
+});
+
+describe('productIntervalEntries', () => {
+  it('records listed derived products under their own key from the raw state', () => {
+    const entries = productIntervalEntries(
+      [product(), product({ key: 'draft', lifecycle: 'pending' }), product({ key: 'old', retiredAt: NOW })],
+      [pinned('chat', 'operational', 'major_outage')]
+    );
+    expect(entries).toEqual([
+      { componentKey: productIntervalKey('example-app'), monitoring: 'probed', state: 'operational' },
+    ]);
+    expect(productIntervalKey('example-app')).toBe('product:example-app');
+  });
+});
+
+describe('buildEcosystemFiles', () => {
+  it('writes product summaries then the index, each passing the strict parse', () => {
+    const { files, warnings } = buildEcosystemFiles({
+      now: NOW,
+      seq: 3,
+      products: [product()],
+      components: [runtimeOf('chat', 'major_outage'), runtimeOf('web-app')],
+    });
+    expect(files.map(file => file.key)).toEqual(['ecosystem/products/example-app.json', 'ecosystem/index.json']);
+    for (const file of files) expect(() => serializePublicFile(file)).not.toThrow();
+    const summary = JSON.parse(serializePublicFile(files[0]).body);
+    expect(summary.product).toMatchObject({ state: 'major_outage', dependsOn: ['chat', 'web-app'] });
+    expect(warnings).toEqual([]);
+  });
+
+  it('names only public hub components as dependencies', () => {
+    const { files } = buildEcosystemFiles({
+      now: NOW,
+      seq: 3,
+      products: [product()],
+      components: [runtimeOf('chat'), runtimeOf('web-app', 'operational', { visibility: 'admin' })],
+    });
+    expect(JSON.parse(serializePublicFile(files[0]).body).product.dependsOn).toEqual(['chat']);
+  });
+});

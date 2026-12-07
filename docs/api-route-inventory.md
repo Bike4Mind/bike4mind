@@ -36,7 +36,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 ## Summary
 
-1374 routes: 163 contracted, 11 aliases of another route, 406 with no static caller in `apps/client/app`.
+1376 routes: 163 contracted, 11 aliases of another route, 407 with no static caller in `apps/client/app`.
 
 | Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -44,7 +44,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | [type] | 5 | 0 | 4 | 1 | 0 | 0 | 0 |
 | account | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | activities | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| admin | 412 | 0 | 195 | 210 | 0 | 7 | 87 |
+| admin | 413 | 0 | 195 | 211 | 0 | 7 | 87 |
 | agent-executions | 2 | 0 | 2 | 0 | 0 | 0 | 0 |
 | agent-quest | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
 | agents | 10 | 0 | 10 | 0 | 0 | 0 | 0 |
@@ -139,7 +139,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | slack | 16 | 0 | 7 | 1 | 0 | 8 | 8 |
 | spaces | 13 | 0 | 0 | 13 | 0 | 0 | 9 |
 | sre | 12 | 0 | 11 | 0 | 0 | 1 | 1 |
-| status | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
+| status | 2 | 0 | 0 | 0 | 0 | 2 | 2 |
 | stripe | 5 | 0 | 2 | 2 | 0 | 1 | 1 |
 | studio | 7 | 0 | 0 | 7 | 0 | 0 | 0 |
 | subscribers | 5 | 0 | 4 | 0 | 0 | 1 | 0 |
@@ -483,6 +483,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/status-page/incidents/[id]/resolve` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
 | `/api/admin/status-page/incidents/[id]/retract` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
 | `/api/admin/status-page/incidents/[id]/updates` | POST, PATCH | jwt | - | POST: `status:manage`; PATCH: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/ops-signals` | GET | jwt | - | GET: ? | no | - | 1: `hooks/data/statusPage.ts` |
 | `/api/admin/status-page/overview` | GET | jwt | - | GET: ? | no | - | 1: `hooks/data/statusPage.ts` |
 | `/api/admin/status-page/preview` | GET | jwt | - | GET: ? | no | - | 0 |
 | `/api/admin/status-page/probes/[probeKey]` | GET | jwt | - | GET: ? | no | - | 0 |
@@ -1754,6 +1755,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/status/[file]` | GET | handler | - | - | no | - | 0 |
+| `/api/status/ecosystem/[...path]` | any | handler | - | - | no | - | 0 |
 
 ### stripe
 
