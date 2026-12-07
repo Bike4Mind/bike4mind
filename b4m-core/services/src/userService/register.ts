@@ -1,4 +1,5 @@
 import {
+  GRANT_PACKAGE_INBOX_CLAIMED_MESSAGE,
   grantPackageRefusalMessage,
   IAdminSettingsRepository,
   ICreditLotRepository,
@@ -30,6 +31,7 @@ import { assertUsernameNotReserved } from './reservedUsername';
 import { callerTransactionSession } from './callerTransaction';
 import {
   claimRegistrationInvite,
+  inviteCodeError,
   redeemRegistrationInvite,
   type RegistrationInviteRepository,
   resolveRegistrationInvite,
@@ -218,7 +220,12 @@ export const registerUser = async (
       subscribers: db.subscribers,
       logger,
     });
-    if (grant.refusal) throw new BadRequestError(grant.refusal);
+    if (grant.refusal) {
+      // The inbox refusal is about the email, not the code, so only the code refusals are tagged for the invite field.
+      throw grant.refusal === GRANT_PACKAGE_INBOX_CLAIMED_MESSAGE
+        ? new BadRequestError(grant.refusal)
+        : inviteCodeError(grant.refusal);
+    }
     tags = [...new Set([...tags, ...grant.tags])];
     grantPackage = grant.grantPackage;
     packageGrantsCredits = grant.packageGrantsCredits;
@@ -231,7 +238,7 @@ export const registerUser = async (
     // No invite code - only permitted when open registration is enabled or invite check is skipped
     // (e.g., OTC registration where email ownership is already verified).
     if (!allowOpenRegistration && !skipInviteCheck) {
-      throw new BadRequestError('An invite code is required to register');
+      throw inviteCodeError('An invite code is required to register');
     }
     // Subscriber-specific allocations (`db.subscribers.findByEmail`) are intentionally NOT
     // consulted here: that path requires an invite-code linkage. A known subscriber who
@@ -364,7 +371,7 @@ export const registerUser = async (
   };
 
   const inviteClaim = resolvedInvite ? await claimRegistrationInvite(resolvedInvite, db.registrationInvites) : null;
-  if (resolvedInvite && !inviteClaim) throw new BadRequestError('Invite code already used');
+  if (resolvedInvite && !inviteClaim) throw inviteCodeError('Invite code already used');
   // Inside a caller's transaction its rollback restores the claim; a release there would fail on the aborted session.
   const releaseInviteClaim = async () => {
     if (callerTransactionSession()) return;
@@ -393,7 +400,7 @@ export const registerUser = async (
     if (reservation.outcome === 'refused') {
       logger.info(`Grant package ${grantPackage.id} refused a signup: ${reservation.reason}`);
       await releaseInviteClaim();
-      throw new BadRequestError(grantPackageRefusalMessage(reservation.reason));
+      throw inviteCodeError(grantPackageRefusalMessage(reservation.reason));
     }
     releaseRedemption = reservation.release;
   }
