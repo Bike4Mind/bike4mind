@@ -4,7 +4,9 @@ import CloseRounded from '@mui/icons-material/CloseRounded';
 import type { MergedIncident } from '@bike4mind/common/status';
 import { isPublicStatusPath } from '@bike4mind/common/status';
 import { useStatusData } from '@bike4mind/status-ui/data';
+import { useAdminSettingFlag } from '@client/app/contexts/AdminSettingsContext';
 import { useUser } from '@client/app/contexts/UserContext';
+import { externalStatusOrigin } from '@client/app/routes/status/statusSite';
 import { usePathnameSource, type PathnameSource } from '@client/app/hooks/usePathnameSource';
 import { statusDataSource, statusPageUrl } from './statusData';
 
@@ -99,6 +101,9 @@ function ActiveIncidentBanner() {
 export function IncidentBanner({ history }: { history?: PathnameSource }) {
   const signedIn = useUser(s => !!s.currentUser);
   const pathname = usePathnameSource(history);
+  // Without a status site the files come from /api/status, which answers 404 while the page is off.
+  const pageServed = useAdminSettingFlag('statusPagePublicEnabled');
   if (!signedIn || isPublicStatusPath(pathname)) return null;
+  if (!externalStatusOrigin() && !pageServed) return null;
   return <ActiveIncidentBanner />;
 }
