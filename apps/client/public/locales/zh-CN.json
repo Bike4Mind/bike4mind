@@ -447,7 +447,7 @@
     "pending": "待处理"
   },
   "notebooks": {
-    "view_info": "查看笔记本信息",
+    "view_info": "信息",
     "clone": "克隆笔记本",
     "download": "下载笔记本",
     "summarize": "总结笔记本",

@@ -447,7 +447,7 @@
     "pending": "保留中"
   },
   "notebooks": {
-    "view_info": "ノートブック情報を表示",
+    "view_info": "情報",
     "clone": "ノートブックをクローン",
     "download": "ノートブックをダウンロード",
     "summarize": "ノートブックを要約",

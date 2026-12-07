@@ -447,7 +447,7 @@
     "pending": "대기 중"
   },
   "notebooks": {
-    "view_info": "노트북 정보 보기",
+    "view_info": "정보",
     "clone": "노트북 복제",
     "download": "노트북 다운로드",
     "summarize": "노트북 요약",

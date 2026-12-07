@@ -447,7 +447,7 @@
     "pending": "Afventende"
   },
   "notebooks": {
-    "view_info": "Se notebook-info",
+    "view_info": "Info",
     "clone": "Klon notebook",
     "download": "Download notebook",
     "summarize": "Opsummer notebook",

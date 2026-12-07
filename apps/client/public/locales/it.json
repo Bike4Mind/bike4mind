@@ -447,7 +447,7 @@
     "pending": "Pendiente"
   },
   "notebooks": {
-    "view_info": "Ver Información del Cuaderno",
+    "view_info": "Info",
     "clone": "Clonar Cuaderno",
     "download": "Descargar Cuaderno",
     "summarize": "Resumir Cuaderno",

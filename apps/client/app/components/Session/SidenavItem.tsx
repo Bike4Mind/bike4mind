@@ -569,7 +569,7 @@ const SessionSidenavItem: FC<{
               data-testid="sidenav-item-menuitem-trigger-proactive"
               disabled={triggerProactiveMessages.isPending}
             >
-              <SendIcon /> Test Proactive Messages
+              <SendIcon /> Test proactive messages
             </MenuItem>
           )}
         </MenuSubmenu>

@@ -4,8 +4,8 @@
     "ai_settings": "AI Settings",
     "session": "Notebook",
     "session_plural": "Notebooks",
-    "favorite": "Add to Favorites",
-    "unfavorite": "Remove from Favorites",
+    "favorite": "Favorite",
+    "unfavorite": "Unfavorite",
     "favorites": "Favorites",
     "favorites_count_one": "{{count}} Favorite",
     "favorites_count_other": "{{count}} Favorites",
@@ -61,7 +61,7 @@
       },
       "new": "New Chat",
       "item": {
-        "genTags": "Generate Tags"
+        "genTags": "Generate tags"
       }
     }
   },
@@ -272,7 +272,7 @@
     "card": {
       "actions_menu": "Project actions"
     },
-    "add_to_project": "Add to Project",
+    "add_to_project": "Add to project",
     "modals": {
       "files": {
         "title": "Add Files to Project",
@@ -706,7 +706,7 @@
     "pending": "Pending"
   },
   "notebooks": {
-    "view_info": "View Info",
+    "view_info": "Info",
     "clone": "Clone",
     "download": "Download",
     "summarize": "Summarize",

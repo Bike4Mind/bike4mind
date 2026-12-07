@@ -447,7 +447,7 @@
     "pending": "En Attente"
   },
   "notebooks": {
-    "view_info": "Voir les informations du carnet",
+    "view_info": "Infos",
     "clone": "Cloner le carnet",
     "download": "Télécharger le carnet",
     "summarize": "Résumer le carnet",

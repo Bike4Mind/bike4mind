@@ -447,7 +447,7 @@
     "pending": "Hangend"
   },
   "notebooks": {
-    "view_info": "Bekijk Notebook Informatie",
+    "view_info": "Info",
     "clone": "Clone Notebook",
     "download": "Download Notebook",
     "summarize": "Samenvatten Notebook",
