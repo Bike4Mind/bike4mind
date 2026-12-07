@@ -29,8 +29,8 @@ The table gives examples of current route coverage. A permission does not automa
 | `models:curate` | Publish curated model catalog versions |
 | `analytics:read` | Open the Dashboard, Revenue & payments, and Credits tabs and read the reports behind them, which include payer and subscriber names and emails (see [Analytics access](#analytics-access)) |
 | `status:manage` | Create, publish, update, resolve, reopen and annotate status page incidents, and pin or suppress a component's state or edit how it is shown. Changes to public output need a step-up verification that stays valid for an hour. Retracting an incident, correcting component history, lowering an incident's classification, and any public change to a security-classified incident need a full administrator. Also create, edit, publish and retire the products the status page reports on; setting or clearing where a product's probe traffic may go needs a full administrator. `support:read` can also read the status page and the product list, but not a product's probe settings, and not the drafts, internal notes or detection evidence of a security-classified incident |
-| `credits:self_grant` | Add credits to your own account, or an organization you belong to, without a second admin approving (see [Credit grants to your own account](#credit-grants-to-your-own-account)). Super Admins hold it |
-| `credits:approve_self_grant` | Approve credits another admin adds to their own account, or an organization they belong to. Super Admins hold it |
+| `credits:self_grant` | Add credits to an organization you belong to without a second admin approving (see [Credit grants to your own account](#credit-grants-to-your-own-account)). Grants to your own account still follow the [grant limits](#grant-limits). Super Admins hold it |
+| `credits:approve_self_grant` | Approve credits another admin adds to their own account, or an organization they belong to, and any grant above 100,000 credits in 24 hours; grant other users up to 500,000 directly (see [Grant limits](#grant-limits)). Super Admins hold it |
 
 Permissions are enforced per route. `users:delete`, `users:export`, `models:curate`, `status:manage`, `support:read`, `credits:adjust`, `users:moderate`, and `settings:manage` are enforced by `adminApi` middleware on their routes. `users:impersonate` and `keys:revoke` are enforced the same way. Listing a user's API keys needs `support:read`.
 
@@ -70,14 +70,19 @@ As a credit delegate, you cannot change your own account, an account with admin 
 
 ### Credit grants to your own account
 
-When an admin without `credits:self_grant`, or a Super Admin who is impersonating another user, adds credits to their own account, or to an organization they own, administer, bill for, or have joined, the grant waits for another admin to approve it under **Approvals**. This applies to credit adjustments, subscription grants, organization grants, and top-ups, whether or not approvals are turned on and whatever the approval threshold. You see "Submitted for approval" instead of a new balance.
+A full administrator's grant to their own account, or to an organization they own, administer, bill for, or have joined, is flagged as a self-grant. How it runs depends on the operation:
+
+- A credit adjustment on your own profile, or a subscription grant to yourself or an organization you belong to, follows the [grant limits](#grant-limits): up to 100,000 credits in 24 hours runs at once. Above that, the whole grant waits for another admin to approve it under **Approvals**, and needs the typed confirmation `I UNDERSTAND` and a reason. This applies to Super Admins too.
+- An organization grant or top-up for an organization you belong to waits for approval, whether or not approvals are turned on and whatever the approval threshold, unless you hold `credits:self_grant` and are not impersonating another user.
+
+A grant held for approval shows "Submitted for approval" instead of a new balance.
 
 - Only an admin who holds `credits:approve_self_grant` can approve it. Super Admins hold it, and a delegated admin can be given it. To see the **Approvals** tab a delegated admin also needs `support:read`. You cannot approve your own request.
 - An adjustment held for approval must be sent on its own. Make any other profile change separately.
 - On an organization profile, editing the balance up for an organization you belong to is refused. Use **Top up** instead, so the grant can be approved.
 - On a subscription of an organization you belong to, raising or clearing the per-cycle credit override is refused. Only lowering an existing override is allowed.
 - Removing credits from your own account does not need approval.
-- An admin who holds `credits:self_grant` skips the approval. Super Admins hold it, so their own grants run at once unless they are impersonating another user. A delegated admin with `credits:adjust` cannot credit their own account at all.
+- An admin who holds `credits:self_grant` skips the approval for organization grants and top-ups. Super Admins hold it, so theirs run at once unless they are impersonating another user. A delegated admin with `credits:adjust` cannot credit their own account at all.
 - Only an admin who holds `credits:self_grant` or `credits:approve_self_grant` can grant or revoke that permission, directly or through a role. A delegated admin who does not hold it cannot hand it out.
 
 To give a delegated admin either permission without using the admin console, an operator with database access runs:
@@ -88,11 +93,26 @@ pnpm db:grant-explicit-admin-permission <email> credits:approve_self_grant
 
 The script writes no audit entry, so prefer granting from the admin console.
 
-A holder can grant `credits:approve_self_grant` to another account they control, which could then approve their requests, so grant it only to people you trust as a second check.
-
 Every grant to your own account, approved or exempt, is recorded in the audit log and flagged as a self-grant.
 
 Organization and user-profile tabs still require full admin access. Their delegated credit operations are available through their permission-gated APIs, while the Subscriptions and Held signup grants tabs provide the supported console entry points.
+
+### Grant limits
+
+Grant limits count the admin-granted credits a user received in any rolling 24 hours, summed across every admin. They apply to the credit adjustment on a user's profile, the Users list bulk credit adjustment, and subscription grants. A team grant to an existing organization counts against that organization instead of the member, so granting to each of its members cannot raise its total past the limit. Deductions are never limited.
+
+- An admin with `credits:adjust` can grant a user up to 100,000 credits in 24 hours at once, including their own account.
+- A grant that takes the user above 100,000 becomes one approval request for the whole amount, and nothing is granted until it is approved. It needs the typed confirmation `I UNDERSTAND` and a reason. The dialog says so before you submit and offers to grant now the credits still left under 100,000.
+- Only an admin who holds `credits:approve_self_grant` can approve it. Super Admins hold it. You cannot approve your own request, or a grant to your own account or an organization you belong to.
+- An admin who holds `credits:approve_self_grant` can grant other users up to 500,000 credits in 24 hours at once, with `I UNDERSTAND` and a reason above 100,000. A grant to their own account above 100,000 always needs another admin's approval, even for a Super Admin.
+- When the approval settings hold such a grant that takes the user or organization above 100,000, only another admin who holds `credits:approve_self_grant` can approve it.
+- No grant takes a user or organization above 500,000 credits in 24 hours, approved or not. Subscription grants are the exception: above 100,000, approval is their control.
+- During Login as User, every grant is limited to 100,000 at once, whatever permissions the account holds.
+- A bulk adjustment cannot ask for approval or the typed confirmation, so it refuses the users it would take above 100,000 and grants the rest.
+- A refused grant states how many credits the user or organization received in the last 24 hours and how many more you can grant.
+- An approved grant is checked again against the 500,000 limit when it runs, and is refused if it would go over.
+- The credit adjustment and subscription grant dialogs list the user's last three admin grants in the last 24 hours, with the date, the amount and its value, and the granting admin.
+- The three grant dialogs show the grant's value at a fixed $6 per 10,000 credits.
 
 ## Console tabs
 
