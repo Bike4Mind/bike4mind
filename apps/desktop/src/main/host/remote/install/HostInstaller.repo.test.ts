@@ -566,6 +566,33 @@ describe('lock wait after a partial uninstall', () => {
   });
 });
 
+describe('prune after an uninstall', () => {
+  it('is a no-op that does not recreate the host directories', async () => {
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+    const probe = await target.probe('test-host');
+    rmSync(hostDirectory(), { recursive: true, force: true });
+    mkdirSync(hostDirectory(), { recursive: true });
+
+    await expect(target.pruneVersions('test-host', '1.0.0', probe)).resolves.toBeUndefined();
+
+    expect(existsSync(join(hostDirectory(), 'versions'))).toBe(false);
+    expect(existsSync(join(hostDirectory(), 'bin'))).toBe(false);
+    expect(lockHeld()).toBe(false);
+  });
+
+  it('is a no-op when the host directory itself is gone', async () => {
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+    const probe = await target.probe('test-host');
+    rmSync(join(home, '.b4m'), { recursive: true, force: true });
+
+    await expect(target.pruneVersions('test-host', '1.0.0', probe)).resolves.toBeUndefined();
+
+    expect(existsSync(join(home, '.b4m'))).toBe(false);
+  });
+});
+
 describe('HostInstaller.stopDaemon', () => {
   it('stops through the active launcher', async () => {
     await installFresh(installer(), artifact('1.0.0'));

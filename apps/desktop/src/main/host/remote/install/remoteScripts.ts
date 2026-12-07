@@ -267,7 +267,8 @@ done
  * removing this run's unfinished files on exit and what a run killed before its trap ran left
  * behind.
  */
-function lockedHead(input: LockedScriptInput): string {
+function lockedHead(input: LockedScriptInput, options: { recreate: boolean } = { recreate: true }): string {
+  const gone = '{ phase installed; exit 0; }';
   return `${lockHead(input, {
     prefix: INSTALL_PREFIX,
     action: 'install',
@@ -275,9 +276,10 @@ function lockedHead(input: LockedScriptInput): string {
 NODE=${quoted(input.nodePath, isUsableNodePath, 'the Node.js path')}
 T="$H/versions/$V.tmp"
 `,
-    setup: 'mkdir -p "$H/versions" "$H/bin"\n',
+    // The prune runs after an update's result and must not rebuild a host dir an uninstall removed.
+    setup: options.recreate ? 'mkdir -p "$H/versions" "$H/bin"\n' : `if [ ! -d "$H/versions" ]; then ${gone}; fi\n`,
     // An uninstall can empty $H between this run taking the lock and its predecessor releasing it.
-    held: 'mkdir -p "$H/versions" "$H/bin"\n',
+    held: options.recreate ? 'mkdir -p "$H/versions" "$H/bin"\n' : `if [ ! -d "$H/versions" ]; then ${gone}; fi\n`,
     cleanup: '    rm -rf "$T" "$T.tar" "$H/bin/b4m-host.$TOKEN.tmp"\n',
   })}for leftover in "$H/versions"/*.tmp "$H/versions"/*.tmp.tar "$H/bin"/b4m-host.*.tmp; do
   if [ -e "$leftover" ]; then rm -rf "$leftover"; fi
@@ -342,7 +344,7 @@ ${activation(input)}phase installed
  * not installed, so a wrong `version` cannot leave the launcher without a build.
  */
 export function pruneScript(input: PruneScriptInput): string {
-  return `${lockedHead(input)}if [ -d "$H/versions/$V" ]; then
+  return `${lockedHead(input, { recreate: false })}if [ -d "$H/versions/$V" ]; then
 ${pruneFragment()}fi
 phase installed
 `;
