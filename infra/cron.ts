@@ -1604,6 +1604,30 @@ const lakeConnectorOrphanReapCron = runsScheduledJobs
   : undefined;
 
 /**
+ * Data-Lake Placeholder Sweep
+ * Archives connector placeholder lakes (draft, placeholder name, no files, no binding or claim) that a
+ * connect started and nobody finished, once they have sat untouched for a week.
+ *
+ * Schedule: daily (a bounded batch; see MAX_ARCHIVES_PER_RUN in the handler)
+ * Enabled: production + dev
+ */
+const lakePlaceholderSweepCron = runsScheduledJobs
+  ? new sst.aws.Cron('lakePlaceholderSweep', {
+      schedule: 'rate(1 day)',
+      function: {
+        vpc: lambdaVpc,
+        handler: 'apps/workers/src/cron/lakePlaceholderSweep.handler',
+        runtime: 'nodejs24.x',
+        timeout: '5 minutes',
+        link: [...allSecrets],
+        environment: {
+          ...DEFAULT_LAMBDA_ENVIRONMENT,
+        },
+      },
+    })
+  : undefined;
+
+/**
  * system-help data-lake re-sync
  * Mirrors the public help corpus into the `system-help` lake - the corpus behind in-chat
  * `search_knowledge_base`. Previously this only ever ran when someone remembered to invoke
@@ -1812,6 +1836,7 @@ export {
   driveLakeResyncPollCron,
   githubLakeReconcileCron,
   lakeConnectorOrphanReapCron,
+  lakePlaceholderSweepCron,
   helpDatalakeIngestCron,
   lakeHealthSweepCron,
   lakeInconsistencySweepCron,
