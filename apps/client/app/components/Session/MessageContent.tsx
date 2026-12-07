@@ -1194,9 +1194,14 @@ const MessageContent: React.FC<ContentProps> = memo(
             onReport={handleOpenBugReportModal}
           />
         )}
-        {!readOnly && !isProcessingPrompt && isLastMessage && isPersistedMessage && (
-          <ProductionSuggestionCard prompt={messageData.prompt} questId={messageData.id} />
-        )}
+        {/* A directed notebook's own first prompt reads as a video request, so it is not offered there. */}
+        {!readOnly &&
+          !isProcessingPrompt &&
+          isLastMessage &&
+          isPersistedMessage &&
+          !sourceSession?.productionCompositionId && (
+            <ProductionSuggestionCard prompt={messageData.prompt} questId={messageData.id} />
+          )}
 
         <Box
           className="message-footer"

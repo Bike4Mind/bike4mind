@@ -20,6 +20,9 @@ describe('detectProductionRequest', () => {
     'What makes a good ad?',
     'Write a video script for me',
     'Explain how the ad auction works',
+    'Create an ad hoc query for the sales table',
+    'Generate a promo code for my store',
+    'Make an ad blocker extension',
     '',
     undefined,
   ])('ignores "%s"', prompt => {

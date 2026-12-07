@@ -5,8 +5,9 @@ export const PRODUCTION_BRIEF_MAX_LENGTH = 1000;
 
 const CREATE_VERB = /\b(make|create|produce|generate|shoot|direct|render)\b/i;
 // "a/an <up to 5 words> <piece>", so the piece is the thing being made rather than the subject of the request.
+// A bare "ad" is also the start of non-video phrases ("an ad hoc query", "an ad blocker"), so those are excluded.
 const PIECE =
-  /\b(?:a|an)\s+((?:[\w'-]+\s+){0,5}?)(short\s+(?:film|movie)|video\s+ad|video|commercial|advert(?:isement)?|ad|trailer|promo)\b/gi;
+  /\b(?:a|an)\s+((?:[\w'-]+\s+){0,5}?)(short\s+(?:film|movie)|video\s+ad|video|commercial|advert(?:isement)?|ad(?!\s+(?:hoc|block|blocker|blocking|copy|account|server|network|unit|budget)\b)|trailer)\b/gi;
 // A gap word like these makes the piece the input ("a summary of this video"), not the output.
 const GAP_STOP_WORDS = new Set(['of', 'about', 'from', 'on', 'in', 'with', 'this', 'that', 'the', 'my', 'your', 'for']);
 
