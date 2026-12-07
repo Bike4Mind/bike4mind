@@ -60,13 +60,26 @@ export const PRODUCT_LOGIN_CODE_LENGTH_MAX = 8;
 
 const envVarNameSchema = z.string().regex(ENV_VAR_NAME, 'Name an environment variable, not a literal value');
 
+/**
+ * Stricter than isLocalBrandUrl (no *.localhost): an http(s) url on a loopback host only, since sign-in codes are read
+ * from it. Desktop applies the same check before every mailbox request.
+ */
+export const isLocalMailboxUrl = (value: string): boolean => {
+  try {
+    const { protocol, hostname } = new URL(value);
+    return (protocol === 'http:' || protocol === 'https:') && LOCAL_HOSTNAMES.has(hostname);
+  } catch {
+    return false;
+  }
+};
+
 // Only a local mail catcher: the sign-in code is read from the developer's own machine, never a hosted inbox.
 const mailboxSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('mailpit'),
     url: z
       .url({ protocol: /^https?$/ })
-      .refine(isLocalBrandUrl, 'mailbox.url must be a local URL (localhost, 127.0.0.1, [::1] or *.localhost)'),
+      .refine(isLocalMailboxUrl, 'mailbox.url must be on localhost, 127.0.0.1 or [::1]'),
   }),
 ]);
 

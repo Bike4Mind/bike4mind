@@ -10,6 +10,7 @@ import { MAX_BOOTS_PER_RUN, MAX_CAPTURES_PER_RUN, MAX_RENDERS_PER_RUN, MAX_VOICE
 import { listCandidates } from './candidates';
 import { captureScreens } from './capture';
 import { performEmailCodeLogin } from './emailCodeLogin';
+import { createMailpitClient, type MailboxClient } from './mailbox';
 import type { MarketingGrant, MarketingServices } from './grant';
 import { TEST_APP_URL, testBrand, testGrant } from './grantFixture.testHelper';
 import { MarketingStore, marketingStatePath } from './MarketingStore';
@@ -22,6 +23,10 @@ vi.mock('./boot', async importOriginal => ({
   ...(await importOriginal<typeof import('./boot')>()),
   bootProductApp: vi.fn(),
   performFormLogin: vi.fn(),
+}));
+vi.mock('./mailbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./mailbox')>()),
+  createMailpitClient: vi.fn(),
 }));
 vi.mock('./emailCodeLogin', async importOriginal => ({
   ...(await importOriginal<typeof import('./emailCodeLogin')>()),
@@ -275,24 +280,32 @@ describe('marketing tools', () => {
         path: '/login',
         emailEnv: 'APP_EMAIL',
         codeLength: 6,
-        mailbox: { kind: 'mailpit' as const, url: 'http://localhost:8025' },
+        mailbox: { kind: 'mailpit' as const, url: 'http://localhost:8025/mailpit/' },
       };
+      const mailboxClient: MailboxClient = { messagesTo: vi.fn(), readText: vi.fn() };
 
       beforeEach(() => {
         grant.brand = testBrand({ run: { start: 'pnpm dev', url: TEST_APP_URL }, login: emailCodeLogin });
         services.readEnv = vi.fn(async () => ({ APP_EMAIL: EMAIL }));
         vi.mocked(bootProductApp).mockResolvedValue({ processId: 'proc-1', url: TEST_APP_URL });
         vi.mocked(performEmailCodeLogin).mockReset();
+        vi.mocked(createMailpitClient).mockReset().mockReturnValue(mailboxClient);
       });
 
       it('signs in with the email from the project env and never returns it', async () => {
-        const text = await run('marketing_boot_app', {});
+        const signal = new AbortController().signal;
+        const text = await run('marketing_boot_app', {}, { signal });
 
         expect(services.readEnv).toHaveBeenCalledWith(root, ['APP_EMAIL']);
-        expect(vi.mocked(performEmailCodeLogin)).toHaveBeenCalledWith(
-          page,
-          expect.objectContaining({ appUrl: TEST_APP_URL, path: '/login', email: EMAIL, codeLength: 6 })
-        );
+        expect(vi.mocked(createMailpitClient)).toHaveBeenCalledWith('http://localhost:8025/mailpit/');
+        expect(vi.mocked(performEmailCodeLogin)).toHaveBeenCalledWith(page, {
+          appUrl: TEST_APP_URL,
+          path: '/login',
+          email: EMAIL,
+          codeLength: 6,
+          mailbox: mailboxClient,
+          signal,
+        });
         expect(vi.mocked(performFormLogin)).not.toHaveBeenCalled();
         expect(text).toContain('signed in');
         expect(text).not.toContain(EMAIL);

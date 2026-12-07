@@ -168,7 +168,9 @@ export const SNAPSHOT_PAGE = String.raw`function (maxChars, inView) {
       if (type === 'button' || type === 'submit' || type === 'reset' || type === 'image' || type === 'file') {
         return { ref: ref, kind: 'click', element: 'input', label: label };
       }
-      return { ref: ref, kind: 'type', element: 'input', label: label, inputType: type };
+      var typed = { ref: ref, kind: 'type', element: 'input', label: label, inputType: type };
+      if (el.maxLength > 0) typed.maxLength = el.maxLength;
+      return typed;
     }
     if (tag === 'TEXTAREA') return { ref: ref, kind: 'type', element: 'textarea', label: label };
     if (tag === 'SELECT') return { ref: ref, kind: 'select', element: 'select', label: label };

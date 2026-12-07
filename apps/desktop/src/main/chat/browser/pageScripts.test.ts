@@ -106,13 +106,29 @@ describe('page scripts', () => {
   });
 
   it.each([
-    ['text', 'type'], ['email', 'type'], ['password', 'type'],
-    ['checkbox', 'toggle'], ['radio', 'toggle'],
-    ['button', 'click'], ['submit', 'click'], ['reset', 'click'], ['image', 'click'], ['file', 'click'],
+    ['text', 'type'],
+    ['email', 'type'],
+    ['password', 'type'],
+    ['checkbox', 'toggle'],
+    ['radio', 'toggle'],
+    ['button', 'click'],
+    ['submit', 'click'],
+    ['reset', 'click'],
+    ['image', 'click'],
+    ['file', 'click'],
   ])('models input[%s] as a %s action', (inputType, kind) => {
     inPage(`document.body.innerHTML = '<input type="${inputType}" aria-label="Control">';`);
     const snap = run<SnapshotResult>(SNAPSHOT_PAGE, 10_000);
     expect(snap.model.actions).toEqual([expect.objectContaining({ kind, label: 'Control' })]);
+  });
+
+  it('carries an input maxlength into the model only when the page sets one', () => {
+    inPage(
+      `document.body.innerHTML = '<input type="text" aria-label="Digit" maxlength="1"><input aria-label="Free">';`
+    );
+    const snap = run<SnapshotResult>(SNAPSHOT_PAGE, 10_000);
+    expect(snap.model.actions[0]).toMatchObject({ label: 'Digit', maxLength: 1 });
+    expect(snap.model.actions[1]).not.toHaveProperty('maxLength');
   });
 
   it('stops at the size limit and says so', () => {

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BrowserPage } from '../tools/types';
 import {
-  CODE_POLL_ATTEMPTS,
+  CODE_CLOCK_SKEW_MS,
   CODE_POLL_INTERVAL_MS,
+  CODE_WAIT_MS,
   performEmailCodeLogin,
   type EmailCodeLoginInput,
 } from './emailCodeLogin';
@@ -13,46 +14,104 @@ const MAILBOX_URL = 'http://localhost:8025';
 const EMAIL = 'demo@acme-notes.test';
 const STALE_CODE = '111111';
 const CODE = '246810';
+const START = Date.parse('2026-12-07T10:00:00.000Z');
 
-type Message = { ID: string; To: string; Snippet: string };
-type Mailbox = { messages: Message[]; searches: number };
+type Message = { ID: string; To: string; Snippet: string; Body?: string; Created: number };
 
-/** A fake Mailpit over `fetch`: search lists `mailbox.messages`, newest first; raw returns the snippet. */
-function fakeMailpit(mailbox: Mailbox): typeof fetch {
-  return vi.fn(async (input: string | URL | Request) => {
+interface Mailbox {
+  messages: Message[];
+  searches: number;
+  rawReads: number;
+  /** How many raw reads of an id fail with HTTP 500 before one succeeds. */
+  rawFailures: Map<string, number>;
+  /** A raw read of this id runs past the deadline and only ends when its request is aborted. */
+  hangingRead?: string;
+}
+
+/** A fake clock: `sleep` advances it, and a deadline aborts once it passes. */
+function fakeClock() {
+  let now = START;
+  const deadlines: Array<{ at: number; controller: AbortController }> = [];
+  const advance = (ms: number) => {
+    now += ms;
+    for (const deadline of deadlines) if (now >= deadline.at) deadline.controller.abort();
+  };
+  return {
+    now: () => now,
+    advance,
+    deadline: (ms: number) => {
+      const controller = new AbortController();
+      deadlines.push({ at: now + ms, controller });
+      return controller.signal;
+    },
+  };
+}
+
+/**
+ * A fake Mailpit over `fetch`, modelling what the client relies on: search's `to:` is a
+ * case-insensitive substring match on To, results are newest first and cut to `limit`.
+ */
+function fakeMailpit(mailbox: Mailbox, clock: ReturnType<typeof fakeClock>): typeof fetch {
+  return vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     if (url.pathname === '/api/v1/search') {
       mailbox.searches += 1;
-      const messages = mailbox.messages.map(message => ({
-        ID: message.ID,
-        To: [{ Name: '', Address: message.To }],
-        Snippet: message.Snippet,
-      }));
+      const needle = /^to:"(.*)"$/.exec(url.searchParams.get('query') ?? '')?.[1]?.toLowerCase() ?? '';
+      const limit = Number(url.searchParams.get('limit'));
+      const messages = mailbox.messages
+        .filter(message => message.To.toLowerCase().includes(needle))
+        .sort((left, right) => right.Created - left.Created)
+        .slice(0, limit)
+        .map(message => ({
+          ID: message.ID,
+          Created: new Date(message.Created).toISOString(),
+          To: [{ Name: '', Address: message.To }],
+          Snippet: message.Snippet,
+        }));
       return new Response(JSON.stringify({ total: messages.length, messages }));
     }
-    const id = /^\/api\/v1\/message\/([^/]+)\/raw$/.exec(url.pathname)?.[1];
+    const id = /^\/api\/v1\/message\/([^/]+)\/raw$/.exec(url.pathname)?.[1] ?? '';
+    mailbox.rawReads += 1;
+    if (id === mailbox.hangingRead) {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        clock.advance(CODE_WAIT_MS);
+      });
+    }
+    const failures = mailbox.rawFailures.get(id) ?? 0;
+    if (failures > 0) {
+      mailbox.rawFailures.set(id, failures - 1);
+      return new Response('busy', { status: 500 });
+    }
     const message = mailbox.messages.find(entry => entry.ID === id);
     if (!message) return new Response('not found', { status: 404 });
-    return new Response(`Content-Type: text/plain\r\n\r\n${message.Snippet}`);
+    return new Response(`Content-Type: text/plain\r\n\r\n${message.Body ?? message.Snippet}`);
   }) as typeof fetch;
 }
 
 type CodePage = BrowserPage & { url: string; submits: number };
+type TypeInput = {
+  ref: string;
+  kind: 'type';
+  element: 'input';
+  label: string;
+  inputType: string;
+  maxLength?: number;
+};
 
 const EMAIL_FORM = [
   { ref: '1', kind: 'click' as const, element: 'a', label: 'Home' },
   { ref: '2', kind: 'type' as const, element: 'input' as const, label: 'Email', inputType: 'email' },
 ];
-const CODE_FORM = [
-  { ref: '4', kind: 'type' as const, element: 'input' as const, label: 'Search', inputType: 'text' },
-  { ref: '5', kind: 'type' as const, element: 'input' as const, label: 'One-time code', inputType: 'tel' },
+const CODE_FORM: TypeInput[] = [
+  { ref: '4', kind: 'type', element: 'input', label: 'Search', inputType: 'text' },
+  { ref: '5', kind: 'type', element: 'input', label: 'One-time code', inputType: 'tel' },
 ];
 
 interface PageOptions {
   redirectTo?: string;
-  /** Runs when the email form is submitted, e.g. to deliver the code mail. */
   onEmailSubmit?: () => void;
-  codeForm?: typeof CODE_FORM;
+  codeForm?: TypeInput[];
   fill?: (ref: string, text: string) => Promise<string>;
 }
 
@@ -107,31 +166,55 @@ function codePage(options: PageOptions = {}): CodePage {
 
 interface SetupOptions extends PageOptions {
   existing?: Message[];
-  /** Arrives in the mailbox when the email form is submitted. */
-  deliver?: Message;
-  sleep?: EmailCodeLoginInput['sleep'];
+  /** Arrives in the mailbox, 1 s after the clock's time, when the email form is submitted. */
+  deliver?: Omit<Message, 'Created'> & { Created?: number };
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   signal?: AbortSignal;
+  mailbox?: Partial<Mailbox>;
 }
 
 function setup(options: SetupOptions = {}) {
-  const mailbox: Mailbox = { messages: [...(options.existing ?? [])], searches: 0 };
+  const clock = fakeClock();
+  const mailbox: Mailbox = {
+    messages: [...(options.existing ?? [])],
+    searches: 0,
+    rawReads: 0,
+    rawFailures: new Map(),
+    ...options.mailbox,
+  };
   const { deliver } = options;
   const page = codePage({
     ...options,
-    onEmailSubmit: deliver ? () => mailbox.messages.unshift(deliver) : options.onEmailSubmit,
+    onEmailSubmit: deliver
+      ? () => mailbox.messages.push({ ...deliver, Created: deliver.Created ?? clock.now() + 1000 })
+      : options.onEmailSubmit,
   });
-  const sleep = vi.fn(options.sleep ?? (async () => undefined));
+  const sleep = vi.fn(
+    options.sleep ??
+      (async (ms: number) => {
+        clock.advance(ms);
+      })
+  );
   const input: EmailCodeLoginInput = {
     appUrl: APP_URL,
     path: '/login',
     email: EMAIL,
     codeLength: 6,
-    mailbox: createMailpitClient(MAILBOX_URL, { fetchImpl: fakeMailpit(mailbox) }),
+    mailbox: createMailpitClient(MAILBOX_URL, { fetchImpl: fakeMailpit(mailbox, clock) }),
     signal: options.signal ?? new AbortController().signal,
     sleep,
+    now: clock.now,
+    deadline: clock.deadline,
   };
-  return { mailbox, page, sleep, input };
+  return { mailbox, page, sleep, input, clock };
 }
+
+const codeMail = (overrides: Partial<Message> = {}) => ({
+  ID: 'new1',
+  To: EMAIL,
+  Snippet: `Your sign-in code is ${CODE}.`,
+  ...overrides,
+});
 
 async function failureOf(promise: Promise<unknown>): Promise<Error> {
   const reason = await promise.then(
@@ -144,17 +227,16 @@ async function failureOf(promise: Promise<unknown>): Promise<Error> {
 
 describe('performEmailCodeLogin', () => {
   it('submits the email, reads the new code from the mailbox and enters it in the code field', async () => {
-    const harness = setup({
-      deliver: { ID: 'new1', To: EMAIL, Snippet: `Your sign-in code is ${CODE}.` },
-    });
+    const harness = setup({ deliver: codeMail() });
 
     await performEmailCodeLogin(harness.page, harness.input);
 
     expect(harness.page.navigate).toHaveBeenCalledWith(`${APP_URL}/login`);
     expect(harness.page.fill).toHaveBeenNthCalledWith(1, '2', EMAIL);
+    // No input reports maxlength 1, so the whole code goes into the code-labelled field.
     expect(harness.page.fill).toHaveBeenNthCalledWith(2, '5', CODE);
     expect(harness.page.press).toHaveBeenCalledTimes(2);
-    expect(harness.sleep).toHaveBeenCalledWith(CODE_POLL_INTERVAL_MS, harness.input.signal);
+    expect(harness.sleep).toHaveBeenCalledWith(CODE_POLL_INTERVAL_MS, expect.any(AbortSignal));
     const outsideFill = JSON.stringify([
       vi.mocked(harness.page.navigate).mock.calls,
       vi.mocked(harness.page.evaluate).mock.calls,
@@ -164,12 +246,26 @@ describe('performEmailCodeLogin', () => {
     expect(outsideFill).not.toContain(CODE);
   });
 
+  it('fills one digit per box when the app shows one single-character input per digit', async () => {
+    const boxes: TypeInput[] = [...CODE].map((_digit, index) => ({
+      ref: String(10 + index),
+      kind: 'type',
+      element: 'input',
+      label: `Digit ${index + 1}`,
+      inputType: 'text',
+      maxLength: 1,
+    }));
+    const harness = setup({ deliver: codeMail(), codeForm: boxes });
+
+    await performEmailCodeLogin(harness.page, harness.input);
+
+    const digitFills = vi.mocked(harness.page.fill).mock.calls.slice(1);
+    expect(digitFills).toEqual([...CODE].map((digit, index) => [String(10 + index), digit]));
+  });
+
   it('never uses a code from a message that was already in the mailbox before the submit', async () => {
-    const stale = { ID: 'old1', To: EMAIL, Snippet: `Your sign-in code is ${STALE_CODE}.` };
-    const harness = setup({
-      existing: [stale],
-      deliver: { ID: 'new1', To: EMAIL, Snippet: `Your sign-in code is ${CODE}.` },
-    });
+    const stale = { ID: 'old1', To: EMAIL, Snippet: `Your sign-in code is ${STALE_CODE}.`, Created: START - 60_000 };
+    const harness = setup({ existing: [stale], deliver: codeMail() });
 
     await performEmailCodeLogin(harness.page, harness.input);
 
@@ -177,26 +273,84 @@ describe('performEmailCodeLogin', () => {
     expect(harness.page.fill).not.toHaveBeenCalledWith(expect.anything(), STALE_CODE);
   });
 
-  it('ignores a new message addressed to someone else', async () => {
-    const harness = setup({
-      deliver: { ID: 'new1', To: 'other@acme-notes.test', Snippet: `Code ${CODE}` },
-    });
+  it('ignores a new id received no later than the newest message seen before the submit', async () => {
+    const stale = { ID: 'old1', To: EMAIL, Snippet: 'Welcome', Created: START - 10_000 };
+    const harness = setup({ existing: [stale], deliver: codeMail({ Created: START - 10_000 }) });
+
+    await expect(performEmailCodeLogin(harness.page, harness.input)).rejects.toThrow(/no sign-in code arrived/);
+  });
+
+  it('with an empty mailbox, ignores a message received before the submit minus the clock skew', async () => {
+    const harness = setup({ deliver: codeMail({ Created: START - CODE_CLOCK_SKEW_MS - 1 }) });
+
+    await expect(performEmailCodeLogin(harness.page, harness.input)).rejects.toThrow(/no sign-in code arrived/);
+  });
+
+  it('finds the new message past a mailbox of more messages than one search returns', async () => {
+    const existing = Array.from({ length: 60 }, (_unused, index) => ({
+      ID: `old${index}`,
+      To: EMAIL,
+      Snippet: `Your sign-in code is ${STALE_CODE}.`,
+      Created: START - (index + 1) * 1000,
+    }));
+    const harness = setup({ existing, deliver: codeMail() });
+
+    await performEmailCodeLogin(harness.page, harness.input);
+
+    expect(harness.page.fill).toHaveBeenLastCalledWith('5', CODE);
+  });
+
+  it('ignores a new message to an address that only contains the demo address', async () => {
+    const harness = setup({ deliver: codeMail({ To: `team-${EMAIL}` }) });
 
     await expect(performEmailCodeLogin(harness.page, harness.input)).rejects.toThrow(/no sign-in code arrived/);
     expect(harness.page.fill).toHaveBeenCalledTimes(1);
   });
 
-  it('gives up after exactly the polling cap when no code arrives', async () => {
-    const stale = { ID: 'old1', To: EMAIL, Snippet: `Your sign-in code is ${STALE_CODE}.` };
-    const harness = setup({ existing: [stale] });
+  it('gives up at the overall deadline when no code arrives', async () => {
+    const harness = setup();
 
     const error = await failureOf(performEmailCodeLogin(harness.page, harness.input));
 
-    expect(error.message).toBe('Login failed: no sign-in code arrived at the local mailbox within 30 s');
-    expect(CODE_POLL_ATTEMPTS * CODE_POLL_INTERVAL_MS).toBe(30_000);
-    expect(harness.sleep).toHaveBeenCalledTimes(CODE_POLL_ATTEMPTS);
-    // One snapshot of the existing messages before the submit, then one search per attempt.
-    expect(harness.mailbox.searches).toBe(1 + CODE_POLL_ATTEMPTS);
+    expect(error.message).toBe(
+      `Login failed: no sign-in code arrived at the local mailbox within ${CODE_WAIT_MS / 1000} s`
+    );
+    expect(error.message).toContain('within 30 s');
+    const polls = CODE_WAIT_MS / CODE_POLL_INTERVAL_MS;
+    expect(harness.sleep).toHaveBeenCalledTimes(polls);
+    // One search before the submit, then one per poll; the poll that reaches the deadline does not search.
+    expect(harness.mailbox.searches).toBe(1 + polls - 1);
+    expect(harness.page.fill).toHaveBeenCalledTimes(1);
+  });
+
+  it('bounds a slow message read by the same deadline', async () => {
+    const harness = setup({
+      deliver: codeMail({ Snippet: 'Hello', Body: `Your code is ${CODE}` }),
+      mailbox: { hangingRead: 'new1' },
+    });
+
+    await expect(performEmailCodeLogin(harness.page, harness.input)).rejects.toThrow(/no sign-in code arrived/);
+    expect(harness.mailbox.rawReads).toBe(1);
+  });
+
+  it('skips a message whose source fails to load and reads it again on the next poll', async () => {
+    const harness = setup({
+      deliver: codeMail({ Snippet: 'Hello', Body: `Your code is ${CODE}` }),
+      mailbox: { rawFailures: new Map([['new1', 1]]) },
+    });
+
+    await performEmailCodeLogin(harness.page, harness.input);
+
+    expect(harness.mailbox.rawReads).toBe(2);
+    expect(harness.page.fill).toHaveBeenLastCalledWith('5', CODE);
+  });
+
+  it('refuses to guess when the message holds several candidate codes and no keyword', async () => {
+    const harness = setup({ deliver: codeMail({ Snippet: 'Hello', Body: 'Ref 123456 and 654321' }) });
+
+    const error = await failureOf(performEmailCodeLogin(harness.page, harness.input));
+
+    expect(error.message).toMatch(/more than one number/);
     expect(harness.page.fill).toHaveBeenCalledTimes(1);
   });
 
@@ -220,7 +374,7 @@ describe('performEmailCodeLogin', () => {
 
   it('keeps the code and the email out of every error message', async () => {
     const harness = setup({
-      deliver: { ID: 'new1', To: EMAIL, Snippet: `Your sign-in code is ${CODE}.` },
+      deliver: codeMail(),
       fill: async (ref, text) => {
         if (ref === '5') throw new Error(`could not type ${text} for ${EMAIL}`);
         return 'filled';
@@ -231,10 +385,7 @@ describe('performEmailCodeLogin', () => {
     expect(typing.message).not.toContain(CODE);
     expect(typing.message).not.toContain(EMAIL);
 
-    const noField = setup({
-      codeForm: [],
-      deliver: { ID: 'new1', To: EMAIL, Snippet: `Code ${CODE}` },
-    });
+    const noField = setup({ codeForm: [], deliver: codeMail() });
     const missing = await failureOf(performEmailCodeLogin(noField.page, noField.input));
     expect(missing.message).toBe('Login failed: no code field after submitting the email');
   });
@@ -244,9 +395,7 @@ describe('performEmailCodeLogin', () => {
     vi.mocked(harness.page.press).mockImplementation(async () => {
       harness.page.submits += 1;
       harness.page.url = `${APP_URL}/login/verify`;
-      if (harness.page.submits === 1) {
-        harness.mailbox.messages.unshift({ ID: 'new1', To: EMAIL, Snippet: `Code ${CODE}` });
-      }
+      if (harness.page.submits === 1) harness.mailbox.messages.push({ ...codeMail(), Created: START + 1000 });
     });
 
     await expect(performEmailCodeLogin(harness.page, harness.input)).rejects.toThrow('still on the login page');

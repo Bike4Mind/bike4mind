@@ -150,21 +150,26 @@ describe('ProductBrandFrontmatterSchema', () => {
       expect(result.data?.login).toMatchObject({ kind: 'email-code', codeLength: 6 });
     });
 
-    it.each(['http://127.0.0.1:8025', 'http://[::1]:8025', 'http://mail.localhost:8025'])(
+    it.each(['http://127.0.0.1:8025', 'http://[::1]:8025', 'http://localhost:8025/mailpit/'])(
       'accepts local mailbox url %s',
       url => {
         expect(parseLogin({ ...emailCode, mailbox: { kind: 'mailpit', url } }).success).toBe(true);
       }
     );
 
-    it.each(['http://mail.example.com:8025', 'https://mail.example.com', 'ftp://localhost:8025', 'not a url'])(
-      'refuses non-local or non-http mailbox url %s',
-      url => {
-        const result = parseLogin({ ...emailCode, mailbox: { kind: 'mailpit', url } });
-        expect(result.success).toBe(false);
-        expect(result.error?.issues.some(i => i.path.join('.') === 'login.mailbox.url')).toBe(true);
-      }
-    );
+    it.each([
+      'http://mail.example.com:8025',
+      'https://mail.example.com',
+      'ftp://localhost:8025',
+      'not a url',
+      'http://mail.localhost:8025',
+      'http://mail.test:8025',
+      'http://0.0.0.0:8025',
+    ])('refuses non-local or non-http mailbox url %s', url => {
+      const result = parseLogin({ ...emailCode, mailbox: { kind: 'mailpit', url } });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues.some(i => i.path.join('.') === 'login.mailbox.url')).toBe(true);
+    });
 
     it.each([3, 9, 6.5, '6'])('refuses codeLength %s', codeLength => {
       const result = parseLogin({ ...emailCode, codeLength });

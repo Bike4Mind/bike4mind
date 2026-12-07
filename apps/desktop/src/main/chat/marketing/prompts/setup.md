@@ -54,7 +54,9 @@ For each one, say what is missing and give the install command to fix it (for ex
 
 ## 6. Prove one dry run
 
-Show it working once, end to end, with the ordinary tools. Run the install command, the start command (as a background process) and the seed command from the brand file with the shell and background tools; each one shows the user an approval card, which is expected here. Wait until the app answers, open its local address with `browser_navigate`, sign in with the demo account if the brand file sets a login (for `email-code`, read the code from the Mailpit page at the mailbox url), and take one `browser_screenshot` of the main screen. Fix what fails and run again. When it works, stop the dev server you started.
+Show it working once, end to end, with the ordinary tools. Run the install command, the start command (as a background process) and the seed command from the brand file with the shell and background tools; each one shows the user an approval card, which is expected here. Wait until the app answers, open its local address with `browser_navigate`, sign in with the demo account if the brand file sets a login, and take one `browser_screenshot` of the main screen. Fix what fails and run again. When it works, stop the dev server you started.
+
+For an `email-code` login, submit the demo email, then stop and ask the user to type the code from their mailbox into the browser pane themselves; wait for them to say it is done. Never open the mailbox or read the code yourself. Unattended runs read it through the marketing boot tool.
 
 ## 7. Hand over to the user
 

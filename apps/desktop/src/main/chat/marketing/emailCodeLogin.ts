@@ -1,16 +1,20 @@
 import type { BrowserPage } from '../tools/types';
 import { delay, LOGIN_SETTLE_MS, LOGIN_SNAPSHOT_CHARS, resolveOnAppOrigin, sameOrigin, USER_INPUT_TYPES } from './boot';
-import { extractCode, type MailboxClient } from './mailbox';
+import { extractCode, type MailboxClient, type MailboxMessage } from './mailbox';
 
-/** How many times the mailbox is checked for the code, one interval apart. */
-export const CODE_POLL_ATTEMPTS = 20;
+/** The whole wait for the code, mailbox reads included, in ms. */
+export const CODE_WAIT_MS = 30_000;
 /** Wait before each mailbox check, in ms. */
 export const CODE_POLL_INTERVAL_MS = 1500;
-const CODE_WAIT_SECONDS = (CODE_POLL_ATTEMPTS * CODE_POLL_INTERVAL_MS) / 1000;
+/** With an empty mailbox, a message counts as new if it arrived no earlier than this before the submit, in ms. */
+export const CODE_CLOCK_SKEW_MS = 5000;
 
 const CODE_INPUT_TYPES = new Set(['text', 'number', 'tel']);
 const CODE_LABEL = /code|otp|one[-\s]?time|verif|pin|digit|token/i;
 const EMAIL_LABEL = /e-?mail/i;
+const NO_CODE_MESSAGE = `Login failed: no sign-in code arrived at the local mailbox within ${CODE_WAIT_MS / 1000} s`;
+const AMBIGUOUS_CODE_MESSAGE =
+  'Login failed: the sign-in message holds more than one number of the code length and none next to a word like "code"';
 
 export interface EmailCodeLoginInput {
   /** The app's `run.url`; `path` must resolve on its origin. */
@@ -21,9 +25,12 @@ export interface EmailCodeLoginInput {
   mailbox: MailboxClient;
   signal: AbortSignal;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  now?: () => number;
+  /** The overall bound on the wait for the code; a timeout signal by default. */
+  deadline?: (ms: number) => AbortSignal;
 }
 
-type TypeAction = { ref: string; label: string; inputType?: string };
+type TypeAction = { ref: string; label: string; inputType?: string; maxLength?: number };
 
 async function inputsOnApp(page: BrowserPage, loginUrl: string): Promise<{ url: string; inputs: TypeAction[] }> {
   const snapshot = await page.snapshot(LOGIN_SNAPSHOT_CHARS);
@@ -34,39 +41,89 @@ async function inputsOnApp(page: BrowserPage, loginUrl: string): Promise<{ url: 
   return { url: snapshot.url, inputs };
 }
 
-/** A field labelled as a code wins; otherwise the first text/number/tel input that is not the email field. */
-function findCodeField(inputs: readonly TypeAction[]): TypeAction | undefined {
-  const candidates = inputs.filter(
-    input => CODE_INPUT_TYPES.has(input.inputType ?? 'text') && !EMAIL_LABEL.test(input.label)
+function isCodeCandidate(input: TypeAction): boolean {
+  return CODE_INPUT_TYPES.has(input.inputType ?? 'text') && !EMAIL_LABEL.test(input.label);
+}
+
+/**
+ * Where the code goes: `codeLength` adjacent one-character inputs get one digit each; otherwise the
+ * whole code goes into one field, a code-labelled one first, else the first non-email text input.
+ */
+export function codeTargets(inputs: readonly TypeAction[], codeLength: number): TypeAction[] {
+  for (let start = 0; start + codeLength <= inputs.length; start++) {
+    const run = inputs.slice(start, start + codeLength);
+    if (run.every(input => input.maxLength === 1 && isCodeCandidate(input))) return run;
+  }
+  const candidates = inputs.filter(isCodeCandidate);
+  const field = candidates.find(input => CODE_LABEL.test(input.label)) ?? candidates[0];
+  return field ? [field] : [];
+}
+
+interface MailboxBaseline {
+  known: Set<string>;
+  /** Only messages received strictly after this, in ms since the epoch, are read. */
+  after: number;
+}
+
+function baselineOf(messages: readonly MailboxMessage[], submittedAt: number): MailboxBaseline {
+  const newest = messages.reduce<number | null>(
+    (latest, message) => (latest === null || message.created > latest ? message.created : latest),
+    null
   );
-  return candidates.find(input => CODE_LABEL.test(input.label)) ?? candidates[0];
+  return { known: new Set(messages.map(message => message.id)), after: newest ?? submittedAt - CODE_CLOCK_SKEW_MS };
 }
 
 interface CodeWait {
   mailbox: MailboxClient;
   email: string;
   codeLength: number;
-  /** Messages already seen; a message in here is never read for a code. */
-  known: Set<string>;
+  baseline: MailboxBaseline;
   signal: AbortSignal;
+  deadline: AbortSignal;
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
-/** The code from the first new message to the address that carries one; throws at the cap or on abort. */
-async function waitForCode(wait: CodeWait): Promise<string> {
-  for (let attempt = 0; attempt < CODE_POLL_ATTEMPTS; attempt++) {
-    await wait.sleep(CODE_POLL_INTERVAL_MS, wait.signal);
-    wait.signal.throwIfAborted();
-    for (const message of await wait.mailbox.messagesTo(wait.email, wait.signal)) {
-      if (wait.known.has(message.id)) continue;
-      wait.known.add(message.id);
-      const code =
-        extractCode(message.snippet, wait.codeLength) ??
-        extractCode(await wait.mailbox.readText(message.id, wait.signal), wait.codeLength);
+/** The code in one new message, or null when it has none or could not be read this time. */
+async function codeInMessage(wait: CodeWait, message: MailboxMessage, bound: AbortSignal): Promise<string | null> {
+  const fromSnippet = extractCode(message.snippet, wait.codeLength);
+  if (fromSnippet.kind === 'code' && fromSnippet.nearKeyword) return fromSnippet.code;
+  let text: string;
+  try {
+    text = await wait.mailbox.readText(message.id, bound);
+  } catch (error) {
+    if (bound.aborted) throw error;
+    // An unreadable message is tried again on the next poll rather than failing the sign-in.
+    return null;
+  }
+  wait.baseline.known.add(message.id);
+  const found = extractCode(text, wait.codeLength);
+  if (found.kind === 'ambiguous') throw new Error(AMBIGUOUS_CODE_MESSAGE);
+  return found.kind === 'code' ? found.code : null;
+}
+
+async function pollForCode(wait: CodeWait, bound: AbortSignal): Promise<string> {
+  for (;;) {
+    await wait.sleep(CODE_POLL_INTERVAL_MS, bound);
+    bound.throwIfAborted();
+    const messages = await wait.mailbox.messagesTo(wait.email, bound);
+    for (const message of messages) {
+      if (wait.baseline.known.has(message.id) || message.created <= wait.baseline.after) continue;
+      const code = await codeInMessage(wait, message, bound);
       if (code) return code;
     }
   }
-  throw new Error(`Login failed: no sign-in code arrived at the local mailbox within ${CODE_WAIT_SECONDS} s`);
+}
+
+/** The code from the first new message to the address that carries one; throws at the deadline or on abort. */
+async function waitForCode(wait: CodeWait): Promise<string> {
+  const bound = AbortSignal.any([wait.signal, wait.deadline]);
+  try {
+    return await pollForCode(wait, bound);
+  } catch (error) {
+    wait.signal.throwIfAborted();
+    if (wait.deadline.aborted) throw new Error(NO_CODE_MESSAGE);
+    throw error;
+  }
 }
 
 function withoutSecrets(error: unknown, secrets: readonly string[]): unknown {
@@ -99,13 +156,14 @@ async function signInWithCode(
   secrets: string[]
 ): Promise<void> {
   const { email, mailbox, signal } = input;
+  const now = input.now ?? Date.now;
   // A hosted sign-in on another origin must never receive the email or the code.
   const assertOnApp = () => {
     if (!sameOrigin(page.currentUrl(), loginUrl))
       throw new Error("Login failed: the login page left the app's own origin");
   };
 
-  const known = new Set((await mailbox.messagesTo(email, signal)).map(message => message.id));
+  const existing = await mailbox.messagesTo(email, signal);
   signal.throwIfAborted();
 
   await page.navigate(loginUrl);
@@ -115,6 +173,7 @@ async function signInWithCode(
   if (!emailField) throw new Error('Login failed: no email field on the login page');
   assertOnApp();
   await page.fill(emailField.ref, email);
+  const baseline = baselineOf(existing, now());
   await page.press('Enter');
   await page.settle(LOGIN_SETTLE_MS);
 
@@ -122,18 +181,21 @@ async function signInWithCode(
     mailbox,
     email,
     codeLength: input.codeLength,
-    known,
+    baseline,
     signal,
+    deadline: (input.deadline ?? AbortSignal.timeout)(CODE_WAIT_MS),
     sleep: input.sleep ?? delay,
   });
   secrets.push(code);
 
   const codePage = await inputsOnApp(page, loginUrl);
-  const codeField = findCodeField(codePage.inputs);
-  if (!codeField) throw new Error('Login failed: no code field after submitting the email');
-  assertOnApp();
-  // One box per digit: the whole code goes into the first box, which such widgets spread across the rest.
-  await page.fill(codeField.ref, code);
+  const targets = codeTargets(codePage.inputs, input.codeLength);
+  if (targets.length === 0) throw new Error('Login failed: no code field after submitting the email');
+  const digits = targets.length === 1 ? [code] : [...code];
+  for (const [index, target] of targets.entries()) {
+    assertOnApp();
+    await page.fill(target.ref, digits[index] ?? '');
+  }
   await page.press('Enter');
   await page.settle(LOGIN_SETTLE_MS);
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createMailpitClient, extractCode, MAILBOX_MAX_RESPONSE_BYTES, readableText } from './mailbox';
+import { createMailpitClient, extractCode, MAILBOX_MAX_RESPONSE_BYTES, readableText, stripHtml } from './mailbox';
 
 const MAILBOX_URL = 'http://localhost:8025';
 const EMAIL = 'demo@acme-notes.test';
@@ -8,16 +8,18 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-function searchResult(messages: Array<{ ID: string; To: string[]; Snippet?: string }>) {
+function searchResult(messages: Array<{ ID: string; To: string[]; Snippet?: string; Created?: string }>) {
   return {
     total: messages.length,
     messages: messages.map(message => ({
+      Created: CREATED,
       ...message,
       To: message.To.map(address => ({ Name: '', Address: address })),
     })),
   };
 }
 
+const CREATED = '2026-12-07T10:00:00.000Z';
 const signal = () => new AbortController().signal;
 
 describe('createMailpitClient', () => {
@@ -34,9 +36,12 @@ describe('createMailpitClient', () => {
 
     const messages = await client.messagesTo(EMAIL, signal());
 
-    expect(messages).toEqual([{ id: 'a1', snippet: 'Your code is 123456' }]);
+    expect(messages).toEqual([{ id: 'a1', created: Date.parse(CREATED), snippet: 'Your code is 123456' }]);
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe(`${MAILBOX_URL}/api/v1/search?query=${encodeURIComponent(`to:"${EMAIL}"`)}&limit=20`);
+    const requested = new URL(url);
+    expect(requested.pathname).toBe('/api/v1/search');
+    expect(requested.searchParams.get('query')).toBe(`to:"${EMAIL}"`);
+    expect(requested.searchParams.get('limit')).toBe('50');
     expect(init.redirect).toBe('error');
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
@@ -57,9 +62,39 @@ describe('createMailpitClient', () => {
     expect(calls.every(([, init]) => init.method === undefined)).toBe(true);
   });
 
-  it('refuses a mailbox url that is not local or not http(s)', () => {
-    expect(() => createMailpitClient('http://mail.example.com:8025')).toThrow(/not a local/);
-    expect(() => createMailpitClient('file:///tmp/mail')).toThrow(/not a local/);
+  it.each([
+    'http://mail.example.com:8025',
+    'file:///tmp/mail',
+    'http://mail.localhost:8025',
+    'http://mail.test:8025',
+    'http://0.0.0.0:8025',
+  ])('refuses mailbox url %s, which is not http(s) on a loopback host', url => {
+    expect(() => createMailpitClient(url)).toThrow(/^Refused/);
+  });
+
+  it.each(['http://localhost:8025/mailpit/', 'http://localhost:8025/mailpit'])(
+    'keeps every request under the webroot of %s',
+    async base => {
+      const fetchImpl = vi.fn(async (url: string | URL | Request) =>
+        String(url).includes('/raw')
+          ? new Response('Content-Type: text/plain\r\n\r\nCode 654321')
+          : jsonResponse(searchResult([{ ID: 'a1', To: [EMAIL] }]))
+      );
+      const client = createMailpitClient(base, { fetchImpl });
+
+      await client.messagesTo(EMAIL, signal());
+      await client.readText('a1', signal());
+
+      const paths = (fetchImpl.mock.calls as unknown as Array<[string]>).map(([url]) => new URL(url).pathname);
+      expect(paths).toEqual(['/mailpit/api/v1/search', '/mailpit/api/v1/message/a1/raw']);
+    }
+  );
+
+  it('drops a message whose Created time does not parse', async () => {
+    const client = createMailpitClient(MAILBOX_URL, {
+      fetchImpl: async () => jsonResponse(searchResult([{ ID: 'a1', To: [EMAIL], Created: 'yesterday' }])),
+    });
+    await expect(client.messagesTo(EMAIL, signal())).resolves.toEqual([]);
   });
 
   it('refuses a message id that could leave the message path', async () => {
@@ -153,11 +188,56 @@ describe('readableText', () => {
   });
 });
 
+describe('stripHtml', () => {
+  it('stays linear on a body of unclosed tags', () => {
+    const started = performance.now();
+    const text = stripHtml('<'.repeat(200_000));
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(text.length).toBeLessThan(10);
+  });
+
+  it('caps the text it strips', () => {
+    expect(stripHtml(`<p>${'a'.repeat(200_000)}</p>`).length).toBeLessThanOrEqual(64 * 1024 + 2);
+  });
+});
+
 describe('extractCode', () => {
-  it('finds the first standalone run of exactly the given length', () => {
-    expect(extractCode('Order 1234567, code 123456, again 654321', 6)).toBe('123456');
-    expect(extractCode('id abc123456 and 12345', 6)).toBeNull();
-    expect(extractCode('pin 4821', 4)).toBe('4821');
+  it('prefers a candidate next to a code keyword over an earlier one', () => {
+    expect(extractCode('Order 123456 shipped. Your verification code: 654321', 6)).toEqual({
+      kind: 'code',
+      code: '654321',
+      nearKeyword: true,
+    });
+    expect(extractCode('OTP 4821 for your account 9999', 4)).toMatchObject({ code: '4821', nearKeyword: true });
+  });
+
+  it('takes a lone candidate without a keyword', () => {
+    expect(extractCode('Welcome back: 135790', 6)).toEqual({ kind: 'code', code: '135790', nearKeyword: false });
+  });
+
+  it('refuses to guess between distinct candidates with no keyword nearby', () => {
+    expect(extractCode('Ref 123456 and 654321', 6)).toEqual({ kind: 'ambiguous' });
+    expect(extractCode('Ref 123456 and 123456 again', 6)).toMatchObject({ kind: 'code', code: '123456' });
+  });
+
+  it('accepts two halves split by one space or hyphen and normalises them', () => {
+    expect(extractCode('Your code is 123 456', 6)).toMatchObject({ code: '123456' });
+    expect(extractCode('Your code is 123-456', 6)).toMatchObject({ code: '123456' });
+    expect(extractCode('Your code is 12-345', 5)).toMatchObject({ code: '12345' });
+  });
+
+  it('skips runs inside words, decimals and longer numbers', () => {
+    expect(extractCode('code abc123456', 6)).toEqual({ kind: 'none' });
+    expect(extractCode('code total 123456.78', 6)).toEqual({ kind: 'none' });
+    expect(extractCode('code 0.123456', 6)).toEqual({ kind: 'none' });
+    expect(extractCode('code 1234567 or 12345', 6)).toEqual({ kind: 'none' });
+    expect(extractCode('call 555-123-4567 for help', 6)).toEqual({ kind: 'none' });
+  });
+
+  it('stays fast on a long body of digits and keywords', () => {
+    const started = performance.now();
+    extractCode('code 1 '.repeat(50_000), 6);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 
   it('refuses a length outside the schema range', () => {
