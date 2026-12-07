@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
+  Alert,
   Box,
   Button,
   Checkbox,
@@ -39,6 +40,9 @@ type ExportPanelProps = {
   timeline: StudioTimeline;
   /** True once the editor's autosave has stored exactly what is on screen; the server renders the stored timeline. */
   canExport: boolean;
+  /** Opens the dialog from outside (the Ready to export banner); uncontrolled when left out. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 };
 
 const STATE_LABEL: Record<StudioRenderJob['state'], string> = {
@@ -64,7 +68,7 @@ const STATE_COLOR: Record<StudioRenderJob['state'], 'neutral' | 'primary' | 'suc
 const hasClips = (timeline: StudioTimeline): boolean =>
   timeline.tracks.some(track => track.enabled && track.clips.length > 0);
 
-const useRenderPricing = () => {
+export const useRenderPricing = () => {
   const setting = useGetSettingsValue('StudioRenderPricing');
   return useMemo(() => {
     const parsed = StudioRenderPricingSchema.safeParse(setting);
@@ -159,8 +163,13 @@ const RecentExports = ({ compositionId }: { compositionId: string }) => {
   );
 };
 
-export const ExportPanel = ({ compositionId, timeline, canExport }: ExportPanelProps) => {
-  const [open, setOpen] = useState(false);
+export const ExportPanel = ({ compositionId, timeline, canExport, open: openProp, onOpenChange }: ExportPanelProps) => {
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = openProp ?? ownOpen;
+  const setOpen = (next: boolean) => {
+    setOwnOpen(next);
+    onOpenChange?.(next);
+  };
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const pricing = useRenderPricing();
   const create = useCreateStudioRenders(compositionId);
@@ -240,5 +249,50 @@ export const ExportPanel = ({ compositionId, timeline, canExport }: ExportPanelP
         </ModalDialog>
       </Modal>
     </>
+  );
+};
+
+/** Shown once Direct has assembled the video: what exporting every size costs, and a button into the export flow. */
+export const ReadyToExportBanner = ({
+  timeline,
+  onExport,
+  onDismiss,
+}: {
+  timeline: StudioTimeline;
+  onExport: () => void;
+  onDismiss: () => void;
+}) => {
+  const pricing = useRenderPricing();
+  const credits = timeline.outputs.reduce(
+    (sum, output) => sum + usdToCredits(estimateStudioRenderUsd(timeline, output.aspectRatio, pricing)),
+    0
+  );
+  const sizes = timeline.outputs.length;
+  return (
+    <Alert
+      color="success"
+      variant="soft"
+      data-testid="production-ready-to-export"
+      endDecorator={
+        <Stack direction="row" spacing={1}>
+          <Button size="sm" color="success" onClick={onExport} data-testid="production-ready-to-export-btn">
+            Export
+          </Button>
+          <Button
+            size="sm"
+            variant="plain"
+            color="neutral"
+            onClick={onDismiss}
+            data-testid="production-ready-to-export-dismiss-btn"
+          >
+            Later
+          </Button>
+        </Stack>
+      }
+    >
+      <Typography level="body-sm" data-testid="production-ready-to-export-cost">
+        Ready to export. All {sizes} size{sizes === 1 ? '' : 's'} cost about {credits} credits.
+      </Typography>
+    </Alert>
   );
 };

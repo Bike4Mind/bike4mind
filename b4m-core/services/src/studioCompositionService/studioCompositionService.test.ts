@@ -66,6 +66,7 @@ const createFakeAdapters = (readableFileIds: string[] = [FILE_MINE, FILE_NEW, FI
           return updated;
         }),
         deleteOwned: vi.fn(async (id: string, userId: string) => !!owned(id, userId) && rows.delete(id)),
+        setDirectSession: vi.fn(async () => undefined),
       },
       fabFiles: {
         findAccessibleInIds: vi.fn(async (ids: string[]) =>

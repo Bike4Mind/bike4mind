@@ -21,8 +21,10 @@ const {
   mockAdmitApiKeyCompletion,
   mockSessionUpdate,
   mockFindOwnedComposition,
+  mockSetDirectSession,
   mockIsStudioFeatureEnabled,
 } = vi.hoisted(() => ({
+  mockSetDirectSession: vi.fn(),
   mockAdmitApiKeyCompletion: vi.fn(),
   mockSessionUpdate: vi.fn(),
   mockFindOwnedComposition: vi.fn(),
@@ -54,7 +56,7 @@ vi.mock('@aws-sdk/client-lambda', () => ({
 
 vi.mock('@bike4mind/database', () => ({
   sessionRepository: { findById: mockSessionFindById, update: mockSessionUpdate },
-  studioCompositionRepository: { findOwned: mockFindOwnedComposition },
+  studioCompositionRepository: { findOwned: mockFindOwnedComposition, setDirectSession: mockSetDirectSession },
   organizationRepository: { findById: mockOrgFindById },
   agentExecutionRepository: {
     cleanupStaleActive: mockCleanupStaleActive,
@@ -144,6 +146,7 @@ beforeEach(() => {
   mockSessionUpdate.mockResolvedValue(null);
   mockFindOwnedComposition.mockImplementation(async (id: string, userId: string) => ({ id, userId }));
   mockIsStudioFeatureEnabled.mockResolvedValue(true);
+  mockSetDirectSession.mockResolvedValue(undefined);
 });
 
 describe('startAgentExecution', () => {
@@ -718,6 +721,7 @@ describe('startAgentExecution', () => {
       expect(result.ok).toBe(true);
       expect(mockIsStudioFeatureEnabled).toHaveBeenCalledWith('productions', { user: { id: 'directed-run' } });
       expect(mockFindOwnedComposition).toHaveBeenCalledWith(compositionId, 'directed-run');
+      expect(mockSetDirectSession).toHaveBeenCalledWith(compositionId, 'directed-run', 's1');
       expect(mockSend).toHaveBeenCalledTimes(1);
       expect(dispatchedPayload()).not.toHaveProperty('productionCompositionId');
     });
@@ -743,6 +747,7 @@ describe('startAgentExecution', () => {
 
       expect(result.ok).toBe(true);
       expect(mockSessionUpdate).not.toHaveBeenCalled();
+      expect(mockSetDirectSession).not.toHaveBeenCalled();
     });
 
     it('never marks a session from an API-key run', async () => {

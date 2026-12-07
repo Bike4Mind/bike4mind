@@ -1,9 +1,22 @@
 import { useState, type ReactNode } from 'react';
 import { styled } from '@mui/system';
-import { Button, Chip, IconButton, Input, Stack, Textarea, Typography } from '@mui/joy';
+import {
+  Button,
+  Chip,
+  Dropdown,
+  IconButton,
+  Input,
+  Menu,
+  MenuButton,
+  MenuItem,
+  Stack,
+  Textarea,
+  Typography,
+} from '@mui/joy';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -73,7 +86,8 @@ type ShotsBoardProps = {
 
 /**
  * The shots board: the production's ordered shot list, each shot's prompt and takes, and the chosen take that goes
- * to the timeline, one shot at a time or the whole board laid end to end.
+ * to the timeline, one shot at a time or the whole board laid end to end. Sending to the timeline by hand sits in
+ * Advanced menus, since Direct's assemble step lays out the timeline.
  */
 const ShotsBoard = ({ composition, timeline, onTimelineChange, onSendTake, emptyAction }: ShotsBoardProps) => {
   const { value: shots, set, status } = useFieldAutosave(composition.id, 'shots', composition.shots);
@@ -164,14 +178,20 @@ const ShotsBoard = ({ composition, timeline, onTimelineChange, onSendTake, empty
         >
           Add shot
         </Button>
-        <Button
-          size="sm"
-          onClick={() => void sendAll()}
-          disabled={sendableCount === 0}
-          data-testid="production-shots-send-all-btn"
-        >
-          Send all to timeline
-        </Button>
+        <Dropdown>
+          <MenuButton size="sm" variant="plain" data-testid="production-shots-advanced-btn">
+            Advanced
+          </MenuButton>
+          <Menu size="sm" placement="bottom-end">
+            <MenuItem
+              disabled={sendableCount === 0}
+              onClick={() => void sendAll()}
+              data-testid="production-shots-send-all-btn"
+            >
+              Send all to timeline
+            </MenuItem>
+          </Menu>
+        </Dropdown>
       </Stack>
 
       {shots.length === 0 ? (
@@ -366,16 +386,22 @@ const ShotRow = ({
             {shot.fileIds.length === 0 ? 'Add takes from Library' : 'Add takes'}
           </Button>
         )}
-        <Button
-          size="sm"
-          variant="plain"
-          disabled={!shotTimelineFileId(shot)}
-          onClick={onSend}
-          data-testid={`${testId}-send-btn`}
-          sx={{ marginLeft: 'auto' }}
-        >
-          Send to timeline
-        </Button>
+        <Dropdown>
+          <MenuButton
+            slots={{ root: IconButton }}
+            slotProps={{ root: { size: 'sm', variant: 'plain', color: 'neutral' } }}
+            aria-label="Advanced shot actions"
+            data-testid={`${testId}-advanced-btn`}
+            sx={{ marginLeft: 'auto' }}
+          >
+            <MoreHorizIcon fontSize="small" />
+          </MenuButton>
+          <Menu size="sm" placement="bottom-end">
+            <MenuItem disabled={!shotTimelineFileId(shot)} onClick={onSend} data-testid={`${testId}-send-btn`}>
+              Send to timeline
+            </MenuItem>
+          </Menu>
+        </Dropdown>
       </Stack>
     </ShotCard>
   );
