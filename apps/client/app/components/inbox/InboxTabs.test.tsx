@@ -66,6 +66,18 @@ describe('InboxTabs', () => {
     expect(panel).toHaveAttribute('data-show-heading', 'false');
   });
 
+  it.each(['inbox-tab-messages', 'inbox-tab-invites', 'inbox-tab-feedback'])(
+    'lets %s shrink inside its own slot instead of pinning a fixed width',
+    testId => {
+      renderTabs();
+      const style = getComputedStyle(screen.getByTestId(testId));
+      expect(style.minWidth).toBe('0px');
+      expect(style.flexShrink).toBe('1');
+      expect(style.overflowWrap).toBe('anywhere');
+      expect(style.width).not.toBe('33.33%');
+    }
+  );
+
   it('switches to Your feedback on click', () => {
     renderTabs();
     fireEvent.click(screen.getByTestId('inbox-tab-feedback'));
