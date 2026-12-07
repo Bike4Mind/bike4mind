@@ -364,8 +364,8 @@ const handler = baseApi({
           action: targetsSelf ? 'user.credits.self_grant' : 'user.credits.grant',
           params: { userId, creditDelta: creditGrant, creditReason },
           summary: targetsSelf
-            ? `Grant ${creditGrant} credits to their own account`
-            : `Grant ${creditGrant} credits to ${auditTarget.displayName}`,
+            ? `Grant ${creditGrant.toLocaleString('en-US')} credits to their own account`
+            : `Grant ${creditGrant.toLocaleString('en-US')} credits to ${auditTarget.displayName}`,
           reason: creditReason,
           ...LARGE_GRANT_APPROVAL,
         });

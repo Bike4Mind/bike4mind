@@ -527,6 +527,7 @@ describe('POST /api/admin/users/[userId]/grant-subscription - approval gate', ()
         requiredPermission: 'credits:adjust',
         requiresFullAdmin: false,
         params: expect.objectContaining({ userId: 'user-1', seats: 5, creditsAtRequest: 5000 }),
+        summary: expect.stringContaining('with 5,000 credits'),
       }),
       POLICY
     );

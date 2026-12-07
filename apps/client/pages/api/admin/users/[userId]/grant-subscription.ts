@@ -48,7 +48,7 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
         {
           action: 'user.subscription.grant',
           params: { ...params, creditsAtRequest: credits },
-          summary: `Grant ${params.subscriptionType} subscription with ${credits} credits to ${user.email ?? user.username}`,
+          summary: `Grant ${params.subscriptionType} subscription with ${credits.toLocaleString('en-US')} credits to ${user.email ?? user.username}`,
           reason,
           ...approver,
         },
