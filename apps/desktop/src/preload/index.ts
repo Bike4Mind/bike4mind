@@ -138,6 +138,9 @@ const api: DesktopApi = {
   productions: {
     list: request => ipcRenderer.invoke(IPC_CHANNELS.productionsList, request),
     get: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsGet, ref),
+    create: request => ipcRenderer.invoke(IPC_CHANNELS.productionsCreate, request),
+    remove: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsDelete, ref),
+    poster: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsPoster, ref),
     rename: request => ipcRenderer.invoke(IPC_CHANNELS.productionsRename, request),
     reorder: request => ipcRenderer.invoke(IPC_CHANNELS.productionsReorder, request),
     renders: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsRenders, ref),

@@ -6,7 +6,14 @@ import type { BillingPayer } from '@shared/account';
 import { PERSONAL_PAYER } from '../../account/billingPayer';
 import type { MediaApiClient } from '../media/MediaApiClient';
 import { NOT_ENABLED_MESSAGE, ProductionsClient, toProductionsError } from './ProductionsClient';
-import { PRODUCTIONS_BUCKET, PRODUCTIONS_PAGE_SIZE, ProductionsService } from './ProductionsService';
+import {
+  posterFileId,
+  PRODUCTIONS_BUCKET,
+  PRODUCTIONS_PAGE_SIZE,
+  ProductionsService,
+  toDetail,
+} from './ProductionsService';
+import { StudioCompositionResponseSchema } from '@bike4mind/common';
 
 const ID = 'c'.repeat(24);
 const FILE = 'f'.repeat(24);
@@ -84,10 +91,12 @@ function setup(options: { connected?: boolean; payer?: BillingPayer } = {}) {
       if (url.endsWith(ID)) return { composition: composition() };
       return { data: [composition()] };
     }),
-    post: vi.fn(async () => ({
-      groupId: 'g2',
-      jobs: [renderJob({ id: 'j2', groupId: 'g2', state: 'pending', progress: null })],
-    })),
+    post: vi.fn(async (url: string, body: unknown): Promise<unknown> =>
+      url.endsWith('/renders')
+        ? { groupId: 'g2', jobs: [renderJob({ id: 'j2', groupId: 'g2', state: 'pending', progress: null })] }
+        : { composition: composition(body as Record<string, unknown>) }
+    ),
+    delete: vi.fn(async (): Promise<unknown> => undefined),
     getAxiosInstance: () => ({ patch }),
   };
   const files = {
@@ -101,7 +110,10 @@ function setup(options: { connected?: boolean; payer?: BillingPayer } = {}) {
       download_url_expires_at: NOW,
       created_at: NOW,
     })),
-    openVideoDownload: vi.fn(async () => ({ stream: Readable.from([]), contentType: 'video/mp4' })),
+    openVideoDownload: vi.fn(async (_url: string, _signal: AbortSignal) => ({
+      stream: Readable.from([]),
+      contentType: 'video/mp4',
+    })),
   };
   const media = {
     saveStream: vi.fn(async () => ({ url: 'b4m-media://productions-cache/x.mp4', mimeType: 'video/mp4' })),
@@ -301,11 +313,112 @@ describe('ProductionsService', () => {
     expect(media.clearReusableBucket).toHaveBeenCalledWith(PRODUCTIONS_BUCKET);
   });
 
+  it('creates a production with a title and template', async () => {
+    const { service, api } = setup();
+    const result = await service.create({ title: 'New ad', template: 'social_pack' });
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/studio/compositions',
+      { title: 'New ad', template: 'social_pack' },
+      expect.anything()
+    );
+    expect(result).toMatchObject({ ok: true, value: { title: 'New ad', template: 'social_pack' } });
+  });
+
+  it('deletes a production and reads a missing one as not-found', async () => {
+    const { service, api } = setup();
+    expect(await service.remove({ id: ID })).toEqual({ ok: true, value: { id: ID } });
+    expect(api.delete).toHaveBeenCalledWith(`/api/studio/compositions/${ID}`, expect.anything());
+    api.delete.mockRejectedValueOnce(axiosError(404, { error: 'not_found' }));
+    expect(await service.remove({ id: ID })).toMatchObject({ ok: false, error: { kind: 'not-found' } });
+  });
+
+  it('downloads the poster take once and caches it', async () => {
+    const { service, files, media } = setup();
+    files.getFile.mockResolvedValue({ ...(await files.getFile()), mime_type: 'image/png' });
+    files.openVideoDownload.mockResolvedValue({ stream: Readable.from([]), contentType: 'image/png' });
+    files.getFile.mockClear();
+    media.saveStream.mockResolvedValue({ url: 'b4m-media://productions-cache/p.png', mimeType: 'image/png' });
+    const first = await service.poster({ id: ID });
+    const second = await service.poster({ id: ID });
+    expect(first).toEqual({ ok: true, value: { url: 'b4m-media://productions-cache/p.png', mimeType: 'image/png' } });
+    expect(second).toEqual(first);
+    expect(files.getFile).toHaveBeenCalledTimes(1);
+    expect(files.getFile).toHaveBeenCalledWith(FILE);
+  });
+
+  it('reads the poster again after a reorder', async () => {
+    const { service, api } = setup();
+    await service.poster({ id: ID });
+    await service.reorder({ id: ID, trackId: 'v1', clipIds: ['b', 'a'] });
+    api.get.mockClear();
+    await service.poster({ id: ID });
+    expect(api.get).toHaveBeenCalledWith(`/api/studio/compositions/${ID}`, expect.anything());
+  });
+
+  it('answers a null poster when the take is not an image', async () => {
+    const { service, media } = setup();
+    expect(await service.poster({ id: ID })).toEqual({ ok: true, value: null });
+    expect(media.saveStream).not.toHaveBeenCalled();
+  });
+
+  it('keeps fallback labels with their clips through a reorder', async () => {
+    const { service } = setup();
+    const before = await service.get({ id: ID });
+    const after = await service.reorder({ id: ID, trackId: 'v1', clipIds: ['b', 'a'] });
+    if (!before.ok || !after.ok) throw new Error('failed');
+    const labels = (detail: typeof before.value) =>
+      Object.fromEntries(detail.videoTracks[0].clips.map(clip => [clip.id, clip.label]));
+    expect(after.value.videoTracks[0].clips.map(clip => clip.id)).toEqual(['b', 'a']);
+    expect(labels(after.value)).toEqual(labels(before.value));
+  });
+
   it('answers not-ready while the file has no URL, and retries on the next ask', async () => {
     const { service, files } = setup();
     files.getFile.mockResolvedValueOnce({ ...(await files.getFile()), download_url: null });
     files.getFile.mockClear();
     expect(await service.media({ fileId: FILE })).toMatchObject({ ok: false, error: { kind: 'not-ready' } });
     expect(await service.media({ fileId: FILE })).toMatchObject({ ok: true });
+  });
+});
+
+describe('toDetail', () => {
+  it('numbers untitled clips by id in numeric order, whatever their position', () => {
+    const parsed = StudioCompositionResponseSchema.parse(
+      composition({
+        shots: [],
+        timeline: {
+          ...composition().timeline,
+          tracks: [
+            {
+              id: 'v1',
+              kind: 'video',
+              enabled: true,
+              clips: [
+                { id: 'clip10', startMs: 0, durationMs: 1_000, fileId: FILE },
+                { id: 'clip2', startMs: 1_000, durationMs: 1_000, fileId: FILE },
+              ],
+            },
+          ],
+        },
+      })
+    );
+    expect(toDetail(parsed).videoTracks[0].clips.map(clip => [clip.id, clip.label])).toEqual([
+      ['clip10', 'Clip 2'],
+      ['clip2', 'Clip 1'],
+    ]);
+  });
+});
+
+describe('posterFileId', () => {
+  const parse = (overrides: Record<string, unknown>) => StudioCompositionResponseSchema.parse(composition(overrides));
+
+  it('picks the chosen take behind the first video clip', () => {
+    expect(posterFileId(parse({}))).toBe(FILE);
+  });
+
+  it('falls back to the brief product photo, then null', () => {
+    const product = 'd'.repeat(24);
+    expect(posterFileId(parse({ shots: [], brief: { productFileId: product } }))).toBe(product);
+    expect(posterFileId(parse({ shots: [] }))).toBeNull();
   });
 });
