@@ -128,8 +128,10 @@ describe('ProjectCreateModal long description layout', () => {
     expect(getComputedStyle(fields).overflowY).toBe('auto');
     expect(getComputedStyle(fields.parentElement!).minHeight).toBe('0px');
     expect(getComputedStyle(fields.closest('form')!).minHeight).toBe('0px');
+    expect(getComputedStyle(fields.closest('form')!).display).toBe('flex');
     expect(fields).toContainElement(screen.getByTestId('description-textarea'));
     expect(fields).not.toContainElement(screen.getByRole('button', { name: 'Cancel' }));
     expect(fields).not.toContainElement(screen.getByTestId('create-project-submit-btn'));
+    expect(fields).not.toContainElement(screen.getByRole('heading', { name: 'Create Project' }));
   });
 });

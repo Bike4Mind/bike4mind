@@ -69,5 +69,6 @@ describe('ProjectEditModal long description layout', () => {
     expect(form).toContainElement(screen.getByTestId('description-textarea'));
     expect(form).not.toContainElement(screen.getByRole('button', { name: 'Cancel' }));
     expect(form).not.toContainElement(screen.getByTestId('update-project-btn'));
+    expect(form).not.toContainElement(screen.getByRole('heading', { name: 'Edit Project' }));
   });
 });
