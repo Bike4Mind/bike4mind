@@ -8,6 +8,7 @@ import type {
 import { DATALAKE_TAG_PREFIX, MAX_LAKE_FILE_TAG_NAME_LENGTH, prefixArmTagNames } from '@bike4mind/common';
 import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { assertLakeWritable } from './assertLakeAccess';
+import { prefixArmJoinRefusal } from './prefixArmJoinGate';
 import { assertCanWriteStaticRegistryTags } from './authorizeLakeWrite';
 import { canColdAddFileToLake, canManageLake } from './manageRule';
 import { loadActiveLakeGrants, makeLakeGrantResolver } from './authorizeLakeManage';
@@ -366,9 +367,7 @@ export const setDataLakeFileTags = async (
         !canManageLake(joinLake, actor, grantsForJoin) ||
         !canColdAddFileToLake(joinLake, actor, grantsForJoin, file.userId)
       ) {
-        throw new BadRequestError(
-          `You do not have permission to add files to this data lake via tag "${signalTags[0]}"`
-        );
+        throw prefixArmJoinRefusal(signalTags[0]);
       }
       assertLakeWritable(joinLake);
     }

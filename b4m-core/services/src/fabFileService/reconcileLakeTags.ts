@@ -18,6 +18,7 @@ import {
 import { makeLakeGrantResolver } from '../dataLakeService/authorizeLakeManage';
 import { canColdAddFileToLake } from '../dataLakeService/manageRule';
 import { reconcileDataLakeFallbackTags } from '../dataLakeService/fallbackLakeTags';
+import { prefixArmJoinRefusal } from '../dataLakeService/prefixArmJoinGate';
 import type { MembershipActor, MembershipLake } from '../dataLakeService/lakeMembership';
 import { findPrefixArmChanges, loadPrefixArmCandidateLakes } from '../dataLakeService/prefixArmMembership';
 import { recomputeLakeStats } from '../dataLakeService/recomputeLakeStats';
@@ -320,11 +321,7 @@ export const reconcileLakeTags = async (
       allowedPrefixArmJoins.push(j);
       continue;
     }
-    if (!dropRefusedPrefixArmJoins) {
-      throw new BadRequestError(
-        `You do not have permission to add files to this data lake via tag "${j.signalTags[0]}"`
-      );
-    }
+    if (!dropRefusedPrefixArmJoins) throw prefixArmJoinRefusal(j.signalTags[0]);
     for (const name of j.signalTags) refusedSignalTags.add(name);
   }
   if (refusedSignalTags.size > 0) {

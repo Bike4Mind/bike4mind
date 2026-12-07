@@ -19,6 +19,7 @@ import { assertCanWriteStaticRegistryTags } from '../dataLakeService/authorizeLa
 import { canColdAddFileToLake, canManageLake } from '../dataLakeService/manageRule';
 import { makeLakeGrantResolver } from '../dataLakeService/authorizeLakeManage';
 import { createDataLakeFallbackTagger } from '../dataLakeService/fallbackLakeTags';
+import { prefixArmJoinRefusal } from '../dataLakeService/prefixArmJoinGate';
 import { addFileToLake, removeFileFromLake, type MembershipLake } from '../dataLakeService/lakeMembership';
 import { assertLakeAdmission } from '../dataLakeService/lakeAdmissionGate';
 import {
@@ -257,9 +258,7 @@ export const toggleTags = async (
       for (const { lake, signalTags } of prefixJoinsByFile.get(file.id) ?? []) {
         const grants = grantResolver.get(lake.id);
         if (!canManageLake(lake, actor, grants) || !canColdAddFileToLake(lake, actor, grants, file.userId)) {
-          throw new BadRequestError(
-            `You do not have permission to add files to this data lake via tag "${signalTags[0]}"`
-          );
+          throw prefixArmJoinRefusal(signalTags[0]);
         }
         assertLakeWritable(lake);
       }
