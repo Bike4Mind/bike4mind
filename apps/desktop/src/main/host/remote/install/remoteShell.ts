@@ -1,13 +1,21 @@
 import { spawn } from 'node:child_process';
+import { createReadStream } from 'node:fs';
 import { STDERR_TAIL_LENGTH, type ProcessSpec } from '../processTransport';
 
 export type RemoteScriptOptions = {
   /** Each complete line the script prints on stdout, as it arrives. */
   onLine?(line: string): void;
-  /** After each chunk of the script reaches ssh's stdin, in bytes. */
+  /** After each chunk reaches ssh's stdin, in bytes: of the payload when there is one, else of the script. */
   onSent?(sentBytes: number, totalBytes: number): void;
   /** Kills the run after this long, in ms. */
   timeoutMs: number;
+  /**
+   * A file whose raw bytes follow the script on stdin, streamed rather than read whole; `bytes` is
+   * its size. The script must read them itself (runtimeInstallScript.ts says how).
+   */
+  payload?: { path: string; bytes: number };
+  /** Kills the run when no byte has been written to it or read from it for this long, in ms. */
+  stallMs?: number;
   /** Kills the run when aborted; the result then reads as the kill's exit, and the caller checks the signal. */
   signal?: AbortSignal;
 };
@@ -18,7 +26,9 @@ export type RemoteScriptResult = {
   /** Every stdout line, in order. */
   lines: string[];
   stderrTail: string;
+  /** Killed by `timeoutMs` or `stallMs`; `stalled` says which. */
   timedOut: boolean;
+  stalled: boolean;
 };
 
 /** How much of the script is written to ssh before waiting for it to drain, in bytes. */
@@ -48,10 +58,12 @@ export function runRemoteScript(
     let partial = '';
     let stderrTail = '';
     let timedOut = false;
+    let stalled = false;
     let settled = false;
     let exited: { code: number | null; signal: NodeJS.Signals | null } | null = null;
     let drainTimer: ReturnType<typeof setTimeout> | undefined;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
+    let stallTimer: ReturnType<typeof setTimeout> | undefined;
 
     const stop = () => {
       if (exited || killTimer) return;
@@ -63,6 +75,18 @@ export function runRemoteScript(
       timedOut = true;
       stop();
     }, options.timeoutMs);
+    const { stallMs } = options;
+    /** Restarts the stall clock; called for every byte written or read. */
+    const alive = () => {
+      if (stallMs === undefined || exited) return;
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        timedOut = true;
+        stalled = true;
+        stop();
+      }, stallMs);
+    };
+    alive();
     // A signal aborted before the spawn fires no event, so it is checked here too.
     if (options.signal?.aborted) stop();
     else options.signal?.addEventListener('abort', stop, { once: true });
@@ -79,18 +103,21 @@ export function runRemoteScript(
       clearTimeout(timeout);
       clearTimeout(drainTimer);
       clearTimeout(killTimer);
+      clearTimeout(stallTimer);
       if (partial !== '') takeLine(partial);
-      resolve({ code: exited.code, signal: exited.signal, lines, stderrTail, timedOut });
+      resolve({ code: exited.code, signal: exited.signal, lines, stderrTail, timedOut, stalled });
     };
 
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => {
+      alive();
       const parts = (partial + chunk).split(/\r?\n/);
       partial = parts.pop() ?? '';
       for (const line of parts) takeLine(line);
     });
     child.stderr.on('data', (chunk: string) => {
+      alive();
       stderrTail = (stderrTail + chunk).slice(-STDERR_TAIL_LENGTH);
     });
     // A script cut short by the process ending fails with EPIPE; the exit says why.
@@ -101,46 +128,68 @@ export function runRemoteScript(
       settled = true;
       options.signal?.removeEventListener('abort', stop);
       clearTimeout(timeout);
+      clearTimeout(stallTimer);
       reject(error);
     });
     child.once('exit', (code, signal) => {
       exited = { code, signal };
+      clearTimeout(stallTimer);
       drainTimer = setTimeout(settle, DRAIN_AFTER_EXIT_MS);
     });
     child.once('close', settle);
 
     child.once('spawn', () => {
-      void writeScript(child.stdin, script, options.onSent);
+      writeInput(child.stdin, script, options.payload, options.onSent, alive).catch(() => {
+        // The payload could not be read: end the run rather than let the script take a short upload.
+        stop();
+      });
     });
   });
 }
 
-async function writeScript(
+/** Writes `bytes` to stdin, waiting for it to drain; false once stdin has closed. */
+async function write(stdin: NodeJS.WritableStream, bytes: Buffer): Promise<boolean> {
+  if (stdin.write(bytes)) return true;
+  return new Promise<boolean>(resolve => {
+    const onDrain = () => {
+      stdin.off('close', onClose);
+      resolve(true);
+    };
+    const onClose = () => {
+      stdin.off('drain', onDrain);
+      resolve(false);
+    };
+    stdin.once('drain', onDrain);
+    stdin.once('close', onClose);
+  });
+}
+
+/** Writes the script, then the payload if there is one, in chunks, and ends stdin. */
+async function writeInput(
   stdin: NodeJS.WritableStream,
   script: string,
-  onSent: RemoteScriptOptions['onSent']
+  payload: RemoteScriptOptions['payload'],
+  onSent: RemoteScriptOptions['onSent'],
+  alive: () => void
 ): Promise<void> {
   const bytes = Buffer.from(script, 'utf8');
-  let sent = 0;
-  while (sent < bytes.length) {
+  for (let sent = 0; sent < bytes.length;) {
     const chunk = bytes.subarray(sent, sent + CHUNK_BYTES);
-    const flowing = stdin.write(chunk);
+    const flowing = await write(stdin, chunk);
     sent += chunk.length;
-    onSent?.(sent, bytes.length);
-    if (!flowing) {
-      const drained = await new Promise<boolean>(resolve => {
-        const onDrain = () => {
-          stdin.off('close', onClose);
-          resolve(true);
-        };
-        const onClose = () => {
-          stdin.off('drain', onDrain);
-          resolve(false);
-        };
-        stdin.once('drain', onDrain);
-        stdin.once('close', onClose);
-      });
-      if (!drained) return;
+    alive();
+    if (!payload) onSent?.(sent, bytes.length);
+    if (!flowing) return;
+  }
+  if (payload) {
+    let sent = 0;
+    for await (const chunk of createReadStream(payload.path, { highWaterMark: CHUNK_BYTES })) {
+      const buffer = chunk as Buffer;
+      const flowing = await write(stdin, buffer);
+      sent += buffer.length;
+      alive();
+      onSent?.(sent, payload.bytes);
+      if (!flowing) return;
     }
   }
   stdin.end();

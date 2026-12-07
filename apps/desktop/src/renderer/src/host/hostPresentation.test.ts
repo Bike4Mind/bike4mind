@@ -244,9 +244,35 @@ describe('failure text', () => {
   it('titles installer failures too', () => {
     expect(failureTitle({ kind: 'installFailed', detail: '', stderrTail: '' })).toMatch(/Installing/);
     expect(failureTitle({ kind: 'nodeTooOld', detail: '', stderrTail: '' })).toMatch(/too old/);
-    expect(failureTitle({ kind: 'runtimeMissing', detail: '', stderrTail: '' })).toMatch(/no Node runtime/);
-    expect(failureTitle({ kind: 'hashMismatch', detail: '', stderrTail: '' })).toMatch(/did not match/);
-    expect(failureTitle({ kind: 'diskFull', detail: '', stderrTail: '' })).toMatch(/disk is full/);
+    expect(failureTitle({ kind: 'runtimeMissing', detail: '', stderrTail: '' }, 'local')).toMatch(/no Node runtime/);
+    expect(failureTitle({ kind: 'hashMismatch', detail: '', stderrTail: '' }, 'local')).toMatch(/host program did not/);
+    expect(failureTitle({ kind: 'diskFull', detail: '', stderrTail: '' }, 'local')).toMatch(/disk is full/);
+  });
+
+  it("titles the remote runtime's failures, each with the step that helps", () => {
+    const download = (reason: 'offline' | 'http' | 'tooLarge') =>
+      ({ kind: 'runtimeDownloadFailed', reason, detail: '', stderrTail: '' }) as const;
+    expect(failureTitle(download('offline'))).toBe('Could not download the Node runtime');
+    expect(failureNextStep(download('offline'))).toMatch(/internet connection, then try again/);
+    expect(failureTitle(download('http'))).toBe('nodejs.org did not serve the Node runtime');
+    expect(failureNextStep(download('http'))).toMatch(/Try again in a few minutes/);
+    expect(failureTitle(download('tooLarge'))).toBe('The Node runtime download was larger than expected');
+    expect(failureNextStep(download('tooLarge'))).toMatch(/proxy or firewall/);
+
+    const kind = (value: 'runtimeMissing' | 'hashMismatch' | 'diskFull' | 'unsupportedLibc') =>
+      ({ kind: value, detail: '', stderrTail: '' }) as const;
+    expect(failureTitle(kind('runtimeMissing'))).toBe('The Node runtime does not run on this machine');
+    expect(failureNextStep(kind('runtimeMissing'))).toMatch(/noexec/);
+    expect(failureTitle(kind('hashMismatch'))).toBe('The Node runtime did not match its checksum');
+    expect(failureNextStep(kind('hashMismatch'))).toMatch(/^Nothing was installed\. Try again/);
+    expect(failureTitle(kind('diskFull'))).toBe('Not enough disk space on this machine');
+    expect(failureNextStep(kind('diskFull'))).toMatch(/Free up space/);
+    expect(failureTitle(kind('unsupportedLibc'))).toBe("This machine's Linux is not supported");
+    expect(failureNextStep(kind('unsupportedLibc'))).toMatch(/glibc-based Linux/);
+
+    // This computer's host keeps its own words for the kinds it shares.
+    expect(failureNextStep(kind('diskFull'), 'local')).toBeNull();
+    expect(failureNextStep(kind('hashMismatch'), 'local')).toBeNull();
   });
 
   it('names an old ssh on this computer, with an update or a terminal as the next step', () => {

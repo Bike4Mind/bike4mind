@@ -4,6 +4,7 @@ import type {
   HostEntry,
   HostInstallFailure,
   HostOfflineReason,
+  RuntimeDownloadFailureReason,
 } from '@shared/hostConnection';
 import type { HostConnectFailure } from '@shared/hostProtocol';
 import { relateHostBuild, type HostBuildRelation } from '@shared/hostBuild';
@@ -118,6 +119,32 @@ const FAILURE_TITLE: Record<HostConnectFailure['kind'], string> = {
 const isLocalRuntimeFailure = (failure: HostConnectFailure | HostInstallFailure, hostKind: HostEntry['kind']) =>
   hostKind === 'local' && failure.kind === 'nodeMissing';
 
+const RUNTIME_DOWNLOAD_TITLE: Record<RuntimeDownloadFailureReason, string> = {
+  offline: 'Could not download the Node runtime',
+  http: 'nodejs.org did not serve the Node runtime',
+  tooLarge: 'The Node runtime download was larger than expected',
+};
+
+const RUNTIME_DOWNLOAD_NEXT_STEP: Record<RuntimeDownloadFailureReason, string> = {
+  offline: "Check this computer's internet connection, then try again.",
+  http: 'nodejs.org may be busy for a moment. Try again in a few minutes.',
+  tooLarge: 'Try again. If it happens again, a proxy or firewall on this network may be changing the download.',
+};
+
+/**
+ * Titles for the failures of putting the Node runtime on a remote machine (main/host/remote). The
+ * same kinds on this computer's host (main/host/local) mean its own runtime or files, and keep
+ * their own titles.
+ */
+function remoteRuntimeTitle(failure: HostConnectFailure | HostInstallFailure): string | null {
+  if (failure.kind === 'runtimeDownloadFailed') return RUNTIME_DOWNLOAD_TITLE[failure.reason];
+  if (failure.kind === 'runtimeMissing') return 'The Node runtime does not run on this machine';
+  if (failure.kind === 'hashMismatch') return 'The Node runtime did not match its checksum';
+  if (failure.kind === 'diskFull') return 'Not enough disk space on this machine';
+  if (failure.kind === 'unsupportedLibc') return "This machine's Linux is not supported";
+  return null;
+}
+
 export function failureTitle(
   failure: HostConnectFailure | HostInstallFailure,
   hostKind: HostEntry['kind'] = 'remote'
@@ -125,6 +152,8 @@ export function failureTitle(
   if (isLocalRuntimeFailure(failure, hostKind))
     return 'The Node runtime that ships with this app is missing or could not start';
   if (failure.kind === 'sshFailed') return SSH_FAILURE_TITLE[classifySshFailure(failure.stderrTail)];
+  const runtimeTitle = hostKind === 'remote' ? remoteRuntimeTitle(failure) : null;
+  if (runtimeTitle) return runtimeTitle;
   if (failure.kind in FAILURE_TITLE) return FAILURE_TITLE[failure.kind as HostConnectFailure['kind']];
   if (failure.kind === 'installBusy') return 'Another install is running on this machine';
   if (failure.kind === 'artifactUnavailable') return 'This app has no copy of the host program to install';
@@ -153,9 +182,16 @@ export function failureMessage(
 export const HOST_KEY_OUTSIDE_STEP =
   'Connect once with ssh in a terminal, check that the fingerprint it shows is the machine\'s, and answer "yes". Then try again.';
 
-/** The one step after an ssh or host key failure, for a host added by name or from ~/.ssh/config alike; null for any other failure. */
-export function failureNextStep(failure: HostConnectFailure | HostInstallFailure): string | null {
+/** The one step after a failure Desktop recognises, for a host added by name or from ~/.ssh/config alike; null for any other failure. */
+export function failureNextStep(
+  failure: HostConnectFailure | HostInstallFailure,
+  hostKind: HostEntry['kind'] = 'remote'
+): string | null {
   if (failure.kind === 'hostKeyUnavailable') return HOST_KEY_OUTSIDE_STEP;
+  if (hostKind === 'remote') {
+    const runtimeStep = remoteRuntimeNextStep(failure);
+    if (runtimeStep) return runtimeStep;
+  }
   if (failure.kind === 'sshTooOldForHostKeys') {
     return 'Update OpenSSH on this computer to 7.6 or newer and try again. Or connect once with ssh in a terminal, check that the fingerprint it shows is the machine\'s, and answer "yes".';
   }
@@ -164,6 +200,23 @@ export function failureNextStep(failure: HostConnectFailure | HostInstallFailure
   }
   if (failure.kind !== 'sshFailed') return null;
   return sshFailureNextStep(classifySshFailure(failure.stderrTail));
+}
+
+function remoteRuntimeNextStep(failure: HostConnectFailure | HostInstallFailure): string | null {
+  switch (failure.kind) {
+    case 'runtimeDownloadFailed':
+      return RUNTIME_DOWNLOAD_NEXT_STEP[failure.reason];
+    case 'hashMismatch':
+      return 'Nothing was installed. Try again: Desktop fetches and checks the runtime again.';
+    case 'diskFull':
+      return 'Free up space in the home directory on this machine, then try again.';
+    case 'runtimeMissing':
+      return 'If the home directory is on a filesystem mounted noexec, ask whoever runs the machine to allow programs to run there, then try again.';
+    case 'unsupportedLibc':
+      return 'Connect a machine running a glibc-based Linux, such as Debian, Ubuntu or Fedora, or macOS.';
+    default:
+      return null;
+  }
 }
 
 export function hostStatusView(
