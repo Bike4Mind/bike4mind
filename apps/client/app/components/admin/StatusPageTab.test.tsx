@@ -115,6 +115,45 @@ const opsSignals = {
   external: { items: [], error: 'External check history could not be read' },
 };
 
+const databaseView = {
+  generatedAt: '2026-12-04T10:05:00.000Z',
+  connected: true,
+  hosting: 'mongodb_cloud',
+  ping: { value: { samplesMs: [2.1, 1.8, 2.4], medianMs: 2.1 } },
+  topology: {
+    value: {
+      kind: 'replica_set',
+      setName: 'rs0',
+      primary: 'a.example.mongodb.net:27017',
+      members: [
+        { host: 'a.example.mongodb.net:27017', role: 'primary' },
+        { host: 'b.example.mongodb.net:27017', role: 'secondary' },
+      ],
+    },
+  },
+  size: { value: null, error: 'Database size could not be read' },
+  driver: {
+    name: 'nodejs|Mongoose',
+    version: '6.20.0',
+    odmVersion: '8.24.8',
+    serverVersion: '7.0.12',
+    srv: true,
+    tls: true,
+    retryWrites: true,
+    retryReads: true,
+    readPreference: 'primary',
+    writeConcern: null,
+    minPoolSize: 0,
+    maxPoolSize: 2,
+    serverSelectionTimeoutMS: 30000,
+    compressors: [],
+  },
+  checks: [
+    { key: 'connection', label: 'Connection', state: 'pass', detail: 'Connected' },
+    { key: 'tls', label: 'TLS', state: 'pass', detail: 'On' },
+  ],
+};
+
 let current = incident();
 
 const mockGets = (rows: () => unknown[] = () => [current]) =>
@@ -124,6 +163,7 @@ const mockGets = (rows: () => unknown[] = () => [current]) =>
     if (url === `${BASE}/incidents/${ID}`) return { data: { incident: current, components: [] } };
     if (url === `${BASE}/components`) return { data: { components: [component()] } };
     if (url === `${BASE}/ops-signals`) return { data: opsSignals };
+    if (url === `${BASE}/database`) return { data: databaseView };
     throw new Error(`unexpected GET ${url}`);
   });
 
@@ -355,6 +395,33 @@ describe('StatusPageTab', () => {
     expect(screen.getByTestId('status-ops-alarms-row-dlq-x-messages')).toBeInTheDocument();
     expect(screen.getByTestId('status-ops-cron-creditHoldSweep')).toHaveTextContent('Failing');
     expect(screen.getByTestId('status-ops-external-error')).toHaveTextContent('could not be read');
+    expect(screen.queryByTestId('status-incidents-card')).not.toBeInTheDocument();
+  });
+
+  it('hides the database view from a status manager without settings:manage', async () => {
+    renderTab();
+
+    await screen.findByTestId('status-component-row-chat');
+    expect(screen.getByTestId('status-tab-view-ops')).toBeInTheDocument();
+    expect(screen.queryByTestId('status-tab-view-database')).not.toBeInTheDocument();
+    expect(getMock).not.toHaveBeenCalledWith(`${BASE}/database`);
+  });
+
+  it('shows a settings manager the database view, loading it only once opened', async () => {
+    user.currentUser = { isAdmin: false, adminPermissions: ['status:manage', 'settings:manage'] };
+    renderTab();
+
+    await screen.findByTestId('status-component-row-chat');
+    expect(getMock).not.toHaveBeenCalledWith(`${BASE}/database`);
+    fireEvent.click(screen.getByTestId('status-tab-view-database'));
+
+    expect(await screen.findByTestId('status-database-hosting')).toHaveTextContent('MongoDB Cloud');
+    expect(screen.getByTestId('status-database-check-tls')).toHaveTextContent('Pass');
+    expect(screen.getByTestId('status-database-member-role-a.example.mongodb.net:27017')).toHaveTextContent('Primary');
+    expect(screen.getByTestId('status-database-size-error')).toHaveTextContent('could not be read');
+    expect(screen.getByTestId('status-database-driver-version')).toHaveTextContent('6.20.0');
+    const pingTile = screen.getAllByTestId('admin-stat-tile').find(t => t.textContent?.startsWith('Ping latency'));
+    expect(pingTile).toHaveTextContent('2.1 ms');
     expect(screen.queryByTestId('status-incidents-card')).not.toBeInTheDocument();
   });
 

@@ -36,7 +36,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 ## Summary
 
-1374 routes: 163 contracted, 11 aliases of another route, 406 with no static caller in `apps/client/app`.
+1376 routes: 163 contracted, 11 aliases of another route, 406 with no static caller in `apps/client/app`.
 
 | Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -44,7 +44,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | [type] | 5 | 0 | 4 | 1 | 0 | 0 | 0 |
 | account | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | activities | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| admin | 412 | 0 | 195 | 210 | 0 | 7 | 87 |
+| admin | 414 | 0 | 195 | 212 | 0 | 7 | 87 |
 | agent-executions | 2 | 0 | 2 | 0 | 0 | 0 | 0 |
 | agent-quest | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
 | agents | 10 | 0 | 10 | 0 | 0 | 0 | 0 |
@@ -474,6 +474,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/status-page/components/[slug]` | GET, PATCH | jwt | - | GET: ?; PATCH: `status:manage` | no | - | 0 |
 | `/api/admin/status-page/components/[slug]/history-correction` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
 | `/api/admin/status-page/components/[slug]/override` | POST, DELETE | jwt | - | POST: `status:manage`; DELETE: `status:manage` | no | - | 1: `hooks/data/statusPage.ts` |
+| `/api/admin/status-page/database` | GET | jwt | - | GET: `settings:manage` | no | - | 1: `hooks/data/statusPage.ts` |
 | `/api/admin/status-page/incidents` | GET, POST | jwt | - | GET: ?; POST: `status:manage` | no | - | 1: `hooks/data/statusPage.ts` |
 | `/api/admin/status-page/incidents/[id]` | GET, PATCH | jwt | - | GET: ?; PATCH: `status:manage` | no | - | 1: `hooks/data/statusPage.ts` |
 | `/api/admin/status-page/incidents/[id]/notes` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
@@ -483,6 +484,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/status-page/incidents/[id]/resolve` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
 | `/api/admin/status-page/incidents/[id]/retract` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
 | `/api/admin/status-page/incidents/[id]/updates` | POST, PATCH | jwt | - | POST: `status:manage`; PATCH: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/ops-signals` | GET | jwt | - | GET: ? | no | - | 1: `hooks/data/statusPage.ts` |
 | `/api/admin/status-page/overview` | GET | jwt | - | GET: ? | no | - | 1: `hooks/data/statusPage.ts` |
 | `/api/admin/status-page/preview` | GET | jwt | - | GET: ? | no | - | 0 |
 | `/api/admin/status-page/probes/[probeKey]` | GET | jwt | - | GET: ? | no | - | 0 |
