@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { styled } from '@mui/system';
 import { Button, Chip, IconButton, Input, Stack, Textarea, Typography } from '@mui/joy';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
@@ -63,13 +63,15 @@ type ShotsBoardProps = {
   onTimelineChange: (timeline: StudioTimeline) => void;
   /** Appends one file to the video track, sized from its media like a Library pick. */
   onSendTake: (file: IFabFileDocument) => void;
+  /** The primary action an empty board offers ahead of adding shots by hand. */
+  emptyAction?: ReactNode;
 };
 
 /**
  * The shots board: the production's ordered shot list, each shot's prompt and takes, and the chosen take that goes
  * to the timeline, one shot at a time or the whole board laid end to end.
  */
-const ShotsBoard = ({ composition, timeline, onTimelineChange, onSendTake }: ShotsBoardProps) => {
+const ShotsBoard = ({ composition, timeline, onTimelineChange, onSendTake, emptyAction }: ShotsBoardProps) => {
   const { value: shots, set, status } = useFieldAutosave(composition.id, 'shots', composition.shots);
   const { pick, picker } = useLibraryPicker();
   const queryClient = useQueryClient();
@@ -169,9 +171,12 @@ const ShotsBoard = ({ composition, timeline, onTimelineChange, onSendTake }: Sho
       </Stack>
 
       {shots.length === 0 ? (
-        <Typography level="body-sm" data-testid="production-shots-empty">
-          No shots yet. Add one, then pick its takes from your Library.
-        </Typography>
+        <Stack spacing={1} alignItems="flex-start" data-testid="production-shots-empty">
+          {emptyAction}
+          <Typography level="body-sm">
+            {emptyAction ? 'Or add a shot yourself' : 'No shots yet. Add one'}, then pick its takes from your Library.
+          </Typography>
+        </Stack>
       ) : (
         <ShotList>
           {shots.map((shot, index) => (
