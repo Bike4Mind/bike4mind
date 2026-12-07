@@ -13,8 +13,7 @@ const CODE_INPUT_TYPES = new Set(['text', 'number', 'tel']);
 const CODE_LABEL = /code|otp|one[-\s]?time|verif|pin|digit|token/i;
 const EMAIL_LABEL = /e-?mail/i;
 const NO_CODE_MESSAGE = `Login failed: no sign-in code arrived at the local mailbox within ${CODE_WAIT_MS / 1000} s`;
-const AMBIGUOUS_CODE_MESSAGE =
-  'Login failed: the sign-in message holds more than one number of the code length and none next to a word like "code"';
+const AMBIGUOUS_CODE_MESSAGE = `Login failed: no clear sign-in code arrived within ${CODE_WAIT_MS / 1000} s; a new message held more than one number of the code length and none next to a word like "code"`;
 
 export interface EmailCodeLoginInput {
   /** The app's `run.url`; `path` must resolve on its origin. */
@@ -45,14 +44,39 @@ function isCodeCandidate(input: TypeAction): boolean {
   return CODE_INPUT_TYPES.has(input.inputType ?? 'text') && !EMAIL_LABEL.test(input.label);
 }
 
+const BOX_MISMATCH_MESSAGE = "Login failed: the page's code boxes do not match codeLength";
+
+function isDigitBox(input: TypeAction): boolean {
+  return input.maxLength === 1 && isCodeCandidate(input);
+}
+
+/** Maximal runs of adjacent one-character code inputs, in page order. */
+function digitBoxRuns(inputs: readonly TypeAction[]): TypeAction[][] {
+  const runs: TypeAction[][] = [];
+  let current: TypeAction[] = [];
+  for (const input of inputs) {
+    if (isDigitBox(input)) {
+      current.push(input);
+      continue;
+    }
+    if (current.length > 0) runs.push(current);
+    current = [];
+  }
+  if (current.length > 0) runs.push(current);
+  return runs;
+}
+
 /**
- * Where the code goes: `codeLength` adjacent one-character inputs get one digit each; otherwise the
- * whole code goes into one field, a code-labelled one first, else the first non-email text input.
+ * Where the code goes: a run of exactly `codeLength` one-character inputs gets one digit each;
+ * one-character inputs in any other count are refused rather than half-filled. Otherwise the whole
+ * code goes into one field, a code-labelled one first, else the first non-email text input.
  */
 export function codeTargets(inputs: readonly TypeAction[], codeLength: number): TypeAction[] {
-  for (let start = 0; start + codeLength <= inputs.length; start++) {
-    const run = inputs.slice(start, start + codeLength);
-    if (run.every(input => input.maxLength === 1 && isCodeCandidate(input))) return run;
+  const runs = digitBoxRuns(inputs);
+  if (runs.length > 0) {
+    const boxes = runs.find(run => run.length === codeLength);
+    if (!boxes) throw new Error(BOX_MISMATCH_MESSAGE);
+    return boxes;
   }
   const candidates = inputs.filter(isCodeCandidate);
   const field = candidates.find(input => CODE_LABEL.test(input.label)) ?? candidates[0];
@@ -70,7 +94,9 @@ function baselineOf(messages: readonly MailboxMessage[], submittedAt: number): M
     (latest, message) => (latest === null || message.created > latest ? message.created : latest),
     null
   );
-  return { known: new Set(messages.map(message => message.id)), after: newest ?? submittedAt - CODE_CLOCK_SKEW_MS };
+  // Capped at the submit time so a future-dated message already there cannot hide the new one.
+  const after = newest === null ? submittedAt - CODE_CLOCK_SKEW_MS : Math.min(newest, submittedAt);
+  return { known: new Set(messages.map(message => message.id)), after };
 }
 
 interface CodeWait {
@@ -81,6 +107,8 @@ interface CodeWait {
   signal: AbortSignal;
   deadline: AbortSignal;
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** Set once a new message held candidates but no clear code; reported only if no code ever arrives. */
+  sawAmbiguous: boolean;
 }
 
 /** The code in one new message, or null when it has none or could not be read this time. */
@@ -97,7 +125,7 @@ async function codeInMessage(wait: CodeWait, message: MailboxMessage, bound: Abo
   }
   wait.baseline.known.add(message.id);
   const found = extractCode(text, wait.codeLength);
-  if (found.kind === 'ambiguous') throw new Error(AMBIGUOUS_CODE_MESSAGE);
+  if (found.kind === 'ambiguous') wait.sawAmbiguous = true;
   return found.kind === 'code' ? found.code : null;
 }
 
@@ -121,7 +149,7 @@ async function waitForCode(wait: CodeWait): Promise<string> {
     return await pollForCode(wait, bound);
   } catch (error) {
     wait.signal.throwIfAborted();
-    if (wait.deadline.aborted) throw new Error(NO_CODE_MESSAGE);
+    if (wait.deadline.aborted) throw new Error(wait.sawAmbiguous ? AMBIGUOUS_CODE_MESSAGE : NO_CODE_MESSAGE);
     throw error;
   }
 }
@@ -185,6 +213,7 @@ async function signInWithCode(
     signal,
     deadline: (input.deadline ?? AbortSignal.timeout)(CODE_WAIT_MS),
     sleep: input.sleep ?? delay,
+    sawAmbiguous: false,
   });
   secrets.push(code);
 

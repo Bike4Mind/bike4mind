@@ -345,6 +345,52 @@ describe('performEmailCodeLogin', () => {
     expect(harness.page.fill).toHaveBeenLastCalledWith('5', CODE);
   });
 
+  it('keeps polling past an ambiguous message and signs in with the real code mail', async () => {
+    const harness = setup({ deliver: codeMail() });
+    harness.mailbox.messages.push({
+      ID: 'welcome1',
+      To: EMAIL,
+      Snippet: 'Welcome',
+      Body: 'Ref 123456 and 654321',
+      Created: START + 2000,
+    });
+
+    await performEmailCodeLogin(harness.page, harness.input);
+
+    expect(harness.page.fill).toHaveBeenLastCalledWith('5', CODE);
+  });
+
+  it('does not let a future-dated message already in the mailbox hide the new one', async () => {
+    const future = { ID: 'old1', To: EMAIL, Snippet: 'Scheduled', Created: START + 3_600_000 };
+    const harness = setup({ existing: [future], deliver: codeMail() });
+
+    await performEmailCodeLogin(harness.page, harness.input);
+
+    expect(harness.page.fill).toHaveBeenLastCalledWith('5', CODE);
+  });
+
+  it.each([
+    [6, 4],
+    [4, 6],
+  ])('refuses %i one-character boxes for a code of length %i without typing the code', async (boxCount, length) => {
+    const boxes: TypeInput[] = Array.from({ length: boxCount }, (_unused, index) => ({
+      ref: String(10 + index),
+      kind: 'type',
+      element: 'input',
+      label: `Digit ${index + 1}`,
+      inputType: 'text',
+      maxLength: 1,
+    }));
+    const code = CODE.slice(0, length).padEnd(length, '9');
+    const harness = setup({ deliver: codeMail({ Snippet: `Your sign-in code is ${code}.` }), codeForm: boxes });
+
+    const error = await failureOf(performEmailCodeLogin(harness.page, { ...harness.input, codeLength: length }));
+
+    expect(error.message).toBe("Login failed: the page's code boxes do not match codeLength");
+    expect(error.message).not.toContain(code);
+    expect(harness.page.fill).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses to guess when the message holds several candidate codes and no keyword', async () => {
     const harness = setup({ deliver: codeMail({ Snippet: 'Hello', Body: 'Ref 123456 and 654321' }) });
 

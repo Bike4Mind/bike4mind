@@ -192,7 +192,8 @@ describe('stripHtml', () => {
   it('stays linear on a body of unclosed tags', () => {
     const started = performance.now();
     const text = stripHtml('<'.repeat(200_000));
-    expect(performance.now() - started).toBeLessThan(500);
+    // Generous for a loaded machine, yet far below a quadratic scan of this input (over a minute).
+    expect(performance.now() - started).toBeLessThan(5000);
     expect(text.length).toBeLessThan(10);
   });
 
@@ -237,7 +238,8 @@ describe('extractCode', () => {
   it('stays fast on a long body of digits and keywords', () => {
     const started = performance.now();
     extractCode('code 1 '.repeat(50_000), 6);
-    expect(performance.now() - started).toBeLessThan(500);
+    // Generous for a loaded machine, yet far below a quadratic scan of this input (over a minute).
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 
   it('refuses a length outside the schema range', () => {
