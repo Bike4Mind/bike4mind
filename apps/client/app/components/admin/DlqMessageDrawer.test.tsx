@@ -20,7 +20,7 @@ describe('DlqMessageDrawer body', () => {
   it('shows the withheld note and no copy button when the body is withheld', () => {
     renderDrawer({ messageId: 'm1', body: '', bodyWithheld: true });
 
-    expect(screen.getByTestId('dlq-body-withheld')).toBeTruthy();
+    expect(screen.getByTestId('dlq-body-withheld').textContent).toContain('Read restricted logs');
     expect(screen.queryByTestId('dlq-copy-body')).toBeNull();
   });
 

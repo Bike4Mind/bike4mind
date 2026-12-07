@@ -393,6 +393,46 @@ describe('Register - second-factor handoff', () => {
     );
   });
 
+  it('returns to the form with the refused invite shown on the invite field, and editing clears it', async () => {
+    mocks.verifyOTC.mockRejectedValueOnce({
+      message: 'Invalid invite code',
+      field: 'inviteCode',
+      pendingToken: 'ptok-retry',
+    });
+    const user = userEvent.setup();
+    renderRegister();
+
+    await fill(user, within(screen.getByTestId('register-invite-input')).getByRole('textbox'), 'BADCODE');
+    await submitCode(user);
+
+    const inlineError = await screen.findByTestId('register-invite-error');
+    expect(inlineError).toHaveTextContent('Invalid invite code');
+    expect(screen.queryByTestId('register-otc-input')).not.toBeInTheDocument();
+    const inviteInput = within(screen.getByTestId('register-invite-input')).getByRole('textbox');
+    expect(inviteInput).toHaveValue('BADCODE');
+    expect(inviteInput).toHaveAttribute('aria-invalid', 'true');
+    expect(inviteInput).toHaveAccessibleDescription('Invalid invite code');
+    expect(screen.queryByTestId('register-invite-optional-hint')).not.toBeInTheDocument();
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+
+    await user.type(inviteInput, 'X');
+    expect(screen.queryByTestId('register-invite-error')).not.toBeInTheDocument();
+    expect(inviteInput).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.getByTestId('register-invite-optional-hint')).toBeInTheDocument();
+  });
+
+  it('keeps other verify failures on the code step as a toast', async () => {
+    mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid code.', pendingToken: 'ptok-retry' });
+    const user = userEvent.setup();
+    renderRegister();
+
+    await submitCode(user);
+
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Invalid code.'));
+    expect(screen.getByTestId('register-otc-input')).toBeInTheDocument();
+    expect(screen.queryByTestId('register-invite-error')).not.toBeInTheDocument();
+  });
+
   it('ignores a second Resend click while a resend is still in flight', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     vi.useFakeTimers({ shouldAdvanceTime: true });

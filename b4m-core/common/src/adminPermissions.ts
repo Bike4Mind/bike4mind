@@ -3,6 +3,7 @@ import { ForbiddenError } from './errors';
 
 export const ADMIN_PERMISSIONS = [
   'support:read',
+  'logs:read_restricted',
   'credits:adjust',
   'users:moderate',
   'users:impersonate',
@@ -96,6 +97,19 @@ export const sortAdminPermissions = (ids: readonly string[]): AdminPermissionId[
   ADMIN_PERMISSIONS.filter(id => ids.includes(id));
 /** One permission, or a list any one of which suffices. */
 export type AdminPermissionRequirement = AdminPermissionId | readonly AdminPermissionId[];
+
+/**
+ * Model log listing: browsing needs `support:read` or `logs:read_restricted`, while opening one log's
+ * content needs `logs:read_restricted` itself (`pages/api/admin/model-logs/[id].ts`).
+ */
+export const MODEL_LOGS_READ = ['support:read', 'logs:read_restricted'] as const satisfies readonly AdminPermissionId[];
+
+/** Moderation incident list and summary; viewing an incident's image needs `logs:read_restricted` itself. */
+export const MODERATION_INCIDENTS_READ = [
+  'support:read',
+  'users:moderate',
+  'logs:read_restricted',
+] as const satisfies readonly AdminPermissionId[];
 
 /**
  * The reads of a page whose writes need `settings:manage`: a settings manager can open the page

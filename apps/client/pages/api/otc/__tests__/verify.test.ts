@@ -821,6 +821,19 @@ describe('/api/otc/verify — domain-grant signup credits (Register now flow)', 
     expect(mockRecordSignupAcquisition).not.toHaveBeenCalled();
   });
 
+  it('keeps the inviteCode field on an invite refusal beside the fresh token, for the register form', async () => {
+    mockRegisterViaOTC.mockRejectedValueOnce(new BadRequestError('Invalid invite code', { field: 'inviteCode' }));
+    const { req, res } = makeReqRes(NON_DOMAIN_EMAIL);
+    req.body.inviteCode = 'NOPE';
+
+    const err = await handler(req, res).catch((e: unknown) => e);
+
+    expect(err).toMatchObject({
+      message: 'Invalid invite code',
+      additionalInfo: { field: 'inviteCode', pendingToken: expect.any(String) },
+    });
+  });
+
   it('refuses an over-limit network before creating the account, with a fresh token', async () => {
     mockAssertSignupNetworkWithinLimits.mockRejectedValueOnce(new TooManyRequestsError('limited'));
     const { req, res } = makeReqRes(NON_DOMAIN_EMAIL);
