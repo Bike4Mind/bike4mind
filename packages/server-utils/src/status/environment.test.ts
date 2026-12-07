@@ -15,6 +15,7 @@ import {
   breakGlassSource,
   buildPageConfig,
   createStatusEnvironment,
+  externalCheckReader,
   filesTarget,
   realtimeAlarmsTarget,
   resetS3Publishers,
@@ -251,5 +252,52 @@ describe('breakGlassSource', () => {
     expect(createStatusEnvironment().breakGlassSource()).not.toBeNull();
     vi.stubEnv('STATUS_PRIVATE_BUCKET', '');
     expect(createStatusEnvironment().breakGlassSource()).toBeNull();
+  });
+});
+
+describe('externalCheckReader', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const all = {
+    APP_URL: 'https://app.example.com',
+    STATUS_PAGE_URL: 'https://status.example.com',
+    STATUS_SNAPSHOT_BUCKET: 'sentinel-bucket',
+    STATUS_SNAPSHOT_REGION: 'test-region-1',
+  };
+  const body = (text: string) => ({ Body: { transformToString: async () => text } });
+
+  it('exists only where the status site is configured, and the deployed environment carries it', () => {
+    expect(externalCheckReader(all)).not.toBeNull();
+    for (const missing of ['STATUS_SNAPSHOT_BUCKET', 'STATUS_SNAPSHOT_REGION', 'STATUS_PAGE_URL']) {
+      expect(externalCheckReader({ ...all, [missing]: undefined })).toBeNull();
+    }
+    expect(createStatusEnvironment().readExternal).toBeUndefined();
+    for (const [key, value] of Object.entries(all)) vi.stubEnv(key, value);
+    expect(createStatusEnvironment().readExternal).toBeTypeOf('function');
+  });
+
+  it('returns the parsed file, null for a missing key, and throws on a body that is not an object', async () => {
+    const send = vi.fn();
+    const read = externalCheckReader(all, { send })!;
+    send.mockResolvedValueOnce(body('{"schemaVersion":1,"seq":4,"state":"up"}'));
+    await expect(read()).resolves.toEqual({ schemaVersion: 1, seq: 4, state: 'up' });
+    send.mockRejectedValueOnce(Object.assign(new Error('missing'), { name: 'NoSuchKey' }));
+    await expect(read()).resolves.toBeNull();
+    send.mockResolvedValueOnce(body('[]'));
+    await expect(read()).resolves.toBeNull();
+    send.mockResolvedValueOnce(body('not json'));
+    await expect(read()).rejects.toThrow();
+  });
+
+  it('gives up after two seconds', async () => {
+    vi.useFakeTimers();
+    try {
+      const read = externalCheckReader(all, { send: () => new Promise(() => undefined) })!;
+      const pending = expect(read()).rejects.toThrow('external read timed out');
+      await vi.advanceTimersByTimeAsync(2_000);
+      await pending;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

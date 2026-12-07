@@ -1,11 +1,17 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
-import { MAX_INCIDENT_UPDATES, parsePublicFile, type PublicFileKind } from '@bike4mind/common/status';
+import {
+  MAX_INCIDENT_UPDATES,
+  parsePublicFile,
+  STATUS_SCHEMA_VERSION,
+  type PublicFileKind,
+} from '@bike4mind/common/status';
 import {
   StatusBreakGlassQuarantine,
   StatusComponent,
   StatusComponentInterval,
   StatusDailyRollup,
+  StatusExternalTransition,
   StatusIncident,
   StatusOverride,
   StatusProbeResult,
@@ -35,6 +41,7 @@ import {
   type StatusPublisher,
 } from './publish/types';
 import type { CollectedStatusDefinitions, ProbeResult, StatusComponentDefinition, StatusProbe } from './registry';
+import { externalReachabilityProbe } from './probes/externalInput';
 import { needsFullRun } from './snapshot';
 import { runStatusTick, type TickDeps, type TickInput } from './tick';
 
@@ -130,7 +137,6 @@ const probeEnvironment = (): ReturnType<StatusEnvironment['probes']> => ({
   appHealthUrl: null,
   chatCompletionBaseUrl: null,
   wsGatewayHealthUrl: null,
-  external: null,
   mail: null,
   generationJobs: null,
   files: null,
@@ -283,6 +289,7 @@ beforeEach(async () => {
     StatusComponent.deleteMany({}),
     StatusComponentInterval.deleteMany({}),
     StatusDailyRollup.deleteMany({}),
+    StatusExternalTransition.deleteMany({}),
     StatusIncident.deleteMany({}),
     StatusOverride.deleteMany({}),
     StatusProbeResult.deleteMany({}),
@@ -2484,5 +2491,89 @@ describe('ecosystem rows', () => {
       }
       expect(staged).toBe(0);
     });
+  });
+});
+
+describe('external check ingest', () => {
+  const downFile = (since: Date) => ({
+    schemaVersion: STATUS_SCHEMA_VERSION,
+    seq: 1,
+    state: 'down',
+    since: since.toISOString(),
+    checkedAt: new Date(now.getTime() - 30_000).toISOString(),
+  });
+  const externalCatalog: CollectedStatusDefinitions = {
+    components: [
+      definition('web-app', { externallyMonitored: true, probeKeys: ['web-app.check', externalReachabilityProbe.key] }),
+    ],
+    probes: [probeFor('web-app'), externalReachabilityProbe],
+    rejected: [],
+  };
+  const ageMetrics = (emitted: StatusMetricDatum[]) => emitted.filter(d => d.name === 'ExternalCheckAgeSeconds');
+
+  it('records the reading, emits the file age and shows the reading to admins', async () => {
+    const { emitted, sink } = metricSink();
+    await run({}, { environment: environment({ readExternal: async () => downFile(T0) }), metrics: sink });
+
+    expect(ageMetrics(emitted)).toEqual([{ name: 'ExternalCheckAgeSeconds', value: 30 }]);
+    expect(await StatusExternalTransition.find({}).lean()).toMatchObject([{ state: 'down', at: T0 }]);
+    expect((await runState())?.externalReading).toMatchObject({ state: 'down', seq: 1 });
+  });
+
+  it('reports a failed read to admins and records nothing', async () => {
+    const { emitted, sink } = metricSink();
+    const readExternal = async () => {
+      throw new Error('denied');
+    };
+    await run({}, { environment: environment({ readExternal }), metrics: sink });
+
+    expect(ageMetrics(emitted)).toEqual([]);
+    expect(await StatusExternalTransition.countDocuments()).toBe(0);
+    expect((await runState())?.probeWarnings).toContain('external_read_failed:Error');
+  });
+
+  it('ignores a file from another schema version and does nothing where no watcher runs', async () => {
+    const readExternal = async () => ({ ...downFile(T0), schemaVersion: STATUS_SCHEMA_VERSION + 1 });
+    await run({}, { environment: environment({ readExternal }) });
+    expect((await runState())?.probeWarnings).toContain('external_schema_mismatch');
+    expect(await StatusExternalTransition.countDocuments()).toBe(0);
+
+    await StatusRunState.deleteMany({});
+    const { emitted, sink } = metricSink();
+    await run({}, { metrics: sink });
+    expect(ageMetrics(emitted)).toEqual([]);
+    expect((await runState())?.externalReading).toBeUndefined();
+  });
+
+  it('leaves the public summary, status and uptime unchanged when the external check says down', async () => {
+    const publicFiles = async (external: boolean) => {
+      await mongoose.connection.dropDatabase();
+      now = T0;
+      const { batches, publisher } = recordingPublisher();
+      const readExternal = async () => (external ? downFile(new Date(T0.getTime() + 60_000)) : null);
+      for (let tick = 0; tick < 12; tick += 1) {
+        await run(
+          {},
+          {
+            catalog: externalCatalog,
+            environment: environment({ readExternal }),
+            publishers: [createMongoPublisher(), publisher],
+          }
+        );
+        advance(60_000);
+      }
+      const latest = (key: string) =>
+        batches
+          .flatMap(batch => batch.files)
+          .filter(file => file.key === key)
+          .at(-1);
+      return { files: ['summary.json', 'status.json', 'uptime.json'].map(latest), batches: batches.length };
+    };
+
+    const withoutExternal = await publicFiles(false);
+    const withExternalDown = await publicFiles(true);
+    expect(await StatusExternalTransition.countDocuments({ state: 'down' })).toBe(1);
+    expect(withoutExternal.files.every(file => file !== undefined)).toBe(true);
+    expect(withExternalDown).toEqual(withoutExternal);
   });
 });

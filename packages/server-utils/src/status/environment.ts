@@ -13,6 +13,7 @@ import { assertUrlAllowed, fetchPinned } from '../utils/ssrfProtection';
 import { Config } from '../utils/config';
 import { getMailConfigStatus, isUnauthenticatedSmtpRelay, statusTransportKind } from '../utils/mailer/configStatus';
 import { createS3BreakGlassSource } from './breakglass/s3Source';
+import { createS3ExternalStore } from './externalWatch';
 import type { BreakGlassSource } from './breakglass/reconcile';
 import { statusSiteConfigured, statusSiteOrigin } from './config';
 import { readAgentQueueDepth } from './probes/agentQueue';
@@ -57,7 +58,6 @@ export interface ProbeEnvironment {
   appHealthUrl: string | null;
   chatCompletionBaseUrl: string | null;
   wsGatewayHealthUrl: string | null;
-  external: ExternalCheckFile | null;
   mail: MailProbeTarget | null;
   generationJobs: ProbeContext['generationJobs'];
   files: FilesProbeTarget | null;
@@ -82,6 +82,8 @@ export interface StatusEnvironment {
   publishers(): StatusPublisher[];
   /** Null when no status site is configured, so break-glass reconcile stays inert. */
   breakGlassSource(): BreakGlassSource | null;
+  /** The off-app watcher's external.json; absent where no watcher runs, and throws on a read failure. */
+  readExternal?(): Promise<ExternalCheckFile | null>;
   publishRuntime(): Promise<PublishRuntime>;
 }
 
@@ -240,9 +242,39 @@ export function breakGlassSource(env: NodeJS.ProcessEnv = process.env): BreakGla
   return createS3BreakGlassSource({ snapshotBucket, privateBucket, region });
 }
 
+const EXTERNAL_READ_TIMEOUT_MS = 2_000;
+
+/** Same gate as breakGlassSource: the watcher only runs where the status site is configured. */
+export function externalCheckReader(
+  env: NodeJS.ProcessEnv = process.env,
+  client?: Parameters<typeof createS3ExternalStore>[1]
+): (() => Promise<ExternalCheckFile | null>) | null {
+  const bucket = env.STATUS_SNAPSHOT_BUCKET?.trim();
+  const region = env.STATUS_SNAPSHOT_REGION?.trim();
+  if (!bucket || !region || !statusSiteConfigured(env)) return null;
+  const store = createS3ExternalStore({ bucket, region }, client);
+  return async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('external read timed out')), EXTERNAL_READ_TIMEOUT_MS);
+    });
+    try {
+      const raw = await Promise.race([store.read(), timeout]);
+      if (raw === null) return null;
+      const parsed: unknown = JSON.parse(raw);
+      return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+        ? (parsed as ExternalCheckFile)
+        : null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
 /** The deployed environment's inputs. `appUrl` overrides APP_URL for a run from a local script. */
 export function createStatusEnvironment(options: { appUrl?: string } = {}): StatusEnvironment {
   const selfHost = process.env.B4M_SELF_HOST === 'true';
+  const readExternal = externalCheckReader() ?? undefined;
   const page = () =>
     buildPageConfig(process.env, {
       appUrl: options.appUrl,
@@ -301,7 +333,6 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         appHealthUrl: joinUrl(appBase, '/api/health'),
         chatCompletionBaseUrl: chatCompletionBase(selfHost),
         wsGatewayHealthUrl: selfHost ? joinUrl(process.env.WEBSOCKET_MANAGEMENT_ENDPOINT, '/health') : null,
-        external: null,
         mail: mailTarget(),
         generationJobs: { counts: readGenerationJobCounts },
         files: filesTarget(),
@@ -329,6 +360,7 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
     page,
     publishers: () => [createMongoPublisher(), ...s3Publishers()],
     breakGlassSource: () => breakGlassSource(),
+    ...(readExternal ? { readExternal } : {}),
 
     async publishRuntime() {
       return {

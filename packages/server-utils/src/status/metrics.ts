@@ -30,3 +30,8 @@ export function impairmentMetric(count: number): StatusMetricDatum {
 export function publishSucceededMetric(): StatusMetricDatum {
   return { name: STATUS_PAGE_METRICS.PublishSucceeded, value: 1 };
 }
+
+/** Seconds since the off-app watcher last wrote external.json; the stale alarm reads its minimum. */
+export function externalCheckAgeMetric(seconds: number): StatusMetricDatum {
+  return { name: STATUS_PAGE_METRICS.ExternalCheckAgeSeconds, value: seconds };
+}
