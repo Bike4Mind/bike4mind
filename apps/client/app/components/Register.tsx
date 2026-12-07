@@ -363,8 +363,8 @@ const Register: React.FC = () => {
       if (reissuedToken) {
         setPendingToken(reissuedToken);
       }
-      // A refused invite code is only checked at account creation, so send the user back to the
-      // form where the invite field is, as Back would; Continue then sends a fresh code.
+      // The invite code is only checked at account creation, so a refusal returns to the form where
+      // the invite field is, as Back would; Continue then sends a fresh code.
       if ((error as { field?: string })?.field === 'inviteCode') {
         dismissOtcCodeSentToast();
         setServerInviteError(errorMessage);

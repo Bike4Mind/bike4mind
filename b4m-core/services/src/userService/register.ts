@@ -238,7 +238,7 @@ export const registerUser = async (
     // No invite code - only permitted when open registration is enabled or invite check is skipped
     // (e.g., OTC registration where email ownership is already verified).
     if (!allowOpenRegistration && !skipInviteCheck) {
-      throw new BadRequestError('An invite code is required to register');
+      throw inviteCodeError('An invite code is required to register');
     }
     // Subscriber-specific allocations (`db.subscribers.findByEmail`) are intentionally NOT
     // consulted here: that path requires an invite-code linkage. A known subscriber who
