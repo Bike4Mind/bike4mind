@@ -131,6 +131,8 @@ export const dataLakeKeys = {
    *  invalidation reaches it; ids sorted so selection order does not split the cache. */
   tagCountsScoped: (source: DataLakeBrowseSource, lakeIds: readonly string[]) =>
     ['dataLakeTagCounts', source, 'scoped', ...[...lakeIds].sort()] as const,
+  /** Prefix of every `tagCountsScoped` key for `source`. */
+  tagCountsScopedRoot: (source: DataLakeBrowseSource) => ['dataLakeTagCounts', source, 'scoped'] as const,
   tagCountsRoot: ['dataLakeTagCounts'] as const,
   articles: (source: DataLakeBrowseSource, params?: DataLakeArticlesParams) =>
     ['dataLakeArticles', source, params] as const,

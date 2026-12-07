@@ -216,6 +216,15 @@ describe('GET /api/data-lakes?scope=panel', () => {
     expect(h.panel).not.toHaveBeenCalled();
   });
 
+  it('refuses a panel scope sent with preauthorizableFor', async () => {
+    h.toAccessContext.mockResolvedValue(ADMIN);
+    await expect(run({ scope: 'panel', preauthorizableFor: '507f1f77bcf86cd799439011' })).rejects.toThrow(
+      'scope=panel cannot be combined with preauthorizableFor'
+    );
+    expect(h.panel).not.toHaveBeenCalled();
+    expect(h.listAll).not.toHaveBeenCalled();
+  });
+
   it('leaves the unscoped admin list on listAllDataLakes', async () => {
     h.toAccessContext.mockResolvedValue(ADMIN);
     h.listAll.mockResolvedValue(ROWS);

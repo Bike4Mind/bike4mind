@@ -2543,6 +2543,13 @@ export function useRefreshLakePickerReads(
       { cancelRefetch: false }
     );
     void queryClient.invalidateQueries({ queryKey: dataLakeKeys.tagCounts(source, scope) }, { cancelRefetch: false });
+    // The panel key is a sibling of the scoped one, so it does not cover it.
+    if (scope) {
+      void queryClient.invalidateQueries(
+        { queryKey: dataLakeKeys.tagCountsScopedRoot(source) },
+        { cancelRefetch: false }
+      );
+    }
   }, [queryClient, sid, source, scope]);
 }
 

@@ -276,6 +276,26 @@ describe('useRefreshLakePickerReads', () => {
     expect(invalidated(keys.publicCatalog)).toBe(false);
   });
 
+  it('with a panel scope also marks the scoped tag-count trees of its source stale', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const keys = {
+      panelTagCounts: dataLakeKeys.tagCounts('datalakes', 'panel'),
+      scopedTagCounts: dataLakeKeys.tagCountsScoped('datalakes', ['lake-a']),
+      otherSourceScoped: dataLakeKeys.tagCountsScoped('opti', ['lake-a']),
+    };
+    for (const key of Object.values(keys)) queryClient.setQueryData(key, { seeded: true });
+    const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) =>
+      React.createElement(QueryClientProvider, { client: queryClient }, children);
+    const { result } = renderHook(() => useRefreshLakePickerReads('sess-1', 'datalakes', 'panel'), { wrapper });
+
+    act(() => result.current());
+
+    const invalidated = (key: readonly unknown[]) => queryClient.getQueryState(key)?.isInvalidated;
+    expect(invalidated(keys.panelTagCounts)).toBe(true);
+    expect(invalidated(keys.scopedTagCounts)).toBe(true);
+    expect(invalidated(keys.otherSourceScoped)).toBe(false);
+  });
+
   it('lets a lake list read already in flight finish rather than restarting it', async () => {
     apiGet.mockReset();
     apiGet.mockResolvedValueOnce({ data: { data: [{ id: 'a', name: 'New GitHub data lake' }] } });

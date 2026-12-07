@@ -101,6 +101,9 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
       throw new BadRequestError('scope must be "panel"');
     }
     const panelScope = rawScope === 'panel';
+    if (panelScope && preauthorizeForUserId !== undefined) {
+      throw new BadRequestError('scope=panel cannot be combined with preauthorizableFor');
+    }
     const [dataLakes, retrievalScope] = await Promise.all([
       panelScope
         ? resolvePanelLakes(req, db)

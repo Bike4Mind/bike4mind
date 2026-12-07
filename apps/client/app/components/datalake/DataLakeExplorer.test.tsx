@@ -66,6 +66,7 @@ const {
   lakesState: {
     isLoading: false,
     isError: false,
+    unscoped: undefined as unknown[] | undefined,
     value: [
       { id: 'lake-1', name: 'Lake A', datalakeTag: 'datalake:lake-a', fileTagPrefix: 'lakea', canManage: true },
     ] as unknown[],
@@ -195,7 +196,8 @@ vi.mock('@client/app/hooks/data/dataLakes', () => ({
     };
   },
   useGetDataLakes: () => ({ data: lakesState.value }),
-  useGetDataLakesWithRetrievability: (sessionId: string | null | undefined) => {
+  useGetDataLakesWithRetrievability: (sessionId: string | null | undefined, enabled = true, scope?: 'panel') => {
+    if (!scope) return { data: enabled ? lakesState.unscoped : undefined, isLoading: false, isError: false };
     lakesHookSessionIds.push(sessionId);
     return { data: lakesState.value, isLoading: lakesState.isLoading, isError: lakesState.isError };
   },
@@ -438,6 +440,7 @@ beforeEach(() => {
   usePendingLakeScope.getState().setLakeTags([]);
   emptyStateProps.last = undefined;
   mockIsMobile.value = false;
+  lakesState.unscoped = undefined;
 });
 
 describe('DataLakeExplorer chat-first surface', () => {
@@ -1370,6 +1373,22 @@ describe('DataLakeExplorer - lake scope in chat mode (#1943)', () => {
 
     expect(screen.getByTestId('datalake-lake-picker-label')).toHaveTextContent('Lake B');
     expect(tree()).toHaveAttribute('data-segments', 'lakeb');
+  });
+
+  it('names a session lake that is absent from the panel list instead of reading as the all-lakes scope', () => {
+    lakesState.unscoped = [
+      {
+        id: 'lake-x',
+        name: 'Org External Lake',
+        datalakeTag: 'datalake:lake-x',
+        fileTagPrefix: 'lakex',
+        canManage: true,
+      },
+    ];
+    sessionState.current = { id: 'sess-1', retrievalTags: ['datalake:lake-x'], lakeScopeExplicit: false };
+    renderExplorer();
+
+    expect(screen.getByTestId('datalake-lake-picker-label')).toHaveTextContent('Org External Lake');
   });
 
   it('calls the deliberate empty scope what it is, rather than the all-lakes scope it inverts', () => {
