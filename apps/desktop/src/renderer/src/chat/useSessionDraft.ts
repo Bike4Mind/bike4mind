@@ -24,11 +24,12 @@ export const isSessionDraft = (id: string | null): boolean => !!id?.startsWith('
  * before the pane is handed over to it, so until then the draft shows the same prompt and worktree
  * progress the session's own send would (useChat.send), not the empty setup page.
  */
-type FirstTurn = { message: ChatMessage; preparing: WorkspaceProgress | null };
+type FirstTurn = { draftId: string; message: ChatMessage; preparing: WorkspaceProgress | null };
 
 function firstTurn(draft: ChatSession, text: string, attachments: readonly ChatAttachment[]): FirstTurn {
   const now = Date.now();
   return {
+    draftId: draft.id,
     message: {
       id: `${OPTIMISTIC_ID_PREFIX}${now}`,
       role: 'user',
@@ -336,6 +337,8 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
           if (current.current?.id === draft.id) {
             current.current = null;
             setSession(null);
+            // The pane belongs to the session now; the draft cleanup below must not keep it disabled.
+            setBusy(false);
             onCreated(id);
           }
         }
@@ -370,6 +373,8 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
 
   const wrap = (base: ConversationController): ConversationController => {
     if (!session) return base;
+    // Keyed to the draft that sent it: a draft started while that send is still out shows its own setup.
+    const shownTurn = sendingTurn?.draftId === session.id ? sendingTurn : null;
     const changeProject = async (change: Partial<NonNullable<ChatSession['project']>>) => {
       const project = current.current?.project;
       if (project) await patch({ project: { ...project, ...change } });
@@ -377,8 +382,8 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
     return {
       ...base,
       session,
-      messages: sendingTurn ? [sendingTurn.message] : [],
-      preparing: sendingTurn?.preparing ?? null,
+      messages: shownTurn ? [shownTurn.message] : [],
+      preparing: shownTurn?.preparing ?? null,
       sendError: error,
       send,
       setModel: model => patch({ model }),
