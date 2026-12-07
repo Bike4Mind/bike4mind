@@ -46,8 +46,7 @@ import { refLabel } from '@shared/githubRefs';
 import { findSessionsByRef } from './sessionRefSearch';
 import { prAttentionRank } from '@shared/prAttention';
 import type { PrSummary } from '@shared/pullRequest';
-import type { ReviewStatus } from '@shared/reviewStatus';
-import { ReviewChip } from './orchestrator/ReviewSeal';
+import { reviewStatusLabel, type ReviewStatus } from '@shared/reviewStatus';
 import { reviewStatusForSession, useReviewRecords } from './reviewRecords';
 import { pendingDecisionOf } from '@shared/orchestration';
 import { sectionOf, type SidebarSection, type SidebarSectionsState } from '@shared/sidebarSections';
@@ -845,6 +844,7 @@ const SessionRow = memo(function SessionRow({
               pr={pr}
               outcome={session.lastOutcome}
               deciding={pendingDecisionOf(session.workerTask) !== undefined}
+              label={review ? `${reviewStatusLabel(review)}, PR #${review.pr.number}` : undefined}
             />
             {orchestrator && <OrchestratorGlyph />}
           </Box>
@@ -887,7 +887,6 @@ const SessionRow = memo(function SessionRow({
               Draft
             </Typography>
           )}
-          {!editing && review && <ReviewChip review={review} />}
           {!editing && hintTitle && (
             <Typography
               level="body-xs"
