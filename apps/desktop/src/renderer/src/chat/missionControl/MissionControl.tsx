@@ -21,6 +21,7 @@ const COLUMN_MAX_WIDTH = 1120;
 const COUNT_STATES: readonly { key: keyof Omit<MissionControlCounts, 'total'>; state: AgentState; label: string }[] = [
   { key: 'needsYou', state: 'needs-you', label: 'needs you' },
   { key: 'working', state: 'working', label: 'working' },
+  { key: 'waiting', state: 'waiting', label: 'waiting' },
   { key: 'failed', state: 'failed', label: 'failed' },
   { key: 'done', state: 'done', label: 'done' },
 ];
@@ -28,8 +29,8 @@ const COUNT_STATES: readonly { key: keyof Omit<MissionControlCounts, 'total'>; s
 interface MissionControlProps {
   sessions: readonly ChatSessionSummary[];
   statuses: ReadonlyMap<string, ChatSessionStatus>;
-  /** Running wake-on-exit jobs per session: an agent waiting on its own job counts as working, not done. */
-  background?: ReadonlyMap<string, SessionBackgroundJobs>;
+  /** Running wake-on-exit jobs per session: an agent waiting on its own job shows as waiting, not done. */
+  background: ReadonlyMap<string, SessionBackgroundJobs>;
   /** Presenter mode: titles become "Session N" and project names are hidden, as on the stage. */
   presenting: boolean;
   /** Opens a session on its Orchestrate stage. */

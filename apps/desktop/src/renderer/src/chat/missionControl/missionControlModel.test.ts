@@ -40,8 +40,8 @@ describe('buildTiles', () => {
   });
 
   it('counts the whole agent tree by state', () => {
-    expect(byId('busy')?.counts).toEqual({ working: 2, needsYou: 0, done: 0, failed: 0, total: 2 });
-    expect(byId('calm')?.counts).toEqual({ working: 0, needsYou: 0, done: 1, failed: 0, total: 1 });
+    expect(byId('busy')?.counts).toEqual({ working: 2, waiting: 0, needsYou: 0, done: 0, failed: 0, total: 2 });
+    expect(byId('calm')?.counts).toEqual({ working: 0, waiting: 0, needsYou: 0, done: 1, failed: 0, total: 1 });
     expect(byId('asks')?.counts).toMatchObject({ failed: 1, needsYou: 1, total: 1 });
   });
 
@@ -52,11 +52,19 @@ describe('buildTiles', () => {
     expect(agentAsks.find(tile => tile.id === 'busy')?.needsYou).toBe(true);
   });
 
-  it('counts an agent waiting on its own background job as working, not done or needs-you', () => {
+  it('counts an agent waiting on its own background job as waiting, not done or needs-you', () => {
     const background = new Map([['calm-a', { running: 1, label: 'pnpm verify' }]]);
     const calm = buildTiles(SESSIONS, STATUSES, background).find(tile => tile.id === 'calm');
-    expect(calm?.counts).toEqual({ working: 1, needsYou: 0, done: 0, failed: 0, total: 1 });
+    expect(calm?.counts).toEqual({ working: 0, waiting: 1, needsYou: 0, done: 0, failed: 0, total: 1 });
     expect(calm).toMatchObject({ working: true, needsYou: false });
+  });
+
+  it('keeps a tile whose orchestrator itself waits on a job in the working group', () => {
+    const background = new Map([['flagged', { running: 1, label: 'pnpm verify' }]]);
+    const flagged = buildTiles(SESSIONS, STATUSES, background).find(tile => tile.id === 'flagged');
+    expect(flagged?.working).toBe(true);
+    const sorted = sortTiles(buildTiles(SESSIONS, STATUSES, background)).map(tile => tile.id);
+    expect(sorted.indexOf('flagged')).toBeLessThan(sorted.indexOf('calm'));
   });
 
   it('takes the project name and the latest activity across the tree', () => {

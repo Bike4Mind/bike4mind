@@ -10,6 +10,7 @@ import { agentStates, descendantIds } from '../orchestrator/roster';
 
 export interface MissionControlCounts {
   working: number;
+  waiting: number;
   needsYou: number;
   done: number;
   failed: number;
@@ -24,7 +25,7 @@ export interface MissionControlTile {
   counts: MissionControlCounts;
   /** The orchestrating session itself, or any agent under it, is waiting on the user. */
   needsYou: boolean;
-  /** The orchestrating session or any agent is running. */
+  /** The orchestrating session or any agent is running or waiting on its own background job. */
   working: boolean;
   /** The latest `updatedAt` across the session and its agents (ISO). */
   lastActivity: string;
@@ -46,8 +47,6 @@ function buildTile(
     agentStates(sessions, statuses, root.id, background),
     rootState === 'needs-you' ? 1 : 0
   );
-  // An agent waiting on its own background job is still busy: the tile has no waiting column.
-  const busy = counts.working + counts.waiting;
   const agentIds = descendantIds(sessions, root.id);
   const lastActivity = sessions
     .filter(session => agentIds.has(session.id))
@@ -58,14 +57,15 @@ function buildTile(
     title: root.title,
     ...(project ? { project } : {}),
     counts: {
-      working: busy,
+      working: counts.working,
+      waiting: counts.waiting,
       needsYou: counts['needs-you'],
       done: counts.done,
       failed: counts.failed,
       total: counts.total,
     },
     needsYou: counts['needs-you'] > 0,
-    working: busy > 0 || rootState === 'working' || rootState === 'waiting',
+    working: counts.working + counts.waiting > 0 || rootState === 'working' || rootState === 'waiting',
     lastActivity,
   };
 }
