@@ -4,21 +4,24 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import SelectedLakeHeader from './SelectedLakeHeader';
-import type { ManageableDataLakeConfig } from '@bike4mind/common';
+import { DATA_LAKES, type ManageableDataLakeConfig } from '@bike4mind/common';
 
 // The strip's two buttons are its whole reason to exist, and both are store writers - so the
 // store is a real spy pair rather than a partial stub. A stub missing one of these makes the
 // corresponding click throw "is not a function", which a presence-only assertion cannot see.
-const { openWizardForLake, openManager } = vi.hoisted(() => ({
+const { openWizardForLake, openManager, closeManager, navigate } = vi.hoisted(() => ({
   openWizardForLake: vi.fn(),
   openManager: vi.fn(),
+  closeManager: vi.fn(),
+  navigate: vi.fn(),
 }));
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
 vi.mock('@client/app/stores/useDataLakeWizardStore', async importOriginal => ({
   // Keep the real toWizardTargetLake: it is a pure projection, and stubbing it would hide a
   // drifted field from every caller this suite covers.
   ...(await importOriginal<typeof import('@client/app/stores/useDataLakeWizardStore')>()),
   useDataLakeWizardStore: (selector: (s: Record<string, unknown>) => unknown) =>
-    selector({ openWizardForLake, openManager }),
+    selector({ openWizardForLake, openManager, closeManager }),
 }));
 
 // LakeSourceConnectActions itself stays real: it gates GitHub on the lake's scope and creator, so a
@@ -62,16 +65,21 @@ const lake = (over: Partial<ManageableDataLakeConfig> = {}): ManageableDataLakeC
     ...over,
   }) as ManageableDataLakeConfig;
 
-const renderHeader = (over: Partial<ManageableDataLakeConfig> = {}) =>
+const renderHeader = (
+  over: Partial<ManageableDataLakeConfig> = {},
+  onConfigureLake?: (l: ManageableDataLakeConfig) => void
+) =>
   render(
     <Wrapper>
-      <SelectedLakeHeader lake={lake(over)} />
+      <SelectedLakeHeader lake={lake(over)} onConfigureLake={onConfigureLake} />
     </Wrapper>
   );
 
 beforeEach(() => {
   openWizardForLake.mockClear();
   openManager.mockClear();
+  closeManager.mockClear();
+  navigate.mockClear();
   h.gitHubFlag.current = true;
 });
 
@@ -96,12 +104,46 @@ describe('SelectedLakeHeader', () => {
     );
   });
 
-  it('deep-links Configure to the manager with this lake preselected', () => {
+  it('opens the lake page on the settings sheet for a lake the caller manages', () => {
     renderHeader();
 
     fireEvent.click(screen.getByTestId('datalake-selected-lake-manage-btn'));
 
-    expect(openManager).toHaveBeenCalledWith('mine', 'lake-1');
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/lakes/$lakeId',
+      params: { lakeId: 'lake-1' },
+      search: { settings: 'settings' },
+    });
+    expect(closeManager).toHaveBeenCalled();
+    expect(openManager).not.toHaveBeenCalled();
+  });
+
+  it('opens the lake page alone for a reader', () => {
+    renderHeader({ canManage: false });
+
+    fireEvent.click(screen.getByTestId('datalake-selected-lake-manage-btn'));
+
+    expect(navigate).toHaveBeenCalledWith({ to: '/lakes/$lakeId', params: { lakeId: 'lake-1' }, search: undefined });
+  });
+
+  it('calls onConfigureLake instead of navigating when the host passes it', () => {
+    const onConfigureLake = vi.fn();
+    renderHeader({}, onConfigureLake);
+
+    fireEvent.click(screen.getByTestId('datalake-selected-lake-manage-btn'));
+
+    expect(onConfigureLake).toHaveBeenCalledWith(expect.objectContaining({ id: 'lake-1' }));
+    expect(navigate).not.toHaveBeenCalled();
+    expect(openManager).not.toHaveBeenCalled();
+  });
+
+  it('keeps a built-in lake on the manager', () => {
+    renderHeader({ id: DATA_LAKES[0].id });
+
+    fireEvent.click(screen.getByTestId('datalake-selected-lake-manage-btn'));
+
+    expect(openManager).toHaveBeenCalledWith('mine', DATA_LAKES[0].id);
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it('withholds Add files on a lake the caller cannot manage, keeping Configure', () => {

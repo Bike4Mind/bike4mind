@@ -14,7 +14,7 @@ import DataLakeViewer from '../DataLakeViewer';
 import { DataLakeProposalsPanel } from '../DataLakeProposalsPanel';
 import { toEditableLake } from './toEditableLake';
 import { STATUS_LABEL } from '../LakeConfigHistorySection';
-import { LAKE_PAGE_TAB_LABELS, type LakePageTab } from './lakePageSearch';
+import { LAKE_PAGE_TAB_LABELS, type LakePageTab, type LakeSettingsSheetTab } from './lakePageSearch';
 import { useLakeProposalsPanelProps } from './useLakeProposalsPanelProps';
 import { useLakeResearchData } from './useLakeResearchData';
 import LakeFeed from './LakeFeed';
@@ -36,10 +36,16 @@ export default function LakePage({
   lakeId,
   tab,
   onTabChange,
+  settings,
+  onSettingsClose,
 }: {
   lakeId: string;
   tab?: LakePageTab;
   onTabChange: (tab: LakePageTab) => void;
+  /** The settings sheet's deep link: open on this tab. */
+  settings?: LakeSettingsSheetTab;
+  /** Clears the deep link when the sheet closes. */
+  onSettingsClose?: () => void;
 }) {
   const {
     isLoading: settingsLoading,
@@ -236,8 +242,12 @@ export default function LakePage({
       </Tabs>
 
       <LakeSettingsSheet
-        lake={settingsOpen ? editableLake : null}
-        onClose={() => setSettingsOpen(false)}
+        lake={canManage && (settingsOpen || settings) ? editableLake : null}
+        initialTab={settings ?? 'settings'}
+        onClose={() => {
+          setSettingsOpen(false);
+          onSettingsClose?.();
+        }}
         onReviewProposals={showDecisions ? () => onTabChange('decisions') : undefined}
       />
     </Box>

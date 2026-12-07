@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import LakePage from './LakePage';
-import type { LakePageTab } from './lakePageSearch';
+import type { LakePageTab, LakeSettingsSheetTab } from './lakePageSearch';
 
 const h = vi.hoisted(() => ({
   get: vi.fn(),
@@ -49,13 +49,16 @@ vi.mock('./LakeSettingsSheet', () => ({
     lake,
     onClose,
     onReviewProposals,
+    initialTab,
   }: {
     lake: { id: string } | null;
     onClose: () => void;
     onReviewProposals?: () => void;
+    initialTab?: string;
   }) =>
     lake ? (
-      <div data-testid="lake-page-settings-sheet">
+      <div data-testid="lake-page-settings-sheet" data-initial-tab={initialTab}>
+        <button data-testid="lake-page-settings-sheet-close-btn" onClick={onClose} />
         {onReviewProposals && (
           <button
             data-testid="lake-page-settings-sheet-review-btn"
@@ -124,18 +127,25 @@ const routeGet = (url: string, config?: { params?: { before?: string } }) => {
   return Promise.reject(Object.assign(new Error('not found'), { isAxiosError: true, response: { status: 404 } }));
 };
 
-const renderPage = (tab?: LakePageTab, lakeId = 'lake1') => {
+const renderPage = (tab?: LakePageTab, lakeId = 'lake1', settings?: LakeSettingsSheetTab) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onTabChange = vi.fn();
+  const onSettingsClose = vi.fn();
   const tree = (t?: LakePageTab) => (
     <QueryClientProvider client={client}>
       <CssVarsProvider theme={appTheme}>
-        <LakePage lakeId={lakeId} tab={t} onTabChange={onTabChange} />
+        <LakePage
+          lakeId={lakeId}
+          tab={t}
+          onTabChange={onTabChange}
+          settings={settings}
+          onSettingsClose={onSettingsClose}
+        />
       </CssVarsProvider>
     </QueryClientProvider>
   );
   const view = render(tree(tab));
-  return { onTabChange, setTab: (t: LakePageTab) => view.rerender(tree(t)) };
+  return { onTabChange, onSettingsClose, setTab: (t: LakePageTab) => view.rerender(tree(t)) };
 };
 
 const feedPages = (pages: { items: unknown[]; hasMore: boolean }[]) => (config?: { params?: { before?: string } }) => {
@@ -390,6 +400,26 @@ describe('LakePage', () => {
 
     expect(screen.getByTestId('lake-page-tab-knows')).toHaveAttribute('aria-selected', 'true');
     expect(h.post).not.toHaveBeenCalled();
+  });
+
+  it('opens the sheet on the tab named in ?settings= and clears the param on close', async () => {
+    const { onSettingsClose } = renderPage('knows', 'lake1', 'research');
+    const user = userEvent.setup({ delay: null });
+
+    const sheet = await screen.findByTestId('lake-page-settings-sheet');
+    expect(sheet).toHaveAttribute('data-initial-tab', 'research');
+
+    await user.click(screen.getByTestId('lake-page-settings-sheet-close-btn'));
+    expect(onSettingsClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the sheet on Settings from the page button when no deep link is set', async () => {
+    renderPage('knows');
+    const user = userEvent.setup({ delay: null });
+
+    await user.click(await screen.findByTestId('lake-page-settings-btn'));
+
+    expect(screen.getByTestId('lake-page-settings-sheet')).toHaveAttribute('data-initial-tab', 'settings');
   });
 
   it('opens the settings sheet, and its Review proposals closes it and moves to Needs a decision', async () => {

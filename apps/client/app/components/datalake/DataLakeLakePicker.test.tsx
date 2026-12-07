@@ -15,6 +15,9 @@ vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
     Object.fromEntries(features.map(f => [f, f === 'EnableLakeFollow' ? followEnabled() : false])),
 }));
 
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
+
 const appTheme = extendTheme({ ...getThemeConfig() });
 const Wrapper = ({ children }: { children: ReactNode }) => (
   <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
@@ -586,5 +589,46 @@ describe('DataLakeLakePicker - refresh on open', () => {
 
     openMenu();
     expect(onOpen).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('DataLakeLakePicker - open page', () => {
+  const lakes = [lake({ id: 'a', name: 'Research Corpus' }), lake({ id: 'b', name: 'Design Docs', canManage: false })];
+
+  beforeEach(() => navigate.mockClear());
+
+  it('opens the lake page on the settings sheet for a managed lake, without toggling the row', () => {
+    const onChange = vi.fn();
+    renderPicker({ lakes, onChange });
+    openMenu();
+
+    fireEvent.click(screen.getByTestId('datalake-picker-open-page-a'));
+
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/lakes/$lakeId',
+      params: { lakeId: 'a' },
+      search: { settings: 'settings' },
+    });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('opens the lake page alone for a lake the caller cannot manage', () => {
+    renderPicker({ lakes });
+    openMenu();
+
+    fireEvent.click(screen.getByTestId('datalake-picker-open-page-b'));
+
+    expect(navigate).toHaveBeenCalledWith({ to: '/lakes/$lakeId', params: { lakeId: 'b' }, search: undefined });
+  });
+
+  it('calls onConfigureLake instead of navigating when the host passes it', () => {
+    const onConfigureLake = vi.fn();
+    renderPicker({ lakes, onConfigureLake });
+    openMenu();
+
+    fireEvent.click(screen.getByTestId('datalake-picker-open-page-a'));
+
+    expect(onConfigureLake).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
+    expect(navigate).not.toHaveBeenCalled();
   });
 });

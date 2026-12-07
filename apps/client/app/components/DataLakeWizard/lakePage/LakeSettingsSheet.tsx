@@ -12,11 +12,12 @@ import {
   LakeSettingsFormDialogs,
   isEscapeFromOpenListbox,
 } from './LakeSettingsForm';
+import type { LakeSettingsSheetTab } from './lakePageSearch';
 import { useLakeResearchData } from './useLakeResearchData';
 import { useLakeResearchPanelProps } from './useLakeResearchPanelProps';
 import { useLakeHistoryPanelProps, useLakeSpendPanelProps } from './useLakeSpendAndHistoryPanelProps';
 
-export type LakeSettingsSheetTab = 'settings' | 'research' | 'spend' | 'history' | 'access';
+export type { LakeSettingsSheetTab };
 
 /**
  * The lake page's settings: the same form and panels as `DataLakeSettingsModal`, through the same hooks,
@@ -27,13 +28,16 @@ export default function LakeSettingsSheet({
   lake,
   onClose,
   onReviewProposals,
+  initialTab = 'settings',
 }: {
   /** Open while non-null. */
   lake: EditableLake | null;
   onClose: () => void;
   onReviewProposals?: () => void;
+  /** The tab each open starts on. */
+  initialTab?: LakeSettingsSheetTab;
 }) {
-  const [tab, setTab] = useState<LakeSettingsSheetTab>('settings');
+  const [tab, setTab] = useState<LakeSettingsSheetTab>(initialTab);
   const lakeId = lake?.id ?? null;
   const canManage = !!lake?.canManage;
 
@@ -63,10 +67,10 @@ export default function LakeSettingsSheet({
   const form = useLakeSettingsForm({ lake, onClose, researchDirty });
 
   useEffect(() => {
-    // Every open starts on Settings, as the modal does.
+    // Every open starts on initialTab (Settings by default), as the modal does.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setTab('settings');
-  }, [lake?.id]);
+    setTab(initialTab);
+  }, [lake?.id, initialTab]);
 
   // A tab that has just been retracted must not stay selected, or the panel renders blank.
   const activeTab: LakeSettingsSheetTab =
