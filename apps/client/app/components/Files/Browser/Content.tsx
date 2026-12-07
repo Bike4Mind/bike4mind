@@ -143,7 +143,8 @@ const FileBrowserContent = () => {
     isLoading: isLoadingAllFiles,
     isPlaceholderData,
   } = usePaginatedSearchFabFiles({
-    ...withLockedFilters(filter, lockedFilters),
+    // The box keeps what was typed; the query (and its cache key) gets the trimmed term.
+    ...withLockedFilters({ ...filter, search: filter.search?.trim() || undefined }, lockedFilters),
     order: { by: sortField, direction: sortDirection },
     page: currentPage,
   });
@@ -184,11 +185,9 @@ const FileBrowserContent = () => {
   const totalPages = Math.ceil(totalFiles / FILES_PER_PAGE);
 
   // `data.total` is the filtered count, so with a filter active an empty result must not read as "no files".
-  const searchTerm = filter.search ?? '';
+  const searchTerm = filter.search?.trim() ?? '';
   const emptyDescription = searchTerm
-    ? searchTerm.trim()
-      ? `No files match "${searchTerm.trim()}"`
-      : 'No files match your search'
+    ? `No files match "${searchTerm}"`
     : hasFilters
       ? 'No files match your filters'
       : 'You have no files';

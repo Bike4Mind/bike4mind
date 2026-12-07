@@ -194,7 +194,9 @@ export const ListSessionsQuerySchema = PaginationQuerySchema.extend({
     .min(1)
     .max(200)
     .optional()
-    .describe('Case-insensitive substring match on the session name, its summary, or a tag name.'),
+    .describe(
+      'Case-insensitive substring match on the session name, its summary, or a tag name. Leading and trailing whitespace is ignored; a whitespace-only term lists all sessions.'
+    ),
   surface: z
     .string()
     .min(1)

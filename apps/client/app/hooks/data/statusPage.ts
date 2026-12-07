@@ -202,6 +202,69 @@ export function useStatusOpsSignals(enabled: boolean) {
   });
 }
 
+export type DatabaseSection<T> = { value: T | null; error?: string };
+
+export type DatabaseMember = {
+  host: string;
+  role: 'primary' | 'secondary' | 'passive' | 'arbiter' | 'router' | 'standalone';
+};
+
+export type DatabaseDriverCheck = {
+  key: string;
+  label: string;
+  state: 'pass' | 'warn' | 'fail' | 'info';
+  detail: string;
+};
+
+export type StatusDatabaseView = {
+  generatedAt: string;
+  connected: boolean;
+  hosting: 'mongodb_cloud' | 'self_managed';
+  ping: DatabaseSection<{ samplesMs: number[]; medianMs: number }>;
+  topology: DatabaseSection<{
+    kind: 'replica_set' | 'sharded' | 'standalone' | 'load_balanced';
+    setName: string | null;
+    primary: string | null;
+    members: DatabaseMember[];
+  }>;
+  size: DatabaseSection<{
+    name: string;
+    collections: number | null;
+    objects: number | null;
+    dataSize: number | null;
+    storageSize: number | null;
+    indexSize: number | null;
+    totalSize: number | null;
+  }>;
+  driver: {
+    name: string;
+    version: string | null;
+    odmVersion: string;
+    serverVersion: string | null;
+    srv: boolean;
+    tls: boolean;
+    retryWrites: boolean;
+    retryReads: boolean;
+    readPreference: string;
+    writeConcern: string | null;
+    minPoolSize: number;
+    maxPoolSize: number;
+    serverSelectionTimeoutMS: number;
+    compressors: string[];
+  } | null;
+  checks: DatabaseDriverCheck[];
+};
+
+/** Runs live database commands, so it loads only while the view is open. */
+export function useStatusDatabase(enabled: boolean) {
+  return useQuery({
+    queryKey: [...STATUS_PAGE_QUERY_KEY, 'database'],
+    queryFn: async () => (await api.get<StatusDatabaseView>(`${BASE}/database`)).data,
+    enabled,
+    refetchInterval: enabled ? 60_000 : false,
+  });
+}
+
 export function useStatusComponents() {
   return useQuery({
     queryKey: [...STATUS_PAGE_QUERY_KEY, 'components'],
@@ -265,6 +328,62 @@ export function useClearComponentOverride() {
 
 export function usePublishStatusNow() {
   return useStatusMutation(async () => (await api.post<PublishOutcome>(`${BASE}/publish`)).data);
+}
+
+export type RunChecksOutcome = {
+  ran: true;
+  probesRun: number;
+  impairmentCount: number;
+  published: boolean;
+  publishError: 'busy' | 'failed' | 'skipped' | null;
+  seq: number | null;
+  warningCount: number;
+};
+
+/** Runs the probes once and publishes; the route only accepts it where statusTickMode is manual. */
+export function useRunStatusChecks() {
+  return useStatusMutation(async () => (await api.post<RunChecksOutcome>(`${BASE}/run-checks`)).data);
+}
+
+/** The notice a run that finished leaves: whether the public page updated, and why not. */
+export function runChecksNotice(result: Pick<RunChecksOutcome, 'probesRun' | 'published' | 'publishError'>): string {
+  const probes = `${result.probesRun} ${result.probesRun === 1 ? 'probe' : 'probes'}`;
+  if (result.published) return `Checks ran: ${probes}, page published.`;
+  if (result.publishError === 'skipped') {
+    return `Checks ran: ${probes}, but the public page did not update because the app URL is not an http(s) address.`;
+  }
+  const why = result.publishError === 'busy' ? 'another publish was running' : 'the publish failed';
+  return `Checks ran: ${probes}, but the public page did not update (${why}). Use Publish now.`;
+}
+
+/** The admin-facing reason a run-checks request was refused or failed, or null for any other error. */
+export function runChecksRefusal(error: unknown): string | null {
+  if (!isAxiosError(error)) return null;
+  const status = error.response?.status;
+  const data = error.response?.data as { reason?: unknown; retryAfterSeconds?: unknown } | undefined;
+  const header = Number(error.response?.headers?.['retry-after']);
+  const seconds =
+    Number.isFinite(header) && header > 0
+      ? header
+      : typeof data?.retryAfterSeconds === 'number'
+        ? data.retryAfterSeconds
+        : null;
+  const retry = `try again${seconds ? ` in ${seconds}s` : ' shortly'}`;
+  if (status === 429) {
+    // The route's rate limiter answers 429 with no reason; only the tick's own refusals carry busy/cooldown.
+    if (data?.reason === 'busy' || data?.reason === 'cooldown')
+      return `A run is in progress or just finished; ${retry}.`;
+    return `Too many run requests; ${retry}.`;
+  }
+  if (status === 409) {
+    return data?.reason === 'disabled'
+      ? 'The status page is disabled, so no checks ran.'
+      : 'Checks run on a schedule here, so a manual run is not available.';
+  }
+  if (status === 500 && data?.reason === 'run_failed') {
+    return `The check run failed before it finished, so the public page may not have updated; ${retry}.`;
+  }
+  return null;
 }
 
 export type TextWarning = { code: string; message: string };

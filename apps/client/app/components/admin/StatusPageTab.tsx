@@ -5,6 +5,9 @@ import { useUser } from '@client/app/contexts/UserContext';
 import {
   INCIDENT_LIST_STATES,
   usePublishStatusNow,
+  useRunStatusChecks,
+  runChecksNotice,
+  runChecksRefusal,
   useStatusComponents,
   useStatusIncident,
   useStatusIncidents,
@@ -38,6 +41,7 @@ import {
 } from './shared';
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
 import { ComponentOverrideDialog, type ComponentDialogMode } from './StatusPage/ComponentDialogs';
+import { DatabaseView } from './StatusPage/DatabaseView';
 import { OpsSignalsView } from './StatusPage/OpsSignalsView';
 import { CreateIncidentDialog, IncidentActionDialog, type IncidentDialogMode } from './StatusPage/IncidentDialogs';
 import {
@@ -106,12 +110,15 @@ const publishNotice = (outcome: PublishOutcome, done: string): string =>
     ? `${done} Saved, but the public page did not update (${outcome.error === 'busy' ? 'another publish was running' : 'the publish failed'}). Use Publish now.`
     : done;
 
-type TabView = 'page' | 'ops';
+type TabView = 'page' | 'ops' | 'database';
 
 const TAB_VIEWS = [
   { value: 'page', label: 'Incidents and components' },
   { value: 'ops', label: 'Ops signals' },
 ] as const;
+
+// Mirrors the database route: it needs settings:manage on top of reading the status page.
+const TAB_VIEWS_WITH_DATABASE = [...TAB_VIEWS, { value: 'database', label: 'Database' }] as const;
 
 type IncidentDialogState = { publicId: string; mode: IncidentDialogMode };
 type ComponentDialogState = { slug: string; mode: ComponentDialogMode };
@@ -121,12 +128,14 @@ export default function StatusPageTab() {
   const { currentUser } = useUser();
   const fullAdmin = isFullAdmin(currentUser);
   const manageMissing = useMissingAdminPermission('status:manage');
+  const databaseMissing = useMissingAdminPermission('settings:manage');
   const [tabView, setTabView] = useState<TabView>('page');
   const [view, setView] = useState<IncidentListState>('active');
   const overview = useStatusOverview();
   const incidents = useStatusIncidents(view);
   const components = useStatusComponents();
   const publishNow = usePublishStatusNow();
+  const runChecks = useRunStatusChecks();
   const [detailId, setDetailId] = useState<string | null>(null);
   const detail = useStatusIncident(detailId);
   const [creating, setCreating] = useState(false);
@@ -165,6 +174,15 @@ export default function StatusPageTab() {
       );
     } catch (error) {
       if (!isStepUpCancelled(error)) setNotice(getErrorMessage(error));
+    }
+  };
+
+  const runChecksNow = async () => {
+    setNotice(null);
+    try {
+      setNotice(runChecksNotice(await runChecks.mutateAsync()));
+    } catch (error) {
+      if (!isStepUpCancelled(error)) setNotice(runChecksRefusal(error) ?? getErrorMessage(error));
     }
   };
 
@@ -294,6 +312,22 @@ export default function StatusPageTab() {
         description="Incidents and component states on the public status page."
         actions={
           <Stack direction="row" gap={1} flexWrap="wrap">
+            {overview.data?.tickMode === 'manual' && (
+              <AdminPermissionAction requirement="status:manage">
+                {disabled => (
+                  <Button
+                    variant="outlined"
+                    color="neutral"
+                    disabled={disabled || runChecks.isPending}
+                    loading={runChecks.isPending}
+                    onClick={() => void runChecksNow()}
+                    data-testid="status-run-checks-btn"
+                  >
+                    Run checks now
+                  </Button>
+                )}
+              </AdminPermissionAction>
+            )}
             <AdminPermissionAction requirement="status:manage">
               {disabled => (
                 <Button
@@ -336,7 +370,7 @@ export default function StatusPageTab() {
         </Alert>
       )}
       <SegmentedControl<TabView>
-        options={TAB_VIEWS}
+        options={databaseMissing ? TAB_VIEWS : TAB_VIEWS_WITH_DATABASE}
         value={tabView}
         onChange={setTabView}
         aria-label="Status page view"
@@ -344,6 +378,8 @@ export default function StatusPageTab() {
       />
       {tabView === 'ops' ? (
         <OpsSignalsView />
+      ) : tabView === 'database' && !databaseMissing ? (
+        <DatabaseView />
       ) : (
         <>
           <StatStrip aria-label="Status page key numbers">

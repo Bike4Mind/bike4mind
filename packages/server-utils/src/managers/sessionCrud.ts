@@ -463,8 +463,10 @@ export const getSharedSessionsByUser = async (
   const sessions = await sessionRepository.shareable.findAllShared(user);
   const q = Session.where({ _id: { $in: sessions.map(s => s.id) } });
 
-  if (search) {
-    q.where('name', { $regex: escapeRegex(search), $options: 'si' });
+  // Trimmed to match the own list (SessionModel ownSessionListQuery).
+  const term = search?.trim();
+  if (term) {
+    q.where('name', { $regex: escapeRegex(term), $options: 'si' });
   }
   q.where(sessionListFilterQuery(options?.filters));
 

@@ -1220,6 +1220,20 @@ electron-vite 6 goes stable.
 Emotion arrives transitively via `@mui/system` -> `@mui/styled-engine`; per `CLAUDE.md` it is
 not installed directly.
 
+## Host protocol schema
+
+`protocol/host-protocol.schema.json` is the host protocol (every method, notification, capability gate and error code in `src/shared/hostProtocol`, plus the subset the phone apps use) as JSON Schema. The iOS and Android apps generate their types from it, so it is checked in and never edited by hand.
+
+A change to anything in `src/shared/hostProtocol` (a new protocol file, a new method, a changed shape or a minor bump) regenerates it in the same PR:
+
+```bash
+pnpm --filter @bike4mind/desktop protocol:schema
+```
+
+`protocol:schema:check` reports drift without writing, and the `hostProtocolSchema` test fails the build until the file matches. The chat payloads (sessions, summaries, stream events, `turn/send` and the like) are hand-written TypeScript types that the protocol checks with structural guards, not Zod models. The schema marks each one `x-structuralGuard` and lists only the fields the host checks, so a client generating types from it must still model the rest by hand until those payloads move into Zod.
+
+A new method a phone should use is also added to `PHONE_HOST_METHODS` or `PHONE_HOST_NOTIFICATIONS` in `src/shared/hostProtocol/schemaExport.ts`.
+
 ## Importing `@bike4mind/common` into the renderer
 
 The renderer no longer imports it (auth needs only main-process code), but the two

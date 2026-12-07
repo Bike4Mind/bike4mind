@@ -21,6 +21,7 @@ const EMPTY: DeriveContext = {
   agentQueueProbed: false,
   realtimeAlarmsProbed: false,
   probedSites: [],
+  signInProviderProbed: false,
 };
 
 const derive = (overrides: Partial<DeriveContext> = {}) => deriveCoreComponents({ ...EMPTY, ...overrides });
@@ -123,6 +124,20 @@ describe('rows that come from configuration start admin', () => {
       monitoring: 'probed',
     });
     expect(rows.get('sign-in')?.visibility).toBe('public');
+  });
+
+  it('adds the probed sign-in provider row under sign-in only when the app serves its discovery document', () => {
+    expect(byKey().has('sign-in-provider')).toBe(false);
+    expect(deriveCoreProbes(EMPTY).map(p => p.key)).not.toContain('oauth.issuer');
+    const rows = byKey({ signInProviderProbed: true });
+    expect(rows.get('sign-in-provider')).toMatchObject({
+      visibility: 'admin',
+      monitoring: 'probed',
+      parentKey: 'sign-in',
+      probeKeys: ['oauth.issuer'],
+    });
+    const probe = deriveCoreProbes({ ...EMPTY, signInProviderProbed: true }).find(p => p.key === 'oauth.issuer');
+    expect(probe?.componentKey).toBe('sign-in-provider');
   });
 
   describe('sign-in monitoring', () => {
