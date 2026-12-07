@@ -2342,8 +2342,9 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     username: { type: String, required: true, unique: true },
     name: { type: String, required: true },
     email: { type: String }, // uniqueness enforced via the partial index below (allows multiple emailless accounts)
-    // Addresses the account has changed away from, so a data subject request still reaches records
-    // keyed by them (packages/server-utils/src/dataSubject/subjectMatcher.ts). Written by verifyEmailChange.
+    // Addresses the account has changed away from, so a data subject request still reaches records keyed
+    // by them (packages/server-utils/src/dataSubject/subjectMatcher.ts). Written by every email change:
+    // verifyEmailChange and adminUpdateUser.
     previousEmails: { type: [String], default: undefined },
     password: { type: String, required: false, select: false },
     // Credential-state flag, NOT inferred from `password` truthiness: admin/migration
