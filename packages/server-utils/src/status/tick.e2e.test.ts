@@ -200,7 +200,9 @@ const recordingPublisher = () => {
   return { batches, contexts, publisher };
 };
 
-const keysOf = (batch: PublishBatch) => batch.files.map(file => file.key);
+// The ecosystem files publish on every tick; the cadence assertions are about the hub files only.
+const isHubKey = (key: string) => !key.startsWith('ecosystem/');
+const keysOf = (batch: PublishBatch) => batch.files.map(file => file.key).filter(isHubKey);
 const settleIncidents = () =>
   StatusIncident.collection.updateMany({}, { $set: { updatedAt: new Date(T0.getTime() - 3_600_000) } });
 
@@ -561,7 +563,8 @@ describe('publishing', () => {
 });
 
 describe('S3 publisher catch-up', () => {
-  const s3Keys = () => s3Send.mock.calls.map(([command]) => String(command.input.Key).replace(/^data\/v1\//, ''));
+  const s3Keys = () =>
+    s3Send.mock.calls.map(([command]) => String(command.input.Key).replace(/^data\/v1\//, '')).filter(isHubKey);
   const publishers = () => [
     createMongoPublisher(),
     createS3Publisher({ bucket: 'sentinel-bucket', region: 'test-region-1', state: createMongoSyncState() }),
