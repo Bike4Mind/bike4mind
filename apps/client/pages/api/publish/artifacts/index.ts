@@ -203,8 +203,8 @@ const handler = baseApi({
               viewCount: 1,
               saveImageCount: 1,
               searchCount: 1,
-              // Trimmed to topSearchTerms below; owner/admin only (not in NON_OWNER_VISIBLE_FIELDS).
-              searchTerms: 1,
+              // Trimmed to topSearchTerms below. Only the owner's own listing and admins read it.
+              ...(mine || isAdmin ? { searchTerms: 1 } : {}),
               ownerId: 1,
               previousVersionMeta: 1,
               versionsCount: 1,

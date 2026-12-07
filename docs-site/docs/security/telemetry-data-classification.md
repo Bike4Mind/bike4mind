@@ -725,7 +725,7 @@ Integration requests themselves ("request this integration") are product data, n
 
 ## Published page events
 
-A published page records aggregate counters on its own record, shown to its owner and to admins. Nothing about the visitor is stored with them: no account id, IP address, cookie or per-event row, and nothing goes to a third party. The signed-in owner and link-preview crawlers are not counted. An owner who is not recognized as signed in on the page counts like any other visitor.
+A published page records aggregate counters on its own record, shown to its owner and to admins. Nothing about the visitor is stored with them: no account id, IP address, cookie or per-event row, and nothing goes to a third party. Link-preview crawlers are not counted. Events from the owner are not counted when the owner is signed in on the page in this browser; an owner who is not signed in counts like any other visitor. Views leave the owner out only on pages that require sign-in. A public page or a share link is counted when it opens, before the visitor's sign-in is known, so the owner's own views count there.
 
 | Field            | Contents                                                                                     | Lifetime          |
 | ---------------- | -------------------------------------------------------------------------------------------- | ----------------- |

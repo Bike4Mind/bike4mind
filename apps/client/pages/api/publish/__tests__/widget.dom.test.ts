@@ -854,4 +854,31 @@ describe('publish widget - artifact event bridge', () => {
     expect(refreshCalls()).toHaveLength(1);
     expect((eventCalls()[0].init?.headers as Record<string, string>).Authorization).toBe('Bearer fresh.token');
   });
+
+  it('exchanges once for a signed-in viewer when no view report holds a token', async () => {
+    window.localStorage.setItem('access-token-storage', JSON.stringify({ state: { hasSession: true }, version: 1 }));
+    stubFetch({ signedIn: true });
+    await runWidget();
+    expect(refreshCalls()).toHaveLength(0);
+
+    await fromFrame({ b4m: 'event', name: 'save_image' });
+    await fromFrame({ b4m: 'event', name: 'search', term: 'Oakland' });
+
+    expect(refreshCalls()).toHaveLength(1);
+    expect(eventCalls()).toHaveLength(2);
+    for (const call of eventCalls()) {
+      expect((call.init?.headers as Record<string, string>).Authorization).toBe('Bearer fresh.token');
+    }
+  });
+
+  it('costs an anonymous reader ZERO exchanges however many events the artifact sends', async () => {
+    stubFetch({ signedIn: true });
+    await runWidget();
+
+    await fromFrame({ b4m: 'event', name: 'save_image' });
+    await fromFrame({ b4m: 'event', name: 'search', term: 'Oakland' });
+
+    expect(eventCalls()).toHaveLength(2);
+    expect(refreshCalls()).toHaveLength(0);
+  });
 });

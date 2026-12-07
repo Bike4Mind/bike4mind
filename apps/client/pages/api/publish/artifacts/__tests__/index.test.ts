@@ -543,7 +543,7 @@ describe('GET /api/publish/artifacts - non-owner row trimming', () => {
       { ...OWN, saveImageCount: 2, searchCount: 21, searchTerms: terms },
       { ...THEIRS, saveImageCount: 3, searchCount: 4, searchTerms: terms },
     ]);
-    const [mine, theirs] = artifacts(await run({}));
+    const [mine, theirs] = artifacts(await run({ mine: 'true' }));
     expect(mine.searchTerms).toBeUndefined();
     expect(mine.topSearchTerms).toEqual([
       { term: 't6', count: 6 },
@@ -556,6 +556,18 @@ describe('GET /api/publish/artifacts - non-owner row trimming', () => {
     for (const field of ['saveImageCount', 'searchCount', 'searchTerms', 'topSearchTerms']) {
       expect(field in theirs).toBe(false);
     }
+  });
+
+  it('reads search terms only for the owner listing and admins', async () => {
+    withRows([]);
+    await run({});
+    expect('searchTerms' in projectStage()).toBe(false);
+    aggregate.mockClear();
+    await run({ mine: 'true' });
+    expect(projectStage().searchTerms).toBe(1);
+    aggregate.mockClear();
+    await run({}, { id: USER, isAdmin: true });
+    expect(projectStage().searchTerms).toBe(1);
   });
 
   it('does not trim for an admin, whose surface is the reason the projection is wide', async () => {

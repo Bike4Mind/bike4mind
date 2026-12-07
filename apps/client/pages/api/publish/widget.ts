@@ -122,7 +122,7 @@ const WIDGET_JS = String.raw`(function () {
   // an exchange on every view would let one widely-shared artifact behind a NAT exhaust the limit
   // and break real logins from that address. Instead the token is fetched only when something
   // actually needs it: a list request that came back gated, the panel being opened, or the
-  // view report below on a browser that believes it is signed in.
+  // view report or an artifact event below on a browser that believes it is signed in.
   //
   // Above the comment overlay's early return because the view report needs it on artifacts
   // with comments turned off; sharing it keeps the two to ONE exchange per page.
@@ -177,8 +177,8 @@ const WIDGET_JS = String.raw`(function () {
   //   window.parent.postMessage({ b4m: 'event', name: 'search', term: 'Oakland, CA' }, '*')
   // and this forwards them to /api/publish/event, which counts them as aggregate totals. The frame
   // runs untrusted author JS, so the payload is validated here and again on the server, and the
-  // volume per page load is capped. A token is attached only when one is already held or in
-  // flight (never a new exchange), which is what lets the server leave the owner out.
+  // volume per page load is capped. The token lets the server leave the owner out; on a browser
+  // without the session flag no exchange is ever started, so anonymous readers cost none.
   (function () {
     var frame = document.querySelector('iframe');
     if (!frame) return;
@@ -196,7 +196,7 @@ const WIDGET_JS = String.raw`(function () {
       return t || null;
     }
     function send(body) {
-      var pending = token ? Promise.resolve(token) : (tokenPromise || Promise.resolve(null));
+      var pending = token || tokenPromise || hasSession ? ensureToken(false) : Promise.resolve(null);
       pending.then(function (t) {
         var headers = { 'Content-Type': 'application/json' };
         if (t) headers['Authorization'] = 'Bearer ' + t;

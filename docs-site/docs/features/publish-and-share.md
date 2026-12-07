@@ -96,7 +96,9 @@ window.parent.postMessage({ b4m: 'event', name: 'search', term: 'Oakland, CA' },
 - Only `save_image` and `search` are counted; any other name is ignored.
 - A search term is trimmed, lowercased and cut to 60 characters. Each page keeps counts for up to 100 distinct places; past that, searches are still counted but new places are not listed.
 - A page load sends at most 20 events, and the same search repeated within 2 seconds counts once.
-- Your own visits while signed in, and link-preview crawlers, are not counted.
+- Image saves and searches on your own page are not counted while you are signed in in that browser. If you are not signed in, they count like any visitor's.
+- Your own views are left out only on pages that require sign-in. A public page or a share link opens without your sign-in, so your own visits there count as views.
+- Link-preview crawlers are never counted.
 - You see views, image saves, searches and the top places on the page's card under Live Artifacts. Counts are totals; nothing about the visitor is stored.
 
 ## Safety notes
