@@ -1323,20 +1323,40 @@ describe('web session sync', () => {
 
     // Every background task the service starts (a focus sync, a poll tick, a hint count) is
     // recorded so a test awaits the work itself: it runs real file I/O, which no fake clock flushes.
+    // Captured while the clock is real: a test may fake setTimeout before it settles.
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    const SETTLE_DEADLINE_MS = 2_000;
     function trackBackground(service: ClaudeImportService) {
       const pending: Promise<unknown>[] = [];
       const errors: unknown[] = [];
+      let running = 0;
       const target = service as unknown as { runBackground: (work: () => Promise<unknown>) => void };
       const runBackground = target.runBackground.bind(service);
       target.runBackground = work =>
         runBackground(() => {
-          const run = work();
+          running++;
+          const run = work().finally(() => running--);
           pending.push(run.catch(error => errors.push(error)));
           return run;
         });
       // The service only logs a failed task, so surface it here rather than as a later count mismatch.
+      // A task waiting on a faked timer would never finish; the real-time deadline names that
+      // instead of letting the test die at the vitest timeout.
       return async () => {
-        while (pending.length > 0) await pending.shift();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const deadline = new Promise<never>((_, reject) => {
+          timer = realSetTimeout(
+            () =>
+              reject(new Error(`settle(): ${running} background task(s) still pending after ${SETTLE_DEADLINE_MS}ms`)),
+            SETTLE_DEADLINE_MS
+          );
+        });
+        try {
+          while (pending.length > 0) await Promise.race([pending.shift(), deadline]);
+        } finally {
+          realClearTimeout(timer);
+        }
         if (errors.length > 0) throw errors.shift();
       };
     }
@@ -1431,8 +1451,9 @@ describe('web session sync', () => {
     describe('while a window stays focused', () => {
       const MINUTE = 60_000;
 
-      // A poll tick re-arms the next one only after its sync finishes, so each step advances the
-      // clock and then awaits the tick: advancing again before that would skip the re-armed timer.
+      // A poll tick re-arms the next one only after its sync finishes, so `advance` moves the clock
+      // in slices shorter than the poll interval and awaits the work after each: a timer re-armed
+      // mid-advance then still fires within the same call.
       async function focusedService(web: ReturnType<typeof fakeWeb>) {
         vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
         vi.setSystemTime(new Date('2026-03-01T00:00:00Z'));
@@ -1443,8 +1464,10 @@ describe('web session sync', () => {
         service.onWindowFocus();
         await settle();
         const advance = async (ms: number) => {
-          await vi.advanceTimersByTimeAsync(ms);
-          await settle();
+          for (let left = ms; left > 0; left -= MINUTE) {
+            await vi.advanceTimersByTimeAsync(Math.min(left, MINUTE));
+            await settle();
+          }
         };
         return { service, settle, advance };
       }
