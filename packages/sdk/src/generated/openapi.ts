@@ -10645,7 +10645,8 @@ export interface components {
         | 'spend_cap_exceeded'
         | 'spend_frozen'
         | 'free_quest_limit_reached'
-        | 'run_budget_exhausted';
+        | 'run_budget_exhausted'
+        | 'admin_ai_budget_exhausted';
     };
     createMediumDescriptionResponse503: {
       error: string;
