@@ -48,7 +48,7 @@ export enum InboxTabList {
 // the row equally. A tab never shrinks below its longest word (min-content), so a label wraps between
 // words but is never split or pushed over a neighbour; the row only scrolls if even that cannot fit.
 // Content is top-aligned so the icons line up whether or not a neighbour's label wraps.
-const tabSx = (selectedUsesBodyBg: boolean): SxProps => ({
+const tabSx = (selectedFill: 'body' | 'soft'): SxProps => ({
   flex: '1 1 0%',
   minWidth: 'min-content',
   minHeight: '48px',
@@ -60,7 +60,7 @@ const tabSx = (selectedUsesBodyBg: boolean): SxProps => ({
   borderBottom: '1px solid',
   borderBottomColor: 'inbox.border.light',
   backgroundColor: theme =>
-    selectedUsesBodyBg ? theme.vars.palette.background.body : theme.vars.palette.primary.softBg,
+    selectedFill === 'body' ? theme.vars.palette.background.body : theme.vars.palette.primary.softBg,
   color: theme => theme.vars.palette.text.primary,
   position: 'relative',
   zIndex: 2,
@@ -128,19 +128,19 @@ const InboxTabs: FC = () => {
             mb: '4px',
           }}
         >
-          <Tab sx={tabSx(true)} color="primary" variant={'soft'} data-testid="inbox-tab-messages">
+          <Tab sx={tabSx('body')} color="primary" variant={'soft'} data-testid="inbox-tab-messages">
             <Badge size="sm" color="danger" invisible={!hasUnreadMessages}>
               <MessageIcon />
             </Badge>
             {t('inbox.messages')}
           </Tab>
-          <Tab sx={tabSx(false)} color="primary" variant={'soft'} data-testid="inbox-tab-invites">
+          <Tab sx={tabSx('soft')} color="primary" variant={'soft'} data-testid="inbox-tab-invites">
             <Badge size="sm" color="danger" invisible={!hasPendingInvites}>
               <ForwardToInboxIcon />
             </Badge>
             {t('inbox.invites')}
           </Tab>
-          <Tab sx={tabSx(false)} color="primary" variant={'soft'} data-testid="inbox-tab-feedback">
+          <Tab sx={tabSx('soft')} color="primary" variant={'soft'} data-testid="inbox-tab-feedback">
             <FeedbackOutlinedIcon />
             {t('feedback.rollupTitle', 'Your feedback')}
           </Tab>
