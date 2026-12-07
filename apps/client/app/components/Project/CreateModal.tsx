@@ -117,7 +117,13 @@ const ProjectCreateModal = ({ label, testId = 'new-project-btn' }: { label?: str
         disableRestoreFocus
       >
         <ModalDialog data-testid="create-project-modal-dialog">
-          <form noValidate onSubmit={handleSubmit(handleCreate)}>
+          {/* minHeight 0 down the chain lets only the fields box scroll, so a long description
+              cannot push the title and action buttons out of the dialog's max height. */}
+          <form
+            noValidate
+            onSubmit={handleSubmit(handleCreate)}
+            style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
+          >
             <ModalClose className="create-project-modal-close" />
             <Box
               data-testid="create-project-form-container"
@@ -126,6 +132,7 @@ const ProjectCreateModal = ({ label, testId = 'new-project-btn' }: { label?: str
               gap="30px"
               sx={{
                 minWidth: { xs: '100%', sm: '400px' },
+                minHeight: 0,
               }}
             >
               <DialogTitle
@@ -135,7 +142,14 @@ const ProjectCreateModal = ({ label, testId = 'new-project-btn' }: { label?: str
               >
                 Create Project
               </DialogTitle>
-              <Box className="create-project-form-fields" display="flex" flexDirection="column" gap="30px">
+              <Box
+                className="create-project-form-fields"
+                data-testid="create-project-form-fields"
+                display="flex"
+                flexDirection="column"
+                gap="30px"
+                sx={{ minHeight: 0, overflowY: 'auto' }}
+              >
                 <FormControl required className="create-project-name-control">
                   <FormLabel className="create-project-name-label">Project Name</FormLabel>
                   <Input

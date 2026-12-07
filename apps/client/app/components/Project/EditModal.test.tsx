@@ -55,3 +55,18 @@ describe('ProjectEditModal dialog name', () => {
     expect(screen.getByRole('dialog', { name: 'Edit Project' })).toBeInTheDocument();
   });
 });
+
+describe('ProjectEditModal long description layout', () => {
+  it('scrolls only the form box, keeping Cancel and Save outside it', () => {
+    render(
+      <TestWrapper>
+        <ProjectEditModal open setOpen={vi.fn()} project={existing} />
+      </TestWrapper>
+    );
+    const form = screen.getByTestId('project-edit-modal-form');
+    expect(getComputedStyle(form).overflowY).toBe('auto');
+    expect(form).toContainElement(screen.getByTestId('description-textarea'));
+    expect(form).not.toContainElement(screen.getByRole('button', { name: 'Cancel' }));
+    expect(form).not.toContainElement(screen.getByTestId('update-project-btn'));
+  });
+});
