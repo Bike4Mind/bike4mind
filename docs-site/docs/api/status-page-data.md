@@ -6,7 +6,7 @@ sidebar_position: 11
 
 # Status page data format
 
-The status page is rendered from a small set of public, read-only JSON files. You can read the same files from a script, a monitor or a dashboard. The examples use `https://status.example.com` as the base URL; use the base URL of the status site you are reading.
+The status page is rendered from a small set of public, read-only JSON files. You can read the same files from a script, a monitor or a dashboard. Files are served from `/api/status/<file>` on the app. The examples use `https://app.example.com` as the base URL; use your deployment's base URL.
 
 Every file carries `schemaVersion`, currently `1`. Parse defensively: a newer publisher can add fields, so ignore keys you do not know instead of failing on them.
 
@@ -17,23 +17,26 @@ Every file carries `schemaVersion`, currently `1`. Parse defensively: a newer pu
 | `summary.json`          | Overall state, every component, active incidents and upcoming maintenance.       |
 | `status.json`           | A short indicator document for tools that only need one overall value.           |
 | `incidents.json`        | The incident index: open incidents and any that ended inside the last 90 days.   |
-| `incidents/<id>.json`   | One incident with every update and its postmortem.                               |
-| `archive/<year>.json`   | Incidents that ended in an earlier year, as index rows.                          |
+| `incident-<id>.json`   | One incident with every update and its postmortem.                               |
+| `archive-<year>.json`   | Incidents that ended in an earlier year, as index rows.                          |
 | `uptime.json`           | Per-day state and uptime for each component over the last 90 days.               |
+| `feed.atom`, `feed.rss` | Atom and RSS feeds of incident updates, see [Feeds](#feeds).                     |
 
-The files are public and read-only.
+The files are public and need no sign-in. They accept `GET` and `HEAD` only; any other method answers `405`. Responses carry an `ETag`, so send `If-None-Match` to get a `304` when nothing changed.
+
+The route answers `404` when the status page is turned off for the deployment, or when the deployment sends readers to a separate status site. When the stored data cannot be read and no recent copy is available, it answers `503` with a fixed error body. Treat `503` as "status data unavailable", never as healthy.
 
 ## Read the overall state
 
 ```bash
-curl https://status.example.com/status.json
+curl https://app.example.com/api/status/status.json
 ```
 
 ```json
 {
   "page": {
     "name": "Example Status",
-    "url": "https://status.example.com",
+    "url": "https://app.example.com/status",
     "updated_at": "2026-01-15T10:30:00Z"
   },
   "status": {
@@ -166,11 +169,11 @@ An incident has the same head fields wherever it appears.
 
 A `status` that does not belong to the entry's `kind` is invalid.
 
-Entries in `summary.json` add `latestUpdates`, with update bodies cut to 1,000 characters. The index in `incidents.json` and the rows in `archive/<year>.json` have the head fields only.
+Entries in `summary.json` add `latestUpdates`, with update bodies cut to 1,000 characters. The index in `incidents.json` and the rows in `archive-<year>.json` have the head fields only.
 
 ### Incident files
 
-`incidents/<id>.json` holds the full history:
+`incident-<id>.json` holds the full history:
 
 ```json
 {
@@ -223,7 +226,7 @@ Each update has `id` (`u_` followed by letters, digits, `_` or `-`), `at`, `stat
 }
 ```
 
-`archive/<year>.json` has `schemaVersion`, `year` and an `incidents` array of the same rows.
+`archive-<year>.json` has `schemaVersion`, `year` and an `incidents` array of the same rows.
 
 ## Uptime
 
@@ -271,6 +274,22 @@ Each entry in `days` is a four-item array, oldest day first:
 - Component states: `operational`, `degraded`, `partial_outage`, `major_outage`, `unknown`.
 - Overall impact: `none`, `minor`, `major`, `critical`.
 - Vendor indicator: `none`, `minor`, `major`, `critical`, `unknown`.
+
+## Feeds
+
+Two feeds list incident and maintenance updates:
+
+```bash
+curl https://app.example.com/api/status/feed.atom
+curl https://app.example.com/api/status/feed.rss
+```
+
+- Each entry is one published update, or one postmortem. An entry's title has the incident title, the status and the time in UTC, prefixed with the impact (for example `[minor]`) when the impact is not `none`.
+- Entries are newest first. A feed holds at most 50 entries, built from the 20 most recently updated incidents.
+- Each entry has a stable id: the incident permalink followed by `#` and the update id, or `#postmortem`. Readers can rely on it to avoid showing an entry twice.
+- Entry bodies are HTML rendered from the update text. Links are limited to the hosts listed in `page.linkHosts` in the summary.
+- The feed's own timestamp is the time of its newest entry, so an unchanged feed returns identical bytes.
+- Feeds are served as `application/atom+xml` and `application/rss+xml`, and may be cached for up to a minute.
 
 ## Next steps
 
