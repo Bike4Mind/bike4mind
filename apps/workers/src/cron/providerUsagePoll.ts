@@ -15,6 +15,9 @@
  * the hour.
  * Every run also publishes ModelPriceSnapshotAgeHours and ModelPriceSnapshotMissing for that snapshot.
  *
+ * Each report read is retried (timeouts, network errors, 5xx, 429) until a deadline taken from the
+ * remaining Lambda time, leaving room to publish the metrics; the providers share that time fairly.
+ *
  * A provider whose admin key is not configured is skipped and publishes ProviderUsagePollSkipped
  * instead. A provider whose report cannot be read fails the run after the others are published, so
  * the poller-errors alarm sees it. A key read from the secret store also publishes
@@ -48,6 +51,7 @@ import { describeProviderSpendScope, readProviderSpendScope } from './providerSp
 
 type ProviderHourlyUsage = spendReconciliationService.ProviderHourlyUsage;
 type UsageReportProvider = spendReconciliationService.UsageReportProvider;
+type ProviderUsageFetchOptions = spendReconciliationService.ProviderUsageFetchOptions;
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -56,6 +60,10 @@ const SNAPSHOT_STALE_MS = DAY_MS;
 const SNAPSHOT_FUTURE_SKEW_MS = HOUR_MS;
 // Reserve time for the primary provider reports and metric publication; their own budgets are separate.
 const SNAPSHOT_HEADROOM_MS = 30_000;
+// Left after the provider reads to publish the metrics before the Lambda times out.
+const PUBLISH_HEADROOM_MS = 15_000;
+// Only when the Lambda context gives no remaining time; under the 2-minute timeout in infra/cron.ts.
+const DEFAULT_USAGE_BUDGET_MS = 90_000;
 
 const contextToLogs = (context: Context) => ({
   requestId: context.awsRequestId ?? randomUUID(),
@@ -72,32 +80,34 @@ interface ScopedUsage {
 
 interface ProviderConfig {
   provider: UsageReportProvider;
-  fetch: (key: string, start: Date, end: Date) => Promise<ScopedUsage>;
+  fetch: (key: string, start: Date, end: Date, options: ProviderUsageFetchOptions) => Promise<ScopedUsage>;
 }
 
 const PROVIDERS: ProviderConfig[] = [
   {
     provider: 'anthropic',
-    fetch: async (key, start, end) => {
+    fetch: async (key, start, end, options) => {
       const scope = await readProviderSpendScope('anthropic');
       const rows = await spendReconciliationService.fetchAnthropicHourlyUsage(
         key,
         start.toISOString(),
         end.toISOString(),
-        scope
+        scope,
+        options
       );
       return { rows, scope };
     },
   },
   {
     provider: 'openai',
-    fetch: async (key, start, end) => {
+    fetch: async (key, start, end, options) => {
       const scope = await readProviderSpendScope('openai');
       const rows = await spendReconciliationService.fetchOpenAIHourlyUsage(
         key,
         start.getTime() / 1000,
         end.getTime() / 1000,
-        scope
+        scope,
+        options
       );
       return { rows, scope };
     },
@@ -108,6 +118,20 @@ const PROVIDERS: ProviderConfig[] = [
 export function previousHourWindow(now: Date): { start: Date; end: Date } {
   const end = new Date(Math.floor(now.getTime() / HOUR_MS) * HOUR_MS);
   return { start: new Date(end.getTime() - HOUR_MS), end };
+}
+
+/** The absolute deadline for every provider report read in one run, PUBLISH_HEADROOM_MS before the Lambda timeout. */
+export function usageReadDeadline(remainingMs: number | undefined, nowMs = Date.now()): number {
+  const budgetMs =
+    remainingMs === undefined || !Number.isFinite(remainingMs)
+      ? DEFAULT_USAGE_BUDGET_MS
+      : remainingMs - PUBLISH_HEADROOM_MS;
+  return nowMs + Math.max(0, budgetMs);
+}
+
+/** An equal share of the time left for each provider still to read; time a provider leaves unused carries forward. */
+export function providerReadDeadline(deadlineMs: number, providersLeft: number, nowMs = Date.now()): number {
+  return Math.min(deadlineMs, nowMs + Math.floor(Math.max(0, deadlineMs - nowMs) / Math.max(1, providersLeft)));
 }
 
 /** Undefined on any failure: the hour is then priced from the static tables alone, as before the snapshot existed. */
@@ -200,8 +224,9 @@ export async function handler(_event: unknown, context: Context) {
     now,
     modelPriceSnapshotDeadline(context.getRemainingTimeInMillis?.(), SNAPSHOT_HEADROOM_MS)
   );
+  const usageDeadlineMs = usageReadDeadline(context.getRemainingTimeInMillis?.());
 
-  for (const { provider, fetch } of PROVIDERS) {
+  for (const [index, { provider, fetch }] of PROVIDERS.entries()) {
     let key: string | undefined;
     let keyCreatedAt: Date | undefined;
     try {
@@ -238,7 +263,11 @@ export async function handler(_event: unknown, context: Context) {
     }
 
     try {
-      const { rows: allRows, scope } = await fetch(key, start, end);
+      const { rows: allRows, scope } = await fetch(key, start, end, {
+        deadlineMs: providerReadDeadline(usageDeadlineMs, PROVIDERS.length - index),
+        onDiagnostic: diagnostic =>
+          logger.warn(`[ProviderUsagePoll] ${provider} ${window} provider request`, diagnostic),
+      });
       const rows = allRows.filter(row => row.inScope);
       const price = await spendReconciliationService.priceProviderUsage(provider, rows, undefined, snapshot);
       const orgPrice = scope
