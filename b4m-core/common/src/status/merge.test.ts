@@ -12,7 +12,13 @@ import {
   minutesAgo,
 } from './__fixtures__/statusFixtures';
 import { projectPublicSnapshot } from './project';
-import { breakGlassClampViolations, clampBreakGlassEntry, mergeStatusSources, parseSourceFile } from './merge';
+import {
+  breakGlassClampViolations,
+  clampBreakGlassEntry,
+  mergeStatusSources,
+  parseSourceFile,
+  summaryOutageStartMs,
+} from './merge';
 import type { PublicBreakglassEntry, PublicSummary } from './schemas.public';
 
 const secondsAgo = (seconds: number) => isoSeconds(new Date(NOW.getTime() - seconds * 1000));
@@ -999,5 +1005,40 @@ describe('breakGlassClampViolations', () => {
   it('names the field the clamp would move', () => {
     const input = entry({ updatedAt: at(0), startedAt: at(-25 * 60 * 60_000), latestUpdates: [] });
     expect(breakGlassClampViolations(input, context)).toEqual(['startedAt']);
+  });
+
+  it.each([
+    ['completedEarlyAt', { completedEarlyAt: at(10 * 60_000) }],
+    ['scheduledEndAt', { scheduledEndAt: at(40 * 24 * 60 * 60_000) }],
+    ['scheduledStartAt', { scheduledStartAt: at(40 * 24 * 60 * 60_000) }],
+  ])('names %s when the clamp would move it', (field, overrides) => {
+    const input = entry({ updatedAt: at(0), startedAt: at(-60_000), latestUpdates: [], ...overrides });
+    expect(breakGlassClampViolations(input, context)).toEqual([field]);
+  });
+
+  it('names an update editedAt the clamp would move', () => {
+    const update = { ...makeHead().latestUpdates[0], at: at(0), editedAt: at(10 * 60_000) };
+    const input = entry({ updatedAt: at(0), startedAt: at(-60_000), latestUpdates: [update] });
+    expect(breakGlassClampViolations(input, context)).toEqual(['latestUpdates[0].editedAt']);
+  });
+});
+
+describe('summaryOutageStartMs', () => {
+  const nowMs = NOW.getTime();
+
+  it('is null without a summary', () => {
+    expect(summaryOutageStartMs(null, nowMs)).toBeNull();
+  });
+
+  it('is null while the summary is fresh', () => {
+    expect(summaryOutageStartMs(summaryAged(10), nowMs)).toBeNull();
+  });
+
+  it('is the last probe time once the summary is stale', () => {
+    expect(summaryOutageStartMs(summaryAged(3_600), nowMs)).toBe(nowMs - 3_600_000);
+  });
+
+  it('is null for a future-dated summary', () => {
+    expect(summaryOutageStartMs(summaryAged(-3_600), nowMs)).toBeNull();
   });
 });
