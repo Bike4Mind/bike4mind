@@ -84,7 +84,7 @@ function HostPanel({ entry, controller }: { entry: HostEntry; controller: Return
       {state.status === 'failed' && (
         <HostErrorDetail failure={state.failure} hostKind={entry.kind} route={route} testId="host-panel-failure" />
       )}
-      <HostOperationNotice operation={operation} route={route} testId="host-panel-operation" />
+      <HostOperationNotice operation={operation} route={route} hostLabel={entry.label} testId="host-panel-operation" />
       {((!controller.busy && controller.actions.length > 0) || Boolean(controller.error)) && <Divider />}
       <HostActionButtons controller={controller} testIdPrefix="host-panel-action" />
     </Stack>

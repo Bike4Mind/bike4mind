@@ -57,8 +57,9 @@ export function HostErrorDetail({
   route: SshHostRoute | null;
   testId: string;
 }) {
-  const command = route ? sshRouteCommand(route) : null;
-  const nextStep = failureNextStep(failure);
+  // A download failure happened on this computer, so an ssh command would reproduce nothing.
+  const command = route && failure.kind !== 'runtimeDownloadFailed' ? sshRouteCommand(route) : null;
+  const nextStep = failureNextStep(failure, hostKind);
   return (
     <Sheet variant="soft" color="danger" sx={{ borderRadius: 'sm', p: 1.25 }} data-testid={testId}>
       <Typography level="title-sm" data-testid={`${testId}-title`}>
@@ -91,7 +92,10 @@ export function HostErrorDetail({
 }
 
 const PHASE_LABEL: Record<
-  Exclude<HostInstallProgress['phase'], 'uploading' | 'done' | 'failed' | 'confirmationRequired' | 'removed'>,
+  Exclude<
+    HostInstallProgress['phase'],
+    'downloadingRuntime' | 'uploadingRuntime' | 'uploading' | 'done' | 'failed' | 'confirmationRequired' | 'removed'
+  >,
   string
 > = {
   preparing: 'Preparing',
@@ -102,12 +106,33 @@ const PHASE_LABEL: Record<
   stopping: 'Stopping and removing the host',
 };
 
-function progressView(progress: HostInstallProgress | null): { text: string; value?: number } {
+const percent = (done: number, total: number | null): { value?: number } =>
+  total !== null && total > 0 ? { value: Math.min(100, Math.round((done / total) * 100)) } : {};
+
+const megabytes = (bytes: number): number => Math.round(bytes / 1_000_000);
+
+/** "34 of 58 MB", or "34 MB" when the total is unknown. */
+const amount = (done: number, total: number | null): string =>
+  total !== null && total > 0 ? `${megabytes(done)} of ${megabytes(total)} MB` : `${megabytes(done)} MB`;
+
+export function progressView(
+  progress: HostInstallProgress | null,
+  hostLabel?: string
+): { text: string; value?: number } {
   if (!progress) return { text: 'Starting' };
-  if (progress.phase === 'uploading') {
-    const value = progress.totalBytes > 0 ? Math.round((progress.sentBytes / progress.totalBytes) * 100) : undefined;
-    return { text: 'Uploading', ...(value === undefined ? {} : { value }) };
+  if (progress.phase === 'downloadingRuntime') {
+    return {
+      text: `Downloading runtime (${amount(progress.receivedBytes, progress.totalBytes)})`,
+      ...percent(progress.receivedBytes, progress.totalBytes),
+    };
   }
+  if (progress.phase === 'uploadingRuntime') {
+    return {
+      text: `Copying runtime to ${hostLabel ?? 'the machine'} (${amount(progress.sentBytes, progress.totalBytes)})`,
+      ...percent(progress.sentBytes, progress.totalBytes),
+    };
+  }
+  if (progress.phase === 'uploading') return { text: 'Uploading', ...percent(progress.sentBytes, progress.totalBytes) };
   if (
     progress.phase === 'done' ||
     progress.phase === 'failed' ||
@@ -125,14 +150,17 @@ export function HostOperationNotice({
   route,
   testId,
   hostKind = 'remote',
+  hostLabel,
 }: {
   operation: HostOperation;
   route: SshHostRoute | null;
   testId: string;
   hostKind?: HostEntry['kind'];
+  /** The host's name, for the step that copies the runtime to it. */
+  hostLabel?: string;
 }) {
   if (operation.status === 'running') {
-    const { text, value } = progressView(operation.progress);
+    const { text, value } = progressView(operation.progress, hostLabel);
     return (
       <Stack spacing={0.5} data-testid={`${testId}-progress`}>
         <Typography level="body-xs">

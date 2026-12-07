@@ -5,7 +5,7 @@ import { hostInfo } from '../../__fixtures__/fakeHost';
 import { HostNeedsUserError } from '../../handshake';
 import { HostArtifactRuntimeMissingError, type HostArtifact } from './hostArtifact';
 import { HostInstallError } from './HostInstaller';
-import type { HostProbe } from './hostProbe';
+import { installBlocker, type HostProbe, type RemoteHostProbe } from './hostProbe';
 import { HostProvisioner, queryRunningWork, type HostProvisionerOptions } from './HostProvisioner';
 
 const VERSION = '2.0.0';
@@ -16,16 +16,24 @@ const ARTIFACT: HostArtifact = {
   sha256: 'a'.repeat(64),
 };
 
-const machine = (overrides: Partial<HostProbe> = {}): HostProbe => ({
+const PINNED = '24.11.1';
+
+const machine = (overrides: Partial<RemoteHostProbe> = {}): RemoteHostProbe => ({
   os: 'Linux',
   arch: 'x86_64',
-  hasTar: true,
-  node: { path: '/usr/bin/node', version: 'v24.1.0', major: 24 },
+  tools: { tar: true, gzip: true, sha: 'sha256sum' },
+  libc: 'glibc',
+  freeKb: 1024 * 1024,
+  runtimes: [PINNED],
+  launcherNode: { kind: 'pinned', nodeVersion: PINNED },
   installedVersions: ['1.0.0'],
   launcher: { state: 'works', version: '1.0.0' },
   daemon: { state: 'none' },
   ...overrides,
 });
+
+/** A machine without the pinned runtime and too little space to install it: any install is blocked. */
+const CANNOT_INSTALL: Partial<RemoteHostProbe> = { runtimes: [], freeKb: 1024 };
 
 const BUSY: HostRunningWork = {
   kind: 'sessions',
@@ -33,7 +41,7 @@ const BUSY: HostRunningWork = {
 };
 
 function setup(
-  probe: HostProbe,
+  probe: RemoteHostProbe,
   options: { consent?: boolean; work?: HostRunningWork; version?: string; enabled?: boolean } = {}
 ) {
   const installer = {
@@ -43,6 +51,7 @@ function setup(
     stopDaemon: vi.fn(async () => undefined),
     pruneVersions: vi.fn(async () => undefined),
     uninstall: vi.fn(async (): Promise<void> => undefined),
+    installBlocker: (machine: RemoteHostProbe, alias: string) => installBlocker(machine, alias, PINNED),
   };
   const consent = { value: options.consent ?? false };
   const progress: HostInstallProgressEvent[] = [];
@@ -50,7 +59,7 @@ function setup(
   const disconnect = vi.fn();
   const forget = vi.fn(async (): Promise<void> => undefined);
   const runningWork = vi.fn(async () => options.work ?? { kind: 'sessions' as const, sessions: [] });
-  const settings: HostProvisionerOptions = {
+  const settings: HostProvisionerOptions<RemoteHostProbe> = {
     installer,
     artifact: async () => ARTIFACT,
     version: options.version ?? VERSION,
@@ -150,48 +159,46 @@ describe('HostProvisioner.beforeConnect', () => {
 
   it('fails a machine without the host program that cannot install it', async () => {
     const { provisioner } = setup(
-      machine({
-        node: { path: '/usr/bin/node', version: 'v20.0.0', major: 20 },
-        launcher: { state: 'absent' },
-        installedVersions: [],
-      })
+      machine({ os: 'FreeBSD', launcher: { state: 'absent' }, installedVersions: [], runtimes: [] })
     );
     const error = await provisioner.beforeConnect('h1', 'box').catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(HostConnectError);
-    expect((error as HostConnectError).failure.kind).toBe('nodeTooOld');
+    expect((error as HostConnectError).failure.kind).toBe('unsupportedPlatform');
   });
 
-  it.each([
-    ['missing', null],
-    ['too old', { path: '/usr/bin/node', version: 'v22.1.0', major: 22 }],
-  ] as const)(
-    'connects to a running daemon of another version when the login shell Node.js is %s',
-    async (_name, node) => {
-      const { provisioner, installer } = setup(machine({ node, daemon: { state: 'running', version: '1.0.0' } }), {
-        consent: true,
-      });
-      await expect(provisioner.beforeConnect('h1', 'box')).resolves.toBeUndefined();
-      expect(installer.install).not.toHaveBeenCalled();
-    }
-  );
+  it('waits for the user on a machine without the host program whose install is blocked by an install-only rule', async () => {
+    const { provisioner } = setup(
+      machine({ ...CANNOT_INSTALL, libc: 'musl', launcher: { state: 'absent' }, installedVersions: [] })
+    );
+    // musl is no connection failure: the install the user starts says what is wrong.
+    await expect(provisioner.beforeConnect('h1', 'box')).rejects.toBeInstanceOf(HostNeedsUserError);
+  });
 
-  it('connects to an installed build whose own Node.js still runs when the login shell one changed', async () => {
+  it('connects to a running daemon of another version where an install is blocked', async () => {
     const { provisioner, installer } = setup(
-      machine({ node: { path: '/usr/bin/node', version: 'v22.1.0', major: 22 } }),
-      {
-        consent: true,
-      }
+      machine({ ...CANNOT_INSTALL, daemon: { state: 'running', version: '1.0.0' } }),
+      { consent: true }
     );
     await expect(provisioner.beforeConnect('h1', 'box')).resolves.toBeUndefined();
     expect(installer.install).not.toHaveBeenCalled();
   });
 
+  it('connects to an installed build that still runs where an install is blocked', async () => {
+    const { provisioner, installer } = setup(machine(CANNOT_INSTALL), { consent: true });
+    await expect(provisioner.beforeConnect('h1', 'box')).resolves.toBeUndefined();
+    expect(installer.install).not.toHaveBeenCalled();
+  });
+
   it('fails a broken installed build on a machine that cannot install', async () => {
-    const { provisioner } = setup(machine({ node: null, launcher: { state: 'fails', exitCode: 9 } }), {
-      consent: true,
-    });
+    const { provisioner } = setup(
+      machine({
+        tools: { tar: false, gzip: true, sha: 'shasum' },
+        launcher: { state: 'fails', exitCode: 9 },
+      }),
+      { consent: true }
+    );
     const error = await provisioner.beforeConnect('h1', 'box').catch((caught: unknown) => caught);
-    expect((error as HostConnectError).failure.kind).toBe('nodeMissing');
+    expect((error as HostConnectError).failure.kind).toBe('unsupportedPlatform');
   });
 
   it('retries when ssh fails, and connects anyway when the probe answer is unreadable', async () => {
@@ -456,13 +463,13 @@ describe('HostProvisioner.install and update', () => {
     expect(installer.stopDaemon).toHaveBeenCalledTimes(2);
   });
 
-  it('reports a Node.js blocker on update and leaves the host usable on its build', async () => {
-    const old = machine({ node: null, daemon: { state: 'running', version: '1.0.0' } });
+  it('reports a blocker on update and leaves the host usable on its build', async () => {
+    const old = machine({ ...CANNOT_INSTALL, daemon: { state: 'running', version: '1.0.0' } });
     const { provisioner, installer, runningWork, reconnect } = setup(old);
     await provisioner.beforeConnect('h1', 'box');
     await expect(provisioner.update('h1', { force: false })).resolves.toMatchObject({
       status: 'failed',
-      failure: { kind: 'nodeMissing', detail: expect.stringContaining('login shell') },
+      failure: { kind: 'diskFull', detail: expect.stringContaining('1 MB free') },
     });
     expect(runningWork).not.toHaveBeenCalled();
     expect(installer.install).not.toHaveBeenCalled();
@@ -472,10 +479,10 @@ describe('HostProvisioner.install and update', () => {
     expect(installer.probe).toHaveBeenCalledTimes(2);
   });
 
-  it('restarts behind an active build even when the login shell Node.js changed', async () => {
+  it('restarts behind an active build even where an install would be blocked', async () => {
     const { provisioner, installer } = setup(
       machine({
-        node: null,
+        ...CANNOT_INSTALL,
         launcher: { state: 'works', version: VERSION },
         daemon: { state: 'running', version: '1.0.0' },
       })
@@ -488,7 +495,7 @@ describe('HostProvisioner.install and update', () => {
   });
 
   it('reports failures as a result and as progress', async () => {
-    const { provisioner, installer, phases } = setup(machine({ hasTar: false }));
+    const { provisioner, installer, phases } = setup(machine({ tools: { tar: false, gzip: true, sha: 'shasum' } }));
     await expect(provisioner.update('h1', { force: false })).resolves.toMatchObject({
       status: 'failed',
       failure: { kind: 'unsupportedPlatform' },
@@ -672,7 +679,7 @@ describe('HostProvisioner.uninstall', () => {
     const { provisioner, installer } = setup(machine({ launcher: { state: 'works', version: VERSION } }));
     let release: (value?: undefined) => void = () => undefined;
     installer.probe.mockImplementationOnce(
-      () => new Promise<HostProbe>(resolve => (release = () => resolve(machine())))
+      () => new Promise<RemoteHostProbe>(resolve => (release = () => resolve(machine())))
     );
     const connect = provisioner.beforeConnect('h1', 'box');
     await vi.waitFor(() => expect(installer.probe).toHaveBeenCalledTimes(1));

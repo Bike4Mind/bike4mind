@@ -135,6 +135,7 @@ function HostRow({
         <HostOperationNotice
           operation={operation}
           hostKind={entry.kind}
+          hostLabel={entry.label}
           route={route}
           testId="connections-host-operation"
         />

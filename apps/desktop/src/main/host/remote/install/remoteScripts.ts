@@ -4,13 +4,14 @@ import { isHostVersion } from './hostArtifact';
 
 /*
  * The scripts Desktop runs on a remote machine, each sent on stdin to `ssh <alias> -- sh -s`.
- * POSIX sh only. Everything in them is fixed text except four values, each checked against a
- * strict pattern before it is placed between single quotes: the version (from Desktop's own
- * manifest), the sha256 (likewise), a lock token Desktop generates, and the Node.js path the
- * probe found; and the upload, checked to be base64 lines. Nothing else the machine reports
- * reaches a script or a command line.
+ * POSIX sh only. Everything in them is fixed text except values each checked against a strict
+ * pattern before it is placed in the script: the version and sha256 (from Desktop's own manifest),
+ * the Node runtime's version (from node-runtime.json), and a lock token Desktop generates; and the
+ * upload, checked to be base64 lines. Nothing the machine reports reaches a script or a command line.
  *
  * Layout under ~/.b4m/host (the daemon's data directory too, see host/headless/cli.ts):
+ *   runtime/<nodeVersion>/   the pinned Node runtime every script and the launcher run on; see
+ *                            runtimeInstallScript.ts, which puts it there
  *   versions/<version>/      one complete, verified build each
  *   versions/<version>.tmp/  an install in progress; removed by the next install
  *   bin/b4m-host             the launcher REMOTE_CONNECT_COMMAND (sshCommand.ts) runs
@@ -18,20 +19,34 @@ import { isHostVersion } from './hostArtifact';
  *   install.lock.<token>     an abandoned lock being cleared; swept once older than the stale age
  */
 
-/** Node.js paths the installer writes into a launcher: absolute, no quote or control character. */
-const NODE_PATH_PATTERN = /^\/[A-Za-z0-9 ._+@/-]*$/;
-const MAX_NODE_PATH_LENGTH = 1024;
 const TOKEN_PATTERN = /^[0-9a-f]{16,64}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+/** A Node runtime version as node-runtime.json pins it and the runtime directory is named. */
+const NODE_VERSION_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+$/;
 
-export const isUsableNodePath = (path: string): boolean =>
-  path.length <= MAX_NODE_PATH_LENGTH && NODE_PATH_PATTERN.test(path);
+export const isNodeRuntimeVersion = (value: string): boolean => NODE_VERSION_PATTERN.test(value);
 
 /** A checked value as a single-quoted shell word; throws for anything the pattern does not accept. */
-function quoted(value: string, valid: (value: string) => boolean, what: string): string {
-  if (!valid(value)) throw new Error(`Refusing to place ${what} ${JSON.stringify(value)} in a remote script`);
-  return `'${value}'`;
+export function quoted(value: string, valid: (value: string) => boolean, what: string): string {
+  return `'${checked(value, valid, what)}'`;
 }
+
+/** A checked value as it is, for a pattern that admits no shell metacharacter; throws otherwise. */
+export function checked(value: string, valid: (value: string) => boolean, what: string): string {
+  if (!valid(value)) throw new Error(`Refusing to place ${what} ${JSON.stringify(value)} in a remote script`);
+  return value;
+}
+
+export const isToken = (value: string): boolean => TOKEN_PATTERN.test(value);
+export const isSha256 = (value: string): boolean => SHA256_PATTERN.test(value);
+
+/**
+ * The pinned runtime's node, as the launcher and the install scripts name it. PROBE_SCRIPT reads
+ * this exact line back out of a launcher to report which runtime it runs on, so the two must stay
+ * in step.
+ */
+const runtimeNodeLine = (nodeVersion: string): string =>
+  `node="$HOME/.b4m/host/runtime/${checked(nodeVersion, isNodeRuntimeVersion, 'the Node runtime version')}/bin/node"`;
 
 /** Seconds after which another installer's lock counts as abandoned. */
 export const INSTALL_LOCK_STALE_SECONDS = 600;
@@ -82,44 +97,91 @@ const DECODE_UPLOAD_JS = [
 
 /**
  * Reports what the installer needs to know, one `b4m-probe <key> <value>` line each, ending with
- * `end`. Node.js is looked up through the login shell first, because a non-interactive ssh
- * session often lacks the PATH that nvm or Homebrew set up, and reports its own executable: a
- * version manager's shim or per-shell link may not outlive the shell that found it. The launcher's own `version` tells
- * whether the active install still works; its exit code says why not.
+ * `end`. Needs no Node.js of its own: `tar`, `gzip` and a SHA-256 tool (`sha`) are what installing
+ * the pinned runtime takes, `libc` tells glibc from musl on Linux (`na` elsewhere), `freeKb` is the
+ * free space where `~/.b4m` lives, and each `runtime` line names an installed runtime whose node
+ * reports its own version. `launcherNode` is the node the launcher names: `pinned:<version>`, or
+ * `system` for one an older Desktop wrote with the machine's own Node.js. The launcher's own
+ * `version` tells whether the active install still works; its exit code says why not. The daemon's
+ * version is read with the launcher's node (the one the daemon runs on), else with an installed
+ * runtime, else reported as `unknown`.
  */
 export const PROBE_SCRIPT = `set -eu
 H="$HOME/.b4m/host"
+L="$H/bin/b4m-host"
 say() { printf '${PROBE_PREFIX} %s %s\\n' "$1" "$2"; }
-say format 1
-say os "$(uname -s)"
+has() { command -v "$1" >/dev/null 2>&1; }
+say format 2
+os=$(uname -s)
+say os "$os"
 say arch "$(uname -m)"
-if command -v tar >/dev/null 2>&1; then say tar yes; else say tar no; fi
-node=$("\${SHELL:-/bin/sh}" -lc 'node -p process.execPath' </dev/null 2>/dev/null | tail -n 1 || true)
-case $node in /*) ;; *) node=$(node -p process.execPath </dev/null 2>/dev/null | tail -n 1 || true) ;; esac
-case $node in
-  /*)
-    say node "$node"
-    say nodeVersion "$("$node" --version </dev/null 2>/dev/null | head -n 1 || true)"
-    ;;
-esac
+if has tar; then say tar yes; else say tar no; fi
+if has gzip; then say gzip yes; else say gzip no; fi
+if has sha256sum; then say sha sha256sum
+elif has shasum; then say sha shasum
+elif has openssl; then say sha openssl
+else say sha none
+fi
+if [ "$os" = Linux ]; then
+  libc=unknown
+  if getconf GNU_LIBC_VERSION >/dev/null 2>&1; then libc=glibc
+  else
+    for loader in /lib/ld-musl-*; do
+      if [ -e "$loader" ]; then libc=musl; fi
+    done
+  fi
+  say libc "$libc"
+else
+  say libc na
+fi
+where=$HOME
+for candidate in "$H" "$HOME/.b4m"; do
+  if [ -d "$candidate" ]; then where=$candidate; break; fi
+done
+free=$(df -Pk "$where" 2>/dev/null | tail -n 1 | { read -r _ _ _ available _ && printf '%s' "$available"; } || true)
+case $free in ''|*[!0-9]*) say freeKb unknown ;; *) say freeKb "$free" ;; esac
+runtime=''
+if [ -d "$H/runtime" ]; then
+  for d in "$H/runtime"/*; do
+    name=\${d##*/}
+    case $name in ''|*[!0-9.]*) continue ;; esac
+    if [ -x "$d/bin/node" ] && [ "$("$d/bin/node" --version </dev/null 2>/dev/null || true)" = "v$name" ]; then
+      say runtime "$name"
+      runtime="$d/bin/node"
+    fi
+  done
+fi
 if [ -d "$H/versions" ]; then
   for d in "$H/versions"/*; do
     if [ -d "$d" ]; then say installed "\${d##*/}"; fi
   done
 fi
-if [ -e "$H/bin/b4m-host" ]; then
+reader=$runtime
+if [ -e "$L" ]; then
+  pinned=$(sed -n 's|^node="\\$HOME/\\.b4m/host/runtime/\\([0-9][0-9.]*\\)/bin/node"$|\\1|p' "$L" 2>/dev/null | head -n 1 || true)
+  system=$(sed -n "s|^node='\\\\(/.*\\\\)'\\$|\\\\1|p" "$L" 2>/dev/null | head -n 1 || true)
+  if [ -n "$pinned" ]; then
+    say launcherNode "pinned:$pinned"
+    if [ -x "$H/runtime/$pinned/bin/node" ]; then reader="$H/runtime/$pinned/bin/node"; fi
+  else
+    say launcherNode system
+    if [ -n "$system" ] && [ -x "$system" ]; then reader=$system; fi
+  fi
   set +e
-  active=$("$H/bin/b4m-host" version </dev/null 2>/dev/null)
+  active=$("$L" version </dev/null 2>/dev/null)
   code=$?
   set -e
   say launcherExit "$code"
   say active "$(printf '%s' "$active" | head -n 1)"
+else
+  say launcherNode absent
 fi
 if [ -f "$H/host.lock" ]; then
-  case $node in
-    /*) say daemon "$("$node" -e '${RUNNING_DAEMON_JS}' "$H/host.lock" </dev/null 2>/dev/null || true)" ;;
-    *) say daemon unknown ;;
-  esac
+  if [ -n "$reader" ]; then
+    say daemon "$("$reader" -e '${RUNNING_DAEMON_JS}' "$H/host.lock" </dev/null 2>/dev/null || true)"
+  else
+    say daemon unknown
+  fi
 fi
 say end 1
 `;
@@ -131,17 +193,17 @@ if [ -x "$L" ]; then exec "$L" stop </dev/null; fi
 `;
 
 /**
- * The launcher: runs one installed build with the Node.js the probe found. It names an absolute
- * Node path because the non-interactive shell ssh starts may not have node on PATH at all.
+ * The launcher: runs one installed build on the pinned Node runtime. It never uses the machine's own
+ * Node.js; with the runtime gone it exits with `nodeMissing`, which Desktop answers with a
+ * reinstall.
  */
-export function launcherScript(version: string, nodePath: string): string {
+export function launcherScript(version: string, nodeVersion: string): string {
   const v = quoted(version, isHostVersion, 'the version');
-  const node = quoted(nodePath, isUsableNodePath, 'the Node.js path');
   return `#!/bin/sh
 # Written by Bike4Mind Desktop; every install replaces it.
-node=${node}
+${runtimeNodeLine(nodeVersion)}
 if [ ! -x "$node" ]; then
-  echo "b4m-host: Node.js is no longer at $node; reinstall the host program from Bike4Mind Desktop" >&2
+  echo "b4m-host: the Node runtime is missing from $node; reinstall the host program from Bike4Mind Desktop" >&2
   exit ${HOST_EXIT_CODES.nodeMissing}
 fi
 exec "$node" "$HOME/.b4m/host/versions/"${v}"/b4m-host.cjs" "$@"
@@ -157,7 +219,8 @@ type LockInput = {
 
 type LockedScriptInput = LockInput & {
   version: string;
-  nodePath: string;
+  /** The pinned Node runtime's version; runtimeInstallScript has put it on the machine. */
+  nodeVersion: string;
 };
 
 export type InstallScriptInput = LockedScriptInput & {
@@ -203,7 +266,7 @@ function lockHead(input: LockInput, parts: LockHeadParts): string {
   return `set -eu
 umask 077
 H="$HOME/.b4m/host"
-TOKEN=${quoted(input.token, value => TOKEN_PATTERN.test(value), 'the lock token')}
+TOKEN=${quoted(input.token, isToken, 'the lock token')}
 LOCK="$H/install.lock"
 ${parts.vars}phase() { printf '${parts.prefix} phase %s\\n' "$1"; }
 fail() { printf '${parts.prefix} error %s\\n' "$1"; printf 'b4m-host ${parts.action}: %s\\n' "$2" >&2; exit 1; }
@@ -268,18 +331,24 @@ done
  * behind.
  */
 function lockedHead(input: LockedScriptInput, options: { recreate: boolean } = { recreate: true }): string {
-  const gone = '{ phase installed; exit 0; }';
+  const recreate = `if [ ! -x "$NODE" ]; then fail runtimeMissing "the Node runtime is not installed at $NODE"; fi
+mkdir -p "$H/versions" "$H/bin"
+`;
+  const pruneGone = 'if [ ! -d "$H/versions" ] || [ ! -x "$NODE" ]; then { phase installed; exit 0; }; fi\n';
   return `${lockHead(input, {
     prefix: INSTALL_PREFIX,
     action: 'install',
     vars: `V=${quoted(input.version, isHostVersion, 'the version')}
-NODE=${quoted(input.nodePath, isUsableNodePath, 'the Node.js path')}
+NV=${quoted(input.nodeVersion, isNodeRuntimeVersion, 'the Node runtime version')}
+${runtimeNodeLine(input.nodeVersion).replace('node=', 'NODE=')}
 T="$H/versions/$V.tmp"
 `,
     // The prune runs after an update's result and must not rebuild a host dir an uninstall removed.
-    setup: options.recreate ? 'mkdir -p "$H/versions" "$H/bin"\n' : `if [ ! -d "$H/versions" ]; then ${gone}; fi\n`,
-    // An uninstall can empty $H between this run taking the lock and its predecessor releasing it.
-    held: options.recreate ? 'mkdir -p "$H/versions" "$H/bin"\n' : `if [ ! -d "$H/versions" ]; then ${gone}; fi\n`,
+    // Without the runtime it cannot tell which version a daemon runs, so it prunes nothing.
+    setup: options.recreate ? recreate : pruneGone,
+    // An uninstall (taking the runtime with it) or a prune of another Desktop's runtime can land
+    // between this run taking the lock and its predecessor releasing it.
+    held: options.recreate ? recreate : pruneGone,
     cleanup: '    rm -rf "$T" "$T.tar" "$H/bin/b4m-host.$TOKEN.tmp"\n',
   })}for leftover in "$H/versions"/*.tmp "$H/versions"/*.tmp.tar "$H/bin"/b4m-host.*.tmp; do
   if [ -e "$leftover" ]; then rm -rf "$leftover"; fi
@@ -305,7 +374,7 @@ export function installScript(input: InstallScriptInput): string {
     if (!/^[A-Za-z0-9+/=]{1,76}$/.test(line))
       throw new Error('The upload must be base64 lines of at most 76 characters');
   }
-  const sha = quoted(input.sha256, value => SHA256_PATTERN.test(value), 'the sha256');
+  const sha = quoted(input.sha256, isSha256, 'the sha256');
   return `${lockedHead(input)}SHA=${sha}
 if [ "$("$NODE" "$H/versions/$V/b4m-host.cjs" version </dev/null 2>/dev/null || true)" != "$V" ]; then
   mkdir "$T"
@@ -339,12 +408,14 @@ ${activation(input)}phase installed
 }
 
 /**
- * Prunes every version but V and any running daemon's, for after an update has activated V and
- * stopped the old daemon (activation kept that daemon's version while it ran). Prunes only while
- * the current launcher still successfully reports V: a delayed cleanup must not remove a newer build.
+ * Prunes every version but V and any running daemon's, and every Node runtime but NV and that
+ * daemon's, for after an update has activated V and stopped the old daemon (activation kept that
+ * daemon's version while it ran). Prunes only while the current launcher runs on NV and still
+ * successfully reports V: a delayed cleanup must not remove a newer build or the runtime it runs on.
  */
 export function pruneScript(input: PruneScriptInput): string {
   return `${lockedHead(input, { recreate: false })}if [ -d "$H/versions/$V" ] &&
+  grep -Fqx '${runtimeNodeLine(input.nodeVersion)}' "$H/bin/b4m-host" 2>/dev/null &&
   active=$("$H/bin/b4m-host" version </dev/null 2>/dev/null) &&
   [ "$active" = "$V" ]; then
 ${pruneFragment()}fi
@@ -352,17 +423,22 @@ phase installed
 `;
 }
 
-/** Replaces the launcher, then prunes every version but V and the running daemon's. */
+/** Replaces the launcher, then prunes as pruneFragment does. */
 function activation(input: LockedScriptInput): string {
   return `phase activating
 cat > "$H/bin/b4m-host.$TOKEN.tmp" <<'${LAUNCHER_END}'
-${launcherScript(input.version, input.nodePath)}${LAUNCHER_END}
+${launcherScript(input.version, input.nodeVersion)}${LAUNCHER_END}
 chmod 755 "$H/bin/b4m-host.$TOKEN.tmp"
 mv -f "$H/bin/b4m-host.$TOKEN.tmp" "$H/bin/b4m-host"
 ${pruneFragment()}`;
 }
 
-/** Removes every version but V and the one the running daemon (per host.lock) was started from. */
+/**
+ * Removes every version but V and the one the running daemon (per host.lock) was started from, and
+ * every Node runtime but NV and the one that daemon runs on (its command line names it). A daemon
+ * whose command line cannot be read keeps every runtime. Another run's `.upload`/`.tmp` under
+ * runtime/ is left to runtimeInstallScript.
+ */
 function pruneFragment(): string {
   return `running=$("$NODE" -e '${RUNNING_DAEMON_JS}' "$H/host.lock" </dev/null 2>/dev/null || true)
 for d in "$H/versions"/*; do
@@ -371,6 +447,30 @@ for d in "$H/versions"/*; do
   if [ "$name" = "$V" ] || [ "$name" = "$running" ]; then continue; fi
   rm -rf "$d"
 done
+if [ -d "$H/runtime" ]; then
+  daemon_runtime=''
+  if [ -n "$running" ]; then
+    pid=$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p' "$H/host.lock" 2>/dev/null | head -n 1 || true)
+    args=''
+    if [ -n "$pid" ]; then
+      args=$(ps -p "$pid" -o args= 2>/dev/null || tr '\\000' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)
+    fi
+    case $args in
+      "$H/runtime/"*) daemon_runtime=\${args#"$H/runtime/"}; daemon_runtime=\${daemon_runtime%%/*} ;;
+      # A system Node.js an older launcher named.
+      /*) ;;
+      *) daemon_runtime='*' ;;
+    esac
+  fi
+  if [ "$daemon_runtime" != '*' ]; then
+    for d in "$H/runtime"/*; do
+      name=\${d##*/}
+      case $name in ''|*[!0-9.]*) continue ;; esac
+      if [ "$name" = "$NV" ] || [ "$name" = "$daemon_runtime" ]; then continue; fi
+      rm -rf "$d"
+    done
+  fi
+fi
 `;
 }
 
@@ -384,7 +484,7 @@ fi
 /**
  * Removes the host program and its data: stops the daemon (through the launcher, then by signal if
  * host.lock still names a live b4m-host process), signs it out, deletes everything under ~/.b4m/host
- * and the directory itself. Prints `b4m-uninstall phase <stopping|removing|removed>`, and `error
+ * (the Node runtime included) and the directory itself. Prints `b4m-uninstall phase <stopping|removing|removed>`, and `error
  * <busy|shared|running>` before failing. Refuses a directory holding the local Desktop layout
  * (localHostPaths.ts), which an alias to this same machine and user would otherwise wipe.
  */

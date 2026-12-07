@@ -20,7 +20,6 @@ import { appWindows } from '../../windows';
 import { LOCAL_HOST_ID, type ConnectionManager } from '../ConnectionManager';
 import { DEFAULT_HOST_LINK_TUNING } from '../HostLink';
 import { hostArtifactProvider, type HostArtifactSource } from './install/hostArtifact';
-import { installBlocker } from './install/hostProbe';
 import { HostInstaller } from './install/HostInstaller';
 import { HostProvisioner, queryRunningWork } from './install/HostProvisioner';
 import { createAliasDescriber } from './aliasDescriber';
@@ -30,6 +29,7 @@ import { HostKeyInspector } from './hostKeys/hostKeyInspector';
 import { HostKeyReviewer } from './hostKeys/hostKeyReviewer';
 import { ManualHostAdder } from './ManualHostAdder';
 import { createProcessTransport } from './processTransport';
+import type { RemoteRuntimeProvider } from './runtime';
 import { listSshHosts } from './sshConfig';
 import { describeSshHost, requireSshAlias, resolveSshEnvironment, sshScriptSpec, sshSpec } from './sshCommand';
 import { SshHostDirectory } from './SshHostDirectory';
@@ -45,6 +45,8 @@ export type SshHostsOptions = {
   version: string;
   /** Where this Desktop's copy of the host program comes from. */
   artifactSource: HostArtifactSource;
+  /** The pinned Node runtime installs put on a remote machine; one provider for the whole app, so concurrent installs share a download. */
+  runtime: RemoteRuntimeProvider;
   /** Installs and updates for the local host, when the local daemon serves it (main/host/local). */
   localProvisioner?: Pick<HostProvisioner, 'install' | 'update'>;
   log(message: string): void;
@@ -129,7 +131,10 @@ export function registerSshHosts(manager: ConnectionManager, options: SshHostsOp
       onProtocolError: detail => log(`HOST: ${detail}`),
     });
   const client = { clientId: randomUUID(), clientName: 'Bike4Mind Desktop installer', clientVersion: version };
-  const installer = new HostInstaller({ scriptSpec: destination => sshScriptSpec(destination, { knownHostsFiles }) });
+  const installer = new HostInstaller({
+    scriptSpec: destination => sshScriptSpec(destination, { knownHostsFiles }),
+    runtime: options.runtime,
+  });
   const inspector = new HostKeyInspector({
     environment: resolveSshEnvironment,
     knownHostsFiles: () => knownHostsFiles,
@@ -140,6 +145,7 @@ export function registerSshHosts(manager: ConnectionManager, options: SshHostsOp
     try {
       const checking = new HostInstaller({
         scriptSpec: target => sshScriptSpec(target, { knownHostsFiles: [...knownHostsFiles, staged.path] }),
+        runtime: options.runtime,
       });
       return await checking.probe(destination, { signal });
     } finally {
@@ -217,7 +223,7 @@ export function registerSshHosts(manager: ConnectionManager, options: SshHostsOp
     configAliases,
     describe: destination => describer.describeOne(destination),
     probe: (destination, probeOptions) => installer.probe(destination, probeOptions),
-    blocker: installBlocker,
+    blocker: (probe, label) => installer.installBlocker(probe, label),
     hostKeyCapture: inspector,
     probeWithKey,
     recordHostKey,

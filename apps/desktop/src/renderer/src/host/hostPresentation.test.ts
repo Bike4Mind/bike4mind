@@ -278,9 +278,40 @@ describe('failure text', () => {
   it('titles installer failures too', () => {
     expect(failureTitle({ kind: 'installFailed', detail: '', stderrTail: '' })).toMatch(/Installing/);
     expect(failureTitle({ kind: 'nodeTooOld', detail: '', stderrTail: '' })).toMatch(/too old/);
-    expect(failureTitle({ kind: 'runtimeMissing', detail: '', stderrTail: '' })).toMatch(/no Node runtime/);
-    expect(failureTitle({ kind: 'hashMismatch', detail: '', stderrTail: '' })).toMatch(/did not match/);
-    expect(failureTitle({ kind: 'diskFull', detail: '', stderrTail: '' })).toMatch(/disk is full/);
+    expect(failureTitle({ kind: 'runtimeMissing', detail: '', stderrTail: '' }, 'local')).toMatch(/no Node runtime/);
+    expect(failureTitle({ kind: 'hashMismatch', detail: '', stderrTail: '' }, 'local')).toMatch(/host program did not/);
+    expect(failureTitle({ kind: 'diskFull', detail: '', stderrTail: '' }, 'local')).toMatch(/disk is full/);
+  });
+
+  it("titles the remote runtime's failures, each with the step that helps", () => {
+    const download = (reason: 'offline' | 'http' | 'tooLarge' | 'localDiskFull') =>
+      ({ kind: 'runtimeDownloadFailed', reason, detail: '', stderrTail: '' }) as const;
+    expect(failureTitle(download('offline'))).toBe('Could not download the Node runtime');
+    expect(failureNextStep(download('offline'))).toMatch(/internet connection, then try again/);
+    expect(failureTitle(download('http'))).toBe('nodejs.org did not serve the Node runtime');
+    expect(failureNextStep(download('http'))).toMatch(/Try again in a few minutes/);
+    expect(failureTitle(download('tooLarge'))).toBe('The Node runtime download was larger than expected');
+    expect(failureNextStep(download('tooLarge'))).toMatch(/proxy or firewall/);
+    expect(failureTitle(download('localDiskFull'))).toBe('Not enough disk space on this computer for the Node runtime');
+    expect(failureNextStep(download('localDiskFull'))).toBe('Free up space on this computer, then try again.');
+
+    const kind = (value: 'runtimeMissing' | 'nodeMissing' | 'hashMismatch' | 'diskFull' | 'unsupportedLibc') =>
+      ({ kind: value, detail: '', stderrTail: '' }) as const;
+    expect(failureTitle(kind('runtimeMissing'))).toBe('The Node runtime does not run on this machine');
+    expect(failureNextStep(kind('runtimeMissing'))).toMatch(/noexec/);
+    // A remote launcher's nodeMissing means the pinned runtime, never Node.js for the user to install.
+    expect(failureTitle(kind('nodeMissing'))).toBe('The Node runtime does not run on this machine');
+    expect(failureNextStep(kind('nodeMissing'))).toMatch(/noexec/);
+    expect(failureTitle(kind('hashMismatch'))).toBe('The Node runtime did not match its checksum');
+    expect(failureNextStep(kind('hashMismatch'))).toMatch(/^Nothing was installed\. Try again/);
+    expect(failureTitle(kind('diskFull'))).toBe('Not enough disk space on this machine');
+    expect(failureNextStep(kind('diskFull'))).toMatch(/Free up space/);
+    expect(failureTitle(kind('unsupportedLibc'))).toBe("This machine's Linux is not supported");
+    expect(failureNextStep(kind('unsupportedLibc'))).toMatch(/glibc-based Linux/);
+
+    // This computer's host keeps its own words for the kinds it shares.
+    expect(failureNextStep(kind('diskFull'), 'local')).toBeNull();
+    expect(failureNextStep(kind('hashMismatch'), 'local')).toBeNull();
   });
 
   it('names an old ssh on this computer, with an update or a terminal as the next step', () => {
@@ -289,10 +320,10 @@ describe('failure text', () => {
     expect(failureNextStep(tooOld)).toMatch(/^Update OpenSSH on this computer to 7\.6 or newer.*ssh in a terminal/);
   });
 
-  it('says the shipped runtime is missing for the local host, and keeps the Node.js text for SSH hosts', () => {
+  it('says the shipped runtime is missing for the local host, and the pinned runtime for SSH hosts', () => {
     const nodeMissing = { kind: 'nodeMissing', detail: 'spawn failed', stderrTail: '' } as const;
-    expect(failureTitle(nodeMissing)).toBe('Node.js is not installed on this machine');
-    expect(failureTitle(nodeMissing, 'remote')).toBe('Node.js is not installed on this machine');
+    expect(failureTitle(nodeMissing)).toBe('The Node runtime does not run on this machine');
+    expect(failureTitle(nodeMissing, 'remote')).toBe('The Node runtime does not run on this machine');
     expect(failureMessage(nodeMissing)).toBe('spawn failed');
 
     expect(failureTitle(nodeMissing, 'local')).toMatch(/ships with this app is missing/);
@@ -303,7 +334,7 @@ describe('failure text', () => {
     expect(localMessage).toMatch(/spawn failed$/);
 
     const failed: HostConnectionState = { status: 'failed', failure: nodeMissing };
-    expect(hostStatusView(failed, '2.0.0', NOW).detail).toBe('Node.js is not installed on this machine');
+    expect(hostStatusView(failed, '2.0.0', NOW).detail).toBe('The Node runtime does not run on this machine');
     expect(hostStatusView(failed, '2.0.0', NOW, 'local').detail).toMatch(/ships with this app is missing/);
   });
 

@@ -46,7 +46,10 @@ export type DlqStaleWhen = (typeof DLQ_STALE_WHEN)[number];
 /** Limits staleWhen to bodies whose EventBridge detail-type is listed, for a queue shared by several jobs. */
 export type DlqStaleScope = { staleWhen?: DlqStaleWhen; staleDetailTypes?: readonly string[] };
 
-/** restrictedBody: message bodies carry user content (e.g. full emails); only full admins see them in listings. */
+/**
+ * restrictedBody: message bodies carry user content (e.g. full emails); listings show them to full admins and,
+ * per message, to logs:read_restricted delegates (readableRestrictedDlqBodies in apps/client/server/utils).
+ */
 export type DlqBodyAccess = { restrictedBody?: true };
 
 export type CoreDlqDescriptor = InspectableDlqDescriptor &
