@@ -50,12 +50,30 @@ describe('status snapshot access', () => {
     ]);
   });
 
-  it('grants put and delete on the data prefix of the snapshot bucket, and nothing else on S3', async () => {
+  it('grants writes on the data prefix except breakglass.json, and only reads of the break-glass inputs', async () => {
     const access = await load('production', SITE_ENV);
     const [metrics, ...rest] = access.statusSnapshotAccess.tick;
     expect(metrics.actions).toEqual(['cloudwatch:PutMetricData']);
     expect(rest).toEqual([
       { actions: ['s3:PutObject', 's3:DeleteObject'], resources: [`arn:${PARTITION}:s3:::snapshots/data/v1/*`] },
+      {
+        effect: 'deny',
+        actions: ['s3:PutObject', 's3:DeleteObject'],
+        resources: [`arn:${PARTITION}:s3:::snapshots/data/v1/breakglass.json`],
+      },
+      {
+        actions: ['s3:GetObject'],
+        resources: [
+          `arn:${PARTITION}:s3:::snapshots/data/v1/breakglass.json`,
+          `arn:${PARTITION}:s3:::snapshots/data/v1/summary.json`,
+        ],
+      },
+      {
+        actions: ['s3:ListBucket'],
+        resources: [`arn:${PARTITION}:s3:::private`],
+        conditions: [{ test: 'StringLike', variable: 's3:prefix', values: ['breakglass/journal/*'] }],
+      },
+      { actions: ['s3:GetObject'], resources: [`arn:${PARTITION}:s3:::private/breakglass/journal/*`] },
     ]);
   });
 

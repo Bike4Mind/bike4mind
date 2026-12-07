@@ -124,6 +124,38 @@ vi.mock('@bike4mind/server-utils/status/environment', () => {
   return {
     createStatusEnvironment: () => ({
       page: () => page,
+      settings: async () => ({ enabled: true, vendorFeedsEnabled: false, serverStatus: null }),
+      deriveContext: async () => ({
+        selfHost: false,
+        signInStrategies: [],
+        integrations: [],
+        modelBackends: [],
+        billingConfigured: false,
+        mediaConfigured: false,
+        notificationsConfigured: false,
+        mailProbed: false,
+        filesProbed: false,
+        agentQueueProbed: false,
+        realtimeAlarmsProbed: false,
+        probedSites: [],
+      }),
+      probes: () => ({
+        fetch: async () => new Response('ok', { status: 200 }),
+        vendorFetch: async () => new Response('ok', { status: 200 }),
+        appHealthUrl: 'https://app.example.com/api/health',
+        chatCompletionBaseUrl: null,
+        wsGatewayHealthUrl: null,
+        external: null,
+        mail: null,
+        generationJobs: null,
+        files: null,
+        agentQueue: null,
+        realtimeAlarms: null,
+        sites: { website: null, docs: null },
+        latestIntegrationHealth: async () => null,
+      }),
+      breakGlassSource: () => null,
+      publishers: () => h.publishers,
       publishRuntime: async () => ({
         clock: () => new Date(Date.now() + (h.clockNow += h.clockStepMs)),
         publishers: h.publishers,
@@ -151,6 +183,7 @@ import retractRoute from '../incidents/[id]/retract';
 import probeRoute from '../probes/[probeKey]';
 import previewRoute from '../preview';
 import publishRoute from '../publish';
+import runChecksRoute from '../run-checks';
 import opsSignalsRoute from '../ops-signals';
 import productsRoute from '../products/index';
 import productRoute from '../products/[key]/index';
@@ -740,6 +773,18 @@ describe('the status page admin API', () => {
       expect((await StatusRunState.findById(STATUS_RUN_STATE_ID).lean())?.seq).toBe(1);
     });
 
+    it('runs the checks manually and publishes a summary that says an admin ran them', async () => {
+      const reply = await call(runChecksRoute, 'POST', DELEGATE);
+      expect(reply).toMatchObject({ status: 200, body: { ran: true, published: true } });
+      expect(h.audit.at(-1)).toMatchObject({ action: 'status.probes.manual_run', details: { ran: true } });
+      const overview = await call(overviewRoute, 'GET', DELEGATE);
+      expect(overview.body.run.trigger).toBe('manual');
+      const doc = await StatusSnapshot.findOne({ key: 'summary.json' }).lean();
+      const summary = JSON.parse(doc?.body ?? '{}') as { probesTrigger?: string; components?: unknown[] };
+      expect(summary.probesTrigger).toBe('manual');
+      expect(summary.components?.length).toBeGreaterThan(0);
+    });
+
     it('declares a per-admin limit of six forced publishes a minute', () => {
       expect(h.rateLimits).toContainEqual({ limit: 6, windowMs: 60_000, bucket: 'admin-status-publish' });
     });
@@ -1289,8 +1334,8 @@ describe('the status page admin API', () => {
     expect(reply.body.message).toMatch(/Missing permission/);
   });
 
-  it('mounts CSRF protection on each of the 17 routes that write', () => {
-    expect(h.csrfWired).toBe(17);
+  it('mounts CSRF protection on each of the 18 routes that write', () => {
+    expect(h.csrfWired).toBe(18);
   });
 
   describe('probe detail', () => {
