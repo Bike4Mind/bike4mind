@@ -351,38 +351,44 @@ export function createAtlasReader(deps: AtlasDeps): AtlasReader {
   return async function readAtlasView({ hostnames }) {
     const credentials = deps.credentials;
     if (!credentials) return emptyAtlasView('not_configured');
-    try {
-      const cached = await readCached();
-      const age = cached?.fetchedAt ? clock() - Date.parse(cached.fetchedAt) : Infinity;
-      if (cached && age < ATLAS_REFRESH_MS) return { ...cached, stale: false };
-      const fallback = (state: AtlasState, detail: string) =>
-        cached ? { ...cached, stale: true } : emptyAtlasView(state, detail);
+    let cached: AtlasView | null = null;
+    let expired = false;
+    const fallback = (state: AtlasState, detail: string) =>
+      cached ? { ...cached, stale: true } : emptyAtlasView(state, detail);
+    const timedOut = () => fallback('pending', 'Atlas is slow to answer. Its data appears on the next refresh.');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<AtlasView>(resolve => {
+      timer = setTimeout(() => {
+        expired = true;
+        resolve(timedOut());
+      }, READ_DEADLINE_MS);
+    });
+    const refresh = async (): Promise<AtlasView> => {
+      try {
+        cached = await readCached();
+        // Cache operations share the read deadline; late gates must not start new Atlas work.
+        if (expired) return timedOut();
+        const age = cached?.fetchedAt ? clock() - Date.parse(cached.fetchedAt) : Infinity;
+        if (cached && age < ATLAS_REFRESH_MS) return { ...cached, stale: false };
 
-      if (!(await deps.cache.claim(REFRESH_KEY, ATLAS_REFRESH_MS))) {
-        return fallback('pending', 'Atlas data is being fetched. It appears on the next refresh.');
-      }
-      const calls = ATLAS_REFRESH_CALLS + (tokenValid() ? 0 : 1);
-      if (!(await deps.cache.reserve(BUDGET_KEY, calls, ATLAS_CALLS_PER_MINUTE, 60_000))) {
-        return fallback('rate_limited', 'The Atlas call budget for this minute is used up');
-      }
+        const claimed = await deps.cache.claim(REFRESH_KEY, ATLAS_REFRESH_MS);
+        if (expired) return timedOut();
+        if (!claimed) return fallback('pending', 'Atlas data is being fetched. It appears on the next refresh.');
+        const calls = ATLAS_REFRESH_CALLS + (tokenValid() ? 0 : 1);
+        const reserved = await deps.cache.reserve(BUDGET_KEY, calls, ATLAS_CALLS_PER_MINUTE, 60_000);
+        if (expired) return timedOut();
+        if (!reserved) return fallback('rate_limited', 'The Atlas call budget for this minute is used up');
 
-      const refresh = fetchView(credentials, hostnames).then(async view => {
+        const view = await fetchView(credentials, hostnames);
         await deps.cache.write(VIEW_KEY, view, CACHE_TTL_MS).catch(error => {
           Logger.globalInstance.warn('Database view: Atlas cache write failed', { error });
         });
         return view;
-      });
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const deadline = new Promise<AtlasView>(resolve => {
-        timer = setTimeout(
-          () => resolve(fallback('pending', 'Atlas is slow to answer. Its data appears on the next refresh.')),
-          READ_DEADLINE_MS
-        );
-      });
-      return await Promise.race([refresh, deadline]).finally(() => clearTimeout(timer));
-    } catch (error) {
-      Logger.globalInstance.warn('Database view: Atlas read failed', { error });
-      return emptyAtlasView('unavailable', 'Atlas could not be read');
-    }
+      } catch (error) {
+        Logger.globalInstance.warn('Database view: Atlas read failed', { error });
+        return emptyAtlasView('unavailable', 'Atlas could not be read');
+      }
+    };
+    return await Promise.race([refresh(), deadline]).finally(() => clearTimeout(timer));
   };
 }

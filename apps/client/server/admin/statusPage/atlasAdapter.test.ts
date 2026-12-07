@@ -13,6 +13,7 @@ import {
   type AtlasCache,
 } from './atlasAdapter';
 import { readAtlasCredentials } from './atlasReader';
+import { emptyAtlasView, type AtlasView } from './atlasTypes';
 
 vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({ cacheRepository: {} }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { STAGE: 'dev' } }));
@@ -225,6 +226,62 @@ describe('createAtlasReader', () => {
     const fetchImpl = fakeFetch();
     const read = createAtlasReader({ credentials: null, stage: 'dev', cache: memoryCache(), fetchImpl });
     expect((await read({ hostnames: HOSTS })).state).toBe('not_configured');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each(['read', 'claim', 'reserve'] as const)(
+    'bounds a stalled cache %s and does not start a late refresh',
+    async operation => {
+      vi.useFakeTimers();
+      const gate = Promise.withResolvers<boolean>();
+      const cache = memoryCache();
+      const held = vi.spyOn(cache, operation).mockReturnValue(gate.promise);
+      const fetchImpl = fakeFetch();
+      const read = createAtlasReader({ credentials: CREDENTIALS, stage: 'dev', cache, fetchImpl });
+      let result: AtlasView | undefined;
+      const pending = read({ hostnames: HOSTS }).then(view => {
+        result = view;
+      });
+      try {
+        await vi.advanceTimersByTimeAsync(0);
+        expect(held).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(8_000);
+        expect(result).toMatchObject({ state: 'pending', stale: false });
+        expect(fetchImpl).not.toHaveBeenCalled();
+      } finally {
+        gate.resolve(true);
+        await vi.advanceTimersByTimeAsync(0);
+        await pending;
+        vi.useRealTimers();
+      }
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['claim', 'reserve'] as const)('keeps cached data when cache %s stalls', async operation => {
+    vi.useFakeTimers();
+    const gate = Promise.withResolvers<boolean>();
+    const cache = memoryCache();
+    const cached = { ...emptyAtlasView('ok'), fetchedAt: new Date(Date.now() - ATLAS_REFRESH_MS).toISOString() };
+    cache.store.set('status-atlas:view', cached);
+    const held = vi.spyOn(cache, operation).mockReturnValue(gate.promise);
+    const fetchImpl = fakeFetch();
+    const read = createAtlasReader({ credentials: CREDENTIALS, stage: 'dev', cache, fetchImpl });
+    let result: AtlasView | undefined;
+    const pending = read({ hostnames: HOSTS }).then(view => {
+      result = view;
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(held).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(result).toEqual({ ...cached, stale: true });
+    } finally {
+      gate.resolve(true);
+      await vi.advanceTimersByTimeAsync(0);
+      await pending;
+      vi.useRealTimers();
+    }
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
