@@ -29,7 +29,7 @@ import TextSnippetIcon from '@mui/icons-material/TextSnippetOutlined';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import GridOnIcon from '@mui/icons-material/GridOnOutlined';
 import ArticleIcon from '@mui/icons-material/ArticleOutlined';
-import HtmlIcon from '@mui/icons-material/HtmlOutlined';
+import WebAssetIcon from '@mui/icons-material/WebAssetOutlined';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
 import FolderCopyIcon from '@mui/icons-material/FolderCopyOutlined';
@@ -472,19 +472,19 @@ const SessionSidenavItem: FC<{
         <GridOnIcon /> Excel (.xlsx)
       </MenuItem>
       <MenuItem
-        onClick={handleExportToHtml}
-        className="sidenav-item-menuitem-export-html"
-        data-testid="sidenav-item-menuitem-export-html"
-        disabled={exportToHtml.isPending}
-      >
-        <HtmlIcon /> HTML (.html)
-      </MenuItem>
-      <MenuItem
         onClick={handleDownloadSession}
         className="sidenav-item-menuitem-download"
         data-testid="sidenav-item-menuitem-download"
       >
         <TextSnippetIcon /> Plain text (.txt)
+      </MenuItem>
+      <MenuItem
+        onClick={handleExportToHtml}
+        className="sidenav-item-menuitem-export-html"
+        data-testid="sidenav-item-menuitem-export-html"
+        disabled={exportToHtml.isPending}
+      >
+        <WebAssetIcon /> HTML (.html)
       </MenuItem>
     </MenuSubmenu>
   );
