@@ -46,7 +46,6 @@ export function useCallErrorToast(): void {
 
 export interface ConversationalVoiceCallBarProps {
   currentSessionId: string | null;
-  reasoningModelId?: string;
   isGenerating: boolean;
   compact: boolean;
   text: string;
@@ -55,7 +54,6 @@ export interface ConversationalVoiceCallBarProps {
 
 export const ConversationalVoiceCallBar: React.FC<ConversationalVoiceCallBarProps> = ({
   currentSessionId,
-  reasoningModelId,
   isGenerating,
   compact,
   text,
@@ -69,8 +67,9 @@ export const ConversationalVoiceCallBar: React.FC<ConversationalVoiceCallBarProp
   const setMuted = useConversationalVoiceStore(s => s.setMuted);
   const end = useConversationalVoiceStore(s => s.end);
   const dismissDropped = useConversationalVoiceStore(s => s.dismissDropped);
+  const reasoningModelId = useConversationalVoiceStore(s => s.reasoningModelId);
   const { data: models } = useModelInfo();
-  const { startCall, creditsModal } = useStartVoiceCall(currentSessionId, reasoningModelId);
+  const { startCall, creditsModal } = useStartVoiceCall(currentSessionId);
   const kind = getCallBarKind(phase, dropped);
 
   // Ticks only while live, so reconnecting and dropped hold the time the connection was lost.

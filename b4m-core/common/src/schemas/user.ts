@@ -231,6 +231,7 @@ export const SELF_VIEW_PASSTHROUGH_FIELDS = {
   preferredVoice: true,
   voiceOverrideId: true,
   voiceSystemPromptOverride: true,
+  voiceModelId: true,
   preferredReasoningEffort: true,
   integrationRotation: true,
   preferences: true,

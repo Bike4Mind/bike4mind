@@ -14,7 +14,7 @@ export const HOLD_CREDITS = estimateElevenLabsConversationalCost(MAX_SESSION_SEC
  * Starts a Voice v2 call behind the credits gate, for the start button and the dropped bar's Call
  * again. Render `creditsModal`: startCall opens it instead of calling when the balance is short.
  */
-export function useStartVoiceCall(currentSessionId: string | null, reasoningModelId?: string) {
+export function useStartVoiceCall(currentSessionId: string | null) {
   const navigate = useNavigate();
   const start = useConversationalVoiceStore(s => s.start);
   const enforceCredits = !!useGetSettingsValue('enforceCredits');
@@ -30,8 +30,8 @@ export function useStartVoiceCall(currentSessionId: string | null, reasoningMode
       return;
     }
     void start({
+      // No model: the server answers with the caller's voice model setting, not the chat's model.
       sessionId: currentSessionId ?? undefined,
-      reasoningModelId,
       onSessionResolved: (id, isNew) => {
         // The store (and the live call) survive this route remount.
         if (isNew) navigate({ to: `/notebooks/${id}` });

@@ -29,7 +29,6 @@ const initialState = useConversationalVoiceStore.getState();
 
 const defaults = {
   currentSessionId: 'session-1',
-  reasoningModelId: 'claude-x',
   isGenerating: false,
   compact: false,
   text: '',
@@ -88,8 +87,8 @@ describe('ConversationalVoiceCallBar', () => {
     expect(screen.getByTestId('voice-call-elapsed')).toHaveTextContent(/^Couldn't reconnect$/);
   });
 
-  it('names the model in the orb tooltip', async () => {
-    useConversationalVoiceStore.setState({ phase: 'connected', connectedAt: Date.now() });
+  it('names the model the server chose for the call in the orb tooltip', async () => {
+    useConversationalVoiceStore.setState({ phase: 'connected', connectedAt: Date.now(), reasoningModelId: 'claude-x' });
     renderBar();
     fireEvent.mouseOver(screen.getByTestId('voice-orb').parentElement!);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Voice call with Claude X');
@@ -112,7 +111,7 @@ describe('ConversationalVoiceCallBar', () => {
     expect(end).toHaveBeenCalledTimes(1);
   });
 
-  it('calls again on the same session and model, or dismisses the drop', () => {
+  it('calls again on the same session, leaving the model to the voice setting, or dismisses the drop', () => {
     const start = vi.fn();
     const dismissDropped = vi.fn();
     useConversationalVoiceStore.setState({ phase: 'ended', dropped: true, start, dismissDropped });
@@ -120,7 +119,6 @@ describe('ConversationalVoiceCallBar', () => {
     fireEvent.click(screen.getByTestId('voice-call-again-btn'));
     expect(start).toHaveBeenCalledWith({
       sessionId: 'session-1',
-      reasoningModelId: 'claude-x',
       onSessionResolved: expect.any(Function),
     });
     fireEvent.click(screen.getByTestId('voice-call-dismiss-btn'));

@@ -107,7 +107,6 @@ const baseProps = {
   setIsSessionFileMode: vi.fn(),
   totalFilesCount: 0,
   hasEmbeddingMismatches: false,
-  model: 'gpt-4o',
   filesDropdownOpen: false,
   setFilesDropdownOpen: vi.fn(),
   chatInputValue: '',

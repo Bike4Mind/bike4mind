@@ -925,7 +925,6 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
           attachScopeMode={attachScopeMode}
           setAttachScopeMode={setAttachScopeMode}
           totalFilesCount={totalFilesCount}
-          model={model}
           chatInputValue={chatInputValue}
           setChatInputValue={setChatInputValue}
           setRephraseGlow={setRephraseGlow}

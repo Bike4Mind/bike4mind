@@ -51,7 +51,6 @@ interface SessionToolbarProps {
   attachScopeMode: AttachScopeMode;
   setAttachScopeMode: (mode: AttachScopeMode) => void;
   totalFilesCount: number;
-  model: string;
 
   // Chat input
   chatInputValue: string;
@@ -107,7 +106,6 @@ export function SessionToolbar(props: SessionToolbarProps) {
     attachScopeMode,
     setAttachScopeMode,
     totalFilesCount,
-    model,
     chatInputValue,
     setChatInputValue,
     setRephraseGlow,
@@ -179,7 +177,6 @@ export function SessionToolbar(props: SessionToolbarProps) {
           >
             <ConversationalVoiceCallBar
               currentSessionId={currentSessionId}
-              reasoningModelId={model}
               isGenerating={sendBlockedReason === 'generating'}
               compact={rowCompact || isMobile}
               text={chatInputValue}
@@ -295,7 +292,7 @@ export function SessionToolbar(props: SessionToolbarProps) {
                   Hidden once the composer has text so only the send button shows, and while a
                   prompt is being dictated so only the recording and its confirm button show. */}
               {!callOwnsRow && !recording && (!chatInputValue || chatInputValue.trim() === '') && (
-                <ConversationalVoiceButton currentSessionId={currentSessionId} reasoningModelId={model} />
+                <ConversationalVoiceButton currentSessionId={currentSessionId} />
               )}
               {callOwnsRow ? null : shouldShowStopButton ? (
                 <Tooltip title="Stop Generation">

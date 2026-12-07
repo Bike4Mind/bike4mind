@@ -30,7 +30,9 @@ export const CreateVoiceSessionRequestSchema = z.object({
   reasoningModelId: z
     .string()
     .optional()
-    .describe('Chat model that answers each spoken turn. Defaults to the platform voice default.'),
+    .describe(
+      "Chat model that answers each spoken turn. Defaults to the caller's voice model setting, then the platform voice default."
+    ),
   isReconnect: z
     .boolean()
     .optional()

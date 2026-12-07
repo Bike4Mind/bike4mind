@@ -51,7 +51,6 @@ const VoiceStartButton: React.FC<{ hint: string; onClick: () => void }> = ({ hin
 
 export interface ConversationalVoiceButtonProps {
   currentSessionId: string | null;
-  reasoningModelId?: string;
 }
 
 /**
@@ -64,13 +63,10 @@ export interface ConversationalVoiceButtonProps {
  * remount when a new session redirects /new -> /notebooks/$id - the button on
  * the destination route reads and controls the same live call.
  */
-const ConversationalVoiceButton: React.FC<ConversationalVoiceButtonProps> = ({
-  currentSessionId,
-  reasoningModelId,
-}) => {
+const ConversationalVoiceButton: React.FC<ConversationalVoiceButtonProps> = ({ currentSessionId }) => {
   const enabled = useGetSettingsValue('voiceV2Enabled');
   const phase = useConversationalVoiceStore(s => s.phase);
-  const { needsCredits, startCall, creditsModal } = useStartVoiceCall(currentSessionId, reasoningModelId);
+  const { needsCredits, startCall, creditsModal } = useStartVoiceCall(currentSessionId);
   const hint = needsCredits ? VOICE_HOLD_HINT : VOICE_COST_HINT;
 
   if (!enabled) return null;

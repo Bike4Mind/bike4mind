@@ -957,6 +957,13 @@ export interface IUser extends ICreditHolder {
   voiceSystemPromptOverride?: string | null;
 
   /**
+   * Chat model that answers the user's voice calls, kept apart from the chat's model so a slow
+   * reasoning model picked for typing does not slow every spoken reply. Unset uses the platform
+   * voice default.
+   */
+  voiceModelId?: string | null;
+
+  /**
    * User's preferred reasoning effort level for OpenAI reasoning models (O1, O3, GPT-5 series)
    * 'auto' means the system automatically classifies based on query complexity
    * Falls back to 'auto' if not set
