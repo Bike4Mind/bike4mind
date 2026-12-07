@@ -23,7 +23,7 @@ export const CREDENTIAL_MESSAGES = {
     'This tool needs a Bike4Mind MCP key. Create one under Profile > API Keys, then add the server with it, ' +
     `e.g. for Claude Code: claude mcp add --transport http bike4mind ${baseUrl}/mcp --header "Authorization: Bearer <your key>". ` +
     `See ${MCP_KEY_DOCS_URL}`,
-};
+} as const;
 
 // Query names a client might put a key under. Refused rather than ignored, so a key in a URL is never accepted.
 const URL_KEY_PARAMS = ['api_key', 'apikey', 'key', 'token', 'access_token'];
