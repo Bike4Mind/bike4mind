@@ -17,13 +17,13 @@ export interface FileResponse {
 export interface StatusDataSource {
   /** False where no status site exists: break-glass and external files are never requested. */
   hosted: boolean;
-  /** `path` is the logical file name, for example `summary.json` or `incidents/<id>.json`. */
+  /** `path` is the logical file name, for example `summary.json`, `incidents/<id>.json` or `ecosystem/index.json`. */
   fetchFile(path: string, signal?: AbortSignal): Promise<FileResponse | null>;
   fileUrl(path: string): string;
 }
 
 const LOGICAL_PATH =
-  /^(?:(?:summary|status|incidents|uptime|breakglass|external)\.json|feed\.(?:atom|rss)|incidents\/[a-z0-9]{10}\.json|archive\/\d{4}\.json)$/;
+  /^(?:(?:summary|status|incidents|uptime|breakglass|external)\.json|feed\.(?:atom|rss)|incidents\/[a-z0-9]{10}\.json|archive\/\d{4}\.json|ecosystem\/index\.json|ecosystem\/products\/[a-z][a-z0-9-]{2,40}\.json)$/;
 
 export interface FetchDataSourceOptions {
   /** Where the files live, for example `/api/status`. No trailing slash. */
