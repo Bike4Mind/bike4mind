@@ -13,6 +13,7 @@ import {
   DEFAULT_LAMBDA_ENVIRONMENT,
   isPreviewStage,
   PRODUCTION_STAGES,
+  runsScheduledJobs,
   TEST_DECISION_PROVIDER_ENVIRONMENT,
   TEST_GENERATION_PROVIDER_ENVIRONMENT,
 } from './constants';
@@ -646,6 +647,8 @@ export const web = new sst.aws.Nextjs(
       ...statusOpsSignalsForWeb.permissions,
       ...callableFunctionSourceFetchForWeb.permissions,
       ...callableFunctionRuntimeForCallers.permissions,
+      // Manual-tick stages run the status probes in this Lambda (admin run-checks), so they need the cron's reads.
+      ...(runsScheduledJobs ? [] : statusProbeAccess.permissions),
     ],
     environment: {
       ...mailBodyEnvironment(appFilesBucket),
@@ -658,7 +661,8 @@ export const web = new sst.aws.Nextjs(
       B4M_BUILD_FINGERPRINT: process.env.B4M_BUILD_FINGERPRINT || '',
       IMPERSONATION_TTL_MINUTES: process.env.IMPERSONATION_TTL_MINUTES || '60',
       ...mailStatusEnvironment,
-      // Names only, no grant: admin preview and publish derive the same probed rows as the status tick.
+      // Admin preview and publish derive the same probed rows as the status tick; the read grant is
+      // added only where the tick is manual (see permissions).
       ...statusProbeAccess.environment,
       ...TEST_GENERATION_PROVIDER_ENVIRONMENT,
       ...TEST_DECISION_PROVIDER_ENVIRONMENT,

@@ -37,6 +37,12 @@ describe('protected activity report receipt contract', () => {
       ActivityInsightsReceipt.parse({ ...base, subjectIds: Array(ACTIVITY_INSIGHTS_MAX_SUBJECTS + 1).fill('subject') })
     ).toThrow();
   });
+  it.each(['delivery_pending', 'delivery_accepted'] as const)('requires stored output and provenance for %s', state => {
+    expect(() => ActivityInsightsReceipt.parse({ ...base, state })).toThrow('Delivery requires');
+    expect(() => ActivityInsightsReceipt.parse({ ...base, state, subjectsBound: true })).toThrow('Delivery requires');
+    expect(() => ActivityInsightsReceipt.parse({ ...base, state, result: output })).toThrow('subject provenance');
+    expect(ActivityInsightsReceipt.parse({ ...base, state, subjectsBound: true, result: output }).state).toBe(state);
+  });
 });
 
 describe('activity report person identity boundary', () => {

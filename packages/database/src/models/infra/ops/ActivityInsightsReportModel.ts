@@ -16,7 +16,11 @@ const schema = new mongoose.Schema<Report>(
     reportId: { type: String, required: true },
     ownerToken: { type: String, required: true },
     intentHash: { type: String, required: true },
-    state: { type: String, enum: ['running', 'retryable', 'completed'], required: true },
+    state: {
+      type: String,
+      enum: ['running', 'retryable', 'delivery_pending', 'delivery_accepted', 'completed'],
+      required: true,
+    },
     admissionGeneration: { type: Number, min: 0, max: 2, required: true },
     leaseExpiresAt: { type: Number, required: true },
     subjectsBound: { type: Boolean, required: true },

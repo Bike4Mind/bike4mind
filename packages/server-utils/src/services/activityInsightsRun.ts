@@ -89,8 +89,7 @@ export class ActivityInsightsRun {
     readonly context: PlatformCompletionAccountingContext,
     private readonly runtime: ActivityInsightsRuntime,
     private readonly key: string,
-    private receipt: Receipt,
-    readonly completed: boolean
+    private receipt: Receipt
   ) {}
 
   static async acquire(
@@ -156,8 +155,9 @@ export class ActivityInsightsRun {
       throw new PlatformCompletionAccountingError('manual_recovery_required', callId);
     if (attempt?.state === 'recorded' && !previous?.result)
       throw new PlatformCompletionAccountingError('manual_recovery_required', callId);
+    if (previous?.state === 'delivery_pending') throw new PlatformCompletionAccountingError('manual_recovery_required');
     if (previous?.state === 'completed') {
-      const completed = new ActivityInsightsRun(context, runtime, key, previous, true);
+      const completed = new ActivityInsightsRun(context, runtime, key, previous);
       await completed.assertFinanciallyReady();
       return completed;
     }
@@ -166,7 +166,7 @@ export class ActivityInsightsRun {
       reportId: previous?.reportId ?? new mongoose.Types.ObjectId().toString(),
       ownerToken: randomUUID(),
       intentHash,
-      state: 'running',
+      state: previous?.state === 'delivery_accepted' ? 'delivery_accepted' : 'running',
       subjectsBound: previous?.subjectsBound ?? false,
       subjectIds: previous?.subjectIds ?? [],
       admissionGeneration: generation,
@@ -195,10 +195,12 @@ export class ActivityInsightsRun {
             (existing.result.hasInsights && completedAttempt.usage?.status !== 'ok'))
         )
           throw new PlatformCompletionAccountingError('manual_recovery_required');
-        const completed = new ActivityInsightsRun(context, runtime, key, existing, true);
+        const completed = new ActivityInsightsRun(context, runtime, key, existing);
         await completed.assertFinanciallyReady();
         return completed;
       }
+      if (existing.state === 'delivery_pending')
+        throw new PlatformCompletionAccountingError('manual_recovery_required');
       if (existing.state === 'running' && existing.leaseExpiresAt > Date.now())
         throw new PlatformCompletionAccountingError('execution_in_progress');
       if (existing.admissionGeneration !== generation)
@@ -206,13 +208,13 @@ export class ActivityInsightsRun {
       active = {
         ...existing,
         ownerToken: receipt.ownerToken,
-        state: 'running',
+        state: existing.state === 'delivery_accepted' ? 'delivery_accepted' : 'running',
         leaseExpiresAt: receipt.leaseExpiresAt,
       };
       if (!(await activityInsightsReportRepository.replaceOwned(key, existing.ownerToken, active)))
         throw new PlatformCompletionAccountingError('execution_claim_lost');
     }
-    const run = new ActivityInsightsRun(context, runtime, key, active, false);
+    const run = new ActivityInsightsRun(context, runtime, key, active);
     if (attempt?.state === 'registered' && attempt.leaseExpiresAt.getTime() <= Date.now()) {
       attempt = await platformAttemptRepository.get(callId);
       if (attempt?.state !== 'registered' || attempt.leaseExpiresAt.getTime() > Date.now())
@@ -229,7 +231,12 @@ export class ActivityInsightsRun {
         throw new PlatformCompletionAccountingError('manual_recovery_required', callId);
       await run.replace({ ...active, admissionGeneration: generation + 1 });
     }
+    if (active.state === 'delivery_accepted') await run.complete();
     return run;
+  }
+
+  get completed(): boolean {
+    return this.receipt.state === 'completed';
   }
 
   get callKey(): string {
@@ -332,11 +339,31 @@ export class ActivityInsightsRun {
     await this.replace({ ...this.receipt, state: 'completed' });
   }
 
+  /** An uncertain external effect stays fenced; accepted delivery retries only its finalization. */
+  async deliver(send: () => Promise<void>): Promise<void> {
+    if (this.completed) return;
+    if (this.receipt.state === 'delivery_pending')
+      throw new PlatformCompletionAccountingError('manual_recovery_required');
+    if (this.receipt.state !== 'delivery_accepted') {
+      await this.assertDeliverable();
+      await this.replace({ ...this.receipt, state: 'delivery_pending' });
+      await send();
+      await this.replace({ ...this.receipt, state: 'delivery_accepted' });
+    }
+    await this.complete();
+  }
+
   async retryable(): Promise<void> {
     const stored = await activityInsightsReportRepository.read(this.key);
     if (!stored) return;
     const persisted = receiptSchema.parse(stored);
-    if (persisted.intentHash !== this.receipt.intentHash || persisted.state === 'completed') return;
+    if (
+      persisted.intentHash !== this.receipt.intentHash ||
+      persisted.state === 'completed' ||
+      persisted.state === 'delivery_pending' ||
+      persisted.state === 'delivery_accepted'
+    )
+      return;
     if (persisted.ownerToken !== this.receipt.ownerToken) return;
     await this.replace({ ...persisted, state: 'retryable' });
   }

@@ -225,19 +225,16 @@ export class WeeklyInsightsGenerator {
 
         if (slackWebhookUrl) {
           try {
-            await run.assertDeliverable();
-            const response = await fetch(slackWebhookUrl, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({ text: message }),
+            await run.deliver(async () => {
+              const response = await fetch(slackWebhookUrl, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ text: message }),
+              });
+              if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
             });
-
-            if (!response.ok) {
-              throw new Error(`HTTP error! status: ${response.status}`);
-            }
-            await run.complete();
             logger.log('Weekly Slack report sent successfully');
             return { status: 'success', weekEnd: endDate };
           } catch (error) {

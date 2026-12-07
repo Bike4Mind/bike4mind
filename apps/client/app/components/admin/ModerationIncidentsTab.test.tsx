@@ -10,11 +10,13 @@ const m = vi.hoisted(() => ({
   summary: vi.fn(),
   search: {} as Record<string, unknown>,
   navigate: vi.fn(),
+  currentUser: { isAdmin: true } as { isAdmin: boolean; adminPermissions?: string[] },
 }));
 vi.mock('@client/app/hooks/data/moderationIncidents', () => ({
   useModerationIncidentQueue: m.queue,
   useModerationIncidentSummary: m.summary,
 }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: m.currentUser }) }));
 vi.mock('@tanstack/react-router', () => ({ useSearch: () => m.search, useNavigate: () => m.navigate }));
 vi.mock('./ModerationIncidentDetail', () => ({
   default: (props: { incidentId: string; onBack: () => void }) => (
@@ -87,6 +89,7 @@ const stat = (name: string) => screen.getByTestId(`moderation-incidents-stat-${n
 
 describe('ModerationIncidentsTab', () => {
   beforeEach(() => {
+    m.currentUser = { isAdmin: true };
     vi.clearAllMocks();
     m.search = {};
     m.queue.mockReturnValue(ready(rows));
@@ -356,6 +359,14 @@ describe('ModerationIncidentsTab', () => {
         section: 'security',
         q: setting,
       });
+    });
+
+    it('disables the settings action for a delegate who cannot open Admin settings', () => {
+      m.currentUser = { isAdmin: false, adminPermissions: ['logs:read_restricted'] };
+      m.summary.mockReturnValue(summaryReady(totals({ reviewersConfigured: false })));
+      renderTab();
+      expect(screen.getByTestId('moderation-incidents-no-reviewers-action-btn')).toBeDisabled();
+      expect(screen.getByTestId('moderation-incidents-settings-blocked-action')).toBeInTheDocument();
     });
   });
 });

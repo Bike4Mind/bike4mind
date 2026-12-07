@@ -5,6 +5,8 @@ import {
   Cache,
   ActivityInsightsReport,
   activityInsightsReportRepository,
+  adminSettingsRepository,
+  platformAttemptRepository,
   User,
   CounterLog,
   counterLogRepository,
@@ -15,7 +17,7 @@ import {
 import { ChatModels, ModelBackend, ACTIVITY_INSIGHTS_DELETED_SUBJECT_ID } from '@bike4mind/common';
 import { DELETED_USER_ID } from '@bike4mind/server-utils/dataSubject/placeholder';
 import { generateDailyReport } from '../../../../b4m-core/services/src/countersService/generateReport';
-import { createPlatformProviderCallId } from '@bike4mind/services';
+import { createPlatformProviderCallId, PlatformCompletionAccountingError } from '@bike4mind/services';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
 
 const h = vi.hoisted(() => ({
@@ -234,14 +236,24 @@ describe('activity reports native accounting and delivery', () => {
     expect(usage?.costUsd).toBe(pending?.usage?.costUsd);
     expect(h.slack.mock.calls[0][1].body).toContain('paid insights');
   });
-  it.each(['slack', 'settings'])('retries %s delivery failure without another paid call', async target => {
-    (target === 'slack' ? h.slack : h.settings).mockRejectedValueOnce(new Error('delivery unavailable'));
+  it('retries a pre-send settings failure without another paid call', async () => {
+    h.settings.mockRejectedValueOnce(new Error('delivery unavailable'));
     await expect(run()).rejects.toThrow('delivery unavailable');
     await run();
     expect(h.provider).toHaveBeenCalledOnce();
     expect(h.report).toHaveBeenCalledOnce();
     expect(await UsageEvent.countDocuments()).toBe(1);
     expect(await activityInsightsReportRepository.read(key())).toMatchObject({ state: 'completed' });
+  });
+  it('keeps an uncertain Slack failure pending without another paid call or POST', async () => {
+    h.slack.mockRejectedValueOnce(new Error('delivery unavailable'));
+    await expect(run()).rejects.toThrow('delivery unavailable');
+    await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+    expect(h.slack).toHaveBeenCalledOnce();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.report).toHaveBeenCalledOnce();
+    expect(await UsageEvent.countDocuments()).toBe(1);
+    expect(await activityInsightsReportRepository.read(key())).toMatchObject({ state: 'delivery_pending' });
   });
   it('fences a second invocation while the first owns generated output and settlement', async () => {
     const persist = usageEventRepository.recordPlatform.bind(usageEventRepository);
@@ -394,14 +406,16 @@ describe('activity reports native accounting and delivery', () => {
   it.each([
     ['daily', DailyInsightsGenerator],
     ['weekly', WeeklyInsightsGenerator],
-  ] as const)('makes %s manual delivery recoverable with one provider call', async (_kind, Generator) => {
+  ] as const)('fences uncertain %s manual delivery with one provider call', async (_kind, Generator) => {
     vi.stubEnv('REPORT_EXECUTION_ID', 'manual-report');
     vi.stubEnv('WEEK', '2026-48');
     const generator = new Generator({ stage: 'production', date: '2026-12-02', apiKey: 'test-key' });
     h.slack.mockRejectedValueOnce(new Error('manual Slack down'));
     await expect(generator.run()).rejects.toThrow('manual Slack down');
     h.report.mockRejectedValue(new Error('changed stats must not be queried on saved replay'));
-    await generator.run();
+    await expect(generator.run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+    expect(h.slack).toHaveBeenCalledOnce();
+    expect(await ActivityInsightsReport.findOne().lean()).toMatchObject({ state: 'delivery_pending' });
     expect(h.provider).toHaveBeenCalledOnce();
     expect(await UsageEvent.countDocuments()).toBe(1);
     expect(h.provider.mock.calls[0][0]).toMatchObject({
@@ -635,7 +649,7 @@ describe('subject-aware activity report retention', () => {
 
   it.each([false, true])('never recreates a report erased between read and takeover (lost ACK: %s)', async lostAck => {
     const { bob } = await personalReport();
-    h.slack.mockRejectedValueOnce(new Error('delivery failed'));
+    h.settings.mockRejectedValueOnce(new Error('delivery failed'));
     await expect(run()).rejects.toThrow('delivery failed');
     const read = activityInsightsReportRepository.read.bind(activityInsightsReportRepository);
     let erased = false;
@@ -1195,4 +1209,204 @@ describe('real counter provenance and OpenAI response identity', () => {
     expect(await UsageEvent.countDocuments()).toBe(1);
     expect(await PlatformAttempt.countDocuments()).toBe(1);
   });
+});
+
+describe('durable activity report delivery boundary', () => {
+  const replayFor = (kind: 'scheduled' | 'daily' | 'weekly'): (() => Promise<unknown>) => {
+    if (kind === 'scheduled') return run;
+    vi.stubEnv('REPORT_EXECUTION_ID', `delivery-boundary-${kind}`);
+    vi.stubEnv('WEEK', '2026-48');
+    const Generator = kind === 'daily' ? DailyInsightsGenerator : WeeklyInsightsGenerator;
+    const generator = new Generator({ stage: 'production', date: '2026-12-02', apiKey: 'test-key' });
+    return () => generator.run();
+  };
+
+  it.each(['scheduled', 'daily', 'weekly'] as const)(
+    'does not repost %s Slack acceptance when final completion fails before its write',
+    async kind => {
+      const replay = replayFor(kind);
+      const completionFailure = new Error('final completion unavailable');
+      const replace = activityInsightsReportRepository.replaceOwned.bind(activityInsightsReportRepository);
+      let failed = false;
+      vi.spyOn(activityInsightsReportRepository, 'replaceOwned').mockImplementation(async (...args) => {
+        if (!failed && args[2].state === 'completed') {
+          failed = true;
+          throw completionFailure;
+        }
+        return replace(...args);
+      });
+
+      await expect(replay()).rejects.toBe(completionFailure);
+      expect(h.slack).toHaveBeenCalledOnce();
+      const changedSettings = new Error('Accepted delivery must finalize without reading changed Slack settings');
+      if (kind === 'scheduled') h.settings.mockRejectedValue(changedSettings);
+      else vi.spyOn(adminSettingsRepository, 'getSettingsValue').mockRejectedValue(changedSettings);
+      await replay();
+      if (kind === 'scheduled') expect(h.settings).toHaveBeenCalledOnce();
+      else expect(adminSettingsRepository.getSettingsValue).not.toHaveBeenCalled();
+      // First assert the actual external effect, not just the new receipt field.
+      expect(h.slack).toHaveBeenCalledOnce();
+      expect(h.provider).toHaveBeenCalledOnce();
+      expect(h.report).toHaveBeenCalledOnce();
+      expect(await UsageEvent.countDocuments()).toBe(1);
+      expect(await PlatformAttempt.countDocuments({ state: 'recorded' })).toBe(1);
+      expect(await ActivityInsightsReport.findOne().lean()).toMatchObject({ state: 'completed' });
+    }
+  );
+
+  it.each(['scheduled', 'daily', 'weekly'] as const)(
+    'does not repost %s after a fake accepted Slack side effect loses its acknowledgement',
+    async kind => {
+      const replay = replayFor(kind);
+      const acknowledgementLost = new Error('Slack response lost after acceptance');
+      let acceptedPosts = 0;
+      h.slack.mockImplementationOnce(async () => {
+        acceptedPosts += 1;
+        throw acknowledgementLost;
+      });
+      await expect(replay()).rejects.toBe(acknowledgementLost);
+      let replayError: unknown;
+      try {
+        await replay();
+      } catch (error) {
+        replayError = error;
+      }
+      // On original production this is two actual POST invocations, before receipt assertions.
+      expect(h.slack).toHaveBeenCalledOnce();
+      expect(acceptedPosts).toBe(1);
+      expect(h.provider).toHaveBeenCalledOnce();
+      expect(await UsageEvent.countDocuments()).toBe(1);
+      expect(replayError).toMatchObject({ reason: 'manual_recovery_required' });
+      expect(await ActivityInsightsReport.findOne().lean()).toMatchObject({ state: 'delivery_pending' });
+    }
+  );
+
+  it('does not send when the durable pre-send claim fails before its write, and safely retries that no-send case', async () => {
+    const failure = new Error('delivery claim not written');
+    const replace = activityInsightsReportRepository.replaceOwned.bind(activityInsightsReportRepository);
+    let failed = false;
+    vi.spyOn(activityInsightsReportRepository, 'replaceOwned').mockImplementation(async (...args) => {
+      if (!failed && String(args[2].state) === 'delivery_pending') {
+        failed = true;
+        throw failure;
+      }
+      return replace(...args);
+    });
+    await expect(run()).rejects.toBe(failure);
+    expect(h.slack).not.toHaveBeenCalled();
+    await run();
+    expect(h.slack).toHaveBeenCalledOnce();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(await UsageEvent.countDocuments()).toBe(1);
+  });
+
+  it('does not send after an applied pre-send claim loses its acknowledgement, even after lease expiry', async () => {
+    const failure = new Error('delivery claim acknowledgement lost');
+    const replace = activityInsightsReportRepository.replaceOwned.bind(activityInsightsReportRepository);
+    let lost = false;
+    vi.spyOn(activityInsightsReportRepository, 'replaceOwned').mockImplementation(async (...args) => {
+      const changed = await replace(...args);
+      if (!lost && String(args[2].state) === 'delivery_pending') {
+        lost = true;
+        throw failure;
+      }
+      return changed;
+    });
+    await expect(run()).rejects.toBe(failure);
+    expect(h.slack).not.toHaveBeenCalled();
+    await ActivityInsightsReport.updateOne({ key: key() }, { $set: { leaseExpiresAt: Date.now() - 1 } });
+    await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+    expect(h.slack).not.toHaveBeenCalled();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(await UsageEvent.countDocuments()).toBe(1);
+  });
+
+  it('recognizes an applied accepted-delivery write with a lost acknowledgement and only finalizes on replay', async () => {
+    const failure = new Error('accepted-delivery acknowledgement lost');
+    const replace = activityInsightsReportRepository.replaceOwned.bind(activityInsightsReportRepository);
+    let lost = false;
+    vi.spyOn(activityInsightsReportRepository, 'replaceOwned').mockImplementation(async (...args) => {
+      const changed = await replace(...args);
+      if (!lost && String(args[2].state) === 'delivery_accepted') {
+        lost = true;
+        throw failure;
+      }
+      return changed;
+    });
+    await expect(run()).rejects.toBe(failure);
+    await run();
+    expect(h.slack).toHaveBeenCalledOnce();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(await UsageEvent.countDocuments()).toBe(1);
+    expect(await ActivityInsightsReport.findOne().lean()).toMatchObject({ state: 'completed' });
+  });
+
+  it('preserves a fatal financial error after acceptance and retries only finalization', async () => {
+    const financialFailure = new PlatformCompletionAccountingError('settlement_failed');
+    h.slack.mockImplementationOnce(async () => {
+      vi.spyOn(platformAttemptRepository, 'get').mockRejectedValueOnce(financialFailure);
+      return { ok: true, status: 200 };
+    });
+    await expect(run()).rejects.toBe(financialFailure);
+    expect(h.slack).toHaveBeenCalledOnce();
+    expect(await activityInsightsReportRepository.read(key())).toMatchObject({ state: 'delivery_accepted' });
+    await run();
+    expect(h.slack).toHaveBeenCalledOnce();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(await UsageEvent.countDocuments()).toBe(1);
+    expect(await ActivityInsightsReport.findOne().lean()).toMatchObject({ state: 'completed' });
+  });
+
+  it('erases accepted report data without recreating its artifact or replaying its recorded paid work', async () => {
+    const { bob } = await personalReport();
+    const completionFailure = new Error('completion before erasure unavailable');
+    const replace = activityInsightsReportRepository.replaceOwned.bind(activityInsightsReportRepository);
+    let failed = false;
+    vi.spyOn(activityInsightsReportRepository, 'replaceOwned').mockImplementation(async (...args) => {
+      if (!failed && args[2].state === 'completed') {
+        failed = true;
+        throw completionFailure;
+      }
+      return replace(...args);
+    });
+    await expect(run()).rejects.toBe(completionFailure);
+    expect(await activityInsightsReportRepository.read(key())).toMatchObject({ state: 'delivery_accepted' });
+    await eraseReportSubject(bob);
+    expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+    await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+    expect(h.slack).toHaveBeenCalledOnce();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.report).toHaveBeenCalledOnce();
+    expect(await UsageEvent.countDocuments()).toBe(1);
+    expect(await ActivityInsightsReport.countDocuments()).toBe(0);
+    expect(await Cache.countDocuments()).toBe(0);
+  });
+
+  it.each(['delivery_pending', 'delivery_accepted'] as const)(
+    'preserves %s when a fresh claim loses to an existing receipt',
+    async state => {
+      const owned = await ActivityInsightsRun.acquire(intent, runtime());
+      await owned.bindSubjects([]);
+      await owned.saveFallback({ message: 'base report', displayDate: '2026-12-02', hasInsights: false });
+      const stored = await activityInsightsReportRepository.read(key());
+      if (!stored) throw new Error('Expected the existing report fixture');
+      expect(await activityInsightsReportRepository.replaceOwned(key(), stored.ownerToken, { ...stored, state })).toBe(
+        true
+      );
+      vi.spyOn(activityInsightsReportRepository, 'read').mockResolvedValueOnce(null);
+      if (state === 'delivery_pending') {
+        await expect(ActivityInsightsRun.acquire(intent, runtime())).rejects.toMatchObject({
+          reason: 'manual_recovery_required',
+        });
+        expect(await activityInsightsReportRepository.read(key())).toMatchObject({ state });
+      } else {
+        const recovered = await ActivityInsightsRun.acquire(intent, runtime());
+        expect(recovered.completed).toBe(true);
+        expect(await activityInsightsReportRepository.read(key())).toMatchObject({ state: 'completed' });
+      }
+      expect(h.provider).not.toHaveBeenCalled();
+      expect(h.slack).not.toHaveBeenCalled();
+      expect(await UsageEvent.countDocuments()).toBe(0);
+    }
+  );
 });

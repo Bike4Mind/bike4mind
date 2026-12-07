@@ -25,7 +25,7 @@ export const ActivityInsightsReceipt = z
     reportId: z.string().regex(/^[a-f\d]{24}$/),
     ownerToken: z.string().min(1),
     intentHash: z.string().length(64),
-    state: z.enum(['running', 'retryable', 'completed']),
+    state: z.enum(['running', 'retryable', 'delivery_pending', 'delivery_accepted', 'completed']),
     admissionGeneration: z.number().int().min(0).max(2).default(0),
     leaseExpiresAt: z.number().finite(),
     subjectsBound: z.boolean().default(false),
@@ -36,6 +36,15 @@ export const ActivityInsightsReceipt = z
   .refine(receipt => !receipt.result || receipt.subjectsBound, {
     message: 'Report subject provenance must be bound before storing output',
     path: ['result'],
-  });
+  })
+  .refine(
+    receipt =>
+      (receipt.state !== 'delivery_pending' && receipt.state !== 'delivery_accepted') ||
+      (receipt.subjectsBound && receipt.result !== undefined),
+    {
+      message: 'Delivery requires a stored report with bound subject provenance',
+      path: ['state'],
+    }
+  );
 export type IActivityInsightsResult = z.infer<typeof ActivityInsightsResult>;
 export type IActivityInsightsReceipt = z.infer<typeof ActivityInsightsReceipt>;

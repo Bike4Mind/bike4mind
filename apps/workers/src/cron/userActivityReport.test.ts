@@ -18,6 +18,9 @@ const h = vi.hoisted(() => ({
     saveFallback: vi.fn(),
     retryable: vi.fn(),
     complete: vi.fn(),
+    deliver: vi.fn(async (send: () => Promise<void>) => {
+      await send();
+    }),
   },
 }));
 
@@ -117,7 +120,7 @@ describe('weekly user activity report handler', () => {
     });
   });
 
-  it('rejects when the Slack post fails so the schedule retries', async () => {
+  it('propagates a Slack transport failure', async () => {
     h.fetch.mockRejectedValue(new Error('webhook down'));
 
     await expect(
