@@ -38,6 +38,7 @@ object HostCapability {
     const val SKILLS = "skills"
     const val FOLDER_CREATE = "folderCreate"
     const val HISTORY = "history"
+    const val BACKGROUND_CONTROL = "backgroundControl"
 }
 
 /** The error codes a host answers with. */
