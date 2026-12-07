@@ -115,6 +115,7 @@ jobs:
           if [ -n "$changes" ]; then
             echo "Regenerating the host protocol changed the tree (modified or untracked files):" >&2
             echo "$changes" >&2
+            echo "Run 'make -C apps/ios generate-host-protocol' and commit the result." >&2
             exit 1
           fi
 
