@@ -440,6 +440,96 @@ describe('ChatService waking an Orchestrate parent', () => {
       expect(await wakes(parent.id)).toHaveLength(1);
     });
 
+    it("wakes the parent for an agent archived while its task waited on the user's decision", async () => {
+      const parent = await orchestrator();
+      const child = await store.create('test-model', {
+        origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'task stuck' },
+        workerSelection: { role: 'implementation', effectiveModel: 'test-model', source: 'override', rootRunId: 'run' },
+        workerTask: {
+          version: 1,
+          contract: {
+            version: 1,
+            outcome: 'Bounded task',
+            rationale: 'Focused scope',
+            role: 'implementation',
+            paths: [],
+            contextReferences: [],
+            ownedChanges: [],
+            coordinationConstraints: [],
+            nonGoals: [],
+            acceptanceCriteria: ['Observed result'],
+            verification: [],
+            assumptions: [],
+            escalationConditions: [],
+          },
+          automaticUpgrades: 0,
+          resolvedDecisions: [],
+          attempts: [{ id: 'attempt', model: 'test-model', startedAt: '2026-11-30', trigger: 'initial' }],
+          state: {
+            status: 'blocked',
+            reason: 'Needs a call',
+            evidence: ['Two ways to go'],
+            decision: {
+              id: 'd1',
+              askedAt: '2026-12-01',
+              question: {
+                question: 'Which way?',
+                header: 'Way',
+                options: [
+                  { label: 'Left', description: 'Go left.' },
+                  { label: 'Right', description: 'Go right.' },
+                ],
+              },
+            },
+          },
+        },
+      });
+      expect(await service.listTaskDecisions()).toHaveLength(1);
+
+      await service.setSessionArchived(child.id, true);
+
+      const [note] = await archivedNotes(parent.id);
+      expect(note.content).toContain('it was waiting on the user when archived');
+      expect(await service.listTaskDecisions()).toHaveLength(0);
+      const [wake] = await vi.waitUntil(async () => {
+        const found = await wakes(parent.id);
+        return found.length > 0 ? found : undefined;
+      }, WAIT);
+      expect(wake.automatic).toMatchObject({ kind: 'agents-settled', sessionIds: [child.id] });
+
+      await service.setSessionArchived(child.id, false);
+      expect(await service.listTaskDecisions()).toHaveLength(1);
+    });
+
+    it('tells the parent of each finished agent the bulk archive put away', async () => {
+      const { parent, agentId } = await parentAfterFirstWake();
+
+      await service.archiveFinishedChildren(parent.id, [agentId], store.scopeKey());
+
+      await vi.waitUntil(async () => (await archivedNotes(parent.id)).length === 1, WAIT);
+      await vi.waitUntil(async () => (await wakes(parent.id)).length === 2, WAIT);
+    });
+
+    it('keeps the queued report of an agent archived while its busy parent had not read it', async () => {
+      const parent = await orchestrator();
+      await service.send(parent.id, 'go');
+      callTools(await nthStreamOf('go', 1), spawnTools('a', 1));
+      const stillRunning = await nthStreamOf('go', 2);
+      const agentId = await childId('a-0');
+      reply(await nthStreamOf('task a-0', 1), 'did a-0');
+      await idle(agentId);
+
+      await service.setSessionArchived(agentId, true);
+      reply(stillRunning, 'Started it.');
+
+      await vi.waitUntil(async () => (await reports(parent.id, 'a-0')).length === 2, WAIT);
+      const [wake] = await vi.waitUntil(async () => {
+        const found = await wakes(parent.id);
+        return found.length > 0 ? found : undefined;
+      }, WAIT);
+      expect(wake.content).toContain('Its last reply began: "did a-0"');
+    });
+
     it('reports a turn the user typed in an agent, and wakes the parent for it', async () => {
       const { parent, agentId } = await parentAfterFirstWake();
 

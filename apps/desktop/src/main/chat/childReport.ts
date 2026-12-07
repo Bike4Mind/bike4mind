@@ -84,6 +84,12 @@ export async function childReportDetails(child: ChatSession): Promise<ChildRepor
   return { ...(branch ? { branch } : {}), ...(headSha ? { headSha } : {}) };
 }
 
+const LAST_STATE_TEXT: Record<ArchivedChild['lastState'], string> = {
+  finished: 'it was not waiting on the user',
+  waiting: 'it was waiting on the user when archived',
+  running: 'it was still running when archived',
+};
+
 /** What the parent is told about a child the user archived; see archivedChildNotice. */
 export type ArchivedChild = {
   id: string;
@@ -93,7 +99,8 @@ export type ArchivedChild = {
   /** Its own worktree's branch; absent when it shared its parent's folder. */
   branch?: string;
   pullRequest?: { url: string; state?: string; reviewer?: boolean };
-  waitingOnUser: boolean;
+  /** What it was doing when archived; see ChatService.childArchiveStatus. */
+  lastState: 'finished' | 'running' | 'waiting';
   /** A device-local child reporting to a hosted parent: its title and refs stay on the device. */
   withheld: boolean;
 };
@@ -108,23 +115,27 @@ export function archivedChildNotice(child: ArchivedChild): { content: string; di
   const named = child.name ? `${child.name} - ` : '';
   if (child.withheld) {
     return {
-      content: `[App notice: the user archived a device-local session you started (${named}${child.id}). It will not report again.]`,
+      content: `[App notice: the user archived a device-local session you started (${named}${child.id}).]`,
       display: 'The user archived a device-local session you started.',
     };
   }
   const facts = [
-    child.branch ? `branch ${child.branch}` : 'no branch of its own',
+    child.branch ? `branch ${JSON.stringify(child.branch)}` : 'no branch of its own',
     child.pullRequest
       ? `pull request ${child.pullRequest.url}${child.pullRequest.reviewer ? ' (reviewed, not authored)' : ''}` +
         (child.pullRequest.state ? `, ${child.pullRequest.state.toLowerCase()}` : '')
       : 'no pull request',
-    child.waitingOnUser ? 'it was waiting on the user when archived' : 'it was not waiting on the user',
+    LAST_STATE_TEXT[child.lastState],
   ];
+  const after =
+    child.lastState === 'running'
+      ? 'The turn it was running may still report here when it ends; after that it runs no more unless they restore it.'
+      : 'It will not report again unless they restore it.';
   const title = JSON.stringify(child.title);
   return {
     content:
       `[App notice: the user archived the session you started, ${named}${title} (${child.id}). ` +
-      `It will not report again unless they restore it. Its last known state: ${facts.join('; ')}. ` +
+      `${after} Its last known state: ${facts.join('; ')}. ` +
       'Do not send it more work; plan the next step without it.]',
     display: `The user archived ${title}, a session you started.`,
   };

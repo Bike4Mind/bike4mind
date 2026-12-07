@@ -220,6 +220,7 @@ import type { ComposerDraftStore } from './ComposerDraftStore';
 import type { SidebarSectionStore } from './SidebarSectionStore';
 import { childOutcomeDisplay, classifyChildOutcome } from './childOutcome';
 import {
+  type ArchivedChild,
   archivedChildNotice,
   childReplyBlock,
   childReportDetails,
@@ -1589,7 +1590,7 @@ export class ChatService {
   async setSessionArchived(sessionId: string, archived: boolean): Promise<ChatSessionSummary | null> {
     // Read before the cleanup below clears the live state it is read from.
     const before = archived ? await this.deps.store.get(sessionId) : null;
-    const waitingOnUser = !!before && this.childArchiveStatus(before) === 'waiting';
+    const lastState = before ? this.childArchiveStatus(before) : 'finished';
     if (archived) this.archiveCleanup(sessionId);
     const updated = await this.deps.store.setArchived(sessionId, archived);
     if (updated && archived) {
@@ -1598,15 +1599,17 @@ export class ChatService {
       this.dropHeldFrom(sessionId);
       await this.announceSuggestions(sessionId);
       // Only a session that was live: archiving one already archived tells its parent nothing new.
-      if (before && !before.archived) await this.tellParentArchived(sessionId, waitingOnUser);
+      if (before && !before.archived) await this.tellParentArchived(sessionId, lastState);
     }
+    // Restores the decision card archiving put away; see archiveCleanup.
+    if (updated && !archived) this.syncTaskDecision(updated, this.deps.store.scopeKey());
     return this.liveSummary(updated);
   }
 
-  private async tellParentArchived(sessionId: string, waitingOnUser: boolean): Promise<void> {
+  private async tellParentArchived(sessionId: string, lastState: ArchivedChild['lastState']): Promise<void> {
     try {
       const child = await this.deps.store.get(sessionId);
-      if (child) await this.reportArchivedAgent(child, waitingOnUser);
+      if (child) await this.reportArchivedAgent(child, lastState);
     } catch (error) {
       this.deps.logger.warn(`CHAT: could not tell the parent of ${sessionId} it was archived: ${String(error)}`);
     }
@@ -1645,7 +1648,7 @@ export class ChatService {
       await this.announceSuggestions(id);
       this.emitSummary(updated);
       // Checked 'finished' above, so none of these was waiting on the user.
-      await this.tellParentArchived(id, false);
+      await this.tellParentArchived(id, 'finished');
     }
   }
 
@@ -1658,6 +1661,11 @@ export class ChatService {
     // Its tabs are live renderer processes; nothing is lost, since tabs never outlive the app either.
     void this.deps.browser?.closeSession(sessionId).catch(() => undefined);
     this.deps.sessionClosed?.(sessionId);
+    // An archived worker's question no longer waits on the user, nor holds its parent's wake
+    // (agentRunningNow); unarchiving it re-reads the task and asks again.
+    if (this.decisionIndex.delete(sessionId)) this.announceTaskDecisions();
+    const waitingScope = this.waitingTasks.get(sessionId);
+    if (waitingScope !== undefined) this.setTaskWaiting(sessionId, false, waitingScope);
   }
 
   listModels(force: boolean | 'local' = false): Promise<ChatModelCatalog> {
@@ -9030,7 +9038,7 @@ export class ChatService {
     this.agentsSettling.set(sessionId, { parentId, settling });
     try {
       const child = await this.deps.store.get(sessionId);
-      if (!child || child.archived || !this.childIdle(child)) return;
+      if (!child || !this.childIdle(child)) return;
       this.emitSummary(summarizeSession(child));
       await this.reportSettledAgent(parentId, child, localOnly, ATTENDED_CHILD_TURN_NOTE);
     } finally {
@@ -9050,9 +9058,11 @@ export class ChatService {
    * count it toward the parent's next wake. Without this a parent waiting on that child would
    * never be woken, since an archived child ends no more turns.
    *
-   * `waitingOnUser` is read by the caller before the archive cleared the child's live state.
+   * `lastState` is read by the caller before the archive cleared the child's live state. A child
+   * archived mid-turn still reports that turn when it ends (settleSpawnedTurn), so it is not
+   * counted toward the wake here.
    */
-  private async reportArchivedAgent(child: ChatSession, waitingOnUser: boolean): Promise<void> {
+  private async reportArchivedAgent(child: ChatSession, lastState: ArchivedChild['lastState']): Promise<void> {
     const parentId = child.origin?.parentSessionId;
     if (!parentId || !isAgentSession(child)) return;
     const parent = await this.deps.store.get(parentId);
@@ -9077,13 +9087,15 @@ export class ChatService {
             },
           }
         : {}),
-      waitingOnUser,
+      lastState,
       withheld,
     });
-    await this.deliverChildReport(parentId, { localOnly: false, childId: child.id, ...notice });
+    await this.deliverChildReport(parentId, { localOnly: false, childId: child.id, kind: 'archived', ...notice });
+    // A report of its last turn still waiting to wake the parent says more than "archived" does.
+    if (lastState === 'running' || this.agentWakes.hasPendingFor(parentId, child.id)) return;
     await this.recordAgentSettled(parentId, {
       sessionId: child.id,
-      title: child.title,
+      title: withheld ? 'a device-local session' : child.title,
       ...(name ? { name } : {}),
       outcome: classifyChildOutcome(child),
       lastReply: null,
@@ -9290,8 +9302,9 @@ export class ChatService {
   private async deliverChildReport(parentSessionId: string, report: ChildReport): Promise<void> {
     // A newer report from the same child supersedes one still queued, so a child that ends
     // several turns while its parent is busy lands once, with its latest state.
+    // An archived note only adds to a queued report, whose reply and task result it does not carry.
     const queued = (this.childReports.get(parentSessionId) ?? []).filter(
-      entry => !report.childId || entry.childId !== report.childId
+      entry => !report.childId || report.kind === 'archived' || entry.childId !== report.childId
     );
     queued.push(report);
     this.childReports.set(parentSessionId, queued);
@@ -11730,8 +11743,11 @@ type ChildReport = {
   localOnly?: boolean;
   /** The reporting child, so a newer report from it replaces an older one still queued. */
   childId?: string;
-  /** 'waiting' for a child blocked on the user; dropped from the queue once it moves on. */
-  kind?: 'waiting';
+  /**
+   * 'waiting' for a child blocked on the user, dropped from the queue once it moves on;
+   * 'archived' for one the user archived, which never supersedes a report still queued.
+   */
+  kind?: 'waiting' | 'archived';
   content: string;
   display: string;
   /** The thread card's data; becomes ChatMessage.childReport unless the report is withheld. */

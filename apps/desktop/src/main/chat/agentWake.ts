@@ -57,6 +57,10 @@ export class AgentWakeLedger {
     this.pending.set(parentId, batch);
   }
 
+  hasPendingFor(parentId: string, sessionId: string): boolean {
+    return this.pending.get(parentId)?.has(sessionId) ?? false;
+  }
+
   hasPending(parentId: string): boolean {
     return (this.pending.get(parentId)?.size ?? 0) > 0;
   }

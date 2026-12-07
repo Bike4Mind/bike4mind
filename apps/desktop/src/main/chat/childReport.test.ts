@@ -108,7 +108,7 @@ describe('childReportDetails', () => {
 });
 
 describe('archivedChildNotice', () => {
-  const base = { id: 'c1', title: 'Fix login', waitingOnUser: false, withheld: false };
+  const base = { id: 'c1', title: 'Fix login', lastState: 'finished' as const, withheld: false };
 
   it('states the branch, the pull request and whether the child was waiting on the user', () => {
     const { content, display } = archivedChildNotice({
@@ -116,11 +116,11 @@ describe('archivedChildNotice', () => {
       name: 'Elowen',
       branch: 'fix/login',
       pullRequest: { url: 'https://github.com/o/r/pull/7', state: 'MERGED' },
-      waitingOnUser: true,
+      lastState: 'waiting',
     });
     expect(content).toContain('Elowen - "Fix login" (c1)');
     expect(content).toContain(
-      'branch fix/login; pull request https://github.com/o/r/pull/7, merged; it was waiting on the user when archived'
+      'branch "fix/login"; pull request https://github.com/o/r/pull/7, merged; it was waiting on the user when archived'
     );
     expect(display).toBe('The user archived "Fix login", a session you started.');
   });
@@ -130,6 +130,13 @@ describe('archivedChildNotice', () => {
     expect(
       archivedChildNotice({ ...base, pullRequest: { url: 'https://github.com/o/r/pull/8', reviewer: true } }).content
     ).toContain('pull request https://github.com/o/r/pull/8 (reviewed, not authored);');
+  });
+
+  it('says a child archived mid-turn may still report that turn', () => {
+    const { content } = archivedChildNotice({ ...base, lastState: 'running' });
+    expect(content).toContain('it was still running when archived');
+    expect(content).toContain('may still report here when it ends');
+    expect(content).not.toContain('It will not report again');
   });
 
   it("keeps a device-local child's title and refs from a hosted parent", () => {
