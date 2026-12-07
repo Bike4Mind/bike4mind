@@ -774,7 +774,7 @@ export interface SpawnSuggestionHost {
 export interface ApprovalPrompt {
   /** Shown to the user verbatim. */
   detail: string;
-  /** The shell scan verified a local read confined to skill folders in the session’s catalog. */
+  /** The shell scan verified a local read confined to skill folders in the session's catalog. */
   catalogSkillRead?: true;
   /**
    * The model's own few words on what a shell command does, shown beside `detail`. Display

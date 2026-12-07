@@ -60,10 +60,10 @@ The Team Up gear requires another account with a verified email to have read acc
 
 **From the Project:**
 1. Open your project
-2. Go to the **Sessions** tab
-3. Click **Add Sessions**
+2. Go to the **Notebooks** tab
+3. Click **Add Notebooks**
 4. Search and select notebooks to add
-5. Click **Add Selected**
+5. Click the add button, which shows how many you selected (for example **Add 2 items**)
 
 **From a Notebook:**
 1. Open the notebook's menu
@@ -72,10 +72,10 @@ The Team Up gear requires another account with a verified email to have read acc
 
 ### Removing Notebooks
 
-1. In the project's Sessions tab
-2. Find the notebook you want to remove
-3. Click the remove icon
-4. Confirm removal
+1. In the project's **Notebooks** tab, find the notebook you want to remove
+2. Open its **More** menu
+3. Select **Remove from project**
+4. Click **Remove** to confirm
 
 > **Note:** Removing a notebook from a project doesn't delete it. The notebook remains in your library.
 

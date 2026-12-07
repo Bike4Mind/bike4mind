@@ -10,6 +10,7 @@ import { sandboxedHome } from '../../../vitest.tempRoot';
 import { ChatService, type ChatServiceDeps } from './ChatService';
 import { MessageQueue } from './MessageQueue';
 import { SessionStore } from './SessionStore';
+import { PermissionRuleSet, compileRule, parseRule } from './permissions/rules';
 import { ProjectTrustStore } from './skills/ProjectTrustStore';
 import { remoteSkillsKey } from './skills/accountSkills';
 import { SkillCatalog, type RemoteSkills } from './skills/SkillCatalog';
@@ -52,6 +53,7 @@ describe('ChatService and skills', () => {
   let project: string;
   let catalog: SkillCatalog;
   let queue: MessageQueue;
+  let permissionRules: PermissionRuleSet;
   /** Mutated per test: the service holds this object, so a test can shrink a budget before it runs. */
   const turnLimits: NonNullable<ChatServiceDeps['turnLimits']> = {};
 
@@ -116,6 +118,7 @@ describe('ChatService and skills', () => {
     });
     post = calls;
     queue = new MessageQueue(() => undefined);
+    permissionRules = new PermissionRuleSet([]);
     service = new ChatService({
       store: new SessionStore(join(base, 'sessions'), 'test-model'),
       access: { list: async () => [] } as unknown as AccessStore,
@@ -132,6 +135,11 @@ describe('ChatService and skills', () => {
       uncoverablePaths: [join(sandboxedHome(), '.claude')],
       queue,
       approvals: new ApprovalGate(),
+      permissions: {
+        rulesFor: async () => permissionRules,
+        rememberAllows: async () => undefined,
+        invalidate: () => undefined,
+      },
       turnLimits,
       emit: event => emitted.push(event),
     });
@@ -172,7 +180,7 @@ describe('ChatService and skills', () => {
     ((body.options as { tools: { toolSchema: { name: string } }[] }).tools ?? []).map(entry => entry.toolSchema.name);
 
   const reviewDir = '~/.claude/skills/review';
-  it.each([
+  it.each<{ command: string; asks: boolean; trustedProject?: boolean; askRule?: string }>([
     { command: `cat ${reviewDir}/SKILL.md`, asks: false },
     { command: `ls -la ${reviewDir}; cat ${reviewDir}/SKILL.md`, asks: false },
     { command: `cat ${reviewDir}/SKILL.md; ls ${reviewDir}/`, asks: false },
@@ -181,8 +189,24 @@ describe('ChatService and skills', () => {
     { command: `sed -n '1,4p' ${reviewDir}/SKILL.md`, asks: false },
     { command: `cat ${reviewDir}/SKILL.md; ls ~/.claude/`, asks: true },
     { command: `cat ${reviewDir}/SKILL.md > ${reviewDir}/copy.md`, asks: true },
-  ])('applies the approval policy to $command', async ({ command, asks }) => {
+    { command: `cat ${reviewDir}/*`, asks: true },
+    { command: 'cat .claude/skills/ship-it/SKILL.md', asks: true, trustedProject: true },
+    { command: `cat ${reviewDir}/SKILL.md`, asks: true, askRule: 'Bash(cat:*)' },
+  ])('applies the approval policy to $command', async ({ command, asks, trustedProject, askRule }) => {
     await skill(sandboxedHome(), 'review', ['---', 'description: Review the patch.', '---', 'Read the diff first.']);
+    if (trustedProject) await catalog.setTrusted(project, true);
+    if (askRule) {
+      const parsed = parseRule(askRule, { native: true });
+      if (!parsed.ok) throw new Error(parsed.reason);
+      const rule = compileRule(
+        parsed.rule,
+        'ask',
+        { id: 'cc-user', label: 'Claude Code user', path: join(sandboxedHome(), '.claude/settings.json') },
+        { home: sandboxedHome(), root: project, cwd: project }
+      );
+      if (!rule) throw new Error('The test ask rule could not be compiled.');
+      permissionRules = new PermissionRuleSet([rule]);
+    }
     const id = await session();
     await service.setApprovalMode(id, 'ask');
     await service.send(id, 'go');

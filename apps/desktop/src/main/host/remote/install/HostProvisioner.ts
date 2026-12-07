@@ -18,7 +18,7 @@ import { HostNeedsUserError, initializeHost, withTimeout, type ClientIdentity } 
 import { HostArtifactRuntimeMissingError, type HostArtifact } from './hostArtifact';
 import type { HostInstallDriver } from './hostInstallDriver';
 import { HostInstallError } from './HostInstaller';
-import { installBlocker, type HostProbe } from './hostProbe';
+import type { HostProbe } from './hostProbe';
 
 /**
  * Where a host is installed to: the target its driver reaches it through (an SSH alias, or the
@@ -27,8 +27,8 @@ import { installBlocker, type HostProbe } from './hostProbe';
  */
 export type HostInstallTarget = { alias: string; installConsent: boolean; installWhenAbsent?: boolean };
 
-export type HostProvisionerOptions = {
-  installer: HostInstallDriver;
+export type HostProvisionerOptions<Probe extends HostProbe = HostProbe> = {
+  installer: HostInstallDriver<Probe>;
   /** This Desktop's copy of the host program; rejects when it has none it can use. */
   artifact(): Promise<HostArtifact>;
   /** This Desktop's version: the one it installs and connects to. */
@@ -119,13 +119,13 @@ const otherDaemonRuns = (probe: HostProbe, target: string, userAsked: boolean): 
  * Calls for one host run one at a time, so a connection attempt waits for an install in flight
  * rather than racing it; a second Desktop is kept out by the installer's remote lock.
  */
-export class HostProvisioner {
+export class HostProvisioner<Probe extends HostProbe = HostProbe> {
   /** Hosts checked at this version since they were last installed or updated by this run. */
   private readonly ready = new Set<string>();
   private readonly queues = new Map<string, Promise<void>>();
   private attempts = 0;
 
-  constructor(private readonly options: HostProvisionerOptions) {}
+  constructor(private readonly options: HostProvisionerOptions<Probe>) {}
 
   /**
    * Called by the host's connector before it opens a connection through `alias`, outside the
@@ -164,7 +164,7 @@ export class HostProvisioner {
   private async check(hostId: string, alias: string): Promise<void> {
     if (this.ready.has(hostId)) return;
     const { installer, version } = this.options;
-    let probe: HostProbe;
+    let probe: Probe;
     try {
       probe = await installer.probe(alias);
     } catch (error) {
@@ -178,9 +178,9 @@ export class HostProvisioner {
       this.ready.add(hostId);
       return;
     }
-    // The blocker judges the Node.js the login shell finds now, which only an install uses; the
-    // launcher and a daemon it started run the Node.js written into the launcher at install time.
-    const blocker = this.blockerFor(probe, alias);
+    // The blocker judges what an install would need now; the launcher and a daemon it started run
+    // on what was installed then.
+    const blocker = this.options.installer.installBlocker(probe, alias);
     const blocking = blocker && asConnectFailure(blocker);
     if (probe.launcher.state === 'absent') {
       if (this.options.hosts.installTarget(hostId)?.installWhenAbsent === true) {
@@ -211,7 +211,7 @@ export class HostProvisioner {
   }
 
   /** An update nobody asked for: no daemon runs and the user agreed to installs. Null when it worked. */
-  private async installQuietly(hostId: string, alias: string, probe: HostProbe): Promise<HostInstallFailure | null> {
+  private async installQuietly(hostId: string, alias: string, probe: Probe): Promise<HostInstallFailure | null> {
     const emit = this.emitter(hostId, 'app', probe.launcher.state === 'absent' ? 'install' : 'update');
     try {
       emit({ phase: 'preparing' });
@@ -250,9 +250,9 @@ export class HostProvisioner {
       // What the launcher serves once the daemon is restarted: its own version when that is kept.
       const kept = launcherOk && probe.launcher.state === 'works' ? probe.launcher.version : version;
       const restart = otherDaemonRuns(probe, kept, userAsked);
-      // Only an install needs the login shell's Node.js; nothing has changed yet, so the host
-      // stays usable on the build it has.
-      const blocker = launcherOk ? null : this.blockerFor(probe, alias);
+      // Only an install meets the blocker; nothing has changed yet, so the host stays usable on
+      // the build it has.
+      const blocker = launcherOk ? null : installer.installBlocker(probe, alias);
       if (blocker) throw new HostInstallError(blocker);
       if (launcherOk && !restart) {
         // Nothing to replace: a newer host is left as it is, as a downgrade would be no update,
@@ -301,11 +301,6 @@ export class HostProvisioner {
       this.options.log(`HOST ${hostId}: installing on ${alias} failed: ${failure.detail}`);
       return { status: 'failed', failure };
     }
-  }
-
-  private blockerFor(probe: HostProbe, alias: string): HostInstallFailure | null {
-    const { installer } = this.options;
-    return installer.installBlocker ? installer.installBlocker(probe, alias) : installBlocker(probe, alias);
   }
 
   private async artifact(): Promise<HostArtifact> {

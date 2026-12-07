@@ -69,11 +69,14 @@ describe('statusTick cron', () => {
     expect(block).toMatch(/\.\.\.statusProbeAccess\.environment/);
   });
 
-  it('names the probe targets to the web function too, so admin publishes derive the same probed rows', () => {
+  it('names the probe targets to the web function, and grants it the probe reads only where the tick is manual', () => {
     const web = read('web.ts');
     expect(web).toContain("import { statusProbeAccess } from './statusProbeAccess';");
     expect(web.split('...statusProbeAccess.environment,').length - 1).toBe(1);
-    expect(web).not.toContain('statusProbeAccess.permissions');
+    expect(web).toMatch(/import \{[^}]*\brunsScheduledJobs\b[^}]*\} from '\.\/constants';/);
+    expect(web.split('statusProbeAccess.permissions').length - 1).toBe(1);
+    expect(web).toContain('...(runsScheduledJobs ? [] : statusProbeAccess.permissions),');
+    expect(web).not.toMatch(/\.\.\.statusProbeAccess\.permissions/);
   });
 
   it('grants the probes only reads, each scoped to its one resource', () => {
