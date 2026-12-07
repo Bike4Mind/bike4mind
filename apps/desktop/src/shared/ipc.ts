@@ -1,4 +1,5 @@
 import type { HostBridgeApi } from './hostBridge';
+import type { InstalledAppOpenResult, InstalledAppsSnapshot, InstalledAppUninstallResult } from './installedApps';
 import type { HostConnectionsApi, HostInstallApi } from './hostConnection';
 import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
@@ -9,6 +10,7 @@ import type { RolePolicy } from './orchestration';
 import type { AppWorktree, SessionWorktreeRemoval, WorktreeSweepItem } from './worktreeRemoval';
 import type { LoopResult, LoopState } from './loop';
 import type { RunSpend } from './runSpend';
+import type { NewWebChatRequest } from './webLinkedChat';
 import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from './attention';
 import type { AppMenuAction, RendererErrorReport } from './appShell';
 import type { AccountBilling, AccountCredits, AccountProfile, AccountSelection, SubscribePlanResult } from './account';
@@ -86,6 +88,8 @@ import type { ModelLoadOffer, ModelSettings, UnsupportedModelSetting } from './m
 import type { DevLogErrorReport, DevLogRecord, DevLogSnapshot } from './devLog';
 import type { ShareDirectoryResult } from './directoryRequest';
 import type { PrActionResult, PrBarState, PrOption, PrSummaryEvent } from './pullRequest';
+import type { PrAutomationDefaults, PrDefaultKey } from './prAutomationDefaults';
+import type { ReviewRecordEvent } from './reviewStatus';
 import type { LocalContextFit, LocalContextSetting } from './localContextSetting';
 import type { SpawnLocation } from './spawnLocation';
 import type { SidebarSectionsState } from './sidebarSections';
@@ -144,6 +148,7 @@ import type {
 } from './models';
 import type { AccountUsageResult, LocalUsageResult, UsageWindowId } from './usage';
 import type { FleetState } from './fleet';
+import type { AmbientGlowChoice } from './appearance';
 import type { LaunchSignals } from './launchSignals';
 import type {
   ModelBuildReport,
@@ -157,7 +162,6 @@ import type {
   ModelViewState,
 } from './model3d';
 import type { SimulatorFrame, SimulatorPaneInput, SimulatorViewDevice, SimulatorViewState } from './simulator';
-import type { LocalHistoryResult, LocalHistoryState } from './history';
 import type { OrchestrateMiniPayload } from './orchestrateMini';
 import type { WatchDecision, WatchPreferences, WatchPreferencesPatch, WatchSnapshot } from './watch';
 
@@ -237,6 +241,7 @@ export const IPC_CHANNELS = {
   accountSelectionChanged: 'account:selection-changed',
   usageGetHistory: 'usage:get-history',
   usageGetLocal: 'usage:get-local',
+  appearanceRecordAmbientGlowChoice: 'appearance:record-ambient-glow-choice',
   fleetGetState: 'fleet:get-state',
   fleetRefresh: 'fleet:refresh',
   fleetSetConsent: 'fleet:set-consent',
@@ -255,11 +260,6 @@ export const IPC_CHANNELS = {
   chatSpawnLocation: 'chat:spawn-location',
   chatListCreationTools: 'chat:list-creation-tools',
   chatSettleLocalModel: 'chat:settle-local-model',
-  chatSetSessionHistory: 'chat:set-session-history',
-  chatSearchHistory: 'chat:search-history',
-  chatClearHistory: 'chat:clear-history',
-  chatHistoryState: 'chat:history-state',
-  chatHistoryChanged: 'chat:history-changed',
   /** The Settings cap on automatic turn extensions; main validates it, see @shared/turnExtensionSetting. */
   chatGetTurnExtensions: 'chat:get-turn-extensions',
   chatSetTurnExtensions: 'chat:set-turn-extensions',
@@ -575,12 +575,17 @@ export const IPC_CHANNELS = {
   /** The Settings auto-fix attempt budget; main validates it, see @shared/autoFixSetting. */
   prGetAutoFixAttempts: 'pr:get-auto-fix-attempts',
   prSetAutoFixAttempts: 'pr:set-auto-fix-attempts',
+  /** The Settings defaults a newly bound PR's automations start from; see @shared/prAutomationDefaults. */
+  prGetAutomationDefaults: 'pr:get-automation-defaults',
+  prSetAutomationDefault: 'pr:set-automation-default',
   /** main -> renderer push; one conversation's bar changed. */
   prStateChanged: 'pr:state-changed',
   /** The sidebar's PR icons. The read is of stored state only and never reaches GitHub. */
   prGetSummaries: 'pr:get-summaries',
   /** main -> renderer push; one conversation's sidebar PR icon changed. */
   prSummaryChanged: 'pr:summary-changed',
+  prGetReviews: 'pr:get-reviews',
+  prReviewChanged: 'pr:review-changed',
   /** The user's sidebar sections. Every change answers with the whole state. */
   sidebarGetSections: 'sidebar:get-sections',
   sidebarCreateSection: 'sidebar:create-section',
@@ -657,6 +662,16 @@ export const IPC_CHANNELS = {
   soundPacksList: 'soundpacks:list',
   /** Pushed with the fresh list when the mods folder changes. */
   soundPacksChanged: 'soundpacks:changed',
+  // Installed apps (main/apps). The first five are the main renderer's; installed-app windows
+  // are refused on them.
+  installedAppsList: 'installedapps:list',
+  installedAppsRefresh: 'installedapps:refresh',
+  installedAppsOpen: 'installedapps:open',
+  installedAppsUninstall: 'installedapps:uninstall',
+  /** main -> renderer push whenever the list or a window's running state changes. */
+  installedAppsChanged: 'installedapps:changed',
+  /** An installed app's `window.b4m` (preload/installedApp.ts); answers only installed-app main frames. */
+  installedAppBridgeRequest: 'installedapp:bridge-request',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -779,6 +794,11 @@ export interface CreateSessionRequest {
   sectionId?: string;
   /** Omitted means Chat. Code sessions start through their own request; see CreateCodeSessionRequest. */
   mode?: Exclude<ChatSessionMode, 'code'>;
+  /**
+   * A chat draft's first send, asking for a chat synced with the web. Main honours it only while
+   * web sync is on and the send can be a web turn, and starts a local chat otherwise.
+   */
+  web?: NewWebChatRequest;
 }
 
 /**
@@ -907,6 +927,15 @@ export interface DesktopApi {
     /** Called with the id of the server (`local` for this computer) whose models changed. */
     onInstalledChanged(listener: (serverId: string) => void): () => void;
   };
+  /** Installed apps (main/apps): the install UI's data and actions; no app content reaches here. */
+  installedApps: {
+    list(): Promise<InstalledAppsSnapshot>;
+    /** Re-read the install records from the server, then the list. */
+    refresh(): Promise<InstalledAppsSnapshot>;
+    open(appId: string): Promise<InstalledAppOpenResult>;
+    uninstall(appId: string): Promise<InstalledAppUninstallResult>;
+    onChanged(listener: (snapshot: InstalledAppsSnapshot) => void): () => void;
+  };
   auth: {
     getState(): Promise<AuthState>;
     signIn(): Promise<void>;
@@ -965,6 +994,10 @@ export interface DesktopApi {
      */
     getLocal(window: UsageWindowId, force?: boolean): Promise<LocalUsageResult>;
   };
+  appearance: {
+    /** Sent to analytics only when signed in to the hosted server; anything else records nothing. */
+    recordAmbientGlowChoice(choice: AmbientGlowChoice): Promise<void>;
+  };
   fleet: {
     getState(): Promise<FleetState>;
     /** Read Fleet's installer file again. Its key stays in main; the state never carries it. */
@@ -995,11 +1028,6 @@ export interface DesktopApi {
     listCreationTools(model: string): Promise<CreationTool[]>;
     /** Device-local only: moves a conversation whose model is not installed to the pick a send would use. */
     settleLocalModel(sessionId: string): Promise<{ session: ChatSessionSummary; notice?: string } | null>;
-    setSessionHistory(sessionId: string, enabled: boolean): Promise<ChatSessionSummary | null>;
-    searchHistory(query: string): Promise<LocalHistoryResult[]>;
-    clearHistory(): Promise<LocalHistoryState>;
-    historyState(): Promise<LocalHistoryState>;
-    onHistoryChanged(listener: () => void): () => void;
     /** How many times a productive turn is carried on past its budget; 0 always stops. */
     getTurnExtensions(): Promise<number>;
     /** Answers with what was saved: anything out of range lands as the default. */
@@ -1477,10 +1505,16 @@ export interface DesktopApi {
     getAutoFixAttempts(): Promise<number>;
     /** Answers with what was saved: anything out of range lands as the default. */
     setAutoFixAttempts(attempts: number): Promise<number>;
+    getAutomationDefaults(): Promise<PrAutomationDefaults>;
+    /** Answers with every default as saved. */
+    setAutomationDefault(option: PrDefaultKey, enabled: boolean): Promise<PrAutomationDefaults>;
     onStateChanged(listener: (state: PrBarState) => void): () => void;
     /** Every conversation's PR icon for the sidebar, from what main already knows. */
     getSummaries(): Promise<PrSummaryEvent[]>;
     onSummaryChanged(listener: (event: PrSummaryEvent) => void): () => void;
+    /** Every review sub-session's record (see shared/reviewStatus), from what main already knows. */
+    getReviews(): Promise<ReviewRecordEvent[]>;
+    onReviewChanged(listener: (event: ReviewRecordEvent) => void): () => void;
   };
   /**
    * The user's own terminals. Reached from the terminal panel and from nowhere else; the agent

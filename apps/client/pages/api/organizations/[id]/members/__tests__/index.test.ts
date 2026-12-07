@@ -78,25 +78,33 @@ const getRoster = vi.hoisted(() =>
     ],
   }))
 );
-vi.mock('@bike4mind/services', () => ({ organizationService: { leave, getRoster } }));
-// A factory must name every export the module graph reaches, or the missing binding throws. The
-// lake repos the route passes to the service throw when the handler runs; the audit pair behind
-// `lakeConfigAuditDb` throws at IMPORT time, taking the suite to zero tests.
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/services/organizationService/leave', () => ({ leave }));
+vi.mock('@bike4mind/services/organizationService/getUsers', () => ({ getRoster }));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   withTransaction: async (fn: any) => {
     const result = await fn();
     txState.committed = true;
     return result;
   },
-  dataLakeRepository: {},
-  dataLakeAccessGrantRepository: {},
-  lakeConfigChangeEventRepository: {},
-  adminSettingsRepository: {},
 }));
-vi.mock('@bike4mind/database/infra', () => ({ organizationRepository: {} }));
+// The lake repos the route passes to the service throw when the handler runs.
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeGrantOfferModel', () => ({ dataLakeGrantOfferRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', () => ({ lakeConfigChangeEventRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
+  organizationRepository: {},
+}));
 const recordOrganizationRead = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('@server/utils/orgReadAudit', () => ({ recordOrganizationRead }));
-vi.mock('@bike4mind/database/auth', () => ({ userRepository: {}, userApiKeyRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/UserModel')>()),
+  userRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', () => ({ userApiKeyRepository: {} }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
 
 import '@pages/api/organizations/[id]/members/index';

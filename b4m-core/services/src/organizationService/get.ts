@@ -3,10 +3,10 @@ import {
   IOrganizationDocument,
   IOrganizationRepository,
   IUserDocument,
+  NotFoundError,
+  secureParameters,
   WithId,
 } from '@bike4mind/common';
-import { NotFoundError } from '@bike4mind/utils';
-import { secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 
 /**

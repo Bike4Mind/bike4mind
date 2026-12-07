@@ -31,9 +31,13 @@ vi.mock('@bike4mind/database', () => ({
 }));
 
 const mockAddCredits = vi.fn();
+/** A credit write that lands in full, answering as addCreditsWithLedgerRow does. */
+const landing =
+  (currentCredits: number) =>
+  async ({ credits }: { credits: number }) => ({ creditHolder: { currentCredits }, creditsAdded: credits });
 const mockApplyPartnerRuleMembership = vi.fn();
 vi.mock('@bike4mind/services', () => ({
-  creditService: { addCredits: (...a: unknown[]) => mockAddCredits(...a) },
+  creditService: { addCreditsWithLedgerRow: (...a: unknown[]) => mockAddCredits(...a) },
   organizationService: { applyPartnerRuleMembership: (...a: unknown[]) => mockApplyPartnerRuleMembership(...a) },
 }));
 
@@ -109,10 +113,18 @@ describe('applySignupDomainGrant', () => {
     mockFindUserById.mockResolvedValue({ id: 'user-1' });
     mockGrantSubscription.mockResolvedValue({ status: 'granted', credits: 3000, currentCredits: 4100 });
     premiumPartnerSignupHooks.length = 0;
-    mockAddCredits.mockResolvedValue({ currentCredits: 1100 });
+    mockAddCredits.mockImplementation(landing(1100));
     mockApplyPartnerRuleMembership.mockResolvedValue({ added: true, reason: 'added' });
     mockEntitlementsForEmail.mockReturnValue(new Set());
     mockSignupCreditsForKeys.mockReturnValue(0);
+  });
+
+  it('reports the credits that landed when the balance cap clamped the rule credits', async () => {
+    mockAddCredits.mockResolvedValue({ creditHolder: { currentCredits: 1_666_667 }, creditsAdded: 40 });
+
+    const result = await run();
+
+    expect(result).toMatchObject({ creditsGranted: 40, currentCredits: 1_666_667 });
   });
 
   it('grants the rule credits under the stable id, adds the org membership, and wakes the entitlement cache', async () => {
@@ -498,6 +510,7 @@ describe('applySignupDomainGrant', () => {
         grantedReason: 'partner signup rule partner.example',
         skipIfAnyActiveIndividual: true,
         subscriptionId: 'partner_grant_rule-1_user-1',
+        onBalanceCapExceeded: 'clamp',
       });
       expect(mockPushInvalidation).toHaveBeenCalledWith('user-1', expect.anything());
       expect(mockPushSubscriptionsInvalidation).toHaveBeenCalledWith('user-1', expect.anything());
@@ -511,6 +524,16 @@ describe('applySignupDomainGrant', () => {
       expect(result.creditsGranted).toBe(1000);
       expect(result.subscriptionCreditsGranted).toBe(3000);
       expect(result.currentCredits).toBe(4100);
+    });
+
+    it('reports the subscription credits that landed when the balance cap clamped the grant', async () => {
+      mockPartnerGrant.mockResolvedValue(subscriptionGrant);
+      mockGrantSubscription.mockResolvedValue({ status: 'granted', credits: 25, currentCredits: 1_666_667 });
+
+      const result = await run();
+
+      expect(result.subscriptionCreditsGranted).toBe(25);
+      expect(result.currentCredits).toBe(1_666_667);
     });
 
     it('logs a neutral line when the rule subscription was already granted', async () => {
@@ -698,7 +721,7 @@ describe('applySignupDomainGrant - rule linked to a grant package', () => {
     premiumPartnerSignupHooks.length = 0;
     mockClaimFreeCreditGrant.mockResolvedValue(true);
     mockGrantSubscription.mockResolvedValue({ status: 'granted', credits: 3000, currentCredits: 3000 });
-    mockAddCredits.mockResolvedValue({ currentCredits: 100 });
+    mockAddCredits.mockImplementation(landing(100));
     mockApplyPartnerRuleMembership.mockResolvedValue({ added: true, reason: 'added' });
     grantPackages.findById.mockResolvedValue({ id: 'pkg-1', credits: 100, active: true });
     grantPackages.releaseRedemption.mockResolvedValue(undefined);

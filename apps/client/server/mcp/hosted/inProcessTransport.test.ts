@@ -72,6 +72,10 @@ vi.mock('@bike4mind/database', async orig => {
   };
 });
 // getMe's own reads, so the handler answers.
+vi.mock('@bike4mind/database/models/billing/CreditLotModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  creditLotRepository: { findByOwner: vi.fn().mockResolvedValue([]) },
+}));
 vi.mock('@bike4mind/server-utils/entitlements/activeSubscriptions', () => ({
   getRequestActiveSubscriptions: vi.fn().mockResolvedValue([]),
 }));

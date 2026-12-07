@@ -1,6 +1,6 @@
 import { ApiKeyScope } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
-import { listPublishedPages } from '@server/services/publish/managePublishedPages';
+import { listPublishedPages } from '@server/services/publish/listPublishedPages';
 
 /**
  * GET /api/publish/artifacts - list artifacts visible to the caller.

@@ -6,7 +6,8 @@ import {
   personalEmailProviders,
   regionalPersonalEmailProviders,
 } from '@bike4mind/common';
-import { userService } from '@bike4mind/services';
+import { isPrivacyRelayDomain } from '@bike4mind/services/userService/disposableEmail';
+import { looksGeneratedLocalPart } from '@bike4mind/services/userService/signupRiskScore';
 import { truncateIp } from '../utils/ip';
 
 /**
@@ -112,7 +113,7 @@ export function emailPatternSignals(email: string | null): EmailPatternSignals |
   return {
     plusAddressed: tag !== null,
     randomLookingPlusTag: tag !== null && isRandomLookingTag(tag),
-    generatedLocalPart: userService.looksGeneratedLocalPart(`${base}@${domain}`),
+    generatedLocalPart: looksGeneratedLocalPart(`${base}@${domain}`),
     consumerMailDomain: isConsumerMailDomain(domain),
   };
 }
@@ -142,7 +143,7 @@ export function accountLinkKeys(account: LinkableAccount): AccountLinkKeys {
     signupIp: account.signupIp && truncateIp(account.signupIp) !== account.signupIp ? account.signupIp : null,
     ja4: account.signupJa4 || null,
     mailbox: account.email ? canonicalizeEmail(account.email) : null,
-    mailDomain: domain && !isConsumerMailDomain(domain) && !userService.isPrivacyRelayDomain(domain) ? domain : null,
+    mailDomain: domain && !isConsumerMailDomain(domain) && !isPrivacyRelayDomain(domain) ? domain : null,
   };
 }
 

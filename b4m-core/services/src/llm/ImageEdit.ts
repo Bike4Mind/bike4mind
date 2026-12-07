@@ -1,5 +1,6 @@
 import { getEffectiveLLMApiKeys, GetEffectiveApiKeyAdapters } from '../apiKeyService';
 import {
+  type IImageProviderUsage,
   IChatHistoryItemDocument,
   IConnection,
   ISessionDocument,
@@ -804,13 +805,16 @@ export class ImageEditService {
         );
       }
 
+      let imageProviderUsage: IImageProviderUsage | undefined;
       let service: BFLImageService | GeminiImageService | OpenAIImageService;
       if (provider === 'bfl') {
         service = aiImageService('bfl', providerApiKey, logger, this.imageProcessorLambdaName);
       } else if (provider === 'gemini') {
         service = aiImageService('gemini', providerApiKey, logger, this.imageProcessorLambdaName);
       } else {
-        service = aiImageService('openai', providerApiKey, logger, this.imageProcessorLambdaName);
+        service = aiImageService('openai', providerApiKey, logger, this.imageProcessorLambdaName, usage => {
+          imageProviderUsage = usage;
+        });
       }
 
       const sourceBase64Image = await imageUrlToBase64(sourceImageUrl);
@@ -1050,6 +1054,7 @@ export class ImageEditService {
             ownerType: organization ? CreditHolderType.Organization : CreditHolderType.User,
             sessionId,
             feature: 'image_edit',
+            ...(imageProviderUsage && { imageProviderUsage }),
             provider,
             model,
             // Prompt tokens actually sent to the model, as reported by truncateImagePrompt. Image

@@ -41,7 +41,8 @@ config-defined hooks needs git 2.54 or newer, which is when git began running th
 
 New distribution releases require Developer ID signing and notarization. Legacy unsigned
 builds in the source repository do not gain an updater retroactively: install the first signed
-feed-enabled build manually. `SHA256SUMS.txt` accompanies each release for checksum verification.
+feed-enabled build manually. `SHA256SUMS.txt` accompanies each release for checksum verification,
+with a detached signature and build provenance; see Release integrity below.
 
 ## Running it
 
@@ -431,6 +432,44 @@ are pinned to the version tag, so a later Latest switch cannot break an already 
 update. All assets are uploaded to a draft and downloaded for byte comparison before
 publication promotes the complete release to Latest. A failed upload never exposes a
 partial manifest. Published assets are not overwritten on retry.
+
+#### Release integrity
+
+Every published release carries three checks:
+
+- **Build provenance.** The `attest` job publishes a GitHub artifact attestation for every file
+  listed in `SHA256SUMS.txt`, signed with this workflow's own OIDC identity. `publish` waits for it.
+  Anyone can check a download with
+  `gh attestation verify <file> --repo Bike4Mind/bike4mind --signer-workflow Bike4Mind/bike4mind/.github/workflows/desktop-release.yml`.
+- **Signed checksum list.** With the repository variable `DESKTOP_RELEASE_PUBLIC_KEY` set, the `sign`
+  job signs `SHA256SUMS.txt` with `DESKTOP_RELEASE_SIGNING_KEY` (ECDSA P-256, held only in the
+  `desktop-update-signing` environment) into `SHA256SUMS.txt.sig`, and `publish` refuses to release
+  without it. `validate` bakes the public key into the published `install.sh`, which then refuses a
+  release whose checksum list does not verify before it downloads any installer. The install command
+  fetches `install.sh` from the same release, so this check covers the installer `install.sh`
+  downloads, not `install.sh` itself. Serving `install.sh` from outside the release,
+  with the public key committed in source, is planned. ECDSA P-256 through
+  `openssl dgst` is used because macOS ships LibreSSL, which verifies neither Ed25519 nor
+  Sigstore bundles, and install.sh must not depend on `gh` being installed.
+- **Pinned macOS signer.** `validate` also bakes a codesign requirement into `install.sh`: on the
+  Developer ID path, Apple-anchored with the Team ID from the variable `DESKTOP_APPLE_TEAM_ID`
+  (the signing step checks the built app carries that Team ID); on the self-signed path, the
+  certificate leaf from `DESKTOP_MAC_SELFSIGNED_CERT_SHA1`. Ad-hoc builds name no signer, so they
+  get the plain integrity check.
+
+In-app updates on every platform take only manifests signed with the update key (see Signed
+update manifests); a build without update keys does not update itself.
+
+To enable the signed checksum list:
+
+```bash
+(umask 077 && openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt > desktop-release-signing.pem)
+openssl pkey -in desktop-release-signing.pem -pubout -outform DER | base64 | tr -d '\n'
+```
+
+Add the PEM as the `desktop-update-signing` environment secret `DESKTOP_RELEASE_SIGNING_KEY`, then
+set the printed key as the repository variable `DESKTOP_RELEASE_PUBLIC_KEY`. Each `install.sh`
+trusts the key it was published with, so a rotation takes effect from the next release.
 
 #### Distribution setup checklist
 
@@ -942,8 +981,8 @@ message cannot authorize a permission, model, or spending increase.
 
 Automatic upgrades are unavailable until shared root-budget admission is connected. This
 release does not enforce a root spending cap or reconcile total orchestration cost. Contract,
-selection, pending decision, evidence and attempt lineage survive restart; as before,
-Orchestrate itself requires re-enabling after relaunch.
+selection, pending decision, evidence and attempt lineage survive restart, and
+Orchestrate stays on until the user turns it off.
 
 If a configured model disappears, becomes unavailable or lacks required capabilities, explicit
 role-routed work blocks before starting; no more expensive or hosted replacement is selected.
@@ -1064,7 +1103,7 @@ packaging config once it lands.
 ### Signed update manifests
 
 `B4M_UPDATE_PUBLIC_KEYS` is baked in exactly like `B4M_UPDATE_FEED_URL`: a comma-separated list
-of base64 Ed25519 public keys (SPKI DER). Unset, the app reads the feed's manifests as before.
+of base64 Ed25519 public keys (SPKI DER). Unset, the build does not check for updates at all.
 Set, it fetches `<manifest>.sig` beside `latest.yml`, `latest-mac.yml` or `latest-linux.yml` and
 offers an update only if that signature verifies under one of the listed keys; a missing or bad
 signature is a failed check, logged and not shown. A downloaded payload must also match the
@@ -1181,6 +1220,20 @@ electron-vite 6 goes stable.
 Emotion arrives transitively via `@mui/system` -> `@mui/styled-engine`; per `CLAUDE.md` it is
 not installed directly.
 
+## Host protocol schema
+
+`protocol/host-protocol.schema.json` is the host protocol (every method, notification, capability gate and error code in `src/shared/hostProtocol`, plus the subset the phone apps use) as JSON Schema. The iOS and Android apps generate their types from it, so it is checked in and never edited by hand.
+
+A change to anything in `src/shared/hostProtocol` (a new protocol file, a new method, a changed shape or a minor bump) regenerates it in the same PR:
+
+```bash
+pnpm --filter @bike4mind/desktop protocol:schema
+```
+
+`protocol:schema:check` reports drift without writing, and the `hostProtocolSchema` test fails the build until the file matches. The chat payloads (sessions, summaries, stream events, `turn/send` and the like) are hand-written TypeScript types that the protocol checks with structural guards, not Zod models. The schema marks each one `x-structuralGuard` and lists only the fields the host checks, so a client generating types from it must still model the rest by hand until those payloads move into Zod.
+
+A new method a phone should use is also added to `PHONE_HOST_METHODS` or `PHONE_HOST_NOTIFICATIONS` in `src/shared/hostProtocol/schemaExport.ts`.
+
 ## Importing `@bike4mind/common` into the renderer
 
 The renderer no longer imports it (auth needs only main-process code), but the two
@@ -1226,9 +1279,22 @@ renderer drop both workarounds above and cut roughly a megabyte.
 "Approve for me" and "Full access" ask before a shell command Desktop cannot parse or fully follow.
 Known-safe Git forms retain their proved ref-change exception. Readable outbound calls and commands
 that follow web, MCP, browser or skill content run: Approve for me only stops for the specific reasons listed above
-(writes outside the shared folders, protected settings, `.env` reads, repeated calls). Explicit user
+(writes outside the shared folders, protected settings, `.env` reads, repeated calls), plus calls whose
+question is whether the user meant them: an MCP tool its server does not mark read-only and whose name
+does not only read (`get_`, `list_`, `search`...), an HTTP request with a body or a write method to a
+host other than this computer, a comment, review, close or reopen on an issue or pull request, a broad
+container prune, a package fetched and run (`pnpm dlx`, `npx pkg@version`), and discarding uncommitted
+changes (`git restore`, `git reset --hard`). Merging a pull request, deleting container volumes and an
+MCP tool whose name deletes ask in every mode, Full access included. Explicit user
 permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user
 without an OS sandbox, so these checks are not filesystem confinement.
+
+On Canary builds an AI check (the approval judge) settles some of those stops in Approve for me: a
+call no rule, hard-floor item or loop holds, such as a `.env` read or a command Desktop cannot
+follow, runs unasked when the check allows it, and shows the card when the check is unsure, fails or
+times out. Stable builds keep it off. `B4M_DESKTOP_APPROVAL_JUDGE` (`off`, `shadow`
+or `on`) overrides the default. After 2 refusals or more than 20 allows in one turn, the check is
+skipped and every such call asks until the next user message.
 
 On macOS, Settings -> Permissions -> "Run commands in a sandbox" (off by default) runs each shell
 command under `sandbox-exec`. The command can write only in the shared folders, their git folders and

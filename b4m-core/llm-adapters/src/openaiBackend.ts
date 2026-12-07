@@ -44,6 +44,8 @@ import { WorkloadIdentityAuth } from 'openai/auth/workload-identity-auth';
 import { normalizeProviderCredential, type ProviderCredentialSpec } from './providerAuth';
 import { resolveCredentialBeforeSend } from './providerCredentialResolution';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
+import { OpenAiNativeUsageCapture, type OpenAiNativeCaptureContext } from './openaiNativeUsageCapture';
 import { executeToolsBatch, shouldEndTurnAfterTools, toolFailureLogLevel } from './executeToolsBatch';
 import { attachPreToolText } from './replayPreToolText';
 import { logToolRound, summarizeToolOutcomes } from './toolRoundTiming';
@@ -330,6 +332,11 @@ async function consumeAbortAwareChatStream(
   signal.throwIfAborted();
 }
 
+const nativeUsageCaptureOwner = Symbol('native usage capture owner');
+type NativeUsageInternal = NonNullable<ICompletionOptions['_internal']> & {
+  [nativeUsageCaptureOwner]?: OpenAiNativeUsageCapture;
+};
+
 export class OpenAIBackend implements ICompletionBackend {
   private _api: OpenAI;
   private logger: Logger;
@@ -345,6 +352,8 @@ export class OpenAIBackend implements ICompletionBackend {
   private staticApi?: OpenAI;
   // The client the in-flight complete() call resolved; see clientForNextRequest.
   private readonly requestClient = new AsyncLocalStorage<OpenAI>();
+  private readonly usageCapture = new AsyncLocalStorage<OpenAiNativeUsageCapture>();
+  private readonly nativeUsageContext?: OpenAiNativeCaptureContext;
 
   /** The client to send on: the current call's resolved client, else the constructor's. */
   private get api(): OpenAI {
@@ -356,12 +365,14 @@ export class OpenAIBackend implements ICompletionBackend {
   constructor(
     apiKey: string | typeof OPENAI_FEDERATED_KEY | ProviderCredentialSpec,
     logger?: Logger,
-    endUserId?: string
+    endUserId?: string,
+    nativeUsageContext?: OpenAiNativeCaptureContext
   ) {
     this.credential = normalizeProviderCredential(apiKey, OPENAI_FEDERATED_KEY);
     this._api = this.initialClient(this.credential);
     this.logger = logger ?? new Logger();
     this._endUserId = endUserId;
+    this.nativeUsageContext = nativeUsageContext;
   }
 
   private initialClient(credential: ProviderCredentialSpec): OpenAI {
@@ -1333,13 +1344,38 @@ export class OpenAIBackend implements ICompletionBackend {
       throw new Error('Abort-aware completion retries do not support federated credentials');
     }
     const { client, token } = await this.clientForNextRequest(options.abortSignal);
+    const activeCapture = this.usageCapture.getStore();
+    const inheritedCapture = (options._internal as NativeUsageInternal | undefined)?.[nativeUsageCaptureOwner];
+    const capture =
+      inheritedCapture && inheritedCapture === activeCapture
+        ? inheritedCapture
+        : new OpenAiNativeUsageCapture(this.nativeUsageContext);
+    const capturedOptions = {
+      ...options,
+      _internal: { ...options._internal, [nativeUsageCaptureOwner]: capture } as NativeUsageInternal,
+    };
+    const observedCallback: typeof callback = (text, info) => {
+      const observations = capture.snapshot();
+      capture.published();
+      return callback(text, observations ? { ...info, openAiUsageObservations: observations } : info);
+    };
     const run = () =>
       this.requestClient.run(client, () =>
-        this.completeWithResolvedCredential(model, messages, options, callback, toolsUsed)
+        this.usageCapture.run(capture, () =>
+          this.completeWithResolvedCredential(model, messages, capturedOptions, observedCallback, toolsUsed)
+        )
       );
     try {
       return await (token === undefined ? run() : callToken.run(token, run));
     } catch (err) {
+      capture.failed();
+      if (capture.unpublished()) {
+        try {
+          await observedCallback([], {});
+        } catch {
+          /* Preserve the original completion failure. */
+        }
+      }
       // The provider rejected an issued token (e.g. revoked early): never resend, but stop
       // serving that token from the cache.
       if (err instanceof OpenAI.AuthenticationError && this.federated?.client === client) {
@@ -2701,9 +2737,23 @@ export class OpenAIBackend implements ICompletionBackend {
       assertEvaluationWireBound(params, info.contextWindow);
       await evaluation.admit(info, params.model ?? '', params.max_output_tokens ?? 0);
     }
+    let activeAttemptId: string | undefined;
     const stream = await withRetry(
-      () =>
-        this.api.responses.create(params, { signal: options.abortSignal, ...(evaluation ? { maxRetries: 0 } : {}) }),
+      async () => {
+        const capture = this.usageCapture.getStore();
+        const attemptId = capture?.begin(randomUUID(), this.api.baseURL, model);
+        try {
+          const stream = await this.api.responses.create(params, {
+            signal: options.abortSignal,
+            ...(evaluation ? { maxRetries: 0 } : {}),
+          });
+          activeAttemptId = attemptId;
+          return stream;
+        } catch (error) {
+          capture?.failed(attemptId);
+          throw error;
+        }
+      },
       {
         maxRetries: evaluation ? 0 : 3,
         initialDelayMs: 500,
@@ -2750,7 +2800,11 @@ export class OpenAIBackend implements ICompletionBackend {
         });
       } else if (event.type === 'response.completed' || event.type === 'response.incomplete') {
         finalResponse = event.response;
+        this.usageCapture
+          .getStore()
+          ?.terminal(activeAttemptId, event.response, event.type === 'response.completed' ? 'completed' : 'incomplete');
       } else if (event.type === 'response.failed') {
+        this.usageCapture.getStore()?.terminal(activeAttemptId, event.response, 'failed');
         throw new Error(
           `OpenAI Responses stream failed for ${model}: ${event.response.error?.message ?? 'unknown error'}`
         );

@@ -7,7 +7,13 @@ import { ICounters } from './CounterTypes';
 import type { InterruptionFeedback, PushNotificationPreferences } from '../../schemas/pushNotification';
 import type { BriefSchedule } from '../../schemas/brief';
 import { IMementoDocument } from './MementoTypes';
-import { ICreditHolder, ICreditHolderFlooredDebit, ICreditHolderMethods } from './CreditHolderTypes';
+import {
+  ICreditHolder,
+  ICreditHolderCappedIncrement,
+  IUserOwnedAgentCredits,
+  ICreditHolderFlooredDebit,
+  ICreditHolderMethods,
+} from './CreditHolderTypes';
 import { PaginatedResponse, UserReasoningEffort } from '../common';
 import type { AuthStrategy } from '../../schemas/user';
 import type { InterventionHold } from '../../schemas/autoContainment';
@@ -488,6 +494,8 @@ export interface IUser extends ICreditHolder {
   username: string;
   name: string;
   email: string | null;
+  /** Addresses the account has changed away from, normalised; erased with the account. */
+  previousEmails?: string[];
   password: string | null;
   /**
    * Whether `password` is a real, user-known credential usable for authentication
@@ -527,6 +535,11 @@ export interface IUser extends ICreditHolder {
   pendingCreditGrant?: number | null;
   /** GrantPackage this account redeemed at signup; its grant claims the inbox like the default grant. */
   grantPackageId?: string | null;
+  /**
+   * One-time post-sign-in landing path stamped at signup (invite, then grant package). Returned in the
+   * response that issues the first full session, and cleared in the same write.
+   */
+  firstLandingPath?: string | null;
   /**
    * Canonical inbox (canonicalizeEmail) this account claimed its free-credit grant under. Unset
    * until a grant is claimed; unique across users, so aliases of one inbox share a single grant.
@@ -1162,7 +1175,12 @@ export interface SignupInvite {
 }
 
 export interface IUserRepository
-  extends IBaseRepository<IUserDocument>, ICreditHolderMethods, ICreditHolderFlooredDebit {
+  extends
+    IBaseRepository<IUserDocument>,
+    ICreditHolderMethods,
+    ICreditHolderFlooredDebit,
+    ICreditHolderCappedIncrement,
+    IUserOwnedAgentCredits {
   findByUsernameOrEmail: (username: string, email?: string | null) => Promise<IUserDocument | null>;
   findByEmail: (email: string) => Promise<IUserDocument | null>;
   /**

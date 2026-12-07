@@ -13,7 +13,7 @@ const runData = vi.hoisted(() => ({
   path: '/notebooks/s1',
 }));
 const launcher = vi.hoisted(() => ({ start: vi.fn(), resume: vi.fn() }));
-const toast = vi.hoisted(() => vi.fn());
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { info: vi.fn() }));
 const questsFor = vi.hoisted(() => vi.fn());
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post, get: vi.fn(), put: vi.fn() } }));
@@ -40,9 +40,11 @@ vi.mock('@tanstack/react-router', () => ({
     select({ pathname: runData.path }),
 }));
 vi.mock('../agentMode', () => ({ useTutorialAutoRouteOff: () => undefined }));
-vi.mock('../TutorialRunner', () => ({
+// The toast options are the runner's own, so a placement change there reaches these assertions.
+vi.mock('../TutorialRunner', async importOriginal => ({
   OFF_NOTICE: 'off',
   LANDED_EARLIER_NOTICE: 'landed earlier',
+  LANDED_EARLIER_TOAST: (await importOriginal<typeof import('../TutorialRunner')>()).LANDED_EARLIER_TOAST,
   TutorialRunner: () => <div data-testid="runner-stub" />,
 }));
 vi.mock('sonner', () => ({ toast }));
@@ -198,7 +200,7 @@ describe('CoreTutorialHost', () => {
     );
 
     expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active).toBeNull();
-    expect(toast).toHaveBeenCalledWith('off');
+    expect(toast.info).toHaveBeenCalledWith('off', { position: 'bottom-left' });
   });
 
   it("picks up this notebook's saved walk once a walk on another notebook ends", () => {
@@ -278,8 +280,16 @@ describe('CoreTutorialHost', () => {
         stepId: shown,
       });
       expect(useTutorialPicker.getState().walkOnScreen).toBe(true);
-      if (shown === saved) expect(toast).not.toHaveBeenCalled();
-      else expect(toast).toHaveBeenCalledWith('landed earlier');
+      if (shown === saved) expect(toast.info).not.toHaveBeenCalled();
+      else expect(toast.info).toHaveBeenCalledWith('landed earlier', { position: 'top-center' });
+    });
+
+    // On a phone the card docks along the bottom edge, so a notice at the Toaster's bottom default covers its buttons.
+    it('raises the step-back notice at the top, off the buttons of a card docked along the bottom', () => {
+      reloadAt('projects-name', '/projects');
+      expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active?.stepId).toBe('projects-create');
+      const [, options] = toast.info.mock.calls.find(([message]) => message === 'landed earlier') ?? [];
+      expect(options?.position).toMatch(/^top-/);
     });
 
     it('does not pick a walk up in a fresh tab, which showed none', () => {

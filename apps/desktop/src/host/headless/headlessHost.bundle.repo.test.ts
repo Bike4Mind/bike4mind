@@ -176,6 +176,8 @@ describePosix('the built b4m-host program', () => {
       'localUsage',
       'turnCursor',
       'skills',
+      'folderCreate',
+      'history',
     ]);
     expect(hello.account).toMatchObject({ userId: USER_ID });
     expect(await result(first.request('host/info'))).toMatchObject({ hostId: hello.hostId });
@@ -592,6 +594,53 @@ describePosix('the built b4m-host program', () => {
       action: { kind: 'report', report: { status: 'blocked', reason: 'Forged', evidence: ['Model text'] } },
     });
     expect(forged).toMatchObject({ error: { code: HOST_ERROR_CODES.invalidParams } });
+    first.child.kill('SIGKILL');
+    second.child.kill('SIGKILL');
+  }, 60_000);
+
+  it('indexes an opted-in session, tells every client, and forgets it on opt-out and clear', async () => {
+    const first = connect();
+    const second = connect();
+    await initialize(first);
+    await initialize(second);
+    const sessionId = await newSession(first);
+    await result(first.request('session/subscribe', { sessionId }));
+    const sent = await result<{ messageId: string }>(
+      first.request('turn/send', { sessionId, text: 'Remember the zeppelin schedule' })
+    );
+    await finishTurn(first, sessionId, sent.messageId);
+    expect(await result(first.request('history/state'))).toEqual({ state: { entries: 0 } });
+
+    const enabled = await result<{ summary: { id: string; historyEnabled?: boolean } | null }>(
+      first.request('history/setForSession', { sessionId, enabled: true })
+    );
+    expect(enabled.summary).toMatchObject({ id: sessionId, historyEnabled: true });
+    await until(
+      () => second.notifications.some(n => n.method === 'history/changed'),
+      'the index change on the second client'
+    );
+    const found = await result<{ results: Array<{ sessionId: string; kind: string }> }>(
+      second.request('history/search', { query: 'zeppelin', limit: 5 })
+    );
+    expect(found.results).toEqual([expect.objectContaining({ sessionId, kind: 'session' })]);
+    expect(
+      (await result<{ state: { entries: number } }>(first.request('history/state'))).state.entries
+    ).toBeGreaterThan(0);
+
+    await result(first.request('history/setForSession', { sessionId, enabled: false }));
+    expect(await result(first.request('history/search', { query: 'zeppelin' }))).toEqual({ results: [] });
+    await result(first.request('history/setForSession', { sessionId, enabled: true }));
+    expect(await result(first.request('history/clear'))).toEqual({ state: { entries: 0 } });
+    expect(await result(first.request('history/search', { query: 'zeppelin' }))).toEqual({ results: [] });
+
+    expect(
+      await result(first.request('history/setForSession', { sessionId: 'no-such-session', enabled: true }))
+    ).toEqual({
+      summary: null,
+    });
+    expect(await first.request('history/search', { query: 'x', limit: 101 })).toMatchObject({
+      error: { code: HOST_ERROR_CODES.invalidParams },
+    });
     first.child.kill('SIGKILL');
     second.child.kill('SIGKILL');
   }, 60_000);

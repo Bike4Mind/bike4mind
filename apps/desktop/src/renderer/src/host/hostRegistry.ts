@@ -29,7 +29,8 @@ export function createHostRegistry(
 
   const publish = (hosts: readonly HostEntry[]) => {
     current = hosts;
-    for (const listener of listeners) listener();
+    // Copied: a listener may subscribe or unsubscribe another while it runs.
+    for (const listener of [...listeners]) listener();
   };
 
   const start = () => {

@@ -10,7 +10,7 @@ const transport = vi.hoisted(() => ({
   progress: vi.fn(),
 }));
 const navigate = vi.hoisted(() => vi.fn(async () => undefined));
-const toast = vi.hoisted(() => vi.fn());
+const toast = vi.hoisted(() => Object.assign(vi.fn(), { info: vi.fn() }));
 
 vi.mock('../hostBase', async importOriginal => ({
   ...(await importOriginal<typeof import('../hostBase')>()),
@@ -133,7 +133,7 @@ describe('useCoreTutorialLauncher', () => {
     transport.start.mockRejectedValue(new Error('Network Error'));
     const launcher = renderLauncher();
     await act(() => launcher.current.start('first-steps'));
-    expect(toast).toHaveBeenCalledWith(START_FAILED_NOTICE);
+    expect(toast.info).toHaveBeenCalledWith(START_FAILED_NOTICE, { position: 'bottom-left' });
     expect(navigate).not.toHaveBeenCalled();
     expect(tutorialStoreFor(CORE_TUTORIALS_API_BASE).getState().active).toBeNull();
   });
@@ -142,7 +142,7 @@ describe('useCoreTutorialLauncher', () => {
     transport.resume.mockRejectedValue(httpError(409));
     const launcher = renderLauncher();
     await act(() => launcher.current.resume('first-steps'));
-    expect(toast).toHaveBeenCalledWith(RESUME_FELL_BACK_NOTICE);
+    expect(toast.info).toHaveBeenCalledWith(RESUME_FELL_BACK_NOTICE, { position: 'bottom-left' });
     expect(transport.start).toHaveBeenCalledTimes(1);
   });
 
@@ -150,7 +150,7 @@ describe('useCoreTutorialLauncher', () => {
     transport.resume.mockRejectedValue(new Error('Network Error'));
     const launcher = renderLauncher();
     await act(() => launcher.current.resume('first-steps'));
-    expect(toast).toHaveBeenCalledWith(RESUME_FAILED_NOTICE);
+    expect(toast.info).toHaveBeenCalledWith(RESUME_FAILED_NOTICE, { position: 'bottom-left' });
     expect(transport.start).not.toHaveBeenCalled();
   });
 
@@ -160,7 +160,7 @@ describe('useCoreTutorialLauncher', () => {
     transport.resume.mockRejectedValue(httpError(503));
     const launcher = renderLauncher();
     await act(() => launcher.current.resume('first-steps'));
-    expect(toast).toHaveBeenCalledWith(RESUME_FAILED_NOTICE);
+    expect(toast.info).toHaveBeenCalledWith(RESUME_FAILED_NOTICE, { position: 'bottom-left' });
     expect(transport.start).not.toHaveBeenCalled();
   });
 
@@ -168,7 +168,7 @@ describe('useCoreTutorialLauncher', () => {
     transport.progress.mockRejectedValue(new Error('Network Error'));
     const launcher = renderLauncher();
     await act(() => launcher.current.resume('first-steps'));
-    expect(toast).toHaveBeenCalledWith(RESUME_FAILED_NOTICE);
+    expect(toast.info).toHaveBeenCalledWith(RESUME_FAILED_NOTICE, { position: 'bottom-left' });
     expect(transport.start).not.toHaveBeenCalled();
     expect(transport.resume).not.toHaveBeenCalled();
   });
@@ -262,7 +262,7 @@ describe('useCoreTutorialLauncher', () => {
       const launcher = renderLauncher();
       openPicker();
       await act(() => launcher.current.resume('first-steps'));
-      expect(toast).toHaveBeenCalledWith(RESUME_FAILED_NOTICE);
+      expect(toast.info).toHaveBeenCalledWith(RESUME_FAILED_NOTICE, { position: 'bottom-left' });
       expect(pickerOpen()).toBe(true);
       expect(useTutorialPicker.getState().launching).toBe(false);
     });
@@ -281,7 +281,7 @@ describe('useCoreTutorialLauncher', () => {
       const launcher = renderLauncher();
       openPicker();
       await act(() => launcher.current.resume('first-steps'));
-      expect(toast).toHaveBeenCalledWith(RESUME_FELL_BACK_NOTICE);
+      expect(toast.info).toHaveBeenCalledWith(RESUME_FELL_BACK_NOTICE, { position: 'bottom-left' });
       expect(pickerOpen()).toBe(false);
     });
 

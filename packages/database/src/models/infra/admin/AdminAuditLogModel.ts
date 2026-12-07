@@ -51,6 +51,9 @@ const TargetSchema = new Schema(
         'curatedCatalog',
         'adminRole',
         'space',
+        'statusIncident',
+        'statusComponent',
+        'statusProduct',
       ],
       required: true,
     },
@@ -94,7 +97,7 @@ const AdminAuditLogSchema = new Schema<AdminAuditLogRecord>(
     action: { type: String, required: true },
     category: {
       type: String,
-      enum: ['credits', 'access', 'identity', 'account', 'org', 'settings', 'support'],
+      enum: ['credits', 'access', 'identity', 'account', 'org', 'settings', 'support', 'status'],
       required: true,
     },
     severity: { type: String, enum: ['info', 'notice', 'critical'], required: true },

@@ -27,6 +27,7 @@ import { getTeamPlanSettings } from '@bike4mind/server-utils/services/teamPlanSe
 import { CreditHolderType, IOrganizationDocument, dayjs } from '@bike4mind/common';
 import { Resource } from 'sst';
 import { applyPlanStorageLimit } from './applyPlanStorageLimit';
+import { subscriptionInvoiceBalanceCap } from './invoiceBalanceCap';
 
 /**
  * Add credits to an organization and record a credit transaction.
@@ -36,14 +37,14 @@ const addOrganizationCredits = async ({
   creditsToAdd,
   userId,
   paymentIntentId,
-  invoiceId,
+  invoice,
   metadata,
 }: {
   organization: Awaited<ReturnType<typeof organizationRepository.findById>>;
   creditsToAdd: number;
   userId: string;
   paymentIntentId: string;
-  invoiceId: string;
+  invoice: Stripe.Invoice;
   metadata: {
     type: 'subscription_initial_seats' | 'subscription_seat_increase' | 'subscription_renewal';
     [key: string]: any;
@@ -60,7 +61,7 @@ const addOrganizationCredits = async ({
         credits: creditsToAdd,
         type: 'subscription',
         metadata,
-        stripePaymentIntentId: paymentIntentId || invoiceId || undefined,
+        stripePaymentIntentId: paymentIntentId || invoice.id || undefined,
       },
       {
         db: {
@@ -68,6 +69,8 @@ const addOrganizationCredits = async ({
           creditLots: creditLotRepository,
         },
         creditHolderMethods: organizationRepository,
+        // Paid seats and renewals are exempt; a comped ($0) invoice is not.
+        balanceCap: subscriptionInvoiceBalanceCap(invoice),
       }
     );
   } catch (err: unknown) {
@@ -329,7 +332,7 @@ export const handleOrganizationSubscriptionInvoice = async (
           creditsToAdd,
           userId: metadata.userId,
           paymentIntentId,
-          invoiceId: invoice.id,
+          invoice,
           metadata: {
             type: 'subscription_initial_seats',
             seats: subscriptionQuantity,
@@ -402,7 +405,7 @@ export const handleOrganizationSubscriptionInvoice = async (
             creditsToAdd,
             userId: metadata.userId,
             paymentIntentId,
-            invoiceId: invoice.id,
+            invoice,
             metadata: {
               type: 'subscription_seat_increase',
               seatIncrease,
@@ -446,7 +449,7 @@ export const handleOrganizationSubscriptionInvoice = async (
           creditsToAdd,
           userId: metadata.userId,
           paymentIntentId,
-          invoiceId: invoice.id,
+          invoice,
           metadata: {
             type: 'subscription_renewal',
             seats: subscriptionQuantity,
@@ -634,6 +637,8 @@ export const handleUserSubscriptionInvoice = async (
                 creditLots: creditLotRepository,
               },
               creditHolderMethods: userRepository,
+              // Paid plan credits are exempt; a comped ($0) invoice is not.
+              balanceCap: subscriptionInvoiceBalanceCap(invoice),
             }
           );
         } catch (err: unknown) {
@@ -686,6 +691,8 @@ export const handleUserSubscriptionInvoice = async (
                 creditLots: creditLotRepository,
               },
               creditHolderMethods: userRepository,
+              // Paid plan credits are exempt; a comped ($0) invoice is not.
+              balanceCap: subscriptionInvoiceBalanceCap(invoice),
             }
           );
         } catch (err: unknown) {

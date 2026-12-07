@@ -85,7 +85,17 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MediaDetailScreen(graph: AppGraph, session: MediaDetailSession, onBack: () -> Unit, onOpen: (MediaItem) -> Unit) {
+fun MediaDetailScreen(
+    graph: AppGraph,
+    session: MediaDetailSession,
+    onBack: () -> Unit,
+    onOpen: (MediaItem) -> Unit,
+    onEditRegions: ((imageUrl: String) -> Unit)? = null,
+    /** Starts a Scene from the shown video or track; absent elsewhere, which hides it. */
+    onScene: ((MediaItem) -> Unit)? = null,
+    /** Studio's "Turn into..." for the shown item; absent elsewhere, which hides it. */
+    turnInto: (@Composable (MediaItem) -> Unit)? = null,
+) {
     val controller = session.detail
     val state by controller.state.collectAsStateWithLifecycle()
     val export by session.export.state.collectAsStateWithLifecycle()
@@ -101,6 +111,27 @@ fun MediaDetailScreen(graph: AppGraph, session: MediaDetailSession, onBack: () -
                 title = { Text(shown.displayTitle ?: kindName(shown.kind), maxLines = 1) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("media-detail-back-btn")) },
                 actions = {
+                    turnInto?.invoke(shown)
+                    val editable = state.playableUrl?.takeIf { shown.kind == MediaKind.IMAGE && !state.refreshing && state.error == null }
+                    if (onEditRegions != null && editable != null) {
+                        TopBarIconButton(
+                            icon = R.drawable.ic_edit,
+                            label = stringResource(R.string.region_edit_title),
+                            onClick = { onEditRegions(editable) },
+                            enabled = export !is MediaExportState.Preparing,
+                            modifier = Modifier.testTag("media-detail-edit-btn"),
+                        )
+                    }
+                    if (onScene != null && shown.kind != MediaKind.IMAGE) {
+                        val video = shown.kind == MediaKind.VIDEO
+                        TopBarIconButton(
+                            icon = if (video) R.drawable.ic_music_note else R.drawable.ic_movie,
+                            label = stringResource(if (video) R.string.scene_add_music else R.string.scene_put_on_video),
+                            onClick = { onScene(shown) },
+                            enabled = export !is MediaExportState.Preparing,
+                            modifier = Modifier.testTag("media-detail-scene-btn"),
+                        )
+                    }
                     ExportActions(
                         enabled = export !is MediaExportState.Preparing,
                         galleryAvailable = graph.mediaGallerySaver.isAvailable,

@@ -11,23 +11,15 @@ const { mockBaseScope, mockFindSession, mockAdmission, mockFollowed } = vi.hoist
 vi.mock('@bike4mind/server-utils/dataLakes/resolveRetrievalLakeScope', () => ({
   resolveRetrievalLakeScope: mockBaseScope,
 }));
-vi.mock('@bike4mind/database', () => ({
-  dataLakeRepository: {},
-  dataLakeAccessGrantRepository: {},
-  organizationRepository: {},
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ organizationRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
   sessionRepository: { findByIdAndUserId: mockFindSession },
 }));
-vi.mock('@bike4mind/services', async () => {
-  const actual = await vi.importActual<typeof import('@bike4mind/services')>('@bike4mind/services');
-  return {
-    dataLakeService: {
-      resolveSessionLakeAdmission: mockAdmission,
-      vetPreauthorizedLakeIds: actual.dataLakeService.vetPreauthorizedLakeIds,
-      sessionNamesALake: actual.dataLakeService.sessionNamesALake,
-      dropUnfollowedPublic: actual.dataLakeService.dropUnfollowedPublic,
-    },
-  };
-});
+vi.mock('@bike4mind/services/dataLakeService/sessionLakeAdmission', () => ({
+  resolveSessionLakeAdmission: mockAdmission,
+}));
 
 vi.mock('./resolveCallerFollowedLakeIds', () => ({ resolveCallerFollowedLakeIds: mockFollowed }));
 

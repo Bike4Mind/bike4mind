@@ -15,6 +15,7 @@ import {
 import { hashOf, type AgentPersona } from '@shared/agentPersona';
 import { toolKind, type ToolKind } from '../activity';
 import { AgentPrIndicator } from '../AgentPrIndicator';
+import { ReviewSeal } from '../ReviewSeal';
 import { prefersReducedMotion } from '../motion';
 import type { OrchestratorViewProps } from '../OrchestratorStage';
 import {
@@ -282,19 +283,24 @@ function ContactShadow({ hidden = false }: { hidden?: boolean }) {
   );
 }
 
-/** The plate under a sprite naming it, in the scene's plate look; `state` adds its lamp. */
+/**
+ * The plate under a sprite naming it, in the scene's plate look; `state` adds its lamp. A review
+ * sub-session's `seal` (ReviewSeal) takes the lamp's place at the plate's left end.
+ */
 function NamePlate({
   testId,
   label,
   text,
   plate,
   state,
+  seal,
 }: {
   testId: string;
   label: NameLabel;
   text: string;
   plate: SceneDefinition['look']['plate'];
   state?: AgentState;
+  seal?: ReactNode;
 }) {
   return (
     <Box
@@ -330,22 +336,32 @@ function NamePlate({
         fontSize: 'clamp(9px, 1.9cqh, 12px)',
         lineHeight: 1.4,
         pointerEvents: 'none',
-        ...(state && {
-          pl: '1.25em',
-          '&::before': {
-            content: '""',
-            position: 'absolute',
-            left: '0.45em',
-            top: '50%',
-            width: '0.45em',
-            height: '0.45em',
-            transform: 'translateY(-50%)',
-            bgcolor: 'var(--lamp)',
-            boxShadow: '0 0 4px var(--lamp)',
-          },
-        }),
+        ...(seal && { pl: '1.45em' }),
+        ...(state &&
+          !seal && {
+            pl: '1.25em',
+            '&::before': {
+              content: '""',
+              position: 'absolute',
+              left: '0.45em',
+              top: '50%',
+              width: '0.45em',
+              height: '0.45em',
+              transform: 'translateY(-50%)',
+              bgcolor: 'var(--lamp)',
+              boxShadow: '0 0 4px var(--lamp)',
+            },
+          }),
       }}
     >
+      {seal && (
+        <Box
+          component="span"
+          sx={{ position: 'absolute', left: '0.2em', top: '50%', transform: 'translateY(-50%)', display: 'flex' }}
+        >
+          {seal}
+        </Box>
+      )}
       {truncate(text, NAME_MAX)}
     </Box>
   );
@@ -529,6 +545,11 @@ function Sprite({
         text={displayName}
         plate={plate}
         state={agent.state}
+        seal={
+          agent.review && (
+            <ReviewSeal review={agent.review} testId={`orchestrator-review-seal-${agent.id}`} size="1.1em" />
+          )
+        }
       />
       {agent.pr && (
         <Box sx={{ position: 'absolute', top: '100%', left: '50%', transform: 'translateX(-50%)' }}>

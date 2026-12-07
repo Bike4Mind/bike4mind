@@ -153,7 +153,9 @@ export class FakeSecretService {
 export async function serveFakeSecretService(
   fake: FakeSecretService
 ): Promise<{ address: string; path: string; close(): Promise<void> }> {
-  const directory = await mkdtemp(join(tmpdir(), 'b4m-ss-'));
+  // A Unix socket path is capped near 104 bytes on macOS; a CI runner's tmpdir can be long.
+  const base = tmpdir().length > 60 ? '/tmp' : tmpdir();
+  const directory = await mkdtemp(join(base, 'b4m-ss-'));
   const path = join(directory, 'bus');
   const sockets = new Set<Socket>();
   const server: Server = createServer(socket => {
@@ -162,16 +164,49 @@ export async function serveFakeSecretService(
     socket.on('error', () => undefined);
     serveConnection(fake, socket);
   });
-  await new Promise<void>(resolve => server.listen(path, resolve));
+  try {
+    await withinBudget(
+      new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(path, () => {
+          server.off('error', reject);
+          resolve();
+        });
+      }),
+      `listen on ${path}`
+    );
+  } catch (error) {
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
   return {
     address: `unix:path=${path}`,
     path,
     async close() {
       for (const socket of sockets) socket.destroy();
-      await new Promise<void>(resolve => server.close(() => resolve()));
+      await withinBudget(new Promise<void>(resolve => server.close(() => resolve())), `close ${path}`);
       await rm(directory, { recursive: true, force: true });
     },
   };
+}
+
+const SETUP_BUDGET_MS = 5_000;
+
+/** Fails fast with a named step instead of letting a stuck socket run into the 30 s hook timeout. */
+async function withinBudget<T>(work: Promise<T>, step: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`fake Secret Service: ${step} did not settle within ${SETUP_BUDGET_MS} ms`)),
+      SETUP_BUDGET_MS
+    );
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function serveConnection(fake: FakeSecretService, socket: Socket): void {

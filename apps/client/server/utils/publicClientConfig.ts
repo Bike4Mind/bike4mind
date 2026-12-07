@@ -1,5 +1,5 @@
 import { settingsMap, type ClientConfigPublic } from '@bike4mind/common';
-import { adminSettingsRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { isOpenRegistrationAllowed } from '@server/utils/auth/openRegistration';
 import { getTurnstilePolicy } from '@server/utils/auth/turnstile';
 import { getAppleConfig } from '@bike4mind/server-utils/auth/appleConfig';

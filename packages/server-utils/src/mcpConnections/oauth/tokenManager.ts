@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import type { IMcpConnectionDocument, McpOAuthTokenUpdate } from '@bike4mind/common';
-import { mcpConnectionRepository } from '@bike4mind/database';
+import { mcpConnectionRepository } from '@bike4mind/database/models/ai/McpConnectionModel';
 import {
   RemoteMcpAuthRequiredError,
   RemoteMcpError,

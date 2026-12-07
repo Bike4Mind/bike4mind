@@ -6,8 +6,8 @@ import type {
   HostOfflineReason,
 } from '@shared/hostConnection';
 import type { HostConnectFailure } from '@shared/hostProtocol';
+import { relateHostBuild, type HostBuildRelation } from '@shared/hostBuild';
 import { classifySshFailure, SSH_FAILURE_TITLE, sshFailureNextStep, sshMessageForDisplay } from '@shared/sshFailure';
-import { compareVersions } from '@shared/update';
 
 /** Everything a user can do to a host from Connections or its panel. */
 export type HostAction =
@@ -16,6 +16,8 @@ export type HostAction =
   | 'disconnect'
   | 'install'
   | 'update'
+  /** Replaces a different build of this release with this Desktop's, as an update does. */
+  | 'installDesktopBuild'
   /** Signs the host in to the user's account (device flow). */
   | 'signIn'
   /** Signs this Desktop in to Bike4Mind, which every host connection needs. */
@@ -33,27 +35,47 @@ export type HostStatusView = {
   detail?: string;
 };
 
-/** How the host program's version compares with this Desktop's; unknown when either is not a version. */
-export type HostVersionRelation = 'older' | 'same' | 'newer' | 'unknown';
-
-export function hostVersionRelation(state: HostConnectionState, desktopVersion: string): HostVersionRelation {
-  if (state.status !== 'connected' || desktopVersion === '') return 'unknown';
-  const order = compareVersions(state.info.hostVersion, desktopVersion);
-  if (order === null) return 'unknown';
-  return order < 0 ? 'older' : order > 0 ? 'newer' : 'same';
+/** How the connected host program's build relates to this Desktop's (relateHostBuild); unknown when not connected. */
+export function hostBuildRelation(state: HostConnectionState, desktopVersion: string): HostBuildRelation {
+  if (state.status !== 'connected') return { kind: 'unknown' };
+  return relateHostBuild(state.info.hostVersion, desktopVersion);
 }
 
 /** A host that is behind this Desktop. Main keeps it connected and offers nothing else. */
 export function updateAvailable(state: HostConnectionState, desktopVersion: string): boolean {
   if (state.status === 'needsUpdate') return true;
-  return hostVersionRelation(state, desktopVersion) === 'older';
+  return hostBuildRelation(state, desktopVersion).kind === 'hostOlder';
 }
 
-/** Shown instead of an Update action when the host is ahead: installing this Desktop's build would be a downgrade. */
-export function hostNewerNote(state: HostConnectionState, desktopVersion: string): string | null {
-  if (hostVersionRelation(state, desktopVersion) !== 'newer' || state.status !== 'connected') return null;
-  return `The host program (${state.info.hostVersion}) is newer than this Desktop (${desktopVersion}). Update Desktop to match; the host is left as it is.`;
+/**
+ * A connected host on another build of this release than this Desktop's: usable as it is, and
+ * replaced only when the user asks (installDesktopBuild), so two Desktops sharing a machine never
+ * fight over it.
+ */
+export function differentBuildInstalled(state: HostConnectionState, desktopVersion: string): boolean {
+  return hostBuildRelation(state, desktopVersion).kind === 'differentBuild';
 }
+
+/**
+ * The line under a connected host whose build is not this Desktop's. An older host names the
+ * version Update installs. A newer host gets no action, since installing this Desktop's build would
+ * be a downgrade; a different build of this release says so plainly beside the action that replaces it.
+ */
+export function hostBuildNote(state: HostConnectionState, desktopVersion: string): string | null {
+  if (state.status !== 'connected') return null;
+  const relation = hostBuildRelation(state, desktopVersion);
+  const { hostVersion } = state.info;
+  if (relation.kind === 'hostOlder') return updateTargetNote(desktopVersion);
+  if (relation.kind === 'hostNewer')
+    return `The host program (${hostVersion}) is newer than this Desktop (${desktopVersion}). Update Desktop to match; the host is left as it is.`;
+  if (relation.kind === 'differentBuild')
+    return `This machine has a different build of ${relation.core} (${hostVersion}). This Desktop is ${desktopVersion}.`;
+  return null;
+}
+
+/** What Update puts on the machine; null while this Desktop's version is not known yet. */
+const updateTargetNote = (desktopVersion: string): string | null =>
+  desktopVersion === '' ? null : `Update installs ${desktopVersion}, this Desktop's version.`;
 
 const OFFLINE_DETAIL: Record<HostOfflineReason, string> = {
   disconnected: 'Turned off. Connect to use it again.',
@@ -156,8 +178,8 @@ export function hostStatusView(
     case 'reconnecting':
       return { label: 'Reconnecting', tone: 'warning', detail: `Attempt ${state.attempt}` };
     case 'connected':
-      if (updateAvailable(state, desktopVersion)) return { label: 'Update available', tone: 'primary' };
-      return { label: 'Connected', tone: 'success', detail: hostNewerNote(state, desktopVersion) ?? undefined };
+      // Still usable while an update waits, so the pill stays Connected and the update shows in the detail and actions.
+      return { label: 'Connected', tone: 'success', detail: hostBuildNote(state, desktopVersion) ?? undefined };
     case 'offline':
       return {
         label: `Offline ${formatLastSeen(state.lastSeenAt, now)}`,
@@ -170,6 +192,7 @@ export function hostStatusView(
       return {
         label: state.required ? 'Update required' : 'Update available',
         tone: state.required ? 'warning' : 'primary',
+        detail: updateTargetNote(desktopVersion) ?? undefined,
       };
     case 'needsSignIn':
       return { label: 'Needs sign-in', tone: 'warning', detail: 'Sign in so the host can use your account.' };
@@ -182,6 +205,21 @@ export function hostStatusView(
     case 'failed':
       return { label: 'Failed', tone: 'danger', detail: failureTitle(state.failure, hostKind) };
   }
+}
+
+/** Actions that stop something are never the highlighted one. */
+const QUIET: ReadonlySet<HostAction> = new Set(['disconnect', 'remove']);
+
+/**
+ * The one action drawn filled, or null for none: the first offered, unless it stops something. A
+ * connected host already works, so only Update is pressed for it; Reconnect and the opt-in
+ * installDesktopBuild (which can interrupt another Desktop's host) stay outlined.
+ */
+export function primaryHostAction(state: HostConnectionState, actions: readonly HostAction[]): HostAction | null {
+  const first = actions[0];
+  if (first === undefined || QUIET.has(first)) return null;
+  if (state.status === 'connected' && first !== 'update') return null;
+  return first;
 }
 
 const OFFLINE_RECOVERY: Record<HostOfflineReason, HostAction> = {
@@ -198,9 +236,10 @@ export function sendBlockAction(state: HostConnectionState): 'reconnect' | 'sign
 }
 
 /**
- * The action buttons a host in this state offers, primary first. The local host offers only an
- * install or an update of its daemon (main/host/local), never disconnect or remove; the in-process
- * local host is always this Desktop's version, so it offers none.
+ * The action buttons a host in this state offers, in display order; primaryHostAction picks the
+ * filled one. The local host offers only an install or an update of its daemon (main/host/local),
+ * never disconnect or remove; the in-process local host is always this Desktop's version, so it
+ * offers none.
  */
 export function hostActions(entry: HostEntry, desktopVersion: string): HostAction[] {
   if (entry.kind === 'local') return localHostActions(entry.state, desktopVersion);
@@ -211,7 +250,7 @@ export function hostActions(entry: HostEntry, desktopVersion: string): HostActio
     case 'reconnecting':
       return ['reconnect', 'disconnect'];
     case 'connected':
-      return [...(updateAvailable(state, desktopVersion) ? (['update'] as const) : []), 'reconnect', 'disconnect'];
+      return [...buildActions(state, desktopVersion), 'reconnect', 'disconnect'];
     case 'offline':
       return [OFFLINE_RECOVERY[state.reason], 'remove'];
     case 'needsInstall':
@@ -233,9 +272,15 @@ export function awaitsHostKeyReview(failure: HostConnectFailure): boolean {
   return failure.kind === 'sshFailed' && classifySshFailure(failure.stderrTail) === 'hostKeyUnknown';
 }
 
+/** What a connected host's build offers: an update when it is older, this Desktop's build when it is a different one. */
+function buildActions(state: HostConnectionState, desktopVersion: string): HostAction[] {
+  if (updateAvailable(state, desktopVersion)) return ['update'];
+  return differentBuildInstalled(state, desktopVersion) ? ['installDesktopBuild'] : [];
+}
+
 function localHostActions(state: HostConnectionState, desktopVersion: string): HostAction[] {
   if (state.status === 'needsInstall') return ['install'];
-  return updateAvailable(state, desktopVersion) ? ['update'] : [];
+  return buildActions(state, desktopVersion);
 }
 
 /**
@@ -256,9 +301,18 @@ export function hostAcceptsWork(state: HostConnectionState | undefined): boolean
 
 /** The sentence under a disabled composer or a stale project: why nothing can be sent, in the state's own words. */
 export function sendBlockedReason(label: string, state: HostConnectionState | undefined, now: number): string | null {
+  return notConnected(label, state, now, 'Your message is kept; send it once the host is back.');
+}
+
+/** sendBlockedReason for a conversation that could not be read: it is read-only until the host is back. */
+export function openBlockedReason(label: string, state: HostConnectionState | undefined, now: number): string | null {
+  return notConnected(label, state, now, 'This conversation is read-only until it is back.');
+}
+
+function notConnected(label: string, state: HostConnectionState | undefined, now: number, then: string): string | null {
   if (!state || hostAcceptsWork(state)) return null;
   const view = hostStatusView(state, '', now);
-  return `${label} is not connected (${view.label.toLowerCase()}). Your message is kept; send it once the host is back.`;
+  return `${label} is not connected (${view.label.toLowerCase()}). ${then}`;
 }
 
 /**

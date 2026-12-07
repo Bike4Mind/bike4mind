@@ -10,6 +10,7 @@ import type {
   IDataLakeResearchConfigResponse,
   ResearchSource,
   IDataLakeResearchRunDocument,
+  LakeFeedPage,
   ResearchRunTrigger,
   ResearchScheduleCadence,
   ResearchItemRule,
@@ -31,11 +32,16 @@ import type {
   LakeOwnershipCandidateList,
   LakeOwnershipOfferSummary,
   LakePendingOwnershipOffer,
+  LakeGrantNotice,
+  LakeGrantOfferSummary,
+  LakePendingGrantOffer,
   LakeHealthApiResponse,
   LakeMemoryHealth,
   LakeConfigHistoryView,
   LakeConfigUndoResult,
   ManageableDataLakeConfig,
+  IDataLakeDocument,
+  DataLakeViewer,
   RetrievabilityLabeledDataLake,
   TaxonomyTag,
   TransitionalDataLakeSummary,
@@ -148,6 +154,78 @@ export function useGetDataLakes(
     refetchOnWindowFocus: opts?.refetchOnWindowFocus ?? false,
     staleTime: opts?.staleTime ?? 1000 * 60 * 2,
   });
+}
+
+/** One lake as GET /api/data-lakes/:id returns it: the (possibly redacted) document plus the caller's rights. */
+export type DataLakeWithViewer = IDataLakeDocument & { viewer: DataLakeViewer };
+
+/** One lake for the lake page. A lake the caller cannot read answers 404, which the page shows as not-found. */
+export function useGetDataLake(lakeId: string, enabled = true) {
+  const impersonating = useAccessToken(s => s.impersonating);
+  return useQuery({
+    queryKey: dataLakeKeys.one(lakeId),
+    enabled: enabled && !!lakeId && !impersonating,
+    retry: false,
+    queryFn: async () => {
+      const response = await api.get<DataLakeWithViewer>(`/api/data-lakes/${encodeURIComponent(lakeId)}`);
+      return response.data;
+    },
+    refetchOnWindowFocus: false,
+  });
+}
+
+const LAKE_FEED_MAX_EMPTY_AUTO_FETCHES = 5;
+
+/**
+ * One lake's What is new feed, newest first, one keyset page at a time. The server projects it per
+ * viewer, so a reader's pages never carry run detail or the pinned pending count.
+ */
+export function useLakeFeed(lakeId: string | null, opts?: { enabled?: boolean }) {
+  const enabled = !!lakeId && (opts?.enabled ?? true);
+  const query = useInfiniteQuery({
+    queryKey: dataLakeKeys.feed(lakeId ?? ''),
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) => {
+      const { data } = await api.get<LakeFeedPage>(`/api/data-lakes/${encodeURIComponent(lakeId ?? '')}/feed`, {
+        params: pageParam ? { before: pageParam } : undefined,
+      });
+      return data;
+    },
+    getNextPageParam: lastPage => (lastPage.hasMore ? lastPage.nextCursor : undefined),
+    enabled,
+    retry: false,
+    staleTime: 1000 * 30,
+    refetchOnWindowFocus: false,
+  });
+  const items = useMemo(() => query.data?.pages.flatMap(page => page.items) ?? [], [query.data]);
+
+  // The server can answer an empty page that still has older items (rows it skipped), so walk
+  // past empty pages on the caller's behalf, a few at most.
+  // While items are empty every loaded page after the first was an automatic fetch (or a manual one).
+  const emptyWithMore = enabled && !!query.data && items.length === 0 && !!query.hasNextPage;
+  const autoCapReached = emptyWithMore && (query.data?.pages.length ?? 0) > LAKE_FEED_MAX_EMPTY_AUTO_FETCHES;
+  const autoFetching = emptyWithMore && !autoCapReached && !query.isError;
+  const { fetchNextPage, isFetching } = query;
+  useEffect(() => {
+    if (!autoFetching || isFetching) return;
+    void fetchNextPage();
+  }, [autoFetching, isFetching, fetchNextPage]);
+
+  let firstPageEmpty: boolean | undefined;
+  if (query.data) {
+    if (items.length > 0) firstPageEmpty = false;
+    else if (!query.hasNextPage || autoCapReached) firstPageEmpty = true;
+  }
+  return {
+    ...query,
+    items,
+    pinned: query.data?.pages[0]?.pinned,
+    firstPageEmpty,
+    autoFetching,
+    hasMore: query.hasNextPage,
+    loadMore: query.fetchNextPage,
+    isLoadingMore: query.isFetchingNextPage,
+  };
 }
 
 /**
@@ -503,6 +581,132 @@ export function useDeclineLakeOwnershipOffer() {
   });
 }
 
+/**
+ * The caller's own pending access offers, plus grants they hold on lakes outside their organizations
+ * without having agreed to them. Server-scoped to the authenticated user.
+ */
+export function useOwnLakeGrantOffers(enabled = true) {
+  return useQuery({
+    queryKey: dataLakeKeys.grantOffers,
+    enabled,
+    retry: false,
+    queryFn: async () => {
+      const response = await api.get<{ data: { offers: LakeGrantOfferSummary[]; notices: LakeGrantNotice[] } }>(
+        '/api/data-lakes/grant-offers'
+      );
+      return response.data.data;
+    },
+    staleTime: 1000 * 30,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** Accept an access offer. The grant changes what the caller can read, so the lake list refetches too. */
+export function useAcceptLakeGrantOffer() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ offerId }: { offerId: string }) => {
+      const response = await api.post<{ data: { id: string; dataLakeId: string } }>(
+        `/api/data-lakes/grant-offers/${offerId}/accept`
+      );
+      return response.data.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.grantOffers });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.list });
+      toast.success('Access accepted');
+    },
+    onError: (error: Error) => {
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.grantOffers });
+      toast.error(serverRefusalMessage(error) || error.message || 'Failed to accept the access offer');
+    },
+  });
+}
+
+/** Decline an access offer. Nothing was granted, so only the offers list refetches. */
+export function useDeclineLakeGrantOffer() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ offerId }: { offerId: string }) => {
+      const response = await api.post<{ data: { id: string; status: string } }>(
+        `/api/data-lakes/grant-offers/${offerId}/decline`
+      );
+      return response.data.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.grantOffers });
+      toast.success('Access offer declined');
+    },
+    onError: (error: Error) => {
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.grantOffers });
+      toast.error(serverRefusalMessage(error) || error.message || 'Failed to decline the access offer');
+    },
+  });
+}
+
+/** Keep (`keep`) or leave (`leave`) the caller's own grant on a lake, answering its one-time notice. */
+export function useAnswerLakeGrantNotice() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ dataLakeId, answer }: { dataLakeId: string; answer: 'keep' | 'leave' }) => {
+      const url = `/api/data-lakes/${dataLakeId}/my-grant`;
+      if (answer === 'leave') await api.delete(url);
+      else await api.post(url);
+      return answer;
+    },
+    onSuccess: answer => {
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.grantOffers });
+      if (answer === 'leave') {
+        queryClient.invalidateQueries({ queryKey: dataLakeKeys.list });
+        toast.success('You left the data lake');
+      }
+    },
+    onError: (error: Error) => {
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.grantOffers });
+      toast.error(serverRefusalMessage(error) || error.message || 'Failed to update your access');
+    },
+  });
+}
+
+/** One lake's access offers awaiting recipients, for its managers. */
+export function useLakePendingGrantOffers(dataLakeId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: dataLakeKeys.lakeGrantOffers(dataLakeId ?? ''),
+    enabled: enabled && !!dataLakeId,
+    retry: false,
+    queryFn: async () => {
+      const response = await api.get<{ data: LakePendingGrantOffer[] }>(`/api/data-lakes/${dataLakeId}/grant-offers`);
+      return response.data.data;
+    },
+    staleTime: 1000 * 30,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** Withdraw a pending access offer on a lake. */
+export function useCancelLakeGrantOffer() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, offerId }: { id: string; offerId: string }) => {
+      const response = await api.delete<{ data: { id: string; status: string } }>(
+        `/api/data-lakes/${id}/grant-offers`,
+        {
+          params: { offerId },
+        }
+      );
+      return response.data.data;
+    },
+    onSuccess: (_data, { id }) => {
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.lakeGrantOffers(id) });
+      toast.success('Access offer withdrawn');
+    },
+    onError: (error: Error, { id }) => {
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.lakeGrantOffers(id) });
+      toast.error(serverRefusalMessage(error) || error.message || 'Failed to withdraw the access offer');
+    },
+  });
+}
+
 /** A grant request: the principal by id or (for a user) by email, plus the role and any expiry. */
 export interface GrantLakeAccessBody {
   principalType: DataLakePrincipalType;
@@ -533,17 +737,18 @@ export function useGrantLakeAccess() {
 
   return useMutation({
     mutationFn: async ({ id, ...body }: { id: string } & GrantLakeAccessBody) => {
-      const response = await api.post<{ data: { principalId: string; role: DataLakeAccessRole } }>(
-        `/api/data-lakes/${id}/grants`,
-        body
-      );
+      const response = await api.post<{
+        data: { principalId: string; role: DataLakeAccessRole; pendingOffer?: { id: string; expiresAt: string } };
+      }>(`/api/data-lakes/${id}/grants`, body);
       return response.data.data;
     },
-    onSuccess: (_data, { id }) => {
+    onSuccess: (data, { id }) => {
       queryClient.invalidateQueries({ queryKey: dataLakeKeys.access(id) });
       queryClient.invalidateQueries({ queryKey: dataLakeKeys.configHistoryOf(id) });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.lakeGrantOffers(id) });
       queryClient.invalidateQueries({ queryKey: dataLakeKeys.list });
-      toast.success('Access granted');
+      // A recipient outside the lake's organization gets an offer they must accept, not a grant.
+      toast.success(data.pendingOffer ? 'Access offer sent - it takes effect once they accept' : 'Access granted');
     },
     onError: (error: Error) => {
       // Surface the server's own refusal text: every rejection on this door is the actionable kind
@@ -894,7 +1099,7 @@ function invalidateAfterLifecycle(queryClient: ReturnType<typeof useQueryClient>
   // pending-purge suppression, and invalidates this same key itself.
   queryClient.invalidateQueries({ queryKey: dataLakeKeys.configHistoryOf(id) });
   // The health report's serving verdict is derived from `lake.status` (computeLakeHealth), so
-  // every lifecycle move changes it - publish flips "Not serving: draft" to serving. The query
+  // every lifecycle move changes it - publish flips the "Draft, not used in answers" chip to serving. The query
   // neither polls nor refetches on focus, so without this the chip holds the pre-move verdict.
   queryClient.invalidateQueries({ queryKey: dataLakeKeys.health(id) });
 }
@@ -3123,6 +3328,8 @@ export function useDataLakeResearchRuns(dataLakeId: string | null, opts?: { enab
     // Also the configs: a scheduled run settling is what changes `lastRunAt` and
     // `lastScheduledOutcome`, and there is no other client event to hang that refetch on either.
     queryClient.invalidateQueries({ queryKey: dataLakeKeys.researchConfigs(dataLakeId) });
+    // A run reaches the feed only once finished, and with what it admitted.
+    queryClient.invalidateQueries({ queryKey: dataLakeKeys.feed(dataLakeId) });
   }, [anyInFlight, dataLakeId, queryClient]);
 
   return { ...query, isForbidden: isPermissionRejection(query.error) };

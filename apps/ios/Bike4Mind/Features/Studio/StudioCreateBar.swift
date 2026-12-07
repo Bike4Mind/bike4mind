@@ -17,6 +17,7 @@ struct StudioCreateBar: View {
           ForEach(GenerationKind.promptable, id: \.self) { kind in Text(kind.title).tag(kind) }
         }
         .pickerStyle(.segmented)
+        // Segmented control text does not grow with Dynamic Type, so a scaled width would only squeeze the model menu.
         .frame(maxWidth: 260)
         .accessibilityIdentifier("studio-create-kind")
         Spacer(minLength: 0)
@@ -88,7 +89,7 @@ struct StudioCreateBar: View {
         }
         .buttonStyle(.plain)
         .frame(minHeight: 44)
-        .accessibilityLabel("Settings, \(model.paramsSummary ?? "model defaults")")
+        .accessibilityLabel("Settings, \(model.spokenParamsSummary ?? "model defaults")")
         .accessibilityIdentifier("studio-create-params")
       }
       Spacer(minLength: 0)
@@ -190,11 +191,12 @@ extension StudioSubmitError {
 private struct InputChip: View {
   let input: StudioInput
   let onRemove: () -> Void
+  @ScaledMetric(relativeTo: .body) private var thumbSize: CGFloat = 32
 
   var body: some View {
     HStack(spacing: Tokens.Spacing.xs) {
       CachedThumbnail(url: input.item.url)
-        .frame(width: 32, height: 32)
+        .frame(width: min(thumbSize, 64), height: min(thumbSize, 64))
         .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous))
       Text(input.role.title)
         .font(Tokens.Typography.meta)

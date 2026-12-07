@@ -1,33 +1,15 @@
-import { Alert, Box, Button, Stack, Typography } from '@mui/joy';
-import PlayArrowOutlinedIcon from '@mui/icons-material/PlayArrowOutlined';
-import { useAttackSimulationData, useRunAttackSimulation } from '@client/app/hooks/data/admin';
-import { useSecurityScanCooldown } from '@client/app/hooks/useSecurityScanCooldown';
-import {
-  AdminPageHeader,
-  AdminPermissionAction,
-  DataTable,
-  ErrorState,
-  SectionCard,
-  StatusChip,
-  UpdatingBar,
-} from '../shared';
+import { Box, Button, Stack, Typography } from '@mui/joy';
+import { useAttackSimulationData } from '@client/app/hooks/data/admin';
+import { DataTable, ErrorState, SectionCard, StatusChip, UpdatingBar } from '../shared';
+import { ADMIN_REGION_GAP } from '../shared/adminStyles';
+import { LastRunFact, ScanFact, ScanPanelHeader } from './ScanPanelHeader';
+import { RunScanControl, type ScanRunner } from './scanRunners';
+import { formatScanTime } from './scanTimes';
 import { SecurityFindingsTable } from './SecurityFindingsTable';
+import { countSeverities, PRIORITY_LEVELS, SeverityPills } from './SeverityPills';
 
-export const ACTIVE_DEFENSE_COOLDOWN_MS = 30 * 60 * 1000;
-const formatDateTime = (value: Date | string | undefined) => {
-  if (!value) return 'Not recorded';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Not recorded' : date.toUTCString();
-};
-
-const ActiveDefenseTab = () => {
+const ActiveDefenseTab = ({ runner }: { runner: ScanRunner }) => {
   const { data, isLoading, isFetching, error, refetch } = useAttackSimulationData();
-  const runMutation = useRunAttackSimulation();
-  const latestTerminalRun = data?.runs?.find(run => run.status === 'completed' || run.status === 'failed');
-  const cooldown = useSecurityScanCooldown(
-    latestTerminalRun?.finishedAt ?? latestTerminalRun?.startedAt,
-    ACTIVE_DEFENSE_COOLDOWN_MS
-  );
   const latestRun = data?.runs?.[0];
   const runs = data?.runs ?? [];
   const findings = (data?.findings ?? []).map(finding => ({
@@ -35,54 +17,41 @@ const ActiveDefenseTab = () => {
     id: finding.fingerprint,
     description: finding.details,
   }));
+  const openFindings = findings.filter(finding => finding.status === 'new' || finding.status === 'persisting');
 
   return (
-    <Stack spacing={2} data-testid="active-defense-tab">
-      <AdminPageHeader
-        level="section"
+    <Stack gap={ADMIN_REGION_GAP} data-testid="active-defense-tab">
+      <ScanPanelHeader
         title="Active defense"
-        description="Run live probes and review reproducible findings."
-        actions={
-          <AdminPermissionAction requirement="settings:manage">
-            {blocked => (
-              <Button
-                startDecorator={<PlayArrowOutlinedIcon />}
-                onClick={() => runMutation.mutate()}
-                loading={runMutation.isPending}
-                disabled={blocked || cooldown.cooldownActive || runMutation.isPending}
-                data-testid="active-defense-run-now-btn"
-              >
-                Run probes
-              </Button>
+        testId="active-defense-header"
+        action={<RunScanControl runner={runner} placement="panel" testId="active-defense-run-now" />}
+      >
+        {!isLoading && data && (
+          <>
+            <SeverityPills
+              counts={countSeverities(openFindings)}
+              levels={PRIORITY_LEVELS}
+              emptyLabel="No open findings"
+              emptyLevel="body-sm"
+              testId="active-defense-findings-summary"
+            />
+            {latestRun ? (
+              <LastRunFact at={latestRun.startedAt} testId="active-defense-last-run" />
+            ) : (
+              <ScanFact data-testid="active-defense-last-run">Not run yet</ScanFact>
             )}
-          </AdminPermissionAction>
-        }
-      />
-      <UpdatingBar active={Boolean(data) && isFetching} testId="active-defense-updating" />
-      {!isLoading && (
-        <Typography level="body-sm">
-          Last run: {formatDateTime(latestRun?.startedAt)}
-          {cooldown.cooldownActive ? ` - Cooldown: ${cooldown.minutesRemaining} min remaining.` : ''}
-          {latestRun?.status === 'running' ? ' - A run is currently in flight.' : ''}
-        </Typography>
-      )}
-      {runMutation.isError && (
-        <Alert color="danger" data-testid="active-defense-run-error">
-          {runMutation.error instanceof Error ? runMutation.error.message : 'Failed to start attack simulation.'}
-        </Alert>
-      )}
-      {runMutation.isSuccess && runMutation.data?.queued && (
-        <Alert color="success" data-testid="active-defense-run-queued">
-          Attack simulation queued (run {runMutation.data.runId}). Results appear when the run completes.
-        </Alert>
-      )}
+            {latestRun?.status === 'running' && <ScanFact>A run is in flight.</ScanFact>}
+          </>
+        )}
+      </ScanPanelHeader>
       {error ? (
         <Box data-testid="active-defense-load-error">
           <ErrorState message="Failed to load attack simulation data." onRetry={() => void refetch()} />
         </Box>
       ) : (
-        <>
-          <SectionCard title={isLoading ? 'Active findings' : `Active findings (${findings.length})`}>
+        <Stack gap={2} sx={{ position: 'relative' }}>
+          <UpdatingBar active={Boolean(data) && isFetching} testId="active-defense-updating" placement="overlay" />
+          <SectionCard title={isLoading ? 'Active findings' : `Active findings (${findings.length})`} body="custom">
             {isLoading ? (
               <DataTable
                 rows={[]}
@@ -90,15 +59,17 @@ const ActiveDefenseTab = () => {
                 getRowId={() => ''}
                 label="Loading findings"
                 loading
+                framed={false}
                 onRetry={() => void refetch()}
               />
             ) : (
               <SecurityFindingsTable
                 rows={findings}
                 testId="active-defense"
+                framed={false}
                 onRetry={() => void refetch()}
                 renderDetail={finding => (
-                  <Stack spacing={1}>
+                  <>
                     <Typography>
                       {finding.endpoint} - {finding.category}
                     </Typography>
@@ -112,8 +83,8 @@ const ActiveDefenseTab = () => {
                       }
                       label={finding.status}
                     />
-                    <Typography>First seen: {formatDateTime(finding.firstSeenAt)}</Typography>
-                    <Typography>Last seen: {formatDateTime(finding.lastSeenAt)}</Typography>
+                    <Typography>First seen {formatScanTime(finding.firstSeenAt)}</Typography>
+                    <Typography>Last seen {formatScanTime(finding.lastSeenAt)}</Typography>
                     {finding.githubIssueUrl?.startsWith('https://') && (
                       <Button
                         component="a"
@@ -126,25 +97,28 @@ const ActiveDefenseTab = () => {
                         View tracking issue
                       </Button>
                     )}
-                  </Stack>
+                  </>
                 )}
               />
             )}
           </SectionCard>
-          <SectionCard title="Run history">
+          <SectionCard title="Run history" body="custom">
             <DataTable
               rows={runs}
               loading={isLoading}
               getRowId={run => run.runId}
               label="Probe run history"
               testId="active-defense-run-history-table"
+              framed={false}
+              minWidth="56rem"
               onRetry={() => void refetch()}
               columns={[
-                { id: 'started', label: 'Started', render: run => formatDateTime(run.startedAt) },
-                { id: 'trigger', label: 'Trigger', render: run => run.trigger },
+                { id: 'started', label: 'Started', width: '12rem', render: run => formatScanTime(run.startedAt) },
+                { id: 'trigger', label: 'Trigger', width: '8rem', render: run => run.trigger },
                 {
                   id: 'status',
                   label: 'Status',
+                  width: '8rem',
                   render: run => (
                     <StatusChip
                       tone={run.status === 'completed' ? 'good' : run.status === 'failed' ? 'bad' : 'warn'}
@@ -152,28 +126,38 @@ const ActiveDefenseTab = () => {
                     />
                   ),
                 },
-                { id: 'new', label: 'New', numeric: true, render: run => run.findingCounts?.new ?? 0 },
+                { id: 'new', label: 'New', numeric: true, width: '5rem', render: run => run.findingCounts?.new ?? 0 },
                 {
                   id: 'persisting',
                   label: 'Persisting',
                   numeric: true,
+                  width: '6rem',
                   render: run => run.findingCounts?.persisting ?? 0,
                 },
-                { id: 'resolved', label: 'Resolved', numeric: true, render: run => run.findingCounts?.resolved ?? 0 },
-                { id: 'probes', label: 'Probes', numeric: true, render: run => run.probesRun?.length ?? 0 },
+                {
+                  id: 'resolved',
+                  label: 'Resolved',
+                  numeric: true,
+                  width: '6rem',
+                  render: run => run.findingCounts?.resolved ?? 0,
+                },
+                {
+                  id: 'probes',
+                  label: 'Probes',
+                  numeric: true,
+                  width: '5rem',
+                  render: run => run.probesRun?.length ?? 0,
+                },
                 {
                   id: 'errors',
                   label: 'Errors',
-                  render: run => (
-                    <Typography sx={{ overflowWrap: 'anywhere' }}>
-                      {[run.error, ...(run.probeErrors ?? [])].filter(Boolean).join('; ') || '0'}
-                    </Typography>
-                  ),
+                  wrap: true,
+                  render: run => [run.error, ...(run.probeErrors ?? [])].filter(Boolean).join('; ') || '0',
                 },
               ]}
             />
           </SectionCard>
-        </>
+        </Stack>
       )}
     </Stack>
   );

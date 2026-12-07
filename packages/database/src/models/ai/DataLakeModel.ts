@@ -170,6 +170,9 @@ const DataLakeSchema = new mongoose.Schema(
     // re-checks per document. See IDataLake for the full contract.
     lakeMemoryExtractionAt: { type: Date },
     lakeMemoryCursor: { type: String },
+    lakeMemoryCoverageGeneration: { type: String },
+    lakeMemoryCoverageScopeKey: { type: String },
+    lakeMemoryPassStartedAt: { type: Date },
     lakeMemoryPurgedAt: { type: Date },
     // Model inconsistency pass (#3057) concurrency lease - server-managed, never client-writable. Own
     // field rather than sharing the lake-memory lease so the two LLM passes never block each other.
@@ -1425,6 +1428,27 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
     );
   }
 
+  async setLakeMemoryProgressIfOwned(
+    id: string,
+    claimedAt: Date,
+    fenceAt: Date | null,
+    progress: { generation: string; scopeKey: string; passStartedAt: Date | null; cursor: string | null }
+  ): Promise<boolean> {
+    const result = await this.dataLakeModel.updateOne(
+      { _id: id, lakeMemoryExtractionAt: claimedAt, lakeMemoryPurgedAt: fenceAt },
+      {
+        $set: {
+          lakeMemoryCoverageGeneration: progress.generation,
+          lakeMemoryCoverageScopeKey: progress.scopeKey,
+          lakeMemoryPassStartedAt: progress.passStartedAt,
+          lakeMemoryCursor: progress.cursor,
+        },
+      },
+      { runValidators: true }
+    );
+    return result.matchedCount === 1;
+  }
+
   async setLakeMemoryCursor(id: string, cursor: string | null): Promise<void> {
     await this.dataLakeModel.updateOne({ _id: id }, { $set: { lakeMemoryCursor: cursor } });
   }
@@ -1469,7 +1493,15 @@ class DataLakeRepository extends BaseRepository<IDataLakeDocument> implements ID
     // the honest answer to "when was this last purged", and $max is what keeps it monotonic.
     await this.dataLakeModel.updateOne(
       { _id: id },
-      { $max: { lakeMemoryPurgedAt: at }, $set: { lakeMemoryCursor: null } }
+      {
+        $max: { lakeMemoryPurgedAt: at },
+        $set: {
+          lakeMemoryCursor: null,
+          lakeMemoryCoverageGeneration: randomUUID(),
+          lakeMemoryCoverageScopeKey: null,
+          lakeMemoryPassStartedAt: null,
+        },
+      }
     );
   }
 

@@ -1,14 +1,12 @@
 import type { RiskEvidenceTrigger } from '@bike4mind/common';
-import {
-  agentExecutionRepository,
-  authEventRepository,
-  usageEventRepository,
-  userApiKeyRepository,
-  userAuthAuditLogRepository,
-  userRepository,
-} from '@bike4mind/database';
+import { agentExecutionRepository } from '@bike4mind/database/models/billing/AgentExecutionModel';
+import { authEventRepository } from '@bike4mind/database/models/auth/AuthEventModel';
+import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
+import { userAuthAuditLogRepository } from '@bike4mind/database/models/auth/UserAuthAuditLogModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import type { Logger } from '@bike4mind/observability';
-import { userService } from '@bike4mind/services';
+import { requestRiskEvidenceRefresh as requestUserRiskEvidenceRefresh } from '@bike4mind/services/userService/riskEvidence';
 import { sendToQueue } from '../utils/sqs';
 import { Resource } from 'sst';
 
@@ -43,7 +41,7 @@ async function sendWithTimeout(send: Promise<unknown>): Promise<void> {
  * one SQS send (bounded by ENQUEUE_TIMEOUT_MS), and never throws.
  */
 export function requestRiskEvidenceRefresh(userId: string, trigger: RiskEvidenceTrigger, logger: Pick<Logger, 'warn'>) {
-  return userService.requestRiskEvidenceRefresh(userId, trigger, {
+  return requestUserRiskEvidenceRefresh(userId, trigger, {
     users: userRepository,
     enqueue: async (message, delaySeconds) => {
       await sendWithTimeout(sendToQueue(Resource.riskEvidenceQueue.url, message, delaySeconds));

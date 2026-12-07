@@ -32,7 +32,7 @@
 #     solely through the sidecar. The ws gateway is still published on the host
 #     (LAN-only behind NAT); if this host has a PUBLIC IP, firewall it or use the
 #     Caddy path instead. The rebind uses the Compose `!override` merge tag,
-#     which needs Docker Compose v2.24+.
+#     which needs Docker Compose v2.24.4+.
 #
 # What this file does NOT do (see the SELF_HOST.md checklist):
 #   - It does not change MinIO credentials, enable Mongo auth, or configure SMTP.

@@ -110,6 +110,8 @@ export const secrets = {
   // Secret encryption key for encrypting secrets stored in database (AES-256-GCM)
   // Generate with: openssl rand -hex 32
   SECRET_ENCRYPTION_KEY: new sst.Secret('SECRET_ENCRYPTION_KEY', 'my-secret-placeholder-value'),
+  // KMS-wrapped per-stage data key (base64). Minted by packages/scripts/src/create-wrapped-stage-data-key.ts
+  SECRET_DATA_KEY_WRAPPED: new sst.Secret('SECRET_DATA_KEY_WRAPPED', 'not-configured'),
   // Wraps memory principal keys (openssl rand -hex 32). Rotate only by the procedure in
   // docs/security/credential-storage.md: a plain replacement makes every wrapped key unreadable.
   MEMORY_KEY_SECRET: new sst.Secret('MEMORY_KEY_SECRET', 'not-configured'),
@@ -138,9 +140,6 @@ export const secrets = {
   // Configure these per environment using `sst secret set` and mirror them
   // into the corresponding GitHub environment secrets.
   SECOPS_PROWLER_INGEST_TOKEN: new sst.Secret('SECOPS_PROWLER_INGEST_TOKEN', 'not-configured'),
-  // GitHub PAT (workflow scope) used to dispatch the prowler-only.yml workflow on demand.
-  // Scope required: workflow. Generate at https://github.com/settings/tokens
-  SECOPS_PROWLER_WORKFLOW_TOKEN: new sst.Secret('SECOPS_PROWLER_WORKFLOW_TOKEN', 'not-configured'),
   // Secret for Active Defense (in-product attack simulation) ingest endpoint.
   // Set per stage: sst secret set SECOPS_ATTACK_SIMULATION_INGEST_TOKEN <value> --stage <stage>
   SECOPS_ATTACK_SIMULATION_INGEST_TOKEN: new sst.Secret('SECOPS_ATTACK_SIMULATION_INGEST_TOKEN', 'not-configured'),

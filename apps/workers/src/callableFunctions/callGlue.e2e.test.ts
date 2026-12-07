@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { PyodideInterface } from 'pyodide';
-import { FUNCTION_CALL_GLUE_PY } from '@bike4mind/common';
+import { FUNCTION_CALL_GLUE_PY, FUNCTION_TOOL_CALL_OUTSIDE_RUN_MESSAGE } from '@bike4mind/common';
 
 // The glue the browser sandbox also runs (sandboxWorkerBody.test.ts checks its copy is this text), here under
 // real Pyodide so its output type check is run rather than read.
@@ -85,5 +85,63 @@ describe('the call glue output type check, run under Pyodide', () => {
       problems: [],
       error: null,
     });
+  });
+});
+
+describe('the browser glue b4m_tools stub, run under Pyodide', () => {
+  // The editor reads FUNCTION by running the whole module, so a module-level import must load there.
+  it('loads a module-level import of call_tool and answers every call unavailable', async () => {
+    const code = [
+      'from b4m_tools import call_tool',
+      '',
+      'FUNCTION = {"name": "uses_tools", "mcp": [{"server": "mcp.example.org", "tools": ["describe_tool"]}]}',
+      '',
+      'def run():',
+      '    return {"answer": call_tool("mcp.example.org", "describe_tool", {"id": "x"})}',
+      '',
+    ].join('\n');
+    for (const params of [null, '{}']) {
+      pyodide.globals.set('_fn_code', code);
+      pyodide.globals.set('_fn_params_json', params);
+      const result = await pyodide.runPythonAsync(FUNCTION_CALL_GLUE_PY);
+      const fields = result.toJs({ dict_converter: Object.fromEntries }) as Record<string, unknown>;
+      result.destroy();
+      expect(fields.error ?? null).toBeNull();
+      expect(JSON.parse(fields.contract_json as string)).toMatchObject({ name: 'uses_tools' });
+      if (params !== null) {
+        expect(JSON.parse(fields.value_json as string)).toEqual({ answer: { ok: false, reason: 'unavailable' } });
+      }
+    }
+  });
+
+  // A bare except at module level cannot keep the module loading past the refusal.
+  it('refuses a call_tool made before run starts, even one the module swallows', async () => {
+    const code = [
+      'from b4m_tools import call_tool',
+      '',
+      'FUNCTION = {"name": "uses_tools", "mcp": [{"server": "mcp.example.org", "tools": ["describe_tool"]}]}',
+      '',
+      'try:',
+      '    CATALOG = call_tool("mcp.example.org", "describe_tool", {"id": "x"})',
+      'except:',
+      '    CATALOG = None',
+      '',
+      'def run():',
+      '    return {"catalog": CATALOG}',
+      '',
+    ].join('\n');
+    for (const params of [null, '{}']) {
+      pyodide.globals.set('_fn_code', code);
+      pyodide.globals.set('_fn_params_json', params);
+      const result = await pyodide.runPythonAsync(FUNCTION_CALL_GLUE_PY);
+      const fields = result.toJs({ dict_converter: Object.fromEntries }) as Record<string, unknown>;
+      result.destroy();
+      expect(fields.error).toBe(FUNCTION_TOOL_CALL_OUTSIDE_RUN_MESSAGE);
+      expect([fields.error_class, fields.contract_json, fields.value_json].map(value => value ?? null)).toEqual([
+        null,
+        null,
+        null,
+      ]);
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { isLinkedChatBusy, isLinkedWebSession, LINKED_OFFLINE_REASON } from '@shared/webLinkedChat';
+import { draftCanStartOnWeb, isLinkedChatBusy, isLinkedWebSession, LINKED_OFFLINE_REASON } from '@shared/webLinkedChat';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
@@ -43,6 +43,7 @@ import { useSessionHost } from '../host/sessionHost';
 import { useHostSendBlock } from '../host/useHostSendBlock';
 import { LocalCopyDialog } from './LocalCopyDialog';
 import { useOnline } from './useOnline';
+import { ApprovedForYouMenu } from './ApprovedForYouMenu';
 import { HostComposerChip } from './HostBadge';
 import { sessionHostMemory } from '../host/sessionHostMemory';
 import { servingHostIds, useHostEntries } from '../host/hostRegistry';
@@ -62,6 +63,7 @@ import { BlankChat, BlankChatGreeting } from './BlankChat';
 import { SkillMarketPanel } from './SkillMarketPanel';
 import { BackgroundTaskChip, BackgroundTaskPanel } from './BackgroundTaskPanel';
 import { readPanelFlag, spawnedSessions, writePanelFlag } from './backgroundTasks';
+import { AmbientGlowPrompt } from './AmbientGlowPrompt';
 import { BrowserPane } from './BrowserPane';
 import { SimulatorPane } from './SimulatorPane';
 import { ModelPane, type PartEditTurn } from './ModelPane';
@@ -165,7 +167,7 @@ import { canHoldWorktree, worktreeByDefault } from './worktreeDefault';
 import { presentReply } from './codeStream';
 import { seedOnArrival } from './firstRunSeed';
 import { readLastSession, restoreGate, useLastSession } from './lastSession';
-import { launchPlace, resolveLaunch, useFirstLaunchPlace } from './rail/launchPlace';
+import { launchPlace, resolveLaunch, useFirstLaunchPlace, type LaunchRequest } from './rail/launchPlace';
 import { newSessionInProject } from './newSessionInProject';
 import { isSessionDraft, useSessionDraft } from './useSessionDraft';
 import { roundsOf } from './replyRounds';
@@ -217,9 +219,11 @@ import { useOrchestratorPrefs } from './orchestrator/useOrchestrator';
 import { useFillWindow } from './orchestrator/useFillWindow';
 import { useNeedsYouAlerts } from './orchestrator/useNeedsYouAlerts';
 import { SidebarSyncHints } from './SyncHints';
+import { useClaudeImport } from './ClaudeImportSettings';
 import { useNewChatRequests } from '../appMenu/newChatRequests';
 import type { ClaudeImportKind } from '@shared/claudeImport';
 import { ipcErrorDetail } from './ipcErrorDetail';
+import { AMBIENT_WASH, ambientGlow, EMPTY_STATE_ATTRIBUTE, useAmbientGlow } from '../ambientGlow';
 
 /** How long the orchestrator's "Read the report" keeps the summary highlighted (ms). */
 const REPORT_HIGHLIGHT_MS = 2400;
@@ -325,6 +329,7 @@ export function ChatShell({
   onOpenImportSettings,
   updateNotice,
   studio: suppliedStudio,
+  launch: launchRequest,
 }: {
   auth?: AuthState | null;
   account?: AccountStrip;
@@ -333,11 +338,17 @@ export function ChatShell({
   /** Settings > Import, scrolled to one source; the sidebar's sync hints are shown only with it. */
   onOpenImportSettings?: (focus: ClaudeImportKind) => void;
   studio?: StudioController;
+  /** A place or screen another route asked for (Settings' rail); read once, at mount. */
+  launch?: LaunchRequest;
 }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [placeMemory] = useState(readPlaceMemory);
   const [launch] = useState(() =>
-    resolveLaunch({ preference: launchPlace(), memory: placeMemory, lastSession: readLastSession() })
+    resolveLaunch({
+      preference: launchRequest?.place ?? launchPlace(),
+      memory: placeMemory,
+      lastSession: readLastSession(),
+    })
   );
   const remembered = launch.session;
   // The session to restore and the open one are fetched even when no loaded page holds them.
@@ -456,11 +467,11 @@ export function ChatShell({
   // A conversation picked before its transcript has been read would otherwise show the empty
   // thread's "send a message" line for a frame - or, on a switch, the PREVIOUS conversation's
   // transcript under this one's id until the read lands.
-  const opening =
-    settling || (!!activeId && conversation.session?.id !== activeId && conversation.openFailedFor !== activeId);
-  // The composer's per-chat settings show conversation.session: the previous chat's while opening, none after a failed open.
-  const chatSettingsLocked = !activeId || settling || conversation.session?.id !== activeId;
-  const openFailed = !!activeId && conversation.openFailedFor === activeId && conversation.session?.id !== activeId;
+  const openFailed = !!activeId && conversation.openFailure?.sessionId === activeId;
+  const opening = settling || (!!activeId && conversation.session?.id !== activeId && !openFailed);
+  // The composer's per-chat settings show conversation.session: the previous chat's while opening, and
+  // after a failed open none or the copy last seen, which is read-only.
+  const chatSettingsLocked = !activeId || settling || conversation.session?.id !== activeId || openFailed;
   const spawnSuggestions = useSpawnSuggestions(capabilities.desktopChat ? conversation.session : null);
   const [spawnLocation] = useSpawnLocation();
   const heldRelays = useHeldRelays(ipcSessionId);
@@ -494,10 +505,18 @@ export function ChatShell({
   // hosted models; this machine's local engine is not one it can run.
   // A chat synced with the web sends its turns to the server, so it offers the server's list instead.
   const linkedWebChat = !!conversation.session && isLinkedWebSession(conversation.session);
-  const webChatCatalog = useWebChatModelCatalog(linkedWebChat);
+  const [importState] = useClaudeImport();
+  const webSyncOn = !!importState?.signedIn && importState.web.settings.enabled;
+  const draftMayStartOnWeb =
+    !!draftSession && activeHost === LOCAL_HOST_ID && webSyncOn && draftCanStartOnWeb(draftSession);
+  const webChatCatalog = useWebChatModelCatalog(linkedWebChat || draftMayStartOnWeb);
   // History stays readable offline; only sending waits for the connection (or a local copy).
   const online = useOnline();
   const linkedOffline = linkedWebChat && !online;
+  // The first send can still start a local chat (an attachment or a skill); main decides then.
+  const blankChatSyncsWithWeb =
+    linkedWebChat ||
+    (draftMayStartOnWeb && webChatCatalog.models.some(model => model.id === draftSession?.model && !model.unavailable));
   const pickerCatalog = useMemo(() => {
     const base = linkedWebChat ? webChatCatalog : catalog;
     return capabilities.models ? base : { ...base, models: base.models.filter(model => !isLocalBackend(model)) };
@@ -516,7 +535,8 @@ export function ChatShell({
   const needsYou = useMemo(() => needsYouBadgeCount(statuses, sessions), [statuses, sessions]);
   const board = useMemo(() => agentsBoard(sessions, statuses, unreadReplies), [sessions, statuses, unreadReplies]);
   const [collapsed, setCollapsed] = useState(false);
-  const [screen, setScreen] = useState<ChatScreen>('conversation');
+  const glow = useAmbientGlow();
+  const [screen, setScreen] = useState<ChatScreen>(launchRequest?.screen ?? 'conversation');
   useEffect(() => {
     if (!draftActive || screen !== 'conversation' || sessionDraft.session?.mode !== mode) {
       sessionDraft.discard();
@@ -902,7 +922,10 @@ export function ChatShell({
       ? `${modelOption.name} cannot read images. Pick a model that can, or remove the image before sending.`
       : null
   );
-  const hostBlock = useHostSendBlock(activeHost);
+  // The registry alone says whether the host is connected, for this banner and for the open error.
+  const hostBlock = useHostSendBlock(activeHost, openFailed ? 'open' : 'send');
+  const openError =
+    openFailed && !hostBlock.reason ? `Could not open this conversation. ${conversation.openFailure?.detail}` : null;
   const blockedReason = block.reason ?? hostBlock.reason ?? (linkedOffline ? LINKED_OFFLINE_REASON : null);
   const offerLocalCopy = conversation.offerLocalCopy;
   const blockedAction =
@@ -1356,8 +1379,8 @@ export function ChatShell({
     [selectSession, sessions, toggleArchived]
   );
   const paneSessions = useMemo(
-    () => ({ sessions, statuses, prSummaries, preparing }),
-    [sessions, statuses, prSummaries, preparing]
+    () => ({ sessions, statuses, prSummaries, preparing, unreadReplies }),
+    [sessions, statuses, prSummaries, preparing, unreadReplies]
   );
   const initialCodeSetup = conversation.session?.mode === 'code' && conversation.messages.length === 0;
 
@@ -1401,6 +1424,7 @@ export function ChatShell({
     decisionsFor(persistedId, composerRegionDecisions).length > 0 ||
     (!presentingStage && spawnSuggestions.suggestions.some(suggestion => suggestion.status === 'pending')) ||
     !!conversation.sendError ||
+    !!openError ||
     !!conversation.notice ||
     !!conversation.commandProgress ||
     showSessionChips ||
@@ -1519,7 +1543,9 @@ export function ChatShell({
   const disabledPlaceholder = settling
     ? ''
     : openFailed
-      ? 'This conversation could not be opened'
+      ? hostBlock.reason
+        ? 'Read-only until its host is connected'
+        : 'This conversation could not be opened'
       : creatingCode
         ? 'Starting a session...'
         : mode === 'code'
@@ -2051,8 +2077,17 @@ export function ChatShell({
                       )
                     }
                     emptySession={
-                      initialCodeSetup ? (
-                        <Box sx={{ width: '100%', maxWidth: 420, minWidth: 0 }} data-testid="chat-code-workspace-setup">
+                      openFailed && hostBlock.reason ? (
+                        <Typography level="body-sm" textColor="text.tertiary" data-testid="chat-thread-host-offline">
+                          This conversation's messages show here once its host is connected again.
+                        </Typography>
+                      ) : initialCodeSetup ? (
+                        <Box
+                          sx={{ width: '100%', maxWidth: 420, minWidth: 0 }}
+                          {...{ [EMPTY_STATE_ATTRIBUTE]: true }}
+                          data-testid="chat-code-workspace-setup"
+                        >
+
                           <Typography level="title-sm" sx={{ mb: 1.5 }}>
                             Set up this workspace
                           </Typography>
@@ -2069,7 +2104,12 @@ export function ChatShell({
                           />
                         </Box>
                       ) : blankChatId ? (
-                        <BlankChat sessionId={blankChatId} tools={creationTools} onPick={fillComposer} />
+                        <BlankChat
+                          sessionId={blankChatId}
+                          tools={creationTools}
+                          onPick={fillComposer}
+                          syncsWithWeb={blankChatSyncsWithWeb}
+                        />
                       ) : undefined
                     }
                     // turnOpen, not `streaming`: a turn this window never saw start - after a reload, or
@@ -2143,7 +2183,7 @@ export function ChatShell({
 
   return (
     <Box
-      sx={chatShellRootSx}
+      sx={{ ...chatShellRootSx, ...(glow && { backgroundImage: AMBIENT_WASH }) }}
       {...drop.handlers}
       data-testid="chat-shell"
       onFocusCapture={event => {
@@ -2263,6 +2303,7 @@ export function ChatShell({
             activeId={selectedRosterId ?? activeId}
             statuses={statuses}
             prSummaries={prSummaries}
+            unreadReplies={unreadReplies}
             collapsed={collapsed}
             onToggleCollapsed={() => setCollapsed(current => !current)}
             onSelect={selectSidebarSession}
@@ -2397,7 +2438,12 @@ export function ChatShell({
             >
               <Box sx={{ ...contentColumnSx, py: 1.25, display: 'flex', alignItems: 'center', gap: 1 }}>
                 <Box sx={{ flex: 1, minWidth: 0 }}>
-                  {conversation.session ? (
+                  {/* A failed open is read-only, the copy last seen included, so its title cannot be renamed. */}
+                  {openFailed && activeSummary ? (
+                    <Typography level="title-sm" noWrap data-testid="chat-session-title">
+                      {activeSummary.title}
+                    </Typography>
+                  ) : conversation.session ? (
                     presentingStage ? (
                       <Typography level="title-sm" noWrap data-testid="chat-session-title">
                         Orchestrator
@@ -2438,6 +2484,9 @@ export function ChatShell({
                     },
                   }}
                 >
+                  {conversation.session && activeHost === LOCAL_HOST_ID && (
+                    <ApprovedForYouMenu messages={conversation.messages} />
+                  )}
                   {loop && (!panelShown || panelPrefs.collapsed.has('background')) && (
                     <Box
                       role="status"
@@ -2559,6 +2608,7 @@ export function ChatShell({
                   '&:has([data-agent-details-open="true"]) > [data-scene-conversation]': {
                     visibility: 'hidden',
                   },
+                  ...(glow && { [`&:has([${EMPTY_STATE_ATTRIBUTE}])`]: { backgroundImage: ambientGlow() } }),
                 }}
               >
                 {orchestratorShown && (
@@ -2571,6 +2621,7 @@ export function ChatShell({
                     preparing={preparing}
                     background={backgroundJobs}
                     prSummaries={prSummaries}
+                    unreadReplies={unreadReplies}
                     canStartAgents={orchestrateCapable}
                     layout={orchestratorLayout}
                     onLayoutChange={changeOrchestratorLayout}
@@ -2752,6 +2803,14 @@ export function ChatShell({
                 </Box>
               )}
 
+              {openError && (
+                <Box sx={contentColumnSx}>
+                  <Alert size="sm" color="danger" variant="soft" data-testid="chat-open-error">
+                    {openError}
+                  </Alert>
+                </Box>
+              )}
+
               {conversation.notice && (
                 <Box sx={contentColumnSx}>
                   <Alert
@@ -2878,7 +2937,7 @@ export function ChatShell({
                   preparing={conversation.preparing !== null}
                 />
               )}
-              {conversation.session && conversation.session.mode !== 'code' && (
+              {conversation.session && !openFailed && conversation.session.mode !== 'code' && (
                 <GrantedFolderChips
                   directories={conversation.session.grantedDirectories ?? []}
                   onRemove={conversation.project.removeContextDirectory}
@@ -3153,6 +3212,7 @@ export function ChatShell({
           agentTurn={turnOpen}
         />
       )}
+      {screen === 'conversation' && <AmbientGlowPrompt />}
     </Box>
   );
 }

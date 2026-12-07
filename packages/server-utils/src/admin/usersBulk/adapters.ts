@@ -139,7 +139,7 @@ export const usersBulkDb: UsersBulkDb = {
   revokeLiveApiKeys: ({ userId, revokedBy, reason, batchId }) =>
     userApiKeyRepository.revokeLiveByUserId(userId, { revokedBy, revokedReason: reason, batchId }),
   reactivateApiKeys: (userId, keys, batchId) => userApiKeyRepository.reactivateByIds(userId, keys, batchId),
-  adjustCredits: async ({ userId, delta, actorId, previousBalance, note, batchId }) => {
+  adjustCredits: async ({ userId, delta, purpose, actorId, previousBalance, note, batchId }) => {
     // Same ledger rows and reason as the single-user admin adjustment (userService/adminUpdate.ts).
     const base = {
       ownerId: userId,
@@ -148,7 +148,13 @@ export const usersBulkDb: UsersBulkDb = {
       description: 'Bulk admin credit adjustment',
       metadata: { actorId, previousBalance, resultingBalance: previousBalance + delta, note, batchId },
     } as const;
-    const adapters = { db: { creditTransactions: creditTransactionRepository }, creditHolderMethods: userRepository };
+    const adapters = {
+      db: { creditTransactions: creditTransactionRepository },
+      creditHolderMethods: userRepository,
+      // Undo returns the exact recorded deduction; ordinary grants still enforce the cap.
+      balanceCap: purpose === 'deduction_reversal' ? ('exempt' as const) : ('enforce' as const),
+      onBalanceCapExceeded: 'refuse' as const,
+    };
     const { creditTransactionId } =
       delta > 0
         ? await creditService.addCreditsWithLedgerRow({ ...base, credits: delta, type: 'generic_add' }, adapters)

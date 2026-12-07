@@ -1,7 +1,8 @@
 import { partitionEmailList } from '@bike4mind/common';
-import { adminSettingsRepository, imageModerationIncidentRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { imageModerationIncidentRepository } from '@bike4mind/database/models/content/ImageModerationIncidentModel';
 import { Logger } from '@bike4mind/observability';
-import { getSettingsMap } from '@bike4mind/utils';
+import { getSettingsMap } from '@bike4mind/utils/settings';
 import {
   alertEscalationReviewers,
   withReviewerAlerts,

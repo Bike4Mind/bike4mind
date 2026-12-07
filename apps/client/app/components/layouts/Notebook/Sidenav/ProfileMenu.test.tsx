@@ -82,7 +82,11 @@ const features = vi.hoisted(() => ({ enabled: new Set<string>() }));
 vi.mock('@client/app/hooks/useFeatureEnabled', () => ({
   useFeatureEnabled: () => ({ isFeatureEnabled: (key: string) => features.enabled.has(key) }),
 }));
-vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsTablet: () => false }));
+const viewport = vi.hoisted(() => ({ phone: false }));
+vi.mock('@client/app/hooks/useIsMobile', () => ({
+  useIsMobile: () => viewport.phone,
+  useIsTablet: () => viewport.phone,
+}));
 vi.mock('@client/app/hooks/data/entitlements', () => ({ useEntitlements: () => ({ data: undefined }) }));
 type MockAccount = { id: string; name: string; personal: boolean; credits: number };
 const accountsState = vi.hoisted(() => ({
@@ -102,6 +106,8 @@ vi.mock('@client/app/components/Credits/AccountSelector', () => ({
 vi.mock('..', () => ({
   useNotebookLayout: (select: (s: unknown) => unknown) => select({ setOpenSideNav: vi.fn() }),
 }));
+const statusLink = vi.hoisted(() => ({ href: null as string | null }));
+vi.mock('@client/app/components/status/statusData', () => ({ useStatusPageHref: () => statusLink.href }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const TestWrapper = ({ children }: { children: React.ReactNode }) => (
@@ -570,6 +576,78 @@ describe('ProfileMenu - keyboard', () => {
   });
 });
 
+describe.each([
+  { width: 'phone', phone: true },
+  { width: 'desktop', phone: false },
+])('ProfileMenu - More placement on $width', ({ phone }) => {
+  beforeEach(() => {
+    viewport.phone = phone;
+  });
+
+  afterEach(() => {
+    viewport.phone = false;
+  });
+
+  const openMore = () => {
+    render(
+      <TestWrapper>
+        <ProfileMenu />
+      </TestWrapper>
+    );
+    const trigger = screen.getByTestId('profile-menu-card');
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const more = screen.getByTestId('profile-menu-more');
+    more.focus();
+    return more;
+  };
+
+  it(phone ? 'expands inline under More instead of beside the panel' : 'opens beside the panel', () => {
+    fireEvent.click(openMore());
+    const flyout = screen.getByTestId('profile-menu-more-flyout');
+    if (phone) {
+      expect(flyout).toHaveStyle({ position: 'static' });
+      expect(flyout).not.toHaveStyle({ left: 'calc(100% + 16px)' });
+    } else {
+      expect(flyout).toHaveStyle({ position: 'absolute', left: 'calc(100% + 16px)' });
+    }
+    expect(screen.getByTestId('profile-menu-panel')).toContainElement(flyout);
+    for (const id of ['about', 'terms', 'cookie-settings', 'api-keys', 'feedback', 'api-docs', 'changelog']) {
+      expect(flyout).toContainElement(screen.getByTestId(`profile-more-${id}`));
+    }
+  });
+
+  it(phone ? 'caps the panel above the cookie bar and scrolls' : 'leaves the panel height uncapped', () => {
+    openMore();
+    const panel = screen.getByTestId('profile-menu-panel');
+    if (phone) {
+      expect(panel).toHaveStyle({
+        maxHeight: 'calc(calc(100dvh - var(--cookie-banner-height, 0px)) - 96px)',
+        overflowY: 'auto',
+      });
+    } else {
+      expect(getComputedStyle(panel).maxHeight).toBe('none');
+      expect(getComputedStyle(panel).overflowY).not.toBe('auto');
+    }
+  });
+
+  it('opens with Enter or ArrowRight and closes with ArrowLeft or Escape back onto More', () => {
+    const more = openMore();
+    fireEvent.keyDown(more, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(screen.getByTestId('profile-more-about'));
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowLeft' });
+    expect(screen.queryByTestId('profile-menu-more-flyout')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(more);
+
+    fireEvent.keyDown(more, { key: 'Enter' });
+    expect(document.activeElement).toBe(screen.getByTestId('profile-more-about'));
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+    expect(screen.queryByTestId('profile-menu-more-flyout')).not.toBeInTheDocument();
+    expect(screen.getByTestId('profile-menu-panel')).toBeInTheDocument();
+    expect(document.activeElement).toBe(more);
+  });
+});
+
 describe('ProfileMenu - focus after navigating', () => {
   beforeEach(() => {
     router.navigate.mockClear();
@@ -812,6 +890,43 @@ describe('ProfileMenu - roles and keyboard details', () => {
     fireEvent.click(screen.getByTestId('profile-menu-more'));
     fireEvent.click(screen.getByTestId('profile-more-changelog'));
     expect(focusedWhenOpened).toBe(trigger);
+  });
+});
+
+describe('ProfileMenu - System status', () => {
+  afterEach(() => {
+    statusLink.href = null;
+    vi.restoreAllMocks();
+  });
+
+  const openMoreFlyout = () => {
+    render(
+      <TestWrapper>
+        <ProfileMenu />
+      </TestWrapper>
+    );
+    fireEvent.click(screen.getByTestId('profile-menu-card'));
+    fireEvent.click(screen.getByTestId('profile-menu-more'));
+  };
+
+  it('opens the status page in a new tab and closes the menu', () => {
+    statusLink.href = 'https://status.example.com';
+    const clicked: HTMLAnchorElement[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push(this);
+    });
+    openMoreFlyout();
+    fireEvent.click(screen.getByTestId('profile-more-status'));
+    expect(clicked).toHaveLength(1);
+    expect(clicked[0].getAttribute('href')).toBe('https://status.example.com');
+    expect(clicked[0].target).toBe('_blank');
+    expect(screen.queryByTestId('profile-menu-panel')).not.toBeInTheDocument();
+  });
+
+  it('is absent while no status page is served', () => {
+    openMoreFlyout();
+    expect(screen.getByTestId('profile-more-changelog')).toBeInTheDocument();
+    expect(screen.queryByTestId('profile-more-status')).not.toBeInTheDocument();
   });
 });
 

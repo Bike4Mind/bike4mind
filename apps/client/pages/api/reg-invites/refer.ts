@@ -1,6 +1,6 @@
 import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
 import { RegInviteEvents, escapeSlackLine, escapeSlackText, inboxAliasKey, requireEnv } from '@bike4mind/common';
-import { IRegistrationInvite, RegInviteSource, RegInviteStatusType } from '@bike4mind/common';
+import { ApiKeyScope, IRegistrationInvite, RegInviteSource, RegInviteStatusType } from '@bike4mind/common';
 import { registrationInviteRepository, User, userRepository } from '@bike4mind/database';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { createRegInvite, generateCode } from '@server/managers/regInviteManager';
@@ -34,7 +34,10 @@ const observeOperation = async (operation: Promise<unknown>): Promise<PromiseSet
   return outcome;
 };
 
-const handler = baseApi()
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+})
   .use(
     rateLimit({
       limit: 10,

@@ -48,7 +48,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 vi.mock('@server/middlewares/optionalAuth', () => ({
-  optionalAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
+  createOptionalAuth: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock('@bike4mind/common', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/common')>()),

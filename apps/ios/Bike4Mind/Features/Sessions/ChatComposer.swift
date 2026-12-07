@@ -126,7 +126,7 @@ struct ChatComposer: View {
     Button(action: onSend) {
       Image(systemName: "arrow.up")
         .font(.system(size: sendGlyphSize, weight: .semibold))
-        .foregroundStyle(.white)
+        .foregroundStyle(canSend ? Tokens.Palette.sendButtonGlyph : .white)
         .frame(width: sendSize, height: sendSize)
         .background(
           Tokens.Palette.sendButton.opacity(canSend ? 1 : 0.4),

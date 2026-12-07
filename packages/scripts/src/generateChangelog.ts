@@ -29,6 +29,8 @@ interface Changelog {
     deployedAt: string;
     deployNumber: number;
   };
+  /** True when the AI call failed or returned unusable output and the changelog was built from commit messages. */
+  aiFallback: boolean;
 }
 
 interface ParsedCommit {
@@ -333,7 +335,9 @@ export function buildFallbackTitle(sections: ChangelogSection[]): string {
 /**
  * Generate fallback changelog if AI fails
  */
-function generateFallbackChangelog(commits: GitHubCommit[], prNumbers: number[]): Changelog {
+function generateFallbackChangelog(commits: GitHubCommit[], prNumbers: number[], reason: string): Changelog {
+  // The annotation surfaces in the run summary; the release itself still goes out.
+  console.log(`::warning::AI changelog unavailable, using the commit-message fallback: ${reason}`);
   const parsed = commits.map(c => parseConventionalCommit(c.message));
 
   const sections: ChangelogSection[] = [
@@ -375,6 +379,7 @@ function generateFallbackChangelog(commits: GitHubCommit[], prNumbers: number[])
       deployedAt: new Date().toISOString(),
       deployNumber: 1,
     },
+    aiFallback: true,
   };
 }
 
@@ -407,6 +412,7 @@ export async function generateChangelog(
         deployedAt: new Date().toISOString(),
         deployNumber: metadata.deployNumber,
       },
+      aiFallback: false,
     };
   }
 
@@ -457,14 +463,14 @@ export async function generateChangelog(
       console.error('❌ Failed to parse AI response:', parseError);
       console.error('AI response:', cleaned);
       console.log('⚠️  Falling back to conventional commit parsing');
-      return generateFallbackChangelog(meaningful, prNumbers);
+      return generateFallbackChangelog(meaningful, prNumbers, 'AI response was not valid JSON');
     }
 
     // Validate response structure
     if (!parsed.title || !parsed.sections || !parsed.briefSummary) {
       console.error('❌ Invalid AI response structure:', parsed);
       console.log('⚠️  Falling back to conventional commit parsing');
-      return generateFallbackChangelog(meaningful, prNumbers);
+      return generateFallbackChangelog(meaningful, prNumbers, 'AI response had an unexpected structure');
     }
 
     console.log('✅ Changelog generated successfully');
@@ -480,11 +486,12 @@ export async function generateChangelog(
         deployedAt: new Date().toISOString(),
         deployNumber: metadata.deployNumber,
       },
+      aiFallback: false,
     };
   } catch (error) {
     console.error('❌ AI changelog generation failed:', error);
     console.log('⚠️  Falling back to conventional commit parsing');
-    return generateFallbackChangelog(meaningful, prNumbers);
+    return generateFallbackChangelog(meaningful, prNumbers, error instanceof Error ? error.message : String(error));
   }
 }
 

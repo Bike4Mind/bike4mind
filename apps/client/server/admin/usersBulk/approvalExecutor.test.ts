@@ -7,6 +7,11 @@ const mockFindById = vi.fn();
 const mockRequire = vi.fn();
 
 vi.mock('@bike4mind/database', () => ({ userRepository: { findById: (...a: unknown[]) => mockFindById(...a) } }));
+// delegateTargets reads users through the model subpath.
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
 vi.mock('@server/middlewares/adminApi', () => ({ requireAdminPermission: (...a: unknown[]) => mockRequire(...a) }));
 vi.mock('@server/admin/approvals/auditWriter', () => ({ approvalAuditWriter: vi.fn(() => ({})) }));
 vi.mock('@bike4mind/server-utils/admin/usersBulk/adapters', () => ({ usersBulkExecuteDepsFor: vi.fn(() => ({})) }));

@@ -1,5 +1,6 @@
+import { ApiKeyScope } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
-import { optionalAuth } from '@server/middlewares/optionalAuth';
+import { createOptionalAuth } from '@server/middlewares/optionalAuth';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { HTTPError } from '@bike4mind/server-utils/utils/errors';
 import type { Response } from 'express';
@@ -32,7 +33,7 @@ function sendServiceError(res: Response, error: unknown) {
 }
 
 const handler = baseApi({ auth: false })
-  .use(optionalAuth)
+  .use(createOptionalAuth([ApiKeyScope.ARTIFACTS_PUBLISH, ApiKeyScope.ADMIN], { grandfatherLegacyKeys: true }))
   .use((req, res, next) => {
     if (req.method !== 'GET') return next();
     res.setHeader('Cache-Control', 'private, no-store');

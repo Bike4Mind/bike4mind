@@ -214,7 +214,8 @@ function expandHome(value: string): string {
  * Network stays on this computer: loopback (tests, dev servers, local model servers) and Unix
  * sockets under the shared folders and the command's own `socketDirectory`. The shared temp
  * folders are left out: other programs' servers listen there (tmux, the launchd ssh-agent) and
- * would run what they are sent outside the sandbox. Name lookups go through a socket outside
+ * would run what they are sent outside the sandbox. The one exception is the sockets local test tools
+ * make there, by their exact names (tsx, mongod). Name lookups go through a socket outside
  * them, so an outside host fails fast as "could not resolve". A command that needs the network
  * is routed around the sandbox before it starts (sandboxRouting.ts), through the approval gate.
  *
@@ -251,6 +252,16 @@ export function buildProfile(
       `(allow network* (local unix-socket (subpath "${escapeProfilePath(root)}")))`,
       `(allow network-outbound (remote unix-socket (subpath "${escapeProfilePath(root)}")))`,
     ]),
+    // Test tools' sockets in the shared temp folders, matched by the exact name each makes: tsx's IPC pipe, which
+    // its own child connects to, and mongod's default socket (mongodb-memory-server), bind and accept only.
+    ...withRealPath(tmpdir()).flatMap(temp => {
+      const pipe = `regex #"^${profileRegexLiteral(temp)}/tsx-[0-9]+/[0-9]+[.]pipe$"`;
+      return [
+        `(allow network-bind network-inbound network-outbound (local unix-socket (${pipe})))`,
+        `(allow network-outbound (remote unix-socket (${pipe})))`,
+      ];
+    }),
+    '(allow network-bind network-inbound (local unix-socket (regex #"^/private/tmp/mongodb-[0-9]+[.]sock$")))',
     '',
     '(deny lsopen)',
     '(deny appleevent-send)',

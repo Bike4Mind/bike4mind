@@ -84,6 +84,7 @@ describe('LakeAccessEventModel / lakeAccessEventRepository.record', () => {
       'data-lake-inconsistencies',
       'data-lake-skipped-files',
       'data-lake-membership-duplicates',
+      'data-lake-feed',
     ] as const)('persists the %s surface', async surface => {
       const event = await repo.record(baseInput({ surface, resolvedLakeIds: ['lake-a'] }));
       expect(event.surface).toBe(surface);

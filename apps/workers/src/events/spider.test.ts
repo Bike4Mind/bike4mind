@@ -344,6 +344,18 @@ describe('Spider - processSession', () => {
       expect(deps.publishTag).not.toHaveBeenCalled();
     });
 
+    it('skips a temporary session without running or publishing any operation', async () => {
+      const session = createMockSession({ retentionMode: 'temporary' });
+
+      const result = await processSession(session, createJobConfig(), deps);
+
+      expect(result).toMatchObject({ skipped: true, error: 'Temporary session' });
+      expect(deps.sessionRepository.populateMessageCounts).not.toHaveBeenCalled();
+      expect(deps.publishCuration).not.toHaveBeenCalled();
+      expect(deps.publishSummarize).not.toHaveBeenCalled();
+      expect(deps.publishTag).not.toHaveBeenCalled();
+    });
+
     it('should handle errors gracefully', async () => {
       const session = createMockSession();
       const config = createJobConfig();

@@ -87,6 +87,17 @@ describe('POST /api/auth/mfa/verify - response boundary', () => {
     expect(mockRecordFailed).not.toHaveBeenCalled();
   });
 
+  it('hands the one-time landing from the completed login to the client on the user', async () => {
+    mockCompleteMfaLogin.mockResolvedValue({
+      accessToken: 'tok',
+      deviceRemembered: false,
+      firstLandingPath: '/some/route',
+    });
+    const { res, promise } = run();
+    await promise;
+    expect(res._getJSONData().user.firstLandingPath).toBe('/some/route');
+  });
+
   it('strips secrets and undeclared fields from the user in the response', async () => {
     mockVerifyMFA.mockResolvedValue({ user: { id: 'u1', ...secretUserFields() } });
     mockCompleteMfaLogin.mockResolvedValue({ accessToken: 'tok', deviceRemembered: false });

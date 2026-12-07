@@ -14,9 +14,11 @@ import {
   DataLakeAccessGrantModel,
   LakeConfigChangeEventModel,
   DataLakeResearchConfigModel,
+  DataLakeGrantOfferModel,
   dataLakeRepository,
   dataLakeResearchConfigRepository,
   dataLakeAccessGrantRepository,
+  dataLakeGrantOfferRepository,
   userRepository,
   lakeConfigChangeEventRepository,
   lakeConfigSnapshotRepository,
@@ -49,6 +51,7 @@ const MODELS = [
   DataLakeAccessGrantModel,
   LakeConfigChangeEventModel,
   DataLakeResearchConfigModel,
+  DataLakeGrantOfferModel,
 ] as const;
 
 beforeAll(async () => {
@@ -155,6 +158,8 @@ const revokeAsOwner = (owner: { id: string }, lakeId: string, curatorId: string)
           dataLakes: dataLakeRepository,
           dataLakeAccessGrants: dataLakeAccessGrantRepository,
           users: userRepository,
+          organizations: { findMembershipOrgIds: async () => [] },
+          grantOffers: dataLakeGrantOfferRepository,
           lakeConfigChangeEvents: lakeConfigChangeEventRepository,
         },
       }
@@ -294,7 +299,9 @@ describe('lake manage writes vs a concurrent grant revoke (replica set)', () => 
   });
 
   it('aborts a curator grant whose own grant was revoked mid-request, leaving no row for the grantee', async () => {
-    const { owner, curator, lake, s } = await seed('active');
+    // Same-org lake and reader, so the grant is written directly rather than sent as an offer.
+    const orgId = new mongoose.Types.ObjectId().toString();
+    const { owner, curator, lake, s } = await seed('active', orgId);
     const reader = await createUser('reader', s);
     const { repo, atGate, release } = pausingGrants();
     let attempts = 0;
@@ -315,6 +322,8 @@ describe('lake manage writes vs a concurrent grant revoke (replica set)', () => 
             dataLakes: dataLakeRepository,
             dataLakeAccessGrants: dataLakeAccessGrantRepository,
             users: userRepository,
+            organizations: { findMembershipOrgIds: async () => [orgId] },
+            grantOffers: dataLakeGrantOfferRepository,
             lakeConfigChangeEvents: lakeConfigChangeEventRepository,
           },
         }
@@ -336,6 +345,164 @@ describe('lake manage writes vs a concurrent grant revoke (replica set)', () => 
     expect(await dataLakeAccessGrantRepository.findGrant(lake.id, 'user', reader.id)).toBeNull();
     expect(await dataLakeAccessGrantRepository.findGrant(lake.id, 'user', curator.id)).toBeNull();
   });
+
+  it('aborts an offer from a curator whose own grant was revoked mid-request, leaving no offer behind', async () => {
+    // A personal lake, so the grant goes down the offer path rather than the direct write.
+    const { owner, curator, lake, s } = await seed('active');
+    const outsider = await createUser('outsider', s);
+    const { repo, atGate, release } = pausingGrants();
+    let attempts = 0;
+
+    const grant = withTransaction(async () => {
+      attempts++;
+      const { lake: resolved, grants } = await dataLakeService.assertLakeAccessWithGrants(lake.id, ctxFor(curator.id), {
+        db: { dataLakes: dataLakeRepository, dataLakeAccessGrants: repo },
+      });
+      return dataLakeService.grantLakeAccess(
+        ctxFor(curator.id),
+        resolved,
+        grants,
+        { principalType: 'user', principalEmail: outsider.email!, role: 'reader' },
+        {
+          db: {
+            dataLakes: dataLakeRepository,
+            dataLakeAccessGrants: dataLakeAccessGrantRepository,
+            users: userRepository,
+            organizations: { findMembershipOrgIds: async () => [] },
+            grantOffers: dataLakeGrantOfferRepository,
+            lakeConfigChangeEvents: lakeConfigChangeEventRepository,
+          },
+        }
+      );
+    });
+    const outcome = grant.then(
+      () => null,
+      (e: unknown) => e
+    );
+
+    await atGate;
+    await expect(revokeAsOwner(owner, lake.id, curator.id)).resolves.toEqual({ revoked: true });
+    release();
+
+    expect(String(await outcome)).toMatch(/Data lake not found/);
+    expect(attempts).toBeGreaterThanOrEqual(2);
+    expect(await dataLakeGrantOfferRepository.findPendingFor(lake.id, outsider.id)).toBeNull();
+  });
+
+  it('refuses to accept a pending offer after a manager revokes the recipient', async () => {
+    const { owner, curator, lake } = await seed('active');
+    const offer = await dataLakeGrantOfferRepository.create({
+      dataLakeId: lake.id,
+      organizationId: null,
+      offeredByUserId: owner.id,
+      recipientUserId: curator.id,
+      role: 'curator',
+      grantExpiresAt: null,
+      status: 'pending',
+      expiresAt: new Date(Date.now() + 86_400_000),
+      resolvedAt: null,
+    });
+    await revokeAsOwner(owner, lake.id, curator.id);
+    await expect(
+      withTransaction(() =>
+        dataLakeService.acceptLakeGrantOffer(curator.id, offer.id, {
+          db: {
+            dataLakes: dataLakeRepository,
+            dataLakeAccessGrants: dataLakeAccessGrantRepository,
+            users: userRepository,
+            organizations: {
+              findMembershipOrgIds: async () => [],
+              findIdsWithAdminRights: async () => [],
+            },
+            grantOffers: dataLakeGrantOfferRepository,
+            lakeConfigChangeEvents: lakeConfigChangeEventRepository,
+          },
+        })
+      )
+    ).rejects.toThrow('This access offer is no longer open');
+    expect((await dataLakeGrantOfferRepository.findById(offer.id))?.status).toBe('cancelled');
+    expect(await dataLakeAccessGrantRepository.findGrant(lake.id, 'user', curator.id)).toBeNull();
+  });
+
+  it.each(['revoke', 'regrant', 'withdraw'] as const)(
+    'aborts a curator %s that only cancels a pending offer after their authority was revoked',
+    async mode => {
+      const { owner, curator, lake, s } = await seed('active');
+      const recipient = await createUser('recipient', s);
+      if (mode === 'regrant') {
+        await dataLakeAccessGrantRepository.upsertGrant({
+          dataLakeId: lake.id,
+          principalType: 'user',
+          principalId: recipient.id,
+          role: 'reader',
+          grantedByUserId: owner.id,
+        });
+      }
+      const offer = await dataLakeGrantOfferRepository.create({
+        dataLakeId: lake.id,
+        organizationId: null,
+        offeredByUserId: owner.id,
+        recipientUserId: recipient.id,
+        role: 'curator',
+        grantExpiresAt: null,
+        status: 'pending',
+        expiresAt: new Date(Date.now() + 86_400_000),
+        resolvedAt: null,
+      });
+      const { repo, atGate, release } = pausingGrants();
+      let attempts = 0;
+      const outcome = withTransaction(async () => {
+        attempts++;
+        const actor = ctxFor(curator.id);
+        const loadLake = () =>
+          dataLakeService.assertLakeAccessWithGrants(lake.id, actor, {
+            db: { dataLakes: dataLakeRepository, dataLakeAccessGrants: repo },
+          });
+        const adapters = {
+          db: {
+            dataLakes: dataLakeRepository,
+            dataLakeAccessGrants: dataLakeAccessGrantRepository,
+            users: userRepository,
+            organizations: { findMembershipOrgIds: async () => [] },
+            grantOffers: dataLakeGrantOfferRepository,
+            lakeConfigChangeEvents: lakeConfigChangeEventRepository,
+          },
+        };
+        if (mode === 'withdraw') {
+          return dataLakeService.cancelLakeGrantOffer(actor, lake.id, offer.id, loadLake, adapters);
+        }
+        const { lake: resolved, grants } = await loadLake();
+        if (mode === 'revoke') {
+          return dataLakeService.revokeLakeAccess(
+            actor,
+            resolved,
+            grants,
+            { principalType: 'user', principalId: recipient.id },
+            adapters
+          );
+        }
+        return dataLakeService.grantLakeAccess(
+          actor,
+          resolved,
+          grants,
+          { principalType: 'user', principalEmail: recipient.email!, role: 'reader' },
+          adapters
+        );
+      }).then(
+        () => null,
+        (error: unknown) => error
+      );
+      await atGate;
+      try {
+        await expect(revokeAsOwner(owner, lake.id, curator.id)).resolves.toEqual({ revoked: true });
+      } finally {
+        release();
+      }
+      expect(String(await outcome)).toMatch(/Data lake not found/);
+      expect(attempts).toBeGreaterThanOrEqual(2);
+      expect((await dataLakeGrantOfferRepository.findById(offer.id))?.status).toBe('pending');
+    }
+  );
 
   // The collision needs the stamp to be a REAL write even when `lastUpdatedByUserId` already names
   // the actor (an owner revoking twice in a row). It is, because `timestamps: true` moves updatedAt.

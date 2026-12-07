@@ -47,6 +47,11 @@ describe('ProjectCreateModal focus and naming', () => {
     expect(screen.getByRole('heading', { name: 'Create Project' })).toBeInTheDocument();
   });
 
+  it('labels the add-items buttons with the heading that matches them', () => {
+    openDialog();
+    expect(screen.getByText('Add Files and Notebooks')).toBeInTheDocument();
+  });
+
   it('puts focus in the project name field on open', async () => {
     openDialog();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('name-input').querySelector('input')));

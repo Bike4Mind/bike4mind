@@ -108,14 +108,18 @@ export class PermissionService {
       const project = file.scope === 'project' ? file.root : null;
       if (project && !trusted.has(project)) trusted.set(project, await this.options.isTrusted(project));
       const untrusted = project !== null && trusted.get(project) === false;
+      const note =
+        file.mainCheckout && file.status === 'unreadable'
+          ? "This worktree's main checkout file cannot be read, so it is skipped."
+          : untrusted && file.lists.allow.length > 0
+            ? 'This project is not trusted, so its allow rules are ignored; its ask and deny rules apply.'
+            : null;
       claudeCode.push({
         id: file.id,
         label: project ? `${file.label}: ${project}` : file.label,
         path: file.path,
         status: file.status,
-        ...(untrusted && file.lists.allow.length > 0
-          ? { note: 'This project is not trusted, so its allow rules are ignored; its ask and deny rules apply.' }
-          : {}),
+        ...(note ? { note } : {}),
         rules: views(file.lists, false),
         additionalDirectories: file.additionalDirectories,
       });
@@ -221,14 +225,17 @@ export class PermissionService {
       if (working) await claudeCode.loadProject(working);
       const trusted = working ? await this.options.isTrusted(working) : false;
       for (const file of claudeCode.filesFor(working)) {
-        if (file.status === 'unreadable') throw new Error(`Cannot read permission rules in ${file.path}`);
+        if (file.status === 'unreadable' && !file.mainCheckout) {
+          throw new Error(`Cannot read permission rules in ${file.path}`);
+        }
         if (file.status !== 'loaded') continue;
         add(file.lists, sourceOf(file), false, file.root, file.scope !== 'project' || trusted);
       }
     }
     if (project && stored.projects[project]) add(stored.projects[project], desktopProject(project), true, project);
     const root = project ? await this.projectRoot(project) : null;
-    if (root && root !== project && stored.projects[root]) add(stored.projects[root], desktopProject(root), true, project);
+    if (root && root !== project && stored.projects[root])
+      add(stored.projects[root], desktopProject(root), true, project);
     add(stored.user, DESKTOP_USER, true, home);
     return new PermissionRuleSet(rules, protectedRoots, unresolvedProtected);
   }

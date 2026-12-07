@@ -30,6 +30,7 @@ import {
   LakeMembershipDecisionModel,
   DataLakeCorpusActionModel,
   DataLakeOwnershipOfferModel,
+  DataLakeGrantOfferModel,
   PublishedArtifact,
   PublishedArtifactReport,
   PublishedArtifactViewAuditModel,
@@ -112,7 +113,7 @@ const handler = baseApi({ auth: false }).delete(
     // soft-deleted sessions too. Without this, a quest pointing at one of those String sessionIds
     // is never collected and is orphaned - the lookup and the delete must scope the same set.
     const sessions = await Session.find({ userId: { $in: userIds } }, { _id: 1 })
-      .setOptions({ includeDeleted: true })
+      .setOptions({ includeDeleted: true, includeTemporary: true })
       .lean();
     const sessionIds = sessions.map(s => s._id);
     const sessionIdStrings = sessions.map(s => s._id.toString());
@@ -181,6 +182,10 @@ const handler = baseApi({ auth: false }).delete(
       deleteFrom(
         'dataLakeOwnershipOffers',
         DataLakeOwnershipOfferModel.collection.deleteMany({ dataLakeId: { $in: lakeIdStrings } })
+      ),
+      deleteFrom(
+        'dataLakeGrantOffers',
+        DataLakeGrantOfferModel.collection.deleteMany({ dataLakeId: { $in: lakeIdStrings } })
       ),
     ]);
     await deleteFrom('dataLakes', DataLakeModel.collection.deleteMany({ createdByUserId: { $in: userIdStrings } }));

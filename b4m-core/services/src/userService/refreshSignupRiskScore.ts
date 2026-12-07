@@ -8,7 +8,7 @@ import {
   type SignupProtectionRepository,
 } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { isAdminBlockedEmailDomain, isDisposableEmail } from './disposableEmail';
 import { isInSignupBurst, signupDomain } from './signupBurstDetector';
 import { normalizeRegistrableDomain } from './signupClusterKeys';
