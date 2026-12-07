@@ -20,13 +20,11 @@ import {
   type TokenUsage,
 } from './releaseNotes/generate';
 import { finalizeReleaseNote } from './releaseNotes/finalize';
-import { ReleaseNotesRun, RELEASE_NOTES_BUDGET_MS, type ReleaseNotesRuntime } from './releaseNotes/accounting';
+import { ReleaseNotesRun, type ReleaseNotesRuntime } from './releaseNotes/accounting';
 
 const SETTING_NAME = 'releaseNotesConfig';
 const MS_PER_HOUR = 60 * 60 * 1000;
 const TOKENS_PER_MILLION = 1_000_000;
-// Under the 5-minute Lambda timeout in infra/queues.ts, so a slow LLM still fails here and emits the Failure metric.
-export const GENERATION_BUDGET_MS = RELEASE_NOTES_BUDGET_MS;
 // Leaves the post inside the Lambda timeout after a full generation budget; a hang would retry and re-announce.
 const SLACK_TIMEOUT_MS = 15_000;
 // The first editorial draft plus one rewrite.

@@ -22,11 +22,13 @@ import {
   PlatformCompletionAccountingError,
   isPlatformCompletionAccountingError,
   PlatformCompletionMeter,
+  platformEnvironmentForStage,
   type PlatformCompletionAccountingContext,
 } from '@bike4mind/services';
 
 export const RELEASE_NOTES_RESERVE_MS = 15_000;
 export const RELEASE_NOTES_CALL_TIMEOUT_MS = 60_000;
+// Under the 5-minute Lambda timeout in infra/queues.ts, so a slow LLM still fails here and emits the Failure metric.
 export const RELEASE_NOTES_BUDGET_MS = 240_000;
 export const RELEASE_NOTES_MAX_RESPONSE_CHARS = 50_000;
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -161,14 +163,7 @@ export class ReleaseNotesRun {
     if (!runtime.stage || !Number.isFinite(runtime.deadlineAt)) throw failure('missing_execution_context');
     const intentHash = digest(payload);
     const identity = digest([runtime.stage, payload.generationId ?? intentHash]);
-    const environment =
-      runtime.stage === 'production' || runtime.stage === 'prod'
-        ? 'production'
-        : runtime.stage === 'dev' || runtime.stage === 'staging'
-          ? 'staging'
-          : runtime.stage === 'test'
-            ? 'test'
-            : 'development';
+    const environment = platformEnvironmentForStage(runtime.stage);
     const context: PlatformCompletionAccountingContext = {
       accounting: new PlatformAccounting(platformAttemptRepository, usageEventRepository),
       attribution: createPlatformAttribution(
