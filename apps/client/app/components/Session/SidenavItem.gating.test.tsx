@@ -146,6 +146,22 @@ describe.each([
     expect(screen.getByTestId('sidenav-item-menuitem-export-html')).toBeInTheDocument();
     expect(screen.getByTestId('sidenav-item-menuitem-send-datalake')).toBeInTheDocument();
   });
+
+  it('keeps the rename and AI actions in their own submenus', () => {
+    renderAndOpenMenu(location);
+
+    expect(screen.queryByTestId('sidenav-item-menuitem-autorename')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sidenav-item-menuitem-summarize')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('sidenav-item-menuitem-rename-trigger'));
+    expect(screen.getByTestId('sidenav-item-menuitem-rename')).toBeInTheDocument();
+    expect(screen.getByTestId('sidenav-item-menuitem-autorename')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('sidenav-item-menuitem-ai-tools-trigger'));
+    expect(screen.getByTestId('sidenav-item-menuitem-summarize')).toBeInTheDocument();
+    expect(screen.getByTestId('sidenav-item-menuitem-tags')).toBeInTheDocument();
+    expect(screen.getByTestId('sidenav-item-menuitem-curate')).toBeInTheDocument();
+  });
 });
 
 describe.each([

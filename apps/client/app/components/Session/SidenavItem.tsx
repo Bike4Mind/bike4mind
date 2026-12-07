@@ -469,6 +469,135 @@ const SessionSidenavItem: FC<{
     </MenuSubmenu>
   );
 
+  // The whole three-dot menu, shared by the header dropdown and the row menu.
+  const menuItems = (
+    <>
+      {canUpdate && (
+        <MenuItem onClick={handleToggleFavoriteSession} className="sidenav-item-menuitem-favorite">
+          {isFavorite ? (
+            <>
+              <FavoriteIcon color="primary" /> {t('llm.unfavorite')}
+            </>
+          ) : (
+            <>
+              <FavoriteBorderIcon /> {t('llm.favorite')}
+            </>
+          )}
+        </MenuItem>
+      )}
+      <MenuItem id="add-project" onClick={handleAddProjectModalOpen} className="sidenav-item-menuitem-addproject">
+        <FolderPlusIcon /> {t('projects.add_to_project')}
+      </MenuItem>
+      {canShare && (
+        <MenuItem onClick={handleShareClick} className="sidenav-item-menuitem-share">
+          <CompareArrowsIcon /> {t('share')}
+        </MenuItem>
+      )}
+      <Divider sx={{ my: 1 }} />
+      {canUpdate && (
+        <MenuSubmenu
+          label={t('rename')}
+          icon={<EditIcon />}
+          testId="sidenav-item-menuitem-rename"
+          onCloseMenu={closeMenu}
+        >
+          <MenuItem
+            onClick={handleRename}
+            className="sidenav-item-menuitem-rename"
+            data-testid="sidenav-item-menuitem-rename"
+          >
+            {isEditing ? <CloseIcon /> : <EditIcon />} Edit name
+          </MenuItem>
+          <MenuItem
+            onClick={() => autoRename.mutate(session.id)}
+            className="sidenav-item-menuitem-autorename"
+            data-testid="sidenav-item-menuitem-autorename"
+          >
+            <AutoAwesomeOutlinedIcon /> {t('notebooks.auto_rename')}
+          </MenuItem>
+        </MenuSubmenu>
+      )}
+      {workspaceMenuItems}
+      <Divider sx={{ my: 1 }} />
+      <MenuItem onClick={handleCopyAsMarkdown} className="sidenav-item-menuitem-copy-markdown">
+        <ContentCopyIcon /> Copy as Markdown
+      </MenuItem>
+      {exportMenuItems}
+      {isFeatureEnabled('EnableDataLakes') && (
+        <MenuItem
+          onClick={handleSendToDataLake}
+          className="sidenav-item-menuitem-send-datalake"
+          data-testid="sidenav-item-menuitem-send-datalake"
+          disabled={sendToDataLake.isPending}
+        >
+          <DataLakeIcon /> Send to {DATA_LAKE}
+        </MenuItem>
+      )}
+      <Divider sx={{ my: 1 }} />
+      {canUpdate && (
+        <MenuSubmenu
+          label="AI tools"
+          icon={<AutoAwesomeOutlinedIcon />}
+          testId="sidenav-item-menuitem-ai-tools"
+          onCloseMenu={closeMenu}
+        >
+          <MenuItem
+            onClick={handleSummarizeSession}
+            className="sidenav-item-menuitem-summarize"
+            data-testid="sidenav-item-menuitem-summarize"
+          >
+            <GearIcon /> {t('notebooks.summarize')}
+          </MenuItem>
+          <MenuItem
+            onClick={handleUpdateSessionTags}
+            className="sidenav-item-menuitem-tags"
+            data-testid="sidenav-item-menuitem-tags"
+          >
+            <TagIcon /> {t('sidenav.sessions.item.genTags')}
+          </MenuItem>
+          <MenuItem
+            onClick={handleOpenCurateModal}
+            className="sidenav-item-menuitem-curate"
+            data-testid="sidenav-item-menuitem-curate"
+          >
+            <MenuBookIcon /> Curate
+          </MenuItem>
+          {isAdmin && (
+            <MenuItem
+              onClick={handleTriggerProactiveMessages}
+              className="sidenav-item-menuitem-trigger-proactive"
+              data-testid="sidenav-item-menuitem-trigger-proactive"
+              disabled={triggerProactiveMessages.isPending}
+            >
+              <SendIcon /> Test Proactive Messages
+            </MenuItem>
+          )}
+        </MenuSubmenu>
+      )}
+      <MenuItem
+        onClick={handleOpenSessionModal}
+        className="sidenav-item-menuitem-viewinfo"
+        data-testid="sidenav-item-menuitem-viewinfo"
+      >
+        <MagnifyingGlassIcon /> {t('notebooks.view_info')}
+      </MenuItem>
+      {canDelete && (
+        <>
+          <Divider sx={{ my: 1 }} />
+          <MenuItem
+            onClick={handleOpenDeleteModal}
+            color="danger"
+            className="sidenav-item-menuitem-delete"
+            data-testid="sidenav-item-menuitem-delete"
+          >
+            <DeleteOutline />
+            {t('notebooks.delete')}
+          </MenuItem>
+        </>
+      )}
+    </>
+  );
+
   const ShareModal = useMemo(
     () =>
       openShareModal ? (
@@ -636,108 +765,7 @@ const SessionSidenavItem: FC<{
               direction="ltr"
               modifiers={MENU_MODIFIERS}
             >
-              {canUpdate && (
-                <MenuItem onClick={handleToggleFavoriteSession} className="sidenav-item-menuitem-favorite">
-                  {isFavorite ? (
-                    <>
-                      <FavoriteIcon color="primary" /> {t('llm.unfavorite')}
-                    </>
-                  ) : (
-                    <>
-                      <FavoriteBorderIcon /> {t('llm.favorite')}
-                    </>
-                  )}
-                </MenuItem>
-              )}
-              <MenuItem
-                id="add-project"
-                onClick={handleAddProjectModalOpen}
-                className="sidenav-item-menuitem-addproject"
-              >
-                <FolderPlusIcon /> {t('projects.add_to_project')}
-              </MenuItem>
-              {canShare && (
-                <MenuItem onClick={handleShareClick} className="sidenav-item-menuitem-share">
-                  <CompareArrowsIcon /> {t('share')}
-                </MenuItem>
-              )}
-              <Divider sx={{ my: 1 }} />
-              {canUpdate && (
-                <>
-                  <MenuItem
-                    onClick={handleRename}
-                    className="sidenav-item-menuitem-rename"
-                    data-testid="sidenav-item-menuitem-rename"
-                  >
-                    {isEditing ? <CloseIcon /> : <EditIcon />} {t('rename')}
-                  </MenuItem>
-                  <MenuItem onClick={() => autoRename.mutate(session.id)} className="sidenav-item-menuitem-autorename">
-                    <AutoAwesomeOutlinedIcon /> {t('notebooks.auto_rename')}
-                  </MenuItem>
-                </>
-              )}
-              {workspaceMenuItems}
-              <MenuItem onClick={handleCopyAsMarkdown} className="sidenav-item-menuitem-copy-markdown">
-                <ContentCopyIcon /> Copy as Markdown
-              </MenuItem>
-              <Divider sx={{ my: 1 }} />
-              {exportMenuItems}
-              {isFeatureEnabled('EnableDataLakes') && (
-                <MenuItem
-                  onClick={handleSendToDataLake}
-                  className="sidenav-item-menuitem-send-datalake"
-                  data-testid="sidenav-item-menuitem-send-datalake"
-                  disabled={sendToDataLake.isPending}
-                >
-                  <DataLakeIcon /> Send to {DATA_LAKE}
-                </MenuItem>
-              )}
-              {canUpdate && (
-                <>
-                  <MenuItem onClick={handleSummarizeSession} className="sidenav-item-menuitem-summarize">
-                    <GearIcon /> {t('notebooks.summarize')}
-                  </MenuItem>
-                  <MenuItem onClick={handleUpdateSessionTags} className="sidenav-item-menuitem-tags">
-                    <TagIcon /> {t('sidenav.sessions.item.genTags')}
-                  </MenuItem>
-                  <MenuItem
-                    onClick={handleOpenCurateModal}
-                    className="sidenav-item-menuitem-curate"
-                    data-testid="sidenav-item-menuitem-curate"
-                  >
-                    <MenuBookIcon /> Curate
-                  </MenuItem>
-                  {isAdmin && (
-                    <MenuItem
-                      onClick={handleTriggerProactiveMessages}
-                      className="sidenav-item-menuitem-trigger-proactive"
-                      data-testid="sidenav-item-menuitem-trigger-proactive"
-                      disabled={triggerProactiveMessages.isPending}
-                    >
-                      <SendIcon /> Test Proactive Messages
-                    </MenuItem>
-                  )}
-                </>
-              )}
-              <MenuItem
-                onClick={handleOpenSessionModal}
-                className="sidenav-item-menuitem-viewinfo"
-                data-testid="sidenav-item-menuitem-viewinfo"
-              >
-                <MagnifyingGlassIcon /> {t('notebooks.view_info')}
-              </MenuItem>
-              <Divider sx={{ my: 1 }} />
-              {canDelete && (
-                <MenuItem
-                  onClick={handleOpenDeleteModal}
-                  color="danger"
-                  className="sidenav-item-menuitem-delete"
-                  data-testid="sidenav-item-menuitem-delete"
-                >
-                  <DeleteOutline />
-                  {t('notebooks.delete')}
-                </MenuItem>
-              )}
+              {menuItems}
             </Menu>
             {openSessionModal && <SessionMetadataModal session={session} onClose={handleCloseSessionModal} />}
             {ShareModal}
@@ -947,111 +975,7 @@ const SessionSidenavItem: FC<{
                 direction="ltr"
                 modifiers={MENU_MODIFIERS}
               >
-                {canUpdate && (
-                  <MenuItem onClick={handleToggleFavoriteSession} className="sidenav-item-menuitem-favorite">
-                    {isFavorite ? (
-                      <>
-                        <FavoriteIcon color="primary" /> {t('llm.unfavorite')}
-                      </>
-                    ) : (
-                      <>
-                        <FavoriteBorderIcon /> {t('llm.favorite')}
-                      </>
-                    )}
-                  </MenuItem>
-                )}
-                <MenuItem
-                  id="add-project"
-                  onClick={handleAddProjectModalOpen}
-                  className="sidenav-item-menuitem-addproject"
-                >
-                  <FolderPlusIcon /> {t('projects.add_to_project')}
-                </MenuItem>
-                {canShare && (
-                  <MenuItem onClick={handleShareClick} className="sidenav-item-menuitem-share">
-                    <CompareArrowsIcon /> {t('share')}
-                  </MenuItem>
-                )}
-                <Divider sx={{ my: 1 }} />
-                {canUpdate && (
-                  <>
-                    <MenuItem
-                      onClick={handleRename}
-                      className="sidenav-item-menuitem-rename"
-                      data-testid="sidenav-item-menuitem-rename"
-                    >
-                      {isEditing ? <CloseIcon /> : <EditIcon />} {t('rename')}
-                    </MenuItem>
-                    <MenuItem
-                      onClick={() => autoRename.mutate(session.id)}
-                      className="sidenav-item-menuitem-autorename"
-                    >
-                      <AutoAwesomeOutlinedIcon /> {t('notebooks.auto_rename')}
-                    </MenuItem>
-                  </>
-                )}
-                {workspaceMenuItems}
-                <MenuItem onClick={handleCopyAsMarkdown} className="sidenav-item-menuitem-copy-markdown">
-                  <ContentCopyIcon /> Copy as Markdown
-                </MenuItem>
-                <Divider sx={{ my: 1 }} />
-                {exportMenuItems}
-                {isFeatureEnabled('EnableDataLakes') && (
-                  <MenuItem
-                    onClick={handleSendToDataLake}
-                    className="sidenav-item-menuitem-send-datalake"
-                    data-testid="sidenav-item-menuitem-send-datalake"
-                    disabled={sendToDataLake.isPending}
-                  >
-                    <DataLakeIcon /> Send to {DATA_LAKE}
-                  </MenuItem>
-                )}
-                {canUpdate && (
-                  <>
-                    <MenuItem onClick={handleSummarizeSession} className="sidenav-item-menuitem-summarize">
-                      <GearIcon /> {t('notebooks.summarize')}
-                    </MenuItem>
-                    <MenuItem onClick={handleUpdateSessionTags} className="sidenav-item-menuitem-tags">
-                      <TagIcon /> {t('sidenav.sessions.item.genTags')}
-                    </MenuItem>
-                    <MenuItem
-                      onClick={handleOpenCurateModal}
-                      className="sidenav-item-menuitem-curate"
-                      data-testid="sidenav-item-menuitem-curate"
-                    >
-                      <MenuBookIcon /> Curate
-                    </MenuItem>
-                    {isAdmin && (
-                      <MenuItem
-                        onClick={handleTriggerProactiveMessages}
-                        className="sidenav-item-menuitem-trigger-proactive"
-                        data-testid="sidenav-item-menuitem-trigger-proactive"
-                        disabled={triggerProactiveMessages.isPending}
-                      >
-                        <SendIcon /> Test Proactive Messages
-                      </MenuItem>
-                    )}
-                  </>
-                )}
-                <MenuItem
-                  onClick={handleOpenSessionModal}
-                  className="sidenav-item-menuitem-viewinfo"
-                  data-testid="sidenav-item-menuitem-viewinfo"
-                >
-                  <MagnifyingGlassIcon /> {t('notebooks.view_info')}
-                </MenuItem>
-                <Divider sx={{ my: 1 }} />
-                {canDelete && (
-                  <MenuItem
-                    onClick={handleOpenDeleteModal}
-                    color="danger"
-                    className="sidenav-item-menuitem-delete"
-                    data-testid="sidenav-item-menuitem-delete"
-                  >
-                    <DeleteOutline />
-                    {t('notebooks.delete')}
-                  </MenuItem>
-                )}
+                {menuItems}
               </Menu>
             </Dropdown>
 
