@@ -993,3 +993,46 @@ describe('function host and dispatch admission use the executing record', () => 
     expect(runner).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('dispatchFunctionCall with declared MCP tools', () => {
+  const declared: FunctionContract = { ...CONTRACT, mcp: [{ server: 'mcp.example.org', tools: ['describe_tool'] }] };
+  const request = JSON.stringify({ arguments: { id: 'a' }, server: 'mcp.example.org', tool: 'describe_tool' });
+
+  it('makes the call a run asks for on the caller behalf and runs again with the answer', async () => {
+    h.fn = record({ contract: declared });
+    const runner = vi.fn(
+      async (
+        payload: CallableFunctionRunPayload,
+        _tenant: CallableFunctionTenant
+      ): Promise<CallableFunctionRunResult> =>
+        payload.op === 'call' && payload.tools?.journal.length === 0
+          ? {
+              outcome: 'refused',
+              reason: 'tool_call_pending',
+              toolCall: { request, server: 'mcp.example.org', tool: 'describe_tool', arguments: { id: 'a' } },
+              durationMs: 5,
+            }
+          : ok()
+    );
+    const callFunctionTool = vi.fn(async () => ({ ok: false, reason: 'no_connection' }) as const);
+
+    const result = await dispatchFunctionCall(call(), { runner, callFunctionTool });
+    expect(result).toMatchObject({ outcome: 'ok', outputs: { deflection: 8381.0 } });
+    expect(runner).toHaveBeenCalledTimes(2);
+    expect(callFunctionTool).toHaveBeenCalledWith(
+      expect.objectContaining({ callerUserId: OWNER.id, functionId: FUNCTION_ID, contract: declared })
+    );
+    const second = runner.mock.calls[1]![0];
+    expect(second.op === 'call' && second.tools).toEqual({
+      limit: 8,
+      journal: [{ request, answer: JSON.stringify({ ok: false, reason: 'no_connection' }) }],
+    });
+    expect(onlyRow()).toMatchObject({ outcome: 'ok' });
+  });
+
+  it('sends no tool budget for a function that declares no tools', async () => {
+    const runner = runnerOf(ok());
+    await dispatchFunctionCall(call(), { runner });
+    expect(runner.mock.calls[0]![0]).not.toHaveProperty('tools');
+  });
+});

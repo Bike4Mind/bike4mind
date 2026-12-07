@@ -536,12 +536,13 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   wired(
     'queue:infra/queues.ts:dataLakeResearchQueue',
-    '4e84877452a06b0b9cafb657703e0a791e8930eed20357ccd8b2ba687d36cab3',
+    'b3b12dbd5aec0465f546564f8e9328a07576dc4c506f99d49084793c5ce828f7',
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:dataLakeResearchQueue',
       fingerprint: 'e833d6e63e00c1407bcfce79a2f228d7a863ee9b079ede33d2cf59fc0765469c',
-    }
+    },
+    ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream']
   ),
   broker(
     'queue:infra/queues.ts:dataLakeResearchQueueDLQ',
@@ -1280,7 +1281,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   hostedOnly(
     'schedule:infra/apiProbeDetector.ts:apiProbeDetector',
-    '313ebc0b97eb2448f682fe4f3442727faccc53f80482f2a5ec433722b1171b71',
+    '73b143a8ecd2c4e9e46ccd92d4402e7cd3d4bc2da61c6268223ca49b75fc6095',
     'Queries the hosted server function CloudWatch log group; a portable deployment has none.',
     [
       'bedrock:*',

@@ -35,6 +35,7 @@ vi.mock('@bike4mind/services', () => ({
   userService: { revokeUserSessions: mocks.revokeUserSessions },
 }));
 vi.mock('@server/auth/issueSession', () => ({ issueBrowserSession: mocks.issueBrowserSession }));
+vi.mock('@server/auth/firstLandingPath', () => ({ consumeFirstLandingPath: vi.fn().mockResolvedValue(null) }));
 vi.mock('@server/utils/authAudit', () => ({ logAuthAudit: mocks.logAuthAudit }));
 vi.mock('@server/auth/signInSecondFactor', () => ({
   readSignInOrigin: (user: { mfaSignIn?: unknown } | undefined) => user?.mfaSignIn,

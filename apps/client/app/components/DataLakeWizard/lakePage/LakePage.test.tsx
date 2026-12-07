@@ -14,6 +14,9 @@ const h = vi.hoisted(() => ({
   flags: {} as Record<string, boolean>,
 }));
 
+vi.mock('@client/app/contexts/AdminSettingsContext', () => ({
+  useAdminSettings: () => ({ getSetting: (_key: string, fallback = '') => fallback }),
+}));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: h.get, post: h.post, delete: h.del } }));
 vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
   useAdminSettingsCache: () => ({

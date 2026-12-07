@@ -280,6 +280,40 @@ describe('SceneStage features on any definition', () => {
     expect(view.onSelect).not.toHaveBeenCalled();
   });
 
+  it("leaves the drawer's agent's request to the drawer and asks it again once the drawer closes", async () => {
+    getSession().mockImplementation(async (id: string) => parked(id));
+    const agents = [agentFixture('n1', 'needs-you')];
+    await render(props(agents, { inSceneDecisions: true, selectedId: 'n1' }));
+    await act(async () => undefined);
+    expect(query('scene-dialogue')).toBeNull();
+    await render(props(agents, { inSceneDecisions: true, selectedId: null }));
+    await act(async () => undefined);
+    expect(query('scene-dialogue')).not.toBeNull();
+  });
+
+  it("still asks another agent's request while the drawer is open", async () => {
+    getSession().mockImplementation(async (id: string) => parked(id));
+    const agents = [agentFixture('n1', 'needs-you'), agentFixture('n2', 'needs-you')];
+    await render(props(agents, { inSceneDecisions: true, selectedId: 'n1' }));
+    await act(async () => undefined);
+    expect(query('scene-dialogue')).not.toBeNull();
+    expect(getSession()).toHaveBeenCalledWith('n2');
+    expect(getSession()).not.toHaveBeenCalledWith('n1');
+  });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])('with hideDoneBubbles %s, a done agent shows its bubble: %s', async (hideDoneBubbles, shown) => {
+    const agents = [agentFixture('d', 'done', { lastSnippet: 'I opened the PR' }), agentFixture('w', 'working')];
+    const view = props(agents, { hideDoneBubbles });
+    await render(view);
+    expect(query('orchestrator-test-yard-bubble-d') !== null).toBe(shown);
+    expect(sprite('d')).not.toBeNull();
+    await act(async () => sprite('d').click());
+    expect(view.onSelect).toHaveBeenCalledWith('d');
+  });
+
   it('keeps answers out of the bubbles where another card answers', async () => {
     await mount.render(
       <SceneStage {...props([agentFixture('n1', 'needs-you')])} scene={TEST_SCENE} answerFromBubble={false} />

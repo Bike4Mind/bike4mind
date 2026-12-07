@@ -294,6 +294,28 @@
   cursor: pointer;
 }
 
+.su-disclosure {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.su-disclosure::before {
+  content: '\25B8';
+  color: var(--su-muted);
+}
+
+.su-disclosure[aria-expanded='true']::before {
+  content: '\25BE';
+}
+
 .su-day-title {
   margin-top: 12px;
   font-size: 0.95rem;
@@ -351,6 +373,7 @@
   }
 
   .su-link-button,
+  .su-disclosure,
   .su-card-title a,
   .su-footer a {
     display: inline-flex;

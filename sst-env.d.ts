@@ -668,6 +668,10 @@ declare module "sst" {
       "type": "sst.aws.Queue"
       "url": string
     }
+    "previewSleepTargets": {
+      "list": string
+      "type": "sst.sst.Linkable"
+    }
     "publishedArtifactsBucket": {
       "name": string
       "type": "sst.aws.Bucket"
@@ -759,6 +763,10 @@ declare module "sst" {
     "sreJobQueueDLQ": {
       "type": "sst.aws.Queue"
       "url": string
+    }
+    "statusEcsServices": {
+      "list": string
+      "type": "sst.sst.Linkable"
     }
     "subscriberFanoutV2": {
       "type": "sst.aws.Service"

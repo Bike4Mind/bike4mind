@@ -34,6 +34,8 @@ export type IRegistrationInvite = {
   startingStorage?: number;
   /** GrantPackage this code redeems; when set it supplies the credits, storage and tags. */
   grantPackageId?: string;
+  /** Overrides the grant package's landing path for this invite; null or unset defers to the package. */
+  landingPath?: string | null;
 };
 
 export interface IRegInviteDocument extends IRegistrationInvite, IMongoDocument {}

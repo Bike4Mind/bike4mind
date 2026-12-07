@@ -2342,6 +2342,10 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     username: { type: String, required: true, unique: true },
     name: { type: String, required: true },
     email: { type: String }, // uniqueness enforced via the partial index below (allows multiple emailless accounts)
+    // Addresses the account has changed away from, so a data subject request still reaches records keyed
+    // by them (packages/server-utils/src/dataSubject/subjectMatcher.ts). Written by every email change:
+    // verifyEmailChange and adminUpdateUser.
+    previousEmails: { type: [String], default: undefined },
     password: { type: String, required: false, select: false },
     // Credential-state flag, NOT inferred from `password` truthiness: admin/migration
     // "shell" accounts store an auto-generated, unusable password (see
@@ -2369,6 +2373,7 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     // the pending-free-credits tag and nulled once granted.
     pendingCreditGrant: { type: Number, default: null },
     grantPackageId: { type: String, default: null },
+    firstLandingPath: { type: String, default: null },
     // Canonical inbox (canonicalizeEmail) this account claimed its free-credit grant under; unset
     // until a grant is claimed. Unique, so one inbox earns one grant however many aliases sign up.
     freeCreditClaimEmail: { type: String },
@@ -2924,6 +2929,12 @@ UserSchema.index(
 // by a .collation() query, and without a matching collated index that $in falls back to a
 // full collection scan.
 UserSchema.index({ username: 1 }, { collation: { locale: 'en', strength: 2 }, name: 'username_ci' });
+// Serves the data subject lookup of accounts holding an address, which queries email_ci with the same
+// collation (packages/server-utils/src/dataSubject/accountSubject.ts). Built by the ensure-user-previous-emails-index migration.
+UserSchema.index(
+  { previousEmails: 1 },
+  { collation: { locale: 'en', strength: 2 }, sparse: true, name: 'user_previousEmails_ci' }
+);
 
 // resetPasswordToken index intentionally removed - password reset flow replaced by OTC email auth
 // Non-unique multikey index for the two-stage OAuth lookup (stage-1 matches by provider identity).

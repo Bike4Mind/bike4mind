@@ -51,12 +51,14 @@ import MermaidIcon from '@mui/icons-material/AccountTree';
 import InsertDriveFileOutlined from '@mui/icons-material/InsertDriveFileOutlined';
 import ImageDisplay from './ImageDisplay';
 import { InsufficientCreditsNotice } from './InsufficientCreditsNotice';
+import { AdminAiBudgetNotice } from './AdminAiBudgetNotice';
 import MementoIndicator from './MementoIndicator';
 import { agentAvatarFallbackSx } from '@client/app/components/Agent/AgentAvatar';
 import { assistantReplyRemarkPlugins, promoteInlineLatexDollars } from '@client/app/utils/remarkPlugins';
 import rehypeKatex from 'rehype-katex';
 import { questGenerationJobs, type ChessArtifact, type MermaidArtifact } from '@bike4mind/common';
 import { setSessionLayout } from '@client/app/hooks/useSessionLayout';
+import { useArtifactViewerAvailable } from './ArtifactViewerContext';
 import EditModeContent from './EditModeContent';
 import { ExpandCollapseButton } from './ExpandCollapseButton';
 import {
@@ -180,10 +182,11 @@ const LocationMapInReply: FC<{ content: string }> = ({ content }) => {
   return <LocationMap content={content} placesById={placesById} replyComplete={replyComplete} />;
 };
 
-// Markdown `code` component: handles inline artifacts in code blocks. Takes no arguments -
-// HighlightedCode resolves the syntax theme from a hook of its own, so this stays a plain
-// render helper with nothing to close over.
-export const createCodeComponent = () => {
+// Markdown `code` component: handles inline artifacts in code blocks. HighlightedCode resolves
+// the syntax theme from a hook of its own, so the only input is viewerAvailable: whether the host
+// renders the side-panel viewer (ArtifactViewerContext). Without one, the chess and Mermaid blocks
+// show their content without offering to open it there.
+export const createCodeComponent = ({ viewerAvailable = true }: { viewerAvailable?: boolean } = {}) => {
   const code = ({ node, className, children, ref, ...props }: ComponentProps<'code'> & ExtraProps) => {
     const match = /language-(\w+)/.exec(className || '');
     const language = match ? match[1] : 'text';
@@ -359,15 +362,15 @@ export const createCodeComponent = () => {
 
         return (
           <Box
-            onClick={openChessInSidePanelFromCode}
+            onClick={viewerAvailable ? openChessInSidePanelFromCode : undefined}
+            data-testid="code-chess-board"
             sx={{
               my: 2,
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
               gap: 1,
-              cursor: 'pointer',
-              '&:hover': { opacity: 0.85 },
+              ...(viewerAvailable && { cursor: 'pointer', '&:hover': { opacity: 0.85 } }),
             }}
           >
             <ChessBoard
@@ -378,9 +381,11 @@ export const createCodeComponent = () => {
               {statusText}
               {chessData.moveNumber ? ` \u2014 Move ${chessData.moveNumber}` : ''}
             </Typography>
-            <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
-              Click to open interactive board
-            </Typography>
+            {viewerAvailable && (
+              <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
+                Click to open interactive board
+              </Typography>
+            )}
           </Box>
         );
       } catch (err) {
@@ -417,18 +422,17 @@ export const createCodeComponent = () => {
 
       return (
         <Box
+          data-testid="code-mermaid-block"
           sx={{
             my: 2,
-            cursor: 'pointer',
             border: '1px solid',
             borderColor: 'divider',
             borderRadius: 'sm',
             p: 2,
-            '&:hover': {
-              bgcolor: 'background.level1',
-            },
+            ...(viewerAvailable && { cursor: 'pointer', '&:hover': { bgcolor: 'background.level1' } }),
           }}
           onClick={() => {
+            if (!viewerAvailable) return;
             const mermaidArtifact: MermaidArtifact = {
               id: `mermaid-${Math.random().toString(36).substring(2, 11)}`,
               type: 'mermaid',
@@ -455,7 +459,9 @@ export const createCodeComponent = () => {
         >
           <Stack direction="row" spacing={1} alignItems="center" mb={1}>
             <MermaidIcon sx={{ color: 'neutral.300', fontSize: '1.25rem' }} />
-            <Typography level="body-sm">Click to view Mermaid diagram</Typography>
+            <Typography level="body-sm">
+              {viewerAvailable ? 'Click to view Mermaid diagram' : 'Mermaid diagram'}
+            </Typography>
           </Stack>
           <Box
             component="pre"
@@ -467,7 +473,8 @@ export const createCodeComponent = () => {
               fontSize: '0.875rem',
               fontFamily: 'monospace',
               whiteSpace: 'pre-wrap',
-              maxHeight: '100px',
+              // With no viewer to open, this source is all the reader gets, so it is not clipped.
+              maxHeight: viewerAvailable ? '100px' : undefined,
             }}
           >
             {displayContent}
@@ -1393,7 +1400,8 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   // as a bare semantic tag and is styled by observatory.css.
   const markdownComponents = useMemo(() => createMarkdownComponents({ highlightText }), [highlightText]);
 
-  const codeComponent = useMemo(() => createCodeComponent(), []);
+  const viewerAvailable = useArtifactViewerAvailable();
+  const codeComponent = useMemo(() => createCodeComponent({ viewerAvailable }), [viewerAvailable]);
   const currentReply = reply ?? '';
   const [imageApproval, setImageApproval] = useState(() => ({
     reply: currentReply,
@@ -1557,13 +1565,17 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
           fen={fenResult.fen}
           chessData={chessData}
           fenResult={fenResult}
-          onOpenPanel={() => openChessInSidePanel(fenResult.fen, jsonStr, chessData, currentSessionId ?? undefined)}
+          onOpenPanel={
+            viewerAvailable
+              ? () => openChessInSidePanel(fenResult.fen, jsonStr, chessData, currentSessionId ?? undefined)
+              : undefined
+          }
         />
       );
     } catch {
       return null;
     }
-  }, [chessArtifacts, promptMeta?.artifacts, currentSessionId]);
+  }, [chessArtifacts, promptMeta?.artifacts, currentSessionId, viewerAvailable]);
 
   // Track latest chess state per session AND auto-update side panel
   useEffect(() => {
@@ -1591,13 +1603,14 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
 
       trackChessState(currentSessionId, chessData, fen, jsonStr);
 
-      if (completed) {
+      // The push opens the side panel, so a host without one must not switch its layout to it.
+      if (completed && viewerAvailable) {
         pushChessToSidePanel(currentSessionId, fen, jsonStr, chessData);
       }
     } catch (err) {
       console.error('[Chess auto-update] Error:', err);
     }
-  }, [chessArtifacts, completed, currentSessionId, promptMeta?.artifacts]);
+  }, [chessArtifacts, completed, currentSessionId, promptMeta?.artifacts, viewerAvailable]);
 
   const { needsTruncation, isExpanded, toggleExpanded, displayContent } = useContentTruncation({
     content: processedContent,
@@ -1639,6 +1652,9 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   // message (with the credit numbers).
   if (errorCode === 'insufficient_credits') {
     return <InsufficientCreditsNotice message={reply} />;
+  }
+  if (errorCode === 'admin_ai_budget_exhausted') {
+    return <AdminAiBudgetNotice message={reply} />;
   }
 
   return (

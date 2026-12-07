@@ -7,6 +7,7 @@ import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import DoDisturbOnIcon from '@mui/icons-material/DoDisturbOn';
 import type { LakeHealthApiResponse, LakeHealthPredicate } from '@bike4mind/common';
 import { useGetDataLakeHealth } from '@client/app/hooks/data/dataLakes';
+import { STATUS_LABEL } from '@client/app/components/DataLakeWizard/LakeConfigHistorySection';
 
 /**
  * Lake-health badge + reachable-content headline + affected-member drill-down (#1666).
@@ -93,7 +94,8 @@ const pct = (share: number) => `${Math.round(share * 100)}%`;
 /** The chip label leads with the ONE headline metric: reachable content share (#1666). */
 function badgeLabel(level: BadgeLevel, health: LakeHealthApiResponse, viewerIsCreator?: boolean): string {
   const { serving } = health;
-  if (level === 'notServing') return `Not serving: ${serving.status}`;
+  // Same Draft/Live words as the lake page header and the Go live action.
+  if (level === 'notServing') return `${STATUS_LABEL[serving.status] ?? serving.status}, not used in answers`;
   if (health.reachableShare === null) {
     // Nothing is measured, so never render a share ("Reachable 0%" - Math.round(null) - would misread
     // as "nothing is reachable"). The level still carries a known defect: P4 -> unhealthy, a failing
@@ -122,13 +124,13 @@ function HealthTooltip({ health, failedFileCount = 0 }: { health: LakeHealthApiR
     <Box sx={{ p: 0.5, maxWidth: 340 }}>
       {serving && !serving.servesRetrieval && (
         <Typography level="body-xs" sx={{ fontWeight: 'lg', color: 'warning.400', mb: 0.25 }}>
-          This lake is {serving.status}, so it serves no retrieval - search and session bindings skip it whatever the
-          figures below say.
+          This lake is {(STATUS_LABEL[serving.status] ?? serving.status).toLowerCase()}, so chats and search skip it
+          {serving.status === 'draft' ? ' until it goes live' : ''}, whatever the figures below say.
         </Typography>
       )}
       <Typography level="body-xs" sx={{ fontWeight: 'lg' }}>
         {health.reachableShare !== null
-          ? `${pct(health.reachableShare)} of chunked content is reachable by search.`
+          ? `${pct(health.reachableShare)} of this lake's passages can be found by search.`
           : predicates.serveCapMeetsPolicy === 'fail'
             ? 'Serve cap is below the policy size - in-policy chunks are clipped before the model sees them.'
             : anyMemberFails

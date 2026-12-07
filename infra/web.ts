@@ -13,6 +13,7 @@ import {
   DEFAULT_LAMBDA_ENVIRONMENT,
   isPreviewStage,
   PRODUCTION_STAGES,
+  runsScheduledJobs,
   TEST_DECISION_PROVIDER_ENVIRONMENT,
   TEST_GENERATION_PROVIDER_ENVIRONMENT,
 } from './constants';
@@ -204,8 +205,9 @@ import { lambdaVpc } from './vpc';
 import { wafLabelForwarding, wafQueryWebAclArn, wafReadPermissions, wafWebAclArn } from './waf';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
 import { callableFunctionDataForWeb } from './callableFunctionData';
-import { previewSleepForWeb } from './previewSleep';
-import { statusOpsSignalsForWeb } from './statusOpsSignals';
+import { previewSleepForWeb, previewSleepTargetsLink } from './previewSleep';
+import { statusEcsServicesLink, statusOpsSignalsForWeb } from './statusOpsSignals';
+import { checkLambdaEnvironmentSize, withoutEmptyValues } from './lambdaEnvironmentSize';
 import { callableFunctionSourceFetchForWeb } from './callableFunctionSourceFetch';
 import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
 import { openNextBuildCommand } from '../scripts/opennext-build-command.mjs';
@@ -436,6 +438,9 @@ export const web = new sst.aws.Nextjs(
       ...allSecrets,
       websocketApi,
       historyImportBucket,
+      // JSON lists kept out of the 4 KB-capped environment (infra/lambdaEnvironmentSize.ts).
+      previewSleepTargetsLink,
+      statusEcsServicesLink,
       // Linked so the frontend can resolve Resource.ChatCompletion.url to POST quests.
       chatCompletion,
       imageProcessor,
@@ -642,12 +647,13 @@ export const web = new sst.aws.Nextjs(
       ...statusOpsSignalsForWeb.permissions,
       ...callableFunctionSourceFetchForWeb.permissions,
       ...callableFunctionRuntimeForCallers.permissions,
+      // Manual-tick stages run the status probes in this Lambda (admin run-checks), so they need the cron's reads.
+      ...(runsScheduledJobs ? [] : statusProbeAccess.permissions),
     ],
     environment: {
       ...mailBodyEnvironment(appFilesBucket),
       ...callableFunctionDataForWeb.environment,
       ...previewSleepForWeb.environment,
-      ...statusOpsSignalsForWeb.environment,
       ...callableFunctionSourceFetchForWeb.environment,
       ...callableFunctionRuntimeForCallers.environment,
       ...DEFAULT_LAMBDA_ENVIRONMENT,
@@ -655,7 +661,8 @@ export const web = new sst.aws.Nextjs(
       B4M_BUILD_FINGERPRINT: process.env.B4M_BUILD_FINGERPRINT || '',
       IMPERSONATION_TTL_MINUTES: process.env.IMPERSONATION_TTL_MINUTES || '60',
       ...mailStatusEnvironment,
-      // Names only, no grant: admin preview and publish derive the same probed rows as the status tick.
+      // Admin preview and publish derive the same probed rows as the status tick; the read grant is
+      // added only where the tick is manual (see permissions).
       ...statusProbeAccess.environment,
       ...TEST_GENERATION_PROVIDER_ENVIRONMENT,
       ...TEST_DECISION_PROVIDER_ENVIRONMENT,
@@ -798,6 +805,23 @@ export const web = new sst.aws.Nextjs(
         }
         // SST defaults the server log group to 1 month; bound it explicitly to limit retained request logs.
         args.logging = { retention: '1 week' };
+        // The `environment` above also feeds `next build`, which inlines NEXT_PUBLIC_* values, so only the
+        // Lambda drops the empty ones: every runtime reader treats an empty variable and an unset one alike,
+        // and each dropped key is bytes back under the 4 KB environment limit.
+        args.environment = $output(args.environment ?? {}).apply(withoutEmptyValues);
+        // Sizes the Lambda's input environment, SST's own variables included, so an oversized one fails here
+        // with the largest variables named, before AWS rejects the update with a bare byte count.
+        args.transform = {
+          ...args.transform,
+          function: fnArgs => {
+            fnArgs.environment = $output(fnArgs.environment ?? {}).apply(environment => {
+              const verdict = checkLambdaEnvironmentSize('frontend server', environment.variables ?? {});
+              if (verdict.status === 'over-limit') throw new Error(verdict.message);
+              if (verdict.status === 'near-limit') console.warn(`::warning::${verdict.message}`);
+              return environment;
+            });
+          },
+        };
         // Loads the OpenNext bundle during Lambda init, ahead of the warmer's early return. Skipped in
         // `sst dev`, where this transform also shapes SST's placeholder dev server, which has no index.mjs.
         if (!$dev) {
