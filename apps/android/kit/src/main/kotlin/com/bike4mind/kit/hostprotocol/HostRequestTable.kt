@@ -1,0 +1,110 @@
+package com.bike4mind.kit.hostprotocol
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonElement
+
+/** Why a request to a host did not produce a result. */
+sealed class HostRequestException(message: String) : Exception(message) {
+    /** The host answered with an error. */
+    class Host(val error: HostError) : HostRequestException("Host error ${error.code}: ${error.message}")
+
+    /** No answer arrived within the request's timeout. */
+    class TimedOut(val method: String) : HostRequestException("$method was not answered in time")
+
+    /** The connection closed before an answer arrived. */
+    class Closed(val method: String) : HostRequestException("The connection closed before $method was answered")
+}
+
+/**
+ * The requests one connection has sent and not yet seen answered, keyed by id.
+ *
+ * - Ids are issued here, in order, from 1. A host's own requests carry `h:` string ids, so they never collide.
+ * - [send] assigns the id and hands the request to `write` under one lock, so requests reach the transport in
+ *   exactly the order [send] was called, which is the order the host sees them.
+ * - A response is matched by id and resumes its caller; a timeout, a cancelled caller, a failed write and a
+ *   closed connection each settle their request exactly once, and never leave an entry behind.
+ *
+ * Twin of apps/ios HostProtocol/HostRequestTable.swift.
+ */
+class HostRequestTable {
+    private class Entry(val method: String, val result: CompletableDeferred<JsonElement>)
+
+    private val lock = Any()
+    private val entries = HashMap<HostRequestId, Entry>()
+    private var lastId = 0L
+
+    /** Requests still waiting for an answer. */
+    val pendingCount: Int get() = synchronized(lock) { entries.size }
+
+    /**
+     * Sends a request and waits for its result.
+     *
+     * @param write hands the request to the transport. It must only enqueue (not suspend), so order is kept.
+     * @param timeoutMs fails the request with [HostRequestException.TimedOut] after this long; null waits indefinitely.
+     */
+    suspend fun send(
+        method: String,
+        params: JsonElement? = null,
+        timeoutMs: Long? = null,
+        write: (HostMessage.Request) -> Unit,
+    ): JsonElement {
+        val (id, entry) =
+            synchronized(lock) {
+                lastId += 1
+                val id = HostRequestId.Numeric(lastId)
+                val entry = Entry(method, CompletableDeferred())
+                entries[id] = entry
+                try {
+                    write(HostMessage.Request(id, method, params))
+                } catch (error: Throwable) {
+                    entries.remove(id)
+                    throw error
+                }
+                id to entry
+            }
+        try {
+            return if (timeoutMs == null) entry.result.await() else withTimeout(timeoutMs) { entry.result.await() }
+        } catch (error: TimeoutCancellationException) {
+            take(id)
+            throw HostRequestException.TimedOut(method)
+        } catch (error: CancellationException) {
+            take(id)
+            throw error
+        }
+    }
+
+    /** Typed call: encodes [params], sends, and decodes the result. */
+    suspend fun <P, R> call(
+        method: HostMethod<P, R>,
+        params: P,
+        timeoutMs: Long? = null,
+        write: (HostMessage.Request) -> Unit,
+    ): R {
+        val encoded = HostPayload.encode(method.paramsSerializer, params)
+        val result = send(method.name, encoded, timeoutMs, write)
+        return HostPayload.decode(method.resultSerializer, method.name, result)
+    }
+
+    /**
+     * Settles the request a response answers. Returns false when no request waits under that id (a late answer
+     * to a request that already timed out, or an id this table never issued), which the caller may ignore.
+     */
+    fun receive(message: HostMessage): Boolean =
+        when (message) {
+            is HostMessage.Success -> take(message.id)?.result?.complete(message.result) ?: false
+            is HostMessage.Failure ->
+                message.id?.let { take(it) }?.result?.completeExceptionally(HostRequestException.Host(message.error)) ?: false
+            is HostMessage.Request, is HostMessage.Notification -> false
+        }
+
+    /** Fails every waiting request because the connection closed, and empties the table. */
+    fun failAll() {
+        val waiting = synchronized(lock) { entries.values.toList().also { entries.clear() } }
+        for (entry in waiting) entry.result.completeExceptionally(HostRequestException.Closed(entry.method))
+    }
+
+    private fun take(id: HostRequestId): Entry? = synchronized(lock) { entries.remove(id) }
+}
