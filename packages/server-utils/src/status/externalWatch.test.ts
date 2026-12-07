@@ -175,6 +175,31 @@ describe('createS3ExternalStore', () => {
     await expect(createS3ExternalStore({ bucket: 'b', region: 'r' }, client).read()).rejects.toThrow(name);
   });
 
+  const deniedGet = (list: () => Promise<unknown>) => {
+    const sent: { input: Record<string, unknown> }[] = [];
+    const client = {
+      send: async (command: unknown) => {
+        sent.push(command as (typeof sent)[number]);
+        if (sent.length === 1) throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+        return list();
+      },
+    };
+    return { sent, store: createS3ExternalStore({ bucket: 'b', region: 'r' }, client) };
+  };
+
+  it('reads a 403 as no previous file when listing its one prefix finds no key', async () => {
+    const { sent, store } = deniedGet(async () => ({ KeyCount: 0 }));
+    expect(await store.read()).toBeNull();
+    expect(sent[1].input).toMatchObject({ Bucket: 'b', Prefix: 'data/v1/external.json', MaxKeys: 1 });
+  });
+
+  it('rethrows a 403 when the key exists or the listing is refused', async () => {
+    await expect(deniedGet(async () => ({ KeyCount: 1 })).store.read()).rejects.toThrow('denied');
+    await expect(
+      deniedGet(async () => Promise.reject(Object.assign(new Error('list'), { name: 'AccessDenied' }))).store.read()
+    ).rejects.toThrow('denied');
+  });
+
   it('reads AccessDenied as no file for an unlisted reader such as the tick', async () => {
     const client = { send: async () => Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDenied' })) };
     expect(await createS3ExternalStore({ bucket: 'b', region: 'r', unlisted: true }, client).read()).toBeNull();

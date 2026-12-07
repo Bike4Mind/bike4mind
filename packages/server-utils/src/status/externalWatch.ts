@@ -96,9 +96,10 @@ const errorName = (error: unknown) => (error as { name?: string } | null)?.name;
 const isMissing = (error: unknown) => errorName(error) === 'NoSuchKey' || errorName(error) === 'NotFound';
 
 /**
- * Reads and writes only EXTERNAL_KEY; the watcher's IAM grant is scoped to that one key. The watcher holds
- * s3:ListBucket on it, so a missing file is a 404 and a 403 (broken grant) fails the run instead of restarting seq
- * at 1. `unlisted` is for a reader without ListBucket (the tick), to which S3 answers a missing key with 403.
+ * Reads and writes only EXTERNAL_KEY; the watcher's IAM grant is scoped to that one key. Its s3:ListBucket is
+ * conditioned on s3:prefix, which a GetObject does not carry, so S3 still answers a missing file with 403: a 403 is
+ * settled by listing that one prefix, and fails the run (rather than restarting seq at 1) unless the key is absent.
+ * `unlisted` is for a reader without ListBucket (the tick), which reads any 403 as no file.
  */
 export function createS3ExternalStore(
   options: { bucket: string; region: string; unlisted?: boolean },
@@ -114,14 +115,23 @@ export function createS3ExternalStore(
 
   return {
     async read() {
-      const { GetObjectCommand } = await import('@aws-sdk/client-s3');
+      const { GetObjectCommand, ListObjectsV2Command } = await import('@aws-sdk/client-s3');
+      const client = await s3();
       try {
-        const out = (await (await s3()).send(new GetObjectCommand({ Bucket: options.bucket, Key: EXTERNAL_KEY }))) as {
+        const out = (await client.send(new GetObjectCommand({ Bucket: options.bucket, Key: EXTERNAL_KEY }))) as {
           Body?: { transformToString(): Promise<string> };
         };
         return out.Body ? await out.Body.transformToString() : null;
       } catch (error) {
-        if (isMissing(error) || (options.unlisted && errorName(error) === 'AccessDenied')) return null;
+        if (isMissing(error)) return null;
+        if (errorName(error) !== 'AccessDenied') throw error;
+        if (options.unlisted) return null;
+        const listed = (await client
+          .send(new ListObjectsV2Command({ Bucket: options.bucket, Prefix: EXTERNAL_KEY, MaxKeys: 1 }))
+          .catch(() => {
+            throw error;
+          })) as { KeyCount?: number };
+        if (listed.KeyCount === 0) return null;
         throw error;
       }
     },

@@ -42,7 +42,7 @@ function createStatusExternalWatch(bucket: string, snapshotRegion: string, watch
         permissions: [
           { actions: ['sqs:SendMessage'], resources: [queue.arn] },
           { actions: ['s3:GetObject', 's3:PutObject'], resources: [externalFile] },
-          // Lets S3 answer a missing file with 404, so the watcher can tell it apart from a broken grant (403).
+          // The watcher lists this one prefix to tell a missing file from a broken grant (createS3ExternalStore).
           {
             actions: ['s3:ListBucket'],
             resources: [$interpolate`arn:${partition}:s3:::${bucket}`],
