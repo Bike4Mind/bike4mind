@@ -15,6 +15,7 @@ import {
   RESEARCH_SCHEDULE_BATCH_MAX,
   RESEARCH_SCHEDULE_LEASE_MS,
   RESEARCH_SCHEDULE_RETRY_MS,
+  RESEARCH_SCHEDULE_TICK_MS,
   runDueResearchSchedules,
   type ResearchScheduleAdapters,
 } from './researchSchedule';
@@ -229,7 +230,7 @@ describe('runDueResearchSchedules', () => {
     expect(summary.started).toBe(1);
   });
 
-  it('skips and retries within the hour when another run is still in flight', async () => {
+  it('retries after one tick when another run is still in flight', async () => {
     const { adapters, configs, runs } = makeAdapters({ active: 1 });
 
     await runDueResearchSchedules(adapters);
@@ -239,8 +240,59 @@ describe('runDueResearchSchedules', () => {
       'config-1',
       'daily',
       { outcome: 'skipped', at: NOW, reason: 'run_in_progress' },
-      new Date(NOW.getTime() + RESEARCH_SCHEDULE_RETRY_MS)
+      new Date(NOW.getTime() + RESEARCH_SCHEDULE_TICK_MS)
     );
+    expect(RESEARCH_SCHEDULE_TICK_MS).toBe(15 * 60 * 1000);
+  });
+
+  // Two hourly configs on one lake: the first starts, the second is refused. Claims go oldest
+  // nextRunAt first, so a retry as long as the period would leave the second behind the first forever.
+  it('gives a second hourly config on the same lake a run across ticks', async () => {
+    const lakeId = 'lake-1';
+    const rows = new Map(
+      ['config-a', 'config-b'].map((id, i) => [
+        id,
+        scheduledConfig({
+          id,
+          dataLakeId: lakeId,
+          cadence: 'hourly',
+          nextRunAt: new Date(DUE_AT.getTime() + i),
+          scheduleAnchorAt: new Date(DUE_AT.getTime() + i),
+        }),
+      ])
+    );
+    let clock = NOW;
+    let activeRuns = 0;
+    const startedBy: string[] = [];
+    const { adapters, configs, runs } = makeAdapters({ due: [...rows.values()] });
+    configs.claimDueConfigs.mockImplementation(async (at: Date, leaseUntil: Date, limit: number) => {
+      const due = [...rows.values()]
+        .filter(c => c.nextRunAt && c.nextRunAt.getTime() <= at.getTime())
+        .sort((x, y) => x.nextRunAt!.getTime() - y.nextRunAt!.getTime())
+        .slice(0, limit);
+      const snapshot = due.map(c => ({ ...c }) as IDataLakeResearchConfigDocument);
+      due.forEach(c => (c.nextRunAt = leaseUntil));
+      return snapshot;
+    });
+    configs.recordScheduleOutcome.mockImplementation(async (id: string, _c: string, _o: unknown, next: Date) => {
+      rows.get(id)!.nextRunAt = next;
+    });
+    configs.findByIdInLake.mockImplementation(async (id: string) => rows.get(id) ?? null);
+    runs.countActiveByLake.mockImplementation(async () => activeRuns);
+    runs.createRun.mockImplementation(async (input: { configId: string }) => {
+      activeRuns += 1;
+      startedBy.push(input.configId);
+      return { id: `run-of-${input.configId}-${startedBy.length}`, ...input };
+    });
+    (adapters as { now: () => Date }).now = () => clock;
+
+    for (let tick = 0; tick < 12; tick += 1) {
+      clock = new Date(NOW.getTime() + tick * RESEARCH_SCHEDULE_TICK_MS);
+      await runDueResearchSchedules(adapters);
+      activeRuns = 0; // the run settles before the next tick
+    }
+
+    expect(new Set(startedBy)).toEqual(new Set(['config-a', 'config-b']));
   });
 
   // A retried tick fires off-slot; the run that finally starts must not make that the new cadence.

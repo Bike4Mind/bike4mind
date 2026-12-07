@@ -97,9 +97,9 @@ export interface StartResearchRunAdapters extends LakeConfigAuditAdapters {
 }
 
 /**
- * How many runs one lake may start per day. A spend rail rather than an abuse control - the manage
- * gate already decides who may start one at all - so it is generous, and it is per LAKE rather than
- * per user because the money a run spends is charged against the lake's owner, not its starter.
+ * How many manual runs, and separately how many scheduled runs, one lake may start per day. A spend
+ * rail rather than an abuse control - the manage gate already decides who may start one at all - so
+ * it is generous, and it is per LAKE rather than per user because the money a run spends is charged against the lake's owner, not its starter.
  */
 export const RESEARCH_RUNS_PER_LAKE_PER_DAY = 25;
 
@@ -112,7 +112,7 @@ export const SCHEDULED_RUN_IN_PROGRESS_MESSAGE = 'A scheduled run is in progress
 
 /**
  * Refuse to start a run the lake owner cannot pay for. The per-run ceiling bounds ONE run; this is
- * what bounds them across runs, and it is the rail the 25-runs-a-day cap deliberately does not
+ * what bounds them across runs, and it is the rail the per-lake daily caps deliberately do not
  * substitute for ($125/day per lake at the $5 ceiling).
  *
  * The ceiling, not the expected spend, is what has to be covered: a run may legitimately spend its
@@ -218,7 +218,7 @@ export async function startResearchRun(
     // "in the last 24 hours", not "today": the window is rolling (see DAY_MS), so a manager
     // refused at 10am because of a 3pm burst yesterday can act on the former and not the latter.
     throw researchRunRefused(
-      `This data lake has already started ${RESEARCH_RUNS_PER_LAKE_PER_DAY} research runs in the last 24 hours`,
+      `This data lake has already started ${RESEARCH_RUNS_PER_LAKE_PER_DAY} ${scheduled ? 'scheduled' : 'manual'} research runs in the last 24 hours`,
       'daily_cap'
     );
   }

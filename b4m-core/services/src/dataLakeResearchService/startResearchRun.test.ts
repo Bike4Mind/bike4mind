@@ -201,6 +201,18 @@ describe('startResearchRun', () => {
     expect(runs.createRun).not.toHaveBeenCalled();
   });
 
+  it('names the capped trigger class in the refusal', async () => {
+    const manual = makeAdapters({ startedManual: RESEARCH_RUNS_PER_LAKE_PER_DAY, startedScheduled: 0 });
+    await expect(startResearchRun('config-1', lake(), onDemand(), manual.adapters)).rejects.toThrow(
+      `${RESEARCH_RUNS_PER_LAKE_PER_DAY} manual research runs in the last 24 hours`
+    );
+
+    const scheduled = makeAdapters({ startedScheduled: RESEARCH_RUNS_PER_LAKE_PER_DAY, startedManual: 0 });
+    await expect(startResearchRun('config-1', lake(), PERIODIC, scheduled.adapters)).rejects.toThrow(
+      `${RESEARCH_RUNS_PER_LAKE_PER_DAY} scheduled research runs in the last 24 hours`
+    );
+  });
+
   // Run now on a scheduled config is still a person pressing a button, so the run records how it
   // started rather than copying the config's trigger.
   it('records the trigger and starter of this run, not of the config', async () => {

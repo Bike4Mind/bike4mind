@@ -45,6 +45,9 @@ export const RESEARCH_SCHEDULE_BATCH_MAX = 50;
  */
 export const RESEARCH_SCHEDULE_RETRY_MS = 60 * 60 * 1000;
 
+/** One cron tick. Must match the research schedule's rate in `infra/cron.ts`. */
+export const RESEARCH_SCHEDULE_TICK_MS = 15 * 60 * 1000;
+
 export const SCHEDULED_START_FAILED_MESSAGE =
   'The scheduled run could not be started. It will be retried in about an hour.';
 
@@ -171,7 +174,9 @@ async function fireScheduledConfig(
 
 /** The next due time for an outcome. Only a started run, a full queue, a paused schedule or an inactive lake waits
  * a whole period - the other skip reasons clear on their own soon, so retrying within the hour is
- * cheap; an archived lake will not become active again within the hour. */
+ * cheap; an archived lake will not become active again within the hour. A config refused for a run in
+ * flight retries after one tick: `claimDueConfigs` orders by `nextRunAt`, so a longer wait would let a
+ * sub-daily sibling on the same lake keep taking the slot first. */
 function nextRunAtFor(config: ScheduledConfig, outcome: ResearchScheduleOutcome, at: Date): Date {
   const waitsFullPeriod =
     outcome.outcome === 'started' ||
@@ -180,6 +185,9 @@ function nextRunAtFor(config: ScheduledConfig, outcome: ResearchScheduleOutcome,
         outcome.reason === 'lake_inactive' ||
         outcome.reason === 'schedule_paused'));
   if (!waitsFullPeriod) {
+    if (outcome.outcome === 'skipped' && outcome.reason === 'run_in_progress') {
+      return new Date(at.getTime() + RESEARCH_SCHEDULE_TICK_MS);
+    }
     const periodMs = config.cadence === 'monthly' ? RESEARCH_SCHEDULE_RETRY_MS : CADENCE_PERIOD_MS[config.cadence];
     return new Date(at.getTime() + Math.min(RESEARCH_SCHEDULE_RETRY_MS, periodMs));
   }
