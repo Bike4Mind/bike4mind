@@ -74151,10 +74151,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "Case-insensitive substring match on the session name, its summary, or a tag name."
+              "description": "Case-insensitive substring match on the session name, its summary, or a tag name. Leading and trailing whitespace is ignored; a whitespace-only term lists all sessions."
             },
             "required": false,
-            "description": "Case-insensitive substring match on the session name, its summary, or a tag name.",
+            "description": "Case-insensitive substring match on the session name, its summary, or a tag name. Leading and trailing whitespace is ignored; a whitespace-only term lists all sessions.",
             "name": "search",
             "in": "query"
           },
