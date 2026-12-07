@@ -12,6 +12,7 @@ import {
 import { StudioPanel } from '../design/StudioPanel';
 import StudioV2Frame from '../v2/StudioV2Frame';
 import ProductionEditor from './ProductionEditor';
+import { useDirectedProductionRun } from './useDirectedProductionRun';
 
 /** /studio/productions/$compositionId: one production in the timeline editor. */
 const ProductionEditorPage = ({ compositionId }: { compositionId: string }) => {
@@ -20,7 +21,20 @@ const ProductionEditorPage = ({ compositionId }: { compositionId: string }) => {
   // waits for that save to land in the cache. Latched, so the editor's own saves never unmount it.
   const savesInFlight = useIsMutating({ mutationKey: studioCompositionKeys.update(compositionId) });
   const [isReady, setIsReady] = useState(false);
+  const { isLocked } = useDirectedProductionRun(compositionId);
   if (!isReady && savesInFlight === 0 && composition.data) setIsReady(true);
+  // The editor's drafts read their data once, so it remounts on each server version that lands while locked (the
+  // agent's writes). Only once it has rendered locked: an editor unmounting before then would send its draft on the
+  // way out. Unlocked, it follows its own saves without remounting.
+  const serverVersion = composition.data ? new Date(composition.data.updatedAt).getTime() : null;
+  const [editorMount, setEditorMount] = useState(0);
+  const [mounted, setMounted] = useState({ locked: isLocked, version: serverVersion });
+  if (mounted.locked && mounted.version !== serverVersion) {
+    setMounted({ locked: isLocked, version: serverVersion });
+    setEditorMount(count => count + 1);
+  } else if (mounted.locked !== isLocked || (!isLocked && mounted.version !== serverVersion)) {
+    setMounted({ locked: isLocked, version: isLocked ? mounted.version : serverVersion });
+  }
   useDocumentTitle(composition.data ? `${composition.data.title} - Productions Studio` : 'Productions Studio');
 
   return (
@@ -47,7 +61,11 @@ const ProductionEditorPage = ({ compositionId }: { compositionId: string }) => {
         </StudioPanel>
       ) : (
         // Keyed so opening another production starts a fresh draft instead of carrying this one's state over.
-        <ProductionEditor key={composition.data.id} composition={composition.data} />
+        <ProductionEditor
+          key={`${composition.data.id}:${editorMount}`}
+          composition={composition.data}
+          locked={isLocked}
+        />
       )}
     </StudioV2Frame>
   );

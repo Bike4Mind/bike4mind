@@ -88,14 +88,14 @@ import { SAVE_DEBOUNCE_MS } from './useTimelineAutosave';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
-const renderEditor = (composition: StudioCompositionResponse) => {
+const renderEditor = (composition: StudioCompositionResponse, locked = false) => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>
       <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
     </QueryClientProvider>
   );
-  return render(<ProductionEditor composition={composition} />, { wrapper: Wrapper });
+  return render(<ProductionEditor composition={composition} locked={locked} />, { wrapper: Wrapper });
 };
 
 const composition = (): StudioCompositionResponse => ({
@@ -322,6 +322,31 @@ describe('ProductionEditor', () => {
     fireEvent.click(screen.getByTestId('production-add-captions-btn'));
     expect(screen.queryByTestId('production-timeline-empty')).toBeNull();
     expect(screen.getByTestId('production-direct-btn')).toBeInTheDocument();
+  });
+
+  it('shows that the AI is editing and saves no local draft while locked, not even on unmount', async () => {
+    vi.useFakeTimers();
+    const { unmount } = renderEditor(composition(), true);
+    expect(screen.getByTestId('production-ai-editing')).toHaveTextContent('AI is editing...');
+    expect(screen.getByTestId('production-editor')).toHaveAttribute('data-locked', 'true');
+
+    fireEvent.click(screen.getByTestId('production-add-captions-btn'));
+    fireEvent.change(screen.getByTestId('production-brief-summary-input'), { target: { value: 'Mine' } });
+    await elapse(SAVE_DEBOUNCE_MS + FIELD_AUTOSAVE_DELAY_MS);
+    unmount();
+    await elapse(100);
+    expect(h.updateMutate).not.toHaveBeenCalled();
+  });
+
+  it('disables every Direct entry point while locked', () => {
+    renderEditor(composition(), true);
+    expect(screen.getByTestId('production-direct-btn')).toBeDisabled();
+    expect(screen.getByTestId('production-timeline-empty-direct-btn')).toBeDisabled();
+  });
+
+  it('shows no AI banner when unlocked', () => {
+    renderEditor(composition());
+    expect(screen.queryByTestId('production-ai-editing')).not.toBeInTheDocument();
   });
 
   it('removes the selected clip from the inspector', () => {
