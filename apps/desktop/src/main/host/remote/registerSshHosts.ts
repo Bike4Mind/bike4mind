@@ -8,6 +8,7 @@ import type {
   HostKeyOffer,
   HostInstallProgressEvent,
   HostInstallResult,
+  HostUninstallResult,
   ManualHostAddState,
   SshAliasDescription,
   SshAliasEntry,
@@ -55,6 +56,14 @@ const hostIdInput = z.string().min(1);
 const fingerprintInput = z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/);
 const updateOptionsInput = z.object({ force: z.boolean() }).strict();
 
+/** Validates a `host:uninstall` request; the local host is part of Desktop and never uninstalled. */
+export function uninstallRequest(hostId: unknown, uninstallOptions: unknown): { hostId: string; force: boolean } {
+  const valid = hostIdInput.parse(hostId);
+  const { force } = updateOptionsInput.parse(uninstallOptions);
+  if (valid === LOCAL_HOST_ID) throw new Error('The local host is part of Desktop and cannot be uninstalled');
+  return { hostId: valid, force };
+}
+
 /**
  * Each host's latest install or update step until it finishes. An install main starts on its own
  * can fail before any window listens, so a new listener is sent these first (installProgressReplay).
@@ -63,7 +72,8 @@ const unfinishedProgress = new Map<string, HostInstallProgressEvent>();
 
 /** Sends install progress for any host, the local one included, to every window. */
 export function broadcastInstallProgress(event: HostInstallProgressEvent): void {
-  if (event.progress.phase === 'done' || event.progress.phase === 'confirmationRequired') {
+  const { phase } = event.progress;
+  if (phase === 'done' || phase === 'confirmationRequired' || phase === 'removed') {
     unfinishedProgress.delete(event.hostId);
   } else unfinishedProgress.set(event.hostId, event);
   for (const window of appWindows()) {
@@ -84,7 +94,8 @@ const lastStatus = new Map<string, HostConnectionState['status']>();
 /**
  * Forgets a host's failed install when the host moves into `connected`: it connected since, so the
  * failure is stale. Only the move counts, as in useHostOperation: a failed update leaves the host
- * connected on the build it had, and that failure stays.
+ * connected on the build it had, and that failure stays. A connection does not mean an uninstall
+ * succeeded: refusals can reconnect the still-installed host, so those failures stay too.
  */
 export function forgetFailuresOnConnect(hosts: readonly HostEntry[]): void {
   const seen = new Set<string>();
@@ -93,7 +104,8 @@ export function forgetFailuresOnConnect(hosts: readonly HostEntry[]): void {
     const status = host.state.status;
     const connectedNow = status === 'connected' && lastStatus.get(host.hostId) !== 'connected';
     lastStatus.set(host.hostId, status);
-    if (connectedNow && unfinishedProgress.get(host.hostId)?.progress.phase === 'failed') {
+    const progress = unfinishedProgress.get(host.hostId);
+    if (connectedNow && progress?.progress.phase === 'failed' && progress.kind !== 'uninstall') {
       unfinishedProgress.delete(host.hostId);
     }
   }
@@ -156,6 +168,8 @@ export function registerSshHosts(manager: ConnectionManager, options: SshHostsOp
       setInstallConsent: (hostId, consent) => directory.setInstallConsent(hostId, consent),
     },
     reconnect: hostId => manager.connect(hostId),
+    disconnect: hostId => manager.disconnect(hostId),
+    forget: async hostId => manager.remove(hostId),
     runningWork: alias =>
       queryRunningWork(() => openTransport(alias), client, DEFAULT_HOST_LINK_TUNING.requestTimeoutMs, log),
     onProgress: broadcastInstallProgress,
@@ -262,6 +276,14 @@ export function registerSshHosts(manager: ConnectionManager, options: SshHostsOp
       if (valid === LOCAL_HOST_ID && options.localProvisioner) return options.localProvisioner.update(valid, parsed);
       await loaded;
       return provisioner.update(valid, parsed);
+    }
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.hostUninstall,
+    async (_event, hostId: unknown, uninstallOptions: unknown): Promise<HostUninstallResult> => {
+      const { hostId: valid, force } = uninstallRequest(hostId, uninstallOptions);
+      await loaded;
+      return provisioner.uninstall(valid, { force });
     }
   );
   return directory;
