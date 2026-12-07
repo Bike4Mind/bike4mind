@@ -16,7 +16,7 @@ import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
 import ToolsButton from './AISettings/ToolsButton';
 import AgentsButton from './AISettings/AgentsButton';
 import StaleModelPrompt from './AISettings/StaleModelPrompt';
-import { isModelLocked } from './AISettings/modelLock';
+import { isModelLocked, useAdminAssistantPlatformPays } from './AISettings/modelLock';
 import { PromptBuilderModal } from './PromptBuilder/PromptBuilderModal';
 
 // Re-export store for consumers that import from this file
@@ -84,7 +84,7 @@ const AISettings: FC<AISettingsProps> = ({
     onCompactChange?.(composerCompact);
   }, [composerCompact, onCompactChange]);
   const { data: modelInfoRepo } = useModelInfo();
-  const modelLocked = isModelLocked(currentSession);
+  const modelLocked = isModelLocked(currentSession, useAdminAssistantPlatformPays());
   const modelInfo = modelInfoRepo?.find(m => m.id === model);
 
   // Reset quality to default when switching between image models

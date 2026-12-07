@@ -51,7 +51,7 @@ import {
   isKontextModel as isKontextImageModel,
   ADAPTIVE_THINKING_MAX_TOKENS_FLOOR,
 } from '@bike4mind/common';
-import { isModelLocked } from './modelLock';
+import { isModelLocked, useAdminAssistantPlatformPays } from './modelLock';
 import { reasonsWithinOutputBudget, sentMaxTokensFor } from '@bike4mind/llm-adapters/model-sizing';
 import { INFINITE_VALUE } from '@client/app/components/FibonacciSlider';
 import { ResearchModeConfiguration, ResearchModeState } from '@client/app/types/ResearchMode';
@@ -1634,9 +1634,9 @@ export const AdvancedAIModal: React.FC<AdvancedAIModalProps> = ({
   }, [model, modelInfoRepo]);
 
   const { currentSessionId, currentSession } = useSessions();
-  // The platform picks the admin assistant's model and the server enforces it (chatPayer.ts), so the
-  // panel shows no picker that would only look like it works.
-  const modelLocked = isModelLocked(currentSession);
+  // When the platform pays, it picks the admin assistant's model and the server enforces it
+  // (ChatCompletionProcess), so the panel shows no picker that would only look like it works.
+  const modelLocked = isModelLocked(currentSession, useAdminAssistantPlatformPays());
 
   const { data: stats, isLoading: metricsLoading } = useModelStats();
 

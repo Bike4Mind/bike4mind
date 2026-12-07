@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
-import { ADMIN_ASSISTANT_SURFACE, type ISessionDocument } from '@bike4mind/common';
+import { ADMIN_ASSISTANT_SURFACE, AdminAiConfigSchema, type ISessionDocument } from '@bike4mind/common';
 
 /**
  * The composer's tool indicators (the green primary-tool icons and the "+N" badge)
@@ -39,8 +39,10 @@ const mocks = vi.hoisted(() => {
   const composerConnections = { value: [] as Array<{ id: string; slug: string }> };
   const modelChipProps = { value: null as Record<string, unknown> | null };
   const stalePromptRendered = { value: false };
+  const adminAiConfig = { value: undefined as unknown };
   return {
     modelChipProps,
+    adminAiConfig,
     stalePromptRendered,
     state,
     useLLM,
@@ -68,6 +70,7 @@ vi.mock('@client/app/hooks/useComposerMcpConnections', () => ({
 }));
 vi.mock('@client/app/hooks/data/settings', () => ({
   useConfig: () => ({ data: { toolAvailability: mocks.toolAvailability.value } }),
+  useGetSettingsValue: (key: string) => (key === 'adminAiConfig' ? mocks.adminAiConfig.value : undefined),
 }));
 vi.mock('@client/app/hooks/data/useModelInfo', () => ({
   useModelInfo: () => ({ data: [{ id: 'gpt-4o', name: 'GPT-4o', supportsTools: true }] }),
@@ -169,6 +172,7 @@ beforeEach(() => {
   mocks.composerConnections.value = [];
   mocks.modelChipProps.value = null;
   mocks.stalePromptRendered.value = false;
+  mocks.adminAiConfig.value = undefined;
 });
 
 describe('AdvancedAISettings tool indicators vs availability', () => {
@@ -340,13 +344,29 @@ describe('AdvancedAISettings model chip on the admin assistant', () => {
     expect(mocks.stalePromptRendered.value).toBe(true);
   });
 
-  // The server runs the admin assistant on the model from the admin AI settings, so a chip naming
-  // the panel's model would be wrong and would open a picker the turn ignores.
-  it('renders neither the model chip nor the stale-model prompt on the admin assistant', () => {
+  const platformPays = (featureEnabled: boolean) =>
+    AdminAiConfigSchema.parse({ enabled: true, features: { adminAssistant: { enabled: featureEnabled } } });
+
+  // A platform-paid turn runs on the model from the admin AI settings, so a chip naming the panel's
+  // model would be wrong and would open a picker the turn ignores.
+  it('renders neither the model chip nor the stale-model prompt on a platform-paid admin assistant', () => {
+    mocks.adminAiConfig.value = platformPays(true);
     renderSettings(session(ADMIN_ASSISTANT_SURFACE));
     expect(mocks.modelChipProps.value).toBeNull();
     expect(mocks.stalePromptRendered.value).toBe(false);
     // Tools stay available: only the model is locked.
     expect(mocks.toolsButtonProps.value).not.toBeNull();
+  });
+
+  // With platform pay off the server runs whatever model the panel sends, so the picker must stay.
+  it.each([
+    ['the admin assistant feature is off', () => platformPays(false)],
+    ['admin AI is off', () => AdminAiConfigSchema.parse({ features: { adminAssistant: { enabled: true } } })],
+    ['the config is not readable', () => undefined],
+  ])('keeps the model chip on the admin assistant when %s', (_label, config) => {
+    mocks.adminAiConfig.value = config();
+    renderSettings(session(ADMIN_ASSISTANT_SURFACE));
+    expect(mocks.modelChipProps.value?.modelName).toBe('GPT-4o');
+    expect(mocks.stalePromptRendered.value).toBe(true);
   });
 });
