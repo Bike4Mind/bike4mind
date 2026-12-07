@@ -374,6 +374,18 @@ export class BackgroundProcessRegistry {
     return { info: { ...tracked.info }, text: slice.text, cursor: slice.cursor, missed: slice.missed };
   }
 
+  /**
+   * Output since `from` for a panel, which keeps its own cursor: unlike `readForModel` it leaves
+   * the model's cursor and exit notice alone. No `from` reads the newest retained tail.
+   */
+  readForPanel(id: string, sessionId: string, from: number | undefined, maxChars: number): ReadResult | null {
+    const tracked = this.processes.get(id);
+    if (!tracked || tracked.info.sessionId !== sessionId) return null;
+
+    const slice = tracked.buffer.read(from ?? 0, maxChars);
+    return { info: { ...tracked.info }, text: slice.text, cursor: slice.cursor, missed: from === undefined ? 0 : slice.missed };
+  }
+
   /** bash_list has shown the model every finished process here, so none of them needs a notice. */
   markExitsSeen(sessionId: string): void {
     for (const tracked of this.processes.values()) {

@@ -44,7 +44,6 @@ import type {
 import type {
   AttachmentUploadProgress,
   AttachmentUploadResult,
-  BackgroundProcessInfo,
   ChatArtifactContent,
   ChatArtifactCounts,
   ChatArtifactLibrary,
@@ -64,7 +63,6 @@ import type {
   ChatImageRef,
   ChatModelCatalog,
   CreationTool,
-  ChatMoveToBackgroundResult,
   ChatHeldRelay,
   ChatSessionMode,
   ChatSessionExportResult,
@@ -321,9 +319,6 @@ export const IPC_CHANNELS = {
   chatReadArtifactPublishState: 'chat:read-artifact-publish-state',
   /** main -> renderer push, one per publish step. */
   chatArtifactPublishProgress: 'chat:artifact-publish-progress',
-  chatListBackground: 'chat:list-background',
-  chatReadBackground: 'chat:read-background',
-  chatMoveToBackground: 'chat:move-to-background',
   chatListVideoJobs: 'chat:list-video-jobs',
   chatCancelVideoJob: 'chat:cancel-video-job',
   chatRecheckVideoJob: 'chat:recheck-video-job',
@@ -1208,21 +1203,6 @@ export interface DesktopApi {
     readArtifactPublishState(artifactId: string): Promise<ChatArtifactPublish | null>;
     /** Which publish step is in flight, so a large bundle is not a frozen card. */
     onArtifactPublishProgress(listener: (progress: ChatArtifactPublishProgress) => void): () => void;
-    /**
-     * Background commands belonging to this conversation, running and recently finished.
-     *
-     * The renderer holds no state main does not: a window reload loses the live tail but not
-     * the processes, so this is called on mount to rejoin whatever is still running.
-     */
-    listBackgroundProcesses(sessionId: string): Promise<BackgroundProcessInfo[]>;
-    /** The newest output of one background process, for the panel after a reload. */
-    readBackgroundOutput(sessionId: string, processId: string): Promise<string>;
-    /**
-     * Move a command still running in the foreground to the background, so the turn stops
-     * waiting on it. Keyed on the tool call it belongs to, which is what the transcript row
-     * already holds. Never rejects; see ChatMoveToBackgroundResult.
-     */
-    moveCommandToBackground(sessionId: string, callId: string): Promise<ChatMoveToBackgroundResult>;
     /**
      * The conversation's video jobs, oldest first. Asking also resumes polling for any that are
      * unfinished, which is how a job outlives a restart: it picks up when its card is next shown.

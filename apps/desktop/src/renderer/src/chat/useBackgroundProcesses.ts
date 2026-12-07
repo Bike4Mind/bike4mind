@@ -43,15 +43,15 @@ export function useBackgroundProcesses(sessionId: string | null): BackgroundProc
     }
 
     let current = true;
-    void window.b4m.chat.listBackgroundProcesses(sessionId).then(async list => {
+    const load = async () => {
+      const list = await hostChat.listBackgroundProcesses(sessionId);
       const withOutput = await Promise.all(
-        list.map(async info => ({
-          ...info,
-          output: (await window.b4m.chat.readBackgroundOutput(sessionId, info.id)) ?? '',
-        }))
+        list.map(async info => ({ ...info, output: await hostChat.readBackgroundOutput(sessionId, info.id) }))
       );
       if (current) setProcesses(withOutput);
-    });
+    };
+    // The host may be unreachable, or a process may have gone between the list and its read.
+    load().catch(error => console.warn('Could not read the background processes', error));
 
     return () => {
       current = false;
@@ -96,7 +96,11 @@ export function useBackgroundProcesses(sessionId: string | null): BackgroundProc
   const moveToBackground = useCallback(
     async (callId: string): Promise<ChatMoveToBackgroundResult> => {
       if (!sessionId) return { ok: false, message: 'That command is no longer running.' };
-      return window.b4m.chat.moveCommandToBackground(sessionId, callId);
+      try {
+        return await hostChat.moveCommandToBackground(sessionId, callId);
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : 'That command could not be moved.' };
+      }
     },
     [sessionId]
   );

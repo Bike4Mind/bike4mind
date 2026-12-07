@@ -36,6 +36,19 @@ describe('IPC_CHANNELS', () => {
     for (const channel of channels) expect(Object.values(IPC_CHANNELS)).not.toContain(channel);
   });
 
+  // Background processes travel the host protocol (`backgroundProcesses`) too.
+  it('has no channel for the background processes the host protocol serves', () => {
+    const names = ['chatListBackground', 'chatReadBackground', 'chatStopBackground', 'chatMoveToBackground'];
+    const channels = [
+      'chat:list-background',
+      'chat:read-background',
+      'chat:stop-background',
+      'chat:move-to-background',
+    ];
+    for (const name of names) expect(IPC_CHANNELS).not.toHaveProperty(name);
+    for (const channel of channels) expect(Object.values(IPC_CHANNELS)).not.toContain(channel);
+  });
+
   it('namespaces every channel', () => {
     for (const channel of Object.values(IPC_CHANNELS)) {
       expect(channel).toMatch(/^[a-z]+:[a-z-]+$/);

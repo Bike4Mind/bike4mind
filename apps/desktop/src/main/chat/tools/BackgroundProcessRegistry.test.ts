@@ -152,6 +152,21 @@ describe('BackgroundProcessRegistry', () => {
     }
   }, 20_000);
 
+  it("reads output for a panel by its own cursor, leaving the model's cursor alone", async () => {
+    const info = await start('echo one; sleep 0.1; echo two; sleep 20');
+    await vi.waitFor(() => expect(registry.tail(info.id, 'session-a', 5_000)).toContain('two'), {
+      timeout: 8_000,
+      interval: 20,
+    });
+
+    const tail = registry.readForPanel(info.id, 'session-a', undefined, 5_000);
+    expect(tail?.text).toContain('one');
+    expect(registry.readForPanel(info.id, 'session-a', tail?.cursor, 5_000)).toMatchObject({ text: '', missed: 0 });
+    expect(registry.readForPanel(info.id, 'other-session', undefined, 5_000)).toBeNull();
+    // The model has read nothing yet, so it still gets everything.
+    expect(registry.readForModel(info.id, 'session-a', 5_000)?.text).toContain('one');
+  }, 20_000);
+
   it('hands the model only new output on a second read', async () => {
     const info = await start('echo one; sleep 0.1; echo two; sleep 20');
     await vi.waitFor(() => expect(registry.tail(info.id, 'session-a', 5_000)).toContain('two'), {

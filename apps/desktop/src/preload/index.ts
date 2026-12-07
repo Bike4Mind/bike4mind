@@ -422,11 +422,6 @@ const api: DesktopApi = {
       ipcRenderer.on(IPC_CHANNELS.chatArtifactPublishProgress, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.chatArtifactPublishProgress, handler);
     },
-    listBackgroundProcesses: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatListBackground, sessionId),
-    readBackgroundOutput: (sessionId: string, processId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatReadBackground, sessionId, processId),
-    moveCommandToBackground: (sessionId: string, callId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatMoveToBackground, sessionId, callId),
     listVideoJobs: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatListVideoJobs, sessionId),
     cancelVideoJob: (sessionId: string, jobId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatCancelVideoJob, sessionId, jobId),
