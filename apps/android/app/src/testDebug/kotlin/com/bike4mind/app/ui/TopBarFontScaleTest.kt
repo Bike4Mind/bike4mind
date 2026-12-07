@@ -1,5 +1,16 @@
 package com.bike4mind.app.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.performClick
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -110,5 +121,31 @@ class TopBarFontScaleTest {
         assertTrue("Send is clipped", send.size.width >= send.multiParagraph.intrinsics.maxIntrinsicWidth)
         val fieldWidth = compose.onNodeWithTag("chat-composer-field").fetchSemanticsNode().size.width
         assertTrue("field is $fieldWidth px", fieldWidth >= with(compose.density) { 160.dp.roundToPx() })
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h800dp")
+    fun theComposerToolsKeepTheirSavedStateWhenARotationSwitchesTheArrangement() {
+        var width by mutableStateOf(300.dp)
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            B4MTheme {
+                Box(Modifier.width(width)) {
+                    ComposerBar(tools = {
+                        var taps by rememberSaveable { mutableIntStateOf(0) }
+                        TextButton(onClick = { taps++ }) { Text("taps $taps") }
+                    }) { Text("field") }
+                }
+            }
+        }
+        compose.onNodeWithText("taps 0").performClick()
+        val narrowTools = compose.onNodeWithText("taps 1").getUnclippedBoundsInRoot()
+        assertTrue("narrow puts the field below the tools", compose.onNodeWithText("field").getUnclippedBoundsInRoot().top >= narrowTools.bottom)
+
+        width = 500.dp
+        restoration.emulateSavedInstanceStateRestore()
+
+        val wideTools = compose.onNodeWithText("taps 1").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("wide puts the field beside the tools", compose.onNodeWithText("field").getUnclippedBoundsInRoot().top < wideTools.bottom)
     }
 }

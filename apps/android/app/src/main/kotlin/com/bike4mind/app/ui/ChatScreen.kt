@@ -1,7 +1,6 @@
 package com.bike4mind.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -36,13 +35,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -242,20 +242,34 @@ private val ComposerOneRowWidth = 360.dp
 /**
  * The composer: [tools] (attach, agent toggle) beside [input], or on their own row above it when the width is tight
  * for the font size, which at large fonts otherwise squeezes the field to a sliver and wraps Send a letter per line.
+ * One Layout places both arrangements so [tools] and [input] keep their composition position, and with it their
+ * saved state (AttachMenu's pending photo path) across a rotation that switches the arrangement.
  */
 @Composable
 internal fun ComposerBar(tools: @Composable RowScope.() -> Unit, input: @Composable RowScope.() -> Unit) {
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(Spacing.m).testTag("chat-composer")) {
-        val rowArrangement = Arrangement.spacedBy(Spacing.s)
-        if (maxWidth >= ComposerOneRowWidth * LocalDensity.current.fontScale) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = rowArrangement, verticalAlignment = Alignment.CenterVertically) {
-                tools()
-                input()
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                Row(horizontalArrangement = rowArrangement, verticalAlignment = Alignment.CenterVertically) { tools() }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = rowArrangement, verticalAlignment = Alignment.CenterVertically) { input() }
+    val rowArrangement = Arrangement.spacedBy(Spacing.s)
+    Layout(
+        content = {
+            Row(horizontalArrangement = rowArrangement, verticalAlignment = Alignment.CenterVertically) { tools() }
+            Row(horizontalArrangement = rowArrangement, verticalAlignment = Alignment.CenterVertically) { input() }
+        },
+        modifier = Modifier.fillMaxWidth().padding(Spacing.m).testTag("chat-composer"),
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val gap = Spacing.s.roundToPx()
+        val tools = measurables[0].measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val oneRow = width >= (ComposerOneRowWidth * fontScale).roundToPx()
+        val inputWidth = if (oneRow) (width - tools.width - gap).coerceAtLeast(0) else width
+        val input = measurables[1].measure(Constraints(minWidth = inputWidth, maxWidth = inputWidth, maxHeight = constraints.maxHeight))
+        val height = (if (oneRow) maxOf(tools.height, input.height) else tools.height + gap + input.height)
+            .coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(width, height) {
+            if (oneRow) {
+                tools.placeRelative(0, (height - tools.height) / 2)
+                input.placeRelative(tools.width + gap, (height - input.height) / 2)
+            } else {
+                tools.placeRelative(0, 0)
+                input.placeRelative(0, tools.height + gap)
             }
         }
     }
