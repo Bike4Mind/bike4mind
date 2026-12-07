@@ -147,7 +147,7 @@ const handler = baseApi({
     let server: McpServer | undefined;
     try {
       server = new McpServer(SERVER_INFO);
-      const ctx: ToolContext = {
+      const ctx = {
         transport: createInProcessTransport({
           outer: req,
           signal: AbortSignal.timeout(WAIT_BUDGET_SECONDS.http * 1000),
@@ -161,7 +161,7 @@ const handler = baseApi({
         toolsets,
         waitBudgetSeconds: WAIT_BUDGET_SECONDS.http,
         baseUrl,
-      };
+      } satisfies ToolContext;
       registerBike4MindTools(server, ctx);
       registerBike4MindPrompts(server, ctx);
       registerBike4MindResources(server, ctx);
