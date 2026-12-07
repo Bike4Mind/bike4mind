@@ -9,6 +9,7 @@ import Mic from '@mui/icons-material/Mic';
 import MicOff from '@mui/icons-material/MicOff';
 import type { CallBarKind, LiveState } from './callBarState';
 import { VoiceOrb, type OrbState } from './VoiceOrb';
+import { toolbarIconSx } from '../toolbarIconSx';
 
 export const END_REARM_MS = 600;
 
@@ -206,7 +207,7 @@ export function VoiceCallBar({
             aria-label="Dismiss"
             variant="outlined"
             color="neutral"
-            sx={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
+            size="sm"
             onClick={onDismiss}
           >
             <Close />
@@ -221,10 +222,10 @@ export function VoiceCallBar({
             variant={isMuted ? 'soft' : 'outlined'}
             color={isMuted ? 'danger' : 'neutral'}
             disabled={kind === 'connecting'}
-            sx={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
+            size="sm"
             onClick={onToggleMute}
           >
-            {isMuted ? <MicOff /> : <Mic />}
+            {isMuted ? <MicOff /> : <Mic sx={toolbarIconSx()} />}
           </IconButton>
           {showSend ? (
             <IconButton
@@ -232,7 +233,7 @@ export function VoiceCallBar({
               aria-label="Send into the call"
               variant="solid"
               color="primary"
-              sx={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
+              size="sm"
               onClick={onSend}
             >
               <ArrowUpward />
@@ -245,7 +246,7 @@ export function VoiceCallBar({
               }
               variant="solid"
               color="danger"
-              sx={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
+              size="sm"
               onClick={() => {
                 if (!(kind === 'live' && rearming)) onEnd();
               }}
