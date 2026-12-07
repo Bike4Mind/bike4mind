@@ -26,6 +26,8 @@ const {
   mockInvokeOptions,
   mockOptionsFindUser,
   mockSseChunk,
+  mockMarkStopped,
+  mockDeleteSessionMessage,
   processState,
 } = vi.hoisted(() => ({
   mockVerifyVoiceSessionToken: vi.fn(),
@@ -39,6 +41,8 @@ const {
   mockInvokeOptions: vi.fn(),
   mockOptionsFindUser: vi.fn(),
   mockSseChunk: vi.fn(),
+  mockMarkStopped: vi.fn(),
+  mockDeleteSessionMessage: vi.fn(),
   processState: { terminalError: undefined as Error | undefined, options: undefined as unknown },
 }));
 
@@ -91,12 +95,16 @@ vi.mock('@bike4mind/database', () => ({
   },
   questRepository: {
     findAllBySessionIdAndGreaterThanOrEqualToTimestamp: (...args: unknown[]) => mockFindDuplicateQuests(...args),
-    markStopped: vi.fn().mockResolvedValue(undefined),
+    markStopped: (...args: unknown[]) => mockMarkStopped(...args),
     findById: (...args: unknown[]) => mockQuestFindById(...args),
   },
   userRepository: {
     findById: (...args: unknown[]) => mockUserFindById(...args),
   },
+}));
+
+vi.mock('@bike4mind/services', () => ({
+  sessionService: { deleteSessionMessage: (...args: unknown[]) => mockDeleteSessionMessage(...args) },
 }));
 
 vi.mock('@bike4mind/utils', () => ({
@@ -184,6 +192,8 @@ function primeSuccessfulTurn() {
     voiceHoldStartedAt: recentHold(),
   });
   mockFindDuplicateQuests.mockResolvedValue([]);
+  mockMarkStopped.mockResolvedValue(undefined);
+  mockDeleteSessionMessage.mockResolvedValue(undefined);
   mockRecordVoiceActivity.mockResolvedValue(true);
   mockUserFindById.mockResolvedValue({ id: 'user-1' });
   mockQuestFindById.mockResolvedValue(null);
@@ -556,6 +566,81 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - duplicate turns', () =
     await handler(makeReq() as never, makeRes() as never);
 
     expect(mockProcess).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('POST /api/voice/v2/llm-proxy/chat/completions - superseded turns', () => {
+  beforeEach(primeSuccessfulTurn);
+
+  const voice = { session: { inputMode: 'voice' } };
+  // currentTurnUserMessage is mocked to 'hello there'; the history ElevenLabs sends holds only this turn.
+  const revisedTurnReq = () => {
+    const req = makeReq();
+    req.body.messages = [{ role: 'user', content: 'hello there' }] as never;
+    return req;
+  };
+  const deletedIds = () =>
+    mockDeleteSessionMessage.mock.calls.map(call => (call[1] as { messageId: string }).messageId);
+
+  it('stops a revised running voice turn at once and removes it from the chat after the reply', async () => {
+    mockFindDuplicateQuests.mockResolvedValue([{ id: 'old', prompt: 'hello', status: 'running', promptMeta: voice }]);
+    mockProcess.mockImplementation(async () => {
+      expect(mockMarkStopped).toHaveBeenCalledWith('old');
+      expect(mockDeleteSessionMessage).not.toHaveBeenCalled();
+    });
+
+    await handler(revisedTurnReq() as never, makeRes() as never);
+
+    expect(mockProcess).toHaveBeenCalledTimes(1);
+    expect(mockDeleteSessionMessage).toHaveBeenCalledWith(
+      'user-1',
+      { sessionId: 'session-1', messageId: 'old' },
+      expect.anything()
+    );
+  });
+
+  it('removes a voice turn ElevenLabs cancelled seconds ago', async () => {
+    mockFindDuplicateQuests.mockResolvedValue([
+      { id: 'cut', prompt: 'hello', status: 'stopped', timestamp: new Date(), promptMeta: voice },
+    ]);
+
+    await handler(revisedTurnReq() as never, makeRes() as never);
+
+    expect(deletedIds()).toEqual(['cut']);
+  });
+
+  it('leaves typed turns and turns still in the history alone', async () => {
+    mockFindDuplicateQuests.mockResolvedValue([
+      { id: 'typed', prompt: 'typed note', status: 'running', promptMeta: null },
+      { id: 'heard', prompt: 'earlier', status: 'running', promptMeta: voice },
+    ]);
+    const req = revisedTurnReq();
+    req.body.messages = [
+      { role: 'user', content: 'earlier' },
+      { role: 'user', content: 'hello there' },
+    ] as never;
+
+    await handler(req as never, makeRes() as never);
+
+    expect(mockMarkStopped).not.toHaveBeenCalled();
+    expect(mockDeleteSessionMessage).not.toHaveBeenCalled();
+  });
+
+  it('still finishes the turn when removing a superseded turn fails', async () => {
+    mockFindDuplicateQuests.mockResolvedValue([
+      { id: 'a', prompt: 'hel', status: 'running', promptMeta: voice },
+      { id: 'b', prompt: 'hello', status: 'running', promptMeta: voice },
+    ]);
+    mockDeleteSessionMessage.mockRejectedValueOnce(new Error('db down'));
+    const req = revisedTurnReq();
+
+    await expect(handler(req as never, makeRes() as never)).resolves.not.toThrow();
+
+    expect(deletedIds()).toEqual(['a', 'b']);
+    expect(req.logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: 'a' }),
+      expect.stringContaining('failed to remove a superseded turn')
+    );
   });
 });
 

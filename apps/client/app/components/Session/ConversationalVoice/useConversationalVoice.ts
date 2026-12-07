@@ -356,6 +356,7 @@ async function establishConnection(
     activeSessionId = null;
     liveStart = null;
     settleDeferredHolds();
+    if (isReconnect) reportFinalMetrics();
     set(
       isReconnect
         ? { phase: 'error', errorMessage: null, dropped: true, droppedSessionId: sid }
@@ -494,6 +495,7 @@ async function establishConnection(
     activeSessionId = null;
     liveStart = null;
     clearReconnectTimer();
+    if (isReconnect) reportFinalMetrics();
     set(
       isReconnect
         ? { phase: 'error', errorMessage: null, dropped: true, droppedSessionId: sid }

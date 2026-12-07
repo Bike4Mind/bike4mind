@@ -11,7 +11,6 @@ import React, { memo, useEffect, useMemo, useState } from 'react';
 import { useGetSessionQuests } from '@client/app/hooks/data/sessions';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { thinkingForSend } from '@client/app/utils/thinkingPayload';
-import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
 import { isSpokenTurn, VoiceThinkingLine } from '@client/app/components/Session/ConversationalVoice/VoiceChatVisuals';
 import { LLMSettings, handleLLMCommand } from '../commands/LLMCommand';
 import { selectTurnPreferences } from '../commands/turnPreferences';
@@ -394,7 +393,6 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
     }
   );
 
-  const voicePhase = useConversationalVoiceStore(s => s.phase);
   const voiceFooterSx = { width: '100%', maxWidth: isFullWidth ? undefined : '950px', marginX: 'auto' };
 
   // Filter chat history based on the search term and pinned filter.
@@ -599,11 +597,6 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
                             (streamingMessageData.status === 'running' ? 'Running...' : null)
                           }
                           createdAt={streamingMessageData.timestamp}
-                          userMessage={
-                            voicePhase === 'connected' && !streamingMessageData.replies?.length
-                              ? streamingMessageData.prompt
-                              : undefined
-                          }
                         />
                       </Box>
                     </Box>

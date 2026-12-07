@@ -86,6 +86,27 @@ describe('voice LLM proxy route', () => {
     expect(tracked).toHaveLength(1);
   });
 
+  it('keeps a drain waiting for the cleanup a turn runs after its reply has ended', async () => {
+    let finishCleanup = () => {};
+    mockTurn.mockImplementation(async ({ res }) => {
+      res.status(200).json({});
+      await new Promise<void>(resolve => {
+        finishCleanup = resolve;
+      });
+    });
+
+    const response = await post('{}');
+    expect(response.status).toBe(200);
+    const drained = vi.fn();
+    void Promise.all(tracked).then(drained);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(drained).not.toHaveBeenCalled();
+
+    finishCleanup();
+    await Promise.all(tracked);
+    expect(drained).toHaveBeenCalled();
+  });
+
   it('connects the database first when the connection is down', async () => {
     mockMongoose.connection.readyState = 0;
     mockTurn.mockImplementation(async ({ res }) => res.status(200).json({}));

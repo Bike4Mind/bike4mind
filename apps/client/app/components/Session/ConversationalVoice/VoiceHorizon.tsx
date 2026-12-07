@@ -17,7 +17,8 @@ export function smoothLevel(prev: number, raw: number): number {
 /** A pool of light over the composer that rises and falls with whoever is talking: blue for the caller, teal for the agent. */
 export const VoiceHorizon: React.FC = () => {
   const theme = useTheme();
-  const live = useConversationalVoiceStore(s => s.phase === 'connected' && !s.isMuted);
+  // Muting silences only the caller; the agent's glow stays while it talks.
+  const live = useConversationalVoiceStore(s => s.phase === 'connected' && (!s.isMuted || s.mode === 'speaking'));
   const agent = useConversationalVoiceStore(s => s.mode === 'speaking');
   const ref = useRef<HTMLDivElement>(null);
 
