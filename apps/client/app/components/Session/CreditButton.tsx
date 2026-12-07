@@ -14,7 +14,8 @@ import { FirstRunEvents, LOW_CREDITS_THRESHOLD_DEFAULT } from '@bike4mind/common
 import { useLowCreditsThreshold } from '@client/app/hooks/data/teamPlanSettings';
 import { useLLM } from '@client/app/contexts/LLMContext';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
-import { estimateAnswerCount, typicalAnswerCredits } from '@client/app/utils/creditEstimate';
+import { estimateAnswerCount } from '@client/app/utils/creditEstimate';
+import { useSelectedModelCreditEstimate } from '@client/app/hooks/useSelectedModelCreditEstimate';
 import { useLogEvent } from '@client/app/hooks/data/analytics';
 
 /**
@@ -149,8 +150,10 @@ const CreditBalanceChip: FC<{ session?: ISessionDocument | null }> = ({ session 
   const model = useLLM(state => state.model);
   const { data: models } = useModelInfo();
   const selected = models?.find(candidate => candidate.id === model);
-  const answerCost = selected ? typicalAnswerCredits(selected) : null;
-  const answersLeft = answerCost ? estimateAnswerCount(credits, answerCost) : null;
+  const estimate = useSelectedModelCreditEstimate({ ignoreDraft: true });
+  const answersLeft = estimate?.answer
+    ? estimateAnswerCount(credits, estimate.answer.creditsPerAnswer, estimate.admissionCredits ?? 0)
+    : null;
   const [isOpen, setIsOpen] = useState(false);
   const { mutate: logEvent } = useLogEvent();
 

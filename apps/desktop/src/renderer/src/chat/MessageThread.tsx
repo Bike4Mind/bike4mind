@@ -15,6 +15,7 @@ import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Chip from '@mui/joy/Chip';
+import Link from '@mui/joy/Link';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
@@ -30,6 +31,7 @@ import {
   type ChatMessage,
 } from '@shared/chat';
 import { modelEditSummary } from '@shared/modelEdit';
+import { splitTaskPreamble } from '@shared/taskPreamble';
 import {
   editWarnings,
   regenerableReply,
@@ -220,6 +222,80 @@ function showMessageTime(event: MouseEvent<HTMLElement>, createdAt: string) {
       : 'just now';
 }
 
+const COMPACT_CLAMP_LINES = 6;
+const COMPACT_CLAMP_CHARS = 360;
+
+/**
+ * A prompt in a narrow thread (the agent drawer): the injected task preamble is folded behind a toggle,
+ * and a long prompt is clamped to a few lines with Show more.
+ */
+function CompactUserText({ message }: { message: ChatMessage }) {
+  const split = splitTaskPreamble(message.content);
+  const text = split ? split.task : message.content;
+  const long = text.length > COMPACT_CLAMP_CHARS || text.split('\n').length > COMPACT_CLAMP_LINES;
+  const [expanded, setExpanded] = useState(false);
+  const [preambleShown, setPreambleShown] = useState(false);
+  return (
+    <Stack spacing={0.5} sx={{ minWidth: 0 }}>
+      {split && (
+        <Box>
+          <Link
+            component="button"
+            level="body-xs"
+            color="neutral"
+            aria-expanded={preambleShown}
+            onClick={() => setPreambleShown(current => !current)}
+            data-testid="chat-message-user-preamble-toggle"
+          >
+            {preambleShown ? 'Hide workspace note' : 'Workspace note'}
+          </Link>
+          {preambleShown && (
+            <Typography
+              level="body-xs"
+              textColor="text.tertiary"
+              sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', mt: 0.25 }}
+              data-testid="chat-message-user-preamble"
+            >
+              {split.preamble}
+            </Typography>
+          )}
+        </Box>
+      )}
+      <Typography
+        level="body-sm"
+        sx={{
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word',
+          ...(long && !expanded
+            ? {
+                display: '-webkit-box',
+                WebkitLineClamp: COMPACT_CLAMP_LINES,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+              }
+            : {}),
+        }}
+        data-testid="chat-message-user-text"
+        data-find-scope={messageScope(message.id)}
+      >
+        <MentionedText text={text} />
+      </Typography>
+      {long && (
+        <Link
+          component="button"
+          level="body-xs"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(current => !current)}
+          sx={{ alignSelf: 'flex-start' }}
+          data-testid="chat-message-user-more-btn"
+        >
+          {expanded ? 'Show less' : 'Show more'}
+        </Link>
+      )}
+    </Stack>
+  );
+}
+
 /**
  * The user's own turn: a right-aligned bubble, narrower than the column so the alignment
  * reads as "mine" at a glance even when the text is long.
@@ -233,9 +309,12 @@ const UserTurn = memo(function UserTurn({
   editWarning,
   editDisabled = false,
   onEdit,
+  compact = false,
 }: {
   message: ChatMessage;
   sessionId: string | null;
+  /** A narrow thread: fold the task preamble and clamp a long prompt. */
+  compact?: boolean;
   /** Set on a prompt the user typed and main has stored; absent, there is no Edit. */
   editWarning?: RewindWarning;
   /** A turn is running; Edit waits for it. */
@@ -339,7 +418,10 @@ const UserTurn = memo(function UserTurn({
              some_file_name would come back as some<em>file</em>name with the underscores eaten.
              A reply is a model writing markdown on purpose; this is not. Urls are the one
              thing picked out of it, and only to be made clickable. */
-          message.content && (
+          message.content &&
+          (compact ? (
+            <CompactUserText message={message} />
+          ) : (
             <Typography
               level="body-sm"
               sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
@@ -348,7 +430,7 @@ const UserTurn = memo(function UserTurn({
             >
               <MentionedText text={message.content} />
             </Typography>
-          )
+          ))
         )}
       </Sheet>
     </Stack>
@@ -1043,6 +1125,7 @@ export function MessageThread({
   onRegenerate,
   findable = false,
   childSessions,
+  compact = false,
 }: {
   messages: ChatMessage[];
   /** Needed to read attachment bytes back; they are stored per conversation. */
@@ -1092,6 +1175,8 @@ export function MessageThread({
   findable?: boolean;
   /** Live state of the sessions this one started, for their cards; without it a card goes by its latest notice. */
   childSessions?: ChildCardsLive;
+  /** A narrow panel (the agent drawer): prompts fold their task preamble and clamp when long. */
+  compact?: boolean;
 }) {
   const bottom = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -1144,6 +1229,7 @@ export function MessageThread({
           key={message.id}
           message={message}
           sessionId={sessionId}
+          compact={compact}
           {...(onEditMessage && editWarning ? { editWarning, editDisabled: streaming, onEdit } : {})}
         />
       );

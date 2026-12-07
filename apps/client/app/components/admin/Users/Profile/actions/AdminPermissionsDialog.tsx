@@ -9,7 +9,8 @@ import {
   type AdminPermissionId,
 } from '@bike4mind/common';
 import { useUser } from '@client/app/contexts/UserContext';
-import { ActionDialog, ADMIN_REASON_PRESETS, undoAdminReason, useUndoToast } from '../../../shared';
+import { ActionDialog, ADMIN_REASON_PRESETS, StatusChip, undoAdminReason, useUndoToast } from '../../../shared';
+import { isSensitivePermission } from '../../../Roles/roleModel';
 import { useAdminRoleList, type AdminRoleListItem } from '../../useAdminRoleList';
 import { useAdminUserPermissionsUpdate } from './useAdminUserPermissionsUpdate';
 import type { ProfileDialogProps } from './profileActions';
@@ -195,9 +196,18 @@ export const AdminPermissionsDialog: React.FC<ProfileDialogProps> = ({ user, onC
                 onChange={event => toggle(id, event.target.checked)}
                 label={
                   <Stack>
-                    <Typography level="body-sm" fontWeight="md">
-                      {ADMIN_PERMISSION_LABELS[id].label}
-                    </Typography>
+                    <Stack direction="row" alignItems="center" gap={1}>
+                      <Typography level="body-sm" fontWeight="md">
+                        {ADMIN_PERMISSION_LABELS[id].label}
+                      </Typography>
+                      {isSensitivePermission(id) && (
+                        <StatusChip
+                          tone="neutral"
+                          label="Sensitive"
+                          data-testid={`admin-permissions-dialog-${testIdOf(id)}-sensitive`}
+                        />
+                      )}
+                    </Stack>
                     <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
                       {ADMIN_PERMISSION_LABELS[id].description}
                     </Typography>

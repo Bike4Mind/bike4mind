@@ -138,7 +138,7 @@ const handler = baseApi({ auth: false })
     const { username, pendingToken, acceptedPolicyVersion, ageAttestation } = req.body;
     const parsedInviteCode = z.string().trim().optional().safeParse(req.body.inviteCode);
     if (!parsedInviteCode.success) {
-      return res.status(400).json({ error: 'Invalid invite code' });
+      return res.status(400).json({ error: 'Invalid invite code', field: 'inviteCode' });
     }
     const inviteCode = parsedInviteCode.data;
 

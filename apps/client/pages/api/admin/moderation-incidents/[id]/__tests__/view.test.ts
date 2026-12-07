@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { meetsAdminPermissionRequirement, type AdminPermissionRequirement } from '@bike4mind/common';
 
 const m = vi.hoisted(() => ({
   findById: vi.fn(),
@@ -196,14 +197,72 @@ describe('admin/moderation-incidents/[id]/view', () => {
     expect(m.adminApiOptions).toMatchObject({ auth: 'jwtOnly' });
   });
 
-  it('refuses a delegated admin before any lookup, audit or signing', async () => {
+  it('declares logs:read_restricted, which users:moderate alone does not meet', () => {
+    const { GET } = (m.adminApiOptions as { adminPermissions: { GET: AdminPermissionRequirement } }).adminPermissions;
+    expect(GET).toBe('logs:read_restricted');
+    expect(meetsAdminPermissionRequirement({ adminPermissions: ['users:moderate'] }, GET)).toBe(false);
+    expect(meetsAdminPermissionRequirement({ adminPermissions: ['support:read'] }, GET)).toBe(false);
+    expect(meetsAdminPermissionRequirement({ isAdmin: true }, GET)).toBe(true);
+  });
+
+  it('serves a logs:read_restricted delegate on a verified session, audited before signing', async () => {
+    const res = makeRes();
+    await runHandler(
+      makeReq({ user: { id: 'delegate', isAdmin: false, adminPermissions: ['logs:read_restricted'] } }),
+      res
+    );
+    expect(m.requireStepUp).toHaveBeenCalled();
+    expect(m.order.slice(0, 3)).toEqual(['user', 'audit', 'sign']);
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  it.each([
+    ['has admin access', { id: USER_ID, email: 'flagged@example.com', adminPermissions: ['support:read'] }],
+    ['is a full admin', { id: USER_ID, email: 'flagged@example.com', isAdmin: true }],
+    ['is scheduled for deletion', { id: USER_ID, email: 'flagged@example.com', deletion: { requestedAt: new Date() } }],
+  ])('refuses a delegate an incident whose flagged user %s, before auditing or signing', async (_label, owner) => {
+    m.findUserById.mockResolvedValue(owner);
+    const res = makeRes();
     await expect(
-      runHandler(makeReq({ user: { id: 'delegate', isAdmin: false, adminPermissions: ['users:moderate'] } }), makeRes())
-    ).rejects.toThrow('Admin access required');
-    expect(m.findById).not.toHaveBeenCalled();
-    expect(m.findUserById).not.toHaveBeenCalled();
+      runHandler(makeReq({ user: { id: 'delegate', isAdmin: false, adminPermissions: ['logs:read_restricted'] } }), res)
+    ).rejects.toMatchObject({ statusCode: 403 });
     expect(m.record).not.toHaveBeenCalled();
     expect(m.sign).not.toHaveBeenCalled();
+    expect(res.json).not.toHaveBeenCalled();
+  });
+
+  it('refuses a delegate when a valid flagged user id no longer resolves, before auditing or signing', async () => {
+    m.findUserById.mockResolvedValue(null);
+    const res = makeRes();
+    await expect(
+      runHandler(makeReq({ user: { id: 'delegate', isAdmin: false, adminPermissions: ['logs:read_restricted'] } }), res)
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(m.record).not.toHaveBeenCalled();
+    expect(m.sign).not.toHaveBeenCalled();
+    expect(res.json).not.toHaveBeenCalled();
+  });
+
+  it('refuses a delegate an incident whose flagged user id is not a valid id, before auditing or signing', async () => {
+    m.findById.mockResolvedValue({ ...INCIDENT, userId: 'not-an-object-id' });
+    const res = makeRes();
+    await expect(
+      runHandler(makeReq({ user: { id: 'delegate', isAdmin: false, adminPermissions: ['logs:read_restricted'] } }), res)
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(m.record).not.toHaveBeenCalled();
+    expect(m.sign).not.toHaveBeenCalled();
+  });
+
+  it('lets a full admin open an incident whose flagged user is an admin or scheduled for deletion', async () => {
+    m.findUserById.mockResolvedValue({
+      id: USER_ID,
+      email: 'flagged@example.com',
+      isAdmin: true,
+      deletion: { requestedAt: new Date() },
+    });
+    const res = makeRes();
+    await runHandler(makeReq(), res);
+    expect(m.sign).toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(200);
   });
 
   it('propagates a missing step-up without auditing or signing', async () => {
