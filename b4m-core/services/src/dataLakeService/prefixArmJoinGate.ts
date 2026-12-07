@@ -1,5 +1,4 @@
-import type { IDataLakeAccessGrantRepository, IDataLakeRepository } from '@bike4mind/common';
-import { BadRequestError } from '@bike4mind/utils';
+import { BadRequestError, type IDataLakeAccessGrantRepository, type IDataLakeRepository } from '@bike4mind/common';
 import { assertLakeWritable } from './assertLakeAccess';
 import { makeLakeGrantResolver } from './authorizeLakeManage';
 import type { MembershipLake } from './lakeMembership';
