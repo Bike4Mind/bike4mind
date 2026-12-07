@@ -21,7 +21,7 @@ import { studioColor } from '../design/studioTokens';
 import BrandKitPanel from './BrandKitPanel';
 import BriefPanel from './BriefPanel';
 import ClipInspector from './ClipInspector';
-import DirectButton from './DirectButton';
+import DirectButton, { DIRECT_EMPTY_LABEL } from './DirectButton';
 import HookVariationButton from './HookVariationButton';
 import { probeMediaDurationMs } from './probeMediaDuration';
 import { ExportPanel } from './ExportPanel';
@@ -241,6 +241,16 @@ const ProductionEditor = ({
   const onFilesPicked = (picked: IFabFileDocument[]) =>
     appendFiles(picked, pickRequest === 'image' ? 'video' : pickRequest);
 
+  const timelineIsEmpty = timeline.tracks.every(track => track.clips.length === 0);
+  const directFromEmpty = (testId: string) => (
+    <DirectButton
+      composition={composition}
+      blocked={blocksNavigation || locked}
+      label={DIRECT_EMPTY_LABEL}
+      testId={testId}
+    />
+  );
+
   return (
     <AutosavePausedContext.Provider value={locked}>
       <FieldDirtyReporterContext.Provider value={reportFieldDirty}>
@@ -262,6 +272,7 @@ const ProductionEditor = ({
             sx={{ opacity: locked ? 0.6 : 1, transition: 'opacity 150ms' }}
           >
             <Toolbar>
+              <DirectButton composition={composition} blocked={blocksNavigation || locked} />
               <TitleField compositionId={composition.id} initialTitle={composition.title} />
               <HookVariationButton composition={composition} hasUnsavedEdits={isDirty || dirtyFields.size > 0} />
               <SecondsField
@@ -286,7 +297,6 @@ const ProductionEditor = ({
                 </Stack>
               </Stack>
               <Stack direction="row" spacing={1} alignItems="center" sx={{ marginLeft: 'auto' }}>
-                <DirectButton composition={composition} blocked={blocksNavigation || locked} />
                 <Chip
                   variant="soft"
                   color={STATUS_COLOR[status.kind]}
@@ -312,6 +322,7 @@ const ProductionEditor = ({
               timeline={timeline}
               onTimelineChange={setTimeline}
               onSendTake={file => void appendFiles([file], 'video')}
+              emptyAction={directFromEmpty('production-shots-empty-direct-btn')}
             />
 
             <Workspace>
@@ -353,6 +364,12 @@ const ProductionEditor = ({
             </Workspace>
 
             <StudioPanel testId="production-timeline-panel">
+              {timelineIsEmpty && (
+                <Stack spacing={1} alignItems="flex-start" data-testid="production-timeline-empty">
+                  {directFromEmpty('production-timeline-empty-direct-btn')}
+                  <Typography level="body-sm">Or add clips to the tracks below yourself.</Typography>
+                </Stack>
+              )}
               <TimelineTracks
                 timeline={timeline}
                 files={files}
