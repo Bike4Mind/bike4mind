@@ -763,6 +763,21 @@ describe('production director tools', () => {
     expect(harness.counts.image).toBe(afterFirst + 1);
   });
 
+  it('stops waiting for takes at the call deadline and reports them pending', async () => {
+    await run(productionStoryboardTool, harness, STORYBOARD);
+    harness.imageState.next = () => 'running';
+    harness.config.waitTimeoutMs = 60_000;
+    harness.config.deadlineAt = Date.now() + 50;
+
+    const started = Date.now();
+    const result = JSON.parse(
+      await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID, animate: false })
+    );
+
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(result.pending).toBe(true);
+  });
+
   it('refuses to change a shot that has takes unless replace is true', async () => {
     await run(productionStoryboardTool, harness, STORYBOARD);
     await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID, animate: false });

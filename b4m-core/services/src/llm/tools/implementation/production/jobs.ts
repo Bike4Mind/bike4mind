@@ -63,11 +63,14 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
  * the bound is what keeps one tool call from holding the run.
  */
 export async function waitForJobs(
-  config: Pick<ProductionToolConfig, 'findJobs' | 'waitTimeoutMs' | 'pollIntervalMs'>,
+  config: Pick<ProductionToolConfig, 'findJobs' | 'waitTimeoutMs' | 'pollIntervalMs' | 'deadlineAt'>,
   ids: readonly string[],
   signal?: AbortSignal
 ): Promise<Map<string, ProductionJobView>> {
-  const deadline = Date.now() + (config.waitTimeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS);
+  const deadline = Math.min(
+    Date.now() + (config.waitTimeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
+    config.deadlineAt ?? Infinity
+  );
   const interval = config.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   let jobs = new Map<string, ProductionJobView>();
   if (ids.length === 0) return jobs;
@@ -120,10 +123,13 @@ const isInputNotReady = (result: unknown): boolean =>
  */
 async function untilInputReady<R>(
   context: Context,
-  config: Pick<ProductionToolConfig, 'inputReadyTimeoutMs' | 'pollIntervalMs'>,
+  config: Pick<ProductionToolConfig, 'inputReadyTimeoutMs' | 'pollIntervalMs' | 'deadlineAt'>,
   create: () => Promise<R>
 ): Promise<R> {
-  const deadline = Date.now() + (config.inputReadyTimeoutMs ?? DEFAULT_INPUT_READY_TIMEOUT_MS);
+  const deadline = Math.min(
+    Date.now() + (config.inputReadyTimeoutMs ?? DEFAULT_INPUT_READY_TIMEOUT_MS),
+    config.deadlineAt ?? Infinity
+  );
   const interval = config.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   let result = await create();
   while (isInputNotReady(result) && Date.now() + interval <= deadline) {
