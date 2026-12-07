@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -22,8 +22,10 @@ import {
   integrationsRoute,
   legacyQaRunRoute,
   legacyQaSegmentlessRoutes,
-  legacyQaStatusRoute,
   legacyQaTestRoute,
+  statusHistoryRoute,
+  statusIncidentRoute,
+  statusSplatRoute,
   newRoute,
   notebooksIndexRoute,
   oauthLogoutRoute,
@@ -240,11 +242,17 @@ describe('legacy /status redirects', () => {
 
   it('sends /status with QA search keys to /admin/qa with the search kept', () => {
     const search = { product: 'x', range: '7d' };
-    expect(run(legacyQaStatusRoute, { search })).toMatchObject({ to: '/admin/qa', search, replace: true });
+    expect(run(statusSplatRoute, { search, location: { href: '/status?product=x&range=7d' } })).toMatchObject({
+      to: '/admin/qa',
+      search,
+      replace: true,
+    });
   });
 
-  it('sends bare /status to /admin/qa', () => {
-    expect(run(legacyQaStatusRoute, { search: {} })).toMatchObject({ to: '/admin/qa', replace: true });
+  it('renders bare /status as the status page instead of redirecting', () => {
+    const context = { search: {}, location: { href: '/status' } };
+    expect((statusSplatRoute.options.beforeLoad as (c: unknown) => unknown)(context)).toBeUndefined();
+    expect(router.matchRoutes('/status', {}).at(-1)?.routeId).toBe('/status/$');
   });
 
   it('sends /status/runs/<id> to the admin run page with params and search kept', () => {
@@ -277,7 +285,7 @@ describe('legacy /status redirects', () => {
     expect(m.at(-1)).toMatchObject({ routeId: '/status/tests/$testKey', params: { testKey: key } });
     expect(router.matchRoutes('/status/runs/abc', {}).at(-1)?.routeId).toBe('/status/runs/$id');
     expect(router.matchRoutes('/status/runs', {}).at(-1)?.routeId).toBe('/status/runs');
-    expect(router.matchRoutes('/status/', {}).at(-1)?.routeId).toBe('/status');
+    expect(router.matchRoutes('/status/', {}).at(-1)?.routeId).toBe('/status/$');
   });
 
   it('round-trips a test key through the redirect target', () => {
@@ -494,5 +502,112 @@ describe('root route deletion-pending gate', () => {
 
     expect(await screen.findByTestId('probe-page')).toBeInTheDocument();
     expect(screen.queryByTestId('account-deletion-pending-screen')).not.toBeInTheDocument();
+  });
+});
+
+describe('public status routes', () => {
+  const last = (path: string) => router.matchRoutes(path, {}).at(-1);
+  const ids = (path: string) => router.matchRoutes(path, {}).map(m => m.routeId);
+
+  it.each([
+    ['/status', '/status/$'],
+    ['/status/history', '/status/history'],
+    ['/status/incidents/k3v9q2m7xa', '/status/incidents/$id'],
+    ['/status/nope', '/status/$'],
+    ['/status/history/extra', '/status/$'],
+    ['/status/runs/abc', '/status/runs/$id'],
+    ['/status/tests/a', '/status/tests/$testKey'],
+  ])('%s matches %s directly under the root, with no layout or guard', (path, routeId) => {
+    expect(last(path)?.routeId).toBe(routeId);
+    expect(ids(path)).not.toContain('/layout');
+    expect(ids(path)).not.toContain('/admin-layout');
+  });
+
+  it.each(['/status', '/status/history', '/status/incidents/k3v9q2m7xa', '/status/nope'])(
+    '%s has no route above it that guards on sign-in or consent',
+    path => {
+      const matches = router.matchRoutes(path, {});
+      expect(matches.map(m => m.routeId)).toEqual(['__root__', matches.at(-1)?.routeId]);
+    }
+  );
+
+  it('passes the incident id as a param', () => {
+    expect(last('/status/incidents/k3v9q2m7xa')).toMatchObject({ params: { id: 'k3v9q2m7xa' } });
+  });
+
+  describe('redirect table', () => {
+    type Guarded = { options: { beforeLoad?: unknown } };
+    // The window stays on another page: the guards must read the navigation target, not the address bar.
+    const redirectOf = (route: Guarded, href: string, extra: { preload?: boolean } = {}) => {
+      const url = new URL(href, 'http://localhost');
+      const search = Object.fromEntries(url.searchParams);
+      try {
+        const result = (route.options.beforeLoad as (c: unknown) => unknown)({
+          search,
+          preload: extra.preload ?? false,
+          location: { href },
+        });
+        return result === undefined ? null : 'held';
+      } catch (e) {
+        return (e as { options: { to: string } }).options.to;
+      }
+    };
+    const guardFor = (path: string) => {
+      const id = router.matchRoutes(path, {}).at(-1)!.routeId;
+      return [statusSplatRoute, statusHistoryRoute, statusIncidentRoute].find(r => r.id === id)!;
+    };
+
+    beforeEach(() => {
+      window.history.replaceState(null, '', '/new');
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      window.history.replaceState(null, '', '/');
+    });
+
+    it.each([
+      ['/status', null],
+      ['/status?product=x', '/admin/qa'],
+      ['/status/history', null],
+      ['/status/incidents/k3v9q2m7xa', null],
+      ['/status/runs/a/b', '/admin/qa'],
+      ['/status/nope', null],
+    ] as const)('%s goes to %s', (href, to) => {
+      expect(redirectOf(guardFor(new URL(href, 'http://localhost').pathname), href)).toBe(to);
+    });
+
+    it.each(['/status/runs', '/status/tests'])('sends %s with no segment to /admin/qa', path => {
+      expect(last(path)?.routeId).toBe(path);
+    });
+
+    describe('with an external status site', () => {
+      const replace = vi.fn();
+      beforeEach(() => {
+        replace.mockClear();
+        vi.stubEnv('NEXT_PUBLIC_STATUS_PAGE_URL', 'https://status.example.com');
+        vi.stubGlobal('location', { ...window.location, host: 'app.example.com', replace });
+      });
+
+      it.each([
+        ['/status', 'https://status.example.com/'],
+        ['/status/history', 'https://status.example.com/history'],
+        ['/status/incidents/k3v9q2m7xa', 'https://status.example.com/incidents/k3v9q2m7xa'],
+        ['/status/nope', 'https://status.example.com/'],
+      ])('a client-side navigation to %s lands on %s', (href, expected) => {
+        expect(redirectOf(guardFor(href), href)).toBe('held');
+        expect(replace).toHaveBeenCalledWith(expected);
+      });
+
+      it('takes the QA redirect for /status?product=... instead of leaving', () => {
+        expect(redirectOf(statusSplatRoute, '/status?product=a')).toBe('/admin/qa');
+        expect(replace).not.toHaveBeenCalled();
+      });
+
+      it('does not leave during a preload', () => {
+        expect(redirectOf(statusHistoryRoute, '/status/history', { preload: true })).toBeNull();
+        expect(replace).not.toHaveBeenCalled();
+      });
+    });
   });
 });

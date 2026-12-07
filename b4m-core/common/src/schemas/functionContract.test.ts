@@ -60,6 +60,45 @@ describe('parseFunctionContract', () => {
   it('leaves tests out of the contract when FUNCTION declares none', () => {
     const result = parseFunctionContract(sampleContract());
     expect(result.ok && 'tests' in result.contract).toBe(false);
+    expect(result.ok && 'mcp' in result.contract).toBe(false);
+  });
+
+  it('keeps the MCP servers and tools a function declares', () => {
+    const mcp = [
+      { server: 'mcp.example.org', tools: ['describe_tool', 'search_tools'] },
+      { server: 'tools.example.net', tools: ['geo.inverse'] },
+    ];
+    const result = parseFunctionContract({ ...sampleContract(), mcp });
+    expect(result.ok && result.contract.mcp).toEqual(mcp);
+  });
+
+  it.each([
+    ['not a list', { server: 'mcp.example.org', tools: ['a'] }, 'mcp'],
+    ['an empty list', [], 'mcp'],
+    ['too many servers', Array.from({ length: 5 }, (_, i) => ({ server: `s${i}.example.org`, tools: ['a'] })), 'mcp'],
+    ['a URL for a server', [{ server: 'https://mcp.example.org/mcp', tools: ['a'] }], 'mcp.0.server'],
+    ['an uppercase server', [{ server: 'MCP.example.org', tools: ['a'] }], 'mcp.0.server'],
+    ['a server with a port', [{ server: 'mcp.example.org:8443', tools: ['a'] }], 'mcp.0.server'],
+    ['a single-label server', [{ server: 'localhost', tools: ['a'] }], 'mcp.0.server'],
+    [
+      'a repeated server',
+      [
+        { server: 'mcp.example.org', tools: ['a'] },
+        { server: 'mcp.example.org', tools: ['b'] },
+      ],
+      'mcp.1.server',
+    ],
+    ['no tools', [{ server: 'mcp.example.org', tools: [] }], 'mcp.0.tools'],
+    [
+      'too many tools',
+      [{ server: 'mcp.example.org', tools: Array.from({ length: 17 }, (_, i) => `t${i}`) }],
+      'mcp.0.tools',
+    ],
+    ['a tool name with a space', [{ server: 'mcp.example.org', tools: ['run tool'] }], 'mcp.0.tools.0'],
+    ['a repeated tool', [{ server: 'mcp.example.org', tools: ['a', 'a'] }], 'mcp.0.tools.1'],
+    ['an unknown key', [{ server: 'mcp.example.org', tools: ['a'], url: 'x' }], 'mcp.0.url'],
+  ])('refuses an mcp declaration with %s', (_label, mcp, path) => {
+    expect(paths({ ...sampleContract(), mcp })).toContain(path);
   });
 
   it('refuses a value that is not a dict', () => {

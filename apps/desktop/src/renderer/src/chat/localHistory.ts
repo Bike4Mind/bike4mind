@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { ChatSessionSummary } from '@shared/chat';
 import type { LocalHistoryResult } from '@shared/history';
+import { LOCAL_HOST_ID } from '@shared/hostBridge';
+import { hostClient } from '../host/HostClient';
+import { hostChat } from '../host/hostChat';
 
 export const LOCAL_HISTORY_CHANGED = 'local-history-changed';
 
@@ -21,10 +24,12 @@ export function useLocalHistory(query: string, sessions: readonly ChatSessionSum
       setRevision(current => current + 1);
     };
     window.addEventListener(LOCAL_HISTORY_CHANGED, invalidate);
-    const unsubscribe = window.b4m?.chat?.onHistoryChanged?.(invalidate);
+    const unsubscribe = hostClient.onNotification('history/changed', (_params, hostId) => {
+      if (hostId === LOCAL_HOST_ID) invalidate();
+    });
     return () => {
       window.removeEventListener(LOCAL_HISTORY_CHANGED, invalidate);
-      unsubscribe?.();
+      unsubscribe();
     };
   }, []);
   useEffect(() => {
@@ -33,7 +38,7 @@ export function useLocalHistory(query: string, sessions: readonly ChatSessionSum
     const timer = setTimeout(() => {
       const search = async () => {
         try {
-          const results = await window.b4m.chat.searchHistory(needle);
+          const results = await hostChat.searchHistory(needle);
           if (!cancelled) setState({ query: needle, sessions, results, error: null });
         } catch (error) {
           if (!cancelled) {

@@ -130,6 +130,10 @@ export class PlatformAccounting {
     return this.attempts.register(PlatformAttemptRegistration.parse(input));
   }
 
+  async get(providerCallId: string): Promise<IPlatformAttempt | null> {
+    return this.attempts.get(providerCallId);
+  }
+
   async claimDispatch(providerCallId: string, dispatchedAt: Date): Promise<boolean> {
     return this.attempts.claimDispatch(providerCallId, dispatchedAt);
   }

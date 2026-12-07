@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { GrantPackageRefusalReason } from '../types/entities/GrantPackageTypes';
+import { sanitizeLandingPath } from '../utils/landingPath';
 
 const capSchema = z.number().int().min(1).nullable();
 
@@ -13,6 +14,14 @@ export const grantPackageInputSchema = z.object({
   active: z.boolean().optional(),
   expiresAt: z.coerce.date().nullable().optional(),
   reason: z.string().trim().min(1).nullable().optional(),
+  landingPath: z
+    .string()
+    .trim()
+    .nullable()
+    .optional()
+    .refine(value => value == null || sanitizeLandingPath(value) !== null, {
+      message: 'landingPath: must be a same-origin path starting with a single /',
+    }),
 });
 
 /**

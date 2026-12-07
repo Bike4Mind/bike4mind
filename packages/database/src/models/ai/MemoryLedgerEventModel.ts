@@ -2,6 +2,7 @@ import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import { IMongoDocument, LAKE_MEMORY_PROVENANCE_SOURCE_PREFIXES } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
+import { LakeMemorySourceCoverage } from './LakeMemorySourceCoverageModel';
 
 const ModelName = 'MemoryLedgerEvent';
 
@@ -360,6 +361,7 @@ class MemoryLedgerRepository extends BaseRepository<IMemoryLedgerEvent> {
    * events affected.
    */
   async markShredded(principalKind: MemoryPrincipalKind, principalId: string, ownerUserId: string): Promise<number> {
+    if (principalKind === 'lake') await LakeMemorySourceCoverage.deleteMany({ datalakeTag: principalId, ownerUserId });
     const res = await this.model.updateMany({ principalKind, principalId, ownerUserId }, SHRED_UPDATE);
     return res.modifiedCount ?? 0;
   }
@@ -474,6 +476,8 @@ class MemoryLedgerRepository extends BaseRepository<IMemoryLedgerEvent> {
     ownerUserId: string,
     source: string
   ): Promise<number> {
+    if (principalKind === 'lake')
+      await LakeMemorySourceCoverage.deleteMany({ datalakeTag: principalId, ownerUserId, fabFileId: source });
     const res = await this.model.updateMany({ principalKind, principalId, ownerUserId, sources: source }, SHRED_UPDATE);
     return res.modifiedCount ?? 0;
   }

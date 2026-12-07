@@ -105,7 +105,6 @@ import { VideoJobStore } from './media/VideoJobStore';
 import { registerMediaProtocol } from './media/protocol';
 import type { SessionStore } from './SessionStore';
 import { LocalHistory } from './LocalHistory';
-import { registerHistoryIpc } from './historyIpc';
 import { captureHistoryPage } from './captureHistoryPage';
 import { forgetLocalContexts, forgetLocalContextOf, OllamaLocal } from './OllamaLocal';
 import { registerModelServersIpc } from '../modelServers/ipc';
@@ -118,7 +117,7 @@ import { withEnteredSpecs } from '../models/enteredHardware';
 import { machineView } from '../models/fit';
 import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import { MODEL_SETTINGS_FILE_NAME } from '@shared/modelSettings';
-import { sessionScopeFor, sessionScopeForChat, sessionScopeKey } from './sessionScope';
+import { sessionScopeFor, sessionScopeKey, sessionScopeKeyForChat } from './sessionScope';
 import { readWorkspaceChanges } from './project/workspaceChanges';
 import { formatApprovalSummary, readApprovalLog, summarizeApprovals } from './permissions/approvalSummary';
 import { PermissionRuleStore } from './permissions/PermissionRuleStore';
@@ -452,10 +451,7 @@ export function registerChat(
     }
   };
 
-  const historyScopeKey = () => {
-    const scope = sessionScopeForChat(auth.getState());
-    return scope ? sessionScopeKey(scope) : null;
-  };
+  const historyScopeKey = () => sessionScopeKeyForChat(auth.getState());
 
   // Windows get stream events from the host protocol (HostServer); this is main's own reaction to them.
   const observeStreamEvent = (event: ChatStreamEvent) => {
@@ -619,14 +615,7 @@ export function registerChat(
       releaseSessionTerminals: hooks.releaseSessionTerminals,
     },
     optional: {
-      history: () =>
-        new LocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, () => {
-          try {
-            send(IPC_CHANNELS.chatHistoryChanged, undefined);
-          } catch (error) {
-            logger.warn(`CHAT: could not notify local history change: ${String(error)}`);
-          }
-        }),
+      history: changed => new LocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, changed),
       simulator: { driver: simulatorDriver, view: simulatorView },
       resolvePty: nodePtyResolves,
     },
@@ -782,7 +771,6 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.chatSettleLocalModel, (_event, sessionId: string) =>
     service.settleSessionModel(sessionId)
   );
-  registerHistoryIpc(ipcMain, service, history);
   ipcMain.handle(IPC_CHANNELS.chatGetTurnExtensions, () => runtime.turnExtensions.read());
   // Coerced by the preference: anything out of range is saved as the default.
   ipcMain.handle(IPC_CHANNELS.chatSetTurnExtensions, (_event, extensions: unknown) =>

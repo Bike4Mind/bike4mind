@@ -354,6 +354,7 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
       'GET admin/status-page/incidents/index.ts',
       'GET admin/status-page/incidents/[id]/index.ts',
       'GET admin/status-page/components/index.ts',
+      'GET admin/status-page/ops-signals.ts',
     ],
   ],
   [
