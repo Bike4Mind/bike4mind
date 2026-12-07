@@ -90,6 +90,21 @@ vi.mock('@bike4mind/mcp-server', async orig => {
   return { ...actual, registerBike4MindTools: (...a: unknown[]) => mockRegister(...a) };
 });
 // whats_new dispatches listWhatsNew: a baseApi stub stands in for the route, so the inner chain (auth, limiter) runs.
+// A storage that signs nothing, so the blob client checks hosts against the deployment origin alone.
+vi.mock('@server/mcp/hosted/blobs', async orig => {
+  const actual = await orig<typeof import('@server/mcp/hosted/blobs')>();
+  return {
+    ...actual,
+    createHostedBlobs: (baseUrl: string) =>
+      actual.createHostedBlobs(baseUrl, async () => ({
+        browserSigningOrigin: async () => '',
+        getSignedUrl: async () => {
+          throw new Error('no presign');
+        },
+      })),
+  };
+});
+
 vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
   const actual = await orig<typeof import('@server/mcp/hosted/operationHandlers')>();
   const listWhatsNew = async () => {
@@ -376,7 +391,7 @@ describe('prompts and resources', () => {
 });
 
 describe('tool context', () => {
-  const ctx = () => mockRegister.mock.calls[0][1] as { exposureCeiling: string; blobs: unknown; baseUrl: string };
+  const ctx = () => mockRegister.mock.calls[0][1] as { exposureCeiling?: string; blobs: unknown; baseUrl: string };
 
   it("carries the key's own exposure ceiling and a blob client", async () => {
     withKey({ exposureCeiling: 'organization' });
@@ -389,9 +404,28 @@ describe('tool context', () => {
     });
   }, 60_000);
 
-  it('falls back to private for a key with no ceiling', async () => {
+  it('leaves the ceiling out for an uncapped key', async () => {
     await post(rpc('tools/list'));
-    expect(ctx().exposureCeiling).toBe('private');
+    expect(ctx().exposureCeiling).toBeUndefined();
+  }, 60_000);
+
+  it('allows blob transfers to the configured origin, never one the Host header names', async () => {
+    vi.stubEnv('APP_URL', 'https://app.configured.example');
+    try {
+      await post(rpc('tools/list'), { headers: { host: '10.0.0.5:8080', 'x-forwarded-proto': 'http' } });
+      const blobs = ctx().blobs as { resolve: (url: string) => Promise<string> };
+      await expect(blobs.resolve('http://10.0.0.5:8080/api/publish/artifact/draft-upload')).rejects.toThrow(/Refused/);
+      await expect(blobs.resolve('/api/publish/artifact/draft-upload?draftId=d')).resolves.toBe(
+        'https://app.configured.example/api/publish/artifact/draft-upload?draftId=d'
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 60_000);
+
+  it('hands tools the budget signal the transport runs under', async () => {
+    await post(rpc('tools/list'));
+    expect((ctx() as { signal?: unknown }).signal).toBeInstanceOf(AbortSignal);
   }, 60_000);
 });
 

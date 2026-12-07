@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createHostedBlobs, publishStorageOrigins, type SigningStorage } from './blobs';
+import { configuredOrigin, createHostedBlobs, publishStorageOrigins, type SigningStorage } from './blobs';
 
 const BASE = 'https://app.example.com';
 const BUCKET = 'https://pages-bucket.storage.example.net';
@@ -50,5 +50,15 @@ describe('createHostedBlobs', () => {
     const load = vi.fn(async () => storage());
     createHostedBlobs(BASE, load);
     expect(load).not.toHaveBeenCalled();
+  });
+});
+
+describe('configuredOrigin', () => {
+  it('is the origin of APP_URL', () => {
+    expect(configuredOrigin('https://chat.example.com/some/path')).toBe('https://chat.example.com');
+  });
+  it('falls back to the canonical app host for a missing or malformed APP_URL', () => {
+    expect(configuredOrigin('')).toMatch(/^https?:\/\/[^/]+$/);
+    expect(configuredOrigin('not a url')).toBe(configuredOrigin(''));
   });
 });

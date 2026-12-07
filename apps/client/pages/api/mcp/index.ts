@@ -23,7 +23,7 @@ import { resolveRequestMcpClient } from '@bike4mind/server-utils/utils/resolveRe
 import { baseApi } from '@server/middlewares/baseApi';
 import { chainRefusalMessage, CREDENTIAL_MESSAGES, screenCredential, screenKey } from '@server/mcp/hosted/credential';
 import { createInProcessTransport, dispatchUserAgent } from '@server/mcp/hosted/inProcessTransport';
-import { createHostedBlobs } from '@server/mcp/hosted/blobs';
+import { createHostedBlobs, configuredOrigin } from '@server/mcp/hosted/blobs';
 import { acquireToolCallSlot, chargeHandshake, MCP_MAX_IN_FLIGHT } from '@server/mcp/hosted/inFlight';
 
 const MAX_BODY_BYTES = 6 * 1024 * 1024;
@@ -144,20 +144,23 @@ const handler = baseApi({
     }
 
     const baseUrl = resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto']);
+    const signal = AbortSignal.timeout(WAIT_BUDGET_SECONDS.http * 1000);
     let server: McpServer | undefined;
     try {
       server = new McpServer(SERVER_INFO);
       const ctx = {
         transport: createInProcessTransport({
           outer: req,
-          signal: AbortSignal.timeout(WAIT_BUDGET_SECONDS.http * 1000),
+          signal,
           mcpClient: resolveRequestMcpClient(req),
           logger: req.logger,
         }),
         kind: 'http',
-        blobs: createHostedBlobs(baseUrl),
+        // Transfers are allowed to the configured origin only: the Host header picks links, never where bytes go.
+        blobs: createHostedBlobs(configuredOrigin()),
+        signal,
         scopes: req.apiKeyInfo!.scopes,
-        exposureCeiling: req.apiKeyInfo!.exposureCeiling ?? 'private',
+        exposureCeiling: req.apiKeyInfo!.exposureCeiling,
         toolsets,
         waitBudgetSeconds: WAIT_BUDGET_SECONDS.http,
         baseUrl,

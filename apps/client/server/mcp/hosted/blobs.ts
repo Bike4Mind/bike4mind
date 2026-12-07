@@ -1,4 +1,20 @@
 import { createFetchBlobs, type BlobClient } from '@bike4mind/mcp-server';
+import { resolveDocOrigin } from '@bike4mind/server-utils/services/publish/viewerSecurity';
+
+/**
+ * The deployment's own origin from config: APP_URL (also the CSRF allow-list, see selfhost/env-additions.txt), else
+ * the canonical app host from SERVER_DOMAIN. Never the request's Host header, which a key holder controls.
+ */
+export function configuredOrigin(appUrl = process.env.APP_URL): string {
+  if (appUrl) {
+    try {
+      return new URL(appUrl).origin;
+    } catch {
+      // A malformed APP_URL falls through to the canonical host.
+    }
+  }
+  return resolveDocOrigin();
+}
 
 /** The slice of the published-pages storage this needs; S3Storage (fab-pipeline) satisfies it. */
 export interface SigningStorage {
