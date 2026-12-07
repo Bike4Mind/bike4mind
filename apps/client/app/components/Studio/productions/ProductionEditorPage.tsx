@@ -68,8 +68,14 @@ const ProductionEditorPage = ({
     Boolean(directSessionId)
   );
   const chatSessionId = directSessionId ?? storedSessionId ?? null;
-  const [closedSessionId, setClosedSessionId] = useState<string | null>(null);
-  const chatOpen = chatSessionId !== null && chatSessionId !== closedSessionId;
+  // Hidden until a new Direct launch names its notebook, so closing never falls back to the stored chat.
+  const [chatHidden, setChatHidden] = useState(false);
+  const [launchedSessionId, setLaunchedSessionId] = useState(directSessionId);
+  if (launchedSessionId !== directSessionId) {
+    setLaunchedSessionId(directSessionId);
+    if (directSessionId) setChatHidden(false);
+  }
+  const chatOpen = chatSessionId !== null && !chatHidden;
   const run = useDirectRunProgress(chatSessionId, composition.data?.shots.length ?? 0);
   const [exportOpen, setExportOpen] = useState(false);
   const [dismissedRunId, setDismissedRunId] = useState<string | null>(null);
@@ -77,7 +83,7 @@ const ProductionEditorPage = ({
     !run.isActive && run.progress.steps.assemble.state === 'done' && run.executionId !== dismissedRunId;
 
   const closeDirectChat = () => {
-    setClosedSessionId(chatSessionId);
+    setChatHidden(true);
     if (!directSessionId) return;
     void navigate({
       to: '/studio/productions/$compositionId',
@@ -103,7 +109,7 @@ const ProductionEditorPage = ({
         <Button
           size="sm"
           variant="outlined"
-          onClick={() => setClosedSessionId(null)}
+          onClick={() => setChatHidden(false)}
           sx={{ alignSelf: 'flex-start' }}
           data-testid="production-direct-chat-reopen-btn"
         >
