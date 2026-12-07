@@ -141,6 +141,14 @@ describe('holdCard', () => {
     expect(holdCard({ held, target: null, obstacles: [], card, viewport })).toEqual({ left: 24, top: 700 });
   });
 
+  it('keeps the bottom edge when a taller card would cover an obstacle below its top', () => {
+    const tall = { width: 340, height: 200 };
+    expect(holdCard({ held, target: null, obstacles: [rect(0, 880, 500, 936)], card: tall, viewport })).toEqual({
+      left: 24,
+      top: 670,
+    });
+  });
+
   it('gives way when the spot would cover the target', () => {
     expect(holdCard({ held, target: rect(100, 760, 200, 800), obstacles: [], card, viewport })).toBeNull();
   });

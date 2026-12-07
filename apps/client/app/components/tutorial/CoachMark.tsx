@@ -586,17 +586,20 @@ export interface HoldCardInput {
 
 /**
  * The top-left corner for a card that stays where the previous step's card was, or null when that spot is
- * off screen or would cover the target or an obstacle, so the step's own placement decides.
+ * off screen or would cover the target or an obstacle, so the step's own placement decides. A card that grew or
+ * shrank is kept by its top edge, else by its bottom edge, so one docked low grows upward instead of giving way.
  */
 export function holdCard({ held, target, obstacles, card, viewport }: HoldCardInput) {
   if (!held) return null;
-  const { left, top } = held;
-  const rect = { left, top, right: left + card.width, bottom: top + card.height };
-  const fits =
-    left >= EDGE && top >= EDGE && rect.right <= viewport.width - EDGE && rect.bottom <= viewport.height - EDGE;
-  if (!fits || (target && overlap(rect, target) > 0)) return null;
-  if (obstacles.some(obstacle => overlap(rect, obstacle) > 0)) return null;
-  return { left, top };
+  const { left } = held;
+  const clear = (top: number) => {
+    const rect = { left, top, right: left + card.width, bottom: top + card.height };
+    const fits =
+      left >= EDGE && top >= EDGE && rect.right <= viewport.width - EDGE && rect.bottom <= viewport.height - EDGE;
+    return fits && !(target && overlap(rect, target) > 0) && !obstacles.some(obstacle => overlap(rect, obstacle) > 0);
+  };
+  const top = [held.top, held.bottom - card.height].find(clear);
+  return top === undefined ? null : { left, top };
 }
 
 export interface DockOverDialogInput {
