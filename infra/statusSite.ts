@@ -28,8 +28,9 @@ function createStatusSite(url: string, bucket: string, region: string) {
     signingProtocol: 'sigv4',
   });
 
-  // Badges are SVG: this pins each one (and each unfurl stub) to an inert document, and turns a badge past
-  // the hard-stale age into unknown.
+  // Badges are SVG: this pins each one (and each unfurl stub read by its data path) to an inert document, and
+  // turns a badge past the hard-stale age into unknown. CloudFront picks the behavior by the viewer path, so a
+  // stub served through the product page rewrite skips it and relies on its own CSP meta tag.
   const badgeEdge = new aws.cloudfront.Function('StatusSiteBadgeEdge', {
     name: `${$app.name}-${$app.stage}-status-badge`,
     runtime: 'cloudfront-js-2.0',
@@ -49,14 +50,17 @@ function handler(event) { return badgeEdgeResponse(event, Date.now()); }`,
   };
 
   const dataDomain = `${bucket}.s3.${region}.amazonaws.com`;
+  const siteHost = new URL(url).host;
   // Runs ahead of SST's routing in the site's viewer-request function (where `cf` is in scope): a chat
   // unfurler asking for a product page gets that product's published preview stub from the data bucket,
-  // under the stub's own cache key, since the rewritten uri is what CloudFront caches by.
+  // under the stub's own cache key, since the rewritten uri is what CloudFront caches by. It also runs ahead
+  // of SST's raw *.cloudfront.net block, so it answers only on the site's own host.
   const unfurlInjection = `
 const productUnfurlTarget = ${productUnfurlTarget.toString()};
 const unfurlAgent = event.request.headers['user-agent'];
+const unfurlHost = event.request.headers['host'];
 const unfurlUri = productUnfurlTarget(event.request.uri, unfurlAgent ? unfurlAgent.value : '');
-if (unfurlUri) {
+if (unfurlUri && unfurlHost && unfurlHost.value === '${siteHost}') {
   event.request.uri = unfurlUri;
   event.request.querystring = {};
   event.request.cookies = {};
@@ -72,7 +76,7 @@ if (unfurlUri) {
     path: 'apps/status-site',
     build: { command: 'pnpm run build', output: 'dist' },
     dev: false,
-    domain: new URL(url).host,
+    domain: siteHost,
     edge: { viewerRequest: { injection: unfurlInjection } },
     transform: {
       assets: { transform: { publicAccessBlock: BLOCK_ALL_PUBLIC_ACCESS, policy: scopeCloudfrontRead } },

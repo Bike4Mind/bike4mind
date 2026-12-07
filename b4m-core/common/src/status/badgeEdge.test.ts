@@ -10,11 +10,21 @@ import {
 
 const NOW = Date.parse('2026-07-01T12:00:00.000Z');
 const BADGE = '/data/v1/ecosystem/badges/example-app.svg';
-const eventOf = (uri: string, generatedAt?: string, statusCode = 200): BadgeEdgeEvent => ({
+const eventOf = (
+  uri: string,
+  generatedAt?: string,
+  statusCode = 200,
+  extra: Record<string, string> = {}
+): BadgeEdgeEvent => ({
   request: { uri },
   response: {
     statusCode,
-    headers: generatedAt === undefined ? {} : { 'x-amz-meta-generated-at': { value: generatedAt } },
+    headers: Object.fromEntries(
+      Object.entries({
+        ...(generatedAt === undefined ? {} : { 'x-amz-meta-generated-at': generatedAt }),
+        ...extra,
+      }).map(([name, value]) => [name, { value }])
+    ),
   },
 });
 const ago = (seconds: number) => new Date(NOW - seconds * 1000).toISOString();
@@ -25,7 +35,7 @@ describe('badgeEdgeResponse', () => {
     const source = badgeEdgeResponse.toString();
     expect(source).toContain(BADGE_CSP);
     expect(source).toContain(UNKNOWN_BADGE_PATH);
-    expect(source).toContain(`<= ${BADGE_HARD_STALE_SECONDS}`);
+    expect(source).toContain(`: ${BADGE_HARD_STALE_SECONDS};`);
   });
 
   it('passes a fresh badge through with the inert-image headers, through the threshold', () => {
@@ -47,6 +57,30 @@ describe('badgeEdgeResponse', () => {
     expect(response.headers.location).toEqual({ value: UNKNOWN_BADGE_PATH });
     expect(response.headers['cache-control']).toEqual({ value: 'no-store' });
     expect(response.headers['content-security-policy']).toEqual({ value: BADGE_CSP });
+  });
+
+  it('checks a 304 revalidation the same way, so an unchanged stale badge still turns unknown', () => {
+    expect(badgeEdgeResponse(eventOf(BADGE, ago(901), 304), NOW).statusCode).toBe(302);
+    expect(badgeEdgeResponse(eventOf(BADGE, undefined, 304), NOW).statusCode).toBe(302);
+    expect(badgeEdgeResponse(eventOf(BADGE, ago(60), 304), NOW).statusCode).toBe(304);
+  });
+
+  it('strips validators from a badge so a browser refetches instead of revalidating', () => {
+    const validators = { etag: '"abc"', 'last-modified': 'Wed, 01 Jul 2026 11:59:00 GMT' };
+    const fresh = badgeEdgeResponse(eventOf(BADGE, ago(0), 200, validators), NOW);
+    expect(fresh.headers).not.toHaveProperty('etag');
+    expect(fresh.headers).not.toHaveProperty('last-modified');
+  });
+
+  it('honors the hard-stale threshold the badge carries, and falls back to the default on a bad one', () => {
+    const limit = (value: string) => ({ 'x-amz-meta-hard-stale-after-seconds': value });
+    expect(badgeEdgeResponse(eventOf(BADGE, ago(600), 200, limit('600')), NOW).statusCode).toBe(200);
+    expect(badgeEdgeResponse(eventOf(BADGE, ago(601), 200, limit('600')), NOW).statusCode).toBe(302);
+    expect(badgeEdgeResponse(eventOf(BADGE, ago(1200), 200, limit('1800')), NOW).statusCode).toBe(200);
+    for (const bad of ['', '0', '-5', 'soon']) {
+      expect(badgeEdgeResponse(eventOf(BADGE, ago(900), 200, limit(bad)), NOW).statusCode).toBe(200);
+      expect(badgeEdgeResponse(eventOf(BADGE, ago(901), 200, limit(bad)), NOW).statusCode).toBe(302);
+    }
   });
 
   it('serves the unknown badge itself without a stamp, and leaves errors alone', () => {

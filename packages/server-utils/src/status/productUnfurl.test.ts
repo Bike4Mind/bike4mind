@@ -90,6 +90,7 @@ describe('renderProductUnfurlHtml', () => {
       `<meta property="og:url" content="${url}">`,
       `<link rel="canonical" href="${url}">`,
       `<meta http-equiv="refresh" content="0; url=${url}">`,
+      `<meta http-equiv="Content-Security-Policy" content="default-src 'none'">`,
     ]) {
       expect(html).toContain(tag);
     }
@@ -112,11 +113,13 @@ describe('productUnfurlFiles', () => {
       },
       { kind: 'ecosystemIndex', key: 'ecosystem/index.json', data: {} },
     ] as unknown as PublicFile[];
-    const out = productUnfurlFiles(files, summary, page, NOW);
+    const out = productUnfurlFiles(files, summary, page);
     expect(out.map(file => [file.kind, file.key])).toEqual([['ecosystemUnfurl', 'ecosystem/unfurl/example-app.html']]);
     const html = out[0]?.data as string;
     expect(html).toContain('<meta property="og:title" content="Example App status">');
-    expect(html).toContain('content="Degraded performance. Depends on: Chat and AI responses."');
+    // Cached past the tick it was written in, so it names no state that could outlive the publisher.
+    expect(html).toContain('content="Live status of Example App. Depends on: Chat and AI responses."');
+    expect(html).not.toContain('Degraded');
     expect(html).toContain('<link rel="canonical" href="https://status.example.com/products/example-app">');
     expect(() => serializePublicFile(out[0] as PublicFile)).not.toThrow();
   });

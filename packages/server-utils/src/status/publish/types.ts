@@ -26,7 +26,7 @@ export type PublicFile =
   | { kind: 'feedRss'; key: 'feed.rss'; data: string }
   | { kind: 'ecosystemFeedAtom'; key: string; data: string }
   | { kind: 'ecosystemFeedRss'; key: string; data: string }
-  | { kind: 'ecosystemBadge'; key: string; data: { svg: string; generatedAt: string } }
+  | { kind: 'ecosystemBadge'; key: string; data: { svg: string; generatedAt: string; hardStaleAfterSeconds: number } }
   | { kind: 'ecosystemBadgeUnknown'; key: typeof UNKNOWN_BADGE_KEY; data: string }
   | { kind: 'ecosystemUnfurl'; key: string; data: string };
 
@@ -159,7 +159,12 @@ function strictParse(file: PublicFile): { ok: true; data: unknown } | { ok: fals
 export function serializePublicFile(file: PublicFile): SerializedPublicFile {
   if (isBadgeKind(file.kind)) {
     const svg = file.kind === 'ecosystemBadge' ? file.data.svg : file.data;
-    const stamped = file.kind === 'ecosystemBadge' ? Number.isFinite(Date.parse(file.data.generatedAt)) : true;
+    const stamped =
+      file.kind === 'ecosystemBadge'
+        ? Number.isFinite(Date.parse(file.data.generatedAt)) &&
+          Number.isInteger(file.data.hardStaleAfterSeconds) &&
+          file.data.hardStaleAfterSeconds > 0
+        : true;
     if (typeof svg !== 'string' || !svg.startsWith('<svg ') || !stamped) throw new PublishValidationError(file.kind);
     return { body: svg, etag: createHash('sha256').update(svg).digest('hex') };
   }

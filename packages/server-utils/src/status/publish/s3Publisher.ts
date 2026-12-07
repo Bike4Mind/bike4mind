@@ -220,8 +220,15 @@ export function createS3Publisher(options: S3PublisherOptions): StatusPublisher 
               Body: body,
               ContentType: CONTENT_TYPE[file.kind],
               CacheControl: CACHE_CONTROL[file.kind],
-              // The status site's edge function reads it back as x-amz-meta-generated-at.
-              ...(file.kind === 'ecosystemBadge' ? { Metadata: { 'generated-at': file.data.generatedAt } } : {}),
+              // The status site's edge function (badgeEdgeResponse) reads these back as x-amz-meta-* headers.
+              ...(file.kind === 'ecosystemBadge'
+                ? {
+                    Metadata: {
+                      'generated-at': file.data.generatedAt,
+                      'hard-stale-after-seconds': String(file.data.hardStaleAfterSeconds),
+                    },
+                  }
+                : {}),
             })
           );
           outcome.written += 1;

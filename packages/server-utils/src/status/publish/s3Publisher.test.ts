@@ -221,7 +221,7 @@ describe('createS3Publisher', () => {
           {
             kind: 'ecosystemBadge',
             key: 'ecosystem/badges/example-app.svg',
-            data: { svg, generatedAt: '2026-07-01T12:00:00.000Z' },
+            data: { svg, generatedAt: '2026-07-01T12:00:00.000Z', hardStaleAfterSeconds: 600 },
           },
           { kind: 'ecosystemBadgeUnknown', key: 'ecosystem/badges/_unknown.svg', data: svg },
         ],
@@ -237,7 +237,7 @@ describe('createS3Publisher', () => {
     expect(puts[1]).toMatchObject({
       ContentType: 'image/svg+xml',
       CacheControl: 'public, max-age=60',
-      Metadata: { 'generated-at': '2026-07-01T12:00:00.000Z' },
+      Metadata: { 'generated-at': '2026-07-01T12:00:00.000Z', 'hard-stale-after-seconds': '600' },
     });
     expect(puts[0]).not.toHaveProperty('Metadata');
     expect(keys('DeleteObjectCommand')).toEqual([`${PREFIX}ecosystem/badges/old-app.svg`]);
@@ -270,7 +270,7 @@ describe('createS3Publisher', () => {
       {
         kind: 'ecosystemBadge',
         key: 'ecosystem/badges/../x.svg',
-        data: { svg: '<svg x/>', generatedAt: '2026-07-01T12:00:00.000Z' },
+        data: { svg: '<svg x/>', generatedAt: '2026-07-01T12:00:00.000Z', hardStaleAfterSeconds: 900 },
       },
     ],
     [
@@ -278,7 +278,15 @@ describe('createS3Publisher', () => {
       {
         kind: 'ecosystemBadge',
         key: 'ecosystem/badges/example-app.svg',
-        data: { svg: '<svg x/>', generatedAt: 'later' },
+        data: { svg: '<svg x/>', generatedAt: 'later', hardStaleAfterSeconds: 900 },
+      },
+    ],
+    [
+      'a badge without a hard-stale threshold',
+      {
+        kind: 'ecosystemBadge',
+        key: 'ecosystem/badges/example-app.svg',
+        data: { svg: '<svg x/>', generatedAt: '2026-07-01T12:00:00.000Z', hardStaleAfterSeconds: 0 },
       },
     ],
     [

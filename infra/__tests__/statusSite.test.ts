@@ -67,6 +67,11 @@ describe('status site infra', () => {
     expect(SOURCE).toMatch(/event\.request\.uri = unfurlUri;[\s\S]*return event\.request;/);
   });
 
+  it('rewrites only on the site host, so the raw cloudfront.net host still reaches SST block', () => {
+    expect(SOURCE).toContain("if (unfurlUri && unfurlHost && unfurlHost.value === '${siteHost}') {");
+    expect(SOURCE).toContain('domain: siteHost,');
+  });
+
   it('caches data reads without the query string and allows only read methods', () => {
     expect(SOURCE).toContain('cachePolicyId: CACHING_OPTIMIZED');
     expect(SOURCE).toContain("const CACHING_OPTIMIZED = '658327ea-f89d-4fab-a63d-7e88639e58f6'");

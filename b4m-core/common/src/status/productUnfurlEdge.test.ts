@@ -20,6 +20,8 @@ describe('productUnfurlTarget', () => {
     ['Discord', 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)'],
     ['WhatsApp', 'WhatsApp/2.23.20.0'],
     ['Telegram', 'TelegramBot (like TwitterBot)'],
+    ['Microsoft Teams', 'Mozilla/5.0 (Windows NT 6.1; WOW64) SkypeUriPreview Preview/0.5'],
+    ['Mastodon', 'http.rb/5.1.1 (Mastodon/4.2.0; +https://mastodon.social/)'],
   ])('sends the %s unfurler to the stub', (_name, userAgent) => {
     expect(productUnfurlTarget('/products/example-app', userAgent)).toBe(`${UNFURL_PATH_PREFIX}example-app.html`);
   });

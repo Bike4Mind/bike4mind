@@ -13,7 +13,8 @@ export function productUnfurlTarget(uri: string, userAgent: string): string | nu
   // PUBLIC_SLUG_PATTERN in ./types.ts, inlined because the edge copy cannot import it.
   const match = /^\/products\/([a-z][a-z0-9-]{2,40})\/?$/.exec(uri);
   if (!match) return null;
-  const unfurler = /Slackbot|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot|WhatsApp|TelegramBot/i;
+  const unfurler =
+    /Slackbot|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot|WhatsApp|TelegramBot|SkypeUriPreview|Mastodon/i;
   if (!unfurler.test(userAgent)) return null;
   return '/data/v1/ecosystem/unfurl/' + match[1] + '.html';
 }
