@@ -174,7 +174,7 @@ describe('POST /api/admin/status-page/run-checks', () => {
       expect.anything(),
       expect.objectContaining({
         action: 'status.probes.manual_run',
-        details: { reason: 'run_failed', errorClass: 'PublisherDown' },
+        details: { ran: true, reason: 'run_failed', errorClass: 'PublisherDown' },
       })
     );
   });

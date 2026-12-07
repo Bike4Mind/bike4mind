@@ -160,7 +160,7 @@ export async function runChecksNow(req: StatusRequest) {
       action: 'status.probes.manual_run',
       target: STATUS_PAGE_TARGET,
       summary: 'Ran the status checks; the run failed before it finished',
-      details: { reason: 'run_failed', errorClass },
+      details: { ran: true, reason: 'run_failed', errorClass },
     });
     // The failed run keeps the manual cooldown it took with the lease, so a retry loop cannot hammer a failing publisher.
     throw new InternalServerError('The check run failed before it finished, so the public page may not have updated', {
