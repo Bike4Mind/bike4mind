@@ -183,7 +183,7 @@ const maxTimeExpired = () =>
 describe('SubjectRecordExport', () => {
   it('orders every child after its parent and skips models with no user data', () => {
     const { models } = new SubjectRecordExport(
-      { userId: new mongoose.Types.ObjectId().toString(), email: null },
+      { userId: new mongoose.Types.ObjectId().toString(), emails: [] },
       registry
     );
     expect(models).not.toContain('DsTestRelease');
@@ -195,7 +195,7 @@ describe('SubjectRecordExport', () => {
     await Team.insertMany([{ name: 'a' }, { name: 'b' }, { name: 'c' }]);
     await Note.create({ body: 'one' });
     const exporter = new SubjectRecordExport(
-      { userId: new mongoose.Types.ObjectId().toString(), email: null },
+      { userId: new mongoose.Types.ObjectId().toString(), emails: [] },
       registry
     );
 
@@ -220,7 +220,7 @@ describe('SubjectRecordExport', () => {
     const party = await Ledger.create({ partyIds: [subject], amount: 2 });
     const spy = failQueriesOn(Ledger, 'ownerId', maxTimeExpired());
     try {
-      const exporter = new SubjectRecordExport({ userId: subject.toString(), email: null }, registry);
+      const exporter = new SubjectRecordExport({ userId: subject.toString(), emails: [] }, registry);
 
       const records = json(await collect(exporter, 'DsTestLedger'));
 
@@ -238,7 +238,7 @@ describe('SubjectRecordExport', () => {
     await Note.create({ ownerId: subject, body: 'mine' });
     const spy = failQueriesOn(Note, 'ownerId', maxTimeExpired());
     try {
-      const exporter = new SubjectRecordExport({ userId: subject.toString(), email: null }, registry);
+      const exporter = new SubjectRecordExport({ userId: subject.toString(), emails: [] }, registry);
 
       expect(await collect(exporter, 'DsTestNote')).toEqual([]);
       expect(await collect(exporter, 'DsTestNoteComment')).toEqual([]);
@@ -258,7 +258,7 @@ describe('SubjectRecordExport', () => {
       new mongoose.mongo.MongoServerError({ message: 'not primary', code: 10107 })
     );
     try {
-      const exporter = new SubjectRecordExport({ userId: subject.toString(), email: null }, registry);
+      const exporter = new SubjectRecordExport({ userId: subject.toString(), emails: [] }, registry);
 
       await expect(collect(exporter, 'DsTestLedger')).rejects.toThrow('not primary');
     } finally {
@@ -273,7 +273,7 @@ describe('SubjectRecordExport', () => {
       throw new Error('connection reset');
     }) as unknown as typeof Ledger.find);
     try {
-      const exporter = new SubjectRecordExport({ userId: subject.toString(), email: null }, registry);
+      const exporter = new SubjectRecordExport({ userId: subject.toString(), emails: [] }, registry);
 
       await expect(collect(exporter, 'DsTestLedger')).rejects.toThrow('connection reset');
     } finally {
@@ -284,7 +284,7 @@ describe('SubjectRecordExport', () => {
   it('exports a document matched by several references once', async () => {
     const subject = new mongoose.Types.ObjectId();
     await Ledger.create({ ownerId: subject, partyIds: [subject], adminId: subject });
-    const exporter = new SubjectRecordExport({ userId: subject.toString(), email: null }, registry);
+    const exporter = new SubjectRecordExport({ userId: subject.toString(), emails: [] }, registry);
 
     expect(await collect(exporter, 'DsTestLedger')).toHaveLength(1);
   });
@@ -330,7 +330,7 @@ describe('SubjectRecordExport', () => {
     const query = await AccessQuery.create({ _id: access._id, text: 'what I searched' });
     await Access.create({ _id: new mongoose.Types.ObjectId(), viewerId: other._id });
 
-    const exporter = new SubjectRecordExport({ userId: subject.id, email: 'me@example.com' }, registry);
+    const exporter = new SubjectRecordExport({ userId: subject.id, emails: ['me@example.com'] }, registry);
     const records = json(await exportAll(exporter));
 
     expect(records.DsTestPerson).toEqual([
@@ -374,7 +374,7 @@ describe('SubjectRecordExport', () => {
     });
     await Ledger.create({ ownerId: other, adminId: third, adminName: 'Them', amount: 11 });
 
-    const exporter = new SubjectRecordExport({ userId: me.toString(), email: null }, registry);
+    const exporter = new SubjectRecordExport({ userId: me.toString(), emails: [] }, registry);
     const records = json(await collect(exporter, 'DsTestLedger'));
     const byId = (id: unknown) => records.find((record: ExportedRecord) => record._id === String(id));
 
@@ -403,7 +403,7 @@ describe('SubjectRecordExport', () => {
     const byMe = await AuthAudit.create({ userId: me, actorUserId: me, actorIp: '10.0.0.3', userAgent: 'mine' });
     const asActor = await AuthAudit.create({ userId: admin, actorUserId: me, actorIp: '10.0.0.4', userAgent: 'mine' });
 
-    const exporter = new SubjectRecordExport({ userId: me.toString(), email: null }, registry);
+    const exporter = new SubjectRecordExport({ userId: me.toString(), emails: [] }, registry);
     const records = json(await collect(exporter, 'DsTestAuthAudit'));
     const byId = (id: unknown) => records.find((record: ExportedRecord) => record._id === String(id));
 
@@ -431,7 +431,7 @@ describe('SubjectRecordExport', () => {
     const normal = await Session.create({ userId: me, device: { ip: '10.0.0.5' } });
     const impersonated = await Session.create({ userId: me, impersonatedBy: admin, device: { ip: '10.0.0.6' } });
 
-    const exporter = new SubjectRecordExport({ userId: me.toString(), email: null }, registry);
+    const exporter = new SubjectRecordExport({ userId: me.toString(), emails: [] }, registry);
     const records = json(await collect(exporter, 'DsTestSession'));
     const byId = (id: unknown) => records.find((record: ExportedRecord) => record._id === String(id));
 
@@ -444,7 +444,7 @@ describe('SubjectRecordExport', () => {
     const team = await Team.create({ name: 't', inviteEmails: ['ada@example.com', 'bob@example.com'] });
 
     const exporter = new SubjectRecordExport(
-      { userId: new mongoose.Types.ObjectId().toString(), email: 'Ada@Example.com' },
+      { userId: new mongoose.Types.ObjectId().toString(), emails: ['Ada@Example.com'] },
       registry
     );
     expect(json(await collect(exporter, 'DsTestTeam'))).toEqual([{ _id: team.id, inviteEmails: ['ada@example.com'] }]);
@@ -454,13 +454,13 @@ describe('SubjectRecordExport', () => {
     const subject = await Person.create({});
     await Team.create({ name: 't', inviteEmails: [''] });
 
-    const exporter = new SubjectRecordExport({ userId: subject.id, email: null }, registry);
+    const exporter = new SubjectRecordExport({ userId: subject.id, emails: [] }, registry);
     expect(await collect(exporter, 'DsTestTeam')).toEqual([]);
   });
 
   it('refuses a child before its parent has been read in full', async () => {
     const exporter = new SubjectRecordExport(
-      { userId: new mongoose.Types.ObjectId().toString(), email: null },
+      { userId: new mongoose.Types.ObjectId().toString(), emails: [] },
       registry
     );
     await expect(collect(exporter, 'DsTestNoteComment')).rejects.toThrow(/parent "DsTestNote" exported first/);
@@ -469,7 +469,7 @@ describe('SubjectRecordExport', () => {
   it('fails a reference to a path the schema does not declare instead of matching every document', async () => {
     await Undeclared.create({ ownerId: new mongoose.Types.ObjectId() });
     const exporter = new SubjectRecordExport(
-      { userId: new mongoose.Types.ObjectId().toString(), email: null },
+      { userId: new mongoose.Types.ObjectId().toString(), emails: [] },
       {
         DsTestUndeclared: {
           kind: 'holder',
@@ -483,7 +483,7 @@ describe('SubjectRecordExport', () => {
   it('does not export a select:false path; only an erasure read opts in to it', async () => {
     const ownerId = new mongoose.Types.ObjectId();
     await HiddenField.create({ ownerId, label: 'kept', internalLease: { jobId: 'job-1' } });
-    const subject = { userId: ownerId.toString(), email: null };
+    const subject = { userId: ownerId.toString(), emails: [] };
     const exporter = new SubjectRecordExport(subject, {
       DsTestHiddenField: {
         kind: 'holder',

@@ -494,6 +494,8 @@ export interface IUser extends ICreditHolder {
   username: string;
   name: string;
   email: string | null;
+  /** Addresses the account has changed away from, normalised; erased with the account. */
+  previousEmails?: string[];
   password: string | null;
   /**
    * Whether `password` is a real, user-known credential usable for authentication

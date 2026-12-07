@@ -99,6 +99,7 @@ import { WeeklyInsightsGenerator } from '../../../../packages/scripts/generateWe
 
 import { SubjectRecordExport } from '@bike4mind/server-utils/dataSubject/subjectRecordExport';
 import { SubjectErasureExecutor } from '@bike4mind/server-utils/dataSubject/subjectErasureExecutor';
+import { accountDataSubject } from '@bike4mind/server-utils/dataSubject/dataSubject';
 import {
   admitActivityReportSubjects,
   releaseActivityReportSubjects,
@@ -452,7 +453,11 @@ describe('activity reports native accounting and delivery', () => {
   });
   it('joins a slow generated receipt outside the provider timer with the actual cache and journal', async () => {
     const actualSetTimeout = globalThis.setTimeout;
-    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((callback, timeout, ...args) =>
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation((<TimerArguments extends unknown[]>(
+      callback: (...args: TimerArguments) => void,
+      timeout?: number,
+      ...args: TimerArguments
+    ) =>
       actualSetTimeout(
         callback,
         typeof timeout === 'number' && timeout >= 119_000 && timeout <= 120_000 ? 5 : timeout,
@@ -597,7 +602,7 @@ async function eraseReportSubject(userId: string) {
     { $set: { 'deletion.purgeStartedAt': new Date() } }
   );
   await purgeActivityReportAdmissions(userId);
-  await new SubjectErasureExecutor({ userId, email: null }, async () => {}, privacyRegistry).run();
+  await new SubjectErasureExecutor(accountDataSubject({ id: userId }), async () => {}, privacyRegistry).run();
 }
 
 describe('subject-aware activity report retention', () => {
@@ -755,9 +760,9 @@ describe('subject-aware activity report retention', () => {
     for (const name of Object.keys(BEFORE_ERASURE_HOOKS))
       if (name !== 'purgeActivityReportAdmissions') vi.spyOn(BEFORE_ERASURE_HOOKS, name).mockResolvedValue(undefined);
     vi.spyOn(ActivityInsightsReport.collection, 'deleteMany').mockRejectedValueOnce(new Error('cleanup unavailable'));
-    await expect(erasureRegistry.erase({ userId: bob, email: null }, async () => {}, 'beforeDelete')).rejects.toThrow(
-      'cleanup unavailable'
-    );
+    await expect(
+      erasureRegistry.erase(accountDataSubject({ id: bob }), async () => {}, 'beforeDelete')
+    ).rejects.toThrow('cleanup unavailable');
     const user = await User.collection.findOne({ _id: new mongoose.Types.ObjectId(bob) });
     expect(user?.deletion?.purgeStartedAt).toBeInstanceOf(Date);
     expect(user?.activityInsightsReportAdmissions).toEqual([stored.reportId]);
@@ -817,7 +822,7 @@ describe('subject-aware activity report retention', () => {
     await run();
     const exported = [];
     for await (const record of new SubjectRecordExport(
-      { userId: alice, email: 'alice@example.test' },
+      accountDataSubject({ id: alice, email: 'alice@example.test' }),
       privacyRegistry
     ).records('ActivityInsightsReport'))
       exported.push(record);
