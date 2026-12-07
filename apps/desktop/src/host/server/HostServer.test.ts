@@ -125,6 +125,24 @@ function fakeRuntime(eventLog = new SessionEventLog({ epoch: 'epoch-1' })) {
       },
     ]),
     hasHistory: true,
+    listBackgroundProcesses: vi.fn((sessionId: string) => [
+      { id: 'p1', sessionId, command: 'pnpm dev', cwd: '/repo', status: 'running', startedAt: 't' },
+    ]),
+    readBackgroundOutput: vi.fn((sessionId: string, processId: string, cursor?: number) =>
+      processId === 'p9'
+        ? null
+        : {
+            info: { id: processId, sessionId, status: 'running' },
+            text: cursor === undefined ? 'tail' : 'more',
+            cursor: 12,
+            missed: 0,
+          }
+    ),
+    moveToBackground: vi.fn((sessionId: string, callId: string) =>
+      callId === 'gone'
+        ? { ok: false as const, message: 'That command is no longer running.' }
+        : { ok: true as const, process: { id: 'p2', sessionId, status: 'running' } }
+    ),
     historyState: vi.fn(() => ({ entries: 7 })),
     clearHistory: vi.fn(() => ({ entries: 0 })),
     queuedMessages: vi.fn(async (sessionId: string) => [{ id: 'q1', sessionId }]),
@@ -162,6 +180,7 @@ function serve(runtime = fakeRuntime()) {
     taskDecisions: () => undefined,
     loopChanged: () => undefined,
     historyChanged: () => undefined,
+    backgroundChanged: () => undefined,
   });
   const client = () => {
     const received: HostNotification[] = [];
@@ -204,6 +223,9 @@ describe('HostServer', () => {
     ['request/respond', { kind: 'approval', requestId: 'r1' }],
     ['request/respond', { kind: 'taskDecision', requestId: 'r1', answer: { decision: 'once' } }],
     ['background/stop', { sessionId: 's1' }],
+    ['background/list', { sessionId: 's1', extra: 1 }],
+    ['background/read', { sessionId: 's1', processId: 'p1', cursor: -1 }],
+    ['background/moveToBackground', { sessionId: 's1' }],
     ['fs/browse', { path: 3 }],
     ['fs/createDirectory', { parent: '/home/dev' }],
     ['fs/createDirectory', { parent: '/home/dev', name: '' }],
@@ -636,6 +658,59 @@ describe('HostServer', () => {
     });
     expect(hostErrorData.processNotFound.safeParse(error.data).success).toBe(true);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  describe('background processes', () => {
+    it('lists a session\'s processes and reads their output by cursor', async () => {
+      const { call } = serve().client();
+      expect(resultOf(await call('background/list', { sessionId: 's1' }))).toMatchObject({
+        processes: [{ id: 'p1', sessionId: 's1' }],
+      });
+      expect(resultOf(await call('background/read', { sessionId: 's1', processId: 'p1' }))).toMatchObject({
+        text: 'tail',
+        cursor: 12,
+      });
+      expect(resultOf(await call('background/read', { sessionId: 's1', processId: 'p1', cursor: 4 }))).toMatchObject({
+        text: 'more',
+      });
+    });
+
+    it('answers a read of an unknown process with processNotFound', async () => {
+      const error = errorOf(await serve().client().call('background/read', { sessionId: 's1', processId: 'p9' }));
+      expect(error).toMatchObject({
+        code: HOST_ERROR_CODES.processNotFound,
+        data: { sessionId: 's1', processId: 'p9' },
+      });
+      expect(hostErrorData.processNotFound.safeParse(error.data).success).toBe(true);
+    });
+
+    it('moves a foreground command, and returns a refusal as a result', async () => {
+      const { call } = serve().client();
+      expect(resultOf(await call('background/moveToBackground', { sessionId: 's1', callId: 'c1' }))).toMatchObject({
+        ok: true,
+        process: { id: 'p2' },
+      });
+      expect(resultOf(await call('background/moveToBackground', { sessionId: 's1', callId: 'gone' }))).toEqual({
+        ok: false,
+        message: 'That command is no longer running.',
+      });
+    });
+
+    it('tells every connection the session\'s list as it now stands', () => {
+      const { client, sink } = serve();
+      const first = client();
+      const second = client();
+      sink.backgroundChanged?.('s1');
+      for (const { received } of [first, second]) {
+        expect(received).toEqual([
+          {
+            jsonrpc: '2.0',
+            method: 'background/changed',
+            params: { sessionId: 's1', processes: [expect.objectContaining({ id: 'p1' })] },
+          },
+        ]);
+      }
+    });
   });
 
   it('browses a directory, and answers one it cannot read with pathUnavailable', async () => {
