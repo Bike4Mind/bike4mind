@@ -71,6 +71,7 @@ import {
 } from '@bike4mind/llm-adapters';
 import {
   ADAPTIVE_THINKING_MAX_TOKENS_FLOOR,
+  ADMIN_ASSISTANT_SURFACE,
   ADMIN_ASSISTANT_TOOL_NAMES,
   CALLABLE_FUNCTIONS_PROMPT_NOTE,
   ChatModels,
@@ -3679,8 +3680,8 @@ describe('ChatCompletionProcess', () => {
         mockDb.users = { ...mockDb.users, incrementCredits };
         holdAgainst(fields, 'owner-id');
 
-        const first = service.releaseReservedCredits('q1', mockLogger);
-        const second = service.releaseReservedCredits('q1', mockLogger);
+        const first = service.releaseReservedCredits('q1', mockLogger, 'abandoned');
+        const second = service.releaseReservedCredits('q1', mockLogger, 'abandoned');
         release({ id: 'owner-id', currentCredits: 50 });
         await Promise.all([first, second]);
 
@@ -3692,7 +3693,7 @@ describe('ChatCompletionProcess', () => {
         const incrementCredits = vi.fn();
         mockDb.users = { ...mockDb.users, incrementCredits };
 
-        await service.releaseReservedCredits('q1', mockLogger);
+        await service.releaseReservedCredits('q1', mockLogger, 'abandoned');
 
         expect(incrementCredits).not.toHaveBeenCalled();
       });
@@ -3708,7 +3709,7 @@ describe('ChatCompletionProcess', () => {
         mockDb.users = { ...mockDb.users, incrementCredits };
         holdAgainst(fields, 'owner-id');
 
-        await service.releaseReservedCredits('q1', mockLogger);
+        await service.releaseReservedCredits('q1', mockLogger, 'abandoned');
 
         expect(incrementCredits).toHaveBeenCalledWith('owner-id', 50);
         expect(fields.reservedCreditHolder?.currentCredits).toBe(60);
@@ -3732,9 +3733,9 @@ describe('ChatCompletionProcess', () => {
         mockDb.users = { ...mockDb.users, incrementCredits };
         holdAgainst(fields, 'owner-id');
 
-        await expect(service.releaseReservedCredits('q1', mockLogger)).resolves.toBeUndefined();
+        await expect(service.releaseReservedCredits('q1', mockLogger, 'abandoned')).resolves.toBeUndefined();
         // The claim zeroed the counter even though the write failed, so a retry cannot double-refund.
-        await service.releaseReservedCredits('q1', mockLogger);
+        await service.releaseReservedCredits('q1', mockLogger, 'abandoned');
 
         expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining('CRITICAL'), expect.anything());
         expect(incrementCredits).toHaveBeenCalledTimes(1);
@@ -3749,7 +3750,7 @@ describe('ChatCompletionProcess', () => {
         mockDb.users = { ...mockDb.users, incrementCredits: vi.fn().mockRejectedValue(new Error('db down')) };
         holdAgainst(fields, 'owner-id');
 
-        await service.releaseReservedCredits('q1', mockLogger);
+        await service.releaseReservedCredits('q1', mockLogger, 'abandoned');
 
         expect(fields.reservedCreditHolder?.currentCredits).toBe(10);
       });
@@ -6170,7 +6171,7 @@ describe('ChatCompletionProcess', () => {
       let calls = 0;
       mockDb.organizations.incrementCredits = vi.fn().mockImplementation(async () => {
         calls++;
-        if (calls === 2) await service.releaseReservedCredits('quest1', mockLogger);
+        if (calls === 2) await service.releaseReservedCredits('quest1', mockLogger, 'abandoned');
         return { id: 'org1', currentCredits: 50_000 };
       });
 
@@ -6205,7 +6206,7 @@ describe('ChatCompletionProcess', () => {
       const { complete } = reservationOrgSetup();
       complete.mockImplementation(async (_model: string, _messages: unknown, _opts: unknown, cb: any) => {
         await cb(['x'], { inputTokens: 10, outputTokens: 1000 });
-        await service.releaseReservedCredits('quest1', mockLogger);
+        await service.releaseReservedCredits('quest1', mockLogger, 'abandoned');
         throw abortError();
       });
       fundedOrg();
@@ -7929,6 +7930,171 @@ describe('ChatCompletionProcess', () => {
       expect(usageEventsRecord).toHaveBeenCalledWith(
         expect.objectContaining({ model: ChatModels.GPT4, status: 'refusal' })
       );
+    });
+
+    // An admin on their own admin assistant session runs on the platform's budget plan (chatPayer.ts
+    // platformPayer) instead of their own credits; the plan's model replaces the requested one.
+    describe('admin assistant platform payer', () => {
+      const arrangePlatformPlan = () => {
+        const hold = {
+          refused: false as const,
+          holdUsd: 5,
+          settle: vi.fn().mockResolvedValue(undefined),
+          release: vi.fn().mockResolvedValue(undefined),
+          abandon: vi.fn().mockResolvedValue(undefined),
+        };
+        const plan = { model: ChatModels.GPT4, reserve: vi.fn().mockResolvedValue(hold) };
+        const open = vi.fn().mockResolvedValue(plan);
+        (service as unknown as { adminAssistantBudget: unknown }).adminAssistantBudget = { open };
+        (service as unknown as { user: unknown }).user = { ...mockUser, isAdmin: true };
+        mockSession.surface = ADMIN_ASSISTANT_SURFACE;
+        mockSession.userId = 'user1';
+        return { hold, plan, open };
+      };
+      const platformBody = (extra: Record<string, unknown> = {}) => ({
+        ...startQuestParams,
+        params: { ...startQuestParams.params, model: ChatModels.GPT4_1 },
+        tools: [],
+        projectId: undefined,
+        organizationId: undefined,
+        ...extra,
+      });
+      type StreamCallback = (texts: string[], info?: { inputTokens: number; outputTokens: number }) => Promise<void>;
+      const toolBilling = () =>
+        service as unknown as { toolCreditsMap: Map<string, number[]>; toolCreditModels: Set<string> };
+      const answers = async (_m: unknown, _ms: unknown, _o: unknown, cb: StreamCallback) => {
+        await cb(['Hello'], { inputTokens: 100, outputTokens: 50 });
+      };
+
+      it('runs on the plan model without reserving the platform budget when enforceCredits is off', async () => {
+        arrangeUsageEventScenario({ enforceCredits: false, primaryComplete: answers });
+        const { hold, plan, open } = arrangePlatformPlan();
+
+        await service.process({ body: platformBody(), logger: mockLogger });
+
+        expect(open).toHaveBeenCalledWith({ userId: 'user1' });
+        expect(plan.reserve).not.toHaveBeenCalled();
+        expect(hold.settle).not.toHaveBeenCalled();
+        expect(mockedGetLlmByModel.mock.calls[0][1]).toEqual(
+          expect.objectContaining({ modelInfo: expect.objectContaining({ id: ChatModels.GPT4 }) })
+        );
+      });
+
+      it('reserves the platform budget and settles the turn on the hold when enforceCredits is on', async () => {
+        const { usageEventsRecord } = arrangeUsageEventScenario({ enforceCredits: true, primaryComplete: answers });
+        const { hold, plan } = arrangePlatformPlan();
+
+        await service.process({ body: platformBody(), logger: mockLogger });
+
+        expect(plan.reserve).toHaveBeenCalledTimes(1);
+        expect(hold.settle).toHaveBeenCalledTimes(1);
+        expect(hold.settle).toHaveBeenCalledWith(
+          expect.objectContaining({ model: ChatModels.GPT4, costUsd: expect.any(Number), questId: 'quest1' })
+        );
+        expect(hold.release).not.toHaveBeenCalled();
+        expect(hold.abandon).not.toHaveBeenCalled();
+        expect(mockDb.users.incrementCredits).not.toHaveBeenCalled();
+        expect(usageEventsRecord).toHaveBeenCalledWith(expect.objectContaining({ model: ChatModels.GPT4 }));
+      });
+
+      it('labels the reply with the configured model and the 0 credits the admin was charged', async () => {
+        arrangeUsageEventScenario({ enforceCredits: true, primaryComplete: answers });
+        arrangePlatformPlan();
+        // What ChatCompletionInvoke stamps for the client's pick, before the platform override.
+        mockQuest.promptMeta.model = { name: ChatModels.GPT4_1, backend: ModelBackend.OpenAI };
+
+        await service.process({ body: platformBody(), logger: mockLogger });
+
+        expect(mockQuest.promptMeta.model.name).toBe(ChatModels.GPT4);
+        expect(mockQuest.promptMeta.redirectedFrom).toBeUndefined();
+        expect(mockQuest.creditsUsed).toBe(0);
+      });
+
+      const failingPrimary = async () => {
+        throw new Error('Model overloaded');
+      };
+
+      it("ignores the client's fallback model on a platform-paid turn", async () => {
+        arrangeUsageEventScenario({ enforceCredits: true, primaryComplete: failingPrimary });
+        arrangePlatformPlan();
+
+        await service.process({ body: platformBody({ fallbackModel: ChatModels.GPT4_1 }), logger: mockLogger });
+
+        expect(mockedGetLlmWithFallback).toHaveBeenCalled();
+        expect(mockedGetLlmWithFallback.mock.calls[0][1]).toBeUndefined();
+      });
+
+      it("passes the client's fallback model through on a user-paid turn", async () => {
+        arrangeUsageEventScenario({ enforceCredits: true, primaryComplete: failingPrimary });
+
+        await service.process({
+          body: { ...platformBody({ fallbackModel: ChatModels.GPT4_1 }), params: startQuestParams.params },
+          logger: mockLogger,
+        });
+
+        expect(mockedGetLlmWithFallback.mock.calls[0][1]).toBe(ChatModels.GPT4_1);
+      });
+
+      // The abort settlement records tool usage before the text row, and the platform payer records a
+      // zero-credit text row, so the hold settles once with the tool charges in its cost.
+      it("settles a thrown abort's reserved tool charges on the platform hold", async () => {
+        const { complete } = reservationOrgSetup();
+        complete.mockImplementation(async () => {
+          toolBilling().toolCreditsMap.set('image_generation', [300, 200]);
+          toolBilling().toolCreditModels.add('image-model');
+          throw abortError();
+        });
+        fundedOrg();
+        mockQuest.sessionId = 'session1';
+        const { hold, plan } = arrangePlatformPlan();
+
+        await service.process({ body: platformBody({ params: reservationBody().params }), logger: mockLogger });
+
+        expect(plan.reserve).toHaveBeenCalledTimes(1);
+        expect(hold.settle).toHaveBeenCalledTimes(1);
+        expect(hold.settle.mock.calls[0][0].costUsd).toBeCloseTo(500 / CREDITS_PER_USD_COST, 10);
+        expect(hold.release).not.toHaveBeenCalled();
+        expect(hold.abandon).not.toHaveBeenCalled();
+      });
+
+      it('abandons, rather than releases, the platform hold of a turn given up as stuck', async () => {
+        const { complete } = reservationOrgSetup();
+        complete.mockImplementation(async (_model: string, _messages: unknown, _opts: unknown, cb: StreamCallback) => {
+          await cb(['x'], { inputTokens: 10, outputTokens: 1000 });
+          await service.releaseReservedCredits('quest1', mockLogger, 'abandoned');
+          throw abortError();
+        });
+        fundedOrg();
+        mockQuest.sessionId = 'session1';
+        const { hold } = arrangePlatformPlan();
+
+        await service.process({ body: platformBody({ params: reservationBody().params }), logger: mockLogger });
+
+        expect(hold.abandon).toHaveBeenCalledTimes(1);
+        expect(hold.release).not.toHaveBeenCalled();
+        expect(hold.settle).not.toHaveBeenCalled();
+      });
+
+      it('releases the platform hold of a turn that throws before any provider call', async () => {
+        const { complete } = reservationOrgSetup();
+        fundedOrg();
+        mockQuest.sessionId = 'session1';
+        const { hold, plan } = arrangePlatformPlan();
+        vi.spyOn(service, 'resolveThinkingVisibility').mockImplementation(async () => {
+          if (plan.reserve.mock.calls.length > 0) throw new Error('settings unavailable');
+          return 'none' as never;
+        });
+
+        await expect(
+          service.process({ body: platformBody({ params: reservationBody().params }), logger: mockLogger })
+        ).rejects.toThrow('settings unavailable');
+
+        expect(plan.reserve).toHaveBeenCalledTimes(1);
+        expect(complete).not.toHaveBeenCalled();
+        expect(hold.release).toHaveBeenCalledTimes(1);
+        expect(hold.abandon).not.toHaveBeenCalled();
+        expect(hold.settle).not.toHaveBeenCalled();
+      });
     });
 
     // A personal turn that costs more than its hold plus the balance behind it is charged in full:

@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ISessionDocument } from '@bike4mind/common';
 import { useChatInput } from '@client/app/hooks/useChatInput';
+import { useSmartToolMemory } from '@client/app/components/Session/hooks/smartToolMemory';
 
 /**
  * Single source of truth for migrating React Query cache entries from the
@@ -81,6 +82,7 @@ export function useSessionCacheMigration(): UseSessionCacheMigrationReturn {
       chatInput.clearDraft(tmpId);
       const launch = chatInput.programmaticLaunch;
       if (launch?.sessionId === tmpId) chatInput.setProgrammaticLaunch({ ...launch, sessionId: realId });
+      useSmartToolMemory.getState().migrate(tmpId, realId);
     },
     [queryClient]
   );
@@ -89,6 +91,7 @@ export function useSessionCacheMigration(): UseSessionCacheMigrationReturn {
     (tmpId: string) => {
       queryClient.removeQueries({ queryKey: ['sessions', tmpId] });
       queryClient.removeQueries({ queryKey: ['quests', 'session', tmpId] });
+      useSmartToolMemory.getState().forget(tmpId);
     },
     [queryClient]
   );
