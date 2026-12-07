@@ -23,11 +23,11 @@ export const SILENCE_TURN_TIMEOUT_SECONDS = 10;
  *     agent cutting in on a half-finished sentence and answering a partial).
  *   - `normal`: ElevenLabs' balanced default.
  *   - `eager`: responds at the earliest pause; snappiest but most likely to clip.
- * Defaults to `patient` for B4M voice agents since voice users frequently pause
- * mid-sentence; admins can change it per agent.
+ * Defaults to `normal`: `patient` measured 0.2-0.3 s slower to answer on every turn. A request sent
+ * on a mid-sentence pause is cancelled by ElevenLabs once the caller goes on; admins can change it per agent.
  */
 export type TurnEagerness = 'patient' | 'normal' | 'eager';
-export const DEFAULT_TURN_EAGERNESS: TurnEagerness = 'patient';
+export const DEFAULT_TURN_EAGERNESS: TurnEagerness = 'normal';
 
 /**
  * ElevenLabs `conversation_config.agent.prompt.cascade_timeout_seconds` -
@@ -83,7 +83,7 @@ export interface CreateElevenLabsAgentInput {
   customLlmUrl: string;
   /** Optional override language (BCP-47). Defaults to 'en'. */
   language?: string;
-  /** Turn-taking eagerness. Defaults to DEFAULT_TURN_EAGERNESS ('patient'). */
+  /** Turn-taking eagerness. Defaults to DEFAULT_TURN_EAGERNESS ('normal'). */
   turnEagerness?: TurnEagerness;
   /** Seconds of user silence before the agent re-engages. Defaults to SILENCE_TURN_TIMEOUT_SECONDS. */
   turnTimeoutSeconds?: number;
