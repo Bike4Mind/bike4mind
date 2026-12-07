@@ -23,19 +23,19 @@ import { ISessionDocument, ISessionFavoriteItem, InviteType, type WorkspaceSurfa
 import { AUTO_TITLE_PENDING_WINDOW_MS, formatSessionTitle, getPendingTitleLabel } from '@client/app/utils/sessionTitle';
 import CloseIcon from '@mui/icons-material/Close';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import ContentCopyIcon from '@mui/icons-material/ContentCopyOutlined';
 import DownloadIcon from '@mui/icons-material/Download';
-import EditIcon from '@mui/icons-material/Edit';
+import EditIcon from '@mui/icons-material/EditOutlined';
 import GridOnIcon from '@mui/icons-material/GridOn';
 import ArticleIcon from '@mui/icons-material/Article';
 import HtmlIcon from '@mui/icons-material/Html';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
-import FolderCopyIcon from '@mui/icons-material/FolderCopy';
+import FolderCopyIcon from '@mui/icons-material/FolderCopyOutlined';
 import DriveFileMoveOutlinedIcon from '@mui/icons-material/DriveFileMoveOutlined';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import CompareArrowsIcon from '@mui/icons-material/CompareArrows';
-import MagnifyingGlassIcon from '@mui/icons-material/ManageSearch';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import GearIcon from '@mui/icons-material/Settings';
@@ -49,7 +49,6 @@ import {
   Checkbox,
   Chip,
   CircularProgress,
-  Divider,
   Dropdown,
   IconButton,
   Menu,
@@ -68,7 +67,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useSessions } from '@client/app/contexts/SessionsContext';
 import ConfirmActionModal from '@client/app/components/ConfirmActionModal';
 import { useProjectAddToModal } from '@client/app/components/Project/ProjectAddToModal';
-import FolderPlusIcon from '@mui/icons-material/CreateNewFolder';
+import FolderPlusIcon from '@mui/icons-material/CreateNewFolderOutlined';
 import { useTranslation } from 'react-i18next';
 import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
 import useToggle from '@client/app/hooks/useToggle';
@@ -96,6 +95,7 @@ const MENU_MODIFIERS = [
 ];
 
 const MENU_SX = {
+  '--Icon-fontSize': '18px',
   zIndex: 1400,
   borderRadius: '10px',
   maxHeight: `calc(100vh - ${2 * MENU_VIEWPORT_PADDING_PX}px)`,
@@ -485,15 +485,6 @@ const SessionSidenavItem: FC<{
           )}
         </MenuItem>
       )}
-      <MenuItem id="add-project" onClick={handleAddProjectModalOpen} className="sidenav-item-menuitem-addproject">
-        <FolderPlusIcon /> {t('projects.add_to_project')}
-      </MenuItem>
-      {canShare && (
-        <MenuItem onClick={handleShareClick} className="sidenav-item-menuitem-share">
-          <CompareArrowsIcon /> {t('share')}
-        </MenuItem>
-      )}
-      <Divider sx={{ my: 1 }} />
       {canUpdate && (
         <MenuSubmenu
           label={t('rename')}
@@ -517,11 +508,6 @@ const SessionSidenavItem: FC<{
           </MenuItem>
         </MenuSubmenu>
       )}
-      {workspaceMenuItems}
-      <Divider sx={{ my: 1 }} />
-      <MenuItem onClick={handleCopyAsMarkdown} className="sidenav-item-menuitem-copy-markdown">
-        <ContentCopyIcon /> Copy as Markdown
-      </MenuItem>
       {exportMenuItems}
       {isFeatureEnabled('EnableDataLakes') && (
         <MenuItem
@@ -533,7 +519,18 @@ const SessionSidenavItem: FC<{
           <DataLakeIcon /> Send to {DATA_LAKE}
         </MenuItem>
       )}
-      <Divider sx={{ my: 1 }} />
+      <MenuItem id="add-project" onClick={handleAddProjectModalOpen} className="sidenav-item-menuitem-addproject">
+        <FolderPlusIcon /> {t('projects.add_to_project')}
+      </MenuItem>
+      {canShare && (
+        <MenuItem onClick={handleShareClick} className="sidenav-item-menuitem-share">
+          <CompareArrowsIcon /> {t('share')}
+        </MenuItem>
+      )}
+      <MenuItem onClick={handleCopyAsMarkdown} className="sidenav-item-menuitem-copy-markdown">
+        <ContentCopyIcon /> Copy as Markdown
+      </MenuItem>
+      {workspaceMenuItems}
       {canUpdate && (
         <MenuSubmenu
           label="AI tools"
@@ -579,21 +576,18 @@ const SessionSidenavItem: FC<{
         className="sidenav-item-menuitem-viewinfo"
         data-testid="sidenav-item-menuitem-viewinfo"
       >
-        <MagnifyingGlassIcon /> {t('notebooks.view_info')}
+        <InfoOutlinedIcon /> {t('notebooks.view_info')}
       </MenuItem>
       {canDelete && (
-        <>
-          <Divider sx={{ my: 1 }} />
-          <MenuItem
-            onClick={handleOpenDeleteModal}
-            color="danger"
-            className="sidenav-item-menuitem-delete"
-            data-testid="sidenav-item-menuitem-delete"
-          >
-            <DeleteOutline />
-            {t('notebooks.delete')}
-          </MenuItem>
-        </>
+        <MenuItem
+          onClick={handleOpenDeleteModal}
+          color="danger"
+          className="sidenav-item-menuitem-delete"
+          data-testid="sidenav-item-menuitem-delete"
+        >
+          <DeleteOutline />
+          {t('notebooks.delete')}
+        </MenuItem>
       )}
     </>
   );
