@@ -2483,7 +2483,7 @@ export interface paths {
     put?: never;
     /**
      * Republish an artifact
-     * @description Replaces the page's content with the artifact's current version. The address, visibility and access gate stay as they are, and earlier versions of the page are kept.
+     * @description Replaces the page's content with the artifact's current version. The address, visibility and access gate stay as they are, and earlier versions of the page are kept. An artifact can have more than one page: pass `public_id` to refresh that one, or omit it to refresh your newest page for the artifact.
      */
     post: operations['republishArtifact'];
     delete?: never;
@@ -15316,6 +15316,8 @@ export interface components {
       }[];
       /** @description The `index.html` SHA-256 of the version this republish was built on. Upload and finalize answer 409 when the current `index.html` differs. It pins `index.html` only: a re-uploaded file under an unchanged `index.html` is last-writer-wins unless it is listed in `keep`. */
       base_sha256_index?: string;
+      /** @description Publish a new page only: upload and finalize answer 409 `slug_taken` when a live page already has this address, whoever owns it. Not with `keep` or `base_sha256_index`. */
+      create_only?: boolean;
     };
     /**
      * @example {
@@ -45443,7 +45445,10 @@ export interface operations {
   };
   republishArtifact: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description The page to refresh, one of your pages for this artifact. Omitted: your newest page for it. */
+        public_id?: string;
+      };
       header?: never;
       path: {
         id: string;
@@ -45555,7 +45560,7 @@ export interface operations {
           'application/json': components['schemas']['republishArtifactResponse403'];
         };
       };
-      /** @description No artifact with that id is yours to publish. Only the owner can publish, so one shared with you, a public one, a deleted one and one that does not exist are all reported as 404. Also returned when the artifact has no published page to refresh. */
+      /** @description No artifact with that id is yours to publish. Only the owner can publish, so one shared with you, a public one, a deleted one and one that does not exist are all reported as 404. Also returned when the artifact has no published page to refresh, or `public_id` is not one of your pages for this artifact. */
       404: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -45814,7 +45819,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The slug is published by another user, `base_sha256_index` is not the current `index.html` SHA-256 or the page does not exist (`base_version_mismatch`), or a `file_id` is still being scanned (`file_source_not_ready`). The base pins `index.html` only: a re-uploaded file under an unchanged `index.html` is last-writer-wins unless it is listed in `keep`. */
+      /** @description The slug is published by another user, `base_sha256_index` is not the current `index.html` SHA-256 or the page does not exist (`base_version_mismatch`), `create_only` is set and a page already has the address (`slug_taken`), or a `file_id` is still being scanned (`file_source_not_ready`). The base pins `index.html` only: a re-uploaded file under an unchanged `index.html` is last-writer-wins unless it is listed in `keep`. */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -46059,7 +46064,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The slug was published by another request, the current `index.html` SHA-256 is no longer `base_sha256_index` or the page no longer exists (`base_version_mismatch`; start a new upload from the current version), or a `file_id` is still being scanned (`file_source_not_ready`). */
+      /** @description The slug was published by another request, the current `index.html` SHA-256 is no longer `base_sha256_index` or the page no longer exists (`base_version_mismatch`; start a new upload from the current version), the draft is `create_only` and a page now has the address (`slug_taken`), or a `file_id` is still being scanned (`file_source_not_ready`). */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

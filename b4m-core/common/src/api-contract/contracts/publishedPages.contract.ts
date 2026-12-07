@@ -184,7 +184,8 @@ export const createPublishedPageUploadContract = defineEndpoint({
     409: {
       description:
         'The slug is published by another user, `base_sha256_index` is not the current `index.html` SHA-256 or the page ' +
-        'does not exist (`base_version_mismatch`), or a `file_id` is still being scanned (`file_source_not_ready`). The ' +
+        'does not exist (`base_version_mismatch`), `create_only` is set and a page already has the address (`slug_taken`), ' +
+        'or a `file_id` is still being scanned (`file_source_not_ready`). The ' +
         'base pins `index.html` only: a re-uploaded file under an unchanged `index.html` is last-writer-wins unless it is ' +
         'listed in `keep`.',
       schema: ApiErrorSchema,
@@ -238,7 +239,8 @@ export const finalizePublishedPageContract = defineEndpoint({
     409: {
       description:
         'The slug was published by another request, the current `index.html` SHA-256 is no longer `base_sha256_index` ' +
-        'or the page no longer exists (`base_version_mismatch`; start a new upload from the current version), or a ' +
+        'or the page no longer exists (`base_version_mismatch`; start a new upload from the current version), the draft ' +
+        'is `create_only` and a page now has the address (`slug_taken`), or a ' +
         '`file_id` is still being scanned (`file_source_not_ready`).',
       schema: ApiErrorSchema,
     },

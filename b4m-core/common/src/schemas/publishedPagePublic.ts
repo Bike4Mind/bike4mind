@@ -110,12 +110,26 @@ export const CreatePublishedPageUploadRequestSchema = z
         'current `index.html` differs. It pins `index.html` only: a re-uploaded file under an unchanged `index.html` is ' +
         'last-writer-wins unless it is listed in `keep`.'
     ),
+    create_only: z
+      .boolean()
+      .optional()
+      .describe(
+        'Publish a new page only: upload and finalize answer 409 `slug_taken` when a live page already has this ' +
+          'address, whoever owns it. Not with `keep` or `base_sha256_index`.'
+      ),
   })
   .strict()
   .superRefine((body, ctx) => {
     const keep = body.keep ?? [];
     if (keep.length > 0 && !body.base_sha256_index) {
       ctx.addIssue({ code: 'custom', path: ['base_sha256_index'], message: '`keep` requires `base_sha256_index`' });
+    }
+    if (body.create_only && (keep.length > 0 || body.base_sha256_index)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['create_only'],
+        message: '`create_only` cannot be combined with `keep` or `base_sha256_index`',
+      });
     }
     const total = body.files.length + keep.length;
     if (total < 1) ctx.addIssue({ code: 'custom', path: ['files'], message: 'The bundle has no files' });

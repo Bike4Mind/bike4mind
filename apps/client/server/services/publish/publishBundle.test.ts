@@ -203,6 +203,27 @@ describe('createBundleUpload', () => {
     expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'page-owner', credential }));
   });
 
+  describe('create only', () => {
+    const admin = { ...user, isAdmin: true };
+
+    it("answers 409 slug_taken on an address another user's page has, though the caller may manage it", async () => {
+      m.findOne.mockReturnValue({ ownerId: 'colleague' });
+      const err = await failure(createBundleUpload({ ...baseUpload, user: admin, createOnly: true }));
+      expect(err?.statusCode).toBe(409);
+      expect(codeOf(err)).toBe('slug_taken');
+      expect(m.upload).not.toHaveBeenCalled();
+      expect(m.quota).not.toHaveBeenCalled();
+    });
+
+    it('carries the flag on the draft of a free address, and leaves it off otherwise', async () => {
+      await createBundleUpload({ ...baseUpload, createOnly: true });
+      await createBundleUpload(baseUpload);
+      const drafts = m.upload.mock.calls.map(c => JSON.parse((c[0] as Buffer).toString()));
+      expect(drafts[0]).toMatchObject({ createOnly: true });
+      expect(drafts[1]).not.toHaveProperty('createOnly');
+    });
+  });
+
   it('refunds the publish action when the draft cannot be written', async () => {
     m.upload.mockRejectedValue(new Error('s3 down'));
     await expect(createBundleUpload(baseUpload)).rejects.toThrow('s3 down');
@@ -343,6 +364,15 @@ describe('finalizeBundle', () => {
     m.findOne.mockReturnValue({ publicId: 'p', ownerId: 'page-owner', publishedAt: new Date(), size: {} });
     await run({ user: { ...user, isAdmin: true }, credential });
     expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'page-owner', credential }));
+  });
+
+  it('answers 409 slug_taken when a create-only draft finds a page that appeared after the upload', async () => {
+    setDraft(manifest({ createOnly: true }));
+    m.findOne.mockReturnValue({ publicId: 'p', ownerId: 'page-owner', publishedAt: new Date(), size: {} });
+    const err = await failure(run({ user: { ...user, isAdmin: true } }));
+    expect(err?.statusCode).toBe(409);
+    expect(codeOf(err)).toBe('slug_taken');
+    expect(m.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
   // An MCP finalize hold refunds only while this manifest exists (executeMcpConfirmation refundAllowance).
