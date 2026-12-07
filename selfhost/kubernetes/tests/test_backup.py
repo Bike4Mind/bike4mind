@@ -697,7 +697,8 @@ class UpgradeGuardTests(unittest.TestCase):
         compose_spec = importlib.util.spec_from_file_location('selfhost_backup', CHART.parents[1] / 'scripts' / 'selfhost_backup.py')
         compose = importlib.util.module_from_spec(compose_spec)
         compose_spec.loader.exec_module(compose)
-        self.assertEqual(compose.UPGRADE_FROM, backup.UPGRADE_FROM)
+        for name in ('UPGRADE_FROM', 'DEFAULT_BURN_IN_HOURS', 'DEFAULT_MAX_BACKUP_AGE_HOURS'):
+            self.assertEqual(getattr(compose, name), getattr(backup, name), name)
         for name in ('major', 'major_key', 'parse_server_info', 'parse_utc', 'preflight_problems', 'set_fcv_problems',
                      'restore_version_problem'):
             self.assertEqual(inspect.getsource(getattr(compose, name)), inspect.getsource(getattr(backup, name)), name)
