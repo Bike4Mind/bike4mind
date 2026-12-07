@@ -111,9 +111,11 @@ function ownSessionListQuery(
 
   Object.assign(q, sessionListFilterQuery(filters));
 
-  if (search) {
+  // Trimmed so a padded or whitespace-only term (e.g. a typed space) can't regex-match stray spacing.
+  const term = search?.trim();
+  if (term) {
     // Search name, summary, and tags via $or for better discovery.
-    const escapedSearch = escapeRegex(search);
+    const escapedSearch = escapeRegex(term);
     q['$or'] = [
       { name: { $regex: escapedSearch, $options: 'si' } },
       { summary: { $regex: escapedSearch, $options: 'si' } },
