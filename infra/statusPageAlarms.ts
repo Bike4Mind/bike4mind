@@ -61,4 +61,22 @@ if (statusSiteConfigured) {
     okActions: [dlqAlarmTopic.arn],
     tags: { Application: 'StatusPage', Severity: 'Critical' },
   });
+
+  // The tick reports how old the off-app watcher's last file is; a failed or stopped watcher writes none.
+  new aws.cloudwatch.MetricAlarm('statusPageExternalCheckStale', {
+    name: alarmName('external-check-stale'),
+    alarmDescription: 'The off-app status check has not written external.json for 10 minutes',
+    namespace: STATUS_PAGE_NAMESPACE,
+    metricName: STATUS_PAGE_METRICS.ExternalCheckAgeSeconds,
+    statistic: 'Minimum',
+    period: 60,
+    evaluationPeriods: 5,
+    comparisonOperator: 'GreaterThanThreshold',
+    threshold: 600,
+    // The publish dead-man covers a tick that stops emitting.
+    treatMissingData: 'notBreaching',
+    alarmActions: [dlqAlarmTopic.arn],
+    okActions: [dlqAlarmTopic.arn],
+    tags: { Application: 'StatusPage', Severity: 'High' },
+  });
 }

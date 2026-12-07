@@ -89,7 +89,11 @@ describe('status page alarms', () => {
 
   it('adds the email dead-man and the impairment alarm on production only with the status URL, even with the flag off', async () => {
     await load('production', SITE_ENV);
-    expect(names()).toEqual(['statusPagePublishStalledEmail', 'statusPageUnacknowledgedImpairment']);
+    expect(names()).toEqual([
+      'statusPagePublishStalledEmail',
+      'statusPageUnacknowledgedImpairment',
+      'statusPageExternalCheckStale',
+    ]);
     expect(args('statusPagePublishStalledEmail')).toMatchObject({
       metricName: 'PublishSucceeded',
       treatMissingData: 'breaching',
@@ -105,11 +109,26 @@ describe('status page alarms', () => {
       threshold: 1,
       alarmActions: ['slack-topic', 'email-topic'],
     });
+    expect(args('statusPageExternalCheckStale')).toMatchObject({
+      namespace: 'Lumina5/StatusPage',
+      metricName: 'ExternalCheckAgeSeconds',
+      statistic: 'Minimum',
+      period: 60,
+      evaluationPeriods: 5,
+      comparisonOperator: 'GreaterThanThreshold',
+      threshold: 600,
+      treatMissingData: 'notBreaching',
+      alarmActions: ['slack-topic'],
+    });
   });
 
   it('keeps a single dead-man on production when the flag is on and the URL is set', async () => {
     await load('production', { ...SITE_ENV, STATUS_PAGE_ENABLED: 'true' });
-    expect(names()).toEqual(['statusPagePublishStalledEmail', 'statusPageUnacknowledgedImpairment']);
+    expect(names()).toEqual([
+      'statusPagePublishStalledEmail',
+      'statusPageUnacknowledgedImpairment',
+      'statusPageExternalCheckStale',
+    ]);
   });
 
   it('creates no email target and no impairment alarm on production without the URL', async () => {

@@ -141,6 +141,7 @@ The four handlers declared in `infra/queues.ts` whose source is generated outsid
 | `apps/workers/src/cron/spendMonitor.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/spendReconciliation.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/sreStaleDispatch.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
+| `apps/workers/src/cron/statusExternalWatch.handler` | `infra/statusExternalWatch.ts` | none | No | Outside the VPC by design: it checks the public app address from another region and writes one S3 key. |
 | `apps/workers/src/cron/statusTick.handler` | `infra/statusPage.ts` | MongoDB; linked: `allSecrets`, `chatCompletion` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/storageReconciliation.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/subscriptionReconciliation.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |

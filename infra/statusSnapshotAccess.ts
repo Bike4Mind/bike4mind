@@ -2,7 +2,12 @@ import { STATUS_PAGE_NAMESPACE, STATUS_SITE_STAGES } from '@bike4mind/infra';
 
 type DeployEnv = Record<string, string | undefined>;
 
-const BUCKET_AND_REGION_KEYS = ['STATUS_SNAPSHOT_BUCKET', 'STATUS_PRIVATE_BUCKET', 'STATUS_SNAPSHOT_REGION'] as const;
+const BUCKET_AND_REGION_KEYS = [
+  'STATUS_SNAPSHOT_BUCKET',
+  'STATUS_PRIVATE_BUCKET',
+  'STATUS_SNAPSHOT_REGION',
+  'STATUS_EXTERNAL_WATCH_REGION',
+] as const;
 
 // Read one by one so the deploy contract check sees each name.
 const deployEnv: DeployEnv = {
@@ -10,6 +15,7 @@ const deployEnv: DeployEnv = {
   STATUS_SNAPSHOT_BUCKET: process.env.STATUS_SNAPSHOT_BUCKET,
   STATUS_PRIVATE_BUCKET: process.env.STATUS_PRIVATE_BUCKET,
   STATUS_SNAPSHOT_REGION: process.env.STATUS_SNAPSHOT_REGION,
+  STATUS_EXTERNAL_WATCH_REGION: process.env.STATUS_EXTERNAL_WATCH_REGION,
 };
 
 /** The app treats any other shape as no status site, which would leave alarms on for a site it does not use. */
@@ -53,8 +59,11 @@ assertStatusSiteEnv();
 const environment: Record<string, string> = {};
 for (const [key, raw] of Object.entries(deployEnv)) {
   const value = raw?.trim();
-  if (value) environment[key] = value;
+  if (value && key !== 'STATUS_EXTERNAL_WATCH_REGION') environment[key] = value;
 }
+
+/** Where infra/statusExternalWatch.ts runs the off-app check; set exactly when a status site is. */
+export const statusExternalWatchRegion = deployEnv.STATUS_EXTERNAL_WATCH_REGION?.trim() || undefined;
 
 /** The API and browser must agree with the tick about which status site owns this stage. */
 export const statusSiteWebEnvironment = {
@@ -88,12 +97,22 @@ export const statusSnapshotAccess = {
               $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_SNAPSHOT_BUCKET}/data/v1/breakglass.json`,
             ],
           },
+          // external.json is written only by the off-app watcher (infra/statusExternalWatch.ts, key EXTERNAL_KEY
+          // in packages/server-utils/src/status/externalWatch.ts); the tick reads it.
+          {
+            effect: 'deny' as const,
+            actions: ['s3:PutObject', 's3:DeleteObject'],
+            resources: [
+              $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_SNAPSHOT_BUCKET}/data/v1/external.json`,
+            ],
+          },
           // summary.json is the clamp input reconcile shares with the CLI and the page.
           {
             actions: ['s3:GetObject'],
             resources: [
               $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_SNAPSHOT_BUCKET}/data/v1/breakglass.json`,
               $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_SNAPSHOT_BUCKET}/data/v1/summary.json`,
+              $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_SNAPSHOT_BUCKET}/data/v1/external.json`,
             ],
           },
         ]
