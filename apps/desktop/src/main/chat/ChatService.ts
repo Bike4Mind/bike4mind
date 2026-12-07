@@ -10642,7 +10642,7 @@ export class ChatService {
    * Hosted deploys route the same-origin completions path to the ChatCompletion service, but a
    * self-host stack has no CDN doing that and advertises the service's own origin as
    * `sseCompletionsUrl` instead. A failed lookup is non-fatal - the same-origin path is the right
-   * guess for deploys that omit the field.
+   * guess for deploys that omit the field. Only a successful lookup is cached.
    */
   private async resolveServerConfig(api: AuthenticatedApiClient): Promise<ResolvedServerConfig> {
     const environmentUrl = this.deps.getEnvironmentUrl();
@@ -10659,6 +10659,9 @@ export class ChatService {
           err instanceof Error ? err.message : 'unknown'
         }`
       );
+      // Uncached so the next call retries. '' names no judge model, so the judge asks instead of
+      // falling back to auto while the admin's choice is unknown.
+      return { ...config, approvalJudgeModel: '' };
     }
 
     this.serverConfigCache = { environmentUrl, config };
