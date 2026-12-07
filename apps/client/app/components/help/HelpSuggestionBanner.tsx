@@ -6,8 +6,7 @@ import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded';
 import { Alert, IconButton, Link } from '@mui/joy';
 import { openHelpPanel } from '@client/app/hooks/useHelpPanel';
 import { useRouteHelpSuggestions } from '@client/app/hooks/useRouteHelpSuggestions';
-import { CORE_TUTORIALS_API_BASE } from '@client/app/components/tutorial/hostBase';
-import { useTutorialActive } from '@client/app/components/tutorial/useTutorialActive';
+import { useTutorialPicker } from '@client/app/components/tutorial/core/tutorialPickerStore';
 import { NAV_DRAWER_Z_INDEX } from '@client/app/utils/navDrawerZIndex';
 
 interface DismissedSuggestionsState {
@@ -50,10 +49,10 @@ export default function HelpSuggestionBanner() {
   const dismiss = useDismissedHelpSuggestions(state => state.dismiss);
 
   const suppressed = useHelpSuggestionSuppression(state => state.activeTokens.size > 0);
-  // A tutorial's coach card is already guiding the page; the banner would crowd it.
-  const tutorialActive = useTutorialActive(undefined, CORE_TUTORIALS_API_BASE);
+  // A tour's coach card is already guiding the page; the banner would crowd it. Gated as the other first-run surfaces are.
+  const tourOnScreen = useTutorialPicker(state => state.walkOnScreen || state.launching);
 
-  if (suppressed || tutorialActive || !suggestion || dismissedPaths.includes(suggestion.path)) return null;
+  if (suppressed || tourOnScreen || !suggestion || dismissedPaths.includes(suggestion.path)) return null;
 
   const primaryHelpId = suggestion.helpIds[0];
 

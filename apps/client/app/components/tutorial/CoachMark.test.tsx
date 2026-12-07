@@ -357,7 +357,7 @@ describe('CoachMark', () => {
       boxes.set('tutorial-coach-card', rect(24, 590, 364, 740));
       stubRects();
     };
-    const steps = (_keepPosition: boolean) => (
+    const first = () => (
       <>
         <button data-testid="anchor">Open</button>
         <CoachMark stepKey="first" body="One." placement="left" onLeave={() => undefined} />
@@ -379,16 +379,30 @@ describe('CoachMark', () => {
 
     it('stays where the previous step left the card, not beside the new anchor', async () => {
       setup();
-      const { rerender } = render(steps(true));
+      const { rerender } = render(first());
       const cardEl = screen.getByTestId('tutorial-coach-card');
       await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px' }));
       rerender(second(true));
       await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px', top: '590px' }));
     });
 
+    it('holds the spot carried in from the previous step, not its own latest one', async () => {
+      setup();
+      const { rerender } = render(first());
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px' }));
+      rerender(second(true));
+      await waitFor(() => expect(cardEl).toHaveStyle({ top: '590px' }));
+      // The card now measures elsewhere, as it does after following an anchor: the next render of this step
+      // holds the spot carried in from the previous step, not wherever the card last sat.
+      boxes.set('tutorial-coach-card', rect(700, 300, 1040, 450));
+      rerender(second(true));
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px', top: '590px' }));
+    });
+
     it('moves beside the new anchor without it', async () => {
       setup();
-      const { rerender } = render(steps(false));
+      const { rerender } = render(first());
       const cardEl = screen.getByTestId('tutorial-coach-card');
       await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px' }));
       rerender(second(false));
@@ -398,7 +412,7 @@ describe('CoachMark', () => {
     it('gives way when the previous spot would cover the new anchor', async () => {
       setup();
       boxes.set('anchor', rect(100, 600, 200, 640));
-      const { rerender } = render(steps(true));
+      const { rerender } = render(first());
       const cardEl = screen.getByTestId('tutorial-coach-card');
       await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px' }));
       rerender(second(true));

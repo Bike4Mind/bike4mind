@@ -928,7 +928,9 @@ export function CoachMark({
     hide();
   };
 
-  const shownAt = useRef<Rect | null>(null);
+  // Where the card last sat, and where it sat as this step began: the spot a keepPosition step holds.
+  const shownAt = useRef<{ stepKey: string; rect: Rect } | null>(null);
+  const carriedIn = useRef<{ stepKey: string; rect: Rect | null } | null>(null);
   const dockSide = placement === 'left' ? 'left' : 'right';
   // A dialog over the page that the step's anchor is not in: the card docks clear of what the step has the
   // user press there, rather than in its corner over the dialog's footer.
@@ -991,9 +993,12 @@ export function CoachMark({
     const { left, top } = placeCard({ target, obstacles, card, viewport, prefer: placement });
     position = { left, top };
   }
-  // The last place the card was shown, for the next step to stay at; the effect below keeps it current.
-  // eslint-disable-next-line react-hooks/refs -- read in render so a new step's first paint is already in place
-  const held = keepPosition && !phone && !panel ? shownAt.current : null;
+  // The spot the previous step's card was last shown in, frozen once per step so the card does not chase its own
+  // latest spot; the effect below keeps the latest one current. Refs are read in render so a new step's first paint
+  // is already in place.
+  /* eslint-disable react-hooks/refs */
+  if (carriedIn.current?.stepKey !== stepKey) carriedIn.current = { stepKey, rect: shownAt.current?.rect ?? null };
+  const held = keepPosition && !phone && !panel ? carriedIn.current.rect : null;
   const stayed = holdCard({
     held,
     target,
@@ -1001,12 +1006,13 @@ export function CoachMark({
     card,
     viewport,
   });
+  /* eslint-enable react-hooks/refs */
   if (stayed) position = stayed;
   useLayoutEffect(() => {
     const box = cardRef.current;
     if (!box || hidden || veiled || panel || phone) return;
     const { left, top, right, bottom } = box.getBoundingClientRect();
-    shownAt.current = { left, top, right, bottom };
+    shownAt.current = { stepKey, rect: { left, top, right, bottom } };
   });
   const label = progress ? `Step ${progress.index} of ${progress.count}` : heading;
   const frame = panel
