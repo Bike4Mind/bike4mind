@@ -8,11 +8,21 @@ import { getThemeConfig } from '@client/app/utils/themes';
 
 const VIDEO_FILE_ID = 'f'.repeat(24);
 
+type BlockArgs = { current: { pathname: string }; next: { pathname: string } };
+const leaving: BlockArgs = {
+  current: { pathname: '/studio/productions/c1' },
+  next: { pathname: '/studio/productions' },
+};
+const stayingOnPage: BlockArgs = {
+  current: { pathname: '/studio/productions/c1' },
+  next: { pathname: '/studio/productions/c1' },
+};
+
 const h = vi.hoisted(() => ({
   updateMutate: vi.fn(),
   pickedFiles: [] as unknown[],
   blocker: {
-    options: null as null | { shouldBlockFn: () => boolean; enableBeforeUnload: boolean },
+    options: null as null | { shouldBlockFn: (args: BlockArgs) => boolean; enableBeforeUnload: boolean },
     status: 'idle' as 'idle' | 'blocked',
     proceed: vi.fn(),
     reset: vi.fn(),
@@ -21,7 +31,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@tanstack/react-router', async importOriginal => ({
   ...(await importOriginal<typeof import('@tanstack/react-router')>()),
-  useBlocker: (options: { shouldBlockFn: () => boolean; enableBeforeUnload: boolean }) => {
+  useBlocker: (options: { shouldBlockFn: (args: BlockArgs) => boolean; enableBeforeUnload: boolean }) => {
     h.blocker.options = options;
     return { status: h.blocker.status, proceed: h.blocker.proceed, reset: h.blocker.reset };
   },
@@ -212,15 +222,16 @@ describe('ProductionEditor', () => {
   it('guards navigation only while the unsaved edits cannot be sent on the way out', () => {
     renderEditor(composition());
     expect(h.blocker.options).toMatchObject({ enableBeforeUnload: false });
-    expect(h.blocker.options?.shouldBlockFn()).toBe(false);
+    expect(h.blocker.options?.shouldBlockFn(leaving)).toBe(false);
 
     fireEvent.click(screen.getByTestId('production-add-captions-btn'));
     expect(h.blocker.options).toMatchObject({ enableBeforeUnload: true });
-    expect(h.blocker.options?.shouldBlockFn()).toBe(false);
+    expect(h.blocker.options?.shouldBlockFn(leaving)).toBe(false);
 
     fireEvent.click(screen.getByTestId('production-add-captions-btn'));
     fireEvent.change(screen.getByTestId('production-inspector-start-input'), { target: { value: '1' } });
-    expect(h.blocker.options?.shouldBlockFn()).toBe(true);
+    expect(h.blocker.options?.shouldBlockFn(leaving)).toBe(true);
+    expect(h.blocker.options?.shouldBlockFn(stayingOnPage)).toBe(false);
   });
 
   it('enables the unload guard for a field edit that has not saved yet', () => {

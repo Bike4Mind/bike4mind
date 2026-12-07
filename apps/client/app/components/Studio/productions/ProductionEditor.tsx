@@ -412,7 +412,8 @@ const ProductionEditor = ({
  */
 const LeaveGuard = ({ isDirty, blocksNavigation }: { isDirty: boolean; blocksNavigation: boolean }) => {
   const blocker = useBlocker({
-    shouldBlockFn: () => blocksNavigation,
+    // Opening or closing the Direct chat changes only the search; the editor stays mounted with its draft.
+    shouldBlockFn: ({ current, next }) => blocksNavigation && current.pathname !== next.pathname,
     enableBeforeUnload: isDirty,
     withResolver: true,
   });
