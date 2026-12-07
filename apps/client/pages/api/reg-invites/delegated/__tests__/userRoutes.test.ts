@@ -30,7 +30,7 @@ vi.mock('@bike4mind/database', () => ({
   packageInviterAssignmentRepository: h.assignments,
   registrationInviteRepository: h.invites,
   grantPackageRepository: h.packages,
-  User: { find: () => ({ select: () => ({ lean: h.userFind }) }) },
+  User: { find: () => ({ collation: () => ({ select: () => ({ lean: h.userFind }) }) }) },
 }));
 vi.mock('@server/invites/delegatedInvites', async importOriginal => ({
   ...(await importOriginal<typeof import('@server/invites/delegatedInvites')>()),

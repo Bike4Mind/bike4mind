@@ -17,9 +17,10 @@ const handler = baseApi({ auth: 'jwtOnly' }).get(async (req, res) => {
     emails.length
       ? (
           await User.find({ email: { $in: emails } })
+            .collation({ locale: 'en', strength: 2 })
             .select('email')
             .lean<Array<{ email: string }>>()
-        ).map(u => u.email)
+        ).map(u => u.email.toLowerCase())
       : []
   );
   const packageIds = Array.from(

@@ -92,9 +92,10 @@ export class RegistrationInviteRepository
     const joined = new Set(
       (
         await User.find({ email: { $in: emails } })
+          .collation({ locale: 'en', strength: 2 })
           .select('email')
           .lean<Array<{ email: string }>>()
-      ).map(u => u.email)
+      ).map(u => u.email.toLowerCase())
     );
     return rows.filter(row => !row.email || !joined.has(row.email)).length;
   }
