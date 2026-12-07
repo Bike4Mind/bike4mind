@@ -25,6 +25,8 @@ import {
   pageResult,
   PUBLISH_SCOPE,
   readFile,
+  ReadbackUnavailable,
+  READBACK_UNAVAILABLE_NOTE,
   resolvePublicId,
   runStep,
   sha256Hex,
@@ -120,7 +122,17 @@ async function applyEdits(
     const current = detail.files.find(f => f.path === e.path);
     if (!current) throw new StepError(fail(`edits[${i}]: the page has no file ${e.path}.`));
     if (!texts.has(e.path)) {
-      const bytes = await readFile(ctx, detail.public_id, e.path);
+      let bytes;
+      try {
+        bytes = await readFile(ctx, detail.public_id, e.path);
+      } catch (error) {
+        if (!(error instanceof ReadbackUnavailable)) throw error;
+        throw new StepError(
+          fail(
+            `edits[${i}]: this deployment cannot read published files back, so edits cannot be applied. Send files instead.`
+          )
+        );
+      }
       try {
         // ignoreBOM keeps a leading BOM in the text, so an edit does not drop it from the file.
         texts.set(e.path, new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
@@ -179,13 +191,29 @@ async function verify(ctx: ToolContext, publicId: string, expectedIndex: string 
       )
     );
   }
-  const served = sha256Hex(await readFile(ctx, publicId, 'index.html'));
+  let served;
+  try {
+    served = sha256Hex(await readFile(ctx, publicId, 'index.html'));
+  } catch (error) {
+    // The page is already live; an unreadable deployment reports it unverified instead of failing the write.
+    if (error instanceof ReadbackUnavailable) return { detail, verified: false };
+    throw error;
+  }
   if (served !== detail.sha256_index) {
     throw new StepError(
       fail(`Published, but the served index.html hashes to ${served}, not ${detail.sha256_index}. Republish it.`)
     );
   }
-  return detail;
+  return { detail, verified: true };
+}
+
+/** The structured answer for a verified or unverified publish; an unverified one carries the reason. */
+function publishedAnswer(
+  v: { detail: PublishedPageDetail; verified: boolean },
+  rest: { uploaded: string[]; kept: string[] }
+) {
+  const result = ok({ ...pageResult(v.detail), sha256_index: v.detail.sha256_index, verified: v.verified, ...rest });
+  return v.verified ? result : addNote(result, `${READBACK_UNAVAILABLE_NOTE} The page is published.`);
 }
 
 /**
@@ -242,10 +270,7 @@ async function publishBundle(ctx: ToolContext, args: Args, detail: PublishedPage
   const expected = index && 'bytes' in index ? sha256Hex(index.bytes) : !index && detail ? detail.sha256_index : null;
   const verified = await verify(ctx, page.public_id, expected);
   const sent = new Set(files.map(f => f.path));
-  const result = ok({
-    ...pageResult(verified),
-    sha256_index: verified.sha256_index,
-    verified: true,
+  const result = publishedAnswer(verified, {
     uploaded: files.map(f => f.path),
     kept: (detail?.files ?? []).filter(f => !sent.has(f.path)).map(f => f.path),
   });
@@ -362,7 +387,7 @@ async function publishFromArtifact(
     }
   }
   const verified = await verify(ctx, publicId, null);
-  return ok({ ...pageResult(verified), sha256_index: verified.sha256_index, verified: true, uploaded: [], kept: [] });
+  return publishedAnswer(verified, { uploaded: [], kept: [] });
 }
 
 export const publishLiveArtifact = defineTool({
@@ -443,12 +468,6 @@ export const publishLiveArtifact = defineTool({
       }
       const page = await finalizeDraft(ctx, args.staged_upload_id!);
       const verified = await verify(ctx, page.public_id, null);
-      return ok({
-        ...pageResult(verified),
-        sha256_index: verified.sha256_index,
-        verified: true,
-        uploaded: [],
-        kept: [],
-      });
+      return publishedAnswer(verified, { uploaded: [], kept: [] });
     }),
 });

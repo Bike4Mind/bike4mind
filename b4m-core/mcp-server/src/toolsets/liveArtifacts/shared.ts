@@ -202,6 +202,12 @@ export function transferError(error: unknown, step: string): StepError {
   );
 }
 
+/** The deployment cannot sign download links, so a published file cannot be read back. */
+export class ReadbackUnavailable extends StepError {}
+
+export const READBACK_UNAVAILABLE_NOTE =
+  'This deployment cannot read published files back, so the served bytes were not checked.';
+
 /** One file of the current version: the route answers 303 to a signed URL, fetched through `ctx.blobs`. */
 export async function readFile(ctx: ToolContext, publicId: string, path: string): Promise<Uint8Array> {
   const res = await ctx.transport.call('downloadPublishedPageFile', {
@@ -217,6 +223,9 @@ export async function readFile(ctx: ToolContext, publicId: string, path: string)
     }
     if (got.status !== 200) throw new StepError(fail(`Downloading ${path} failed with HTTP ${got.status}.`));
     return got.bytes;
+  }
+  if (res.status === 503 && (res.json as { errorCode?: unknown } | undefined)?.errorCode === 'download_unavailable') {
+    throw new ReadbackUnavailable(fail(`Reading ${path}: ${READBACK_UNAVAILABLE_NOTE}`));
   }
   throw new StepError(fail(describeFailure(res, `Reading ${path}`)));
 }

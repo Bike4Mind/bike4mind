@@ -368,6 +368,34 @@ describe('publish_live_artifact: staged upload and artifact', () => {
 });
 
 describe('publish_live_artifact: transfers', () => {
+  const unavailable = () => ({
+    status: 503,
+    headers: {},
+    json: { error: 'Downloads unavailable', errorCode: 'download_unavailable' },
+  });
+
+  it('reports a published page as unverified when the deployment cannot sign downloads', async () => {
+    const dep = fakeDeployment(THREE);
+    dep.overrides.downloadPublishedPageFile = unavailable;
+    const res = await publish(dep, { page: PUBLIC_ID, files: [{ path: 'app.css', content: 'x' }] });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toMatchObject({
+      status: 'done',
+      result: { public_id: PUBLIC_ID, verified: false },
+      note: expect.stringContaining('cannot read published files back'),
+    });
+    expect(dep.text('app.css')).toBe('x');
+  });
+
+  it('tells edits to send files when the deployment cannot read them back, with no write', async () => {
+    const dep = fakeDeployment(THREE);
+    dep.overrides.downloadPublishedPageFile = unavailable;
+    const res = await publish(dep, { page: PUBLIC_ID, edits: [{ old_text: 'Q3', new_text: 'Q4' }] });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toMatch(/Send files instead/);
+    expect(dep.writes).toEqual([]);
+  });
+
   it('reads files through the signed URL the download route redirects to', async () => {
     const dep = fakeDeployment(THREE);
     await publish(dep, { page: PUBLIC_ID, edits: [{ old_text: 'Q3', new_text: 'Q4' }] });
