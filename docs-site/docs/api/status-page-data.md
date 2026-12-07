@@ -143,11 +143,13 @@ Component `state` is one of `operational`, `degraded`, `partial_outage`, `major_
 
 ### Tell fresh data from stale data
 
-Compare the file's age with its two thresholds, using your own clock and `generatedAt`:
+Measure the age of the health observations using your own clock and `probesAsOf`: `(now - probesAsOf) / 1000` seconds. `generatedAt` is when the file was built, not when those observations were made. Republishing a summary can advance `generatedAt` without refreshing `probesAsOf`.
 
-- Younger than `staleAfterSeconds`: the data is current.
-- Older than `staleAfterSeconds`: the data is delayed. Show or log that it is delayed.
+- Up to and including `staleAfterSeconds`: the observations are current.
+- Older than `staleAfterSeconds`: the observations are delayed. Show or log that they are delayed.
 - Older than `hardStaleAfterSeconds`: do not treat the data as healthy. A monitor should alert on a missing or stale summary instead of on its last good value.
+
+For example, a summary built now with `probesAsOf` one hour ago is hard-stale when `hardStaleAfterSeconds` is `900`, even though its publication time is recent. The status page allows up to 60 seconds of future clock skew; observations farther in the future are not current.
 
 `overall.notice` is `offline` when the application behind the page is not reporting. Never infer "all clear" from a stale file.
 
