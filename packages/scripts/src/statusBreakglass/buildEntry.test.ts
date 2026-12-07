@@ -114,7 +114,7 @@ describe('buildBreakGlassPost', () => {
   });
 
   it('keeps the published start in a follow-up under a fresh summary', () => {
-    const first = build({ startedAt: '2026-03-01T12:05:00Z' }, makeSummary(NOW, {}, 60_000));
+    const first = build({ startedAt: '2026-03-01T12:05:00Z' }, makeSummary(NOW, {}, 2 * 60 * 60_000));
     if (!first.ok) throw new Error(first.errors.join());
     const { journalNonce: _nonce, writtenSeq: _seq, ...head } = first.entry;
     const summary = makeSummary(NOW, { breakglassAppliedSeq: 1, activeIncidents: [head] }, 60_000);
