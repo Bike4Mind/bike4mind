@@ -357,6 +357,22 @@ describe('toolsets', () => {
   }, 60_000);
 });
 
+describe('tool context', () => {
+  const ctx = () => mockRegister.mock.calls[0][1] as { exposureCeiling: string; blobs: unknown; baseUrl: string };
+
+  it("carries the key's own exposure ceiling and a blob client", async () => {
+    withKey({ exposureCeiling: 'organization' });
+    await post(rpc('tools/list'));
+    expect(ctx()).toMatchObject({ exposureCeiling: 'organization', baseUrl: 'https://localhost:3000' });
+    expect(ctx().blobs).toEqual({ get: expect.any(Function), put: expect.any(Function) });
+  }, 60_000);
+
+  it('falls back to private for a key with no ceiling', async () => {
+    await post(rpc('tools/list'));
+    expect(ctx().exposureCeiling).toBe('private');
+  }, 60_000);
+});
+
 describe('tools/call', () => {
   it('runs the tool, holds and releases one in-flight slot, and logs the tool name', async () => {
     const res = await post(toolCall('about_bike4mind'));

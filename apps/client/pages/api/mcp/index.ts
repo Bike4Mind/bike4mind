@@ -21,6 +21,7 @@ import { resolveRequestMcpClient } from '@bike4mind/server-utils/utils/resolveRe
 import { baseApi } from '@server/middlewares/baseApi';
 import { chainRefusalMessage, CREDENTIAL_MESSAGES, screenCredential, screenKey } from '@server/mcp/hosted/credential';
 import { createInProcessTransport, dispatchUserAgent } from '@server/mcp/hosted/inProcessTransport';
+import { createHostedBlobs } from '@server/mcp/hosted/blobs';
 import { acquireToolCallSlot, chargeHandshake, MCP_MAX_IN_FLIGHT } from '@server/mcp/hosted/inFlight';
 
 const MAX_BODY_BYTES = 6 * 1024 * 1024;
@@ -140,6 +141,7 @@ const handler = baseApi({
       req.mcpTool = typeof name === 'string' && TOOL_NAMES.has(name) ? name : 'unknown';
     }
 
+    const baseUrl = resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto']);
     let server: McpServer | undefined;
     try {
       server = new McpServer(SERVER_INFO);
@@ -151,12 +153,12 @@ const handler = baseApi({
           logger: req.logger,
         }),
         kind: 'http',
+        blobs: createHostedBlobs(baseUrl),
         scopes: req.apiKeyInfo!.scopes,
-        // Narrowest audience until the publishing tools carry the key's own ceiling.
-        exposureCeiling: 'private',
+        exposureCeiling: req.apiKeyInfo!.exposureCeiling ?? 'private',
         toolsets,
         waitBudgetSeconds: WAIT_BUDGET_SECONDS.http,
-        baseUrl: resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto']),
+        baseUrl,
       });
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,

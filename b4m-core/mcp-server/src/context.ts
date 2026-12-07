@@ -1,4 +1,5 @@
 import type { ApiKeyExposureCeiling } from '@bike4mind/common';
+import type { BlobClient } from './transport/blobs';
 import type { ApiTransport } from './transport/types';
 import type { ToolsetId } from './toolsets';
 
@@ -7,10 +8,15 @@ export type ExposureCeiling = ApiKeyExposureCeiling;
 /** Everything transport-specific a tool may depend on. The package itself does no I/O. */
 export interface ToolContext {
   transport: ApiTransport;
+  /** Byte transfers to the signed upload and download URLs the publish routes return; host-checked per call. */
+  blobs: BlobClient;
   kind: 'stdio' | 'http';
   /** Scopes the caller's key holds; `'all'` when unknown or keyless (nothing is filtered out). */
   scopes: readonly string[] | 'all';
-  /** Widest audience a tool may publish to. Carried for tools that publish; unused by the about toolset. */
+  /**
+   * Widest audience the key may publish to without its owner's approval. Informational for tools: the publish
+   * services enforce it and answer 202 needs_confirmation above it, so a tool never decides exposure itself.
+   */
   exposureCeiling: ExposureCeiling;
   toolsets: ReadonlySet<ToolsetId>;
   /** Longest a single tool call may block, in seconds. Clamped again to WAIT_BUDGET_SECONDS[kind]. */
