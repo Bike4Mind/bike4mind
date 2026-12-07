@@ -334,6 +334,18 @@ const noWorkersImportInClient = [
   },
 ];
 
+// The relay ships as its own container image (apps/relay). Neither its code nor the `ws` server
+// library may enter the Next.js or Lambda bundles, so apps/client, apps/workers and
+// packages/server-utils (bundled by both) carry this ban. Spread into every block there that owns
+// no-restricted-imports, for the last-rule-wins reason above.
+const RELAY_BOUNDARY_MESSAGE =
+  'Relay code and the ws library stay out of the Next.js and Lambda bundles; the relay is its own ' +
+  'container image (apps/relay).';
+const noRelayImports = {
+  paths: [{ name: 'ws', message: RELAY_BOUNDARY_MESSAGE }],
+  patterns: [{ group: ['@bike4mind/relay', '@bike4mind/relay/*', '**/apps/relay/**'], message: RELAY_BOUNDARY_MESSAGE }],
+};
+
 // Root-barrel imports that vitest pays for on every test file that reaches them. Next's
 // optimizePackageImports rewrites these for the app bundle, but vitest loads the barrel as-is:
 // `@mui/icons-material` alone requires ~10k icon modules (a third of the client shard's import
@@ -667,6 +679,7 @@ export default defineConfig([
           paths: [
             ...b4mv3RestrictedPaths,
             ...noHeavyBarrelImportsInClient,
+            ...noRelayImports.paths,
             {
               name: 'next/router',
               message:
@@ -678,7 +691,7 @@ export default defineConfig([
                 'Use routing/navigation hooks from @tanstack/react-router instead of Next.js router hooks. We now use Tanstack Router for SPA routing.',
             },
           ],
-          patterns: [...b4mv3RestrictedPatterns, ...noWorkersImportInClient],
+          patterns: [...b4mv3RestrictedPatterns, ...noWorkersImportInClient, ...noRelayImports.patterns],
         },
       ],
     },
@@ -747,7 +760,7 @@ export default defineConfig([
       'no-restricted-imports': [
         'error',
         {
-          paths: [...b4mv3RestrictedPaths, ...noHeavyBarrelImportsInClient],
+          paths: [...b4mv3RestrictedPaths, ...noHeavyBarrelImportsInClient, ...noRelayImports.paths],
           patterns: [
             {
               group: ['**/overwatch/services/*', '**/overwatch/types'],
@@ -755,6 +768,7 @@ export default defineConfig([
             },
             ...b4mv3RestrictedPatterns,
             ...noWorkersImportInClient,
+            ...noRelayImports.patterns,
           ],
         },
       ],
@@ -768,7 +782,10 @@ export default defineConfig([
   {
     files: ['apps/client/**/*.{mjs,mts,cjs,cts}'],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [...noWorkersImportInClient] }],
+      'no-restricted-imports': [
+        'error',
+        { paths: noRelayImports.paths, patterns: [...noWorkersImportInClient, ...noRelayImports.patterns] },
+      ],
     },
   },
 
@@ -844,7 +861,7 @@ export default defineConfig([
       'no-restricted-imports': [
         'error',
         {
-          paths: [...b4mv3RestrictedPaths, ...noUiImportsInWorkers.paths],
+          paths: [...b4mv3RestrictedPaths, ...noUiImportsInWorkers.paths, ...noRelayImports.paths],
           patterns: [
             {
               group: ['**/overwatch/services/*', '**/overwatch/types'],
@@ -852,6 +869,7 @@ export default defineConfig([
             },
             ...b4mv3RestrictedPatterns,
             ...noUiImportsInWorkers.patterns,
+            ...noRelayImports.patterns,
           ],
         },
       ],
@@ -907,8 +925,13 @@ export default defineConfig([
       'no-restricted-imports': [
         'error',
         {
-          paths: [...b4mv3RestrictedPaths, ...noHeavyBarrelImportsInClient, ...SERVER_UTILS_BOUNDARY.paths],
-          patterns: [...b4mv3RestrictedPatterns, ...SERVER_UTILS_BOUNDARY.patterns],
+          paths: [
+            ...b4mv3RestrictedPaths,
+            ...noHeavyBarrelImportsInClient,
+            ...SERVER_UTILS_BOUNDARY.paths,
+            ...noRelayImports.paths,
+          ],
+          patterns: [...b4mv3RestrictedPatterns, ...SERVER_UTILS_BOUNDARY.patterns, ...noRelayImports.patterns],
         },
       ],
     },

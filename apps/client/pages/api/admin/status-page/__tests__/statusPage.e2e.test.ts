@@ -156,6 +156,7 @@ import productsRoute from '../products/index';
 import productRoute from '../products/[key]/index';
 import productEgressRoute from '../products/[key]/egress';
 import productPublishRoute from '../products/[key]/publish';
+import databaseRoute from '../database';
 
 let database: Awaited<ReturnType<typeof createMongoReplSet>>;
 beforeAll(async () => {
@@ -345,8 +346,9 @@ describe('the status page admin API', () => {
         previewRoute,
         publishRoute,
         opsSignalsRoute,
+        databaseRoute,
       ];
-      const reads = [overviewRoute, componentsRoute, previewRoute, opsSignalsRoute];
+      const reads = [overviewRoute, componentsRoute, previewRoute, opsSignalsRoute, databaseRoute];
       for (const route of routes) {
         const method = reads.includes(route) ? 'GET' : 'POST';
         expect((await call(route, method, user, { apiKey })).status).toBe(401);
@@ -1240,6 +1242,33 @@ describe('the status page admin API', () => {
       });
       expect(reply.body.external.items.map((row: { state: string }) => row.state)).toEqual(['up', 'down']);
       expect(h.rateLimits).toContainEqual({ limit: 12, windowMs: 60_000, bucket: 'admin-status-ops-signals' });
+    });
+
+    it('opens the database view only to a status reader who also holds settings:manage', async () => {
+      const settingsOnly = { id: 'f'.repeat(24), isAdmin: false, adminPermissions: ['settings:manage'], sid: 's5' };
+      const settingsAndStatus = { ...settingsOnly, adminPermissions: ['settings:manage', 'status:manage'] };
+      for (const user of [DELEGATE, SUPPORT, settingsOnly, ORG_ADMIN]) {
+        expect((await call(databaseRoute, 'GET', user)).status).toBe(403);
+      }
+      expect((await call(databaseRoute, 'GET', settingsAndStatus)).status).toBe(200);
+
+      const reply = await call(databaseRoute, 'GET', FULL_ADMIN);
+      expect(reply.status).toBe(200);
+      expect(reply.body).toMatchObject({
+        connected: true,
+        hosting: 'self_managed',
+        topology: { value: { kind: 'replica_set' } },
+        size: { value: { name: mongoose.connection.db!.databaseName } },
+        driver: { name: expect.stringContaining('nodejs') },
+      });
+      expect(reply.body.ping.value.samplesMs).toHaveLength(3);
+      expect(reply.body.size.value.collections).toBeGreaterThan(0);
+      expect(reply.body.topology.value.members.some((m: { role: string }) => m.role === 'primary')).toBe(true);
+      expect(reply.body.checks.map((check: { key: string }) => check.key)).toEqual(
+        expect.arrayContaining(['connection', 'tls', 'transactions', 'serverVersion'])
+      );
+      expect(JSON.stringify(reply.body)).not.toContain(database.getUri());
+      expect(h.rateLimits).toContainEqual({ limit: 12, windowMs: 60_000, bucket: 'admin-status-database' });
     });
 
     it('lists incidents by state', async () => {

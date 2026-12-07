@@ -6,6 +6,7 @@
   "description": "Renders the public status data. Source only: the status site and the in-app page both transpile it.",
   "exports": {
     ".": "./src/index.ts",
+    "./data": "./src/data.ts",
     "./styles.css": "./src/styles.css",
     "./tokens.css": "./src/tokens.css"
   },
