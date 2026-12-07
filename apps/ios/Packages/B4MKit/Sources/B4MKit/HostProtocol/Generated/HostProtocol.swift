@@ -29,6 +29,7 @@ public enum HostCapability {
   public static let skills = "skills"
   public static let folderCreate = "folderCreate"
   public static let history = "history"
+  public static let backgroundControl = "backgroundControl"
 }
 
 /// The error codes a host answers with.
