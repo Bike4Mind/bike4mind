@@ -5,15 +5,28 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
-const { mockGenerateNewSession, mockNavigate, setProgrammaticLaunch, mockToastError, pickState, featureState } =
-  vi.hoisted(() => ({
-    mockGenerateNewSession: vi.fn(),
-    mockNavigate: vi.fn(),
-    setProgrammaticLaunch: vi.fn(),
-    mockToastError: vi.fn(),
-    pickState: { file: null as { id: string; fileName: string } | null },
-    featureState: { agentMode: true },
-  }));
+const {
+  mockGenerateNewSession,
+  mockNavigate,
+  setProgrammaticLaunch,
+  mockToastError,
+  mockUpdateComposition,
+  pickState,
+  featureState,
+  estimateState,
+} = vi.hoisted(() => ({
+  mockGenerateNewSession: vi.fn(),
+  mockNavigate: vi.fn(),
+  setProgrammaticLaunch: vi.fn(),
+  mockToastError: vi.fn(),
+  mockUpdateComposition: vi.fn(),
+  pickState: { file: null as { id: string; fileName: string } | null },
+  featureState: { agentMode: true },
+  estimateState: {
+    estimate: { credits: 120, partial: false } as { credits: number; partial: boolean } | null,
+    unavailable: new Set<string>(),
+  },
+}));
 
 vi.mock('@client/app/hooks/useFeatureEnabled', () => ({
   useFeatureEnabled: () => ({
@@ -25,6 +38,13 @@ vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mockNavigate }));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}) }));
 vi.mock('@client/app/utils/sessionsAPICalls', () => ({ generateNewSession: mockGenerateNewSession }));
 vi.mock('@client/app/hooks/data/sessions', () => ({ updateSessionsQueryData: vi.fn() }));
+vi.mock('@client/app/hooks/data/studioCompositions', () => ({
+  useUpdateStudioComposition: () => ({ mutateAsync: mockUpdateComposition }),
+  compositionErrorMessage: () => 'Could not save the steps.',
+}));
+vi.mock('./useDirectEstimate', () => ({
+  useDirectEstimate: () => ({ estimate: estimateState.estimate, unavailable: estimateState.unavailable }),
+}));
 vi.mock('@client/app/hooks/useChatInput', () => ({
   useChatInput: (selector: (state: { setProgrammaticLaunch: typeof setProgrammaticLaunch }) => unknown) =>
     selector({ setProgrammaticLaunch }),
@@ -51,7 +71,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   pickState.file = { id: 'file789', fileName: 'shoe.png' };
   featureState.agentMode = true;
+  estimateState.estimate = { credits: 120, partial: false };
+  estimateState.unavailable = new Set();
   mockGenerateNewSession.mockResolvedValue({ id: 'session1' });
+  mockUpdateComposition.mockResolvedValue({});
 });
 
 const openDialog = () => {
@@ -282,5 +305,67 @@ describe('DirectButton', () => {
   it('is disabled while the editor cannot save its draft on the way out', () => {
     render(wrap(<DirectButton composition={composition} blocked />));
     expect(screen.getByTestId('production-direct-btn')).toBeDisabled();
+  });
+
+  describe('steps and estimate', () => {
+    const stepBox = (key: string) => screen.getByTestId(`production-direct-step-${key}-checkbox`);
+
+    it('names every step, with the required ones fixed on, and shows the estimate', () => {
+      openDialog();
+      for (const key of ['storyboard', 'images', 'timeline']) {
+        expect(stepBox(key)).toBeChecked();
+        expect(stepBox(key)).toBeDisabled();
+      }
+      for (const key of ['clips', 'voiceover', 'music', 'soundEffects', 'captions']) {
+        expect(stepBox(key)).toBeChecked();
+        expect(stepBox(key)).not.toBeDisabled();
+      }
+      expect(screen.getByTestId('production-direct-estimate')).toHaveTextContent('about 120 credits');
+    });
+
+    it('says when the estimate cannot be computed', () => {
+      estimateState.estimate = null;
+      openDialog();
+      expect(screen.getByTestId('production-direct-estimate')).toHaveTextContent('Cost estimate unavailable');
+    });
+
+    it('saves the choices on the production before launching and tells the director to skip them', async () => {
+      openDialog();
+      fireEvent.click(stepBox('voiceover'));
+      fireEvent.click(screen.getByTestId('production-direct-submit-btn'));
+
+      await waitFor(() => expect(setProgrammaticLaunch).toHaveBeenCalledTimes(1));
+      expect(mockUpdateComposition).toHaveBeenCalledWith({
+        directorSteps: { clips: true, voiceover: false, music: true, soundEffects: true, captions: true },
+      });
+      expect(mockUpdateComposition.mock.invocationCallOrder[0]).toBeLessThan(
+        mockGenerateNewSession.mock.invocationCallOrder[0]
+      );
+      expect(setProgrammaticLaunch.mock.calls[0][0].systemContext).toContain('voiceover: false');
+    });
+
+    it('does not save when the choices are unchanged', async () => {
+      openDialog();
+      fireEvent.click(screen.getByTestId('production-direct-submit-btn'));
+      await waitFor(() => expect(setProgrammaticLaunch).toHaveBeenCalledTimes(1));
+      expect(mockUpdateComposition).not.toHaveBeenCalled();
+    });
+
+    it('does not launch when the choices cannot be saved', async () => {
+      mockUpdateComposition.mockRejectedValue(new Error('500'));
+      openDialog();
+      fireEvent.click(stepBox('music'));
+      fireEvent.click(screen.getByTestId('production-direct-submit-btn'));
+
+      await waitFor(() => expect(mockToastError).toHaveBeenCalledWith('Could not save the steps.'));
+      expect(mockGenerateNewSession).not.toHaveBeenCalled();
+    });
+
+    it('disables a step with no usable model', () => {
+      estimateState.unavailable = new Set(['clips']);
+      openDialog();
+      expect(stepBox('clips')).toBeDisabled();
+      expect(stepBox('clips')).not.toBeChecked();
+    });
   });
 });

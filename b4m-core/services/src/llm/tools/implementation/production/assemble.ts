@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { directorStepOn } from '@bike4mind/common';
 import type { ToolContext, ToolDefinition } from '../../base/types';
 import { buildUnavailableTool, toToolParameters } from '../generationJobTool';
 import { isProductionToolConfig, type ProductionToolConfig } from './config';
@@ -34,7 +35,8 @@ async function assemble(config: ProductionToolConfig, args: AssembleArgs): Promi
   }
   const musicShortMs = musicShortfallMs(composition.timeline, totalMs);
   const video = buildVideoClips(slots);
-  const captions = args.captions === false ? [] : buildCaptionClips(slots);
+  const captionsOn = args.captions !== false && directorStepOn(composition.directorSteps, 'captions');
+  const captions = captionsOn ? buildCaptionClips(slots) : [];
   const timeline = withDirectorTracks(composition.timeline, { video, captions }, totalMs);
   await config.compositions.update(args.compositionId, { timeline });
   return JSON.stringify({

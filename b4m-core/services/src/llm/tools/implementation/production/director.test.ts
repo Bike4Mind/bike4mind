@@ -1290,4 +1290,49 @@ describe('production director tools', () => {
     const { toolFn } = productionStoryboardTool.implementation(harness.context, undefined);
     await expect(toolFn(STORYBOARD)).resolves.toEqual(expect.stringContaining('not available'));
   });
+
+  describe('steps turned off for the production', () => {
+    const FULL_AUDIO = {
+      compositionId: COMPOSITION_ID,
+      music: { prompt: 'Warm acoustic' },
+      voiceover: true,
+      soundEffects: [{ shotId: 'shot-1', prompt: 'soft whoosh' }],
+    };
+
+    it('skips every off step even when the director asks for it', async () => {
+      Object.assign(harness.composition(), {
+        directorSteps: { clips: false, voiceover: false, music: false, soundEffects: false, captions: false },
+      });
+      await run(productionStoryboardTool, harness, STORYBOARD);
+
+      const generated = JSON.parse(
+        await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID, animate: true })
+      );
+      expect(harness.counts.video).toBe(0);
+      expect(generated.note).toContain('turned off');
+      expect(harness.composition().shots.every(shot => shot.chosenFileId && !shot.clipFileId)).toBe(true);
+
+      const audio = JSON.parse(await run(productionAddAudioTool, harness, FULL_AUDIO));
+      expect(audio.added).toEqual({});
+      expect(harness.counts).toMatchObject({ speech: 0, sfx: 0, music: 0 });
+      expect(audio.notes).toEqual(expect.arrayContaining([expect.stringContaining('voiceover is turned off')]));
+
+      const assembled = JSON.parse(
+        await run(productionAssembleTool, harness, { compositionId: COMPOSITION_ID, captions: true })
+      );
+      expect(assembled.captions).toBe(0);
+      expect(assembled.clips).toBe(3);
+    });
+
+    it('runs the steps left on', async () => {
+      Object.assign(harness.composition(), { directorSteps: { music: false } });
+      await run(productionStoryboardTool, harness, STORYBOARD);
+      await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
+      expect(harness.counts.video).toBe(3);
+
+      const audio = JSON.parse(await run(productionAddAudioTool, harness, FULL_AUDIO));
+      expect(audio.added).toEqual({ voice: 3, sfx: 1 });
+      expect(harness.counts.music).toBe(0);
+    });
+  });
 });

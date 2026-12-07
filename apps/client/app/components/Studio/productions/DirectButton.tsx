@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button, FormControl, FormLabel, Modal, ModalDialog, Stack, Textarea, Tooltip, Typography } from '@mui/joy';
@@ -6,7 +6,10 @@ import { toast } from 'sonner';
 import {
   DIRECTOR_TOOLS,
   buildDirectorSystemContext,
+  normalizeDirectorSteps,
+  sameDirectorSteps,
   studioDirectorBriefing,
+  type DirectorSteps,
   type IFabFileDocument,
   type IResolvedPromptDispatch,
   type StudioCompositionResponse,
@@ -14,9 +17,12 @@ import {
 } from '@bike4mind/common';
 import EmbeddedFileBrowser, { type EmbeddedFileBrowserHandle } from '@client/app/components/Files/EmbeddedFileBrowser';
 import { updateSessionsQueryData } from '@client/app/hooks/data/sessions';
+import { compositionErrorMessage, useUpdateStudioComposition } from '@client/app/hooks/data/studioCompositions';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
 import { generateNewSession } from '@client/app/utils/sessionsAPICalls';
+import { directShotPlan } from './directEstimate';
+import DirectStepsPicker from './DirectStepsPicker';
 
 const BRIEF_MAX_LENGTH = 1000;
 const SESSION_NAME_BRIEF_LENGTH = 40;
@@ -82,7 +88,7 @@ const redirectLines = (
 
 type DirectDialogProps = {
   composition: Pick<StudioCompositionResponse, 'id' | 'brief' | 'brandKit' | 'shots'> &
-    Partial<Pick<StudioCompositionResponse, 'template' | 'timeline'>>;
+    Partial<Pick<StudioCompositionResponse, 'template' | 'timeline' | 'directorSteps'>>;
   open: boolean;
   onClose: () => void;
 };
@@ -95,17 +101,30 @@ export const DirectDialog = ({ composition, open, onClose }: DirectDialogProps) 
   const [brief, setBrief] = useState(composition.brief?.summary ?? '');
   const [product, setProduct] = useState<IFabFileDocument | null>(null);
   const [creating, setCreating] = useState(false);
+  const [steps, setSteps] = useState<DirectorSteps>(composition.directorSteps ?? {});
+  const updateComposition = useUpdateStudioComposition(composition.id);
 
   const trimmedBrief = brief.trim();
   const copy = composition.template === 'short_film' ? FILM_COPY : AD_COPY;
   const { template, timeline } = composition;
+  const plan = useMemo(() => directShotPlan(template, timeline?.durationMs), [template, timeline?.durationMs]);
   const briefing =
-    template && timeline ? studioDirectorBriefing({ template, brief: composition.brief, timeline }) : undefined;
+    template && timeline
+      ? studioDirectorBriefing({ template, brief: composition.brief, timeline, directorSteps: steps })
+      : { template: 'ad_campaign' as const, steps };
 
   const submit = async () => {
     if (!trimmedBrief || creating) return;
     setCreating(true);
     try {
+      // The tools read the choices from the production on every call, so they must be saved before the run starts.
+      if (!sameDirectorSteps(steps, composition.directorSteps)) {
+        try {
+          await updateComposition.mutateAsync({ directorSteps: normalizeDirectorSteps(steps) });
+        } catch (error) {
+          throw new Error(compositionErrorMessage(error));
+        }
+      }
       const session = await generateNewSession(`Direct: ${trimmedBrief.slice(0, SESSION_NAME_BRIEF_LENGTH)}`);
       updateSessionsQueryData(queryClient, 'write', session);
       const promptContent = [
@@ -144,7 +163,10 @@ export const DirectDialog = ({ composition, open, onClose }: DirectDialogProps) 
   return (
     <>
       <Modal open={open} onClose={creating ? undefined : onClose}>
-        <ModalDialog data-testid="production-direct-dialog" sx={{ width: 480, maxWidth: '100%' }}>
+        <ModalDialog
+          data-testid="production-direct-dialog"
+          sx={{ width: 480, maxWidth: '100%', maxHeight: '90vh', overflowY: 'auto' }}
+        >
           <Typography level="title-md">Direct this production</Typography>
           <Stack spacing={2}>
             <FormControl required>
@@ -157,6 +179,7 @@ export const DirectDialog = ({ composition, open, onClose }: DirectDialogProps) 
                 slotProps={{ textarea: { 'data-testid': 'production-direct-brief-input' } }}
               />
             </FormControl>
+            <DirectStepsPicker steps={steps} onChange={setSteps} plan={plan} disabled={creating} />
             {copy.productPhoto && (
               <FormControl>
                 <FormLabel>Product photo (optional)</FormLabel>

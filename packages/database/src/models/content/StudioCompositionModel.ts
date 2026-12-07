@@ -104,6 +104,17 @@ const BrandKitSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const DirectorStepsSchema = new mongoose.Schema(
+  {
+    clips: { type: Boolean },
+    voiceover: { type: Boolean },
+    music: { type: Boolean },
+    soundEffects: { type: Boolean },
+    captions: { type: Boolean },
+  },
+  { _id: false }
+);
+
 const StudioCompositionMongooseSchema = new mongoose.Schema<IStudioCompositionDocument>(
   {
     userId: { type: String, required: true },
@@ -116,6 +127,7 @@ const StudioCompositionMongooseSchema = new mongoose.Schema<IStudioCompositionDo
     brandKit: { type: BrandKitSchema, default: () => ({}) },
     shots: { type: mongoose.Schema.Types.Mixed, default: () => [] },
     timeline: { type: mongoose.Schema.Types.Mixed, required: true },
+    directorSteps: { type: DirectorStepsSchema },
   },
   // minimize: false keeps an empty brief as {} so reads match the Zod output shape.
   { timestamps: true, versionKey: false, minimize: false }
