@@ -1,4 +1,4 @@
-import { ApiKeyScope, MeResponseSchema, ME_TIERS } from '@bike4mind/common';
+import { API_KEY_EXPOSURE_CEILINGS, ApiKeyScope, MeResponseSchema, ME_TIERS } from '@bike4mind/common';
 import { z } from 'zod';
 import type { ToolContext } from '../../context';
 import { hiddenTools } from '../../register';
@@ -8,7 +8,7 @@ import { defineTool } from '../../tool';
 const credentialSchema = z.object({
   kind: z.enum(['stdio', 'http']),
   scopes: z.array(z.string()).nullable().describe('null when the server does not know the scopes (stdio).'),
-  exposure_ceiling: z.string(),
+  exposure_ceiling: z.enum(API_KEY_EXPOSURE_CEILINGS),
   expires_at: z
     .string()
     .nullable()
