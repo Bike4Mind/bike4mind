@@ -1145,7 +1145,7 @@ describe('DataLakeExplorer - lake scope in chat mode (#1943)', () => {
     expect(navigateSpy).toHaveBeenLastCalledWith({
       to: '/lakes/$lakeId',
       params: { lakeId: 'lake-1' },
-      search: { settings: 'settings' },
+      search: undefined,
     });
   });
 
