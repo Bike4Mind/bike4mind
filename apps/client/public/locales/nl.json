@@ -449,7 +449,12 @@
   "notebooks": {
     "view_info": "Info",
     "clone": "Clone Notebook",
-    "download": "Download Notebook",
+    "edit_name": "Naam bewerken",
+    "export": "Exporteren",
+    "export_plain_text": "Platte tekst (.txt)",
+    "clone_to": "Klonen naar",
+    "move_to": "Verplaatsen naar",
+    "ai_tools": "AI-tools",
     "summarize": "Samenvatten Notebook",
     "delete": "Verwijder Notebook",
     "delete_confirm": "Weet je zeker dat je \"{{ name }}\" permanent wilt verwijderen? Deze actie kan niet ongedaan gemaakt worden.",

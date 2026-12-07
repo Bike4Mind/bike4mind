@@ -449,7 +449,12 @@
   "notebooks": {
     "view_info": "Info",
     "clone": "Klon notebook",
-    "download": "Download notebook",
+    "edit_name": "Rediger navn",
+    "export": "Eksportér",
+    "export_plain_text": "Ren tekst (.txt)",
+    "clone_to": "Klon til",
+    "move_to": "Flyt til",
+    "ai_tools": "AI-værktøjer",
     "summarize": "Opsummer notebook",
     "delete": "Slet notebook",
     "delete_confirm": "Er du sikker på, at du vil permanent slette \"{{ name }}\"? Denne handling kan ikke fortrydes.",

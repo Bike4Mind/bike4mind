@@ -449,7 +449,12 @@
   "notebooks": {
     "view_info": "資訊",
     "clone": "複製筆記本",
-    "download": "下載筆記本",
+    "edit_name": "編輯名稱",
+    "export": "匯出",
+    "export_plain_text": "純文字 (.txt)",
+    "clone_to": "複製到",
+    "move_to": "移動到",
+    "ai_tools": "AI 工具",
     "summarize": "總結筆記本",
     "delete": "刪除筆記本",
     "delete_confirm": "您確定要永久刪除 \"{{ name }}\" 嗎？此操作無法撤銷。",

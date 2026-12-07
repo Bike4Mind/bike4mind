@@ -449,7 +449,12 @@
   "notebooks": {
     "view_info": "Impormasyon",
     "clone": "Iklon ang Notebook",
-    "download": "I-download ang Notebook",
+    "edit_name": "Usba ang ngalan",
+    "export": "I-export",
+    "export_plain_text": "Plain text (.txt)",
+    "clone_to": "I-clone sa",
+    "move_to": "Ibalhin sa",
+    "ai_tools": "Mga AI tool",
     "summarize": "I-summarize ang Notebook",
     "delete": "I-delete ang Notebook",
     "delete_confirm": "Sigurado ka nga gusto nimo permanenti nga i-delete ang \"{{ name }}\"? Dili na mabawi ang aksyon nga kini.",

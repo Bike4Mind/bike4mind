@@ -449,7 +449,12 @@
   "notebooks": {
     "view_info": "情報",
     "clone": "ノートブックをクローン",
-    "download": "ノートブックをダウンロード",
+    "edit_name": "名前を編集",
+    "export": "エクスポート",
+    "export_plain_text": "プレーンテキスト (.txt)",
+    "clone_to": "複製先",
+    "move_to": "移動先",
+    "ai_tools": "AIツール",
     "summarize": "ノートブックを要約",
     "delete": "ノートブックを削除",
     "delete_confirm": "本当に \"{{ name }}\" を永久に削除してもよろしいですか？このアクションは元に戻せません。",

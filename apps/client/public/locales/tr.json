@@ -449,7 +449,12 @@
   "notebooks": {
     "view_info": "Bilgi",
     "clone": "Not Defterini Kopyala",
-    "download": "Not Defterini İndir",
+    "edit_name": "Adı düzenle",
+    "export": "Dışa aktar",
+    "export_plain_text": "Düz metin (.txt)",
+    "clone_to": "Şuraya kopyala",
+    "move_to": "Şuraya taşı",
+    "ai_tools": "Yapay zeka araçları",
     "summarize": "Not Defterini Özetle",
     "delete": "Not Defterini Sil",
     "delete_confirm": "Gerçekten \"{{ name }}\"'i kalıcı olarak silmek istediğinizden emin misiniz? Bu işlem geri alınamaz.",

@@ -449,7 +449,12 @@
   "notebooks": {
     "view_info": "Infos",
     "clone": "Cloner le carnet",
-    "download": "Télécharger le carnet",
+    "edit_name": "Modifier le nom",
+    "export": "Exporter",
+    "export_plain_text": "Texte brut (.txt)",
+    "clone_to": "Cloner vers",
+    "move_to": "Déplacer vers",
+    "ai_tools": "Outils IA",
     "summarize": "Résumer le carnet",
     "delete": "Supprimer le carnet",
     "delete_confirm": "Êtes-vous sûr de vouloir supprimer définitivement \"{{ name }}\" ? Cette action ne peut pas être annulée.",

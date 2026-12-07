@@ -404,7 +404,7 @@ const SessionSidenavItem: FC<{
       {copyTargets.length > 1 ? (
         <MenuSubmenu
           panelSx={menuPanelSx}
-          label="Clone to"
+          label={t('notebooks.clone_to')}
           icon={<FolderCopyIcon />}
           testId="session-menu-clone-into"
           onCloseMenu={closeMenu}
@@ -429,7 +429,7 @@ const SessionSidenavItem: FC<{
       {moveTargets.length > 0 && (
         <MenuSubmenu
           panelSx={menuPanelSx}
-          label="Move to"
+          label={t('notebooks.move_to')}
           icon={<DriveFileMoveOutlinedIcon />}
           testId="session-menu-move-to"
           onCloseMenu={closeMenu}
@@ -450,7 +450,7 @@ const SessionSidenavItem: FC<{
   const exportMenuItems = (
     <MenuSubmenu
       panelSx={menuPanelSx}
-      label="Export"
+      label={t('notebooks.export')}
       icon={<FileDownloadOutlinedIcon />}
       testId="sidenav-item-menuitem-export"
       onCloseMenu={closeMenu}
@@ -476,7 +476,7 @@ const SessionSidenavItem: FC<{
         className="sidenav-item-menuitem-download"
         data-testid="sidenav-item-menuitem-download"
       >
-        <TextSnippetIcon /> Plain text (.txt)
+        <TextSnippetIcon /> {t('notebooks.export_plain_text')}
       </MenuItem>
       <MenuItem
         onClick={handleExportToHtml}
@@ -518,7 +518,7 @@ const SessionSidenavItem: FC<{
             className="sidenav-item-menuitem-rename"
             data-testid="sidenav-item-menuitem-rename"
           >
-            {isEditing ? <CloseIcon /> : <EditIcon />} Edit name
+            {isEditing ? <CloseIcon /> : <EditIcon />} {t('notebooks.edit_name')}
           </MenuItem>
           <MenuItem
             onClick={() => autoRename.mutate(session.id)}
@@ -555,7 +555,7 @@ const SessionSidenavItem: FC<{
       {canUpdate && (
         <MenuSubmenu
           panelSx={menuPanelSx}
-          label="AI tools"
+          label={t('notebooks.ai_tools')}
           icon={<AutoAwesomeOutlinedIcon />}
           testId="sidenav-item-menuitem-ai-tools"
           onCloseMenu={closeMenu}

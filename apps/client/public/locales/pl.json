@@ -449,7 +449,12 @@
   "notebooks": {
     "view_info": "Informacje",
     "clone": "Sklonuj notatnik",
-    "download": "Pobierz notatnik",
+    "edit_name": "Edytuj nazwę",
+    "export": "Eksportuj",
+    "export_plain_text": "Zwykły tekst (.txt)",
+    "clone_to": "Klonuj do",
+    "move_to": "Przenieś do",
+    "ai_tools": "Narzędzia AI",
     "summarize": "Podsumuj notatnik",
     "delete": "Usuń notatnik",
     "delete_confirm": "Czy na pewno chcesz trwale usunąć \"{{ name }}\"? Ta akcja jest nieodwracalna.",

@@ -449,7 +449,12 @@
   "notebooks": {
     "view_info": "Impormasyon",
     "clone": "Kopyahin ang Notebook",
-    "download": "I-download ang Notebook",
+    "edit_name": "I-edit ang pangalan",
+    "export": "I-export",
+    "export_plain_text": "Plain text (.txt)",
+    "clone_to": "I-clone sa",
+    "move_to": "Ilipat sa",
+    "ai_tools": "Mga AI tool",
     "summarize": "Lagumin ang Notebook",
     "delete": "Burahin ang Notebook",
     "delete_confirm": "Sigurado ka bang nais mong permanenteng burahin ang \"{{ name }}\"? Ang aksyon na ito ay hindi maibabalik.",

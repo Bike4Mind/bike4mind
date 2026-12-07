@@ -449,7 +449,12 @@
   "notebooks": {
     "view_info": "정보",
     "clone": "노트북 복제",
-    "download": "노트북 다운로드",
+    "edit_name": "이름 편집",
+    "export": "내보내기",
+    "export_plain_text": "일반 텍스트 (.txt)",
+    "clone_to": "복제 위치",
+    "move_to": "이동 위치",
+    "ai_tools": "AI 도구",
     "summarize": "노트북 요약",
     "delete": "노트북 삭제",
     "delete_confirm": "\"{{ name }}\"을(를) 영구 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
