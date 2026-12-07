@@ -89,11 +89,11 @@ describe('background tools', () => {
     const waited = 'sleep 20 # build';
     await startInBackground(waited, listed(waited));
     expect(registry.wakingJobs('session-a')).toEqual({ running: 1, label: waited });
-    await registry.shutdown();
 
+    // Started second, so it would be the label if it counted: the label stays on the waited job.
     const server = 'sleep 20 # server';
     await startInBackground(server, listed(server), { keeps_running: true });
-    expect(registry.wakingJobs('session-a')).toBeUndefined();
+    expect(registry.wakingJobs('session-a')).toEqual({ running: 1, label: waited });
   }, 30_000);
 
   it('starts a process, lists it, reads from it and stops it', async () => {
