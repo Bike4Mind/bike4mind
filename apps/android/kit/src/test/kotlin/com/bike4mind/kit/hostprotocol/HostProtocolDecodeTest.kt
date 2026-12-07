@@ -19,7 +19,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Decodes the synthetic host messages in [HostProtocolFixtures] (the same bytes the iOS suite decodes) into the
+ * Decodes the synthetic host messages in [HostProtocolFixtures] (shared with the iOS client's suite) into the
  * generated types, and checks that what the phone sends encodes to the shape the host expects.
  */
 class HostProtocolDecodeTest {
@@ -178,6 +178,19 @@ class HostProtocolDecodeTest {
                 "[]",
             )
         for (text in malformed) assertFailsWith<SerializationException>(text) { HostMessage.decode(text) }
+    }
+
+    @Test
+    fun envelopeEdgeCases() {
+        // A failure must carry its id key (null when unreadable).
+        assertFailsWith<SerializationException> { HostMessage.decode("""{"jsonrpc":"2.0","error":{"code":-32600,"message":"x"}}""") }
+        // Integral numbers written with a fraction part are still integers; real fractions are not.
+        assertEquals(HostRequestId.Numeric(1), (HostMessage.decode("""{"jsonrpc":"2.0","id":1.0,"result":1}""") as HostMessage.Success).id)
+        assertFailsWith<SerializationException> { HostMessage.decode("""{"jsonrpc":"2.0","id":1.5,"result":1}""") }
+        val failure = HostMessage.decode("""{"jsonrpc":"2.0","id":1,"error":{"code":-32600.0,"message":"x"}}""") as HostMessage.Failure
+        assertEquals(-32600, failure.error.code)
+        // A null params reads as absent.
+        assertEquals(HostMessage.Notification("a/b", null), HostMessage.decode("""{"jsonrpc":"2.0","method":"a/b","params":null}"""))
     }
 
     @Test

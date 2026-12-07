@@ -107,7 +107,7 @@ machine's sessions). The wire types, the method table (`HostMethods`) and the no
 - **Open payloads.** Where the schema lists only some fields (session summaries, turn params, events), the listed
   fields are typed and the rest are kept in `additionalFields` and sent back unchanged.
 - **Test fixtures.** `scripts/host-protocol/fixtures.json` holds synthetic host messages; the same file generates
-  `HostProtocolFixtures` for the iOS suite, so both platforms decode the same bytes.
+  `HostProtocolFixtures` for the tests, and the iOS app generates its own from the same file, so both platforms decode the same bytes.
 
 ## Generated API client
 

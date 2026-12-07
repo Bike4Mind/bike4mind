@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 
 /**
@@ -30,9 +30,10 @@ sealed interface HostRequestId {
 data class HostError(val code: Int, val message: String, val data: JsonElement? = null)
 
 /**
- * One JSON-RPC 2.0 message of the host protocol, classified as the host's own envelope parser does: `method`
- * and `id` is a request, `method` and no `id` a notification, `result` a success and `error` a failure.
- * Anything else, or a `jsonrpc` other than "2.0", does not parse.
+ * One JSON-RPC 2.0 message of the host protocol, classified like the host's own envelope parser for every shape
+ * a host emits: `method` and `id` is a request, `method` and no `id` a notification, `result` a success and
+ * `error` a failure (its `id` key present, null when unreadable). Anything else, or a `jsonrpc` other than
+ * "2.0", does not parse. A `null` `params` or `error.data` reads as absent.
  */
 sealed interface HostMessage {
     data class Request(val id: HostRequestId, val method: String, val params: JsonElement? = null) : HostMessage
@@ -95,7 +96,8 @@ sealed interface HostMessage {
                 }
                 "error" in obj -> {
                     if ("result" in obj) throw SerializationException("A response carries a result or an error, not both")
-                    val id = obj["id"]?.takeUnless { it is JsonNull }?.let(::parseId)
+                    val idElement = obj["id"] ?: throw SerializationException("A failure response needs an id (or null)")
+                    val id = idElement.takeUnless { it is JsonNull }?.let(::parseId)
                     Failure(id, parseError(obj.getValue("error")))
                 }
                 "result" in obj ->
@@ -111,19 +113,25 @@ sealed interface HostMessage {
             (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
                 ?: throw SerializationException("'$key' must be a string")
 
+        /** The integer a JSON number denotes ("1" and "1.0" alike), or null for anything else. */
+        private fun JsonPrimitive.integral(): Long? {
+            longOrNull?.let { return it }
+            val value = doubleOrNull ?: return null
+            return if (value % 1.0 == 0.0 && value >= -9.007199254740991E15 && value <= 9.007199254740991E15) value.toLong() else null
+        }
+
         private fun parseId(element: JsonElement): HostRequestId {
             val primitive = element as? JsonPrimitive ?: throw SerializationException("A request id is a string or an integer")
             if (primitive is JsonNull) throw SerializationException("A request id is a string or an integer")
             if (primitive.isString) return HostRequestId.Text(primitive.content)
-            val number = primitive.longOrNull ?: throw SerializationException("A request id is a string or an integer")
-            return HostRequestId.Numeric(number)
+            return HostRequestId.Numeric(primitive.integral() ?: throw SerializationException("A request id is a string or an integer"))
         }
 
         private fun parseError(element: JsonElement): HostError {
             val obj = element as? JsonObject ?: throw SerializationException("error must be an object")
-            val code = (obj["code"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+            val code = (obj["code"] as? JsonPrimitive)?.takeIf { !it.isString }?.integral()?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }
                 ?: throw SerializationException("error.code must be an integer")
-            return HostError(code, obj.string("message"), obj["data"]?.takeUnless { it is JsonNull })
+            return HostError(code.toInt(), obj.string("message"), obj["data"]?.takeUnless { it is JsonNull })
         }
     }
 }

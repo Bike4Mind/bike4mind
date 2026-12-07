@@ -27,7 +27,7 @@ sealed class HostRequestException(message: String) : Exception(message) {
  * - A response is matched by id and resumes its caller; a timeout, a cancelled caller, a failed write and a
  *   closed connection each settle their request exactly once, and never leave an entry behind.
  *
- * Twin of apps/ios HostProtocol/HostRequestTable.swift.
+ * Same behaviour as the iOS HostRequestTable.
  */
 class HostRequestTable {
     private class Entry(val method: String, val result: CompletableDeferred<JsonElement>)
@@ -35,6 +35,7 @@ class HostRequestTable {
     private val lock = Any()
     private val entries = HashMap<HostRequestId, Entry>()
     private var lastId = 0L
+    private var closed = false
 
     /** Requests still waiting for an answer. */
     val pendingCount: Int get() = synchronized(lock) { entries.size }
@@ -53,6 +54,7 @@ class HostRequestTable {
     ): JsonElement {
         val (id, entry) =
             synchronized(lock) {
+                if (closed) throw HostRequestException.Closed(method)
                 lastId += 1
                 val id = HostRequestId.Numeric(lastId)
                 val entry = Entry(method, CompletableDeferred())
@@ -68,7 +70,8 @@ class HostRequestTable {
         try {
             return if (timeoutMs == null) entry.result.await() else withTimeout(timeoutMs) { entry.result.await() }
         } catch (error: TimeoutCancellationException) {
-            take(id)
+            // A response that landed as the timeout fired already took the entry and completed the result: honor it.
+            if (take(id) == null && entry.result.isCompleted) return entry.result.await()
             throw HostRequestException.TimedOut(method)
         } catch (error: CancellationException) {
             take(id)
@@ -100,9 +103,16 @@ class HostRequestTable {
             is HostMessage.Request, is HostMessage.Notification -> false
         }
 
-    /** Fails every waiting request because the connection closed, and empties the table. */
+    /**
+     * Fails every waiting request because the connection closed, and empties the table. The table stays closed:
+     * a later [send] fails with [HostRequestException.Closed] instead of waiting on a connection that is gone.
+     */
     fun failAll() {
-        val waiting = synchronized(lock) { entries.values.toList().also { entries.clear() } }
+        val waiting =
+            synchronized(lock) {
+                closed = true
+                entries.values.toList().also { entries.clear() }
+            }
         for (entry in waiting) entry.result.completeExceptionally(HostRequestException.Closed(entry.method))
     }
 

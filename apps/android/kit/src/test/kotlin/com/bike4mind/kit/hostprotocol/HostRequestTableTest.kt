@@ -149,4 +149,30 @@ class HostRequestTableTest {
             table.receive(HostMessage.Success(request.id, response.result))
             assertEquals(42L, call.await().cursor.seq)
         }
+
+    @Test
+    fun aResponseThatLandsAsTheTimeoutFiresIsStillDelivered() =
+        runTest {
+            val table = HostRequestTable()
+            val wire = Wire()
+            val call = async { runCatching { table.send("turn/send", timeoutMs = 30, write = wire::write) } }
+            runCurrent()
+            val answer = JsonObject(mapOf("ok" to JsonPrimitive(true)))
+            // Both events happen at the same virtual instant: the answer first, then the timeout.
+            assertTrue(table.receive(HostMessage.Success(wire.sent[0].id, answer)))
+            advanceTimeBy(31)
+            assertEquals(answer, call.await().getOrThrow())
+        }
+
+    @Test
+    fun aSendAfterTheConnectionClosedFailsFast() =
+        runTest {
+            val table = HostRequestTable()
+            table.failAll()
+            val wire = Wire()
+            val thrown = runCatching { table.send("x", write = wire::write) }.exceptionOrNull()
+            assertEquals("x", assertIs<HostRequestException.Closed>(thrown).method)
+            assertTrue(wire.sent.isEmpty())
+            assertEquals(0, table.pendingCount)
+        }
 }

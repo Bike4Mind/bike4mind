@@ -165,6 +165,27 @@ def unwrap_nullable(schema):
     return schema, False
 
 
+# Keywords that either shape the generated types (handled below) or only constrain values the host already
+# validates (ignored on purpose). Any other keyword could change a type, so it stops generation.
+HANDLED_KEYWORDS = {"type", "properties", "required", "items", "enum", "const", "anyOf", "oneOf", "additionalProperties", "x-structuralGuard"}
+IGNORED_KEYWORDS = {
+    "minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minItems", "maxItems",
+    "pattern", "format", "default", "contentEncoding", "description", "title",
+}
+
+
+def check_keywords(schema, path):
+    unknown = set(schema) - HANDLED_KEYWORDS - IGNORED_KEYWORDS
+    if unknown:
+        raise GenerationError(f"{path}: unsupported schema keyword(s) {sorted(unknown)}")
+    if isinstance(schema.get("additionalProperties"), dict):
+        raise GenerationError(f"{path}: additionalProperties with a schema is not supported")
+    if "oneOf" in schema and "properties" in schema:
+        raise GenerationError(f"{path}: an object with both properties and oneOf is not supported")
+    if "items" in schema and not isinstance(schema["items"], dict):
+        raise GenerationError(f"{path}: items must be a single schema")
+
+
 def is_open(schema):
     return schema.get("additionalProperties") is True or schema.get("x-structuralGuard") is True
 
@@ -172,6 +193,7 @@ def is_open(schema):
 def resolve(schema, path, registry):
     """Returns (type, nullable). A type is ('str'|'int'|'num'|'bool'|'json') or ('arr', T) or ('shape', Shape)."""
     schema, nullable = unwrap_nullable(schema)
+    check_keywords(schema, path)
     if "oneOf" in schema:
         return ("shape", resolve_union(schema, path, registry)), nullable
     if "anyOf" in schema:
@@ -249,6 +271,8 @@ def resolve_union(schema, path, registry):
     resolved = []
     for branch, consts in zip(branches, tags):
         tag = consts[discriminator]
+        if is_open(branch):
+            raise GenerationError(f"{path}#{tag}: an open union branch is not supported")
         resolved.append((tag, resolve_object(branch, f"{path}#{tag}", registry, skip=(discriminator,))))
     shape = Shape("union", sig(["union", discriminator, [[t, s.signature] for t, s in resolved]]))
     shape.discriminator, shape.branches = discriminator, resolved

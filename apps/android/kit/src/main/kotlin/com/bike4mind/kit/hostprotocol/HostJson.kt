@@ -18,7 +18,7 @@ import kotlinx.serialization.serializer
 
 /**
  * The Json every host payload is read and written with. Unknown keys are skipped (a newer host may send
- * more), and a null or default field is left out of what the phone sends. Twin of the iOS payload coders.
+ * more), and a null or default field is left out of what the phone sends.
  */
 val HostJson: Json = Json {
     ignoreUnknownKeys = true
