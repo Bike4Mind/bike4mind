@@ -2,9 +2,11 @@ import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import ButtonGroup from '@mui/joy/ButtonGroup';
 import Dropdown from '@mui/joy/Dropdown';
+import IconButton from '@mui/joy/IconButton';
 import Menu from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
+import Sheet from '@mui/joy/Sheet';
 import Textarea from '@mui/joy/Textarea';
 import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
@@ -404,6 +406,16 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
     };
   }, []);
 
+  const taskOpen = taskControlsState === 'open';
+  const caret = (up: boolean) => (
+    <Box
+      component="span"
+      sx={{ display: 'inline-flex', transition: 'transform 120ms', transform: up ? 'rotate(180deg)' : 'none' }}
+    >
+      <CaretDownIcon />
+    </Box>
+  );
+
   return (
     <Box
       ref={drawerRef}
@@ -464,13 +476,23 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
           {agent.workerTask && capabilities.sessionActions && (
             <Button
               size="sm"
-              variant="soft"
-              color="neutral"
-              aria-expanded={taskControlsState === 'open'}
+              variant={taskOpen ? 'solid' : 'outlined'}
+              color={taskOpen ? 'primary' : 'neutral'}
+              aria-expanded={taskOpen}
               aria-controls={taskControlsId}
               data-testid="orchestrator-peek-task-toggle"
+              data-open={taskOpen ? 'true' : 'false'}
+              endDecorator={caret(taskOpen)}
               onClick={() => setTaskControlsState(current => (current === 'open' ? 'closed' : 'open'))}
-              sx={{ minHeight: 0, py: 0.25, px: 1, fontSize: 'xs', borderRadius: 'xl', flexShrink: 0 }}
+              sx={{
+                minHeight: 0,
+                py: 0.25,
+                px: 1,
+                fontSize: 'xs',
+                borderRadius: 'sm',
+                flexShrink: 0,
+                '--Button-gap': '4px',
+              }}
             >
               Review task
             </Button>
@@ -485,20 +507,54 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
       )}
       {agent.workerTask && capabilities.sessionActions && (
         // display:none while closed so the drawer's flex gap leaves no empty slot.
-        <Box
+        <Sheet
           id={taskControlsId}
-          hidden={taskControlsState !== 'open'}
+          hidden={!taskOpen}
+          variant="soft"
           data-testid="orchestrator-peek-task-controls"
           sx={{
-            display: taskControlsState === 'open' ? 'block' : 'none',
+            display: taskOpen ? 'flex' : 'none',
+            flexDirection: 'column',
             flex: '0 1 auto !important',
             minHeight: 0,
             maxHeight: '40%',
-            overflowY: 'auto',
+            border: '1px solid',
+            borderColor: 'divider',
+            borderRadius: 'sm',
+            overflow: 'hidden',
           }}
         >
-          {taskControlsState !== 'unopened' && <TaskDecisionPanel key={agent.id} agent={agent} compact />}
-        </Box>
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1,
+              pl: 1,
+              pr: 0.5,
+              py: 0.25,
+              borderBottom: '1px solid',
+              borderColor: 'divider',
+              flexShrink: 0,
+            }}
+          >
+            <Typography level="title-sm" sx={{ flex: 1, minWidth: 0 }}>
+              Task review
+            </Typography>
+            <IconButton
+              size="sm"
+              variant="plain"
+              color="neutral"
+              aria-label="Collapse task review"
+              data-testid="orchestrator-peek-task-collapse"
+              onClick={() => setTaskControlsState('closed')}
+            >
+              {caret(true)}
+            </IconButton>
+          </Box>
+          <Box sx={{ minHeight: 0, overflowY: 'auto', p: 1 }}>
+            {taskControlsState !== 'unopened' && <TaskDecisionPanel key={agent.id} agent={agent} compact />}
+          </Box>
+        </Sheet>
       )}
       {heldRelays.held.length > 0 && (
         <Box

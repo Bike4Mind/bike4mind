@@ -599,11 +599,19 @@ describe('structured task actions in the conversation drawer', () => {
     expect(el('orchestrator-peek-task-toggle').getAttribute('aria-controls')).toBe(
       el('orchestrator-peek-task-controls').id
     );
+    expect(el('orchestrator-peek-task-controls').hidden).toBe(false);
+    expect(el('orchestrator-peek-task-toggle').getAttribute('data-open')).toBe('true');
+    expect(el('orchestrator-peek-task-controls').contains(el('agent-task-details'))).toBe(true);
+    expect(el('orchestrator-peek-task-controls').querySelector('details')).toBeNull();
     expect(el('orchestrator-peek-conversation').textContent).toContain('message 1');
     expect(el('orchestrator-peek-task-controls').contains(el('orchestrator-peek-reply-input'))).toBe(false);
     await typeInto(taskNote(), 'Reviewed evidence');
     await openTaskControls();
     expect(el('orchestrator-peek-task-controls').hidden).toBe(true);
+    await openTaskControls();
+    await act(async () => el('orchestrator-peek-task-collapse').click());
+    expect(el('orchestrator-peek-task-controls').hidden).toBe(true);
+    expect(el('orchestrator-peek-task-toggle').getAttribute('aria-expanded')).toBe('false');
     await openTaskControls();
     expect(taskNote().value).toBe('Reviewed evidence');
     await act(async () => el('agent-task-accept-btn').click());
