@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 import { AdminActionReasonSchema } from '@bike4mind/common';
 import {
@@ -159,7 +160,19 @@ export const ComponentOverrideSchema = z
 
 export const ComponentOverrideClearSchema = z.object({ version, reason: AdminActionReasonSchema }).strict();
 
-const httpsUrl = z.string().max(2_048).refine(isHttpsUrl, 'Must be an https address');
+const hasNoCredentials = (value: string) => {
+  try {
+    const url = new URL(value);
+    return url.username === '' && url.password === '';
+  } catch {
+    return false;
+  }
+};
+const httpsUrl = z
+  .string()
+  .max(2_048)
+  .refine(isHttpsUrl, 'Must be an https address')
+  .refine(hasNoCredentials, 'Must not contain a user name or password');
 const objectId = z.string().regex(/^[a-f0-9]{24}$/, 'Not a valid id');
 const hostName = z
   .string()
@@ -167,6 +180,10 @@ const hostName = z
   .regex(
     /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/,
     'Must be a lowercase host name'
+  )
+  .refine(
+    value => isIP(value) === 0 && !/^\d+$/.test(value.split('.').pop() ?? ''),
+    'Must be a host name, not an IP address'
   );
 const order = z.number().int().min(0).max(100_000);
 const productName = z.string().min(1).max(500);

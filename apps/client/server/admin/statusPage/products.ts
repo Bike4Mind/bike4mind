@@ -16,6 +16,7 @@ import {
   checkPublicText,
   requireFound,
   requireStatusStepUp,
+  sha256,
   slugsForKeys,
   withoutStorageFields,
   type StatusRequest,
@@ -41,6 +42,10 @@ const PATCH_FIELDS = [
   'contactEmail',
   'internalNotes',
 ] as const;
+
+/** Egress and contact fields are audited as hashes: the audit log is readable by roles that cannot read them. */
+const hashed = (value: unknown) => (value == null ? null : sha256(JSON.stringify(value)));
+const AUDITED_AS_HASH: readonly string[] = ['ownerIds', 'contactEmail', 'internalNotes'];
 
 const productTarget = (doc: Pick<StatusProductDoc, 'key' | 'name'>) => ({
   kind: 'statusProduct' as const,
@@ -251,7 +256,11 @@ export async function patchProduct(req: StatusRequest, key: string, input: Input
     if (!(field in next)) continue;
     const to = next[field];
     if (JSON.stringify(before[field] ?? null) === JSON.stringify(to ?? null)) continue;
-    changes.push({ field, before: before[field] ?? null, after: to ?? null });
+    changes.push(
+      AUDITED_AS_HASH.includes(field)
+        ? { field, before: hashed(before[field]), after: hashed(to) }
+        : { field, before: before[field] ?? null, after: to ?? null }
+    );
     if (to === undefined) unset[field] = '';
     else set[field] = to;
   }
@@ -316,7 +325,7 @@ export async function setProductEgress(req: StatusRequest, key: string, input: I
       target: productTarget(written),
       summary: `Set the egress of product ${written.publicSlug}`,
       reason: input.reason,
-      changes: [{ field: 'egress', before: previous, after: egress }],
+      changes: [{ field: 'egress', before: hashed(previous), after: hashed(egress) }],
     });
     return written;
   });
@@ -343,7 +352,7 @@ export async function clearProductEgress(
       target: productTarget(written),
       summary: `Cleared the egress of product ${written.publicSlug}`,
       reason: input.reason,
-      changes: [{ field: 'egress', before: before.egress, after: null }],
+      changes: [{ field: 'egress', before: hashed(before.egress), after: null }],
     });
     return written;
   });
