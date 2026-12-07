@@ -2,7 +2,7 @@
 // billingManager or member). Who may assign what is canAssignOrgRole, enforced by
 // organizationService.setOrganizationMemberRole. Owner moves only through transfer-ownership.
 
-import { ASSIGNABLE_ORG_ROLES, toSafeOrganization } from '@bike4mind/common';
+import { ASSIGNABLE_ORG_ROLES, orgViewerOf, toSafeOrganization } from '@bike4mind/common';
 import { organizationService } from '@bike4mind/services';
 import { organizationRepository } from '@bike4mind/database/infra';
 import { withTransaction } from '@bike4mind/database';
@@ -45,7 +45,7 @@ const setRole = asyncHandler<{}, unknown, unknown, { id?: string; userId?: strin
     return result;
   });
 
-  return res.json(toSafeOrganization(change.organization, { userId: req.user!.id, isAdmin: req.user!.isAdmin }));
+  return res.json(toSafeOrganization(change.organization, orgViewerOf(req.user!)));
 });
 
 // First-party only (`jwtOnly`), like the sibling transfer-ownership route: a new handler that took

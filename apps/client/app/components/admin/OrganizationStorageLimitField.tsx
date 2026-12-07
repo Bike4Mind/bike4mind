@@ -1,7 +1,8 @@
 import { FC } from 'react';
 import { FormControl, FormHelperText, FormLabel, Input, Typography } from '@mui/joy';
 import { prettyBytes } from '@client/app/utils/prettyBytes';
-import { DEFAULT_ORGANIZATION_STORAGE_LIMIT_MB, MAX_STORAGE_LIMIT_MB } from '@bike4mind/common';
+import { DEFAULT_ORGANIZATION_STORAGE_LIMIT_MB, MAX_STORAGE_LIMIT_MB, isFullAdmin } from '@bike4mind/common';
+import { useUser } from '@client/app/contexts/UserContext';
 import { useOrgStorageUsage } from '@client/app/hooks/data/useOrgStorageUsage';
 
 export type ParsedStorageLimit = { valid: true; storageLimit: number | null } | { valid: false };
@@ -25,11 +26,14 @@ type OrganizationStorageLimitFieldProps = {
 
 /** Platform-admin control for Organization.storageLimit, with the org's current usage against its effective limit. */
 const OrganizationStorageLimitField: FC<OrganizationStorageLimitFieldProps> = ({ orgId, value, onChange }) => {
-  const { data: usage, isError } = useOrgStorageUsage(orgId);
+  const { currentUser } = useUser();
+  // Both the usage read and the limit write need the org's manageContent, which only a full admin holds.
+  const fullAdmin = isFullAdmin(currentUser);
+  const { data: usage, isError } = useOrgStorageUsage(fullAdmin ? orgId : null);
   const isInvalid = !parseStorageLimitInput(value).valid;
 
   const renderUsage = () => {
-    if (isError) return 'Usage unavailable';
+    if (!fullAdmin || isError) return 'Usage unavailable';
     if (!usage) return 'Loading usage...';
     return `${prettyBytes(usage.usedBytes)} / ${prettyBytes(usage.limitBytes)} used`;
   };
@@ -42,6 +46,7 @@ const OrganizationStorageLimitField: FC<OrganizationStorageLimitFieldProps> = ({
         value={value}
         placeholder={String(DEFAULT_ORGANIZATION_STORAGE_LIMIT_MB)}
         onChange={e => onChange(e.target.value)}
+        disabled={!fullAdmin}
         slotProps={{ input: { inputMode: 'decimal', 'data-testid': 'admin-org-storage-limit-input' } }}
         endDecorator={
           <Typography level="body-xs" sx={{ color: 'text.secondary' }}>

@@ -1,4 +1,5 @@
 import Box from '@mui/joy/Box';
+import IconButton from '@mui/joy/IconButton';
 import LinearProgress from '@mui/joy/LinearProgress';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
@@ -6,9 +7,16 @@ import Typography from '@mui/joy/Typography';
 import type { HostEntry, HostInstallFailure, HostInstallProgress } from '@shared/hostConnection';
 import type { HostConnectFailure } from '@shared/hostProtocol';
 import { sshRouteCommand, type SshHostRoute } from '@shared/sshTarget';
-import { failureMessage, failureNextStep, failureTitle, type HostTone } from '../host/hostPresentation';
-import type { HostOperation } from '../host/hostOperations';
+import {
+  failureMessage,
+  failureNextStep,
+  failureTitle,
+  type HostTone,
+  UNINSTALL_FAILED_TITLE,
+} from '../host/hostPresentation';
+import { OPERATION_LABEL, type HostOperation } from '../host/hostOperations';
 import { CopyMessageButton } from './CopyMessageButton';
+import { CloseIcon } from './icons';
 
 const DOT_COLOR: Record<HostTone, string> = {
   success: 'success.solidBg',
@@ -41,9 +49,12 @@ export function HostErrorDetail({
   hostKind = 'remote',
   route,
   testId,
+  title,
 }: {
   failure: HostConnectFailure | HostInstallFailure;
   hostKind?: HostEntry['kind'];
+  /** Replaces failureTitle's, for a failure whose kind alone does not say what was attempted. */
+  title?: string;
   /** How the machine is reached; its ssh command is offered to reproduce the failure. */
   route: SshHostRoute | null;
   testId: string;
@@ -54,7 +65,7 @@ export function HostErrorDetail({
   return (
     <Sheet variant="soft" color="danger" sx={{ borderRadius: 'sm', p: 1.25 }} data-testid={testId}>
       <Typography level="title-sm" data-testid={`${testId}-title`}>
-        {failureTitle(failure, hostKind)}
+        {title ?? failureTitle(failure, hostKind)}
       </Typography>
       <Typography
         level="body-xs"
@@ -85,7 +96,7 @@ export function HostErrorDetail({
 const PHASE_LABEL: Record<
   Exclude<
     HostInstallProgress['phase'],
-    'downloadingRuntime' | 'uploadingRuntime' | 'uploading' | 'done' | 'failed' | 'confirmationRequired'
+    'downloadingRuntime' | 'uploadingRuntime' | 'uploading' | 'done' | 'failed' | 'confirmationRequired' | 'removed'
   >,
   string
 > = {
@@ -94,6 +105,7 @@ const PHASE_LABEL: Record<
   verifying: 'Verifying the upload',
   activating: 'Switching to the new version',
   restarting: 'Restarting the host',
+  stopping: 'Stopping and removing the host',
 };
 
 const percent = (done: number, total: number | null): { value?: number } =>
@@ -123,7 +135,12 @@ export function progressView(
     };
   }
   if (progress.phase === 'uploading') return { text: 'Uploading', ...percent(progress.sentBytes, progress.totalBytes) };
-  if (progress.phase === 'done' || progress.phase === 'failed' || progress.phase === 'confirmationRequired') {
+  if (
+    progress.phase === 'done' ||
+    progress.phase === 'failed' ||
+    progress.phase === 'confirmationRequired' ||
+    progress.phase === 'removed'
+  ) {
     return { text: 'Finishing' };
   }
   return { text: PHASE_LABEL[progress.phase] };
@@ -136,6 +153,7 @@ export function HostOperationNotice({
   testId,
   hostKind = 'remote',
   hostLabel,
+  onDismiss,
 }: {
   operation: HostOperation;
   route: SshHostRoute | null;
@@ -143,24 +161,53 @@ export function HostOperationNotice({
   hostKind?: HostEntry['kind'];
   /** The host's name, for the step that copies the runtime to it. */
   hostLabel?: string;
+  /** Clears a failed operation; without it the failure has no dismiss control. */
+  onDismiss?: () => void;
 }) {
   if (operation.status === 'running') {
     const { text, value } = progressView(operation.progress, hostLabel);
     return (
       <Stack spacing={0.5} data-testid={`${testId}-progress`}>
         <Typography level="body-xs">
-          {operation.kind === 'install' ? 'Installing' : 'Updating'}: {text}
+          {OPERATION_LABEL[operation.kind].running}: {text}
         </Typography>
         <LinearProgress
           determinate={value !== undefined}
           value={value ?? 0}
           size="sm"
-          aria-label={`${operation.kind === 'install' ? 'Install' : 'Update'} progress`}
+          aria-label={`${OPERATION_LABEL[operation.kind].noun} progress`}
         />
       </Stack>
     );
   }
   if (operation.status === 'failed')
-    return <HostErrorDetail failure={operation.failure} hostKind={hostKind} route={route} testId={testId} />;
+    return (
+      <Stack direction="row" spacing={0.5} sx={{ alignItems: 'flex-start' }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <HostErrorDetail
+            failure={operation.failure}
+            hostKind={hostKind}
+            route={route}
+            testId={testId}
+            title={
+              operation.kind === 'uninstall' && operation.failure.kind === 'installFailed'
+                ? UNINSTALL_FAILED_TITLE
+                : undefined
+            }
+          />
+        </Box>
+        {onDismiss && (
+          <IconButton
+            size="sm"
+            variant="plain"
+            aria-label="Dismiss error"
+            onClick={onDismiss}
+            data-testid="host-operation-dismiss-btn"
+          >
+            <CloseIcon />
+          </IconButton>
+        )}
+      </Stack>
+    );
   return null;
 }

@@ -29,6 +29,7 @@ private struct BriefScreen: View {
 
   var body: some View {
     content
+      .readablePageWidth()
       .background(Tokens.Palette.background)
       .navigationTitle("Brief")
       .navigationBarTitleDisplayMode(.inline)
@@ -77,6 +78,9 @@ private struct BriefScreen: View {
     switch (model.state, model.brief) {
     case (.loading, nil):
       BriefSkeleton()
+        // Not a scroll view, so `readablePageWidth()` misses it; cap it to the same column as the brief.
+        .frame(maxWidth: Tokens.Layout.pageMaxWidth)
+        .frame(maxWidth: .infinity)
         .accessibilityIdentifier("brief-loading")
     case (.failed(let error), nil):
       ContentUnavailableView {
