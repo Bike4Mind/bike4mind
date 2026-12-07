@@ -31192,7 +31192,7 @@ export interface operations {
       query?: {
         limit?: number;
         cursor?: string;
-        /** @description Case-insensitive substring match on the session name, its summary, or a tag name. */
+        /** @description Case-insensitive substring match on the session name, its summary, or a tag name. Leading and trailing whitespace is ignored; a whitespace-only term lists all sessions. */
         search?: string;
         /** @description Lists only sessions of this product surface. When omitted, only sessions with no surface are listed. */
         surface?: string;

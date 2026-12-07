@@ -55,7 +55,7 @@ describe('POST /api/organizations/[id]/addUser', () => {
 
   it('lets a platform admin add a user and delegates to addMember', async () => {
     const { req, res } = createMocks({ method: 'POST', query: { id: 'org1' }, body: { userId: 'u1' } });
-    (req as any).user = { id: 'someone-else', isAdmin: true };
+    Object.assign(req, { user: { id: 'someone-else', isAdmin: true } });
     await mockRefs.postHandler!(req, res);
 
     expect(addMember).toHaveBeenCalledWith(
@@ -78,7 +78,31 @@ describe('POST /api/organizations/[id]/addUser', () => {
       users: [{ userId: 'manager1', permissions: ['read'] }],
     });
     const { req, res } = createMocks({ method: 'POST', query: { id: 'org1' }, body: { userId: 'u1' } });
-    (req as any).user = { id: callerId, isAdmin: false };
+    Object.assign(req, { user: { id: callerId, isAdmin: false } });
+
+    await expect(mockRefs.postHandler!(req, res)).rejects.toThrow(ForbiddenError);
+    expect(findById).not.toHaveBeenCalled();
+    expect(addMember).not.toHaveBeenCalled();
+  });
+
+  it('lets a delegate holding only orgs:manage add a user to an org they are not in', async () => {
+    const { req, res } = createMocks({ method: 'POST', query: { id: 'org1' }, body: { userId: 'u1' } });
+    Object.assign(req, { user: { id: 'delegate1', isAdmin: false, adminPermissions: ['orgs:manage'] } });
+    await mockRefs.postHandler!(req, res);
+
+    expect(addMember).toHaveBeenCalledWith(req.user, { organizationId: 'org1', userId: 'u1' }, expect.any(Object));
+    expect(res._getStatusCode()).toBe(200);
+  });
+
+  it('refuses a delegate without orgs:manage before looking anything up', async () => {
+    const { req, res } = createMocks({ method: 'POST', query: { id: 'org1' }, body: { userId: 'u1' } });
+    Object.assign(req, {
+      user: {
+        id: 'delegate1',
+        isAdmin: false,
+        adminPermissions: ['support:read', 'users:moderate', 'settings:manage', 'credits:adjust'],
+      },
+    });
 
     await expect(mockRefs.postHandler!(req, res)).rejects.toThrow(ForbiddenError);
     expect(findById).not.toHaveBeenCalled();
@@ -88,7 +112,7 @@ describe('POST /api/organizations/[id]/addUser', () => {
   it('rejects with NotFoundError when the organization does not exist', async () => {
     findById.mockResolvedValue(null);
     const { req, res } = createMocks({ method: 'POST', query: { id: 'ghost' }, body: { userId: 'u1' } });
-    (req as any).user = { id: 'admin1', isAdmin: true };
+    Object.assign(req, { user: { id: 'admin1', isAdmin: true } });
     await expect(mockRefs.postHandler!(req, res)).rejects.toThrow(NotFoundError);
     expect(addMember).not.toHaveBeenCalled();
   });

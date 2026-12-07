@@ -1,4 +1,5 @@
 export * from './attachments';
+export * from './background';
 export * from './clientRequests';
 export * from './pendingRequests';
 export * from './cursor';

@@ -68,6 +68,7 @@ struct SettingsView: View {
       .listRowBackground(Tokens.Palette.groupedBackground)
     }
     .brandedListChrome()
+    .readablePageWidth()
     .navigationTitle("Settings")
     .task { await services.refreshAccountProfile() }
     .task { await services.voiceCatalog.load() }
