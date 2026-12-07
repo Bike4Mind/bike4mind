@@ -94,7 +94,8 @@ const lastStatus = new Map<string, HostConnectionState['status']>();
 /**
  * Forgets a host's failed install when the host moves into `connected`: it connected since, so the
  * failure is stale. Only the move counts, as in useHostOperation: a failed update leaves the host
- * connected on the build it had, and that failure stays.
+ * connected on the build it had, and that failure stays. A connection does not mean an uninstall
+ * succeeded: refusals can reconnect the still-installed host, so those failures stay too.
  */
 export function forgetFailuresOnConnect(hosts: readonly HostEntry[]): void {
   const seen = new Set<string>();
@@ -103,7 +104,8 @@ export function forgetFailuresOnConnect(hosts: readonly HostEntry[]): void {
     const status = host.state.status;
     const connectedNow = status === 'connected' && lastStatus.get(host.hostId) !== 'connected';
     lastStatus.set(host.hostId, status);
-    if (connectedNow && unfinishedProgress.get(host.hostId)?.progress.phase === 'failed') {
+    const progress = unfinishedProgress.get(host.hostId);
+    if (connectedNow && progress?.progress.phase === 'failed' && progress.kind !== 'uninstall') {
       unfinishedProgress.delete(host.hostId);
     }
   }

@@ -562,6 +562,40 @@ describe('Connections page', () => {
     expect(bridge.management.connects).toEqual([HOST_ID]);
   });
 
+  it('keeps a refused uninstall visible when the unchanged host reconnects', async () => {
+    const bridge = await mountWith(current);
+    const refused = { kind: 'installBusy', detail: 'An install is still running', stderrTail: '' } as const;
+    bridge.management.uninstallResults = [{ status: 'failed', failure: refused }];
+    try {
+      await act(async () => bridge.remote?.setState({ status: 'reconnecting', attempt: 1, nextRetryAt: Date.now() }));
+      await act(async () => hostOperations.uninstall(HOST_ID, false));
+      expect(bridge.management.uninstalls).toEqual([{ hostId: HOST_ID, force: false }]);
+      expect(textOf('connections-host-operation')).toContain(refused.detail);
+      await act(async () => bridge.remote?.setState(current));
+      await settle();
+      expect(textOf('connections-host-operation')).toContain(refused.detail);
+      expect(hostOperations.get(HOST_ID)).toMatchObject({ status: 'failed', kind: 'uninstall', failure: refused });
+    } finally {
+      await act(async () => hostOperations.dismiss(HOST_ID));
+    }
+  });
+
+  it('still drops a failed update after a later successful connection', async () => {
+    const bridge = await mountWith(current);
+    bridge.management.updateResults = [{ status: 'failed', failure }];
+    try {
+      await act(async () => hostOperations.update(HOST_ID, false));
+      expect(byTestId('connections-host-operation')).not.toBeNull();
+      await act(async () => bridge.remote?.setState({ status: 'reconnecting', attempt: 1, nextRetryAt: Date.now() }));
+      await act(async () => bridge.remote?.setState(current));
+      await settle();
+      expect(byTestId('connections-host-operation')).toBeNull();
+      expect(hostOperations.get(HOST_ID)).toEqual({ status: 'idle' });
+    } finally {
+      await act(async () => hostOperations.dismiss(HOST_ID));
+    }
+  });
+
   it('drops a failed install once the host connects', async () => {
     const bridge = await mountWith({ status: 'needsInstall' });
     bridge.management.installResult = { status: 'failed', failure };
