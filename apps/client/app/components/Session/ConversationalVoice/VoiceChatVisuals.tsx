@@ -3,7 +3,6 @@ import Box from '@mui/joy/Box';
 import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
 import { keyframes } from '@mui/system';
-import GraphicEq from '@mui/icons-material/GraphicEq';
 import type { PromptMeta } from '@bike4mind/common';
 import { VOICE_WORD_CLASS } from './rehypeVoiceWords';
 
@@ -32,16 +31,6 @@ export const voiceWordsSx = {
     '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
   },
 };
-
-export const SpokenTag: React.FC = () => (
-  <Box
-    data-testid="voice-spoken-tag"
-    sx={{ display: 'flex', alignItems: 'center', gap: '4px', mt: '4px', color: 'text.tertiary', fontSize: '11px' }}
-  >
-    <GraphicEq sx={{ fontSize: 14 }} />
-    Spoken
-  </Box>
-);
 
 /** What the agent is doing before its spoken reply starts, as a shimmering line. */
 export const VoiceThinkingLine: React.FC<{ status: string }> = ({ status }) => (
