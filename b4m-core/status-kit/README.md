@@ -59,3 +59,29 @@ A wrong token, or a token sent when none is configured, gets a `401` rather than
 ## Parsing a status endpoint
 
 `parseStatusResponse(body)` reads either tier and reports which one it got, or an error. It drops unknown keys, so a newer kit stays readable.
+
+## Conformance
+
+[CONTRACT.md](./CONTRACT.md) is the full contract. Check an endpoint against it in two places.
+
+In a unit test, against the handler itself:
+
+```ts
+import { runConformance } from '@bike4mind/status-kit';
+import { expect, it } from 'vitest';
+import { GET } from '@/app/api/status/route';
+
+it('meets the status-kit contract', async () => {
+  process.env.STATUS_DETAIL_TOKEN = 'test-token';
+  const report = await runConformance({ target: GET, detailToken: 'test-token' });
+  expect(report.failures).toEqual([]);
+});
+```
+
+In CI after a deploy, against the deployed URL. The command ships with the package, so run it through the package manager of the product that depends on it, never through a bare `npx`, which would fetch whatever the registry serves under that name:
+
+```bash
+STATUS_DETAIL_TOKEN="$STAGING_STATUS_DETAIL_TOKEN" pnpm exec b4m-status-kit-conformance https://staging.example.com/api/status
+```
+
+It exits `0` when the endpoint conforms, `1` when a check fails and `2` on a usage error. Without the detail token the detailed-tier check is skipped; `--token-env <name>` reads the token from another variable, `--timeout <ms>` sets the per-request timeout and `--json` prints the report as JSON. The token is only sent over `https`, or `http` to a loopback host.
