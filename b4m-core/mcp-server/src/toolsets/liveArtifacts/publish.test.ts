@@ -458,10 +458,28 @@ describe('publish_live_artifact: first publish address', () => {
   it('refuses a title whose slug is an existing page of the caller, with no write', async () => {
     const dep = fakeDeployment(THREE, { visibility: 'public' });
     const res = await publish(dep, { title: 'Report', files: [{ path: 'index.html', content: INDEX }] });
-    expect(textOf(res)).toMatch(/already has the address report \(public id pg1\)[\s\S]*Pass it as page/);
-    expect(dep.writes).toEqual([]);
+    expect(textOf(res)).toMatch(/already has that address[\s\S]*Choose another slug/);
+    expect(dep.blobs.put).not.toHaveBeenCalled();
+    expect(dep.writes).not.toContain('finalizePublishedPage');
     expect(dep.page()!.files.size).toBe(3);
     expect(dep.page()!.visibility).toBe('public');
+  });
+
+  it('refuses an org address a colleague owns, which the caller cannot list, with no write', async () => {
+    const dep = fakeDeployment();
+    dep.occupied.add('organization/org1/q3-report');
+    const res = await publish(dep, {
+      title: 'Q3 Report',
+      tier: 'organization',
+      scope_id: 'org1',
+      files: [{ path: 'index.html', content: INDEX }],
+    });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toMatch(/already has that address/);
+    expect(uploadBody(dep)).toMatchObject({ create_only: true, tier: 'organization', scope_id: 'org1' });
+    expect(dep.blobs.put).not.toHaveBeenCalled();
+    expect(dep.writes).toEqual(['createPublishedPageUpload']);
+    expect(dep.page()).toBeNull();
   });
 
   it('refuses the same for a staged upload', async () => {
@@ -472,16 +490,27 @@ describe('publish_live_artifact: first publish address', () => {
       name: 'stage_live_artifact_upload',
       arguments: { title: 'Report', files: [{ path: 'index.html', size: 3 }] },
     });
-    expect(textOf(res)).toMatch(/already has the address report/);
-    expect(dep.writes).toEqual([]);
+    expect(textOf(res)).toMatch(/already has that address/);
+    expect(dep.writes).toEqual(['createPublishedPageUpload']);
   });
 
-  it('refuses when the address cannot be checked', async () => {
+  it('needs no page scan, so an explicit unused slug publishes however many pages the caller has', async () => {
     const dep = fakeDeployment();
     dep.overrides.listPublishedPages = () => ({ status: 200, headers: {}, json: { data: [], next_cursor: 'more' } });
-    const res = await publish(dep, { title: 'Fresh', files: [{ path: 'index.html', content: INDEX }] });
-    expect(textOf(res)).toMatch(/Could not check whether the address fresh is free/);
-    expect(dep.writes).toEqual([]);
+    const res = await publish(dep, {
+      title: 'Fresh',
+      slug: 'brand-new-xyz',
+      files: [{ path: 'index.html', content: INDEX }],
+    });
+    expect(res.isError).toBeFalsy();
+    expect(dep.call.mock.calls.map(([op]) => op)).not.toContain('listPublishedPages');
+    expect(uploadBody(dep)).toMatchObject({ slug: 'brand-new-xyz', create_only: true });
+  });
+
+  it('never sends create_only on a republish', async () => {
+    const dep = fakeDeployment(THREE);
+    await publish(dep, { page: PUBLIC_ID, files: [{ path: 'app.css', content: 'x' }] });
+    expect(uploadBody(dep)).not.toHaveProperty('create_only');
   });
 });
 
@@ -547,7 +576,12 @@ describe('publish_live_artifact: gates, embed origins and partial success', () =
     dep.overrides.listPublishedPageShareLinks = oneLink;
     const res = await publish(dep, { page: PUBLIC_ID, access_gate: GATE, files: [{ path: 'app.css', content: 'x' }] });
     expect(res.isError).toBeFalsy();
+    expect(dep.call.mock.calls.find(([op]) => op === 'updatePublishedPage')![1]!.body).toEqual({
+      access_gate: GATE,
+      visibility: 'private',
+    });
     expect(dep.page()!.accessGate).toEqual({ kind: 'passphrase' });
+    expect(dep.page()!.visibility).toBe('private');
   });
 });
 
@@ -647,5 +681,149 @@ describe('publish_live_artifact: artifact source guards', () => {
       note: expect.stringMatching(/Not applied: title[\s\S]*update_live_artifact with page pg1/),
     });
     expect(dep.writes).not.toContain('updatePublishedPage');
+  });
+});
+
+describe('publish_live_artifact: artifact republish targets the page passed', () => {
+  const linked = { source: { kind: 'bundle' as const, artifact_id: ARTIFACT, artifact_type: 'html' } };
+
+  it('asks the republish route for exactly the page passed', async () => {
+    const dep = fakeDeployment(THREE, linked);
+    dep.overrides.republishArtifact = () => ({ status: 200, headers: {}, json: { public_id: PUBLIC_ID } });
+    const res = await publish(dep, { page: PUBLIC_ID, artifact_id: ARTIFACT });
+    expect(res.isError).toBeFalsy();
+    expect(dep.call.mock.calls.find(([op]) => op === 'republishArtifact')![1]).toEqual({
+      params: { id: ARTIFACT },
+      query: { public_id: PUBLIC_ID },
+    });
+  });
+
+  it('patches nothing and reports no success when another page was republished', async () => {
+    const dep = fakeDeployment(THREE, linked);
+    dep.overrides.republishArtifact = () => ({ status: 200, headers: {}, json: { public_id: 'pg2' } });
+    const res = await publish(dep, { page: PUBLIC_ID, artifact_id: ARTIFACT, visibility: 'private', title: 'X' });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toMatch(/republished page pg2, not pg1/);
+    expect(res.structuredContent).not.toMatchObject({ result: { verified: true } });
+    expect(dep.writes).not.toContain('updatePublishedPage');
+  });
+
+  it('refuses an artifact republish of a page that is not user-tier, before any write', async () => {
+    const dep = fakeDeployment(THREE, { ...linked, tier: 'organization' });
+    const res = await publish(dep, { page: PUBLIC_ID, artifact_id: ARTIFACT });
+    expect(textOf(res)).toMatch(/organization page[\s\S]*Republish it with files/);
+    expect(dep.writes).toEqual([]);
+  });
+
+  it('points org-tier artifact pages at files only when edits are refused', async () => {
+    const dep = fakeDeployment(THREE, { ...linked, tier: 'organization' });
+    const res = await publish(dep, { page: PUBLIC_ID, edits: [{ old_text: 'Q3', new_text: 'Q4' }] });
+    expect(textOf(res)).toMatch(/cannot be edited\. Replace the page files with files\.$/);
+    expect(textOf(res)).not.toMatch(/artifact_id/);
+    expect(dep.writes).toEqual([]);
+  });
+
+  it('names both artifact_id and files for a user-tier artifact page', async () => {
+    const dep = fakeDeployment(THREE, linked);
+    const res = await publish(dep, { page: PUBLIC_ID, edits: [{ old_text: 'Q3', new_text: 'Q4' }] });
+    expect(textOf(res)).toMatch(new RegExp(`artifact_id: ${ARTIFACT}, or replace the page files with files`));
+  });
+});
+
+describe('publish_live_artifact: notes on partial success', () => {
+  const linked = { source: { kind: 'bundle' as const, artifact_id: ARTIFACT, artifact_type: 'html' } };
+  const republished = () => ({ status: 200, headers: {}, json: { public_id: PUBLIC_ID } });
+
+  it('names the settings a confirmed first artifact publish will not apply', async () => {
+    const dep = fakeDeployment();
+    dep.overrides.publishArtifact = () => needsConfirmation();
+    const res = await publish(dep, { artifact_id: ARTIFACT, visibility: 'public', title: 'Launch' });
+    expect(res.structuredContent).toMatchObject({
+      status: 'needs_confirmation',
+      job: `confirmation:${CONFIRMATION_ID}`,
+      note: expect.stringMatching(/publishes the page only\. Not applied: title[\s\S]*update_live_artifact/),
+    });
+  });
+
+  it('says what is live when the settings PATCH after an artifact republish is rejected', async () => {
+    const dep = fakeDeployment(THREE, linked);
+    dep.overrides.republishArtifact = republished;
+    dep.overrides.updatePublishedPage = () => ({ status: 422, headers: {}, json: { error: 'Bad title' } });
+    const res = await publish(dep, { page: PUBLIC_ID, artifact_id: ARTIFACT, title: 'Renamed' });
+    expect(res.isError).toBe(true);
+    const text = (res.content as { text: string }[]).map(c => c.text).join('\n');
+    expect(text).toMatch(/Bad title[\s\S]*already live at pg1\. Not applied: title\. Fix the cause/);
+  });
+
+  it('says approving applies the settings when the PATCH after an artifact republish needs confirmation', async () => {
+    const dep = fakeDeployment(THREE, linked);
+    dep.overrides.republishArtifact = republished;
+    dep.overrides.updatePublishedPage = () => needsConfirmation();
+    const res = await publish(dep, { page: PUBLIC_ID, artifact_id: ARTIFACT, title: 'Renamed' });
+    expect(res.structuredContent).toMatchObject({
+      status: 'needs_confirmation',
+      note: expect.stringMatching(/already live at pg1\. Approving applies: title\.$/),
+    });
+  });
+
+  it('says approving applies the gate when the gate PATCH needs confirmation', async () => {
+    const dep = fakeDeployment();
+    dep.overrides.updatePublishedPage = () => needsConfirmation();
+    const res = await publish(dep, {
+      title: 'Gated',
+      visibility: 'public',
+      access_gate: GATE,
+      files: [{ path: 'index.html', content: INDEX }],
+    });
+    expect(res.structuredContent).toMatchObject({
+      status: 'needs_confirmation',
+      note: expect.stringMatching(
+        /without the access gate from this call\. Approving applies the gate and the visibility\./
+      ),
+    });
+  });
+
+  it('refuses scope_id alone with artifact_id before any call', async () => {
+    const dep = fakeDeployment();
+    const res = await publish(dep, { artifact_id: ARTIFACT, scope_id: 'org1' });
+    expect(textOf(res)).toMatch(/drop tier and scope_id/);
+    expect(dep.call).not.toHaveBeenCalled();
+  });
+});
+
+describe('publish_live_artifact: content_base64', () => {
+  it('accepts about 4.5M characters without overflowing, and publishes them', async () => {
+    const dep = fakeDeployment();
+    const res = await publish(dep, {
+      title: 'Big',
+      files: [
+        { path: 'index.html', content: INDEX },
+        { path: 'hero.png', content_base64: 'A'.repeat(4_500_000) },
+      ],
+    });
+    expect(res.isError).toBeFalsy();
+    expect(dep.page()!.files.get('hero.png')!.bytes.byteLength).toBe(3_375_000);
+  });
+
+  it('accepts unpadded and line-wrapped base64, as Buffer.from does', async () => {
+    const dep = fakeDeployment();
+    const res = await publish(dep, {
+      title: 'Small',
+      files: [
+        { path: 'index.html', content: INDEX },
+        { path: 'a.txt', content_base64: 'aGk' },
+        { path: 'b.txt', content_base64: 'aGVs\nbG8=\n' },
+      ],
+    });
+    expect(res.isError).toBeFalsy();
+    expect(dep.text('a.txt')).toBe('hi');
+    expect(dep.text('b.txt')).toBe('hello');
+  });
+
+  it.each(['aGk*', 'a', 'aG=k', 'aGk===', 'aGk='.repeat(2)])('refuses %j before any call', async value => {
+    const dep = fakeDeployment();
+    const res = await publish(dep, { title: 'Bin', files: [{ path: 'a.bin', content_base64: value }] });
+    expect(res.isError).toBe(true);
+    expect(dep.call).not.toHaveBeenCalled();
   });
 });

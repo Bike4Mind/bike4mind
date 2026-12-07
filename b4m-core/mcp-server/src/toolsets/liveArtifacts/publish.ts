@@ -32,15 +32,27 @@ import {
   withNote,
 } from './shared';
 
+/**
+ * A linear scan, not a regex: a backtracking pattern overflows the stack on a few MB. Whitespace and missing
+ * padding pass, as Buffer.from accepts both.
+ */
+function isBase64(value: string): boolean {
+  const s = value.replace(/\s+/g, '');
+  let end = s.length;
+  while (end > 0 && s.length - end < 2 && s.charCodeAt(end - 1) === 61) end--;
+  if (end % 4 === 1 || (end < s.length && s.length % 4 !== 0)) return false;
+  for (let i = 0; i < end; i++) {
+    const c = s.charCodeAt(i);
+    if (!((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 43 || c === 47)) return false;
+  }
+  return true;
+}
+
 const fileInput = z
   .object({
     path: z.string().min(1).describe('Path in the bundle, e.g. `index.html` or `assets/app.js`.'),
     content: z.string().optional().describe('UTF-8 text.'),
-    content_base64: z
-      .string()
-      .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/, 'not valid base64')
-      .optional()
-      .describe('Binary content, base64.'),
+    content_base64: z.string().refine(isBase64, 'not valid base64').optional().describe('Binary content, base64.'),
     file_id: objectIdSchema.optional().describe('A stored Bike4Mind file to copy in; needs files:read.'),
     mime_type: z.string().optional().describe('Default: from the extension.'),
   })
@@ -270,11 +282,22 @@ async function publishFromArtifact(
     if (detail.source.artifact_id !== artifactId) {
       throw new StepError(fail('That page was not published from this artifact. Leave page out to publish it anew.'));
     }
+    // The republish route refreshes only the caller's own user-tier pages.
+    if (detail.tier !== 'user') {
+      throw new StepError(
+        fail(`This page is a ${detail.tier} page, which an artifact republish cannot refresh. Republish it with files.`)
+      );
+    }
+    let republished: string | undefined;
     try {
-      expectOk(
-        await ctx.transport.call('republishArtifact', { params: { id: artifactId } }),
+      const res = expectOk(
+        await ctx.transport.call('republishArtifact', {
+          params: { id: artifactId },
+          query: { public_id: detail.public_id },
+        }),
         'Republishing the artifact'
       );
+      republished = (res.json as { public_id?: string } | undefined)?.public_id;
     } catch (error) {
       // The confirmation replays the republish only; the settings of this call are not part of it.
       if (!pending || !isConfirmation(error)) throw error;
@@ -282,6 +305,15 @@ async function publishFromArtifact(
         error,
         `Approving republishes the content only. Not applied: ${pending}. Once wait_for_job reports done, run ` +
           `update_live_artifact with page ${detail.public_id} and those settings.`
+      );
+    }
+    // A server that ignores public_id refreshes the newest page for the artifact; say so rather than patch this one.
+    if (republished !== detail.public_id) {
+      throw new StepError(
+        fail(
+          `The server republished page ${republished ?? '(unknown)'}, not ${detail.public_id}, from this artifact. ` +
+            `None of the settings in this call were applied. Check that page, and republish ${detail.public_id} with files instead.`
+        )
       );
     }
     publicId = detail.public_id;
@@ -299,7 +331,17 @@ async function publishFromArtifact(
         fail('The artifact may already have a page: pass that page as page to republish it, or choose another slug.')
       );
     }
-    publicId = (expectOk(res, 'Publishing the artifact').json as { public_id: string }).public_id;
+    try {
+      publicId = (expectOk(res, 'Publishing the artifact').json as { public_id: string }).public_id;
+    } catch (error) {
+      // The confirmation replays the publish only; the settings of this call are not part of it.
+      if (!pending || !isConfirmation(error)) throw error;
+      throw withNote(
+        error,
+        `Approving publishes the page only. Not applied: ${pending}. Once wait_for_job reports done, run ` +
+          'update_live_artifact with page (the public id the job reports) and those settings.'
+      );
+    }
   }
 
   if (pending) {
@@ -380,9 +422,12 @@ export const publishLiveArtifact = defineTool({
         const d = detail!;
         // Pages published before the type was stored carry only the artifact id; they came from an artifact too.
         if (d.source.artifact_type || d.source.artifact_id) {
+          const cannot = 'This page is published from a chat artifact, so its index.html cannot be edited.';
           return fail(
-            `This page is published from a chat artifact, so its index.html cannot be edited. Change the artifact, ` +
-              `then republish it with artifact_id: ${d.source.artifact_id ?? '(the artifact it came from)'}.`
+            d.tier === 'user' && d.source.artifact_id
+              ? `${cannot} Change the artifact, then republish it with artifact_id: ${d.source.artifact_id}, or ` +
+                  'replace the page files with files.'
+              : `${cannot} Replace the page files with files.`
           );
         }
         return publishBundle(ctx, args, d, await applyEdits(ctx, d, args.edits));

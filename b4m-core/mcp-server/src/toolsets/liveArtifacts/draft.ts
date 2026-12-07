@@ -10,7 +10,7 @@ import { z } from 'zod';
 import type { ToolContext } from '../../context';
 import { objectIdSchema } from '../../ids';
 import { fail } from '../../results';
-import { assertSlugFree, expectOk, StepError, transferError } from './shared';
+import { expectOk, StepError, transferError } from './shared';
 
 /** Page settings a publish or a staged upload may set. On a republish every omitted one keeps its current value. */
 export const settingsInput = {
@@ -92,8 +92,8 @@ async function callerId(ctx: ToolContext): Promise<string> {
 }
 
 /**
- * The upload body's page fields. A first publish defaults to tier `user`, the caller's scope and `private`, and is
- * refused on an address the caller already uses. A republish resends every current setting the call does not
+ * The upload body's page fields. A first publish defaults to tier `user`, the caller's scope and `private`; the
+ * upload body marks it create-only (see `uploadBody`). A republish resends every current setting the call does not
  * change, and refuses a different tier, scope or slug, which would publish a second page instead. Embed origins are
  * never sent: omitted, finalize keeps the stored list, while resending it fails on a gated or non-public page.
  */
@@ -124,7 +124,6 @@ export async function pageFields(
   const slug = s.slug ?? slugify(s.title);
   if (slug.length < 3) throw new StepError(fail('Could not make a slug from the title. Pass slug.'));
   const scopeId = s.scope_id ?? (await callerId(ctx));
-  await assertSlugFree(ctx, tier, scopeId, slug);
   return {
     tier,
     scope_id: scopeId,
@@ -140,6 +139,8 @@ export async function pageFields(
 /**
  * The full upload body. On a republish every current file not in `files` goes in `keep` with its SHA-256, and
  * `base_sha256_index` pins the version it was built on, so a concurrent change answers 409 instead of being lost.
+ * A first publish is `create_only`: the server refuses an address any live page has, whoever owns it, where the
+ * upload route would otherwise replace that page in place.
  */
 export function uploadBody(
   fields: Record<string, unknown>,
@@ -158,7 +159,7 @@ export function uploadBody(
     ...fields,
     files,
     ...(keep.length ? { keep } : {}),
-    ...(detail ? { base_sha256_index: detail.sha256_index } : {}),
+    ...(detail ? { base_sha256_index: detail.sha256_index } : { create_only: true }),
   };
 }
 

@@ -105,4 +105,21 @@ describe('stage_live_artifact_upload', () => {
     const dep = fakeDeployment();
     expect(textOf(await stage(dep, { title: 'Example', files: [{ path: 'a.html' }] }))).toMatch(/size is required/);
   });
+
+  it('says publishing the upload unlinks an artifact page', async () => {
+    const dep = fakeDeployment(
+      { 'index.html': '<html></html>' },
+      { source: { kind: 'bundle', artifact_id: '65b000000000000000000002', artifact_type: 'html' } }
+    );
+    const res = await (
+      await connect(dep.ctx)
+    ).callTool({
+      name: 'stage_live_artifact_upload',
+      arguments: { page: 'pg1', files: [{ path: 'index.html', size: 13 }] },
+    });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toMatchObject({
+      note: expect.stringMatching(/unlinks the page from artifact 65b000000000000000000002/),
+    });
+  });
 });

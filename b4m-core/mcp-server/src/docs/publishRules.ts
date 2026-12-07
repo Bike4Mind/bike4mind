@@ -9,6 +9,8 @@ export const PUBLISH_RULES = `# Publishing Live Artifacts
 - A page lives at /p/<u|pj|o>/<scope id>/<slug>. Tier user is yours; project and organization pages need scope_id.
 - slug: 3-64 characters, lowercase kebab-case (a-z, 0-9, single hyphens). Omitted, it is made from the title.
 - tier, scope_id and slug are fixed once published. Publish a new page to move one.
+- A first publish never replaces a page: an address any live page already has, yours or a colleague's, is refused.
+  Pass that page as page to republish it, or choose another slug.
 
 ## Files
 - At most ${PUBLISH_LIMITS.maxFiles} files, ${PUBLISH_LIMITS.maxFileBytes / MB} MB per file and ${PUBLISH_LIMITS.maxBundleBytes / MB} MB per page.
@@ -21,8 +23,9 @@ export const PUBLISH_RULES = `# Publishing Live Artifacts
   and the upload pins the current index.html hash (base_sha256_index).
 - If the page changed in the meantime, the publish answers 409. Run the call again to rebuild from the new version.
 - Small changes: publish_live_artifact with edits. Each old_text must occur exactly once in the current file.
-- A page published from a chat artifact cannot take edits: change the artifact and republish it with artifact_id.
-  Republishing it with files instead unlinks it from the artifact, so artifact_id no longer republishes it.
+- A page published from a chat artifact cannot take edits: change the artifact and republish it with artifact_id
+  (your own user-tier pages only), or replace its files with files. Republishing it with files or a staged upload
+  unlinks it from the artifact, so artifact_id no longer republishes it.
 - update_live_artifact with restore_version brings back an earlier index.html.
 
 ## Visibility, gates and confirmation

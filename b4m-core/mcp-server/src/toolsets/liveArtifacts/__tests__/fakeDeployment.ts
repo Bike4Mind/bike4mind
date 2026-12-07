@@ -29,6 +29,7 @@ export const needsConfirmation = (): TransportResponse => ({
 });
 
 interface PageState {
+  tier: string;
   files: Map<string, { bytes: Uint8Array; mime: string }>;
   visibility: string;
   title: string;
@@ -49,6 +50,7 @@ export function fakeDeployment(files: Record<string, string> = {}, page: Partial
         files: new Map(
           Object.entries(files).map(([p, t]) => [p, { bytes: new TextEncoder().encode(t), mime: 'text/html' }])
         ),
+        tier: 'user',
         visibility: 'private',
         title: 'Report',
         tags: ['q3'],
@@ -64,11 +66,17 @@ export function fakeDeployment(files: Record<string, string> = {}, page: Partial
   const drafts = new Map<string, { body: Record<string, unknown>; puts: Map<string, Uint8Array> }>();
   const overrides: Partial<Record<OperationName, Override>> = {};
   const writes: OperationName[] = [];
+  /** Live addresses (`tier/scope_id/slug`) of pages the caller does not own, invisible to listPublishedPages. */
+  const occupied = new Set<string>();
+  const taken = (b: { tier?: string; scope_id?: string; slug?: string }) =>
+    occupied.has(`${b.tier}/${b.scope_id}/${b.slug}`) ||
+    (current !== null && b.tier === current.tier && b.scope_id === USER_ID && b.slug === 'report');
+  const slugTaken = () => json(409, { error: 'A page already has this address', errorCode: 'slug_taken' });
 
   const resource = () => ({
     public_id: PUBLIC_ID,
     url: `https://app.example.com/p/u/${USER_ID}/report`,
-    tier: 'user',
+    tier: current!.tier,
     scope_id: USER_ID,
     slug: 'report',
     title: current!.title,
@@ -109,11 +117,12 @@ export function fakeDeployment(files: Record<string, string> = {}, page: Partial
     listPublishedPageShareLinks: () => json(200, { data: [], next_cursor: null }),
     listPublishedPages: () =>
       json(200, {
-        data: current ? [{ public_id: PUBLIC_ID, tier: 'user', scope_id: USER_ID, slug: 'report' }] : [],
+        data: current ? [{ public_id: PUBLIC_ID, tier: current.tier, scope_id: USER_ID, slug: 'report' }] : [],
         next_cursor: null,
       }),
     createPublishedPageUpload: r => {
-      const body = r.body as { files: { path: string; size?: number }[] };
+      const body = r.body as { files: { path: string; size?: number }[]; create_only?: boolean };
+      if (body.create_only && taken(r.body as object)) return slugTaken();
       const id = `0000000${drafts.size}-0000-4000-8000-000000000000`;
       drafts.set(id, { body: r.body as Record<string, unknown>, puts: new Map() });
       const upload_urls = body.files
@@ -138,7 +147,12 @@ export function fakeDeployment(files: Record<string, string> = {}, page: Partial
         comment_policy?: string;
         description?: string;
         embed_origins?: string[];
+        create_only?: boolean;
+        tier?: string;
+        scope_id?: string;
+        slug?: string;
       };
+      if (body.create_only && taken(body)) return slugTaken();
       // publishBundle.ts: a sent list is validated against the page it lands on; an omitted one is kept.
       const open = body.visibility === 'public' && !current?.accessGate;
       if (body.embed_origins?.length && !open) {
@@ -156,6 +170,7 @@ export function fakeDeployment(files: Record<string, string> = {}, page: Partial
       }
       current = {
         ...(current ?? {
+          tier: 'user',
           source: { kind: 'bundle', artifact_id: null, artifact_type: null },
           accessGate: null,
           description: null,
@@ -219,6 +234,7 @@ export function fakeDeployment(files: Record<string, string> = {}, page: Partial
     writes,
     overrides,
     drafts,
+    occupied,
     /** The page as the fake now serves it. */
     page: () => current,
     text: (path: string) => new TextDecoder().decode(current!.files.get(path)!.bytes),

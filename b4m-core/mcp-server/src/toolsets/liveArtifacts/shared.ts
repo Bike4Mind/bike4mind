@@ -51,6 +51,8 @@ const FIXES: Record<string, string> = {
   account_suspended: 'The account is suspended and cannot publish.',
   base_version_mismatch: 'The page changed since it was read. Run the call again to rebuild from the current version.',
   keep_mismatch: 'A kept file changed since it was read. Run the call again to rebuild from the current version.',
+  slug_taken:
+    'A page already has that address. Choose another slug, or pass the page as page if it is yours to republish.',
   storage_limit_exceeded: 'The storage quota is used up. Unpublish or shrink other pages first.',
   billing_organization_unavailable: "The key's billing organization no longer exists. Mint a new key.",
   file_source_not_ready: 'A file_id is still being scanned. Retry in a minute.',
@@ -163,24 +165,6 @@ export async function resolvePublicId(ctx: ToolContext, page: string): Promise<s
   const found = await findPageBySlug(ctx, ref.tier, ref.scopeId, ref.slug);
   if (found && found !== 'unknown') return found;
   throw new StepError(fail('No page of yours has that URL. Pass its public id instead.'));
-}
-
-/**
- * A first publish must not land on an address the caller already uses: the upload route would replace that page's
- * files and settings in place, since a republish is told apart only by the slug.
- */
-export async function assertSlugFree(ctx: ToolContext, tier: string, scopeId: string, slug: string): Promise<void> {
-  const found = await findPageBySlug(ctx, tier, scopeId, slug);
-  if (found === null) return;
-  throw new StepError(
-    fail(
-      found === 'unknown'
-        ? `Could not check whether the address ${slug} is free (you have too many pages to scan). Pass the page you ` +
-            'mean as page to republish it, or pass a slug you know is unused.'
-        : `A page of yours already has the address ${slug} (public id ${found}). Pass it as page to republish it, ` +
-            'or choose another slug.'
-    )
-  );
 }
 
 /** Appends `note` to an answer, in its text and (when it has one) its structured body. */

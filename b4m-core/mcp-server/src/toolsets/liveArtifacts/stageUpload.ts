@@ -3,7 +3,7 @@ import { objectIdSchema } from '../../ids';
 import { envelope, fail, ok } from '../../results';
 import { defineTool } from '../../tool';
 import { createDraft, mimeFor, pageFields, settingsInput, uploadBody, type Settings } from './draft';
-import { getDetail, pageInput, PUBLISH_SCOPE, resolvePublicId, runStep } from './shared';
+import { addNote, getDetail, pageInput, PUBLISH_SCOPE, resolvePublicId, runStep } from './shared';
 
 const stagedFile = z
   .object({
@@ -77,10 +77,19 @@ export const stageLiveArtifactUpload = defineTool({
         };
       });
       const listed = new Set(entries.map(e => e.path));
-      return ok({
+      const result = ok({
         staged_upload_id: draft.draft_id,
         uploads,
         kept: (detail?.files ?? []).filter(f => !listed.has(f.path)).map(f => f.path),
       });
+      // The upload route replaces the page's source, as on a files republish (publish.ts).
+      const linked = detail?.source.artifact_id;
+      return linked
+        ? addNote(
+            result,
+            `Publishing this upload unlinks the page from artifact ${linked}: publishing that artifact with ` +
+              'artifact_id and this page is then refused. Republish with files or a staged upload from there on.'
+          )
+        : result;
     }),
 });

@@ -11,7 +11,7 @@ registerBike4MindTools(server, {
   blobs: createFetchBlobs({ baseUrl, allowedOrigins: [storageOrigin] }), // signed-URL GET/PUT, host-checked
   kind: 'stdio', // or 'http'
   scopes: 'all', // the key's scopes, or 'all' when unknown / keyless
-  exposureCeiling: 'private', // the key's ceiling; the server enforces it, tools only relay its 202
+  exposureCeiling: keyExposureCeiling, // the key's own ceiling; leave it out when the key has none (absent = uncapped)
   toolsets: parseToolsets(process.env.TOOLSETS), // `?toolsets=` / `--toolsets`
   waitBudgetSeconds: 900,
   baseUrl,
