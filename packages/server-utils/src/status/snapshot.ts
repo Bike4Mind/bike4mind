@@ -29,7 +29,7 @@ import {
 } from '@bike4mind/database';
 import { computeComponentAutomatic } from './componentState';
 import { CORE_GROUPS } from './derive';
-import { buildEcosystemFiles, loadListedProducts, staleProductKeys } from './ecosystem';
+import { buildEcosystemFiles, loadListedProducts, planEcosystemDeletes, staleProductKeys } from './ecosystem';
 import { DUE_TOLERANCE_MS, PROBE_STALE_INTERVALS } from './schedule';
 import type { StatusProbe } from './registry';
 import { toUptimeComponentInput } from './rollup';
@@ -494,9 +494,27 @@ export async function publishSnapshotInLease(
   }
 
   const ecosystem = await buildEcosystemBatch(now, runState.seq, components);
+  const ecosystemDeletes =
+    ecosystem.kind === 'ready'
+      ? planEcosystemDeletes({
+          pendingKeys: runState.pendingEcosystemDeleteKeys ?? [],
+          staleKeys: ecosystem.deleteKeys,
+          files: ecosystem.files,
+        })
+      : [];
+  const currentSequence = { _id: STATUS_RUN_STATE_ID, seq: runState.seq };
+  if (ecosystem.kind === 'ready' && (ecosystemDeletes.length > 0 || runState.pendingEcosystemDeleteKeys?.length)) {
+    // Mongo may remove the only discoverable snapshot; commit the retry intent first.
+    const staged = await StatusRunState.updateOne(
+      currentSequence,
+      { $set: { pendingEcosystemDeleteKeys: ecosystemDeletes } },
+      { runValidators: true }
+    );
+    if (staged.matchedCount !== 1) throw new Error('The status publish sequence changed before deletion staging');
+  }
   const batch: PublishBatch = {
     files: [...ecosystem.files, ...built.batch.files],
-    deleteKeys: [...ecosystem.deleteKeys, ...built.batch.deleteKeys],
+    deleteKeys: [...new Set([...ecosystemDeletes, ...built.batch.deleteKeys])],
   };
   const warnings = [...built.warnings, ...ecosystem.warnings];
 
@@ -516,26 +534,53 @@ export async function publishSnapshotInLease(
       failures.push(error);
     }
   }
-  await StatusRunState.updateOne(
-    { _id: STATUS_RUN_STATE_ID },
-    { $set: { publishWarnings: warnings.slice(-MAX_PUBLISH_WARNINGS) } },
-    { runValidators: true }
-  );
+  if (failures.length === 0 && ecosystemDeletes.length > 0 && runtime.publishers.length > 0) {
+    try {
+      const acknowledged = await StatusRunState.updateOne(
+        currentSequence,
+        { $pull: { pendingEcosystemDeleteKeys: { $in: ecosystemDeletes } } },
+        { runValidators: true }
+      );
+      if (acknowledged.matchedCount !== 1)
+        throw new Error('The status publish sequence changed before deletion acknowledgement');
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  try {
+    await StatusRunState.updateOne(
+      currentSequence,
+      { $set: { publishWarnings: warnings.slice(-MAX_PUBLISH_WARNINGS) } },
+      { runValidators: true }
+    );
+  } catch (error) {
+    failures.push(error);
+  }
   if (failures.length > 0) throw failures[0];
   return { seq: runState.seq, warnings, written, full };
 }
+
+type EcosystemBatch =
+  | { kind: 'ready'; files: PublicFile[]; deleteKeys: string[]; warnings: string[] }
+  | { kind: 'skipped'; files: []; deleteKeys: []; warnings: string[] };
 
 /** A registry that cannot be read or projected costs only the ecosystem files; the hub files still publish. */
 async function buildEcosystemBatch(
   now: Date,
   seq: number,
   components: readonly StatusComponentRuntime[]
-): Promise<{ files: PublicFile[]; deleteKeys: string[]; warnings: string[] }> {
+): Promise<EcosystemBatch> {
   try {
     const built = buildEcosystemFiles({ now, seq, products: await loadListedProducts(), components });
-    return { files: built.files, deleteKeys: await staleProductKeys(built.files), warnings: built.warnings };
+    return {
+      kind: 'ready',
+      files: built.files,
+      deleteKeys: await staleProductKeys(built.files),
+      warnings: built.warnings,
+    };
   } catch (error) {
     return {
+      kind: 'skipped',
       files: [],
       deleteKeys: [],
       warnings: [`ecosystem_skipped:${error instanceof Error ? error.name : 'unknown'}`],

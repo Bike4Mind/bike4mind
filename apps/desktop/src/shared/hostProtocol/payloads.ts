@@ -28,6 +28,9 @@ import type { NewSessionDefaults } from '../sessionDefaults';
  * these types within a major version, and a receiver must tolerate ones it does not know.
  */
 
+/** Marks a payload schema that is a guard over a hand-written type, not a full model of it. */
+export const STRUCTURAL_GUARD_KEY = 'x-structuralGuard';
+
 type FieldKind = 'string' | 'number' | 'boolean' | 'array' | 'object';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -46,9 +49,17 @@ const matchesKind = (value: unknown, kind: FieldKind): boolean => {
 
 /** A guard for a plain object that has each named field with the given kind. */
 function structuralGuard<T>(fields: Readonly<Record<string, FieldKind>>) {
-  return z.custom<T>(
-    value => isRecord(value) && Object.entries(fields).every(([key, kind]) => matchesKind(value[key], kind))
-  );
+  // The metadata changes nothing at runtime; the schema export reads it, so the exported schema
+  // states what the guard enforces and marks the payload as only that (see schemaExport).
+  return z
+    .custom<T>(value => isRecord(value) && Object.entries(fields).every(([key, kind]) => matchesKind(value[key], kind)))
+    .meta({
+      type: 'object',
+      properties: Object.fromEntries(Object.entries(fields).map(([key, kind]) => [key, { type: kind }])),
+      required: Object.keys(fields),
+      additionalProperties: true,
+      [STRUCTURAL_GUARD_KEY]: true,
+    });
 }
 
 export const chatSessionPayloadSchema = structuralGuard<ChatSession>({ id: 'string' });

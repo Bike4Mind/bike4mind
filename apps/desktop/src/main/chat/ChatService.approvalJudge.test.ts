@@ -231,6 +231,34 @@ describe('ChatService approval judge', () => {
     expect(body).not.toContain('README');
   });
 
+  it("reads a spawned chat's request from its root chat, and shows the seed as delegated context", async () => {
+    const parent = await store.create();
+    await store.appendMessage(parent.id, {
+      id: 'root-typed',
+      role: 'user',
+      content: 'Get PR 12 mergeable again',
+      createdAt: new Date().toISOString(),
+    });
+    const child = await store.create(undefined, {
+      origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'Rebase PR 12 onto main' },
+    });
+    await service.setApprovalMode(child.id, 'auto');
+    await service.send(child.id, 'Rebase PR 12 onto main', [], { spawnSeed: true });
+    await vi.waitUntil(() => turns.length === 1, { timeout: 5000, interval: 5 });
+    turns[0].write(
+      frame({
+        type: 'tool_use',
+        tools: [{ id: 'c1', name: 'bash_execute', arguments: JSON.stringify({ command: UNCHECKED, cwd: root }) }],
+      })
+    );
+    turns[0].write(frame('[DONE]'));
+    const entry = await answer('once');
+    const body = String(judged[0].messages?.[1]?.content);
+    expect(body).toContain('<task>"Get PR 12 mergeable again"</task>');
+    expect(body).toContain('<delegated_task>"Rebase PR 12 onto main"</delegated_task>');
+    expect(entry.judgeShadow).toMatchObject({ rootSessionId: parent.id, seed: true });
+  });
+
   const replies: [string, () => Promise<string>, string][] = [
     ['an unparseable reply', async () => 'yes', 'unparseable'],
     ['an error', () => Promise.reject(new Error('502')), 'error'],
@@ -482,6 +510,62 @@ describe('ChatService approval judge', () => {
       );
       expect(judged).toHaveLength(0);
       expect(record).toMatchObject({ model: null, decision: 'ask', failure: 'unavailable' });
+    });
+
+    describe('in a spawned chat', () => {
+      const judgeCall = (sessionId: string): Promise<unknown> =>
+        (
+          service as unknown as {
+            judgeCall(
+              sessionId: string,
+              call: ChatToolCall,
+              context: { workingDirectory: string; roots: string[] },
+              prompt: { reasonCodes: [] },
+              signal: AbortSignal
+            ): Promise<unknown>;
+          }
+        ).judgeCall(
+          sessionId,
+          { id: 'c1', name: 'bash_execute', input: { command: UNCHECKED }, status: 'running' },
+          { workingDirectory: root, roots: [root] },
+          { reasonCodes: [] },
+          new AbortController().signal
+        );
+
+      const typed = (id: string, content: string) => ({
+        id,
+        role: 'user' as const,
+        content,
+        createdAt: new Date().toISOString(),
+      });
+
+      async function spawn(rootText: string): Promise<{ parentId: string; childId: string }> {
+        const parent = await store.create();
+        await store.appendMessage(parent.id, typed('root-typed', rootText));
+        const child = await store.create(undefined, {
+          origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'Rebase PR 12 onto main' },
+        });
+        await store.appendMessage(child.id, { ...typed('seed', 'Rebase PR 12 onto main'), seed: true });
+        return { parentId: parent.id, childId: child.id };
+      }
+
+      it("never sends a local root chat's words to a hosted judge", async () => {
+        const { parentId, childId } = await spawn('words typed to a local model');
+        await store.setModel(parentId, 'local:test');
+        await judgeCall(childId);
+        expect(judged).toHaveLength(1);
+        expect(String(judged[0].messages?.[1]?.content)).not.toContain('words typed to a local model');
+      });
+
+      it('judges a cached call again after a new message in the root chat', async () => {
+        const { parentId, childId } = await spawn('Get PR 12 mergeable again');
+        await judgeCall(childId);
+        await judgeCall(childId);
+        expect(judged).toHaveLength(1);
+        await store.appendMessage(parentId, typed('root-stop', 'stop, do not push'));
+        await judgeCall(childId);
+        expect(judged).toHaveLength(2);
+      });
     });
 
     it('judges the same call again once the prompt it followed was edited', async () => {

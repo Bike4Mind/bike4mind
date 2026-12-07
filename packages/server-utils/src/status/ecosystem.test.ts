@@ -7,6 +7,7 @@ import {
   deriveProductState,
   productIntervalEntries,
   productIntervalKey,
+  planEcosystemDeletes,
 } from './ecosystem';
 import { serializePublicFile } from './publish/types';
 
@@ -104,5 +105,44 @@ describe('buildEcosystemFiles', () => {
       components: [runtimeOf('chat'), runtimeOf('web-app', 'operational', { visibility: 'admin' })],
     });
     expect(JSON.parse(serializePublicFile(files[0]).body).product.dependsOn).toEqual(['chat']);
+  });
+});
+
+describe('planEcosystemDeletes', () => {
+  const key = (slug: string) => `ecosystem/products/${slug}.json`;
+  const activeFiles = () =>
+    buildEcosystemFiles({
+      now: NOW,
+      seq: 3,
+      products: [product({ publicSlug: 'active-app' })],
+      components: [runtimeOf('chat'), runtimeOf('web-app')],
+    }).files;
+
+  it('deduplicates and sorts pending plus newly stale keys, canceling current product writes', () => {
+    const pendingKeys = Object.freeze([key('old-app'), key('active-app')]);
+    const staleKeys = Object.freeze([key('renamed-app'), key('old-app')]);
+    expect(planEcosystemDeletes({ pendingKeys, staleKeys, files: activeFiles() })).toEqual([
+      key('old-app'),
+      key('renamed-app'),
+    ]);
+    expect(pendingKeys).toEqual([key('old-app'), key('active-app')]);
+    expect(staleKeys).toEqual([key('renamed-app'), key('old-app')]);
+  });
+
+  it('accepts empty legacy intent and an empty valid active set', () => {
+    expect(planEcosystemDeletes({ pendingKeys: [], staleKeys: [], files: [] })).toEqual([]);
+    expect(planEcosystemDeletes({ pendingKeys: [key('old-app')], staleKeys: [], files: [] })).toEqual([key('old-app')]);
+  });
+
+  it.each([
+    '../summary.json',
+    'summary.json',
+    'ecosystem/index.json',
+    'ecosystem/products/../old-app.json',
+    'ecosystem/products/old-app.json?query=1',
+    '',
+  ])('refuses out-of-contract pending or stale key %j', invalid => {
+    expect(() => planEcosystemDeletes({ pendingKeys: [invalid], staleKeys: [], files: activeFiles() })).toThrow();
+    expect(() => planEcosystemDeletes({ pendingKeys: [], staleKeys: [invalid], files: activeFiles() })).toThrow();
   });
 });

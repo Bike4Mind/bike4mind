@@ -1,8 +1,10 @@
+import { z } from 'zod';
 import {
   displayedBaseState,
   ECOSYSTEM_INDEX_FILE,
   ecosystemProductFile,
   projectEcosystem,
+  PUBLIC_SLUG_PATTERN,
   worstState,
   type DisplayState,
   type StatusComponentRuntime,
@@ -128,4 +130,19 @@ export async function staleProductKeys(written: readonly PublicFile[]): Promise<
     .select('key')
     .lean<{ key: string }[]>();
   return stored.map(doc => doc.key).filter(key => !keep.has(key));
+}
+
+const EcosystemDeleteKeys = z.array(
+  z.string().regex(new RegExp(`^ecosystem/products/${PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '')}\\.json$`))
+);
+
+/** Current product writes cancel old deletion intent before any publisher receives the batch. */
+export function planEcosystemDeletes(input: {
+  pendingKeys: readonly string[];
+  staleKeys: readonly string[];
+  files: readonly PublicFile[];
+}): string[] {
+  const active = new Set(input.files.filter(file => file.kind === 'ecosystemProduct').map(file => file.key));
+  const keys = EcosystemDeleteKeys.parse([...input.pendingKeys, ...input.staleKeys]);
+  return [...new Set(keys)].filter(key => !active.has(key)).sort();
 }

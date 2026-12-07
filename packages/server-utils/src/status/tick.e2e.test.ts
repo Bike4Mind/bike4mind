@@ -591,7 +591,7 @@ describe('S3 publisher catch-up', () => {
     s3Send.mockClear();
     advance(60_000);
     await run({}, { publishers: publishers() });
-    expect(s3Keys()).toEqual(['summary.json', 'status.json']);
+    expect(s3Keys()).toEqual(['ecosystem/index.json', 'summary.json', 'status.json']);
   });
 
   it('deletes the object of an incident retracted while S3 was failing on a later publish', async () => {
@@ -672,7 +672,7 @@ describe('publish cadence', () => {
     expect(keysOf(batches[0])).toEqual(
       expect.arrayContaining(['incidents/abcdefghij.json', 'incidents.json', 'uptime.json', 'summary.json'])
     );
-    expect(keysOf(batches[1])).toEqual(['summary.json', 'status.json']);
+    expect(keysOf(batches[1])).toEqual(['ecosystem/index.json', 'summary.json', 'status.json']);
     expect((await storedFile('incidents.json'))?.generatedAt).toBe(iso(T0));
     expect((await storedFile('summary.json'))?.generatedAt).toBe(iso(now));
     expect((await storedFile('summary.json'))?.activeIncidents).toHaveLength(1);
@@ -696,6 +696,7 @@ describe('publish cadence', () => {
     await run({}, publishDeps);
 
     expect(keysOf(batches[2])).toEqual([
+      'ecosystem/index.json',
       'incidents/abcdefghij.json',
       'archive/2026.json',
       'incidents.json',
@@ -703,7 +704,7 @@ describe('publish cadence', () => {
       'summary.json',
       'status.json',
     ]);
-    expect(keysOf(batches[3])).toEqual(['summary.json', 'status.json']);
+    expect(keysOf(batches[3])).toEqual(['ecosystem/index.json', 'summary.json', 'status.json']);
   });
 
   it('rebuilds the index and uptime after ten minutes and rewrites only incidents that changed', async () => {
@@ -717,8 +718,14 @@ describe('publish cadence', () => {
     advance(5 * 60_000);
     await run({}, publishDeps);
 
-    expect(keysOf(batches[1])).toEqual(['summary.json', 'status.json']);
-    expect(keysOf(batches[2])).toEqual(['incidents.json', 'uptime.json', 'summary.json', 'status.json']);
+    expect(keysOf(batches[1])).toEqual(['ecosystem/index.json', 'summary.json', 'status.json']);
+    expect(keysOf(batches[2])).toEqual([
+      'ecosystem/index.json',
+      'incidents.json',
+      'uptime.json',
+      'summary.json',
+      'status.json',
+    ]);
     expect((await storedFile('incidents.json'))?.generatedAt).toBe(iso(now));
     expect((await storedFile('incidents.json'))?.incidents).toHaveLength(1);
   });
@@ -785,7 +792,13 @@ describe('publish cadence', () => {
     });
 
     expect(result).toEqual({ published: true });
-    expect(keysOf(batches[0])).toEqual(['incidents.json', 'uptime.json', 'summary.json', 'status.json']);
+    expect(keysOf(batches[0])).toEqual([
+      'ecosystem/index.json',
+      'incidents.json',
+      'uptime.json',
+      'summary.json',
+      'status.json',
+    ]);
   });
 });
 
@@ -881,7 +894,7 @@ describe('publish decision', () => {
 
     advance(60_000);
     await run({}, { publishers: [createMongoPublisher(), publisher] });
-    expect(keysOf(batches[1])).toEqual(['summary.json', 'status.json']);
+    expect(keysOf(batches[1])).toEqual(['ecosystem/index.json', 'summary.json', 'status.json']);
   });
 
   it('writes the object of an unchanged incident that has none stored on a scheduled full run', async () => {
@@ -905,7 +918,7 @@ describe('publish decision', () => {
 
     await run({}, { publishers: [publisher] });
 
-    expect(keysOf(batches[0])).toEqual(['summary.json', 'status.json']);
+    expect(keysOf(batches[0])).toEqual(['ecosystem/index.json', 'summary.json', 'status.json']);
     const warnings = (await runState())?.publishWarnings ?? [];
     expect(warnings).toContain('dropped_incident:abcdefghij:text_policy');
   });
@@ -2034,5 +2047,307 @@ describe('ecosystem rows', () => {
     await run();
 
     expect(await productState()).toBeNull();
+  });
+
+  describe('durable ecosystem deletion recovery', () => {
+    const productKey = 'ecosystem/products/example-app.json';
+    const objectKey = `data/v1/${productKey}`;
+    const newerKey = 'ecosystem/products/newer-app.json';
+    type ObjectCommand = { constructor: { name: string }; input: { Key?: unknown; Body?: unknown } };
+    type DeleteFailure = 'before-effect' | 'after-effect' | null;
+
+    const publishers = () => [
+      createMongoPublisher(),
+      createS3Publisher({ bucket: 'sentinel-bucket', region: 'test-region-1', state: createMongoSyncState() }),
+    ];
+    const journalUpdate = (update: unknown, operator: '$set' | '$pull'): boolean => {
+      if (typeof update !== 'object' || update === null || Array.isArray(update)) return false;
+      const fields: unknown = Reflect.get(update, operator);
+      return typeof fields === 'object' && fields !== null && Object.hasOwn(fields, 'pendingEcosystemDeleteKeys');
+    };
+    const objectStore = () => {
+      const objects = new Map<string, string>();
+      const failure = new Error('product delete unavailable');
+      let nextDeleteFailure: DeleteFailure = null;
+      s3Send.mockImplementation(async (command: ObjectCommand) => {
+        const key = String(command.input.Key);
+        if (command.constructor.name === 'PutObjectCommand') {
+          if (typeof command.input.Body !== 'string') throw new Error('fixture expected a serialized string');
+          objects.set(key, command.input.Body);
+        } else if (command.constructor.name === 'DeleteObjectCommand') {
+          const mode = key === objectKey ? nextDeleteFailure : null;
+          if (mode) nextDeleteFailure = null;
+          if (mode === 'before-effect') throw failure;
+          objects.delete(key);
+          if (mode === 'after-effect') throw failure;
+        }
+        return {};
+      });
+      return { objects, failure, failNextDelete: (mode: Exclude<DeleteFailure, null>) => (nextDeleteFailure = mode) };
+    };
+    const deletedKeys = () =>
+      s3Send.mock.calls
+        .filter(([command]) => command.constructor.name === 'DeleteObjectCommand')
+        .map(([command]) => String(command.input.Key));
+    const putKeys = () =>
+      s3Send.mock.calls
+        .filter(([command]) => command.constructor.name === 'PutObjectCommand')
+        .map(([command]) => String(command.input.Key));
+    const unpublish = async () => {
+      await StatusProduct.updateOne(
+        { key: 'example-app' },
+        { $set: { lifecycle: 'pending' } },
+        { runValidators: true }
+      );
+      advance(60_000);
+      s3Send.mockClear();
+    };
+    const publishedFixture = async () => {
+      const store = objectStore();
+      await createProduct();
+      await run({}, { publishers: publishers() });
+      expect(store.objects.has(objectKey)).toBe(true);
+      return store;
+    };
+    const pendingFixture = async () => {
+      const store = await publishedFixture();
+      await unpublish();
+      store.failNextDelete('before-effect');
+      await expect(run({}, { publishers: publishers() })).rejects.toBe(store.failure);
+      expect(await productState()).toBeNull();
+      return store;
+    };
+
+    beforeEach(() => {
+      s3Send.mockReset();
+      s3Send.mockResolvedValue({});
+    });
+
+    it.each(['before-effect', 'after-effect'] as const)(
+      'retries a removed product after Mongo deletion and a failed S3 delete %s',
+      async mode => {
+        const store = await publishedFixture();
+        await unpublish();
+        store.failNextDelete(mode);
+        await expect(run({}, { publishers: publishers() })).rejects.toBe(store.failure);
+        expect(await productState()).toBeNull();
+        const pendingAfterFailure = (await runState())?.pendingEcosystemDeleteKeys;
+
+        // Fresh publisher instances rule out an in-memory retry cache. Assert the public effect
+        // BEFORE the new-field assertion so the original implementation fails on the actual bug.
+        s3Send.mockClear();
+        advance(60_000);
+        await run({}, { publishers: publishers() });
+        expect(deletedKeys()).toContain(objectKey);
+        expect(store.objects.has(objectKey)).toBe(false);
+        expect(pendingAfterFailure).toContain(productKey);
+        expect((await runState())?.pendingEcosystemDeleteKeys ?? []).toEqual([]);
+      }
+    );
+
+    it('cancels old deletion intent when the same slug is published again', async () => {
+      const store = await pendingFixture();
+      await StatusProduct.updateOne(
+        { key: 'example-app' },
+        { $set: { lifecycle: 'published', name: 'Republished App' } },
+        { runValidators: true }
+      );
+      s3Send.mockClear();
+      advance(60_000);
+      await run({}, { publishers: publishers() });
+      expect(deletedKeys()).not.toContain(objectKey);
+      expect(JSON.parse(store.objects.get(objectKey) ?? '{}').product.name).toBe('Republished App');
+      expect(await productState()).not.toBeNull();
+      expect((await runState())?.pendingEcosystemDeleteKeys ?? []).toEqual([]);
+    });
+
+    it('retains pending deletes while the registry read rejects, and still publishes hub files', async () => {
+      await pendingFixture();
+      const originalFind = StatusProduct.find.bind(StatusProduct);
+      const failure = new Error('registry unavailable');
+      const find = vi.spyOn(StatusProduct, 'find').mockImplementation((...args) =>
+        originalFind(...args).pre(async () => {
+          throw failure;
+        })
+      );
+      s3Send.mockClear();
+      advance(60_000);
+      try {
+        // Query execution rejects asynchronously: loadListedProducts().catch still gets a promise.
+        await run({}, { publishers: publishers() });
+      } finally {
+        find.mockRestore();
+      }
+      expect(deletedKeys()).not.toContain(objectKey);
+      expect(putKeys()).toContain('data/v1/summary.json');
+      expect(putKeys().some(key => key.startsWith('data/v1/ecosystem/'))).toBe(false);
+      expect((await runState())?.pendingEcosystemDeleteKeys).toContain(productKey);
+      s3Send.mockClear();
+      advance(60_000);
+      await run({}, { publishers: publishers() });
+      expect(deletedKeys()).toContain(objectKey);
+      expect((await runState())?.pendingEcosystemDeleteKeys ?? []).toEqual([]);
+    });
+
+    it('does not call any publisher when committing deletion intent fails', async () => {
+      const store = await publishedFixture();
+      await unpublish();
+      const originalUpdate = StatusRunState.updateOne.bind(StatusRunState);
+      const failure = new Error('journal staging unavailable');
+      const update = vi.spyOn(StatusRunState, 'updateOne').mockImplementation((...args) => {
+        const query = originalUpdate(...args);
+        const document = query.getUpdate();
+        return journalUpdate(document, '$set')
+          ? query.pre(async () => {
+              throw failure;
+            })
+          : query;
+      });
+      try {
+        await expect(run({}, { publishers: publishers() })).rejects.toBe(failure);
+      } finally {
+        update.mockRestore();
+      }
+      expect(s3Send).not.toHaveBeenCalled();
+      expect(await productState()).not.toBeNull();
+      expect(store.objects.has(objectKey)).toBe(true);
+      advance(60_000);
+      await run({}, { publishers: publishers() });
+      expect(deletedKeys()).toContain(objectKey);
+    });
+
+    it('keeps the journal after a successful delete whose journal acknowledgement fails', async () => {
+      const store = await publishedFixture();
+      await unpublish();
+      const originalUpdate = StatusRunState.updateOne.bind(StatusRunState);
+      const failure = new Error('journal acknowledgement unavailable');
+      const update = vi.spyOn(StatusRunState, 'updateOne').mockImplementation((...args) => {
+        const query = originalUpdate(...args);
+        const document = query.getUpdate();
+        return journalUpdate(document, '$pull')
+          ? query.pre(async () => {
+              throw failure;
+            })
+          : query;
+      });
+      try {
+        await expect(run({}, { publishers: publishers() })).rejects.toBe(failure);
+      } finally {
+        update.mockRestore();
+      }
+      expect(store.objects.has(objectKey)).toBe(false);
+      expect((await runState())?.pendingEcosystemDeleteKeys).toContain(productKey);
+      s3Send.mockClear();
+      advance(60_000);
+      await run({}, { publishers: publishers() });
+      expect(deletedKeys()).toContain(objectKey);
+      expect((await runState())?.pendingEcosystemDeleteKeys ?? []).toEqual([]);
+    });
+
+    it('cannot stage over the journal of a newer publish sequence', async () => {
+      await publishedFixture();
+      await unpublish();
+      const originalUpdate = StatusRunState.updateOne.bind(StatusRunState);
+      let advanced = false;
+      const update = vi.spyOn(StatusRunState, 'updateOne').mockImplementation((...args) => {
+        const query = originalUpdate(...args);
+        const document = query.getUpdate();
+        if (!journalUpdate(document, '$set') || advanced) return query;
+        advanced = true;
+        return query.pre(async () => {
+          await originalUpdate(
+            { _id: STATUS_RUN_STATE_ID },
+            { $inc: { seq: 1 }, $set: { pendingEcosystemDeleteKeys: [newerKey] } }
+          );
+        });
+      });
+      try {
+        await expect(run({}, { publishers: publishers() })).rejects.toThrow('sequence changed before deletion staging');
+      } finally {
+        update.mockRestore();
+      }
+      expect(s3Send).not.toHaveBeenCalled();
+      expect(await productState()).not.toBeNull();
+      expect((await runState())?.pendingEcosystemDeleteKeys).toEqual([newerKey]);
+    });
+
+    it('cannot acknowledge or replace warnings for a newer publish sequence', async () => {
+      await publishedFixture();
+      await unpublish();
+      const superseding: StatusPublisher = {
+        name: 'superseding-sequence',
+        async publish() {
+          await StatusRunState.updateOne(
+            { _id: STATUS_RUN_STATE_ID },
+            {
+              $inc: { seq: 1 },
+              $set: { pendingEcosystemDeleteKeys: [productKey, newerKey], publishWarnings: ['newer-warning'] },
+            }
+          );
+          return { written: 0, skipped: 0, deleted: 0 };
+        },
+      };
+      await expect(run({}, { publishers: [...publishers(), superseding] })).rejects.toThrow(
+        'sequence changed before deletion acknowledgement'
+      );
+      expect(deletedKeys()).toContain(objectKey);
+      expect((await runState())?.pendingEcosystemDeleteKeys).toEqual([productKey, newerKey]);
+      expect((await runState())?.publishWarnings).toEqual(['newer-warning']);
+    });
+
+    it.each(['before', 'after'] as const)(
+      'still attempts independent stores when another publisher fails %s them',
+      async order => {
+        const store = await publishedFixture();
+        await unpublish();
+        const failure = new Error('independent publisher unavailable');
+        const broken: StatusPublisher = {
+          name: 'broken',
+          publish: async () => {
+            throw failure;
+          },
+        };
+        const writes = publishers();
+        await expect(
+          run({}, { publishers: order === 'before' ? [broken, ...writes] : [...writes, broken] })
+        ).rejects.toBe(failure);
+        expect(deletedKeys()).toContain(objectKey);
+        expect(store.objects.has(objectKey)).toBe(false);
+        expect(await productState()).toBeNull();
+        expect((await runState())?.pendingEcosystemDeleteKeys).toContain(productKey);
+        advance(60_000);
+        await run({}, { publishers: publishers() });
+        expect((await runState())?.pendingEcosystemDeleteKeys ?? []).toEqual([]);
+      }
+    );
+
+    it('retains intent with no writers and clears it after a Mongo-only delivery', async () => {
+      await publishedFixture();
+      await unpublish();
+      await run({}, { publishers: [] });
+      expect((await runState())?.pendingEcosystemDeleteKeys).toContain(productKey);
+      expect(await productState()).not.toBeNull();
+      expect(s3Send).not.toHaveBeenCalled();
+      advance(60_000);
+      await run({}, { publishers: [createMongoPublisher()] });
+      expect(await productState()).toBeNull();
+      expect((await runState())?.pendingEcosystemDeleteKeys ?? []).toEqual([]);
+    });
+
+    it('does not stage a journal update for an ordinary empty ecosystem tick', async () => {
+      const originalUpdate = StatusRunState.updateOne.bind(StatusRunState);
+      let staged = 0;
+      const update = vi.spyOn(StatusRunState, 'updateOne').mockImplementation((...args) => {
+        const query = originalUpdate(...args);
+        if (journalUpdate(query.getUpdate(), '$set')) staged += 1;
+        return query;
+      });
+      try {
+        await run({}, { publishers: publishers() });
+      } finally {
+        update.mockRestore();
+      }
+      expect(staged).toBe(0);
+    });
   });
 });
