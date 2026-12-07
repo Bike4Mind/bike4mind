@@ -78,6 +78,8 @@ export const statusSnapshotAccess = {
               $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_SNAPSHOT_BUCKET}/data/v1/*`,
             ],
           },
+          // The data/v1 and breakglass/journal key literals below must stay in sync with the constants in
+          // packages/server-utils/src/status/breakglass/entryHash.ts.
           // breakglass.json is written only by operators (infra/statusBreakGlassOperators.ts); the tick reads it.
           {
             effect: 'deny' as const,

@@ -15,6 +15,8 @@ export function breakGlassOperatorStatements() {
   const { STATUS_SNAPSHOT_BUCKET: snapshot, STATUS_PRIVATE_BUCKET: privateBucket } = statusSnapshotAccess.environment;
   if (!snapshot || !privateBucket) return [];
   const partition = aws.getPartitionOutput().partition;
+  // Key literals must stay in sync with BREAKGLASS_KEY, SUMMARY_KEY and JOURNAL_PREFIX in
+  // packages/server-utils/src/status/breakglass/entryHash.ts.
   const breakglassJson = $interpolate`arn:${partition}:s3:::${snapshot}/data/v1/breakglass.json`;
   const summaryJson = $interpolate`arn:${partition}:s3:::${snapshot}/data/v1/summary.json`;
   const ownJournal = $interpolate`arn:${partition}:s3:::${privateBucket}/breakglass/journal/${AWS_USERNAME}/*`;
