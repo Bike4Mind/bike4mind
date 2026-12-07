@@ -43,7 +43,11 @@ const PATCH_FIELDS = [
   'internalNotes',
 ] as const;
 
-/** Egress and contact fields are audited as hashes: the audit log is readable by roles that cannot read them. */
+/**
+ * Contact and ownership fields are audited as hashes to keep personal data out of a long-lived
+ * append-only log; `productView` still shows them to any status reader. Egress is hashed for the
+ * stronger reason that `productView` hides it from a reader without `status:manage`.
+ */
 const hashed = (value: unknown) => (value == null ? null : sha256(JSON.stringify(value)));
 const AUDITED_AS_HASH: readonly string[] = ['ownerIds', 'contactEmail', 'internalNotes'];
 
