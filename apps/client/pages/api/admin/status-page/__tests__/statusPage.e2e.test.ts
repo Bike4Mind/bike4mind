@@ -1518,12 +1518,14 @@ describe('the status page admin API', () => {
         body: productBody({ egress: { checkUrl: 'https://evil.example.net', allowedHosts: ['evil.example.net'] } }),
       });
       expect(smuggled.status).toBe(400);
+      expect(JSON.stringify(smuggled.body)).toContain('egress');
       await call(productsRoute, 'POST', DELEGATE, { body: productBody() });
       const patched = await call(productRoute, 'PATCH', DELEGATE, {
         query: keyQuery,
         body: { version: 1, reason: 'Change the probe target', egress: { checkUrl: 'https://evil.example.net' } },
       });
       expect(patched.status).toBe(400);
+      expect(JSON.stringify(patched.body)).toContain('egress');
       await call(productEgressRoute, 'POST', FULL_ADMIN, { query: keyQuery, body: egressBody(1) });
 
       const asSupport = await call(productRoute, 'GET', SUPPORT, { query: keyQuery });
@@ -1542,6 +1544,7 @@ describe('the status page admin API', () => {
         body: { ...egressBody(1), allowedHosts: ['other.example.com'] },
       });
       expect(reply.status).toBe(400);
+      expect(JSON.stringify(reply.body)).toContain('allowed hosts must include');
     });
 
     it('edits with a reason, answers 409 to a stale version and a duplicate slug, and refuses an unknown component', async () => {
@@ -1569,7 +1572,7 @@ describe('the status page admin API', () => {
       const unknown = await call(productsRoute, 'POST', DELEGATE, {
         body: productBody({ key: 'acme-api', publicSlug: 'acme-api', dependsOn: ['no-such-thing'] }),
       });
-      expect(unknown.status).toBe(400);
+      expect(unknown).toMatchObject({ status: 400, body: { message: 'Unknown component: no-such-thing' } });
       expect(await StatusProduct.countDocuments()).toBe(2);
     });
 
@@ -1585,7 +1588,7 @@ describe('the status page admin API', () => {
         query: keyQuery,
         body: { version: 2, reason: 'Clearer public name', name: 'Acme' },
       });
-      expect(after.status).toBe(400);
+      expect(after).toMatchObject({ status: 400, body: { message: 'A retired product cannot be changed' } });
       expect(h.audit.map(entry => entry.action)).toEqual(['status.product.created', 'status.product.retired']);
     });
 
@@ -1625,7 +1628,10 @@ describe('the status page admin API', () => {
         query: keyQuery,
         body: { version: 3, reason: 'Remove the probe target' },
       });
-      expect(cleared.status).toBe(400);
+      expect(cleared).toMatchObject({
+        status: 400,
+        body: { message: expect.stringContaining('needs its egress settings') },
+      });
       expect((await StatusProduct.findOne({ key: 'acme-docs' }).lean())?.egress).toBeDefined();
 
       await call(productsRoute, 'POST', DELEGATE, {
@@ -1642,7 +1648,7 @@ describe('the status page admin API', () => {
     it('refuses an already published product, a stale version and a missing key', async () => {
       await publishedExternal();
       const again = await call(productPublishRoute, 'POST', DELEGATE, { query: keyQuery, body: { version: 3 } });
-      expect(again.status).toBe(400);
+      expect(again).toMatchObject({ status: 400, body: { message: 'The product is already published' } });
       const stale = await call(productPublishRoute, 'POST', DELEGATE, { query: keyQuery, body: { version: 1 } });
       expect(stale.status).toBe(409);
       const staleEgress = await call(productEgressRoute, 'POST', FULL_ADMIN, { query: keyQuery, body: egressBody(1) });
@@ -1724,16 +1730,21 @@ describe('the status page admin API', () => {
     it('refuses credentials and IP addresses in the egress and credentials in product urls', async () => {
       await call(productsRoute, 'POST', DELEGATE, { body: productBody() });
       const refuse = async (overrides: Record<string, unknown>) =>
-        (
-          await call(productEgressRoute, 'POST', FULL_ADMIN, {
-            query: keyQuery,
-            body: { ...egressBody(1), ...overrides },
-          })
-        ).status;
-      expect(await refuse({ checkUrl: 'https://admin:s3cret@docs.example.com/health' })).toBe(400);
-      expect(await refuse({ checkUrl: 'https://169.254.169.254/latest', allowedHosts: ['169.254.169.254'] })).toBe(400);
-      expect(await refuse({ allowedHosts: ['docs.example.com', '10.0.0.1'] })).toBe(400);
-      expect(await refuse({ checkUrl: 'http://docs.example.com/health' })).toBe(400);
+        await call(productEgressRoute, 'POST', FULL_ADMIN, {
+          query: keyQuery,
+          body: { ...egressBody(1), ...overrides },
+        });
+      const refused = (reply: Reply, text: string) => {
+        expect(reply.status).toBe(400);
+        expect(JSON.stringify(reply.body)).toContain(text);
+      };
+      refused(await refuse({ checkUrl: 'https://admin:s3cret@docs.example.com/health' }), 'user name or password');
+      refused(
+        await refuse({ checkUrl: 'https://169.254.169.254/latest', allowedHosts: ['169.254.169.254'] }),
+        'not an IP address'
+      );
+      refused(await refuse({ allowedHosts: ['docs.example.com', '10.0.0.1'] }), 'not an IP address');
+      refused(await refuse({ checkUrl: 'http://docs.example.com/health' }), 'https address');
       const site = await call(productsRoute, 'POST', DELEGATE, {
         body: productBody({
           key: 'acme-api',
@@ -1742,6 +1753,7 @@ describe('the status page admin API', () => {
         }),
       });
       expect(site.status).toBe(400);
+      expect(JSON.stringify(site.body)).toContain('user name or password');
     });
 
     it('keeps egress and contact details out of the audit rows as plain text', async () => {
