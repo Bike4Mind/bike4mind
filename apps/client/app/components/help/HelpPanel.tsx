@@ -27,7 +27,7 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import HomeIcon from '@mui/icons-material/Home';
 import SearchIcon from '@mui/icons-material/Search';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
-import { useHelpPanel } from '@client/app/hooks/useHelpPanel';
+import { useHelpPanel, type HelpPanelTab } from '@client/app/hooks/useHelpPanel';
 import { useHelpIndex, searchEntries, getEntryBySlug } from '@client/app/hooks/useHelpIndex';
 import { useAdminSettingsCache } from '@client/app/hooks/useAdminSettingsCache';
 import { adminSurfaceExcludeProps } from '@client/app/utils/themes/customizations/adminSkin';
@@ -109,6 +109,8 @@ const HelpPanel: React.FC = () => {
     goForward,
     history,
     historyIndex,
+    requestedTab,
+    clearRequestedTab,
   } = useHelpPanel();
 
   const { data: helpIndex, isLoading: indexLoading } = useHelpIndex();
@@ -124,7 +126,7 @@ const HelpPanel: React.FC = () => {
   // Drag handle state for horizontal splitter
   const [isChatDragging, setIsChatDragging] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'shortcuts' | 'help'>('help');
+  const [activeTab, setActiveTab] = useState<HelpPanelTab>('help');
 
   const [searchQuery, setSearchQuery] = React.useState('');
   const [searchResults, setSearchResults] = React.useState<HelpIndexEntry[]>([]);
@@ -157,7 +159,10 @@ const HelpPanel: React.FC = () => {
     }
     const opening = !prevOpenRef.current;
     prevOpenRef.current = true;
-    if (opening) {
+    if (requestedTab) {
+      setActiveTab(requestedTab);
+      clearRequestedTab();
+    } else if (opening) {
       // Default to Shortcuts unless opening directly to a specific help article.
       // Plain `?` press has currentSlug='index', so it correctly lands on Shortcuts.
       setActiveTab(
@@ -168,7 +173,7 @@ const HelpPanel: React.FC = () => {
       setActiveTab('shortcuts');
     }
     // Navigating away from shortcuts while panel is open: no tab flip.
-  }, [open, currentSlug]);
+  }, [open, currentSlug, requestedTab, clearRequestedTab]);
 
   // Track article views when slug changes
   useEffect(() => {
