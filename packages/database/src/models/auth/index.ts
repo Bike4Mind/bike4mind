@@ -34,6 +34,7 @@ export * from './PasskeyChallengeModel';
 export * from './PasskeyCredentialModel';
 export * from './PendingOtcTokenModel';
 export * from './PushTokenModel';
+export * from './PackageInviterAssignmentModel';
 export * from './RegistrationInviteModel';
 export * from './SamlRequestIdModel';
 export * from './SessionModel';

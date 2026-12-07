@@ -1,5 +1,5 @@
 import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
-import { RegInviteEvents, escapeSlackLine, escapeSlackText, inboxAliasKey, requireEnv } from '@bike4mind/common';
+import { RegInviteEvents, escapeSlackLine, escapeSlackText, requireEnv } from '@bike4mind/common';
 import { ApiKeyScope, IRegistrationInvite, RegInviteSource, RegInviteStatusType } from '@bike4mind/common';
 import { registrationInviteRepository, User, userRepository } from '@bike4mind/database';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
@@ -9,6 +9,7 @@ import { adminSettingsRepository } from '@bike4mind/database';
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { TooManyRequestsError } from '@bike4mind/utils';
+import { assertCanSendInvites } from '@server/invites/inviteSenderChecks';
 import { MAX_INVITE_RECIPIENTS } from '@server/utils/inviteSendLimits';
 import { reserveRecipientSendBudget } from '@server/utils/recipientSendLimits';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
@@ -55,22 +56,10 @@ const handler = baseApi({
       const friendEmail = Array.from(new Set(newReferralData.friendEmail.map(e => e.trim().toLowerCase())));
       const userId = user.id;
 
-      // Minting credit-bearing invite codes requires proof the sender's own email
-      // is real - otherwise a chain of unverified throwaway accounts could propagate
-      // invites (each redeemed invite enrolls a signup grant and can pay inviter rewards). OTC sign-in marks
-      // emailVerified; OAuth accounts carry a provider-verified email instead.
-      const hasOAuthProvider = (user.authProviders?.length ?? 0) > 0;
-      if (!user.emailVerified && !hasOAuthProvider) {
-        throw new BadRequestError('Please verify your email address before sending referral invites');
-      }
-
-      // An alias of the sender's own inbox would let one person redeem their own invite for the
-      // inviter reward. Refused before reserveReferrals so nothing is charged.
-      // Emailless OAuth accounts have no inbox to alias.
-      const senderInbox = user.email ? inboxAliasKey(user.email) : null;
-      if (senderInbox && friendEmail.some(target => inboxAliasKey(target) === senderInbox)) {
-        throw new BadRequestError('You cannot invite your own email address');
-      }
+      // Minting credit-bearing invite codes requires proof the sender's own email is real, and an alias of
+      // the sender's own inbox would let one person redeem their own invite for the inviter reward.
+      // Both are refused before reserveReferrals so nothing is charged.
+      assertCanSendInvites(user, friendEmail);
 
       // Pre-resolve which targets already have an account, so the loop below can skip sending
       // to them. One `$in` query replaces the per-email `findOne` the loop used to do.
@@ -140,8 +129,15 @@ const handler = baseApi({
           const now = new Date();
           const isLive = (invite: IRegistrationInvite) =>
             invite.status === RegInviteStatusType.open && !invite.used && (!invite.expiresAt || invite.expiresAt > now);
-          const ownLive = invites.find(invite => invite.userId === userId && isLive(invite));
-          const otherLive = invites.find(invite => invite.userId !== userId && isLive(invite));
+          // Only a referral-source invite is reusable here: the caller's own delegated or source-less invite
+          // carries a different grant, so it counts as another live invite and blocks a second code.
+          const ownLive = invites.find(
+            invite =>
+              invite.userId === userId &&
+              (invite.source ?? RegInviteSource.referral) === RegInviteSource.referral &&
+              isLive(invite)
+          );
+          const otherLive = invites.find(invite => invite !== ownLive && isLive(invite));
           if (ownLive) {
             hasUsableInvite = true;
             inviteCode = ownLive.code;

@@ -259,3 +259,22 @@ describe('POST /api/reg-invites/update - widening a package-linked code', () => 
     expect((await call({ unlimitedUse: true })).error).toBeNull();
   });
 });
+
+describe('POST /api/reg-invites/update - delegated invites', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.formatRegInvites.mockResolvedValue([{ id: 'inv-1', status: 'open' }]);
+    h.logEvent.mockResolvedValue(undefined);
+    h.audit.mockResolvedValue(null);
+  });
+
+  it('refuses a delegate who is not a full admin when a target is a delegated invite', async () => {
+    h.find.mockResolvedValue([{ id: ID1 }]);
+    const { error } = await run([ID1], false).then(
+      () => ({ error: null }),
+      error => ({ error })
+    );
+    expect(error).toBeTruthy();
+    expect(h.formatRegInvites).not.toHaveBeenCalled();
+  });
+});

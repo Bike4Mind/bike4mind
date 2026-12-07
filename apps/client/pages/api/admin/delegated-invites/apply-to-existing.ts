@@ -1,0 +1,108 @@
+import {
+  ApiKeyScope,
+  ConflictError,
+  CreditHolderType,
+  assertCanActOnAdminTarget,
+  grantPackageRefusalMessage,
+  sanitizeLandingPath,
+} from '@bike4mind/common';
+import { creditService, referService } from '@bike4mind/services';
+import {
+  User,
+  creditTransactionRepository,
+  grantPackageRepository,
+  userRepository,
+  withTransaction,
+} from '@bike4mind/database';
+import {
+  auditBalanceCapRefusal,
+  parseAdminActionReason,
+  recordAdminActionFromRequest,
+} from '@bike4mind/server-utils/utils/adminAudit';
+import { NotFoundError, parseOrBadRequest } from '@bike4mind/server-utils/utils/errors';
+import { assertCanSeedAccount } from '@server/admin/assertCanSeedAccount';
+import { adminApi } from '@server/middlewares/adminApi';
+import { asyncHandler } from '@server/middlewares/asyncHandler';
+import { z } from 'zod';
+
+const applySchema = z
+  .object({
+    userId: z.string().min(1),
+    grantPackageId: z.string().min(1),
+    reason: z.unknown(),
+  })
+  .strict();
+
+const handler = adminApi({
+  adminPermissions: { POST: 'settings:manage' },
+  fullAdminMethods: ['POST'],
+  auth: 'jwtOnly',
+  requiredScopes: [ApiKeyScope.ADMIN],
+}).post(
+  asyncHandler(async (req, res) => {
+    const { userId, grantPackageId, reason: rawReason } = parseOrBadRequest(applySchema, req.body);
+    const reason = parseAdminActionReason(rawReason);
+    const pkg = await referService.requireActiveGrantPackage(grantPackageId, grantPackageRepository);
+    await assertCanSeedAccount(req, { credits: pkg.credits, tags: pkg.tags });
+    const target = await userRepository.findById(userId);
+    if (!target) throw new NotFoundError('User not found');
+    assertCanActOnAdminTarget(req.user, target, 'apply a package to');
+
+    try {
+      const result = await withTransaction(async () => {
+        const reservation = await grantPackageRepository.reserveRedemption(pkg.id, target.id);
+        if (reservation.outcome === 'refused') throw new ConflictError(grantPackageRefusalMessage(reservation.reason));
+        // A repeat is reported as `already`, so granting here would pay the package twice.
+        if (reservation.outcome === 'already') throw new ConflictError('This user has already redeemed this package');
+
+        await userRepository.addTagsToUser(target.id, pkg.tags ?? []);
+        const landing = sanitizeLandingPath(pkg.landingPath);
+        if (landing)
+          await User.updateOne(
+            { _id: target.id, firstLandingPath: null },
+            { $set: { firstLandingPath: landing } },
+            { runValidators: true }
+          );
+
+        let creditTransactionId: string | undefined;
+        if (pkg.credits > 0) {
+          ({ creditTransactionId } = await creditService.addCreditsWithLedgerRow(
+            {
+              ownerId: target.id,
+              ownerType: CreditHolderType.User,
+              credits: pkg.credits,
+              type: 'generic_add',
+              reason: 'admin_adjustment',
+              description: `Grant package: ${pkg.name}`,
+              metadata: { actorId: req.user.id, grantPackageId: pkg.id, note: reason },
+            },
+            {
+              db: { creditTransactions: creditTransactionRepository },
+              creditHolderMethods: userRepository,
+              balanceCap: 'enforce',
+              onBalanceCapExceeded: 'refuse',
+            }
+          ));
+        }
+
+        await recordAdminActionFromRequest(req, {
+          action: 'user.grant_package.applied',
+          target: { kind: 'user', id: target.id, displayName: target.email ?? target.username },
+          summary: `applied grant package ${pkg.name}`,
+          reason,
+          details: { grantPackageId: pkg.id, credits: pkg.credits, tags: pkg.tags ?? [] },
+          related: creditTransactionId ? { creditTransactionId } : undefined,
+        });
+        return { credits: pkg.credits, tags: pkg.tags ?? [] };
+      });
+      res.status(200).json({ applied: true, ...result });
+    } catch (error) {
+      await auditBalanceCapRefusal(req, error, 'user.grant_package.applied', { targetUserId: target.id });
+      throw error;
+    }
+  })
+);
+
+export const config = { api: { externalResolver: true } };
+
+export default handler;

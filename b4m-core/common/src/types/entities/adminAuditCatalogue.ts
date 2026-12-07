@@ -411,6 +411,19 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'user.accounts.migrated': { category: 'account', severity: 'notice', write: 'bestEffort' },
   'user.reg_invite.updated': { category: 'access', severity: 'notice', write: 'strict' },
   'user.reg_invite.created': { category: 'access', severity: 'notice', write: 'strict' },
+  // Delegated invites: a user sends package invites within an admin-granted cap. `sent` is written for a
+  // non-admin actor; the entry records no invitee address, so erasure has nothing to scan.
+  'user.delegated_invite.sent': { category: 'access', severity: 'info', write: 'strict' },
+  'user.delegated_invite.admin_sent': { category: 'access', severity: 'notice', write: 'strict' },
+  'user.delegated_invite.assignment_created': { category: 'access', severity: 'notice', write: 'strict' },
+  'user.delegated_invite.assignment_updated': { category: 'access', severity: 'notice', write: 'strict' },
+  'user.delegated_invite.assignment_revoked': { category: 'access', severity: 'notice', write: 'strict' },
+  'user.grant_package.applied': {
+    category: 'credits',
+    severity: 'notice',
+    write: 'strict',
+    escalatesAboveGrantThreshold: true,
+  },
   'user.waitlist_subscriber.deleted': { category: 'support', severity: 'info', write: 'bestEffort' },
   'org.created': { category: 'org', severity: 'notice', write: 'bestEffort' },
   // Handler coverage: telemetry, backfills and health

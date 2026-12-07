@@ -8,6 +8,7 @@ import {
 } from '@bike4mind/common';
 import mongoose from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
+import { User } from './UserModel';
 
 interface IRegistrationInviteModel extends mongoose.Model<IRegInviteDocument> {}
 
@@ -46,6 +47,58 @@ export class RegistrationInviteRepository
       { $set: { status: RegInviteStatusType.open } }
     );
   }
+  /** Closes an open invite the way an admin close does; false when it was already used, closed or claimed. */
+  async closeIfOpen(inviteId: string, closedAt: Date, options: { cancelled?: boolean } = {}): Promise<boolean> {
+    const result = await this.model.updateOne(
+      { _id: inviteId, status: RegInviteStatusType.open, used: null },
+      {
+        $set: {
+          used: closedAt,
+          status: RegInviteStatusType.used,
+          ...(options.cancelled ? { cancelledAt: closedAt } : {}),
+        },
+      },
+      { runValidators: true }
+    );
+    return result.modifiedCount === 1;
+  }
+
+  /**
+   * A user's open, unexpired, unredeemed delegated invites for one package. Admin sends made on the
+   * inviter's behalf and addresses that have since created an account do not count. `throughId`
+   * keeps only invites created at or before that one, which ranks a fresh invite among the rest.
+   */
+  async countPendingDelegated(
+    userId: string,
+    grantPackageId: string,
+    now: Date = new Date(),
+    throughId?: string
+  ): Promise<number> {
+    const rows = await this.model
+      .find({
+        userId,
+        grantPackageId,
+        source: RegInviteSource.delegated,
+        sentByAdminId: null,
+        status: RegInviteStatusType.open,
+        used: null,
+        expiresAt: { $gt: now },
+        ...(throughId ? { _id: { $lte: throughId } } : {}),
+      })
+      .select('email')
+      .lean<Array<{ email?: string }>>();
+    const emails = rows.map(row => row.email).filter((email): email is string => Boolean(email));
+    if (emails.length === 0) return rows.length;
+    const joined = new Set(
+      (
+        await User.find({ email: { $in: emails } })
+          .select('email')
+          .lean<Array<{ email: string }>>()
+      ).map(u => u.email)
+    );
+    return rows.filter(row => !row.email || !joined.has(row.email)).length;
+  }
+
   async createMany(invites: Omit<IRegInviteDocument, 'id'>[]) {
     return this.model.insertMany(invites);
   }
@@ -210,6 +263,14 @@ const RegistrationInviteSchema = new mongoose.Schema<IRegInviteDocument>(
       type: String,
       required: false,
     },
+    sentByAdminId: {
+      type: String,
+      required: false,
+    },
+    cancelledAt: {
+      type: Date,
+      required: false,
+    },
   },
   {
     timestamps: true,
@@ -225,7 +286,10 @@ const RegistrationInviteSchema = new mongoose.Schema<IRegInviteDocument>(
 // No index on email field - DocumentDB doesn't properly support sparse unique indexes.
 // The 'code' field ensures uniqueness for each invite.
 
+// Plain indexes only: the DocumentDB limitation above is about sparse unique ones.
 RegistrationInviteSchema.index({ grantPackageId: 1 });
+RegistrationInviteSchema.index({ userId: 1, source: 1, createdAt: -1 });
+RegistrationInviteSchema.index({ email: 1 });
 
 export const RegistrationInvite =
   (mongoose.models.RegistrationInvite as IRegistrationInviteModel) ??
