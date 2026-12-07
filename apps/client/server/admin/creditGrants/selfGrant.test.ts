@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AdminApproval } from '@bike4mind/common';
+
 import { SELF_GRANT_APPROVAL, isApprovedSelfGrant, isHeldSelfGrant } from './selfGrant';
 
 describe('isHeldSelfGrant', () => {
