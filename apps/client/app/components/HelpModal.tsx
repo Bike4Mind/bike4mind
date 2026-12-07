@@ -208,43 +208,31 @@ export const HelpModal: React.FC = () => {
         })}
       >
         <DialogContent>
-          <Stack display="flex" direction="row" alignItems="center" spacing={2}>
-            {}
-            <img src={logoUrl} alt={`${theme.branding.name} logo`} height={40} />
+          {/* The title shrinks and wraps (minWidth 0) so the fixed-size logo and buttons never push
+              the row wider than the dialog on a phone-width screen. */}
+          <Stack direction="row" alignItems="flex-start" spacing={2} sx={{ mb: 2 }}>
+            <img src={logoUrl} alt={`${theme.branding.name} logo`} height={40} style={{ flexShrink: 0 }} />
 
-            <Typography level="h4" sx={{ flexGrow: 1, mb: '1em' }}>
+            <Typography level="h4" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', alignSelf: 'center' }}>
               Welcome{productTitle ? ` to ${productTitle}` : ''}!
             </Typography>
-            <Stack direction="row" sx={{ mb: '3em' }}>
+            <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
               <Tooltip title="Settings">
                 <IconButton
+                  data-testid="help-modal-settings-btn"
+                  aria-label="Settings"
                   variant="outlined"
-                  sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    width: '0.5rem',
-                    height: '0.5rem',
-                    '& .MuiSvgIcon-root': {
-                      fontSize: '1rem',
-                    },
-                  }}
+                  size="sm"
                   onClick={() => toggleSettingsMenu()}
                 >
                   <SettingsIcon />
                 </IconButton>
               </Tooltip>
               <IconButton
+                data-testid="help-modal-close-btn"
+                aria-label="Close"
                 variant="outlined"
-                sx={{
-                  display: 'flex',
-                  ml: '10px',
-                  alignItems: 'center',
-                  width: '0.5rem',
-                  height: '0.5rem',
-                  '& .MuiSvgIcon-root': {
-                    fontSize: '1rem',
-                  },
-                }}
+                size="sm"
                 onClick={() => toggleShowHelp()}
               >
                 <CloseIcon />
