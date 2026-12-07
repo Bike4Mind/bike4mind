@@ -136,6 +136,18 @@ describe('AgentWakeLedger', () => {
     expect(ledger.claim('p')).toEqual({ ok: true, agents: [agent('b'), agent('a')] });
   });
 
+  it('knows which parent has a pending report for which agent, until it is claimed', () => {
+    const ledger = new AgentWakeLedger();
+    ledger.record('p', agent('a'));
+
+    expect(ledger.hasPendingFor('p', 'a')).toBe(true);
+    expect(ledger.hasPendingFor('p', 'b')).toBe(false);
+    expect(ledger.hasPendingFor('other', 'a')).toBe(false);
+    const claim = ledger.claim('p');
+    expect(claim.ok).toBe(true);
+    expect(ledger.hasPendingFor('p', 'a')).toBe(false);
+  });
+
   it('wakes a stopped parent for nothing until it is released', () => {
     const ledger = new AgentWakeLedger();
     ledger.record('p', agent('a'));

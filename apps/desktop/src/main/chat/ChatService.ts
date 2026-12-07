@@ -1592,14 +1592,19 @@ export class ChatService {
     const before = archived ? await this.deps.store.get(sessionId) : null;
     const lastState = before ? this.childArchiveStatus(before) : 'finished';
     if (archived) this.archiveCleanup(sessionId);
-    const updated = await this.deps.store.setArchived(sessionId, archived);
+    // Read inside the serialized mutation, so of two concurrent archives only one saw it live.
+    let wasLive = false;
+    const updated = await this.deps.store.setArchived(sessionId, archived, session => {
+      wasLive = archived && !session.archived;
+      return true;
+    });
     if (updated && archived) {
       // Delivering to an archived target is what tells each sender it never arrived.
       for (const entry of this.heldRelaysFor(sessionId)) await this.resolveHeldRelay(sessionId, entry.id, true);
       this.dropHeldFrom(sessionId);
       await this.announceSuggestions(sessionId);
       // Only a session that was live: archiving one already archived tells its parent nothing new.
-      if (before && !before.archived) await this.tellParentArchived(sessionId, lastState);
+      if (wasLive) await this.tellParentArchived(sessionId, lastState);
     }
     // Restores the decision card archiving put away; see archiveCleanup.
     if (updated && !archived) this.syncTaskDecision(updated, this.deps.store.scopeKey());
@@ -1655,9 +1660,14 @@ export class ChatService {
   private archiveCleanup(sessionId: string): void {
     this.stopLoop(sessionId);
     // A turn parked on an approval would never end, leaving its parent waiting on an archived child
-    // (spawnWatch); aborting denies the open card and lets the turn settle. A running turn is left to
-    // finish, and so is any session no parent waits on: it stays parked, ready to approve on unarchive.
-    if (this.spawnWatch.has(sessionId) && this.hasTurnInFlight(sessionId) && this.deps.activity?.runtimeStatusOf(sessionId) === 'needs-action') {
+    // (a spawned or user-typed turn it will report); aborting denies the open card and lets the turn
+    // settle. A running turn is left to finish, and so is any session no parent waits on: it stays
+    // parked, ready to approve on unarchive.
+    if (
+      this.parentAwaitsTurnOf(sessionId) &&
+      this.hasTurnInFlight(sessionId) &&
+      this.deps.activity?.runtimeStatusOf(sessionId) === 'needs-action'
+    ) {
       this.stop(sessionId);
     }
     this.wake?.forget(sessionId);
@@ -4692,10 +4702,7 @@ export class ChatService {
       // The user typing here lifts a hold their stop put on agent wakes, restarts the wake cap,
       // and answers any batch waiting: its reports are already in the transcript this turn reads.
       this.agentWakes.release(sessionId);
-      const parentSessionId = session.origin?.parentSessionId;
-      if (parentSessionId && isAgentSession(session) && !closedTask && !this.spawnWatch.has(sessionId))
-        this.attendedChildTurns.set(sessionId, parentSessionId);
-      else this.attendedChildTurns.delete(sessionId);
+      this.trackAttendedChildTurn(session, closedTask);
     } else {
       this.attendedTurns.delete(sessionId);
       this.attendedChildTurns.delete(sessionId);
@@ -4778,6 +4785,7 @@ export class ChatService {
     if (this.disposed) return { ok: false, error: DISPOSED_REFUSAL };
     // Reached only from the Continue button, so whoever clicked it is there to answer a card.
     this.attendedTurns.add(sessionId);
+    this.trackAttendedChildTurn(session, session.workerTask?.state.status === 'canceled');
     // A reply stored before it was stamped still says what it started on in its context snapshot.
     const startedOn = last.model ?? last.contextSnapshot?.model;
     const earlierStats = readReplyStats(last.stats);
@@ -5228,7 +5236,7 @@ export class ChatService {
         // spawned run gives its concurrency slot back and reports to its parent, and a parent
         // that was mid-turn takes delivery of anything that finished while it was busy.
         // Reporting to the PARENT writes a different session's file, so it needs no ordering here.
-        void this.settleSpawnedTurn(sessionId, isLocalModel(session.model));
+        void this.settleChildTurn(sessionId, isLocalModel(session.model));
         // Read now: the queue flush below can start the next turn and reset turnRelay.
         const endedHops = this.turnRelay.get(sessionId)?.hops ?? 0;
         void this.notifySenders(sessionId, outcome, endedHops).catch(error =>
@@ -8992,7 +9000,7 @@ export class ChatService {
    * user's switch is the standing instruction to carry the plan on. Any other parent reads the
    * report on the next turn someone takes, since resuming it would spend credits nobody asked for.
    */
-  private async settleSpawnedTurn(sessionId: string, localOnly: boolean): Promise<void> {
+  private async settleChildTurn(sessionId: string, localOnly: boolean): Promise<void> {
     const watch = this.spawnWatch.get(sessionId);
     if (!watch) return this.settleAttendedChildTurn(sessionId, localOnly);
     const parentId = watch.parentSessionId;
@@ -9054,6 +9062,19 @@ export class ChatService {
     await this.wakeParentUnlessWaiting(parentId);
   }
 
+  /** True while a parent will hear how `sessionId`'s current turn ended (see settleChildTurn). */
+  private parentAwaitsTurnOf(sessionId: string): boolean {
+    return this.spawnWatch.has(sessionId) || this.attendedChildTurns.has(sessionId);
+  }
+
+  /** Mark a turn the user started by hand in an agent child, so its end is reported to the parent. */
+  private trackAttendedChildTurn(session: ChatSession, closedTask: boolean): void {
+    const parentSessionId = session.origin?.parentSessionId;
+    if (parentSessionId && isAgentSession(session) && !closedTask && !this.spawnWatch.has(session.id))
+      this.attendedChildTurns.set(session.id, parentSessionId);
+    else this.attendedChildTurns.delete(session.id);
+  }
+
   private childIdle(child: ChatSession): boolean {
     if (pendingDecisionOf(child.workerTask)) return false;
     if (this.deps.activity?.runtimeStatusOf(child.id) === 'needs-action') return false;
@@ -9066,7 +9087,7 @@ export class ChatService {
    * never be woken, since an archived child ends no more turns.
    *
    * `lastState` is read by the caller before the archive cleared the child's live state. A child
-   * archived mid-turn still reports that turn when it ends (settleSpawnedTurn), so it is not
+   * archived mid-turn still reports that turn when it ends (settleChildTurn), so it is not
    * counted toward the wake here.
    */
   private async reportArchivedAgent(child: ChatSession, lastState: ArchivedChild['lastState']): Promise<void> {
@@ -9098,11 +9119,15 @@ export class ChatService {
       withheld,
     });
     await this.deliverChildReport(parentId, { localOnly: false, childId: child.id, kind: 'archived', ...notice });
-    // A report of its last turn still waiting to wake the parent says more than "archived" does.
-    if (lastState === 'running' || this.agentWakes.hasPendingFor(parentId, child.id)) return;
+    // A turn still in flight reports when it ends (settleChildTurn), and a report of its last turn
+    // still waiting to wake the parent says more than "archived" does. A child 'running' only
+    // background processes or a held queue has no such report coming, so it counts here.
+    const turnWillReport =
+      this.parentAwaitsTurnOf(child.id) && (this.hasTurnInFlight(child.id) || this.launching.has(child.id));
+    if (turnWillReport || this.agentWakes.hasPendingFor(parentId, child.id)) return;
     await this.recordAgentSettled(parentId, {
       sessionId: child.id,
-      title: withheld ? 'a device-local session' : child.title,
+      title: wakeEntryTitle(child, withheld),
       ...(name ? { name } : {}),
       outcome: classifyChildOutcome(child),
       lastReply: null,
@@ -9124,6 +9149,8 @@ export class ChatService {
    * wakeParentForAgents, unless the parent is itself waiting on the user: their answer resumes its
    * turn, whose end wakes it for this news then (see settleQueue). Used by the paths that report a
    * child the user closed or drove by hand, which can land while the parent is parked on them.
+   * Spawned, recovered and own-turn wakes deliberately skip this gate: those report work the parent
+   * itself started agents for, so they wake it as before; only news the user caused waits for them.
    */
   private async wakeParentUnlessWaiting(parentId: string): Promise<void> {
     if (this.deps.activity?.runtimeStatusOf(parentId) === 'needs-action') return;
@@ -9133,7 +9160,7 @@ export class ChatService {
   }
 
   /**
-   * The half of settleSpawnedTurn a host that stopped never got to: the startup sweep
+   * The half of settleChildTurn a host that stopped never got to: the startup sweep
    * (host/recovery/startupSweep) already blocked these tasks on disk, so this tells each parent,
    * and wakes an Orchestrate parent whose agents have now all settled.
    */
@@ -9190,9 +9217,11 @@ export class ChatService {
           : ''),
       display: childOutcomeDisplay(child),
     });
+    const parent = localOnly ? await this.deps.store.get(parentId) : null;
+    const withheld = localOnly && !!parent && !isLocalModel(parent.model);
     await this.recordAgentSettled(parentId, {
       sessionId: child.id,
-      title: child.title,
+      title: wakeEntryTitle(child, withheld),
       ...(name ? { name } : {}),
       outcome: classifyChildOutcome(child),
       // A device-local child's words never reach a hosted parent; see flushChildReports.
@@ -11766,6 +11795,11 @@ type ChildReport = {
 };
 
 /** Heads the report of a child turn the user typed, so the parent does not take it for its own agent's run. */
+/** A child's title in its parent's wake entry; a device-local child's title stays off a hosted parent. */
+function wakeEntryTitle(child: Pick<ChatSession, 'title'>, withheld: boolean): string {
+  return withheld ? 'a device-local session' : child.title;
+}
+
 const ATTENDED_CHILD_TURN_NOTE =
   '[App notice: the user took this turn in that conversation themselves, not at your request.]';
 
