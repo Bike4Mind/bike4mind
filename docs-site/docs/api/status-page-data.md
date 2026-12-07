@@ -8,7 +8,7 @@ sidebar_position: 11
 
 The status page is rendered from a small set of public, read-only JSON files. You can read the same files from a script, a monitor or a dashboard. Files are served from `/api/status/<file>` on the app. The examples use `https://app.example.com` as the base URL; use your deployment's base URL.
 
-Every file carries `schemaVersion`, currently `1`. Parse defensively: a newer publisher can add fields, so ignore keys you do not know instead of failing on them.
+Every JSON file except `status.json` carries `schemaVersion`, currently `1`. Parse defensively: a newer publisher can add fields, so ignore keys you do not know instead of failing on them.
 
 ## Files
 
@@ -55,7 +55,7 @@ curl https://app.example.com/api/status/status.json
 | `major`     | Partial system outage  |
 | `critical`  | Major system outage    |
 
-When the overall state is unknown, `indicator` is `minor` and `description` is `Status unknown`. Treat `unknown` as "do not trust this value", not as an outage.
+When the overall state is unknown, `indicator` is `minor` and `description` is `Status unknown`. An unknown state looks like a minor degradation here. To tell it apart, check for the description `Status unknown`, or read `overall.state` in `summary.json`. Treat it as "do not trust this value", not as an outage.
 
 ## Summary
 
@@ -96,11 +96,13 @@ When the overall state is unknown, `indicator` is `minor` and `description` is `
   ],
   "activeIncidents": [],
   "upcomingMaintenance": [],
-  "moreActiveIncidents": 0
+  "moreActiveIncidents": 0,
+  "breakglassAppliedSeq": 0,
+  "externalIgnoredUntil": null
 }
 ```
 
-The file also carries `breakglassAppliedSeq` and `externalIgnoredUntil`, which describe manual overrides and are only useful when you are debugging the publisher.
+`breakglassAppliedSeq` and `externalIgnoredUntil` describe manual overrides and are only useful when you are debugging the publisher.
 
 ### Top-level fields
 
@@ -126,7 +128,7 @@ The file also carries `breakglassAppliedSeq` and `externalIgnoredUntil`, which d
 | --------------------- | ---------------- | ---------------------------------------------------------------------------------------- |
 | `slug`                | string           | Stable id: lowercase letters, digits and hyphens, starting with a letter, 3 to 41 characters. |
 | `name`, `order`       | string, integer  | Display name and sort position.                                                          |
-| `description`         | string, optional | Up to 200 characters.                                                                    |
+| `description`         | string, `null` or absent | Up to 200 characters.                                                                    |
 | `group`               | string           | The `slug` of its group. Child components do not repeat it.                              |
 | `state`               | string           | The state shown on the page.                                                             |
 | `baseState`           | string           | The state before incidents and maintenance are applied.                                  |
@@ -169,7 +171,7 @@ An incident has the same head fields wherever it appears.
 
 A `status` that does not belong to the entry's `kind` is invalid.
 
-Entries in `summary.json` add `latestUpdates`, with update bodies cut to 1,000 characters. The index in `incidents.json` and the rows in `archive-<year>.json` have the head fields only.
+Entries in `summary.json` add `latestUpdates`: up to 3 updates per incident, with bodies cut to 1,000 characters. When the summary grows too large, the publisher shrinks it in steps: 1 update per incident, bodies cut to 280 characters, at most 5 upcoming maintenance entries, then at most 20 active incidents (see `moreActiveIncidents`). Check an update's `truncated` flag. The index in `incidents.json` and the rows in `archive-<year>.json` have the head fields only.
 
 ### Incident files
 
@@ -192,7 +194,7 @@ Entries in `summary.json` add `latestUpdates`, with update bodies cut to 1,000 c
     "scheduledEndAt": null,
     "completedEarlyAt": null,
     "updatedAt": "2026-01-15T10:45:00Z",
-    "updateCount": 2,
+    "updateCount": 1,
     "updates": [
       {
         "id": "u_9f8e7d6c",
