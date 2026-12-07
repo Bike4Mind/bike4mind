@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { attachmentMethods } from './attachments';
+import { backgroundMethods } from './background';
 import { clientFocusMethods } from './clientRequests';
 import { folderMethods } from './folders';
 import { hostMethodRequirements, hostServesMethod } from './methodRequirements';
@@ -25,6 +26,7 @@ describe('hostMethodRequirements', () => {
         ...skillsMethods,
         ...folderMethods,
         ...historyMethods,
+        ...backgroundMethods,
       }).sort()
     );
     for (const { capability } of Object.values(hostMethodRequirements)) {

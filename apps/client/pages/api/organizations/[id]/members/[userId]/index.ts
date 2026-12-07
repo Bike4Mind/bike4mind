@@ -20,7 +20,7 @@ import { organizationRepository } from '@bike4mind/database/infra';
 import { userApiKeyRepository, userRepository } from '@bike4mind/database/auth';
 import { recordAdminActionFromRequest, userAuditTarget } from '@bike4mind/server-utils/utils/adminAudit';
 import { groupRepository, inviteRepository } from '@bike4mind/database/social';
-import { OrganizationEvents, toSafeOrganization } from '@bike4mind/common';
+import { OrganizationEvents, orgViewerOf, toSafeOrganization } from '@bike4mind/common';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { reportAndNotifyKeptPersonalLakeShares } from '@server/utils/keptPersonalLakeSharesNotifier';
 import { refreshSeatEntitlements } from '@server/organizations/refreshSeatEntitlements';
@@ -141,7 +141,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_SHARE_SCOPES }).delete(async
 
   // Count only: the removing admin cannot see these lakes, so no name or id may reach them.
   return res.json({
-    ...toSafeOrganization(organization, { userId: req.user.id, isAdmin: req.user.isAdmin }),
+    ...toSafeOrganization(organization, orgViewerOf(req.user)),
     personalLakeSharesKept,
     revokedOrgBilledKeys: revokedOrgBilledApiKeyIds.length,
     reassigned,

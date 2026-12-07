@@ -100,6 +100,7 @@
               "spend_frozen",
               "free_quest_limit_reached",
               "run_budget_exhausted",
+              "admin_ai_budget_exhausted",
               "content_blocked"
             ]
           },
@@ -187,6 +188,7 @@
               "spend_frozen",
               "free_quest_limit_reached",
               "run_budget_exhausted",
+              "admin_ai_budget_exhausted",
               "content_blocked"
             ]
           },
@@ -286,6 +288,7 @@
               "spend_frozen",
               "free_quest_limit_reached",
               "run_budget_exhausted",
+              "admin_ai_budget_exhausted",
               "content_blocked"
             ]
           },
@@ -609,6 +612,7 @@
                   "spend_frozen",
                   "free_quest_limit_reached",
                   "run_budget_exhausted",
+                  "admin_ai_budget_exhausted",
                   "content_blocked"
                 ]
               },
@@ -882,6 +886,7 @@
                   "spend_frozen",
                   "free_quest_limit_reached",
                   "run_budget_exhausted",
+                  "admin_ai_budget_exhausted",
                   "content_blocked"
                 ]
               },
@@ -2396,7 +2401,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -2531,7 +2537,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -2816,6 +2823,7 @@
                   "spend_frozen",
                   "free_quest_limit_reached",
                   "run_budget_exhausted",
+                  "admin_ai_budget_exhausted",
                   "invalid_request",
                   "provider_error",
                   "provider_rejected",
@@ -2989,7 +2997,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -4026,6 +4035,7 @@
                   "spend_frozen",
                   "free_quest_limit_reached",
                   "run_budget_exhausted",
+                  "admin_ai_budget_exhausted",
                   "content_blocked"
                 ]
               }
@@ -4060,6 +4070,7 @@
                   "spend_frozen",
                   "free_quest_limit_reached",
                   "run_budget_exhausted",
+                  "admin_ai_budget_exhausted",
                   "invalid_request",
                   "provider_error",
                   "provider_rejected",
@@ -4205,7 +4216,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -6843,7 +6855,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -7297,7 +7310,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -14010,6 +14024,7 @@
                   "spend_frozen",
                   "free_quest_limit_reached",
                   "run_budget_exhausted",
+                  "admin_ai_budget_exhausted",
                   "content_blocked"
                 ]
               },
@@ -14537,6 +14552,7 @@
               "spend_frozen",
               "free_quest_limit_reached",
               "run_budget_exhausted",
+              "admin_ai_budget_exhausted",
               "content_blocked"
             ]
           },
@@ -17682,7 +17698,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -18682,6 +18699,7 @@
               "spend_frozen",
               "free_quest_limit_reached",
               "run_budget_exhausted",
+              "admin_ai_budget_exhausted",
               "content_blocked"
             ]
           },
@@ -19514,6 +19532,7 @@
                     "spend_frozen",
                     "free_quest_limit_reached",
                     "run_budget_exhausted",
+                    "admin_ai_budget_exhausted",
                     "content_blocked"
                   ],
                   "description": "Machine-readable failure class, present only on `type: \"error\"` turns that have one."
@@ -19935,7 +19954,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -20733,7 +20753,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -23258,7 +23279,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -29892,7 +29914,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -31940,7 +31963,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -32084,7 +32108,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -33591,7 +33616,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -33715,7 +33741,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -33826,7 +33853,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -33937,7 +33965,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -34015,7 +34044,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -34231,7 +34261,8 @@
               "spend_cap_exceeded",
               "spend_frozen",
               "free_quest_limit_reached",
-              "run_budget_exhausted"
+              "run_budget_exhausted",
+              "admin_ai_budget_exhausted"
             ]
           }
         },
@@ -38392,12 +38423,34 @@
                 ],
                 "description": "How the function reaches the key owner: named, through a project or organization they belong to, or `signed_in` when an admin offered it to everyone signed in. Null on the key owner's own."
               },
+              "mcp_tools": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "server": {
+                      "type": "string"
+                    },
+                    "tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "server",
+                    "tools"
+                  ]
+                },
+                "description": "The MCP tools the function may call on the key owner's connections, by server host; empty when it declares none. Covered by review_hash."
+              },
               "review_hash": {
                 "type": [
                   "string",
                   "null"
                 ],
-                "description": "The hash of the interface shown here (name, description, and schemas). Send it back to allow the function, so an interface that changed since is never allowed unseen. Null on the key owner's own."
+                "description": "The hash of the interface shown here (name, description, schemas, and MCP tools). Send it back to allow the function, so an interface that changed since is never allowed unseen. Null on the key owner's own."
               }
             },
             "required": [
@@ -38414,6 +38467,7 @@
               "output_schema",
               "shared_by",
               "shared_via",
+              "mcp_tools",
               "review_hash"
             ]
           }
@@ -38526,12 +38580,34 @@
                 ],
                 "description": "How the function reaches the key owner: named, through a project or organization they belong to, or `signed_in` when an admin offered it to everyone signed in. Null on the key owner's own."
               },
+              "mcp_tools": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "server": {
+                      "type": "string"
+                    },
+                    "tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "server",
+                    "tools"
+                  ]
+                },
+                "description": "The MCP tools the function may call on the key owner's connections, by server host; empty when it declares none. Covered by review_hash."
+              },
               "review_hash": {
                 "type": [
                   "string",
                   "null"
                 ],
-                "description": "The hash of the interface shown here (name, description, and schemas). Send it back to allow the function, so an interface that changed since is never allowed unseen. Null on the key owner's own."
+                "description": "The hash of the interface shown here (name, description, schemas, and MCP tools). Send it back to allow the function, so an interface that changed since is never allowed unseen. Null on the key owner's own."
               }
             },
             "required": [
@@ -38548,6 +38624,7 @@
               "output_schema",
               "shared_by",
               "shared_via",
+              "mcp_tools",
               "review_hash"
             ]
           }
@@ -74105,10 +74182,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "Case-insensitive substring match on the session name, its summary, or a tag name."
+              "description": "Case-insensitive substring match on the session name, its summary, or a tag name. Leading and trailing whitespace is ignored; a whitespace-only term lists all sessions."
             },
             "required": false,
-            "description": "Case-insensitive substring match on the session name, its summary, or a tag name.",
+            "description": "Case-insensitive substring match on the session name, its summary, or a tag name. Leading and trailing whitespace is ignored; a whitespace-only term lists all sessions.",
             "name": "search",
             "in": "query"
           },

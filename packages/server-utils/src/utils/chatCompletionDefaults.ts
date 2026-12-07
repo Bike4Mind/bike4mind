@@ -240,6 +240,14 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
       });
     },
     recallMementosV2,
+    // Loaded on first use: the budget module reaches the database and decision-provider barrels, which must
+    // stay off the static import graph of the chat routes (baseApi.importGraph.repo.test.ts).
+    adminAssistantBudget: {
+      open: async input => {
+        const { createAdminAssistantBudget } = await import('../admin/ai/adminAssistantBudget');
+        return createAdminAssistantBudget(adminAssistantBudgetLogger).open(input);
+      },
+    },
     recallLakeMemory: recallLakeMemoryForSession,
     // Shared with the queue processors - see sessionSystemPromptResolver for why this must not be
     // an inline lambda per factory.
@@ -325,6 +333,7 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
 // The WASM tiktoken encoder cache is reused across requests, avoiding repeated encoder creation
 // and preventing WASM memory leaks from un-freed encoders.
 const tokenizerLogger = new Logger({ metadata: { component: 'tokenizer' } });
+const adminAssistantBudgetLogger = new Logger({ metadata: { component: 'adminAssistantBudget' } });
 let sharedTokenizer: TiktokenTokenizer | null = null;
 
 /**

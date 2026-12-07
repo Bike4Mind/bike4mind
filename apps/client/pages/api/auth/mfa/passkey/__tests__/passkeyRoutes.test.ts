@@ -126,8 +126,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockFindByIdWithMfaSecrets.mockResolvedValue({ id: 'user-1', mfa: { totpEnabled: true, totpSecret: 'SECRET' } });
   mockFindById.mockResolvedValue({ id: 'user-1', mfa: { totpEnabled: true } });
-  mockCompleteMfaLogin.mockResolvedValue({ accessToken: 'full-access', deviceRemembered: true });
-  mockCompleteMfaEnrollment.mockResolvedValue({ accessToken: 'fresh-access' });
+  mockCompleteMfaLogin.mockResolvedValue({
+    accessToken: 'full-access',
+    deviceRemembered: true,
+    firstLandingPath: '/some/route',
+  });
+  mockCompleteMfaEnrollment.mockResolvedValue({ accessToken: 'fresh-access', firstLandingPath: '/some/route' });
 });
 
 describe('/api/auth/mfa/passkey/authenticate', () => {
@@ -139,6 +143,7 @@ describe('/api/auth/mfa/passkey/authenticate', () => {
 
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toMatchObject({ verified: true, accessToken: 'full-access', deviceRemembered: true });
+    expect(res._getJSONData().user.firstLandingPath).toBe('/some/route');
     expect(mockFinishAuthentication.mock.calls[0][0]).toMatchObject({ rp: RP, response: assertion });
     expect(mockCompleteMfaLogin).toHaveBeenCalledWith(
       req,
@@ -274,7 +279,7 @@ describe('/api/auth/mfa/passkey/register', () => {
       passkey: { id: 'pk-1' },
       backupCodes: ['c1', 'c2'],
       accessToken: 'fresh-access',
-      user: after,
+      user: { ...after, firstLandingPath: '/some/route' },
     });
     // The user as it was before the factor was saved, so a forced enrollment still counts as forced.
     expect(mockCompleteMfaEnrollment).toHaveBeenCalledWith(req, res, before);
@@ -293,6 +298,17 @@ describe('/api/auth/mfa/passkey/register', () => {
     const body = res._getJSONData();
     expect(body.accessToken).toBe('fresh-access');
     expectSelfUserStripped(body.user, body, 'user-1');
+  });
+
+  it('answers without a landing when enrollment consumed none', async () => {
+    mockCompleteMfaEnrollment.mockResolvedValue({ accessToken: 'fresh-access', firstLandingPath: null });
+    mockFindById.mockResolvedValueOnce({ id: 'user-1', mfa: {} }).mockResolvedValueOnce({ id: 'user-1', mfa: {} });
+    mockFinishRegistration.mockResolvedValue({ credential: storedCredential, firstFactor: true, backupCodes: ['c1'] });
+    const { req, res } = makeReqRes({ response: attestation });
+
+    await registerHandler(req as never, res as never);
+
+    expect(res._getJSONData().user.firstLandingPath).toBeNull();
   });
 
   it('refuses a pending sign-in whose user already has a factor, before touching the ceremony', async () => {
@@ -316,6 +332,7 @@ describe('/api/auth/mfa/passkey/register', () => {
 
     expect(res._getStatusCode()).toBe(403);
     expect(mockFinishRegistration).not.toHaveBeenCalled();
+    expect(mockCompleteMfaEnrollment).not.toHaveBeenCalled();
   });
 
   it('maps a ceremony error to its status without auditing', async () => {

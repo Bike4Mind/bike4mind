@@ -10,6 +10,9 @@ import { isHostVersion, type HostArtifact } from '../remote/install/hostArtifact
 import { HostInstallError } from '../remote/install/HostInstaller';
 import type { HostInstallDriver, InstallStepProgress } from '../remote/install/hostInstallDriver';
 import type { HostProbe } from '../remote/install/hostProbe';
+
+/** What this computer has: HostProbe, and the runtime this Desktop ships for its local host (null when it is missing). */
+export type LocalHostProbe = HostProbe & { node: { path: string } | null };
 import { readCurrentPointer, writeCurrentPointer } from './currentPointer';
 import { nodeDurableFs, type DurableFs } from './durableFs';
 import { HostTarballError, readHostTarball } from './hostTarball';
@@ -87,8 +90,11 @@ type LocalManifest = z.infer<typeof manifestSchema>;
 const SYSTEM_NAMES: Readonly<Record<string, string>> = { darwin: 'Darwin', linux: 'Linux', win32: 'Windows_NT' };
 const MACHINE_NAMES: Readonly<Record<string, string>> = { x64: 'x86_64', arm64: 'arm64' };
 
-const failure = (kind: HostInstallFailure['kind'], detail: string, stderrTail = ''): HostInstallError =>
-  new HostInstallError({ kind, detail, stderrTail });
+const failure = (
+  kind: Exclude<HostInstallFailure['kind'], 'runtimeDownloadFailed'>,
+  detail: string,
+  stderrTail = ''
+): HostInstallError => new HostInstallError({ kind, detail, stderrTail });
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const errorCode = (error: unknown): string | undefined => (error as NodeJS.ErrnoException | null)?.code;
@@ -128,7 +134,7 @@ const exists = (path: string): Promise<boolean> =>
  * Like HostInstaller it holds no state between calls and decides nothing about running work:
  * HostProvisioner decides when a daemon may be stopped.
  */
-export class LocalInstaller implements HostInstallDriver {
+export class LocalInstaller implements HostInstallDriver<LocalHostProbe> {
   private readonly paths: LocalHostPaths;
   private readonly platform: NodeJS.Platform;
   private readonly arch: string;
@@ -154,15 +160,14 @@ export class LocalInstaller implements HostInstallDriver {
   /**
    * What this computer has. `node` is the runtime this Desktop ships, which an install copies (its
    * version is checked at install time against the manifest, so it is not reported here); the
-   * launcher is `current.json` and the version it names; tar is never needed.
+   * launcher is `current.json` and the version it names.
    */
-  async probe(target: string): Promise<HostProbe> {
+  async probe(target: string): Promise<LocalHostProbe> {
     try {
       return {
         os: SYSTEM_NAMES[this.platform] ?? this.platform,
         arch: MACHINE_NAMES[this.arch] ?? this.arch,
-        hasTar: true,
-        node: (await exists(this.shippedRuntime)) ? { path: this.shippedRuntime, version: '', major: null } : null,
+        node: (await exists(this.shippedRuntime)) ? { path: this.shippedRuntime } : null,
         installedVersions: await this.installedVersions(),
         launcher: await this.launcherState(),
         daemon: await this.daemonState(),
@@ -172,7 +177,7 @@ export class LocalInstaller implements HostInstallDriver {
     }
   }
 
-  installBlocker(probe: HostProbe, target: string): HostInstallFailure | null {
+  installBlocker(probe: LocalHostProbe, target: string): HostInstallFailure | null {
     if (!LOCAL_DAEMON_PLATFORMS.has(this.platform)) {
       return {
         kind: 'unsupportedPlatform',
@@ -193,7 +198,7 @@ export class LocalInstaller implements HostInstallDriver {
   async install(
     target: string,
     artifact: HostArtifact,
-    _probe: HostProbe,
+    _probe: LocalHostProbe,
     onProgress: (progress: InstallStepProgress) => void = () => undefined,
     options: { activate?: boolean } = {}
   ): Promise<void> {
@@ -208,7 +213,7 @@ export class LocalInstaller implements HostInstallDriver {
   async activate(
     target: string,
     version: string,
-    _probe: HostProbe,
+    _probe: LocalHostProbe,
     onProgress: (progress: InstallStepProgress) => void = () => undefined
   ): Promise<void> {
     await this.locked(target, async token => {

@@ -797,7 +797,7 @@ export function DataLakeProposalsPanel({
               ) : (
                 <>
                   <Typography level="body-xs" textColor="text.tertiary" data-testid="datalake-proposal-cost-line">
-                    Adding it uses indexing credits from the lake owner.
+                    Adding it counts toward this lake&apos;s indexing spend. It does not use credits.
                   </Typography>
                   <ProposalActions
                     proposal={proposal}

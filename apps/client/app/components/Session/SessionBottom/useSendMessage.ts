@@ -5,6 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useLocation, useSearch } from '@tanstack/react-router';
 import { createOptimisticPromptBubble, createOptimisticSessionId } from '@client/app/utils/llm';
+import { useSmartToolMemory } from '@client/app/components/Session/hooks/smartToolMemory';
 import { thinkingForSend } from '@client/app/utils/thinkingPayload';
 import { useSessionRouter } from '@client/app/hooks/useSessionRouter';
 import { withSubmitMutex } from './withSubmitMutex';
@@ -100,6 +101,7 @@ import { consumeQuestLaunchIntent } from '../../../utils/questLaunchIntent';
 import { LexicalChatInputRef } from '../LexicalChatInput';
 import { shouldBlurComposerAfterSend } from './composerFocus';
 import { isRecordedTutorialTurn } from '../../tutorial/core/walkActive';
+import { isOwnCreditGateWaived, useAdminAssistantPlatformPays } from '../AISettings/modelLock';
 
 interface UseSendMessageParams {
   lexicalInputRef: React.RefObject<LexicalChatInputRef | null>;
@@ -189,7 +191,10 @@ export function useSendMessage({
   const { projectId: routerProjectId } = useSearch({ strict: false }) as { projectId?: string };
   const { data: modelInfo } = useModelInfo();
   const { accessibleModels, userTags } = useAccessibleModels();
-  const enforceCredits = !!useGetSettingsValue('enforceCredits');
+  const adminAssistantPlatformPays = useAdminAssistantPlatformPays();
+  // A platform-paid admin assistant turn never spends this user's credits; the server still refuses one it won't fund.
+  const enforceCredits =
+    !!useGetSettingsValue('enforceCredits') && !isOwnCreditGateWaived(currentSession, adminAssistantPlatformPays);
   // Layer-1 admin gate via `useFeatureEnabled('agentMode')`. Mirrors the check in
   // `SessionToolbar`, and must go through the same gate so the EnableAgentMode
   // org-wide kill switch and EnableAgentModeDefault admin default actually reach
@@ -784,6 +789,10 @@ export function useSendMessage({
 
     const currentModelInfo = modelInfo?.find(m => m.id === model);
     const sentThinking = thinkingForSend(thinking, currentModelInfo);
+    // Minted before tool resolution so the first turn's Smart-mode tools are remembered under the
+    // session this send creates, not a stale currentSession; useSessionCacheMigration carries
+    // them to the real id. Used by the optimistic pre-navigation below.
+    const newSessionTmpId = location.pathname === '/new' && !dataLakeCreated ? createOptimisticSessionId() : null;
     // Tool-resolution ladder (model-capability gate -> Smart recommendations -> Fast ->
     // briefcase per-message override) extracted to useLLMSettingsAssembly.
     // A briefcase override requiring tools the model can't run REFUSES the send rather
@@ -795,6 +804,7 @@ export function useSendMessage({
       skipAutoOffers,
       activeSurface: sessionToSend?.surface,
       deniedTools: effectiveDisabledTools(currentSession),
+      sessionId: newSessionTmpId ?? sessionToSend?.id,
     });
     if (refused) {
       setSubmitting(false);
@@ -950,9 +960,9 @@ export function useSendMessage({
     // Optimistic pre-navigation: on /new, always create a fresh session immediately,
     // even if currentSession is stale from the previous route (useEffect cleanup runs
     // after render, so context may not be cleared yet when the user sends quickly).
-    if (location.pathname === '/new' && !dataLakeCreated) {
+    if (newSessionTmpId) {
       isNewSession = true;
-      const tmpId = createOptimisticSessionId();
+      const tmpId = newSessionTmpId;
       optimisticTmpId = tmpId;
       const now = new Date();
 
@@ -1027,6 +1037,7 @@ export function useSendMessage({
           // Adopted here, so a later session.created (possibly another tab's) must not be read
           // as this tab's own mint - only a set pendingOptimisticId makes a tab switch to it.
           setSessionLayout({ pendingOptimisticId: null, pendingRealSessionId: realSession.id });
+          if (optimisticTmpId) useSmartToolMemory.getState().migrate(optimisticTmpId, realSession.id);
           setCurrentSession(realSession);
           setCurrentSessionId(realSession.id);
           // Insert into the sessions list cache so the new notebook appears
