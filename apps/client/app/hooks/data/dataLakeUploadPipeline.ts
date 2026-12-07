@@ -135,7 +135,7 @@ export function classifyUploadError(
       if (slugifyDataLakeName(config.name).length < MIN_DATA_LAKE_SLUG_LENGTH) {
         return {
           kind: 'validation',
-          message: `The data lake name is too short. Use a name with at least ${MIN_DATA_LAKE_SLUG_LENGTH} letters or numbers.`,
+          message: `The data lake name needs at least ${MIN_DATA_LAKE_SLUG_LENGTH} Latin letters (a-z) or digits for its URL slug. Letters from other scripts are left out of the slug.`,
         };
       }
       const prefix = submittedTagPrefix(config.tagPrefix);
