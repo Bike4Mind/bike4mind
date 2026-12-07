@@ -154,6 +154,36 @@ export class ProfilePhotoCache {
   }
 }
 
+/** Bucket objects uploaded before the presign bound a ContentType are served as one of these. */
+const UNTYPED_CONTENT_TYPES = new Set(['', 'binary/octet-stream', 'application/octet-stream']);
+
+/** The image type the bytes' own signature names, or null when they are not a supported image. */
+export function sniffImageType(bytes: Buffer): string | null {
+  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png';
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length >= 6 && /^GIF8[79]a$/.test(bytes.subarray(0, 6).toString('latin1'))) return 'image/gif';
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString('latin1') === 'RIFF' &&
+    bytes.subarray(8, 12).toString('latin1') === 'WEBP'
+  )
+    return 'image/webp';
+  return null;
+}
+
+/**
+ * The type to store the download under, or null to refuse it. Never falls back to the key's
+ * extension: an unauthenticated GET of a protected path answers with a login page, and guessing
+ * `image/png` from the key would write that HTML to disk as though it were a picture. An untyped
+ * response is identified by its bytes instead, which a login page cannot pass.
+ */
+export function profilePhotoMimeType(contentType: string, bytes: Buffer): string | null {
+  const declared = contentType.split(';')[0].trim().toLowerCase();
+  const mimeType = UNTYPED_CONTENT_TYPES.has(declared) ? sniffImageType(bytes) : declared;
+  if (!mimeType || !mimeType.startsWith('image/') || !isSupportedMediaType(mimeType)) return null;
+  return mimeType;
+}
+
 export interface ProfilePhotoRequest {
   api: AuthenticatedApiClient;
   cache: ProfilePhotoCache;
@@ -192,11 +222,8 @@ export async function fetchProfilePhoto(request: ProfilePhotoRequest): Promise<s
 
   try {
     const { bytes, contentType } = await new MediaApiClient(api).fetchGenerated(url);
-    // Strict, and deliberately not falling back to the extension: an unauthenticated GET of a
-    // protected path answers with a login page, and guessing `image/png` from the key would
-    // write that HTML to disk as though it were a picture.
-    const mimeType = contentType.split(';')[0].trim().toLowerCase();
-    if (!mimeType.startsWith('image/') || !isSupportedMediaType(mimeType)) return null;
+    const mimeType = profilePhotoMimeType(contentType, bytes);
+    if (!mimeType) return null;
     if (isCurrent && !isCurrent()) return null;
     return await cache.store(key, bytes, mimeType, isCurrent);
   } catch (err) {

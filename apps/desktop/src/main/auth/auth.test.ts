@@ -915,6 +915,19 @@ describe('profilePhoto', () => {
       await expect(fetchProfilePhoto(await request(apiReturning(html, 'text/html')))).resolves.toBeNull();
     });
 
+    it('stores an untyped legacy upload identified by its image signature', async () => {
+      const jpeg = Buffer.from('ffd8ffe000104a464946', 'hex');
+      const url = await fetchProfilePhoto(await request(apiReturning(jpeg, 'binary/octet-stream')));
+      expect(url).toMatch(/^b4m-media:\/\/media\/profile-photo\/[0-9a-f-]+\.jpg$/);
+    });
+
+    it('refuses an untyped response whose bytes are not an image', async () => {
+      const html = Buffer.from('<html>sign in</html>', 'utf8');
+      await expect(
+        fetchProfilePhoto(await request(apiReturning(html, 'application/octet-stream')))
+      ).resolves.toBeNull();
+    });
+
     it('refuses a response whose type is not one the media protocol can serve', async () => {
       await expect(fetchProfilePhoto(await request(apiReturning(PNG, 'image/tiff')))).resolves.toBeNull();
     });
