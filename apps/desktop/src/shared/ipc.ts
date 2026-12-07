@@ -192,6 +192,7 @@ export const IPC_CHANNELS = {
   hostSshTrustKey: 'host:ssh-trust-key',
   hostInstall: 'host:install',
   hostUpdate: 'host:update',
+  hostUninstall: 'host:uninstall',
   /** main -> renderer: one step of an install or update of a remote host program. */
   hostInstallProgress: 'host:install-progress',
   /** Each host's latest unfinished install step, for a renderer that starts listening late. */
@@ -680,6 +681,13 @@ export interface AppInfo {
   chromeVersion: string;
   /** Lets the renderer, which has no `os`, print paths under it as `~`. */
   homeDirectory: string;
+  /** Which release line this build ships on; see main/buildChannel.ts. */
+  buildChannel: 'stable' | 'canary';
+  /** `process.platform` and `process.arch` of main, e.g. `darwin` / `arm64`. */
+  platform: string;
+  arch: string;
+  /** The OS's own version string (macOS `26.6`, Windows `10.0.26100`), from Electron. */
+  osVersion: string;
 }
 
 /**
