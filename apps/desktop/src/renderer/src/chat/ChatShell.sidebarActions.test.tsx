@@ -97,11 +97,15 @@ let host: HTMLElement | null = null;
 let resolveRename: (value: ChatSessionSummary | null) => void = () => {};
 let createSession = vi.fn<(request?: unknown) => Promise<unknown>>();
 const deleteSession = vi.fn<(sessionId: string, removeWorktree: boolean) => Promise<void>>();
+const deleteSessionTree = vi.fn<(...args: unknown[]) => Promise<{ deleted: string[]; error?: string }>>();
+let nestedSessions: ChatSessionSummary[] = [];
 const inspectWorktreeRemoval = vi.fn<(sessionId: string) => Promise<SessionWorktreeRemoval | null>>();
 
 beforeEach(() => {
   deleteSession.mockReset();
   deleteSession.mockResolvedValue(undefined);
+  deleteSessionTree.mockReset();
+  nestedSessions = [];
   inspectWorktreeRemoval.mockReset();
   inspectWorktreeRemoval.mockResolvedValue(safe);
   createSession = vi.fn(() => Promise.resolve({ session: FRESH, sidebarSections: placed }));
@@ -123,7 +127,7 @@ beforeEach(() => {
       host: chatBackedHostBridge(),
       chat: quietBridge({
         defaultsForNewSession: async () => ({ model: 'test-model', approvalMode: 'auto', reasoningEffort: 'default' }),
-        listSessions: async () => (createSession.mock.calls.length ? [FRESH, OPEN] : [OPEN]),
+        listSessions: async () => (createSession.mock.calls.length ? [FRESH, OPEN] : [OPEN, ...nestedSessions]),
         getSession: async (id: string) =>
           ({ ...(id === FRESH.id ? FRESH : OPEN), messages: [] }) as unknown as ChatSession,
         getQueuedMessages: async () => [],
@@ -135,6 +139,7 @@ beforeEach(() => {
           new Promise<ChatSessionSummary | null>(resolve => (resolveRename = resolve)),
         inspectWorktreeRemoval,
         deleteSession,
+        deleteSessionTree,
       }),
       sidebar: quietBridge({ getSections: async () => work }),
     },
@@ -300,6 +305,50 @@ describe('deleting the open session from the sidebar', () => {
     expect(deleteSession).toHaveBeenCalledTimes(2);
     expect(deleteSession).toHaveBeenNthCalledWith(2, OPEN.id, false);
     expectSessionDeleted();
+  });
+
+  describe('with a nested conversation', () => {
+    const CHILD: ChatSessionSummary = {
+      ...OPEN,
+      id: 'child-1',
+      title: 'Child thread',
+      origin: { parentSessionId: OPEN.id, depth: 1, seedPrompt: 'child task' },
+    };
+
+    async function openRowMenu(row: number) {
+      nestedSessions = [CHILD];
+      await mount();
+      await act(async () =>
+        document.querySelectorAll<HTMLElement>('[data-testid="chat-session-menu-btn"]')[row].click()
+      );
+      await act(async () => el('chat-delete-session-btn').click());
+    }
+
+    it('refuses to delete a parent while one of its children is already being deleted', async () => {
+      let resolve!: () => void;
+      deleteSession.mockReturnValueOnce(new Promise<void>(done => (resolve = done)));
+      await openRowMenu(1);
+      await act(async () => el('delete-session-confirm-btn').click());
+      expect(deleteSession).toHaveBeenCalledExactlyOnceWith(CHILD.id, true);
+      await act(async () => document.querySelectorAll<HTMLElement>('[data-testid="chat-session-menu-btn"]')[0].click());
+      await act(async () => el('chat-delete-session-btn').click());
+      await act(async () => el('delete-session-with-nested-btn').click());
+      expect(el('delete-session-failure').textContent).toContain('already being deleted');
+      expect(deleteSessionTree).not.toHaveBeenCalled();
+      await act(async () => resolve());
+    });
+
+    it('drops only the deleted children when a tree deletion partly fails, and offers a retry', async () => {
+      deleteSessionTree.mockResolvedValueOnce({ deleted: [CHILD.id], error: 'Parent worktree is locked' });
+      await openRowMenu(0);
+      expect(document.querySelectorAll('[data-testid="chat-session-item"]')).toHaveLength(2);
+      await act(async () => el('delete-session-with-nested-btn').click());
+      expect(deleteSessionTree).toHaveBeenCalledOnce();
+      expect(el('delete-session-failure').textContent).toContain('Parent worktree is locked');
+      expect(el('delete-session-retry-btn')).toBeTruthy();
+      expect(document.querySelectorAll('[data-testid="chat-session-item"]')).toHaveLength(1);
+      expect(el('chat-session-item').textContent).toContain(OPEN.title);
+    });
   });
 });
 

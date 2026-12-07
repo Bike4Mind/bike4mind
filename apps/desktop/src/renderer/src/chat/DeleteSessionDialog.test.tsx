@@ -50,7 +50,9 @@ async function mount(
     nested = [],
     withNested = inspection,
     nestedInspections = {},
+    defaultRemoveWorktree,
   }: {
+    defaultRemoveWorktree?: boolean;
     nested?: { id: string; title: string }[];
     withNested?: SessionWorktreeRemoval | null;
     nestedInspections?: Record<string, SessionWorktreeRemoval>;
@@ -69,7 +71,14 @@ async function mount(
     act(async () =>
       root?.render(
         <CssVarsProvider theme={desktopTheme}>
-          <DeleteSessionDialog sessionId="session" title="Parent" nested={list} onDelete={onDelete} onClose={onClose} />
+          <DeleteSessionDialog
+            sessionId="session"
+            title="Parent"
+            nested={list}
+            defaultRemoveWorktree={defaultRemoveWorktree}
+            onDelete={onDelete}
+            onClose={onClose}
+          />
         </CssVarsProvider>
       )
     );
@@ -197,6 +206,11 @@ describe('DeleteSessionDialog', () => {
     await rerender([{ id: 'child', title: 'Renamed child' }]);
     expect(inspect.mock.calls.length).toBeGreaterThan(before);
     expect(checkbox().checked).toBe(false);
+  });
+  it('starts with cleanup unticked, and still selectable, when asked to default it off', async () => {
+    await mount(safe, vi.fn(), { defaultRemoveWorktree: false });
+    expect(checkbox().checked).toBe(false);
+    expect(checkbox().disabled).toBe(false);
   });
   it('hides the option for a session without an app worktree', async () => {
     await mount(null);
