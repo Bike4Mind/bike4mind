@@ -99,7 +99,7 @@ const byNewest = <T extends { key: Key }>(a: T, b: T): number => compareKeys(b.k
  * A file's time is its join event, from either stream (membership 'added', or a research admission).
  * Only its newest join is an item: an add is kept when no later event for that file exists in either
  * stream (the rule `assertNoLaterFileEvent` applies to undo), and when the file is still a member and
- * not deleted. Those drops can empty a whole read, so a page fills in bounded rounds; a short page
+ * not deleted or archived. Those drops can empty a whole read, so a page fills in bounded rounds; a short page
  * then carries the scan frontier as its cursor, never stalling on a window of dropped rows.
  *
  * Projection is done here, so a reader's response never carries spend, drop reasons, declines,
