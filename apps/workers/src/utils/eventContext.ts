@@ -27,7 +27,10 @@ registerOrgAlertObserver();
  *   early in the handler to attach structured context to all subsequent logs.
  */
 export const withEventContext = <T extends EventBridgeEvent<string, any>>(
-  handler: (event: { event: string; properties: Record<string, any> }, logger: Logger) => Promise<void>
+  handler: (
+    event: { event: string; properties: Record<string, any>; eventId?: string },
+    logger: Logger
+  ) => Promise<void>
 ) => {
   return async (event: T) => {
     const eventName = event['detail-type'];
@@ -47,6 +50,7 @@ export const withEventContext = <T extends EventBridgeEvent<string, any>>(
       await handler(
         {
           event: eventName,
+          eventId: event.id,
           properties: event['detail'],
         },
         logger
