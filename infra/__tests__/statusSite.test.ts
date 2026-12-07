@@ -39,6 +39,17 @@ describe('status site infra', () => {
     expect(SOURCE).toMatch(/encryptBucketAtRest\('StatusSiteAssets', assets\)/);
   });
 
+  it('runs the badge edge function on badge responses, ahead of the general data behavior', () => {
+    const badges = SOURCE.indexOf('pathPattern: `/${STATUS_DATA_PATH}/ecosystem/badges/*`');
+    const data = SOURCE.indexOf('pathPattern: `/${STATUS_DATA_PATH}/*`');
+    expect(badges).toBeGreaterThan(-1);
+    expect(data).toBeGreaterThan(badges);
+    expect(SOURCE).toContain("functionAssociations: [{ eventType: 'viewer-response', functionArn: badgeEdge.arn }]");
+    expect(SOURCE).toContain("runtime: 'cloudfront-js-2.0'");
+    expect(SOURCE).toContain('badgeEdgeResponse.toString()');
+    expect(SOURCE.match(/functionAssociations/g)).toHaveLength(1);
+  });
+
   it('caches data reads without the query string and allows only read methods', () => {
     expect(SOURCE).toContain('cachePolicyId: CACHING_OPTIMIZED');
     expect(SOURCE).toContain("const CACHING_OPTIMIZED = '658327ea-f89d-4fab-a63d-7e88639e58f6'");

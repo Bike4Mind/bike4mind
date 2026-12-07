@@ -35,6 +35,7 @@ import {
   feedIncidentIds,
   feedIncidentIdsFor,
 } from '@bike4mind/server-utils/status/feeds';
+import { badgeStateFor, renderStatusBadge, renderUnknownBadge } from '@bike4mind/server-utils/status/badge';
 import { statusSiteConfigured } from '@bike4mind/server-utils/status/config';
 import { Config } from '@bike4mind/server-utils/utils/config';
 
@@ -53,7 +54,8 @@ type FeedFormat = 'atom' | 'rss';
 export type Target =
   | { type: 'stored'; kind: StoredKind; key: string; fixed: boolean }
   | { type: 'feed'; format: FeedFormat }
-  | { type: 'productFeed'; slug: string; format: FeedFormat };
+  | { type: 'productFeed'; slug: string; format: FeedFormat }
+  | { type: 'badge'; slug: string };
 
 const SHORT = 'public, max-age=15, stale-if-error=86400';
 const MEDIUM = 'public, max-age=60, stale-if-error=86400';
@@ -67,7 +69,12 @@ const CACHE_CONTROL = {
   ecosystemIndex: MEDIUM,
   ecosystemProduct: MEDIUM,
   feed: 'public, max-age=60',
+  badge: 'public, max-age=60',
 } as const;
+
+// Must match the status site's badge edge function (b4m-core/common/src/status/badgeEdge.ts).
+const BADGE_CSP = "default-src 'none'; style-src 'unsafe-inline'";
+const BADGE_TYPE = 'image/svg+xml';
 
 const FIXED_NAMES: Readonly<Record<string, Target>> = {
   'summary.json': { type: 'stored', kind: 'summary', key: 'summary.json', fixed: true },
@@ -92,7 +99,10 @@ function resolveTarget(name: string): Target | null {
   return null;
 }
 
-/** `index.json`, `products/<slug>.json` or a product feed, `products/<slug>.atom|rss`, under /api/status/ecosystem/. */
+/**
+ * `index.json`, `products/<slug>.json`, a product feed (`products/<slug>.atom|rss`) or a product badge
+ * (`badges/<slug>.svg`), under /api/status/ecosystem/.
+ */
 export function resolveEcosystemTarget(segments: readonly string[]): Target | null {
   if (segments.length === 1 && segments[0] === 'index.json') {
     return { type: 'stored', kind: 'ecosystemIndex', key: ECOSYSTEM_INDEX_FILE, fixed: true };
@@ -105,6 +115,8 @@ export function resolveEcosystemTarget(segments: readonly string[]): Target | nu
   if (feed && PUBLIC_SLUG_PATTERN.test(feed[1])) {
     return { type: 'productFeed', slug: feed[1], format: feed[2] as FeedFormat };
   }
+  const badge = segments.length === 2 && segments[0] === 'badges' ? /^(.+)\.svg$/.exec(segments[1]) : null;
+  if (badge && PUBLIC_SLUG_PATTERN.test(badge[1])) return { type: 'badge', slug: badge[1] };
   return null;
 }
 
@@ -332,6 +344,18 @@ function etagMatches(header: string | undefined, etag: string): boolean {
   return header.split(',').some(candidate => candidate.trim().replace(/^W\//, '') === etag);
 }
 
+function sendBadge(req: NextApiRequest, res: NextApiResponse, svg: string, cache: string) {
+  const etag = `"${sha(svg)}"`;
+  res.setHeader('Content-Type', BADGE_TYPE);
+  res.setHeader('Cache-Control', cache);
+  res.setHeader('Content-Security-Policy', BADGE_CSP);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('ETag', etag);
+  if (etagMatches(req.headers['if-none-match'], etag)) return res.status(304).end();
+  res.status(200);
+  return req.method === 'HEAD' ? res.end() : res.send(svg);
+}
+
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const name = typeof req.query.file === 'string' ? req.query.file : '';
   return serveStatusTarget(req, res, resolveTarget(name));
@@ -348,6 +372,15 @@ export async function serveStatusTarget(req: NextApiRequest, res: NextApiRespons
 
   let served: { body: string; etag: string; type: string; cache: string } | null;
   try {
+    if (target.type === 'badge') {
+      const entry = await load(ecosystemProductFile(target.slug), 'ecosystemProduct', false).catch(() => undefined);
+      // A read failure shows unknown rather than an error, and is never cached.
+      if (entry === undefined) return sendBadge(req, res, renderUnknownBadge(), 'no-store');
+      if (!entry?.body) return fixed(res, 404, 'not_found');
+      const product = JSON.parse(entry.body) as PublicEcosystemProduct;
+      const svg = renderStatusBadge({ label: product.product.name, state: badgeStateFor(product, Date.now()) });
+      return sendBadge(req, res, svg, CACHE_CONTROL.badge);
+    }
     if (target.type === 'stored') {
       const entry = await load(target.key, target.kind, target.fixed);
       served =

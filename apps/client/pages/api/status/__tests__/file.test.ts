@@ -305,6 +305,64 @@ describe('GET /api/status/ecosystem/<path>', () => {
     expect(second.status).toBe(304);
   });
 
+  const callBadge = (file: string, options: { method?: 'GET' | 'HEAD'; etag?: string } = {}) =>
+    (async () => {
+      const { createMocks } = await import('node-mocks-http');
+      const { req, res } = createMocks<NextApiRequest, NextApiResponse>({
+        method: options.method ?? 'GET',
+        query: { path: ['badges', file] },
+        headers: options.etag ? { 'if-none-match': options.etag } : {},
+      });
+      const ecosystem = (await import('../ecosystem/[...path]')).default;
+      await ecosystem(req, res);
+      return { status: res._getStatusCode(), text: res._getData() as string, headers: res.getHeaders() };
+    })();
+
+  it('serves a product badge as locked-down SVG with the product state', async () => {
+    const reply = await callBadge('example-app.svg');
+    expect(reply.status).toBe(200);
+    expect(reply.headers['content-type']).toBe('image/svg+xml');
+    expect(reply.headers['cache-control']).toBe('public, max-age=60');
+    expect(reply.headers['content-security-policy']).toBe("default-src 'none'; style-src 'unsafe-inline'");
+    expect(reply.headers['x-content-type-options']).toBe('nosniff');
+    expect(reply.text).toContain('<title>Example App: operational</title>');
+  });
+
+  it('reads unknown once the product file is past its hard-stale threshold', async () => {
+    vi.setSystemTime(Date.parse(GENERATED) + 900_000);
+    expect((await callBadge('example-app.svg')).text).toContain('Example App: operational');
+    vi.setSystemTime(Date.parse(GENERATED) + 901_000 + 11_000);
+    expect((await callBadge('example-app.svg')).text).toContain('Example App: unknown');
+  });
+
+  it('serves the unknown badge uncached when the product cannot be read', async () => {
+    mocks.findOne.mockRejectedValueOnce(new Error('down'));
+    const reply = await callBadge('example-app.svg');
+    expect(reply.status).toBe(200);
+    expect(reply.headers['cache-control']).toBe('no-store');
+    expect(reply.text).toContain('<title>status: unknown</title>');
+  });
+
+  it.each(['other-app.svg', 'Example-App.svg', '_unknown.svg', 'example-app.png'])(
+    'answers 404 for badge %s',
+    async file => {
+      expect((await callBadge(file)).status).toBe(404);
+    }
+  );
+
+  it('answers 404 for a badge when a status site serves the files', async () => {
+    vi.stubEnv('STATUS_PAGE_URL', 'https://status.example.com');
+    expect((await callBadge('example-app.svg')).status).toBe(404);
+  });
+
+  it('answers a badge HEAD without a body and 304 on a matching etag', async () => {
+    const head = await callBadge('example-app.svg', { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(head.text).toBe('');
+    const first = await callBadge('example-app.svg');
+    expect((await callBadge('example-app.svg', { etag: String(first.headers.etag) })).status).toBe(304);
+  });
+
   it('answers 404 before anything is published', async () => {
     mocks.docs.delete('ecosystem/index.json');
     expect((await callEcosystem(['index.json'])).status).toBe(404);

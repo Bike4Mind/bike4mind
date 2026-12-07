@@ -35,6 +35,7 @@ import type { StatusProbe } from './registry';
 import { toUptimeComponentInput } from './rollup';
 import { shiftDay, utcDayKey } from './uptime';
 import { buildStatusJson } from './statusJson';
+import { renderStatusBadge, renderUnknownBadge } from './badge';
 import {
   buildAtomFeed,
   buildFeedInput,
@@ -48,7 +49,9 @@ import {
   incidentFileKey,
   isEcosystemKind,
   isS3OnlyKind,
+  productBadgeKey,
   productFeedKey,
+  UNKNOWN_BADGE_KEY,
   type ProductFeedFormat,
   type PublicFile,
   type PublishBatch,
@@ -350,6 +353,28 @@ export function productFeedFiles(
   });
 }
 
+/**
+ * Every written product's badge plus the fixed unknown badge, on every run: the status site's edge function
+ * turns a badge whose generated-at metadata is past the hard-stale threshold into the unknown one.
+ */
+export function badgeFiles(ecosystemFiles: readonly PublicFile[]): PublicFile[] {
+  const badges = ecosystemFiles.flatMap<PublicFile>(file =>
+    file.kind === 'ecosystemProduct'
+      ? [
+          {
+            kind: 'ecosystemBadge',
+            key: productBadgeKey(file.data.product.slug),
+            data: {
+              svg: renderStatusBadge({ label: file.data.product.name, state: file.data.product.state }),
+              generatedAt: file.data.generatedAt,
+            },
+          },
+        ]
+      : []
+  );
+  return [{ kind: 'ecosystemBadgeUnknown', key: UNKNOWN_BADGE_KEY, data: renderUnknownBadge() }, ...badges];
+}
+
 /** Files in write order: per-incident objects, archives, index, feeds, uptime, then the summary and status last. */
 export function buildSnapshot(
   input: ProjectionInput,
@@ -576,8 +601,9 @@ export async function publishSnapshotInLease(
   }
   const productFeeds =
     full && ecosystem.kind === 'ready' ? productFeedFiles(ecosystem.files, built.projected, runtime.page) : [];
+  const badges = ecosystem.kind === 'ready' ? badgeFiles(ecosystem.files) : [];
   const batch: PublishBatch = {
-    files: [...ecosystem.files, ...productFeeds, ...built.batch.files],
+    files: [...ecosystem.files, ...badges, ...productFeeds, ...built.batch.files],
     deleteKeys: [...new Set([...ecosystemDeletes, ...built.batch.deleteKeys])],
   };
   const warnings = [...built.warnings, ...ecosystem.warnings];

@@ -32,6 +32,8 @@ export const CONTENT_TYPE: Record<PublicFileKind, string> = {
   feedRss: 'application/rss+xml; charset=utf-8',
   ecosystemFeedAtom: 'application/atom+xml; charset=utf-8',
   ecosystemFeedRss: 'application/rss+xml; charset=utf-8',
+  ecosystemBadge: 'image/svg+xml',
+  ecosystemBadgeUnknown: 'image/svg+xml',
 };
 
 export const CACHE_CONTROL: Record<PublicFileKind, string> = {
@@ -47,10 +49,16 @@ export const CACHE_CONTROL: Record<PublicFileKind, string> = {
   feedRss: `public, max-age=60, ${STALE_IF_ERROR}`,
   ecosystemFeedAtom: `public, max-age=60, ${STALE_IF_ERROR}`,
   ecosystemFeedRss: `public, max-age=60, ${STALE_IF_ERROR}`,
+  // No stale-if-error: an outage must let a badge age into unknown rather than keep the last state.
+  ecosystemBadge: 'public, max-age=60',
+  ecosystemBadgeUnknown: 'public, max-age=60',
 };
 
 /** Lower writes first, so the summary and status files never point at objects not yet written. */
 const WRITE_RANK: Record<PublicFileKind, number> = {
+  // Badges point at nothing, and the unknown badge must exist before a stale badge redirects to it.
+  ecosystemBadgeUnknown: -4,
+  ecosystemBadge: -3,
   // The hub files never point at the ecosystem files; only the index points at the product summaries.
   ecosystemProduct: -2,
   ecosystemIndex: -1,
@@ -67,8 +75,8 @@ const WRITE_RANK: Record<PublicFileKind, number> = {
   statusJson: 6,
 };
 
-const productKeyPattern = (extension: string) =>
-  new RegExp(`^ecosystem/products/${PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '')}\\.${extension}$`);
+const SLUG_SOURCE = PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '');
+const productKeyPattern = (extension: string) => new RegExp(`^ecosystem/products/${SLUG_SOURCE}\\.${extension}$`);
 
 const KEY_PATTERN: Record<PublicFileKind, RegExp> = {
   summary: /^summary\.json$/,
@@ -83,6 +91,8 @@ const KEY_PATTERN: Record<PublicFileKind, RegExp> = {
   feedRss: /^feed\.rss$/,
   ecosystemFeedAtom: productKeyPattern('atom'),
   ecosystemFeedRss: productKeyPattern('rss'),
+  ecosystemBadge: new RegExp(`^ecosystem/badges/${SLUG_SOURCE}\\.svg$`),
+  ecosystemBadgeUnknown: /^ecosystem\/badges\/_unknown\.svg$/,
 };
 
 export class PublishKeyRefusedError extends Error {
@@ -101,6 +111,7 @@ const DELETABLE: readonly PublicFileKind[] = [
   'ecosystemProduct',
   'ecosystemFeedAtom',
   'ecosystemFeedRss',
+  'ecosystemBadge',
 ];
 
 function assertKnownKey(kind: PublicFileKind | undefined, key: string): PublicFileKind {
@@ -204,6 +215,8 @@ export function createS3Publisher(options: S3PublisherOptions): StatusPublisher 
               Body: body,
               ContentType: CONTENT_TYPE[file.kind],
               CacheControl: CACHE_CONTROL[file.kind],
+              // The status site's edge function reads it back as x-amz-meta-generated-at.
+              ...(file.kind === 'ecosystemBadge' ? { Metadata: { 'generated-at': file.data.generatedAt } } : {}),
             })
           );
           outcome.written += 1;

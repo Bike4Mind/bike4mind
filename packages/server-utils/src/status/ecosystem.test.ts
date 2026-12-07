@@ -154,6 +154,12 @@ describe('planEcosystemDeletes', () => {
     ]);
   });
 
+  it('plans badge deletes and cancels them for a product still written', () => {
+    const badge = (slug: string) => `ecosystem/badges/${slug}.svg`;
+    const pendingKeys = [badge('old-app'), badge('active-app')];
+    expect(planEcosystemDeletes({ pendingKeys, staleKeys: [], files: activeFiles() })).toEqual([badge('old-app')]);
+  });
+
   it('accepts empty legacy intent and an empty valid active set', () => {
     expect(planEcosystemDeletes({ pendingKeys: [], staleKeys: [], files: [] })).toEqual([]);
     expect(planEcosystemDeletes({ pendingKeys: [key('old-app')], staleKeys: [], files: [] })).toEqual([key('old-app')]);
@@ -167,6 +173,9 @@ describe('planEcosystemDeletes', () => {
     'ecosystem/products/old-app.json?query=1',
     'ecosystem/products/old-app.xml',
     'ecosystem/products/../old-app.atom',
+    'ecosystem/badges/_unknown.svg',
+    'ecosystem/badges/../old-app.svg',
+    'ecosystem/products/old-app.svg',
     '',
   ])('refuses out-of-contract pending or stale key %j', invalid => {
     expect(() => planEcosystemDeletes({ pendingKeys: [invalid], staleKeys: [], files: activeFiles() })).toThrow();

@@ -13,7 +13,7 @@ import {
 } from '@bike4mind/common/status';
 import { StatusProduct, StatusSnapshot } from '@bike4mind/database';
 import type { IntervalTickEntry } from './intervals';
-import type { PublicFile } from './publish/types';
+import { productBadgeKey, type PublicFile } from './publish/types';
 
 const PRODUCT_FILE_PREFIX = 'ecosystem/products/';
 
@@ -133,17 +133,33 @@ export async function staleProductKeys(written: readonly PublicFile[]): Promise<
   const stored = await StatusSnapshot.find({ key: { $regex: `^${PRODUCT_FILE_PREFIX}` } })
     .select('key')
     .lean<{ key: string }[]>();
-  // Feeds live only in the bucket, so they are found through the product file they were built beside.
+  // Feeds and badges live only in the bucket, so they are found through the product file they were built from.
   return stored
     .map(doc => doc.key)
     .filter(key => !keep.has(key))
-    .flatMap(key => [key, ...PRODUCT_FEED_EXTENSIONS.map(extension => key.replace(/\.json$/, `.${extension}`))]);
+    .flatMap(key => {
+      const slug = productSlugOf(key);
+      return slug === undefined
+        ? [key]
+        : [
+            key,
+            ...PRODUCT_FEED_EXTENSIONS.map(extension => `${PRODUCT_FILE_PREFIX}${slug}.${extension}`),
+            productBadgeKey(slug),
+          ];
+    });
 }
 
 const PRODUCT_FEED_EXTENSIONS = ['atom', 'rss'] as const;
+const SLUG_SOURCE = PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '');
 const PRODUCT_KEY = new RegExp(
-  `^(ecosystem/products/${PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '')})\\.(json|atom|rss)$`
+  `^ecosystem/(?:products/(${SLUG_SOURCE})\\.(?:json|atom|rss)|badges/(${SLUG_SOURCE})\\.svg)$`
 );
+
+/** The product slug a product file, feed or badge key belongs to. */
+function productSlugOf(key: string): string | undefined {
+  const match = PRODUCT_KEY.exec(key);
+  return match ? (match[1] ?? match[2]) : undefined;
+}
 
 const EcosystemDeleteKeys = z.array(z.string().regex(PRODUCT_KEY));
 
@@ -153,9 +169,10 @@ export function planEcosystemDeletes(input: {
   staleKeys: readonly string[];
   files: readonly PublicFile[];
 }): string[] {
-  // A written product file cancels pending deletes of its feeds too, whether or not this run rebuilt them.
-  const stem = (key: string) => PRODUCT_KEY.exec(key)?.[1];
-  const active = new Set(input.files.filter(file => file.kind === 'ecosystemProduct').map(file => stem(file.key)));
+  // A written product file cancels pending deletes of its feeds and badge too, whether or not this run rebuilt them.
+  const active = new Set(
+    input.files.filter(file => file.kind === 'ecosystemProduct').map(file => productSlugOf(file.key))
+  );
   const keys = EcosystemDeleteKeys.parse([...input.pendingKeys, ...input.staleKeys]);
-  return [...new Set(keys)].filter(key => !active.has(stem(key))).sort();
+  return [...new Set(keys)].filter(key => !active.has(productSlugOf(key))).sort();
 }

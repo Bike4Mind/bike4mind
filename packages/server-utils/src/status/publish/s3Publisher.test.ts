@@ -201,11 +201,71 @@ describe('createS3Publisher', () => {
     'breakglass.json',
     'ecosystem/products/../x.atom',
     'ecosystem/products/x.xml',
+    'ecosystem/badges/../x.svg',
+    'ecosystem/badges/_unknown.svg',
     '',
   ])('refuses to delete %j', async key => {
     await expect(publisher().publish({ files: [], deleteKeys: [key] }, ctxOf())).rejects.toThrow(
       'outside the published set'
     );
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('writes badges as SVG with no stale-if-error, the product badge stamped with its tick, unknown first', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
+    await publisher().publish(
+      {
+        files: [
+          {
+            kind: 'ecosystemBadge',
+            key: 'ecosystem/badges/example-app.svg',
+            data: { svg, generatedAt: '2026-07-01T12:00:00.000Z' },
+          },
+          { kind: 'ecosystemBadgeUnknown', key: 'ecosystem/badges/_unknown.svg', data: svg },
+        ],
+        deleteKeys: ['ecosystem/badges/old-app.svg'],
+      },
+      ctxOf()
+    );
+    const puts = sent.filter(item => item.name === 'PutObjectCommand').map(item => item.input);
+    expect(puts.map(input => input.Key)).toEqual([
+      `${PREFIX}ecosystem/badges/_unknown.svg`,
+      `${PREFIX}ecosystem/badges/example-app.svg`,
+    ]);
+    expect(puts[1]).toMatchObject({
+      ContentType: 'image/svg+xml',
+      CacheControl: 'public, max-age=60',
+      Metadata: { 'generated-at': '2026-07-01T12:00:00.000Z' },
+    });
+    expect(puts[0]).not.toHaveProperty('Metadata');
+    expect(keys('DeleteObjectCommand')).toEqual([`${PREFIX}ecosystem/badges/old-app.svg`]);
+  });
+
+  it.each([
+    [
+      'a badge traversal',
+      {
+        kind: 'ecosystemBadge',
+        key: 'ecosystem/badges/../x.svg',
+        data: { svg: '<svg x/>', generatedAt: '2026-07-01T12:00:00.000Z' },
+      },
+    ],
+    [
+      'a badge without a tick',
+      {
+        kind: 'ecosystemBadge',
+        key: 'ecosystem/badges/example-app.svg',
+        data: { svg: '<svg x/>', generatedAt: 'later' },
+      },
+    ],
+    [
+      'a badge that is not SVG',
+      { kind: 'ecosystemBadgeUnknown', key: 'ecosystem/badges/_unknown.svg', data: '<html>' },
+    ],
+  ])('refuses %s before writing anything', async (_label, file) => {
+    await expect(
+      publisher().publish({ files: [file as unknown as PublicFile], deleteKeys: [] }, ctxOf())
+    ).rejects.toThrow();
     expect(send).not.toHaveBeenCalled();
   });
 
