@@ -945,6 +945,15 @@ jobs:
           pnpm --filter @bike4mind/workers test:integration src/cron/telemetryCleanup.retention.e2e.test.ts
           pnpm --filter @bike4mind/workers test src/selfhost/selfHostWorker.dst.test.ts
 
+      # The MinIO image below compiles from source; cache it by Dockerfile hash so only a pin change rebuilds.
+      - name: Cache the status e2e MinIO image
+        id: minio-image
+        if: ${{ !cancelled() && matrix.shard.name == 'scripts' && steps.select.outputs.setup == 'true' && steps.codegen.outcome == 'success' }}
+        uses: actions/cache@v5
+        with:
+          path: /tmp/status-e2e-minio.tar
+          key: ${{ runner.os }}-status-e2e-minio-${{ hashFiles('selfhost/minio/Dockerfile.minio') }}
+
       # Break-glass CLI, reconcile and merge against real object storage. Upstream MinIO publishes no
       # maintained image, so this builds the same pinned, commit-verified source as the self-host stack.
       # The step starts MinIO and sets the endpoint itself, so the suite runs here and cannot skip.
@@ -954,7 +963,12 @@ jobs:
           VITEST_MAX_WORKERS: '2'
           TMPDIR: /dev/shm
         run: |
-          docker build --quiet -t status-e2e-minio -f selfhost/minio/Dockerfile.minio selfhost/minio
+          if [ -f /tmp/status-e2e-minio.tar ]; then
+            docker load --quiet -i /tmp/status-e2e-minio.tar
+          else
+            docker build --quiet -t status-e2e-minio -f selfhost/minio/Dockerfile.minio selfhost/minio
+            docker save -o /tmp/status-e2e-minio.tar status-e2e-minio
+          fi
           secret=$(openssl rand -hex 24)
           docker run -d --rm --name status-e2e-minio -p 127.0.0.1:19000:9000 \
             -e MINIO_ROOT_USER=status-e2e -e MINIO_ROOT_PASSWORD="$secret" status-e2e-minio server /data

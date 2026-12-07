@@ -113,6 +113,19 @@ describe('buildBreakGlassPost', () => {
     });
   });
 
+  it('keeps the published start in a follow-up under a fresh summary', () => {
+    const first = build({ startedAt: '2026-03-01T12:05:00Z' }, makeSummary(NOW, {}, 60_000));
+    if (!first.ok) throw new Error(first.errors.join());
+    const { journalNonce: _nonce, writtenSeq: _seq, ...head } = first.entry;
+    const summary = makeSummary(NOW, { breakglassAppliedSeq: 1, activeIncidents: [head] }, 60_000);
+    const follow = build(
+      { incidentId: first.entry.id, title: undefined, components: undefined, body: 'Still looking.' },
+      summary,
+      null
+    );
+    expect(follow.ok && follow.entry.startedAt).toBe('2026-03-01T12:05:00Z');
+  });
+
   it('refuses a follow-up to an incident it cannot find', () => {
     expect(errorsOf(build({ incidentId: 'abcdefghij' })).join()).toMatch(/is not in breakglass.json/);
   });
@@ -198,6 +211,19 @@ describe('runPost', () => {
     expect(await runPost(base, false, commandContext(racing, []))).toBe(0);
     expect(puts.filter(put => put.key.endsWith('breakglass.json'))).toHaveLength(1);
     expect(puts.filter(put => put.key.startsWith('breakglass/journal/'))).toHaveLength(2);
+  });
+
+  it('treats a 412 whose re-read already holds the sent entry as posted', async () => {
+    const { store, puts } = fakeStore(summaryBody, null);
+    const lost: BreakGlassStore = {
+      get: store.get,
+      async put(bucket, key, body, condition) {
+        await store.put(bucket, key, body, condition);
+        if (key.endsWith('breakglass.json')) throw new PreconditionFailedError(key);
+      },
+    };
+    expect(await runPost(base, false, commandContext(lost, []))).toBe(0);
+    expect(puts.filter(put => put.key.endsWith('breakglass.json'))).toHaveLength(1);
   });
 });
 

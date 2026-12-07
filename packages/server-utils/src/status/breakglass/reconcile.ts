@@ -276,7 +276,14 @@ export async function reconcileBreakGlass({ source, now, linkHosts }: ReconcileO
       result.quarantined.push({ reason, entryHash, writtenSeq: entry.writtenSeq, entry: raw, ...extra });
 
     const verdict = await checkJournal(source, raw, entry, seenNonces);
-    const clamped = clampBreakGlassEntry(entry, { nowMs: now.getTime(), outageStartMs });
+    const stored = verdict.ok
+      ? await StatusIncident.findOne({ publicId: entry.id }, { startedAt: 1 }).lean<{ startedAt?: Date }>()
+      : null;
+    const clamped = clampBreakGlassEntry(entry, {
+      nowMs: now.getTime(),
+      outageStartMs,
+      publishedStartMs: stored?.startedAt ? stored.startedAt.getTime() : null,
+    });
     if (!verdict.ok) quarantine(verdict.reason, { journalKey: verdict.journalKey, actorId: verdict.actorId });
     else if (failsTextPolicy(entry, linkHosts)) quarantine('text_policy', verdict);
     else if (!clamped) quarantine('schema', verdict);
@@ -285,6 +292,7 @@ export async function reconcileBreakGlass({ source, now, linkHosts }: ReconcileO
       if (refused) quarantine(refused, verdict);
       else if (!result.applied.includes(entry.id)) result.applied.push(entry.id);
     }
+    // Quarantined entries advance the seq so they are quarantined once, not every tick; whoever can write one can already rewrite the file.
     processed = Math.max(processed, entry.writtenSeq);
   }
 

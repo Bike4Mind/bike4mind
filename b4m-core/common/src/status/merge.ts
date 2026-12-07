@@ -140,11 +140,12 @@ function headScalars(head: Omit<PublicIncidentHead, 'latestUpdates'> & { latestU
  * The break-glass timestamp clamp shared by the page, the CLI (packages/scripts statusBreakglass/buildEntry.ts)
  * and reconcile (packages/server-utils status/breakglass/reconcile.ts). All three take outageStartMs from
  * summaryOutageStartMs over the published summary; only the page also widens it to an external `down`
- * since. W is the CLI-stamped updatedAt.
+ * since. W is the CLI-stamped updatedAt. publishedStartMs is the start this id already has in trusted
+ * published state: a startedAt equal to it (to the second) is inherited, so it is not floored.
  */
 export function clampBreakGlassEntry(
   entry: PublicBreakglassEntry,
-  context: { nowMs: number; outageStartMs: number | null }
+  context: { nowMs: number; outageStartMs: number | null; publishedStartMs?: number | null }
 ): PublicBreakglassEntry | null {
   const written = ms(entry.updatedAt);
   if (!Number.isFinite(written) || !Number.isFinite(ms(entry.startedAt))) return null;
@@ -153,7 +154,13 @@ export function clampBreakGlassEntry(
   const within = (value: number) => Math.min(Math.max(value, lower), upper);
   const scheduleUpper = context.nowMs + BREAKGLASS_SCHEDULE_MAX_AHEAD_MS;
   const outageStart = context.outageStartMs ?? written;
-  const startFloor = Math.max(written - BREAKGLASS_START_FLOOR_MS, outageStart - BREAKGLASS_BACKWARD_MS);
+  let startFloor = Math.max(written - BREAKGLASS_START_FLOOR_MS, outageStart - BREAKGLASS_BACKWARD_MS);
+  const published = context.publishedStartMs;
+  if (typeof published === 'number' && Number.isFinite(published)) {
+    if (Math.floor(published / 1000) === Math.floor(ms(entry.startedAt) / 1000)) {
+      startFloor = Math.min(startFloor, published);
+    }
+  }
 
   // Optional timestamps keep their null; an unparseable one rejects the entry like an unparseable `at`.
   const capped = (value: string | null, cap: number): string | null | undefined => {
@@ -206,7 +213,7 @@ export function summaryOutageStartMs(summary: PublicSummary | null, nowMs: numbe
  */
 export function breakGlassClampViolations(
   entry: PublicBreakglassEntry,
-  context: { nowMs: number; outageStartMs: number | null }
+  context: { nowMs: number; outageStartMs: number | null; publishedStartMs?: number | null }
 ): string[] {
   const clamped = clampBreakGlassEntry(entry, context);
   if (!clamped) return ['unparseable_timestamp'];
@@ -330,7 +337,12 @@ export function mergeStatusSources(
   const unreconciled = new Set<string>();
   for (const entry of B?.entries ?? []) {
     if (entry.writtenSeq <= appliedSeq) continue;
-    const clamped = clampBreakGlassEntry(entry, { nowMs, outageStartMs });
+    const publishedStart = heads.find(head => head.id === entry.id)?.startedAt;
+    const clamped = clampBreakGlassEntry(entry, {
+      nowMs,
+      outageStartMs,
+      publishedStartMs: publishedStart ? ms(publishedStart) : null,
+    });
     if (!clamped) continue;
     unreconciled.add(clamped.id);
     breakglassCandidates.push({ origin: 'breakglass', scalars: headScalars(clamped), updates: clamped.latestUpdates });

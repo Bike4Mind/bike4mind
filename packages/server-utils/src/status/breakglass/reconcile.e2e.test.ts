@@ -188,6 +188,20 @@ describe('reconcileBreakGlass', () => {
     expect(doc?.version).toBe(2);
   });
 
+  it('keeps the stored start when a later follow-up inherits it under a fresh summary', async () => {
+    const startedAt = '2026-03-10T11:41:00Z';
+    const first = entry(1, { startedAt });
+    fake.entries = [first];
+    journal(first);
+    await run();
+    const second = entry(2, { startedAt, updatedAt: '2026-03-10T11:59:30Z', updateCount: 2 });
+    fake.entries = [first, second];
+    journal(second, 'bob');
+    await run();
+    const incident = await StatusIncident.findOne({ publicId: 'bgincide01' }).lean();
+    expect(incident?.startedAt.toISOString()).toBe('2026-03-10T11:41:00.000Z');
+  });
+
   it('is idempotent when the applied seq did not advance after a write', async () => {
     const first = entry(1);
     fake.entries = [first];

@@ -1,8 +1,12 @@
 import type { PublicSummary } from '@bike4mind/common/status';
 
 /** Probes last ran an hour before nowMs, so the page treats it as an outage that began then. */
-export function makeSummary(nowMs: number, overrides: Partial<PublicSummary> = {}): PublicSummary {
-  const at = new Date(nowMs - 60 * 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+export function makeSummary(
+  nowMs: number,
+  overrides: Partial<PublicSummary> = {},
+  probesAgeMs = 60 * 60_000
+): PublicSummary {
+  const at = new Date(nowMs - probesAgeMs).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const component = (slug: string, order: number) => ({
     slug,
     name: slug,

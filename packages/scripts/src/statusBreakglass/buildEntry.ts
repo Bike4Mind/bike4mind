@@ -175,7 +175,14 @@ export function buildBreakGlassPost(input: PostInput, context: BuildContext): Bu
   // The page lets a start reach back to the outage it can see (a stale summary); the CLI reads no
   // external.json, so it never accepts more than the page would.
   const outageStartMs = summaryOutageStartMs(context.summary, context.nowMs);
-  const clamp = breakGlassClampViolations(entry, { nowMs: context.nowMs, outageStartMs });
+  const publishedHead = [...context.summary.activeIncidents, ...context.summary.upcomingMaintenance].find(
+    head => head.id === entry.id
+  );
+  const clamp = breakGlassClampViolations(entry, {
+    nowMs: context.nowMs,
+    outageStartMs,
+    publishedStartMs: publishedHead ? Date.parse(publishedHead.startedAt) : null,
+  });
   if (clamp.length) {
     return {
       ok: false,

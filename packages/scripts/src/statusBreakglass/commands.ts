@@ -71,8 +71,15 @@ export async function runCheck(context: CommandContext): Promise<number> {
 }
 
 export async function runPost(input: PostInput, dryRun: boolean, context: CommandContext): Promise<number> {
+  let sentNonce: string | null = null;
+  let sentKey = '';
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const { summary, current, etag } = await readState(context);
+    // A 412 can follow a PUT that landed but whose response was lost; posting again would duplicate it.
+    if (sentNonce && current?.entries.some(existing => existing.journalNonce === sentNonce)) {
+      context.log(`Posted. Journal: ${sentKey}`);
+      return EXIT_OK;
+    }
     const nowMs = context.now();
     const built = buildBreakGlassPost(input, { nowMs, summary, current });
     if (!built.ok) {
@@ -95,6 +102,8 @@ export async function runPost(input: PostInput, dryRun: boolean, context: Comman
       writtenAt: entry.updatedAt,
     };
     const key = journalKey(context.identity.iamUserName, new Date(nowMs), entry.journalNonce);
+    sentNonce = entry.journalNonce;
+    sentKey = key;
     await context.store.put(context.privateBucket, key, JSON.stringify(record), { ifNoneMatch: '*' });
     try {
       await context.store.put(

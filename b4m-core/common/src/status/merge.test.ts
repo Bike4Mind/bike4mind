@@ -835,6 +835,26 @@ describe('break-glass timestamp bounds', () => {
     expect(merged.incidents.map(i => i.id)).not.toContain('bg00000003');
   });
 
+  describe('inherited start of a follow-up', () => {
+    const startedMs = NOW.getTime() - 2 * 60 * 60_000;
+    const followUp = entry({
+      updatedAt: isoSeconds(NOW),
+      startedAt: isoSeconds(new Date(startedMs)),
+      latestUpdates: [],
+    });
+
+    it('keeps a start equal to the published one even when it is far behind a fresh summary', () => {
+      const ctx = { nowMs: NOW.getTime(), outageStartMs: null, publishedStartMs: startedMs };
+      expect(breakGlassClampViolations(followUp, ctx)).toEqual([]);
+      expect(clampBreakGlassEntry(followUp, ctx)!.startedAt).toBe(followUp.startedAt);
+    });
+
+    it('still floors a start that differs from the published one', () => {
+      const ctx = { nowMs: NOW.getTime(), outageStartMs: null, publishedStartMs: NOW.getTime() - 3 * 60 * 60_000 };
+      expect(breakGlassClampViolations(followUp, ctx)).toEqual(['startedAt']);
+    });
+  });
+
   describe('external override window', () => {
     const state = (ignoreUntil: string, now: Date, updatedAt = new Date(NOW.getTime() - 60_000)) => {
       const summary = makeSummary({
