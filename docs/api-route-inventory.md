@@ -36,7 +36,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 ## Summary
 
-1389 routes: 168 contracted, 11 aliases of another route, 414 with no static caller in `apps/client/app`.
+1389 routes: 168 contracted, 11 aliases of another route, 413 with no static caller in `apps/client/app`.
 
 | Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -132,7 +132,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | roll | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
 | search-image | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | security | 5 | 0 | 4 | 1 | 0 | 0 | 1 |
-| sessions | 30 | 1 | 26 | 3 | 0 | 1 | 4 |
+| sessions | 30 | 1 | 26 | 3 | 0 | 1 | 3 |
 | settings | 7 | 0 | 4 | 0 | 0 | 3 | 2 |
 | skills | 26 | 0 | 3 | 23 | 0 | 0 | 0 |
 | sky-greeting | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
@@ -1639,7 +1639,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/sessions/[id]/favorite` | POST, DELETE | jwt+key | - | - | no | - | 1: `hooks/data/sessions.ts` |
 | `/api/sessions/[id]/files` | ? | handler | - | - | no | - | 1: `hooks/data/fabFileQueries.ts` |
 | `/api/sessions/[id]/generated-media` | GET | jwt | - | - | no | - | 1: `hooks/data/generatedMedia.ts` |
-| `/api/sessions/[id]/member-permissions` | PATCH | jwt | - | - | no | - | 0 |
+| `/api/sessions/[id]/member-permissions` | PATCH | jwt | - | - | no | - | 1: `utils/sharingApi.ts` |
 | `/api/sessions/[id]/summary` | POST | jwt+key | - | - | no | - | 1: `utils/sessionsAPICalls.ts` |
 | `/api/sessions/[id]/surface` | PATCH | jwt+key | `notebooks:write` | - | no | - | 1: `utils/sessionsAPICalls.ts` |
 | `/api/sessions/[id]/tag` | POST | jwt+key | - | - | no | - | 1: `utils/sessionsAPICalls.ts` |
