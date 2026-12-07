@@ -7,70 +7,19 @@
  *     --impact major --component chat:major_outage --title "..." --body "..." [--started now] [--dry-run]
  *
  * Env: STATUS_SNAPSHOT_BUCKET, STATUS_PRIVATE_BUCKET, STATUS_SNAPSHOT_REGION. Credentials come from the
- * normal AWS chain (env session token, or a profile with mfa_serial, which prompts for the code).
+ * normal AWS chain and must be an IAM user's MFA session (operator permissions are MFA-gated), e.g. export the
+ * result of `aws sts get-session-token --serial-number <mfa arn> --token-code <code>` as AWS_* variables.
  */
-import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { GetObjectCommand, PutObjectCommand, S3ServiceException } from '@aws-sdk/client-s3';
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { defaultProvider } from '@aws-sdk/credential-provider-node';
 import { createS3Client } from '@bike4mind/fab-pipeline';
-import {
-  EXIT_FAILED,
-  EXIT_INVALID,
-  PreconditionFailedError,
-  isAbsentObject,
-  runCheck,
-  runPost,
-  type BreakGlassStore,
-} from './statusBreakglass/commands';
+import { EXIT_FAILED, EXIT_INVALID, runCheck, runPost } from './statusBreakglass/commands';
+import { s3Store } from './statusBreakglass/s3Store';
 import { iamUserNameFromArn, loopbackS3Endpoint, testActorFromEnv } from './statusBreakglass/identity';
 
 const USAGE =
   'Usage: status:breakglass <check|post> [--dry-run] [--profile name] (see the header of status-breakglass.ts)';
-
-async function promptMfa(serial: string): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stderr });
-  try {
-    return (await rl.question(`MFA code for ${serial}: `)).trim();
-  } finally {
-    rl.close();
-  }
-}
-
-function s3Store(client: ReturnType<typeof createS3Client>): BreakGlassStore {
-  const status = (error: unknown) => (error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined);
-  return {
-    async get(bucket, key) {
-      try {
-        const out = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
-        return { body: (await out.Body?.transformToString()) ?? '', etag: out.ETag ?? '' };
-      } catch (error) {
-        if (isAbsentObject(key, status(error))) return null;
-        throw error;
-      }
-    },
-    async put(bucket, key, body, condition) {
-      try {
-        await client.send(
-          new PutObjectCommand({
-            Bucket: bucket,
-            Key: key,
-            Body: body,
-            ContentType: 'application/json',
-            CacheControl: 'no-store',
-            IfMatch: condition.ifMatch,
-            IfNoneMatch: condition.ifNoneMatch,
-          })
-        );
-      } catch (error) {
-        // 409 is S3's answer to two conditional writes racing on one key.
-        if (status(error) === 412 || status(error) === 409) throw new PreconditionFailedError(key);
-        throw error;
-      }
-    },
-  };
-}
 
 async function main(): Promise<number> {
   const { positionals, values } = parseArgs({
@@ -78,9 +27,9 @@ async function main(): Promise<number> {
     options: {
       'dry-run': { type: 'boolean', default: false },
       profile: { type: 'string' },
-      kind: { type: 'string', default: 'incident' },
-      status: { type: 'string', default: 'investigating' },
-      impact: { type: 'string', default: 'major' },
+      kind: { type: 'string' },
+      status: { type: 'string' },
+      impact: { type: 'string' },
       component: { type: 'string', multiple: true },
       title: { type: 'string' },
       body: { type: 'string' },
@@ -106,7 +55,7 @@ async function main(): Promise<number> {
     return EXIT_INVALID;
   }
 
-  const credentials = defaultProvider({ profile: values.profile, mfaCodeProvider: promptMfa });
+  const credentials = defaultProvider({ profile: values.profile });
   const localEndpoint = loopbackS3Endpoint(process.env);
   let identity = testActorFromEnv(process.env);
   if (!identity) {

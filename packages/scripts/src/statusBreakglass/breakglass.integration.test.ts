@@ -10,6 +10,8 @@ import { StatusBreakGlassQuarantine, StatusComponent, StatusIncident } from '@bi
 import { reconcileBreakGlass } from '@bike4mind/server-utils/status/breakglass/reconcile';
 import { createS3BreakGlassSource } from '@bike4mind/server-utils/status/breakglass/s3Source';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../database/src/__test__/createMongoServer';
+import { PreconditionFailedError } from './commands';
+import { s3Store } from './s3Store';
 import { makeSummary } from './__fixtures__/summary';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -229,5 +231,19 @@ describe.skipIf(!endpoint)('break-glass CLI, reconcile and merge against object 
 
     const after = await merged(result.appliedSeq);
     expect(after.incidents.filter(incident => incident.unreconciled)).toEqual([]);
+  });
+
+  it('maps a failed conditional write to a precondition failure through the real store', async () => {
+    const store = s3Store(s3);
+    const key = 'data/v1/conditional-probe.json';
+    await store.put(snapshotBucket, key, '{}', { ifNoneMatch: '*' });
+    await expect(store.put(snapshotBucket, key, '{}', { ifNoneMatch: '*' })).rejects.toBeInstanceOf(
+      PreconditionFailedError
+    );
+    await expect(store.put(snapshotBucket, key, '{}', { ifMatch: '"stale"' })).rejects.toBeInstanceOf(
+      PreconditionFailedError
+    );
+    const current = await store.get(snapshotBucket, key);
+    await expect(store.put(snapshotBucket, key, '{"n":1}', { ifMatch: current?.etag })).resolves.toBeUndefined();
   });
 });

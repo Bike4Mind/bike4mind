@@ -28,6 +28,8 @@ describe('parseOperatorTime', () => {
     'yesterday',
     '2026-02-30T00:00:00Z',
     '2026-03-01T24:00:00Z',
+    '2026-03-01T14:05:00+15:00',
+    '2026-03-01T14:05:00+08:60',
   ])('refuses %j and names the accepted forms', input => {
     expect(() => parseOperatorTime(input, NOW)).toThrow(/'now', ISO 8601 with Z .* with an offset/);
   });

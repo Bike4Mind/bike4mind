@@ -3,6 +3,7 @@ import {
   ALL_INCIDENT_STATUSES,
   COMPONENT_IMPACTS,
   INCIDENT_KINDS,
+  MAX_INCIDENT_UPDATES,
   OVERALL_IMPACTS,
   PUBLIC_INCIDENT_ID_PATTERN,
   STATUS_FILE_SIZE_CAPS,
@@ -23,9 +24,10 @@ import {
 import { isoUtc, parseOperatorTime, OperatorTimeError } from './timestamps';
 
 export interface PostInput {
-  kind: string;
-  status: string;
-  impact: string;
+  /** A new incident defaults to incident / investigating / major; a follow-up defaults to the earlier entry's values. */
+  kind?: string;
+  status?: string;
+  impact?: string;
   body: string;
   title?: string;
   /** `slug:impact` pairs. */
@@ -77,13 +79,24 @@ export function buildBreakGlassPost(input: PostInput, context: BuildContext): Bu
   const nowIso = isoUtc(context.nowMs);
   const linkHosts = context.summary.page.linkHosts;
   // A reconciled entry is pruned from breakglass.json, so a follow-up to it carries from the summary head.
+  // Entries at or below the applied seq are already in the database and may be behind later admin edits.
   const previous:
     | Pick<
         PublicIncidentHead,
-        'title' | 'components' | 'startedAt' | 'scheduledStartAt' | 'scheduledEndAt' | 'updateCount'
+        | 'kind'
+        | 'status'
+        | 'impact'
+        | 'title'
+        | 'components'
+        | 'startedAt'
+        | 'scheduledStartAt'
+        | 'scheduledEndAt'
+        | 'updateCount'
       >
     | undefined = input.incidentId
-    ? (context.current?.entries.filter(entry => entry.id === input.incidentId).at(-1) ??
+    ? (context.current?.entries
+        .filter(entry => entry.id === input.incidentId && entry.writtenSeq > context.summary.breakglassAppliedSeq)
+        .at(-1) ??
       [...context.summary.activeIncidents, ...context.summary.upcomingMaintenance].find(
         head => head.id === input.incidentId
       ))
@@ -94,9 +107,20 @@ export function buildBreakGlassPost(input: PostInput, context: BuildContext): Bu
   } else if (input.incidentId && !previous) {
     errors.push(`--incident ${input.incidentId} is not in breakglass.json or the summary's active incidents`);
   }
-  const kind = oneOf<IncidentKind>(INCIDENT_KINDS, input.kind, '--kind', errors);
-  const status = oneOf<IncidentStatus>(ALL_INCIDENT_STATUSES, input.status, '--status', errors);
-  const impact = oneOf<OverallImpact>(OVERALL_IMPACTS, input.impact, '--impact', errors);
+  if (previous && input.kind !== undefined && input.kind !== previous.kind) {
+    errors.push(`--kind ${input.kind} differs from the incident being updated (${previous.kind})`);
+  }
+  if (previous && previous.updateCount + 1 > MAX_INCIDENT_UPDATES) {
+    errors.push(`--incident ${input.incidentId} already has the maximum ${MAX_INCIDENT_UPDATES} updates`);
+  }
+  const kind = oneOf<IncidentKind>(INCIDENT_KINDS, input.kind ?? previous?.kind ?? 'incident', '--kind', errors);
+  const status = oneOf<IncidentStatus>(
+    ALL_INCIDENT_STATUSES,
+    input.status ?? previous?.status ?? 'investigating',
+    '--status',
+    errors
+  );
+  const impact = oneOf<OverallImpact>(OVERALL_IMPACTS, input.impact ?? previous?.impact ?? 'major', '--impact', errors);
 
   const time = (value: string | undefined, label: string): number | null => {
     if (value === undefined) return null;
@@ -112,6 +136,8 @@ export function buildBreakGlassPost(input: PostInput, context: BuildContext): Bu
   const scheduledStartMs = time(input.scheduledStartAt, '--scheduled-start');
   const scheduledEndMs = time(input.scheduledEndAt, '--scheduled-end');
 
+  // Reconcile checks slugs against the database, so a component added or removed since the last published
+  // summary can still be refused after the CLI accepted it.
   const knownSlugs = summarySlugs(context.summary);
   let components = previous?.components ?? [];
   if (input.components?.length) {

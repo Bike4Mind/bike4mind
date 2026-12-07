@@ -2299,9 +2299,6 @@ importers:
       '@aws-sdk/client-sts':
         specifier: ^3.1150.0
         version: 3.1151.0
-      '@aws-sdk/credential-provider-node':
-        specifier: ^3.972.86
-        version: 3.972.86
       '@aws-sdk/s3-request-presigner':
         specifier: ^3.1150.0
         version: 3.1151.0
