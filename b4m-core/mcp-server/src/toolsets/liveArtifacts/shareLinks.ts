@@ -58,8 +58,10 @@ export const manageLiveArtifactShareLink = defineTool({
           next_cursor?: string | null;
         };
         // Only the documented fields: a token or URL never leaves this tool, whatever the route sends.
-        const links = (body.data ?? []).map(l => linkSchema.parse(l));
-        return ok({ links, next_cursor: body.next_cursor ?? null });
+        const parsed = z.array(linkSchema).safeParse(body.data ?? []);
+        if (!parsed.success)
+          return fail('The server answered with share links in an unexpected shape. Try again later.');
+        return ok({ links: parsed.data, next_cursor: body.next_cursor ?? null });
       }
       if (args.action === 'create') {
         const res = expectOk(

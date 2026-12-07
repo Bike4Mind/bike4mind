@@ -1,3 +1,4 @@
+import { PUBLISH_LIMITS } from '@bike4mind/common';
 import { describe, expect, it } from 'vitest';
 import { parseJob } from '../../jobs/registry';
 import {
@@ -137,7 +138,6 @@ describe('publish_live_artifact: files', () => {
       visibility: 'organization',
       tags: ['q3'],
       comment_policy: 'open',
-      embed_origins: [],
       keep: [
         { path: 'index.html', sha256: sha(INDEX) },
         { path: 'app.js', sha256: sha(THREE['app.js']) },
@@ -364,6 +364,281 @@ describe('publish_live_artifact: transfers', () => {
   it('reads files through the signed URL the download route redirects to', async () => {
     const dep = fakeDeployment(THREE);
     await publish(dep, { page: PUBLIC_ID, edits: [{ old_text: 'Q3', new_text: 'Q4' }] });
-    expect(dep.blobs.get).toHaveBeenCalledWith(`${STORAGE}/pages/${PUBLIC_ID}/index.html?sig=1`);
+    expect(dep.blobs.get).toHaveBeenCalledWith(`${STORAGE}/pages/${PUBLIC_ID}/index.html?sig=1`, undefined);
+  });
+});
+
+const GATE = { kind: 'passphrase', passphrase: 'correct horse' };
+const ARTIFACT = '65b000000000000000000002';
+const oneLink = () => ({
+  status: 200,
+  headers: {},
+  json: { data: [{ id: 'l1', token_hint: 'abcd' }], next_cursor: null },
+});
+const uploadBody = (dep: ReturnType<typeof fakeDeployment>) =>
+  dep.call.mock.calls.find(([op]) => op === 'createPublishedPageUpload')![1]!.body as Record<string, unknown>;
+
+describe('publish_live_artifact: artifact pages and edits', () => {
+  it('(AC) refuses edits on a page with an artifact id but no stored type, with no write', async () => {
+    const dep = fakeDeployment(THREE, { source: { kind: 'bundle', artifact_id: ARTIFACT, artifact_type: null } });
+    const res = await publish(dep, { page: PUBLIC_ID, edits: [{ old_text: 'Q3', new_text: 'Q4' }] });
+    expect(textOf(res)).toMatch(new RegExp(`artifact_id: ${ARTIFACT}`));
+    expect(dep.writes).toEqual([]);
+  });
+
+  it('says a files republish unlinks the page from its artifact', async () => {
+    const dep = fakeDeployment(THREE, { source: { kind: 'bundle', artifact_id: ARTIFACT, artifact_type: 'html' } });
+    const res = await publish(dep, { page: PUBLIC_ID, files: [{ path: 'app.css', content: 'x' }] });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toMatchObject({ status: 'done', note: expect.stringContaining(ARTIFACT) });
+    expect(textOf({ content: (res.content as unknown[]).slice(1) })).toMatch(/no longer linked to artifact/);
+  });
+
+  it('refuses old_text whose matches overlap', async () => {
+    const dep = fakeDeployment({ 'index.html': 'aaa' });
+    const res = await publish(dep, { page: PUBLIC_ID, edits: [{ old_text: 'aa', new_text: 'b' }] });
+    expect(textOf(res)).toMatch(/occurs 2 times/);
+    expect(dep.writes).toEqual([]);
+  });
+
+  it('keeps a leading BOM through an edit', async () => {
+    const dep = fakeDeployment({ 'index.html': '\uFEFF<p>one</p>' });
+    await publish(dep, { page: PUBLIC_ID, edits: [{ old_text: 'one', new_text: 'two' }] });
+    const bytes = dep.page()!.files.get('index.html')!.bytes;
+    expect(new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)).toBe('\uFEFF<p>two</p>');
+  });
+
+  it('reports a failed download as such, and only real decode failures as not UTF-8', async () => {
+    const dep = fakeDeployment(THREE);
+    dep.blobs.get.mockRejectedValueOnce(new Error('The file is over the 4194304-byte limit for one transfer.'));
+    const big = await publish(dep, { page: PUBLIC_ID, edits: [{ old_text: 'Q3', new_text: 'Q4' }] });
+    expect(textOf(big)).toMatch(/Downloading index.html failed: The file is over/);
+    expect(textOf(big)).not.toMatch(/UTF-8/);
+
+    dep.blobs.get.mockResolvedValueOnce({ status: 200, headers: {}, bytes: new Uint8Array([0xff, 0xfe, 0x00]) });
+    const binary = await publish(dep, { page: PUBLIC_ID, edits: [{ old_text: 'Q3', new_text: 'Q4' }] });
+    expect(textOf(binary)).toMatch(/is not UTF-8 text/);
+    expect(dep.writes).toEqual([]);
+  });
+
+  it('turns a download that outlives the call budget into a tool error', async () => {
+    const dep = fakeDeployment(THREE);
+    dep.ctx.signal = AbortSignal.timeout(20);
+    dep.blobs.get.mockImplementation(
+      (_url, signal) =>
+        new Promise((_resolve, reject) => signal!.addEventListener('abort', () => reject(signal!.reason)))
+    );
+    const res = await publish(dep, { page: PUBLIC_ID, edits: [{ old_text: 'Q3', new_text: 'Q4' }] });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toMatch(/Downloading index.html ran out of time/);
+    expect(dep.writes).toEqual([]);
+  });
+
+  it('turns an upload that outlives the call budget into a tool error', async () => {
+    const dep = fakeDeployment(THREE);
+    dep.ctx.signal = AbortSignal.timeout(20);
+    dep.blobs.put.mockImplementation(
+      (_url, _init, signal) =>
+        new Promise((_resolve, reject) => signal!.addEventListener('abort', () => reject(signal!.reason)))
+    );
+    const res = await publish(dep, { page: PUBLIC_ID, files: [{ path: 'app.css', content: 'x' }] });
+    expect(textOf(res)).toMatch(/Uploading app.css ran out of time/);
+    expect(dep.writes).not.toContain('finalizePublishedPage');
+  });
+});
+
+describe('publish_live_artifact: first publish address', () => {
+  it('refuses a title whose slug is an existing page of the caller, with no write', async () => {
+    const dep = fakeDeployment(THREE, { visibility: 'public' });
+    const res = await publish(dep, { title: 'Report', files: [{ path: 'index.html', content: INDEX }] });
+    expect(textOf(res)).toMatch(/already has the address report \(public id pg1\)[\s\S]*Pass it as page/);
+    expect(dep.writes).toEqual([]);
+    expect(dep.page()!.files.size).toBe(3);
+    expect(dep.page()!.visibility).toBe('public');
+  });
+
+  it('refuses the same for a staged upload', async () => {
+    const dep = fakeDeployment(THREE);
+    const res = await (
+      await connect(dep.ctx)
+    ).callTool({
+      name: 'stage_live_artifact_upload',
+      arguments: { title: 'Report', files: [{ path: 'index.html', size: 3 }] },
+    });
+    expect(textOf(res)).toMatch(/already has the address report/);
+    expect(dep.writes).toEqual([]);
+  });
+
+  it('refuses when the address cannot be checked', async () => {
+    const dep = fakeDeployment();
+    dep.overrides.listPublishedPages = () => ({ status: 200, headers: {}, json: { data: [], next_cursor: 'more' } });
+    const res = await publish(dep, { title: 'Fresh', files: [{ path: 'index.html', content: INDEX }] });
+    expect(textOf(res)).toMatch(/Could not check whether the address fresh is free/);
+    expect(dep.writes).toEqual([]);
+  });
+});
+
+describe('publish_live_artifact: gates, embed origins and partial success', () => {
+  it('republishes a gated public page with embed origins without resending them', async () => {
+    const dep = fakeDeployment(THREE, {
+      visibility: 'public',
+      accessGate: { kind: 'passphrase' },
+      embedOrigins: ['https://example.com'],
+    });
+    const res = await publish(dep, { page: PUBLIC_ID, edits: [{ old_text: 'Q3', new_text: 'Q4' }] });
+    expect(res.isError).toBeFalsy();
+    expect(uploadBody(dep)).not.toHaveProperty('embed_origins');
+    expect(dep.page()!.embedOrigins).toEqual(['https://example.com']);
+  });
+
+  it('names the gate a confirmed finalize will not apply, and how to apply it', async () => {
+    const dep = fakeDeployment(THREE, { visibility: 'organization' });
+    dep.overrides.listPublishedPageShareLinks = oneLink;
+    dep.overrides.finalizePublishedPage = () => needsConfirmation();
+    const res = await publish(dep, { page: PUBLIC_ID, access_gate: GATE, files: [{ path: 'app.css', content: 'x' }] });
+    expect(res.structuredContent).toMatchObject({
+      status: 'needs_confirmation',
+      job: `confirmation:${CONFIRMATION_ID}`,
+      note: expect.stringMatching(
+        /without the access gate[\s\S]*update_live_artifact with page pg1, the access_gate from this call and visibility organization/
+      ),
+    });
+    expect(dep.writes).not.toContain('updatePublishedPage');
+  });
+
+  it('says the content is live when the gate PATCH after finalize fails', async () => {
+    const dep = fakeDeployment();
+    dep.overrides.updatePublishedPage = () => ({
+      status: 422,
+      headers: {},
+      json: { error: 'That email domain is not allowed', errorCode: 'invalid_domain' },
+    });
+    const res = await publish(dep, {
+      title: 'Gated',
+      visibility: 'public',
+      access_gate: GATE,
+      files: [{ path: 'index.html', content: INDEX }],
+    });
+    expect(res.isError).toBe(true);
+    const text = (res.content as { text: string }[]).map(c => c.text).join('\n');
+    expect(text).toMatch(/email domain is not allowed/);
+    expect(text).toMatch(
+      /already live at pg1 \(visibility private\)[\s\S]*Not applied: access_gate and visibility public/
+    );
+  });
+
+  it('refuses a gate on a republish of a private page without a share link, before any write', async () => {
+    const dep = fakeDeployment(THREE);
+    const res = await publish(dep, { page: PUBLIC_ID, access_gate: GATE, files: [{ path: 'app.css', content: 'x' }] });
+    expect(textOf(res)).toMatch(/needs a public page or a live share link/);
+    expect(dep.writes).toEqual([]);
+    expect(dep.blobs.put).not.toHaveBeenCalled();
+  });
+
+  it('gates a republish of a private page that has a share link', async () => {
+    const dep = fakeDeployment(THREE);
+    dep.overrides.listPublishedPageShareLinks = oneLink;
+    const res = await publish(dep, { page: PUBLIC_ID, access_gate: GATE, files: [{ path: 'app.css', content: 'x' }] });
+    expect(res.isError).toBeFalsy();
+    expect(dep.page()!.accessGate).toEqual({ kind: 'passphrase' });
+  });
+});
+
+describe('publish_live_artifact: upload and verify guards', () => {
+  it('fails when the page index.html after finalize is not the one this call sent', async () => {
+    const dep = fakeDeployment(THREE);
+    const real = dep.call.getMockImplementation()!;
+    let reads = 0;
+    dep.call.mockImplementation(async (op, req) => {
+      const res = await real(op, req);
+      if (op === 'getPublishedPage' && ++reads === 2)
+        return { ...res, json: { ...(res.json as object), sha256_index: 'f'.repeat(64) } };
+      return res;
+    });
+    const res = await publish(dep, { page: PUBLIC_ID, edits: [{ old_text: 'Q3', new_text: 'Q4' }] });
+    expect(textOf(res)).toMatch(/Published, but the page's index.html is f{64}, not the/);
+  });
+
+  it('fails a PUT that answers non-2xx, before finalize', async () => {
+    const dep = fakeDeployment(THREE);
+    dep.blobs.put.mockResolvedValueOnce({ status: 403 });
+    const res = await publish(dep, { page: PUBLIC_ID, files: [{ path: 'app.css', content: 'x' }] });
+    expect(textOf(res)).toMatch(/Uploading app.css failed with HTTP 403/);
+    expect(dep.writes).not.toContain('finalizePublishedPage');
+  });
+
+  it('fails when the server asks for a path this call did not send, before any PUT', async () => {
+    const dep = fakeDeployment();
+    dep.overrides.createPublishedPageUpload = () => ({
+      status: 201,
+      headers: {},
+      json: {
+        draft_id: '00000009-0000-4000-8000-000000000000',
+        upload_urls: [{ path: 'other.html', url: `${STORAGE}/drafts/x/other.html`, expires_at: 'x' }],
+      },
+    });
+    const res = await publish(dep, { title: 'Example', files: [{ path: 'index.html', content: INDEX }] });
+    expect(textOf(res)).toMatch(/asked for other.html, which this call did not send/);
+    expect(dep.blobs.put).not.toHaveBeenCalled();
+  });
+
+  it('refuses a republish of a page with no current version, before any write', async () => {
+    const dep = fakeDeployment({ 'app.css': 'x' });
+    const res = await publish(dep, { page: PUBLIC_ID, files: [{ path: 'app.js', content: 'y' }] });
+    expect(textOf(res)).toMatch(/no current version to build on/);
+    expect(dep.writes).toEqual([]);
+  });
+
+  it('refuses more files than a page holds, counting kept ones, before any write', async () => {
+    const files = Object.fromEntries(
+      Array.from({ length: PUBLISH_LIMITS.maxFiles }, (_, i) => [i ? `f${i}.txt` : 'index.html', String(i)])
+    );
+    const dep = fakeDeployment(files);
+    const res = await publish(dep, { page: PUBLIC_ID, files: [{ path: 'new.txt', content: 'n' }] });
+    expect(textOf(res)).toMatch(new RegExp(`at most ${PUBLISH_LIMITS.maxFiles} files`));
+    expect(dep.writes).toEqual([]);
+  });
+
+  it('rejects content_base64 that is not base64, before any call', async () => {
+    const dep = fakeDeployment();
+    const res = await publish(dep, { title: 'Bin', files: [{ path: 'a.png', content_base64: 'not base64!' }] });
+    expect(res.isError).toBe(true);
+    expect(dep.call).not.toHaveBeenCalled();
+  });
+});
+
+describe('publish_live_artifact: artifact source guards', () => {
+  it('refuses an artifact id the page was not published from, with no write', async () => {
+    const dep = fakeDeployment(THREE, { source: { kind: 'bundle', artifact_id: ARTIFACT, artifact_type: 'html' } });
+    const res = await publish(dep, { page: PUBLIC_ID, artifact_id: '65b000000000000000000009' });
+    expect(textOf(res)).toMatch(/not published from this artifact/);
+    expect(dep.writes).toEqual([]);
+  });
+
+  it('sends a changed visibility in the PATCH after an artifact republish', async () => {
+    const dep = fakeDeployment(THREE, { source: { kind: 'bundle', artifact_id: ARTIFACT, artifact_type: 'html' } });
+    dep.overrides.republishArtifact = () => ({ status: 200, headers: {}, json: { public_id: PUBLIC_ID } });
+    await publish(dep, { page: PUBLIC_ID, artifact_id: ARTIFACT, visibility: 'organization' });
+    expect(dep.call.mock.calls.find(([op]) => op === 'updatePublishedPage')![1]!.body).toEqual({
+      visibility: 'organization',
+    });
+  });
+
+  it('refuses a gate on a private, linkless artifact page before republishing', async () => {
+    const dep = fakeDeployment(THREE, { source: { kind: 'bundle', artifact_id: ARTIFACT, artifact_type: 'html' } });
+    const res = await publish(dep, { page: PUBLIC_ID, artifact_id: ARTIFACT, access_gate: GATE });
+    expect(textOf(res)).toMatch(/needs a public page or a live share link/);
+    expect(dep.writes).toEqual([]);
+  });
+
+  it('names the settings a confirmed artifact republish will not apply', async () => {
+    const dep = fakeDeployment(THREE, { source: { kind: 'bundle', artifact_id: ARTIFACT, artifact_type: 'html' } });
+    dep.overrides.republishArtifact = () => needsConfirmation();
+    const res = await publish(dep, { page: PUBLIC_ID, artifact_id: ARTIFACT, title: 'Renamed' });
+    expect(res.structuredContent).toMatchObject({
+      status: 'needs_confirmation',
+      note: expect.stringMatching(/Not applied: title[\s\S]*update_live_artifact with page pg1/),
+    });
+    expect(dep.writes).not.toContain('updatePublishedPage');
   });
 });

@@ -37,6 +37,7 @@ interface PageState {
   description: string | null;
   source: { kind: 'bundle'; artifact_id: string | null; artifact_type: string | null };
   accessGate: { kind: string } | null;
+  embedOrigins: string[];
 }
 
 type Override = (req: TransportRequest) => TransportResponse | undefined | Promise<TransportResponse | undefined>;
@@ -55,6 +56,7 @@ export function fakeDeployment(files: Record<string, string> = {}, page: Partial
         description: 'Quarterly',
         source: { kind: 'bundle', artifact_id: null, artifact_type: null },
         accessGate: null,
+        embedOrigins: [],
         ...page,
       }
     : null;
@@ -75,7 +77,7 @@ export function fakeDeployment(files: Record<string, string> = {}, page: Partial
     visibility: current!.visibility,
     comment_policy: current!.comment_policy,
     discoverable: false,
-    embed_origins: [],
+    embed_origins: current!.embedOrigins,
     access_gate: current!.accessGate,
     size_bytes: 1,
     file_count: current!.files.size,
@@ -105,6 +107,11 @@ export function fakeDeployment(files: Record<string, string> = {}, page: Partial
       redirect: `${STORAGE}/pages/${PUBLIC_ID}/${String(r.query?.path)}?sig=1`,
     }),
     listPublishedPageShareLinks: () => json(200, { data: [], next_cursor: null }),
+    listPublishedPages: () =>
+      json(200, {
+        data: current ? [{ public_id: PUBLIC_ID, tier: 'user', scope_id: USER_ID, slug: 'report' }] : [],
+        next_cursor: null,
+      }),
     createPublishedPageUpload: r => {
       const body = r.body as { files: { path: string; size?: number }[] };
       const id = `0000000${drafts.size}-0000-4000-8000-000000000000`;
@@ -130,7 +137,13 @@ export function fakeDeployment(files: Record<string, string> = {}, page: Partial
         tags?: string[];
         comment_policy?: string;
         description?: string;
+        embed_origins?: string[];
       };
+      // publishBundle.ts: a sent list is validated against the page it lands on; an omitted one is kept.
+      const open = body.visibility === 'public' && !current?.accessGate;
+      if (body.embed_origins?.length && !open) {
+        return json(422, { error: 'Embed origins need an open public page', errorCode: 'EMBED_REQUIRES_OPEN_PUBLIC' });
+      }
       if (current && body.base_sha256_index !== detail().sha256_index) {
         return json(409, { error: 'base_sha256_index is stale', errorCode: 'base_version_mismatch' });
       }
@@ -146,6 +159,7 @@ export function fakeDeployment(files: Record<string, string> = {}, page: Partial
           source: { kind: 'bundle', artifact_id: null, artifact_type: null },
           accessGate: null,
           description: null,
+          embedOrigins: [],
         }),
         files: next,
         visibility: body.visibility ?? 'private',
@@ -153,6 +167,7 @@ export function fakeDeployment(files: Record<string, string> = {}, page: Partial
         tags: body.tags ?? [],
         comment_policy: body.comment_policy ?? 'none',
         description: body.description ?? null,
+        embedOrigins: body.embed_origins ?? current?.embedOrigins ?? [],
       } as PageState;
       return json(200, resource());
     },

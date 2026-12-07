@@ -17,8 +17,10 @@ import {
   type Settings,
 } from './draft';
 import {
+  addNote,
   expectOk,
   getDetail,
+  isConfirmation,
   pageInput,
   pageResult,
   PUBLISH_SCOPE,
@@ -27,13 +29,18 @@ import {
   runStep,
   sha256Hex,
   StepError,
+  withNote,
 } from './shared';
 
 const fileInput = z
   .object({
     path: z.string().min(1).describe('Path in the bundle, e.g. `index.html` or `assets/app.js`.'),
     content: z.string().optional().describe('UTF-8 text.'),
-    content_base64: z.string().optional().describe('Binary content, base64.'),
+    content_base64: z
+      .string()
+      .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/, 'not valid base64')
+      .optional()
+      .describe('Binary content, base64.'),
     file_id: objectIdSchema.optional().describe('A stored Bike4Mind file to copy in; needs files:read.'),
     mime_type: z.string().optional().describe('Default: from the extension.'),
   })
@@ -83,7 +90,12 @@ function decodeFiles(files: z.infer<typeof fileInput>[]): BundleFile[] {
   return out;
 }
 
-const countOf = (text: string, needle: string) => text.split(needle).length - 1;
+/** Occurrences of `needle`, overlapping ones included, so `aa` in `aaa` counts 2 and is refused as ambiguous. */
+function countOf(text: string, needle: string): number {
+  let n = 0;
+  for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + 1)) n++;
+  return n;
+}
 
 /** Applies the edits in order to the current files; returns only the files that changed. */
 async function applyEdits(
@@ -96,13 +108,11 @@ async function applyEdits(
     const current = detail.files.find(f => f.path === e.path);
     if (!current) throw new StepError(fail(`edits[${i}]: the page has no file ${e.path}.`));
     if (!texts.has(e.path)) {
+      const bytes = await readFile(ctx, detail.public_id, e.path);
       try {
-        texts.set(
-          e.path,
-          new TextDecoder('utf-8', { fatal: true }).decode(await readFile(ctx, detail.public_id, e.path))
-        );
-      } catch (error) {
-        if (error instanceof StepError) throw error;
+        // ignoreBOM keeps a leading BOM in the text, so an edit does not drop it from the file.
+        texts.set(e.path, new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+      } catch {
         throw new StepError(fail(`edits[${i}]: ${e.path} is not UTF-8 text. Replace it with files instead.`));
       }
     }
@@ -166,38 +176,76 @@ async function verify(ctx: ToolContext, publicId: string, expectedIndex: string 
   return detail;
 }
 
-/** files and edits: draft, PUT, finalize, then the gate (with the widened visibility) as one PATCH. */
+/**
+ * files and edits: draft, PUT, finalize, then the gate (with the widened visibility) as one PATCH. Every answer
+ * after a step that may already have published says what is live and what of the call is still to apply.
+ */
 async function publishBundle(ctx: ToolContext, args: Args, detail: PublishedPageDetail | null, files: BundleFile[]) {
   await assertGateEnforceable(ctx, args, detail);
   const settings: Settings = { ...args };
+  const gateVisibility = args.visibility ?? detail?.visibility ?? 'private';
   // A gate goes on with its visibility in one PATCH, so the new content is never served wider than before ungated.
   if (args.access_gate) settings.visibility = detail?.visibility ?? 'private';
   const body = uploadBody(await pageFields(ctx, detail, settings), detail, files.map(uploadEntry));
   const draft = await createDraft(ctx, body);
   await putFiles(ctx, draft, files);
-  const page = await finalizeDraft(ctx, draft.draft_id);
+  const applyGate = (publicId: string) =>
+    `run update_live_artifact with page ${publicId}, the access_gate from this call and visibility ${gateVisibility}`;
+
+  let page;
+  try {
+    page = await finalizeDraft(ctx, draft.draft_id);
+  } catch (error) {
+    // The confirmation replays finalize only, so the gate this call asked for would never follow it.
+    if (!args.access_gate || !isConfirmation(error)) throw error;
+    throw withNote(
+      error,
+      'Approving publishes the new content without the access gate from this call. Once wait_for_job reports ' +
+        `done, ${applyGate(detail?.public_id ?? '(the public id the job reports)')}.`
+    );
+  }
 
   if (args.access_gate) {
-    expectOk(
-      await ctx.transport.call('updatePublishedPage', {
-        params: { public_id: page.public_id },
-        body: { access_gate: args.access_gate, visibility: args.visibility ?? detail?.visibility ?? 'private' },
-      }),
-      'Applying the access gate'
-    );
+    try {
+      expectOk(
+        await ctx.transport.call('updatePublishedPage', {
+          params: { public_id: page.public_id },
+          body: { access_gate: args.access_gate, visibility: gateVisibility },
+        }),
+        'Applying the access gate'
+      );
+    } catch (error) {
+      throw withNote(
+        error,
+        `The new content is already live at ${page.public_id} (visibility ${page.visibility}) without the access ` +
+          'gate from this call. ' +
+          (isConfirmation(error)
+            ? 'Approving applies the gate and the visibility.'
+            : `Not applied: access_gate and visibility ${gateVisibility}. Fix the cause above, then ${applyGate(page.public_id)}.`)
+      );
+    }
   }
 
   const index = files.find(f => f.path === 'index.html');
   const expected = index && 'bytes' in index ? sha256Hex(index.bytes) : !index && detail ? detail.sha256_index : null;
   const verified = await verify(ctx, page.public_id, expected);
   const sent = new Set(files.map(f => f.path));
-  return ok({
+  const result = ok({
     ...pageResult(verified),
     sha256_index: verified.sha256_index,
     verified: true,
     uploaded: files.map(f => f.path),
     kept: (detail?.files ?? []).filter(f => !sent.has(f.path)).map(f => f.path),
   });
+  // The upload route replaces the page's source, so the artifact link does not survive a files republish.
+  const linked = detail?.source.artifact_id;
+  return linked
+    ? addNote(
+        result,
+        `This page is no longer linked to artifact ${linked}: publishing that artifact with artifact_id and this ` +
+          'page is now refused. Republish with files from here on.'
+      )
+    : result;
 }
 
 async function publishFromArtifact(
@@ -206,15 +254,36 @@ async function publishFromArtifact(
   artifactId: string,
   detail: PublishedPageDetail | null
 ) {
+  await assertGateEnforceable(ctx, args, detail);
+  const patch = {
+    ...(args.title !== undefined ? { title: args.title } : {}),
+    ...(args.description !== undefined ? { description: args.description } : {}),
+    ...(args.tags !== undefined ? { tags: args.tags } : {}),
+    ...(args.comment_policy !== undefined ? { comment_policy: args.comment_policy } : {}),
+    ...(detail && args.visibility !== undefined ? { visibility: args.visibility } : {}),
+    ...(detail && args.access_gate ? { access_gate: args.access_gate } : {}),
+  };
+  const pending = Object.keys(patch).join(', ');
+
   let publicId: string;
   if (detail) {
     if (detail.source.artifact_id !== artifactId) {
       throw new StepError(fail('That page was not published from this artifact. Leave page out to publish it anew.'));
     }
-    expectOk(
-      await ctx.transport.call('republishArtifact', { params: { id: artifactId } }),
-      'Republishing the artifact'
-    );
+    try {
+      expectOk(
+        await ctx.transport.call('republishArtifact', { params: { id: artifactId } }),
+        'Republishing the artifact'
+      );
+    } catch (error) {
+      // The confirmation replays the republish only; the settings of this call are not part of it.
+      if (!pending || !isConfirmation(error)) throw error;
+      throw withNote(
+        error,
+        `Approving republishes the content only. Not applied: ${pending}. Once wait_for_job reports done, run ` +
+          `update_live_artifact with page ${detail.public_id} and those settings.`
+      );
+    }
     publicId = detail.public_id;
   } else {
     const res = await ctx.transport.call('publishArtifact', {
@@ -233,19 +302,22 @@ async function publishFromArtifact(
     publicId = (expectOk(res, 'Publishing the artifact').json as { public_id: string }).public_id;
   }
 
-  const patch = {
-    ...(args.title !== undefined ? { title: args.title } : {}),
-    ...(args.description !== undefined ? { description: args.description } : {}),
-    ...(args.tags !== undefined ? { tags: args.tags } : {}),
-    ...(args.comment_policy !== undefined ? { comment_policy: args.comment_policy } : {}),
-    ...(detail && args.visibility !== undefined ? { visibility: args.visibility } : {}),
-    ...(detail && args.access_gate ? { access_gate: args.access_gate } : {}),
-  };
-  if (Object.keys(patch).length) {
-    expectOk(
-      await ctx.transport.call('updatePublishedPage', { params: { public_id: publicId }, body: patch }),
-      'Applying the settings'
-    );
+  if (pending) {
+    try {
+      expectOk(
+        await ctx.transport.call('updatePublishedPage', { params: { public_id: publicId }, body: patch }),
+        'Applying the settings'
+      );
+    } catch (error) {
+      const live = `The artifact's content is already live at ${publicId}. `;
+      throw withNote(
+        error,
+        isConfirmation(error)
+          ? `${live}Approving applies: ${pending}.`
+          : `${live}Not applied: ${pending}. Fix the cause above, then run update_live_artifact with page ` +
+              `${publicId} and those settings.`
+      );
+    }
   }
   const verified = await verify(ctx, publicId, null);
   return ok({ ...pageResult(verified), sha256_index: verified.sha256_index, verified: true, uploaded: [], kept: [] });
@@ -302,10 +374,11 @@ export const publishLiveArtifact = defineTool({
       if (args.files) return publishBundle(ctx, args, detail, decodeFiles(args.files));
       if (args.edits) {
         const d = detail!;
-        if (d.source.artifact_type) {
+        // Pages published before the type was stored carry only the artifact id; they came from an artifact too.
+        if (d.source.artifact_type || d.source.artifact_id) {
           return fail(
-            `This page is rendered from a chat artifact, so its index.html cannot be edited. Republish it with ` +
-              `artifact_id: ${d.source.artifact_id ?? '(the artifact it came from)'} after changing the artifact.`
+            `This page is published from a chat artifact, so its index.html cannot be edited. Change the artifact, ` +
+              `then republish it with artifact_id: ${d.source.artifact_id ?? '(the artifact it came from)'}.`
           );
         }
         return publishBundle(ctx, args, d, await applyEdits(ctx, d, args.edits));

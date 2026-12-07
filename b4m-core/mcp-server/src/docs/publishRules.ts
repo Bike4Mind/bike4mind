@@ -21,12 +21,13 @@ export const PUBLISH_RULES = `# Publishing Live Artifacts
   and the upload pins the current index.html hash (base_sha256_index).
 - If the page changed in the meantime, the publish answers 409. Run the call again to rebuild from the new version.
 - Small changes: publish_live_artifact with edits. Each old_text must occur exactly once in the current file.
-- A page rendered from a chat artifact cannot take edits: change the artifact and republish it with artifact_id.
+- A page published from a chat artifact cannot take edits: change the artifact and republish it with artifact_id.
+  Republishing it with files instead unlinks it from the artifact, so artifact_id no longer republishes it.
 - update_live_artifact with restore_version brings back an earlier index.html.
 
 ## Visibility, gates and confirmation
 - A first publish is private unless you say otherwise. Widen afterwards with update_live_artifact.
-- Your key has an exposure ceiling. A publish, change or share link above it is not applied: the tool answers
+- Your key may have an exposure ceiling. A publish, change or share link above it is not applied: the tool answers
   needs_confirmation with a confirm_url. The page owner opens it and approves; wait_for_job reports the outcome.
 - Every unpublish needs the owner's confirmation.
 - An access gate is enforced only on a public page or through a share link. Set visibility public, create a share

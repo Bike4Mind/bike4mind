@@ -48,6 +48,25 @@ describe('describeFailure', () => {
   });
 });
 
+describe('describeFailure codes and conflicts', () => {
+  it('matches a fix whatever the case of the errorCode', () => {
+    expect(
+      describeFailure(res(422, { error: 'Invalid', errorCode: 'EMBED_REQUIRES_OPEN_PUBLIC' }), 'Finalizing')
+    ).toMatch(/Embed origins need visibility public and no access gate/);
+  });
+  it('gives the retry hint only for a version mismatch, and passes other conflicts through', () => {
+    const lastLink = describeFailure(
+      res(409, { error: 'The last share link of a gated page cannot be revoked', errorCode: 'last_link_gated' }),
+      'Revoking the share link'
+    );
+    expect(lastLink).toBe('Revoking the share link failed: The last share link of a gated page cannot be revoked');
+    expect(describeFailure(res(409, { error: 'Not archived' }), 'Restoring')).not.toMatch(/retry|again/i);
+    expect(describeFailure(res(409, { error: 'Changed', errorCode: 'base_version_mismatch' }), 'X')).toMatch(
+      /Run the call again/
+    );
+  });
+});
+
 describe('resolvePublicId', () => {
   it('passes a public id through and looks a bundle URL up by tier, scope and slug', async () => {
     const dep = fakeDeployment();

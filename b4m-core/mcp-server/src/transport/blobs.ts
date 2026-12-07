@@ -33,8 +33,9 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
  * Resolves `url` against `baseUrl` and refuses it unless its origin is `baseUrl`'s or on `allowedOrigins`, it is
- * https (http only for a local host or `baseUrl` itself) and it carries no credentials. `baseUrl` and `allowedOrigins` come from config, never from tool
- * arguments, so a signed URL a route returns can only point at the deployment or its own storage.
+ * https (http only for a local host or `baseUrl` itself) and it carries no credentials. Callers pass a configured
+ * `baseUrl` (never the request's Host) and `allowedOrigins`, never tool arguments, so a signed URL a route returns
+ * can only point at the deployment or its own storage.
  */
 export function assertBlobHost(url: string, baseUrl: string, allowedOrigins: readonly string[]): URL {
   let parsed: URL;

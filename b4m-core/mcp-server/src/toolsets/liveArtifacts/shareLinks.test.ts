@@ -16,6 +16,31 @@ const manage = async (dep: ReturnType<typeof fakeDeployment>, args: Record<strin
   });
 
 describe('manage_live_artifact_share_link', () => {
+  it('answers a tool error when the list comes back in an unexpected shape', async () => {
+    const dep = fakeDeployment({ 'index.html': 'a' });
+    dep.overrides.listPublishedPageShareLinks = () => ({
+      status: 200,
+      headers: {},
+      json: { data: [{ id: LINK, token: 'SECRET-TOKEN' }], next_cursor: null },
+    });
+    const res = await manage(dep, { action: 'list' });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toMatch(/unexpected shape/);
+    expect(JSON.stringify(res)).not.toContain('SECRET-TOKEN');
+  });
+
+  it('passes the reason a last-link revoke is refused through, without a retry hint', async () => {
+    const dep = fakeDeployment({ 'index.html': 'a' });
+    dep.overrides.revokePublishedPageShareLink = () => ({
+      status: 409,
+      headers: {},
+      json: { error: 'The last share link of a gated, non-public page cannot be revoked' },
+    });
+    const res = await manage(dep, { action: 'revoke', link_id: LINK });
+    expect(textOf(res)).toMatch(/cannot be revoked/);
+    expect(textOf(res)).not.toMatch(/Read the page again/);
+  });
+
   it('lists links with their hint only, never a token or URL, and paginates', async () => {
     const dep = fakeDeployment({ 'index.html': 'a' });
     dep.overrides.listPublishedPageShareLinks = () => ({

@@ -10,7 +10,7 @@ import { z } from 'zod';
 import type { ToolContext } from '../../context';
 import { objectIdSchema } from '../../ids';
 import { fail } from '../../results';
-import { expectOk, StepError } from './shared';
+import { assertSlugFree, expectOk, StepError, transferError } from './shared';
 
 /** Page settings a publish or a staged upload may set. On a republish every omitted one keeps its current value. */
 export const settingsInput = {
@@ -92,9 +92,10 @@ async function callerId(ctx: ToolContext): Promise<string> {
 }
 
 /**
- * The upload body's page fields. A first publish defaults to tier `user`, the caller's scope and `private`. A
- * republish resends every current setting the call does not change, and refuses a different tier, scope or slug,
- * which would publish a second page instead.
+ * The upload body's page fields. A first publish defaults to tier `user`, the caller's scope and `private`, and is
+ * refused on an address the caller already uses. A republish resends every current setting the call does not
+ * change, and refuses a different tier, scope or slug, which would publish a second page instead. Embed origins are
+ * never sent: omitted, finalize keeps the stored list, while resending it fails on a gated or non-public page.
  */
 export async function pageFields(
   ctx: ToolContext,
@@ -115,7 +116,6 @@ export async function pageFields(
       visibility: s.visibility ?? detail.visibility,
       tags: s.tags ?? detail.tags,
       comment_policy: s.comment_policy ?? detail.comment_policy,
-      embed_origins: detail.embed_origins,
     };
   }
   if (!s.title) throw new StepError(fail('title is required on a first publish.'));
@@ -123,9 +123,11 @@ export async function pageFields(
   if (tier !== 'user' && !s.scope_id) throw new StepError(fail(`scope_id is required for a ${tier} page.`));
   const slug = s.slug ?? slugify(s.title);
   if (slug.length < 3) throw new StepError(fail('Could not make a slug from the title. Pass slug.'));
+  const scopeId = s.scope_id ?? (await callerId(ctx));
+  await assertSlugFree(ctx, tier, scopeId, slug);
   return {
     tier,
-    scope_id: s.scope_id ?? (await callerId(ctx)),
+    scope_id: scopeId,
     slug,
     title: s.title,
     ...(s.description !== undefined ? { description: s.description } : {}),
@@ -187,10 +189,16 @@ export async function putFiles(ctx: ToolContext, draft: Draft, files: readonly B
   for (const u of draft.upload_urls) {
     const file = inline.get(u.path);
     if (!file) throw new StepError(fail(`The server asked for ${u.path}, which this call did not send.`));
-    const res = await ctx.blobs.put(u.url, {
-      headers: { ...u.headers, 'Content-Type': file.mimeType },
-      body: file.bytes,
-    });
+    let res;
+    try {
+      res = await ctx.blobs.put(
+        u.url,
+        { headers: { ...u.headers, 'Content-Type': file.mimeType }, body: file.bytes },
+        ctx.signal
+      );
+    } catch (error) {
+      throw transferError(error, `Uploading ${u.path}`);
+    }
     if (res.status < 200 || res.status >= 300) {
       throw new StepError(fail(`Uploading ${u.path} failed with HTTP ${res.status}. Run the call again.`));
     }

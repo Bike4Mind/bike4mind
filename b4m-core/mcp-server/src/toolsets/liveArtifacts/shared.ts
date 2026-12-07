@@ -77,8 +77,8 @@ export function describeFailure(res: TransportResponse, action: string): string 
       if (reason) lines.push(reason);
       break;
     case 409:
-      lines.push(`${action} failed: ${reason ?? 'the page changed since you read it.'}`);
-      if (!code) lines.push('Read the page again and retry.');
+      // A retry hint comes only from FIXES, for the version-mismatch codes; other conflicts keep the server's reason.
+      lines.push(`${action} failed: ${reason ?? 'the request conflicts with the page as it is now.'}`);
       break;
     case 429:
       lines.push(
@@ -101,7 +101,8 @@ export function describeFailure(res: TransportResponse, action: string): string 
     const where = typeof v.file === 'string' ? `${v.file}${typeof v.line === 'number' ? `:${v.line}` : ''}: ` : '';
     lines.push(`- ${where}${String(v.message ?? v.type ?? 'rejected')}`);
   }
-  if (code && FIXES[code]) lines.push(FIXES[code]);
+  const fix = code && FIXES[code.toLowerCase()];
+  if (fix) lines.push(fix);
   return lines.join('\n');
 }
 
@@ -129,11 +130,16 @@ export function expectOk(res: TransportResponse, action: string): TransportRespo
 
 const BUNDLE_SCAN_PAGES = 5;
 
-/** The page's public id. A `/p/u|pj|o/` URL is looked up among the caller's pages by tier, scope and slug. */
-export async function resolvePublicId(ctx: ToolContext, page: string): Promise<string> {
-  const ref = parseLiveArtifactRef(page);
-  if (!ref) throw new StepError(fail('page is not a /p/ URL or public id.'));
-  if (ref.kind === 'publicId') return ref.value;
+/**
+ * The public id of the caller's page at (tier, scope, slug): a string, null when none exists, or 'unknown' when the
+ * caller has more pages than the scan reads (the list route has no slug filter).
+ */
+export async function findPageBySlug(
+  ctx: ToolContext,
+  tier: string,
+  scopeId: string,
+  slug: string
+): Promise<string | null | 'unknown'> {
   let cursor: string | undefined;
   for (let i = 0; i < BUNDLE_SCAN_PAGES; i++) {
     const res = expectOk(
@@ -141,13 +147,55 @@ export async function resolvePublicId(ctx: ToolContext, page: string): Promise<s
       'Finding the page'
     );
     const body = (res.json ?? {}) as { data?: { public_id: string; tier: string; scope_id: string; slug: string }[] };
-    const hit = (body.data ?? []).find(p => p.tier === ref.tier && p.scope_id === ref.scopeId && p.slug === ref.slug);
+    const hit = (body.data ?? []).find(p => p.tier === tier && p.scope_id === scopeId && p.slug === slug);
     if (hit) return hit.public_id;
     cursor = (res.json as { next_cursor?: string | null }).next_cursor ?? undefined;
-    if (!cursor) break;
+    if (!cursor) return null;
   }
+  return 'unknown';
+}
+
+/** The page's public id. A `/p/u|pj|o/` URL is looked up among the caller's pages by tier, scope and slug. */
+export async function resolvePublicId(ctx: ToolContext, page: string): Promise<string> {
+  const ref = parseLiveArtifactRef(page);
+  if (!ref) throw new StepError(fail('page is not a /p/ URL or public id.'));
+  if (ref.kind === 'publicId') return ref.value;
+  const found = await findPageBySlug(ctx, ref.tier, ref.scopeId, ref.slug);
+  if (found && found !== 'unknown') return found;
   throw new StepError(fail('No page of yours has that URL. Pass its public id instead.'));
 }
+
+/**
+ * A first publish must not land on an address the caller already uses: the upload route would replace that page's
+ * files and settings in place, since a republish is told apart only by the slug.
+ */
+export async function assertSlugFree(ctx: ToolContext, tier: string, scopeId: string, slug: string): Promise<void> {
+  const found = await findPageBySlug(ctx, tier, scopeId, slug);
+  if (found === null) return;
+  throw new StepError(
+    fail(
+      found === 'unknown'
+        ? `Could not check whether the address ${slug} is free (you have too many pages to scan). Pass the page you ` +
+            'mean as page to republish it, or pass a slug you know is unused.'
+        : `A page of yours already has the address ${slug} (public id ${found}). Pass it as page to republish it, ` +
+            'or choose another slug.'
+    )
+  );
+}
+
+/** Appends `note` to an answer, in its text and (when it has one) its structured body. */
+export const addNote = (r: CallToolResult, note: string): CallToolResult => ({
+  ...r,
+  ...(r.structuredContent ? { structuredContent: { ...r.structuredContent, note } } : {}),
+  content: [...r.content, { type: 'text', text: note }],
+});
+
+/** `addNote` on a failed step's answer; anything else passes through unchanged. */
+export const withNote = (error: unknown, note: string): unknown =>
+  error instanceof StepError ? new StepError(addNote(error.result, note)) : error;
+
+export const isConfirmation = (error: unknown): boolean =>
+  error instanceof StepError && error.result.structuredContent?.status === 'needs_confirmation';
 
 export async function getDetail(ctx: ToolContext, publicId: string): Promise<PublishedPageDetail> {
   const res = expectOk(
@@ -157,6 +205,19 @@ export async function getDetail(ctx: ToolContext, publicId: string): Promise<Pub
   return res.json as PublishedPageDetail;
 }
 
+/** A blob transfer's own failure (host refused, size cap, timeout) as a tool error naming the step. */
+export function transferError(error: unknown, step: string): StepError {
+  if (error instanceof StepError) return error;
+  const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+  return new StepError(
+    fail(
+      timedOut
+        ? `${step} ran out of time. Run the call again, or use stage_live_artifact_upload for a large bundle.`
+        : `${step} failed: ${error instanceof Error ? error.message : String(error)}`
+    )
+  );
+}
+
 /** One file of the current version: the route answers 303 to a signed URL, fetched through `ctx.blobs`. */
 export async function readFile(ctx: ToolContext, publicId: string, path: string): Promise<Uint8Array> {
   const res = await ctx.transport.call('downloadPublishedPageFile', {
@@ -164,7 +225,12 @@ export async function readFile(ctx: ToolContext, publicId: string, path: string)
     query: { path },
   });
   if (res.redirect) {
-    const got = await ctx.blobs.get(res.redirect);
+    let got;
+    try {
+      got = await ctx.blobs.get(res.redirect, ctx.signal);
+    } catch (error) {
+      throw transferError(error, `Downloading ${path}`);
+    }
     if (got.status !== 200) throw new StepError(fail(`Downloading ${path} failed with HTTP ${got.status}.`));
     return got.bytes;
   }
