@@ -19,7 +19,7 @@ export const SNAPSHOT_KEY_PREFIX = 'data/v1/';
 const JSON_CONTENT_TYPE = 'application/json; charset=utf-8';
 const STALE_IF_ERROR = 'stale-if-error=86400';
 
-const CONTENT_TYPE: Record<PublicFileKind, string> = {
+export const CONTENT_TYPE: Record<PublicFileKind, string> = {
   summary: JSON_CONTENT_TYPE,
   statusJson: JSON_CONTENT_TYPE,
   incidents: JSON_CONTENT_TYPE,
@@ -28,6 +28,8 @@ const CONTENT_TYPE: Record<PublicFileKind, string> = {
   uptime: JSON_CONTENT_TYPE,
   ecosystemIndex: JSON_CONTENT_TYPE,
   ecosystemProduct: JSON_CONTENT_TYPE,
+  feedAtom: 'application/atom+xml; charset=utf-8',
+  feedRss: 'application/rss+xml; charset=utf-8',
 };
 
 export const CACHE_CONTROL: Record<PublicFileKind, string> = {
@@ -39,6 +41,8 @@ export const CACHE_CONTROL: Record<PublicFileKind, string> = {
   uptime: `public, max-age=60, ${STALE_IF_ERROR}`,
   ecosystemIndex: `public, max-age=60, ${STALE_IF_ERROR}`,
   ecosystemProduct: `public, max-age=60, ${STALE_IF_ERROR}`,
+  feedAtom: `public, max-age=60, ${STALE_IF_ERROR}`,
+  feedRss: `public, max-age=60, ${STALE_IF_ERROR}`,
 };
 
 /** Lower writes first, so the summary and status files never point at objects not yet written. */
@@ -49,9 +53,12 @@ const WRITE_RANK: Record<PublicFileKind, number> = {
   incident: 0,
   archive: 1,
   incidents: 2,
-  uptime: 3,
-  summary: 4,
-  statusJson: 5,
+  // Feed entries link to incident pages, which read the per-incident files written above.
+  feedAtom: 3,
+  feedRss: 3,
+  uptime: 4,
+  summary: 5,
+  statusJson: 6,
 };
 
 const KEY_PATTERN: Record<PublicFileKind, RegExp> = {
@@ -63,6 +70,8 @@ const KEY_PATTERN: Record<PublicFileKind, RegExp> = {
   uptime: /^uptime\.json$/,
   ecosystemIndex: /^ecosystem\/index\.json$/,
   ecosystemProduct: new RegExp(`^ecosystem/products/${PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '')}\\.json$`),
+  feedAtom: /^feed\.atom$/,
+  feedRss: /^feed\.rss$/,
 };
 
 export class PublishKeyRefusedError extends Error {
