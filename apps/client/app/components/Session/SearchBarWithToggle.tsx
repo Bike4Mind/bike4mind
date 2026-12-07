@@ -75,6 +75,7 @@ const SearchBarWithToggle: FC<SearchBarWithToggleProps> = ({
       {/* Search Icon */}
       <IconButton
         data-testid="search-toggle-btn"
+        aria-label={placeHolder}
         onClick={handleSearchClick}
         variant="plain"
         color="neutral"
@@ -105,6 +106,7 @@ const SearchBarWithToggle: FC<SearchBarWithToggleProps> = ({
         value={inputValue}
         onChange={onChange}
         placeholder={placeHolder}
+        slotProps={{ input: { 'aria-label': placeHolder } }}
         sx={theme => ({
           position: 'absolute',
           top: '50%',
@@ -130,6 +132,7 @@ const SearchBarWithToggle: FC<SearchBarWithToggleProps> = ({
       {/* Clear Icon */}
       <IconButton
         data-testid="search-clear-btn"
+        aria-label="Clear search"
         onClick={handleClear}
         variant="plain"
         color="neutral"

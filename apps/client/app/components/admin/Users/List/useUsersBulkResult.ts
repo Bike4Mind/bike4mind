@@ -6,12 +6,25 @@ import { useAdminUsersBulkUndo } from './useAdminUsersBulk';
 const plural = (count: number) => `${count.toLocaleString()} ${count === 1 ? 'user' : 'users'}`;
 const domainList = (domains: readonly string[]) => domains.join(', ');
 
+const SHOWN_FAILURE_REASONS = 2;
+
+/** Distinct server reasons, so an admin learns why rows were refused (e.g. a grant cap) without opening each profile. */
+const failureReasons = (failed: AdminUsersBulkResult['failed']) => {
+  const reasons = [...new Set(failed.map(({ error }) => error))];
+  const hidden = reasons.length - SHOWN_FAILURE_REASONS;
+  const shown = reasons.slice(0, SHOWN_FAILURE_REASONS).join(' ');
+  return hidden > 0 ? `${shown} (+${hidden.toLocaleString()} more)` : shown;
+};
+
 /** Shows the same outcome and recovery for direct and approved bulk actions. */
 export function useUsersBulkResult() {
   const showUndoToast = useUndoToast();
   const undo = useAdminUsersBulkUndo();
   return (result: AdminUsersBulkResult, done = 'Updated') => {
-    if (result.failed.length > 0) toast.warning(`${result.failed.length.toLocaleString()} users could not be changed.`);
+    if (result.failed.length > 0)
+      toast.warning(`${plural(result.failed.length)} could not be changed.`, {
+        description: failureReasons(result.failed),
+      });
     if (result.partial)
       toast.warning(
         `Stopped after ${plural(result.applied)}; ${plural(result.remaining)} not changed. Run it again for the rest.`

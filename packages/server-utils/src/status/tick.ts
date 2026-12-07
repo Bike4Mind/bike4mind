@@ -14,10 +14,12 @@ import {
 } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
 import { runAutoDrafts, type AutoDraftNotifier } from './autoDraft';
+import { reconcileBreakGlass, type BreakGlassSource } from './breakglass/reconcile';
 import { syncCatalog } from './catalogSync';
 import { statusSiteConfigured, statusTickMode } from './config';
 import { isVendorProbe } from './componentState';
 import { claimDirtyDays, planRollupDays, settleDirtyDays, type RollupPlan } from './dirtyDays';
+import { loadListedProducts, productIntervalEntries } from './ecosystem';
 import {
   collectStatusDefinitions,
   type CollectedStatusDefinitions,
@@ -70,6 +72,8 @@ export interface TickDeps {
   notify?: AutoDraftNotifier | null;
   /** Replaces the environment's publishers. */
   publishers?: readonly StatusPublisher[];
+  /** Replaces the environment's break-glass source; null skips reconcile. */
+  breakGlassSource?: BreakGlassSource | null;
   /** Replaces the catalog derived from the environment. */
   catalog?: CollectedStatusDefinitions;
   tickMode?: TickMode;
@@ -161,6 +165,22 @@ interface ProbePhaseOutcome {
   components: StatusComponentDoc[];
 }
 
+/** A reconcile failure is logged and surfaced as a publish warning; it never blocks the publish. */
+async function reconcileBreakGlassSafely(
+  source: BreakGlassSource | null,
+  linkHosts: readonly string[],
+  now: Date
+): Promise<string[]> {
+  if (!source) return [];
+  try {
+    await reconcileBreakGlass({ source, now, linkHosts: [...linkHosts] });
+    return [];
+  } catch (error) {
+    Logger.error('[status] break-glass reconcile failed', { errorClass: errorClass(error) });
+    return ['breakglass_reconcile_failed'];
+  }
+}
+
 export async function runStatusTick(input: TickInput, deps: TickDeps = {}): Promise<TickResult> {
   const environment = deps.environment ?? (await import('./environment')).createStatusEnvironment();
   const settings = await environment.settings();
@@ -224,12 +244,21 @@ export async function runStatusTick(input: TickInput, deps: TickDeps = {}): Prom
       publishError = 'busy';
     } else {
       try {
-        const result = await publishSnapshotInLease({
-          clock,
-          publishers: deps.publishers ?? environment.publishers(),
-          page,
-          probes: phase.probes,
-        });
+        // Before the build, so the incidents it applies and the bumped breakglassAppliedSeq ship in this publish.
+        const breakGlassWarnings = await reconcileBreakGlassSafely(
+          deps.breakGlassSource !== undefined ? deps.breakGlassSource : environment.breakGlassSource(),
+          page.linkHosts,
+          clock()
+        );
+        const result = await publishSnapshotInLease(
+          {
+            clock,
+            publishers: deps.publishers ?? environment.publishers(),
+            page,
+            probes: phase.probes,
+          },
+          { warnings: breakGlassWarnings }
+        );
         published = true;
         seq = result.seq;
         await emit(deps.metrics, [publishSucceededMetric()]);
@@ -342,6 +371,7 @@ async function runProbePhase(args: {
     agentQueue: probeEnv.agentQueue,
     realtimeAlarms: probeEnv.realtimeAlarms,
     sites: probeEnv.sites,
+    oidcDiscoveryUrl: probeEnv.oidcDiscoveryUrl,
   };
 
   const timeoutMs = Math.min(PROBE_TIMEOUT_MS, deadline - clock().getTime());
@@ -438,12 +468,19 @@ async function runProbePhase(args: {
   const now = finishedAt;
   const overrides = await overridesInForce(now);
   const runtimes = buildComponentRuntimes({ components, probes: catalog.probes, states, overrides, now });
+  const products = await loadListedProducts().catch(error => {
+    warnings.push(`ecosystem_history_skipped:${errorClass(error)}`);
+    return [];
+  });
   await recordComponentIntervals(
-    runtimes.map(runtime => ({
-      componentKey: runtime.component.key,
-      monitoring: runtime.component.monitoring,
-      state: runtime.automaticState,
-    })),
+    [
+      ...runtimes.map(runtime => ({
+        componentKey: runtime.component.key,
+        monitoring: runtime.component.monitoring,
+        state: runtime.automaticState,
+      })),
+      ...productIntervalEntries(products, runtimes),
+    ],
     now
   );
 

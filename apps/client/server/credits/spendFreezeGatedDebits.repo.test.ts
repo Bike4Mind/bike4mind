@@ -54,6 +54,9 @@ const SITES: Record<string, Array<[call: string, why: string]>> = {
   'apps/client/pages/api/v1/sessions/semantic-search.ts': [
     ['assertOwnerHasCredits(', 'gated-by assertSpendNotFrozen earlier in the route'],
   ],
+  'apps/client/server/admin/creditGrants/selfCreditAdjustment.ts': [
+    ['incrementCredits(id, credits', 'approved admin credit grant (adds credits)'],
+  ],
   'apps/client/server/agents/authoring/generateAgentAvatar.ts': [['reserveRequestCredits(', VIA_RESERVE]],
   'apps/client/server/agents/createAgent.ts': [['subtractCredits(', TRANSFER]],
   'apps/client/server/agents/deleteAgent.ts': [['subtractCredits(', TRANSFER]],

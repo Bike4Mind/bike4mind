@@ -134,12 +134,20 @@ final class AppServices {
       return PendingActionClient(baseURL: auth.environment.baseURL, tokens: auth)
     }
     pendingActions = pendingActionAPI
-    let voiceAPI = ForwardingVoiceAPI { VoiceClient(baseURL: auth.environment.baseURL, tokens: auth) }
+    let voiceAPI = ForwardingVoiceAPI {
+      #if DEBUG
+        if FixtureServices.isEnabled { return FixtureServices.voiceAPI }
+      #endif
+      return VoiceClient(baseURL: auth.environment.baseURL, tokens: auth)
+    }
     self.voiceAPI = voiceAPI
     voiceCatalog = VoiceCatalogModel(
       wire: voiceAPI,
       store: UserDefaultsVoiceSelectionStore()
     ) {
+      #if DEBUG
+        if FixtureServices.isEnabled { return VoiceAccount(userID: "fixture", baseURL: auth.environment.baseURL) }
+      #endif
       guard let userID = await auth.userID() else { return nil }
       return VoiceAccount(userID: userID, baseURL: auth.environment.baseURL)
     }

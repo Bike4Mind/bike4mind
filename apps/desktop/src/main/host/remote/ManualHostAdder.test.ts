@@ -5,18 +5,28 @@ import type { ManualSshTarget, SshHostRoute } from '@shared/sshTarget';
 import { sha256Fingerprint, type CapturedHostKey, type HostKeyCapture } from './hostKeys/hostKeyCapture';
 import { HostKeyUnavailableError } from './hostKeys/hostKeyInspector';
 import { HostInstallError, HostInstaller } from './install/HostInstaller';
-import { installBlocker, type HostProbe } from './install/hostProbe';
+import { installBlocker, type RemoteHostProbe } from './install/hostProbe';
 import { ManualHostAdder, ManualHostInputError, type ManualHostAdderOptions } from './ManualHostAdder';
 import type { PrepareHost } from './SshHostDirectory';
 
-const PROBE: HostProbe = {
+const PROBE: RemoteHostProbe = {
   os: 'Linux',
   arch: 'x86_64',
-  hasTar: true,
-  node: { path: '/usr/bin/node', version: 'v24.1.0', major: 24 },
+  tools: { tar: true, gzip: true, sha: 'sha256sum' },
+  libc: 'glibc',
+  freeKb: 1024 * 1024,
+  runtimes: [],
+  launcherNode: { kind: 'absent' },
   installedVersions: [],
   launcher: { state: 'absent' },
   daemon: { state: 'none' },
+};
+
+/** Adding a host only probes it, so no runtime is ever asked for. */
+const UNUSED_RUNTIME = {
+  ensure: async () => {
+    throw new Error('Adding a host installs nothing');
+  },
 };
 
 const TARGET: ManualSshTarget = { host: 'example-host', user: 'dev', port: 2222 };
@@ -119,7 +129,7 @@ describe('ManualHostAdder', () => {
   );
 
   it('refuses a second add while one is testing', async () => {
-    const { adder } = setUp({ probe: () => new Promise<HostProbe>(() => undefined) });
+    const { adder } = setUp({ probe: () => new Promise<RemoteHostProbe>(() => undefined) });
     await adder.add('example-host');
     await expect(adder.add('other-host')).rejects.toThrow('Another machine is being added');
   });
@@ -265,23 +275,23 @@ describe('ManualHostAdder', () => {
       expect(directory.addManual).not.toHaveBeenCalled();
     });
 
-    it('refuses a machine whose Node.js is too old', async () => {
-      const old: HostProbe = { ...PROBE, node: { path: '/usr/bin/node', version: 'v16.0.0', major: 16 } };
-      const { adder, directory, settled } = setUp({ probe: async () => old });
+    it('refuses a machine whose Linux uses musl', async () => {
+      const musl: RemoteHostProbe = { ...PROBE, libc: 'musl' };
+      const { adder, directory, settled } = setUp({ probe: async () => musl });
       await adder.add('example-host');
       await settled();
-      expect(adder.snapshot()).toMatchObject({ status: 'failed', failure: { kind: 'nodeTooOld' } });
+      expect(adder.snapshot()).toMatchObject({ status: 'failed', failure: { kind: 'unsupportedLibc' } });
       expect(directory.addManual).not.toHaveBeenCalled();
     });
   });
 
   it('cancel stops the test, returns to idle, and a late answer changes nothing', async () => {
-    let answer: (probe: HostProbe) => void = () => undefined;
+    let answer: (probe: RemoteHostProbe) => void = () => undefined;
     let signal: AbortSignal | undefined;
     const { adder, directory, states } = setUp({
       probe: (_destination, options) => {
         signal = options.signal;
-        return new Promise<HostProbe>(resolve => {
+        return new Promise<RemoteHostProbe>(resolve => {
           answer = resolve;
         });
       },
@@ -315,10 +325,10 @@ describe('ManualHostAdder', () => {
   });
 
   it('a window that subscribes after the test finished reads the real outcome', async () => {
-    let answer: (probe: HostProbe) => void = () => undefined;
+    let answer: (probe: RemoteHostProbe) => void = () => undefined;
     const { adder, probe, settled } = setUp({
       probe: () =>
-        new Promise<HostProbe>(resolve => {
+        new Promise<RemoteHostProbe>(resolve => {
           answer = resolve;
         }),
     });
@@ -342,6 +352,7 @@ describe('ManualHostAdder', () => {
 describe('ManualHostAdder with the installer and a fake ssh', () => {
   const fakeSsh = (stderr: string, exitCode = 255, delayMs = 0) =>
     new HostInstaller({
+      runtime: UNUSED_RUNTIME,
       scriptSpec: async () => ({
         command: process.execPath,
         args: [
@@ -388,7 +399,7 @@ describe('ManualHostAdder with the installer and a fake ssh', () => {
       fingerprint: sha256Fingerprint(PUBLIC_KEY),
       knownHostsLine: `[example-host]:2222 ssh-ed25519 ${PUBLIC_KEY}`,
     };
-    const unknownKeyProbe = async (): Promise<HostProbe> => {
+    const unknownKeyProbe = async (): Promise<RemoteHostProbe> => {
       throw new HostInstallError({ kind: 'sshFailed', detail: 'ssh exited with code 255', stderrTail: UNKNOWN });
     };
 
@@ -554,6 +565,7 @@ describe('ManualHostAdder with the installer and a fake ssh', () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>(resolve => (release = resolve));
     const installer = new HostInstaller({
+      runtime: UNUSED_RUNTIME,
       scriptSpec: async () => {
         await gate;
         return {

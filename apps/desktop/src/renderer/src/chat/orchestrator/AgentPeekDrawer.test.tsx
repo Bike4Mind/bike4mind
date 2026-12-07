@@ -183,7 +183,7 @@ describe('AgentPeekDrawer', () => {
     // The full conversation, not only the last three messages.
     for (const message of ['message 1', 'message 2', 'message 4']) expect(context.textContent).toContain(message);
     expect(query('orchestrator-peek-context-toggle')).toBeNull();
-    for (const action of ['reply-input', 'send-btn', 'open-btn', 'actions-menu-btn', 'close-btn']) {
+    for (const action of ['reply-input', 'send-btn', 'open-btn', 'actions-menu-btn', 'header']) {
       expect(context.contains(el(`orchestrator-peek-${action}`)), action).toBe(false);
     }
     const style = getComputedStyle(el('orchestrator-peek-drawer'));
@@ -195,7 +195,70 @@ describe('AgentPeekDrawer', () => {
     const drawer = el('orchestrator-peek-drawer');
     expect(drawer.getAttribute('role')).toBe('region');
     expect(drawer.getAttribute('aria-label')).toMatch(/^Agent details: /);
-    expect(el('orchestrator-peek-close-btn').getAttribute('aria-label')).toBe('Close agent details');
+    expect(query('orchestrator-peek-close-btn'), 'closed by Escape or a click outside, not a button').toBeNull();
+  });
+
+  it('gives the title its own row, with the full title on hover, and the status chips beneath it', async () => {
+    const title = 'Status of the very long agent task title that cannot fit beside its chips';
+    await renderDrawer(agentFixture('a1', 'working', { title }));
+    const header = el('orchestrator-peek-header');
+    const titleEl = el('orchestrator-peek-title');
+    expect(header.firstElementChild).toBe(titleEl);
+    expect(titleEl.textContent).toBe(title);
+    expect(titleEl.getAttribute('title')).toBe(title);
+    const statusRow = el('orchestrator-peek-status-row');
+    expect(header.lastElementChild).toBe(statusRow);
+    expect(statusRow.contains(titleEl)).toBe(false);
+    expect(statusRow.textContent).not.toBe('');
+  });
+
+  it('folds the injected task preamble and clamps a long prompt behind Show more', async () => {
+    const preamble = '[You are running in a git worktree made for this task: /wt/x, on a new\nbranch b cut from main.]';
+    const task = Array.from({ length: 12 }, (_, index) => `Line ${index} of the task`).join('\n');
+    chat.getSession.mockResolvedValue(
+      sessionWithMessages({ role: 'user', content: `${preamble}\n\n${task}` }, { content: 'on it' })
+    );
+    await renderDrawer(agentFixture('a1'));
+    expect(el('chat-message-user-text').textContent).toBe(task);
+    expect(query('chat-message-user-preamble')).toBeNull();
+    await act(async () => el('chat-message-user-preamble-toggle').click());
+    expect(el('chat-message-user-preamble').textContent).toBe(preamble);
+
+    const more = el('chat-message-user-more-btn');
+    expect(more.textContent).toBe('Show more');
+    expect(getComputedStyle(el('chat-message-user-text')).overflow).toBe('hidden');
+    await act(async () => more.click());
+    expect(el('chat-message-user-more-btn').textContent).toBe('Show less');
+    expect(getComputedStyle(el('chat-message-user-text')).overflow).not.toBe('hidden');
+  });
+
+  it('leaves a short prompt whole, with no toggles', async () => {
+    chat.getSession.mockResolvedValue(sessionWithMessages({ role: 'user', content: 'go' }));
+    await renderDrawer(agentFixture('a1'));
+    expect(el('chat-message-user-text').textContent).toBe('go');
+    expect(query('chat-message-user-more-btn')).toBeNull();
+    expect(query('chat-message-user-preamble-toggle')).toBeNull();
+  });
+
+  it('opens on the newest message and follows new ones, until the reader scrolls up', async () => {
+    let height = 900;
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => height);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
+    await renderDrawer(agentFixture('a1'));
+    const thread = el('chat-thread');
+    expect(thread.scrollTop).toBe(900);
+
+    height = 1200;
+    chat.getSession.mockResolvedValue(sessionWith('message 1', 'message 2', 'message 3', 'message 4', 'message 5'));
+    await renderDrawer(agentFixture('a1', 'working', { updatedAt: '2026-10-02T00:00:00.000Z' }));
+    expect(thread.scrollTop).toBe(1200);
+
+    thread.scrollTop = 100;
+    await act(async () => thread.dispatchEvent(new Event('scroll')));
+    height = 1500;
+    chat.getSession.mockResolvedValue(sessionWith('message 1', 'message 2', 'message 3', 'message 4', 'm5', 'm6'));
+    await renderDrawer(agentFixture('a1', 'working', { updatedAt: '2026-10-03T00:00:00.000Z' }));
+    expect(thread.scrollTop, 'a reader who scrolled up stays put').toBe(100);
   });
 
   it('refetches when the agent updatedAt changes, ignoring a fetch that resolves after the newer one', async () => {
@@ -529,16 +592,26 @@ describe('structured task actions in the conversation drawer', () => {
     });
     await renderDrawer(agentFixture('a1', 'done', { workerTask }));
     expect(query('agent-task-panel')).toBeNull();
+    expect(el('orchestrator-peek-status-row').contains(el('orchestrator-peek-task-toggle'))).toBe(true);
+    expect(el('orchestrator-peek-task-controls').hidden).toBe(true);
     expect(el('orchestrator-peek-task-toggle').getAttribute('aria-expanded')).toBe('false');
     await openTaskControls();
     expect(el('orchestrator-peek-task-toggle').getAttribute('aria-controls')).toBe(
       el('orchestrator-peek-task-controls').id
     );
+    expect(el('orchestrator-peek-task-controls').hidden).toBe(false);
+    expect(el('orchestrator-peek-task-toggle').getAttribute('data-open')).toBe('true');
+    expect(el('orchestrator-peek-task-controls').contains(el('agent-task-details'))).toBe(true);
+    expect(el('orchestrator-peek-task-controls').querySelector('details')).toBeNull();
     expect(el('orchestrator-peek-conversation').textContent).toContain('message 1');
     expect(el('orchestrator-peek-task-controls').contains(el('orchestrator-peek-reply-input'))).toBe(false);
     await typeInto(taskNote(), 'Reviewed evidence');
     await openTaskControls();
     expect(el('orchestrator-peek-task-controls').hidden).toBe(true);
+    await openTaskControls();
+    await act(async () => el('orchestrator-peek-task-collapse').click());
+    expect(el('orchestrator-peek-task-controls').hidden).toBe(true);
+    expect(el('orchestrator-peek-task-toggle').getAttribute('aria-expanded')).toBe('false');
     await openTaskControls();
     expect(taskNote().value).toBe('Reviewed evidence');
     await act(async () => el('agent-task-accept-btn').click());

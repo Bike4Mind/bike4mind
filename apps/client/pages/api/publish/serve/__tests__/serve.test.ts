@@ -2509,11 +2509,18 @@ describe('GET /api/publish/serve - embed allowlist', () => {
     // Report moves INTO the bar, so the floating Report anchor is gone.
     expect(data).toContain('class="b4m-bar-report"');
     expect(data).not.toContain('<a class="b4m-report"');
+    // Phones fold Report/Save actions into a no-JS checkbox menu.
+    expect(data).toContain('<input type="checkbox" id="b4m-more"');
+    expect(data).toContain('<label for="b4m-more" class="b4m-bar-more" aria-label="More actions">');
+    const menu = data.match(/<span class="b4m-bar-menu">[\s\S]*?<\/span>/)?.[0] ?? '';
+    expect(menu).toContain('class="b4m-bar-print"');
+    expect(menu).toContain('class="b4m-bar-report"');
+    expect(menu).not.toContain('b4m-bar-cta');
     // Chrome still present (version switcher), lifted above the bar.
     expect(data).toContain('<div class="b4m-ver">');
     // Fork default (no NEXT_PUBLIC_SHARE_BUILTIN_LOGO): text wordmark, no logo, no (R).
     // Assert on the ELEMENTS - the CSS rules for these classes always ship in <style>.
-    expect(data).toContain('Built with <strong>');
+    expect(data).toContain('Built with </span><strong>');
     expect(data).not.toContain('<span class="b4m-bar-logo">');
     expect(data).not.toContain('<span class="b4m-reg">');
   });
@@ -3120,6 +3127,7 @@ describe('GET /api/publish/serve - export affordances on the viewer surfaces (is
 
     const data = res._getData() as string;
     expect(data).toContain('class="b4m-bar-export"');
+    expect(data).toMatch(/<span class="b4m-bar-menu">[\s\S]*class="b4m-bar-export"[\s\S]*<\/span>/);
     expect(data).toContain('href="/p/u/scope123/my-slug?export=html" download');
   });
 
@@ -3225,6 +3233,8 @@ describe('GET /api/publish/serve - Save as PDF', () => {
     // Assert on the ELEMENTS - the CSS rules for these classes always ship in <style>.
     expect(data).not.toContain('<button class="b4m-bar-print"');
     expect(data).not.toContain('<button class="b4m-print"');
+    expect(data).not.toContain('<input type="checkbox" id="b4m-more"');
+    expect(data).not.toContain('<span class="b4m-bar-menu">');
     expect(data).not.toContain('/api/publish/widget');
   });
 
