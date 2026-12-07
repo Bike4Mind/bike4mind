@@ -177,11 +177,10 @@ const LocationMapInReply: FC<{ content: string }> = ({ content }) => {
   return <LocationMap content={content} placesById={placesById} replyComplete={replyComplete} />;
 };
 
-// Markdown `code` component: handles inline artifacts in code blocks. Takes no arguments -
-// HighlightedCode resolves the syntax theme from a hook of its own, so this stays a plain
-// render helper with nothing to close over.
-// viewerAvailable: whether the host renders the side-panel viewer (ArtifactViewerContext). Without
-// one, the chess and Mermaid blocks show their content without offering to open it there.
+// Markdown `code` component: handles inline artifacts in code blocks. HighlightedCode resolves
+// the syntax theme from a hook of its own, so the only input is viewerAvailable: whether the host
+// renders the side-panel viewer (ArtifactViewerContext). Without one, the chess and Mermaid blocks
+// show their content without offering to open it there.
 export const createCodeComponent = ({ viewerAvailable = true }: { viewerAvailable?: boolean } = {}) => {
   const code = ({ node, className, children, ref, ...props }: ComponentProps<'code'> & ExtraProps) => {
     const match = /language-(\w+)/.exec(className || '');
