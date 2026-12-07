@@ -18,6 +18,7 @@ const {
   mockVerifyVoiceSessionToken,
   mockFindDuplicateQuests,
   mockUserFindById,
+  mockQuestFindById,
   mockGetSettingsMap,
   mockInvoke,
   mockProcess,
@@ -30,6 +31,7 @@ const {
   mockVerifyVoiceSessionToken: vi.fn(),
   mockFindDuplicateQuests: vi.fn(),
   mockUserFindById: vi.fn(),
+  mockQuestFindById: vi.fn(),
   mockGetSettingsMap: vi.fn(),
   mockInvoke: vi.fn(),
   mockProcess: vi.fn(),
@@ -90,6 +92,7 @@ vi.mock('@bike4mind/database', () => ({
   questRepository: {
     findAllBySessionIdAndGreaterThanOrEqualToTimestamp: (...args: unknown[]) => mockFindDuplicateQuests(...args),
     markStopped: vi.fn().mockResolvedValue(undefined),
+    findById: (...args: unknown[]) => mockQuestFindById(...args),
   },
   userRepository: {
     findById: (...args: unknown[]) => mockUserFindById(...args),
@@ -183,6 +186,7 @@ function primeSuccessfulTurn() {
   mockFindDuplicateQuests.mockResolvedValue([]);
   mockRecordVoiceActivity.mockResolvedValue(true);
   mockUserFindById.mockResolvedValue({ id: 'user-1' });
+  mockQuestFindById.mockResolvedValue(null);
   mockGetSettingsMap.mockResolvedValue({});
   mockInvoke.mockResolvedValue({ id: 'quest-1', replies: [], reply: '' });
   mockProcess.mockResolvedValue(undefined);
@@ -706,5 +710,29 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - pipeline failure loggi
       '[voice-v2/llm-proxy] full pipeline failed'
     );
     expect(req.logger.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/voice/v2/llm-proxy/chat/completions - turn timings', () => {
+  beforeEach(primeSuccessfulTurn);
+
+  it("logs the turn's arrival time and the input tokens the model was sent", async () => {
+    mockQuestFindById.mockResolvedValue({
+      promptMeta: { tokenUsage: { inputTokens: 5200, cacheReadInputTokens: 4096 } },
+    });
+    const req = makeReq();
+
+    await handler(req as never, makeRes() as never);
+
+    expect(mockQuestFindById).toHaveBeenCalledWith('quest-1');
+    expect(req.logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        questId: 'quest-1',
+        arrivedAt: expect.any(Number),
+        inputTokens: 5200,
+        cacheReadInputTokens: 4096,
+      }),
+      '[voice-v2/llm-proxy] turn timings'
+    );
   });
 });

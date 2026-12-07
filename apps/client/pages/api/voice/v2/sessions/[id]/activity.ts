@@ -31,6 +31,10 @@ const metricsSchema = z.object({
   p95Ms: z.number().min(0).max(60_000).nullable(),
   connectMs: z.number().min(0).max(600_000).nullable(),
   conversationId: z.string().max(128).nullable(),
+  recentTurns: z
+    .array(z.object({ speechEndAt: z.number(), audioAt: z.number() }))
+    .max(10)
+    .optional(),
 });
 
 // Same scope as the end endpoint, so an API-key caller that starts and ends calls can report them too.

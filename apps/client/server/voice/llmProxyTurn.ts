@@ -288,6 +288,8 @@ export type VoiceTurnResponse = ServerResponse & {
  */
 export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requestId }: VoiceLlmProxyTurnInput) {
   const timer = createTurnTimer();
+  // Wall clock, so a turn can be lined up with the client's call latency marks.
+  const arrivedAt = Date.now();
   const body = rawBody as OpenAIChatRequest & {
     elevenlabs_extra_body?: { b4m_session?: unknown };
   };
@@ -518,10 +520,33 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
     settled = true;
     cancelInitialBuffer();
     timer.mark('done');
+    // Read after the reply has ended, so the lookup never holds up the caller.
+    const usage = questId ? await readTokenUsage(questId) : undefined;
     // One line per turn: the source for per-stage p50/p95 in log queries.
     logger.info(
-      { sessionId: sessionCtx.sessionId, questId, model, outcome, replyChars: sent.length, timings: timer.timings() },
+      {
+        sessionId: sessionCtx.sessionId,
+        questId,
+        model,
+        outcome,
+        replyChars: sent.length,
+        arrivedAt,
+        inputTokens: usage?.inputTokens,
+        cacheReadInputTokens: usage?.cacheReadInputTokens,
+        timings: timer.timings(),
+      },
       '[voice-v2/llm-proxy] turn timings'
     );
+  }
+}
+
+async function readTokenUsage(
+  questId: string
+): Promise<{ inputTokens?: number; cacheReadInputTokens?: number } | undefined> {
+  try {
+    const quest = await questRepository.findById(questId);
+    return quest?.promptMeta?.tokenUsage;
+  } catch {
+    return undefined;
   }
 }

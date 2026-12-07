@@ -62,4 +62,10 @@ describe('createVoiceLatencyTracker', () => {
     tracker.connected();
     expect(tracker.summary()).toMatchObject({ connectMs: 1800, conversationId: 'conv_1' });
   });
+
+  it('keeps the wall-clock marks of recent turns, to line up with the proxy log', () => {
+    const { tracker, turn } = setup();
+    turn(1000, 3200);
+    expect(tracker.summary().recentTurns).toEqual([{ speechEndAt: 1000, audioAt: 3200 }]);
+  });
 });
