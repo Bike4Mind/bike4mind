@@ -142,7 +142,7 @@ describe('installed-app erasure', () => {
     const hook = BEFORE_ERASURE_HOOKS.purgeUserInstalledAppFiles;
     expect(hook).toBeDefined();
     await hook!(ME);
-    await new SubjectErasureExecutor({ userId: ME, email: 'me@example.com' }, async () => {}, registry).run();
+    await new SubjectErasureExecutor({ userId: ME, emails: ['me@example.com'] }, async () => {}, registry).run();
 
     expect(await InstalledAppModel.countDocuments({ owner_id: ME })).toBe(0);
     expect(await InstalledAppBundleModel.countDocuments({ owner_id: ME })).toBe(0);
