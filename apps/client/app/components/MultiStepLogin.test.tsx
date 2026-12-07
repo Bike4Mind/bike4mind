@@ -953,6 +953,27 @@ describe('MultiStepLogin - email step guidance and code-request errors', () => {
     }
   });
 
+  it('renders Back to email and Resend code as keyboard-operable buttons on the code step', async () => {
+    const user = userEvent.setup();
+    mocks.sendOTC.mockResolvedValueOnce({ pendingToken: 'ptok-1' });
+    renderLogin();
+
+    await enterText(user, textboxIn('login-email-input'), 'someone@test.com');
+    await user.click(screen.getByTestId('login-continue-btn'));
+
+    const back = await screen.findByTestId('login-back-btn');
+    const resend = screen.getByTestId('login-resend-btn');
+    expect(back.tagName).toBe('BUTTON');
+    expect(back).toHaveAttribute('type', 'button');
+    expect(resend.tagName).toBe('BUTTON');
+    expect(resend).toHaveAttribute('type', 'button');
+    expect(resend).toHaveAttribute('aria-disabled', 'true');
+
+    back.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByTestId('login-email-input')).toBeInTheDocument();
+  });
+
   it('ignores a second Resend click while a resend is still in flight', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     vi.useFakeTimers({ shouldAdvanceTime: true });
