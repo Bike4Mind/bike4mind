@@ -1,5 +1,9 @@
 import mongoose from 'mongoose';
 import { Logger } from '@bike4mind/observability';
+import { emptyAtlasView, type AtlasView } from './atlasTypes';
+
+/** Kept as a plain function type so this module never imports the Atlas client or its secrets. */
+export type DatabaseAtlasReader = (input: { hostnames: readonly string[] }) => Promise<AtlasView>;
 
 const READ_DEADLINE_MS = 5_000;
 const PING_SAMPLES = 3;
@@ -71,6 +75,7 @@ export interface DatabaseView {
   size: DatabaseSection<DatabaseSize>;
   driver: DatabaseDriver | null;
   checks: DriverCheck[];
+  atlas: AtlasView;
 }
 
 type Hello = {
@@ -280,39 +285,56 @@ function seedHosts(client: MongoClient | undefined): { seeds: string[]; srvHost:
   return { seeds, srvHost };
 }
 
+/** Only a MongoDB Cloud connection is looked up; the reader itself answers not_configured without credentials. */
+async function readAtlas(atlas: DatabaseAtlasReader | undefined, hostnames: string[]): Promise<AtlasView> {
+  if (!atlas || detectHosting(hostnames) !== 'mongodb_cloud') return emptyAtlasView('not_configured');
+  try {
+    return await atlas({ hostnames });
+  } catch (error) {
+    Logger.globalInstance.warn('Database view: Atlas read failed', { error });
+    return emptyAtlasView('unavailable', 'Atlas could not be read');
+  }
+}
+
 /**
  * Database health for the status page tab: ping latency, topology, this database's size and the driver's
- * connection settings. Reads only, and never returns the connection string or credentials.
+ * connection settings, plus the optional Atlas section. Reads only, and never returns the connection string or
+ * credentials.
  */
 export async function getDatabaseView(
   connection: mongoose.Connection = mongoose.connection,
-  now: Date = new Date()
+  now: Date = new Date(),
+  atlas?: DatabaseAtlasReader
 ): Promise<DatabaseView> {
   const db = connection.readyState === 1 ? connection.db : undefined;
   if (!db) {
     // getClient() has no client before the first connect; the configured hosts still say where it points.
-    const { seeds } = seedHosts(connection.getClient?.() as MongoClient | undefined);
+    const { seeds, srvHost } = seedHosts(connection.getClient?.() as MongoClient | undefined);
+    const configured = [...new Set([...seeds, ...(srvHost ? [srvHost] : [])].map(hostName))];
     return {
       generatedAt: now,
       connected: false,
-      hosting: detectHosting(seeds.map(hostName)),
+      hosting: detectHosting(configured),
       ping: NOT_CONNECTED,
       topology: NOT_CONNECTED,
       size: NOT_CONNECTED,
       driver: null,
       checks: buildDriverChecks({ connected: false, driver: null, topology: null, hostnames: [] }),
+      atlas: await readAtlas(atlas, configured),
     };
   }
 
   const client = connection.getClient();
   const { seeds, srvHost } = seedHosts(client);
+  const configured = [...new Set([...seeds, ...(srvHost ? [srvHost] : [])].map(hostName))];
 
   // Ping alone first, so the other reads do not inflate its latency.
   const ping = await settle('Ping', () => samplePing(db));
-  const [hello, buildInfo, size] = await Promise.all([
+  const [hello, buildInfo, size, atlasView] = await Promise.all([
     settle('Topology', () => db.admin().command({ hello: 1 })),
     settle('Server version', () => db.admin().command({ buildInfo: 1 })),
     settle('Database size', () => readSize(db)),
+    readAtlas(atlas, configured),
   ]);
 
   const topology: DatabaseSection<DatabaseTopology> = hello.value
@@ -337,5 +359,6 @@ export async function getDatabaseView(
     size,
     driver,
     checks: buildDriverChecks({ connected: true, driver, topology: topology.value, hostnames }),
+    atlas: atlasView,
   };
 }
