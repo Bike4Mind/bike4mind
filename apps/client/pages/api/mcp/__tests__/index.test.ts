@@ -357,6 +357,24 @@ describe('toolsets', () => {
   }, 60_000);
 });
 
+describe('prompts and resources', () => {
+  it('(AC) lists the publish prompt and serves the publish rules', async () => {
+    const prompts = await post(rpc('prompts/list'));
+    expect((prompts.json.result.prompts as { name: string }[]).map(p => p.name)).toEqual(['publish-live-artifact']);
+    const resources = await post(rpc('resources/list'));
+    expect(resources.json.result.resources).toEqual([
+      expect.objectContaining({ uri: 'b4m://docs/publish-rules', mimeType: 'text/markdown' }),
+    ]);
+    const doc = await post(rpc('resources/read', { uri: 'b4m://docs/publish-rules' }));
+    expect(doc.json.result.contents[0].text).toMatch(/^# Publishing Live Artifacts/);
+  }, 60_000);
+
+  it('lists neither without the live_artifacts toolset', async () => {
+    const prompts = await post(rpc('prompts/list'), { query: { toolsets: 'about' } });
+    expect(prompts.json.result.prompts).toEqual([]);
+  }, 60_000);
+});
+
 describe('tool context', () => {
   const ctx = () => mockRegister.mock.calls[0][1] as { exposureCeiling: string; blobs: unknown; baseUrl: string };
 

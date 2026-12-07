@@ -9,6 +9,8 @@ import { ApiKeyScope, TooManyRequestsError } from '@bike4mind/common';
 import {
   ALL_TOOLS,
   parseToolsets,
+  registerBike4MindPrompts,
+  registerBike4MindResources,
   registerBike4MindTools,
   UnknownToolsetError,
   WAIT_BUDGET_SECONDS,
@@ -145,7 +147,7 @@ const handler = baseApi({
     let server: McpServer | undefined;
     try {
       server = new McpServer(SERVER_INFO);
-      registerBike4MindTools(server, {
+      const ctx: ToolContext = {
         transport: createInProcessTransport({
           outer: req,
           signal: AbortSignal.timeout(WAIT_BUDGET_SECONDS.http * 1000),
@@ -159,7 +161,10 @@ const handler = baseApi({
         toolsets,
         waitBudgetSeconds: WAIT_BUDGET_SECONDS.http,
         baseUrl,
-      });
+      };
+      registerBike4MindTools(server, ctx);
+      registerBike4MindPrompts(server, ctx);
+      registerBike4MindResources(server, ctx);
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,
