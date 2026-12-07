@@ -68,6 +68,11 @@ function fakeApi(overrides: Partial<{ [K in keyof ProductionsApi]: ReturnType<ty
       ok({ items: [{ id: ID, title: 'Launch', template: 'ad_campaign' as const, updatedAt: NOW }], nextSkip: null })
     ),
     get: vi.fn(async () => ok(detail())),
+    create: vi.fn(async ({ title, template }: { title: string; template: ProductionDetail['template'] }) =>
+      ok(detail({ id: 'd'.repeat(24), title, template }))
+    ),
+    remove: vi.fn(async ({ id }: { id: string }) => ok({ id })),
+    poster: vi.fn(async () => ok<{ url: string; mimeType: string } | null>(null)),
     rename: vi.fn(async ({ title }: { title: string }) => ok(detail({ title }))),
     reorder: vi.fn(async () => ok(detail())),
     renders: vi.fn(async () => ok<ProductionRenderJob[]>([])),
@@ -115,6 +120,14 @@ const el = (testId: string) => {
 };
 const flush = () => act(async () => {});
 
+async function typeInto(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    setter?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
 async function openProduction(api: ReturnType<typeof fakeApi>) {
   await mount(api);
   await act(async () => el(`studio-productions-row-${ID}`).click());
@@ -141,6 +154,77 @@ describe('StudioProductions', () => {
   it('shows the empty state for an account with no productions', async () => {
     await mount(fakeApi({ list: vi.fn(async () => ok({ items: [], nextSkip: null })) }));
     expect(find('studio-productions-empty')).not.toBeNull();
+  });
+
+  it('creates a production from the list and opens it', async () => {
+    const api = fakeApi();
+    await mount(api);
+    await act(async () => el('studio-productions-new-btn').click());
+    const input = el('studio-productions-create-title-input').querySelector('input');
+    if (!input) throw new Error('no input');
+    await typeInto(input, '  Summer ad ');
+    await act(async () => el('studio-productions-create-submit-btn').click());
+    await flush();
+    expect(api.create).toHaveBeenCalledWith({ title: 'Summer ad', template: 'ad_campaign' });
+    expect(find('studio-production-editor')).not.toBeNull();
+    await act(async () => el('studio-production-back-btn').click());
+    expect(find(`studio-productions-row-${'d'.repeat(24)}`)).not.toBeNull();
+  });
+
+  it('shows a refused create with the server message', async () => {
+    const api = fakeApi({
+      create: vi.fn(async () => ({ ok: false, error: { kind: 'failed', message: 'Creating failed: nope' } })),
+    });
+    await mount(api);
+    await act(async () => el('studio-productions-new-btn').click());
+    const input = el('studio-productions-create-title-input').querySelector('input');
+    if (!input) throw new Error('no input');
+    await typeInto(input, 'X');
+    await act(async () => el('studio-productions-create-submit-btn').click());
+    expect(el('studio-productions-create-error').textContent).toContain('nope');
+  });
+
+  it('deletes a production only after confirming', async () => {
+    const api = fakeApi();
+    await mount(api);
+    await act(async () => el(`studio-productions-delete-btn-${ID}`).click());
+    expect(el('studio-productions-delete-dialog').textContent).toContain('"Launch" will be deleted');
+    await act(async () => el('studio-productions-delete-cancel-btn').click());
+    expect(api.remove).not.toHaveBeenCalled();
+    expect(find(`studio-productions-row-${ID}`)).not.toBeNull();
+    await act(async () => el(`studio-productions-delete-btn-${ID}`).click());
+    await act(async () => el('studio-productions-delete-confirm-btn').click());
+    await flush();
+    expect(api.remove).toHaveBeenCalledWith({ id: ID });
+    expect(find(`studio-productions-row-${ID}`)).toBeNull();
+    expect(find('studio-productions-delete-dialog')).toBeNull();
+  });
+
+  it('keeps the row and shows the error when a delete fails', async () => {
+    const api = fakeApi({
+      remove: vi.fn(async () => ({ ok: false, error: { kind: 'failed', message: 'Deleting failed: busy' } })),
+    });
+    await mount(api);
+    await act(async () => el(`studio-productions-delete-btn-${ID}`).click());
+    await act(async () => el('studio-productions-delete-confirm-btn').click());
+    expect(el('studio-productions-delete-error').textContent).toContain('busy');
+    expect(find(`studio-productions-row-${ID}`)).not.toBeNull();
+  });
+
+  it('shows a poster frame, or a placeholder when there is none', async () => {
+    const api = fakeApi({
+      poster: vi.fn(async () => ok({ url: 'b4m-media://productions-cache/p.png', mimeType: 'image/png' })),
+    });
+    await mount(api);
+    await flush();
+    expect(api.poster).toHaveBeenCalledWith({ id: ID });
+    expect(el(`studio-productions-poster-img-${ID}`).getAttribute('src')).toBe('b4m-media://productions-cache/p.png');
+    act(() => root?.unmount());
+    root = null;
+    await mount(fakeApi());
+    await flush();
+    expect(find(`studio-productions-poster-placeholder-${ID}`)).not.toBeNull();
+    expect(find(`studio-productions-poster-img-${ID}`)).toBeNull();
   });
 
   it('opens a production and renames it on Enter', async () => {

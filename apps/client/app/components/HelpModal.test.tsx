@@ -295,4 +295,19 @@ describe('HelpModal', () => {
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.warning).not.toHaveBeenCalled();
   });
+
+  it('gives the header icon buttons accessible names', () => {
+    renderModal();
+
+    expect(screen.getByRole('button', { name: 'Close' })).toBe(screen.getByTestId('help-modal-close-btn'));
+    expect(screen.getByRole('button', { name: 'Settings' })).toBe(screen.getByTestId('help-modal-settings-btn'));
+  });
+
+  it('closes the dialog from the Close button', () => {
+    renderModal();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    expect(h.updatePreferences).toHaveBeenCalledWith({ showHelp: false });
+  });
 });

@@ -276,6 +276,10 @@ declare module "sst" {
       "type": "sst.sst.Secret"
       "value": string
     }
+    "RELAY_TICKET_SIGNING_KEY": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
     "Router": {
       "type": "sst.aws.Router"
       "url": string

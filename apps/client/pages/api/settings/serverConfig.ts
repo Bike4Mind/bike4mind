@@ -1,4 +1,4 @@
-import { ApiKeyScope } from '@bike4mind/common';
+import { APPROVAL_JUDGE_MODEL_AUTO, ApiKeyScope } from '@bike4mind/common';
 import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -63,6 +63,12 @@ export type ServerConfig = {
   turnstileSecretConfigured: boolean;
   /** Setting keys the admin settings list hides on this stage. Display only; never enforced on write. */
   hiddenAdminSettingKeys: string[];
+  /**
+   * The ApprovalJudgeModel setting: `auto` or one model id. B4M Desktop reads it to pick the model
+   * behind its approval judge and asks the user when the named model is not offered or not one it
+   * accepts (APPROVAL_JUDGE_MODELS in b4m-core/common/src/models.ts).
+   */
+  approvalJudgeModel: string;
 };
 
 // Get Admin Settings - requires authentication
@@ -92,9 +98,10 @@ const handler = baseApi({
         getSettingsByNames,
       })
       .catch(() => undefined);
-    const [toolAvailability, effectiveEmbeddingModel] = await Promise.all([
+    const [toolAvailability, effectiveEmbeddingModel, approvalJudgeModel] = await Promise.all([
       computeToolAvailability(req.user?.id, llmKeys),
       computeEffectiveEmbeddingModel(req.user?.id, llmKeys),
+      computeApprovalJudgeModel(),
     ]);
 
     const config: ServerConfig = {
@@ -119,6 +126,7 @@ const handler = baseApi({
       effectiveEmbeddingModel,
       turnstileSecretConfigured: isTurnstileSecretConfigured(Config.TURNSTILE_SECRET_KEY),
       hiddenAdminSettingKeys: stageHiddenSettingKeys(PRODUCTION_STAGES.includes(Config.STAGE)),
+      approvalJudgeModel,
     };
 
     return res.json(config);
@@ -180,6 +188,18 @@ export async function computeEffectiveEmbeddingModel(
   // lookup, and injecting it would be read as "this caller is keyless" and answer with a keyless
   // substitution instead of unknown.
   return (await resolveEffectiveEmbeddingModel(userId, llmKeys == null ? {} : { llmKeys })) ?? '';
+}
+
+/**
+ * The ApprovalJudgeModel setting as stored. An unreadable setting serves `auto`, the model order
+ * Desktop used before the setting existed; Desktop still asks when no accepted model is offered.
+ */
+export async function computeApprovalJudgeModel(): Promise<string> {
+  try {
+    return (await adminSettingsRepository.getSettingsValue('ApprovalJudgeModel')) || APPROVAL_JUDGE_MODEL_AUTO;
+  } catch {
+    return APPROVAL_JUDGE_MODEL_AUTO;
+  }
 }
 
 export const config = {

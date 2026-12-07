@@ -35,6 +35,11 @@ export interface ManagedArtifact {
   source: { kind: 'bundle' | 'reply' | 'fabfile'; artifactId?: string; reactSiblings?: string[] };
   size?: { totalBytes: number; fileCount: number };
   viewCount?: number;
+  /** Visitor events the artifact reported; the owner and crawlers are not counted. */
+  saveImageCount?: number;
+  searchCount?: number;
+  /** The five most-searched places, highest first. Owner rows only. */
+  topSearchTerms?: Array<{ term: string; count: number }>;
   publishedAt?: string;
   updatedAt?: string;
   /** accessGate.kind, projected without the passphrase hash. Absent = ungated. */
