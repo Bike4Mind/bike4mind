@@ -7,7 +7,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
  * there), which is why both features below live in this one file. The serve handler
  * emits it on every non-embed wrapper.
  *
- * Four independent parts, in order:
+ * Five independent parts, in order:
  *  1. The PRINT binder - shows the wrapper's "Save as PDF" button and asks the artifact
  *     frame to print ITSELF (printing the wrapper captures only the frame's visible first
  *     screen). The in-frame half is packages/server-utils/src/services/publish/printBridge.ts. It runs for
@@ -15,9 +15,12 @@ import type { NextApiRequest, NextApiResponse } from 'next';
  *  2. The signed-in-viewer gate drop - hides the sign-up gate in a frame marked
  *     `data-b4m-gate` and reveals the bar's "Try" link. The in-frame half is
  *     server/services/publish/signupGateBridge.ts.
- *  3. The Published-gear view report - tells /api/publish/view about a signed-in viewer,
- *     only when the serve route marked this script tag with `data-b4m-count-view`.
- *  4. The comment overlay, which early-returns unless the #b4m-annotate-root mount node
+ *  3. The view reports - a cacheable public page counts its own view through /api/publish/event
+ *     (`data-b4m-report-view`), and a signed-in viewer is told to /api/publish/view for the
+ *     Published gear (`data-b4m-count-view`). Each runs only when the serve route marked the tag.
+ *  4. The artifact event bridge - forwards the artifact's save_image / search postMessages to
+ *     /api/publish/event.
+ *  5. The comment overlay, which early-returns unless the #b4m-annotate-root mount node
  *     is present - that node's absence is how an artifact opts out of comments.
  *
  * Self-contained vanilla JS (no framework), building its DOM with createElement/
@@ -120,7 +123,7 @@ const WIDGET_JS = String.raw`(function () {
   // an exchange on every view would let one widely-shared artifact behind a NAT exhaust the limit
   // and break real logins from that address. Instead the token is fetched only when something
   // actually needs it: a list request that came back gated, the panel being opened, or the
-  // view report below on a browser that believes it is signed in.
+  // view report or an artifact event below on a browser that believes it is signed in.
   //
   // Above the comment overlay's early return because the view report needs it on artifacts
   // with comments turned off; sharing it keeps the two to ONE exchange per page.
@@ -145,6 +148,26 @@ const WIDGET_JS = String.raw`(function () {
     return tokenPromise;
   }
 
+  // ---- page view report ----
+  // A CDN-cacheable public page is not counted by the serve route (a cached copy would count only
+  // misses and could never leave out the owner), so it marks this tag and the page counts itself
+  // through /api/publish/event. Once per load; the token is only for leaving out a signed-in owner,
+  // so an anonymous reader still makes no exchange, and it is shared with the report below.
+  (function () {
+    if (!document.querySelector('script[data-b4m-report-view]')) return;
+    (hasSession ? ensureToken(false) : Promise.resolve(null)).then(function (t) {
+      var headers = { 'Content-Type': 'application/json' };
+      if (t) headers['Authorization'] = 'Bearer ' + t;
+      return fetch(origin + '/api/publish/event', {
+        method: 'POST',
+        keepalive: true,
+        headers: headers,
+        credentials: 'same-origin',
+        body: JSON.stringify({ path: window.location.pathname, name: 'view' })
+      });
+    }).catch(function () {});
+  })();
+
   // ---- Published-gear view report ----
   // A navigation to a published page carries no credential, so the serve route counts every
   // viewer of an open-public page or open share link as anonymous - and an anonymous view can
@@ -166,6 +189,67 @@ const WIDGET_JS = String.raw`(function () {
         credentials: 'same-origin',
         body: JSON.stringify({ path: window.location.pathname })
       }).catch(function () {});
+    });
+  })();
+
+  // ---- artifact events ----
+  // The artifact may report two fixed events with
+  //   window.parent.postMessage({ b4m: 'event', name: 'save_image' }, '*')
+  //   window.parent.postMessage({ b4m: 'event', name: 'search', term: 'Oakland, CA' }, '*')
+  // and this forwards them to /api/publish/event, which counts them as aggregate totals. The frame
+  // runs untrusted author JS, so the payload is validated here and again on the server, and the
+  // volume per page load is capped. The token lets the server leave the owner out; on a browser
+  // without the session flag no exchange is ever started, so anonymous readers cost none.
+  (function () {
+    var frame = document.querySelector('iframe');
+    if (!frame) return;
+    var FO = (function () { try { return frame.src ? new URL(frame.src).origin : '*'; } catch (e) { return '*'; } })();
+    var MAX_EVENTS = 20;
+    var SEARCH_REPEAT_MS = 2000;
+    var sent = 0;
+    var lastTerm = null;
+    var lastTermAt = 0;
+    function normalizeTerm(raw) {
+      if (typeof raw !== 'string') return null;
+      var t = raw.replace(/\s+/g, ' ').trim().toLowerCase();
+      if (!t || /[\u0000-\u001f\u007f-\u009f]/.test(t)) return null;
+      t = Array.from(t).slice(0, 60).join('').trim();
+      return t || null;
+    }
+    function send(body) {
+      var pending = token || tokenPromise || hasSession ? ensureToken(false) : Promise.resolve(null);
+      pending.then(function (t) {
+        var headers = { 'Content-Type': 'application/json' };
+        if (t) headers['Authorization'] = 'Bearer ' + t;
+        return fetch(origin + '/api/publish/event', {
+          method: 'POST',
+          keepalive: true,
+          headers: headers,
+          credentials: 'same-origin',
+          body: JSON.stringify(body)
+        });
+      }).catch(function () {});
+    }
+    window.addEventListener('message', function (e) {
+      if (e.source !== frame.contentWindow) return;
+      if (FO !== '*' && e.origin !== FO) return;
+      var d = e.data;
+      if (!d || typeof d !== 'object' || d.b4m !== 'event') return;
+      if (sent >= MAX_EVENTS) return;
+      var body = { path: window.location.pathname, name: d.name };
+      if (d.name === 'search') {
+        var term = normalizeTerm(d.term);
+        if (!term) return;
+        var now = Date.now();
+        if (term === lastTerm && now - lastTermAt < SEARCH_REPEAT_MS) return;
+        lastTerm = term;
+        lastTermAt = now;
+        body.term = term;
+      } else if (d.name !== 'save_image') {
+        return;
+      }
+      sent += 1;
+      send(body);
     });
   })();
 

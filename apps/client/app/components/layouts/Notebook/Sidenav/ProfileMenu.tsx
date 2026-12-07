@@ -752,7 +752,7 @@ const ProfileMenu = () => {
                 <MenuRow
                   testId="profile-more-about"
                   icon={<InfoOutlinedIcon sx={{ fontSize: '18px' }} />}
-                  label={t('intro.title', 'About Us')}
+                  label={t('about.title', 'About Us')}
                   onClick={() => {
                     closeToTrigger();
                     openExternalLinkByKey('about');
