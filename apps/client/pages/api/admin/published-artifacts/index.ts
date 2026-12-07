@@ -1,5 +1,5 @@
 import { Request } from 'express';
-import { ApiKeyScope, MODERATION_PAGE_READ } from '@bike4mind/common';
+import { ApiKeyScope, MODERATION_PAGE_READ, topSearchTerms } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { PublishedArtifact } from '@bike4mind/database';
 
@@ -53,7 +53,7 @@ const handler = adminApi({ adminPermissions: { GET: MODERATION_PAGE_READ }, requ
     const [artifacts, total] = await Promise.all([
       PublishedArtifact.find(filter)
         .select(
-          'publicId tier scopeId slug title visibility ownerId moderationStatus reportCount takedownReason size source publishedAt deletedAt deletedBy'
+          'publicId tier scopeId slug title visibility ownerId moderationStatus reportCount takedownReason size source publishedAt deletedAt deletedBy viewCount saveImageCount searchCount +searchTerms'
         )
         // Reported pages with the most flags first; otherwise most-recent.
         .sort({ reportCount: -1, publishedAt: -1 })
@@ -63,7 +63,8 @@ const handler = adminApi({ adminPermissions: { GET: MODERATION_PAGE_READ }, requ
       PublishedArtifact.countDocuments(filter),
     ]);
 
-    return res.status(200).json({ artifacts, total, limit, skip });
+    const rows = artifacts.map(({ searchTerms, ...row }) => ({ ...row, topSearchTerms: topSearchTerms(searchTerms) }));
+    return res.status(200).json({ artifacts: rows, total, limit, skip });
   }
 );
 

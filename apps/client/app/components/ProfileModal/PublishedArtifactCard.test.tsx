@@ -164,4 +164,35 @@ describe('PublishedArtifactCard', () => {
     expect(screen.queryByTestId('published-artifact-card-cover-pub-1-image')).toBeNull();
     expect(screen.getByTestId('published-artifact-card-cover-pub-1').textContent).toBe('Q');
   });
+
+  it('hides the event counts while nothing has been reported', () => {
+    renderCard();
+    expect(screen.queryByTestId('published-artifact-card-saves-pub-1')).toBeNull();
+    expect(screen.queryByTestId('published-artifact-card-searches-pub-1')).toBeNull();
+  });
+
+  it('shows image saves and searches with the top places for screen readers and on hover', async () => {
+    renderCard(
+      {},
+      {
+        saveImageCount: 4,
+        searchCount: 12,
+        topSearchTerms: [
+          { term: 'oakland, ca', count: 7 },
+          { term: 'berkeley', count: 5 },
+        ],
+      }
+    );
+    expect(screen.getByTestId('published-artifact-card-saves-pub-1').textContent).toBe('4 image saves');
+    const searches = screen.getByTestId('published-artifact-card-searches-pub-1');
+    expect(searches.textContent).toBe('12 searches; top places: oakland, ca (7), berkeley (5)');
+
+    fireEvent.mouseOver(searches);
+    const list = await screen.findByTestId('published-artifact-card-top-places-pub-1');
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map(li => li.textContent)
+    ).toEqual(['oakland, ca (7)', 'berkeley (5)']);
+  });
 });
