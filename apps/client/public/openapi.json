@@ -33433,6 +33433,76 @@
             "type": "integer",
             "minimum": 0,
             "description": "Comments on the page that are not resolved."
+          },
+          "sha256_index": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The `index.html` SHA-256 of the current version: send it as `base_sha256_index` on a republish."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "mime_type": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string",
+                  "description": "Send it with the path in `keep` to carry the file over unchanged."
+                }
+              },
+              "required": [
+                "path",
+                "size",
+                "mime_type",
+                "sha256"
+              ]
+            },
+            "description": "The files of the current version."
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "bundle",
+                  "reply",
+                  "fabfile"
+                ]
+              },
+              "artifact_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The artifact the page was published from, if any."
+              },
+              "artifact_type": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Set when the server renders `index.html` from raw artifact content: republish it from the artifact, not by editing `index.html`."
+              }
+            },
+            "required": [
+              "kind",
+              "artifact_id",
+              "artifact_type"
+            ],
+            "description": "Where the page content came from."
           }
         },
         "required": [
@@ -33453,7 +33523,10 @@
           "file_count",
           "published_at",
           "updated_at",
-          "open_comment_count"
+          "open_comment_count",
+          "sha256_index",
+          "files",
+          "source"
         ],
         "example": {
           "public_id": "k3x9d2",
@@ -33475,7 +33548,21 @@
           "file_count": 3,
           "published_at": "2026-10-01T12:00:00.000Z",
           "updated_at": "2026-10-01T12:00:00.000Z",
-          "open_comment_count": 2
+          "open_comment_count": 2,
+          "sha256_index": "9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f",
+          "files": [
+            {
+              "path": "index.html",
+              "size": 20480,
+              "mime_type": "text/html",
+              "sha256": "9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f"
+            }
+          ],
+          "source": {
+            "kind": "bundle",
+            "artifact_id": null,
+            "artifact_type": null
+          }
         }
       },
       "updatePublishedPageResponse200": {
@@ -109316,7 +109403,7 @@
       "get": {
         "operationId": "getPublishedPage",
         "summary": "Get a published page",
-        "description": "Returns the management metadata of a page you own, with its count of open comments.",
+        "description": "Returns the management metadata of a page you own, with its count of open comments, the files of its current version and their SHA-256, and where its content came from. A republish that changes some files sends the rest as `keep` with `base_sha256_index` set to `sha256_index`.",
         "tags": [
           "Published pages"
         ],

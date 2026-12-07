@@ -282,7 +282,10 @@ export const getPublishedPageContract = defineEndpoint({
   path: '/api/v1/published-pages/{public_id}',
   operationId: 'getPublishedPage',
   summary: 'Get a published page',
-  description: 'Returns the management metadata of a page you own, with its count of open comments.',
+  description:
+    'Returns the management metadata of a page you own, with its count of open comments, the files of its current ' +
+    'version and their SHA-256, and where its content came from. A republish that changes some files sends the rest ' +
+    'as `keep` with `base_sha256_index` set to `sha256_index`.',
   tags: TAGS,
   auth: 'apiKeyOrJwt',
   scopes: SCOPES,
@@ -292,7 +295,20 @@ export const getPublishedPageContract = defineEndpoint({
     200: {
       description: 'The page.',
       schema: PublishedPageDetailSchema,
-      example: { ...PAGE_EXAMPLE, open_comment_count: 2 },
+      example: {
+        ...PAGE_EXAMPLE,
+        open_comment_count: 2,
+        sha256_index: '9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f',
+        files: [
+          {
+            path: 'index.html',
+            size: 20480,
+            mime_type: 'text/html',
+            sha256: '9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f',
+          },
+        ],
+        source: { kind: 'bundle', artifact_id: null, artifact_type: null },
+      },
     },
     403: FORBIDDEN,
     404: NOT_YOURS,

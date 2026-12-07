@@ -380,6 +380,49 @@ describe('published-pages routes', () => {
     expect(mockCountOpen).toHaveBeenCalledWith([PUBLIC_ID]);
   });
 
+  it('gets the version, files and source a republish needs, and no session or fabfile ids', async () => {
+    const sha = 'a'.repeat(64);
+    const css = 'b'.repeat(64);
+    mockGetPage.mockResolvedValueOnce({
+      artifact: {
+        ...PAGE_DOC,
+        sha256Index: sha,
+        manifest: [
+          { path: 'index.html', size: 10, mimeType: 'text/html', sha256: sha },
+          { path: 'app.css', size: 4, mimeType: 'text/css', sha256: css },
+        ],
+        source: { kind: 'bundle', artifactId: 'art1', artifactType: 'html', sessionId: 's1', fabFileId: 'f1' },
+      },
+      isManager: true,
+    });
+    const res = await getPage();
+    const body = res._getJSONData();
+    expect(PublishedPageDetailSchema.safeParse(body).success).toBe(true);
+    expect(body).toMatchObject({
+      sha256_index: sha,
+      files: [
+        { path: 'index.html', size: 10, mime_type: 'text/html', sha256: sha },
+        { path: 'app.css', size: 4, mime_type: 'text/css', sha256: css },
+      ],
+      source: { kind: 'bundle', artifact_id: 'art1', artifact_type: 'html' },
+    });
+    expect(JSON.stringify(body)).not.toMatch(/s1|f1|session|fab_?file/i);
+  });
+
+  it('keeps the version, files and source off the list and PATCH responses', async () => {
+    for (const res of [await listPages(), await patchPage()]) {
+      expect(JSON.stringify(res._getJSONData())).not.toMatch(/sha256_index|"files"|"source"/);
+    }
+  });
+
+  it('reports a page with no manifest or source as an empty bundle', async () => {
+    expect((await getPage())._getJSONData()).toMatchObject({
+      sha256_index: null,
+      files: [],
+      source: { kind: 'bundle', artifact_id: null, artifact_type: null },
+    });
+  });
+
   it('counts no comments for a page another user owns, since it 404s first', async () => {
     mockGetPage.mockResolvedValueOnce({ artifact: { ...PAGE_DOC, visibility: 'public' }, isManager: false });
     expect((await getPage())._getStatusCode()).toBe(404);

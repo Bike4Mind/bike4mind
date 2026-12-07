@@ -2561,7 +2561,7 @@ export interface paths {
     };
     /**
      * Get a published page
-     * @description Returns the management metadata of a page you own, with its count of open comments.
+     * @description Returns the management metadata of a page you own, with its count of open comments, the files of its current version and their SHA-256, and where its content came from. A republish that changes some files sends the rest as `keep` with `base_sha256_index` set to `sha256_index`.
      */
     get: operations['getPublishedPage'];
     put?: never;
@@ -15502,7 +15502,21 @@ export interface components {
      *       "file_count": 3,
      *       "published_at": "2026-10-01T12:00:00.000Z",
      *       "updated_at": "2026-10-01T12:00:00.000Z",
-     *       "open_comment_count": 2
+     *       "open_comment_count": 2,
+     *       "sha256_index": "9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f",
+     *       "files": [
+     *         {
+     *           "path": "index.html",
+     *           "size": 20480,
+     *           "mime_type": "text/html",
+     *           "sha256": "9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a9c0b2d4f6e8a1c3e5b7d9f0a2c4e6b8d1f"
+     *         }
+     *       ],
+     *       "source": {
+     *         "kind": "bundle",
+     *         "artifact_id": null,
+     *         "artifact_type": null
+     *       }
      *     }
      */
     getPublishedPageResponse200: {
@@ -15536,6 +15550,25 @@ export interface components {
       updated_at: string;
       /** @description Comments on the page that are not resolved. */
       open_comment_count: number;
+      /** @description The `index.html` SHA-256 of the current version: send it as `base_sha256_index` on a republish. */
+      sha256_index: string | null;
+      /** @description The files of the current version. */
+      files: {
+        path: string;
+        size: number;
+        mime_type: string;
+        /** @description Send it with the path in `keep` to carry the file over unchanged. */
+        sha256: string;
+      }[];
+      /** @description Where the page content came from. */
+      source: {
+        /** @enum {string} */
+        kind: 'bundle' | 'reply' | 'fabfile';
+        /** @description The artifact the page was published from, if any. */
+        artifact_id: string | null;
+        /** @description Set when the server renders `index.html` from raw artifact content: republish it from the artifact, not by editing `index.html`. */
+        artifact_type: string | null;
+      };
     };
     /**
      * @example {

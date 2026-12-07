@@ -173,10 +173,40 @@ export type PublishedPageResource = z.infer<typeof PublishedPageResourceSchema>;
 
 const OpenCommentCountSchema = z.int().nonnegative().describe('Comments on the page that are not resolved.');
 
-/** The single-page GET only: the count costs a query, so list and write responses leave it out. */
+/**
+ * The single-page GET only: the count costs a query, and the version, file and source fields are what an incremental
+ * republish needs (`keep` + `base_sha256_index`), so list and write responses leave them out.
+ */
 export const PublishedPageDetailSchema = PublishedPageResourceSchema.extend({
   open_comment_count: OpenCommentCountSchema,
+  sha256_index: Sha256Schema.nullable().describe(
+    'The `index.html` SHA-256 of the current version: send it as `base_sha256_index` on a republish.'
+  ),
+  files: z
+    .array(
+      z.object({
+        path: z.string(),
+        size: z.int().nonnegative(),
+        mime_type: z.string(),
+        sha256: z.string().describe('Send it with the path in `keep` to carry the file over unchanged.'),
+      })
+    )
+    .describe('The files of the current version.'),
+  source: z
+    .object({
+      kind: z.enum(['bundle', 'reply', 'fabfile']),
+      artifact_id: z.string().nullable().describe('The artifact the page was published from, if any.'),
+      artifact_type: z
+        .string()
+        .nullable()
+        .describe(
+          'Set when the server renders `index.html` from raw artifact content: republish it from the artifact, ' +
+            'not by editing `index.html`.'
+        ),
+    })
+    .describe('Where the page content came from.'),
 });
+export type PublishedPageDetail = z.infer<typeof PublishedPageDetailSchema>;
 
 export const ListPublishedPagesQuerySchema = PaginationQuerySchema.extend({
   q: z.string().min(1).max(200).optional().describe('Search title and description.'),
