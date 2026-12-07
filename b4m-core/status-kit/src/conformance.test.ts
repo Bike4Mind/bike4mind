@@ -182,4 +182,47 @@ describe('runConformance', () => {
     const refused = await runConformance({ target: 'https://product.test/api/status', fetch: failingFetch, clock });
     expect(failureText(refused)).toMatch(/GET failed: fetch failed/);
   });
+
+  it('fails POST answered 200, a 405 without Allow, and HEAD that differs from GET or has a body', async () => {
+    const real = kitHandler();
+    const wrongPost: StatusHandler = request =>
+      request.method === 'POST' ? Promise.resolve(jsonResponse({}, 200)) : real(request);
+    const wrongPostReport = await runConformance({ target: wrongPost, clock });
+    expect(outcomes(wrongPostReport)['other methods get 405']).toBe('fail');
+
+    const bareMethodNotAllowed: StatusHandler = async request =>
+      request.method === 'POST' ? new Response(null, { status: 405 }) : real(request);
+    const bareReport = await runConformance({ target: bareMethodNotAllowed, clock });
+    expect(failureText(bareReport)).toMatch(/405 lacks Allow: GET, HEAD/);
+
+    const headWithBody: StatusHandler = async request =>
+      request.method === 'HEAD' ? jsonResponse({ status: 'operational' }) : real(request);
+    const bodyReport = await runConformance({ target: headWithBody, clock });
+    expect(outcomes(bodyReport)['HEAD answers without a body']).toBe('fail');
+    expect(failureText(bodyReport)).toMatch(/HEAD response has a body/);
+
+    const headDiffers: StatusHandler = async request =>
+      request.method === 'HEAD' ? new Response(null, { status: 503 }) : real(request);
+    expect(failureText(await runConformance({ target: headDiffers, clock }))).toMatch(
+      /HEAD answered HTTP 503 but GET answered 200/
+    );
+  });
+
+  it('fails a non-Bearer authorization that is downgraded, and turns a throwing handler into a failure', async () => {
+    const real = kitHandler();
+    const basicDowngrade: StatusHandler = request =>
+      request.headers.get('authorization')?.startsWith('Basic ')
+        ? real(new Request(request.url, { method: request.method }))
+        : real(request);
+    const downgrade = await runConformance({ target: basicDowngrade, clock });
+    expect(outcomes(downgrade)['a non-Bearer authorization gets 401']).toBe('fail');
+    expect(outcomes(downgrade)['a wrong detail token gets 401']).toBe('pass');
+
+    const throwing: StatusHandler = async () => {
+      throw new Error('handler exploded');
+    };
+    const report = await runConformance({ target: throwing, clock });
+    expect(report.ok).toBe(false);
+    expect(failureText(report)).toMatch(/handler exploded/);
+  });
 });

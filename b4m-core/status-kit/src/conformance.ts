@@ -168,9 +168,11 @@ export async function runConformance(options: ConformanceOptions): Promise<Confo
     results.push(verdict(name, typeof reply === 'string' ? [reply] : judge(reply)));
   };
 
+  let anonymousStatus: number | undefined;
   const judgeStatus =
     (tier: 'anonymous' | 'detailed') =>
     (reply: Reply): string[] => {
+      if (tier === 'anonymous') anonymousStatus = reply.status;
       const line = statusLineProblem(reply, [200, 503]);
       if (line) return [line];
       return [...headerProblems(reply), ...bodyProblems(reply, tier, clock(), maxAgeMs)];
@@ -181,12 +183,19 @@ export async function runConformance(options: ConformanceOptions): Promise<Confo
   await scenario('HEAD answers without a body', 'HEAD', {}, reply => {
     const line = statusLineProblem(reply, [200, 503]);
     if (line) return [line];
-    return reply.text === '' ? [] : ['HEAD response has a body'];
+    const problems: string[] = [];
+    if (anonymousStatus !== undefined && reply.status !== anonymousStatus) {
+      problems.push(`HEAD answered HTTP ${reply.status} but GET answered ${anonymousStatus}`);
+    }
+    if (reply.text !== '') problems.push('HEAD response has a body');
+    return problems;
   });
 
   await scenario('other methods get 405', 'POST', {}, reply => {
     const line = statusLineProblem(reply, [405]);
-    return line ? [line] : [];
+    if (line) return [line];
+    const allowed = (reply.headers.get('allow') ?? '').split(',').map(method => method.trim().toUpperCase());
+    return allowed.includes('GET') && allowed.includes('HEAD') ? [] : ['405 lacks Allow: GET, HEAD'];
   });
 
   const expect401 = (reply: Reply): string[] => {
