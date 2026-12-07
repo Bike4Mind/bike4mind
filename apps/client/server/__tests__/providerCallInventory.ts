@@ -30,6 +30,7 @@ const USAGE_BOUNDARIES = new Set([
   'settleCompletion',
 ]);
 const PLATFORM_BOUNDARIES: Record<string, string> = {
+  'packages/server-utils/src/utils/telemetryAnalysis.ts#generateLLMAnalysis': 'new PlatformCompletionMeter',
   'apps/workers/src/queueHandlers/releaseNotes/accounting.ts#ReleaseNotesRun/completeCall':
     'new PlatformCompletionMeter',
   'apps/client/server/utils/resolveImagePrompt.ts#resolveImagePrompt': 'new PlatformCompletionMeter',
