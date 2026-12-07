@@ -351,6 +351,39 @@ export const EmbedOriginsSchema = z
  *   reported   - one or more abuse reports filed; awaiting admin review
  *   taken_down - an admin removed it (also soft-deleted, so it 404s at serve)
  */
+/** The only visitor events a published artifact may report; see /api/publish/event. */
+export const PublishedArtifactEventNameSchema = z.enum(['save_image', 'search']);
+export type PublishedArtifactEventName = z.infer<typeof PublishedArtifactEventNameSchema>;
+
+/** Distinct search terms kept per page; past it `searchCount` still grows but new terms are dropped. */
+export const PUBLISHED_SEARCH_TERMS_CAP = 100;
+export const PUBLISHED_SEARCH_TERM_MAX_LENGTH = 60;
+
+// C0 and C1 control characters, checked after whitespace (which includes tab and newline) is collapsed.
+// eslint-disable-next-line no-control-regex -- rejecting control characters is the point
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** Normalize a visitor-typed search term for aggregation, or null when it is unusable. */
+export function normalizeSearchTerm(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const collapsed = raw.replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!collapsed || CONTROL_CHAR_RE.test(collapsed)) return null;
+  const term = Array.from(collapsed).slice(0, PUBLISHED_SEARCH_TERM_MAX_LENGTH).join('').trim();
+  return term || null;
+}
+
+export type PublishedSearchTermCount = { term: string; count: number };
+
+/** The most-searched terms, highest count first (ties by term), for owner and admin listings. */
+export function topSearchTerms(terms: unknown, limit = 5): PublishedSearchTermCount[] {
+  if (!Array.isArray(terms)) return [];
+  return terms
+    .filter((t): t is PublishedSearchTermCount => typeof t?.term === 'string' && typeof t?.count === 'number')
+    .map(({ term, count }) => ({ term, count }))
+    .sort((a, b) => b.count - a.count || a.term.localeCompare(b.term))
+    .slice(0, limit);
+}
+
 export const ModerationStatusSchema = z.enum(['active', 'reported', 'taken_down']);
 export type ModerationStatus = z.infer<typeof ModerationStatusSchema>;
 
@@ -513,6 +546,11 @@ export const PublishedArtifactSchema = z.object({
    *  `{storageKeyPrefix}versions/{sha256Index}.html`. */
   versions: z.array(ArtifactVersionMetaSchema).prefault([]),
   viewCount: z.int().nonnegative().prefault(0),
+  /** Visitor events an artifact reports through the wrapper (see /api/publish/event). Owner and crawlers excluded. */
+  saveImageCount: z.int().nonnegative().optional(),
+  searchCount: z.int().nonnegative().optional(),
+  /** Per-place search counts, normalized and capped at PUBLISHED_SEARCH_TERMS_CAP distinct terms. */
+  searchTerms: z.array(z.object({ term: z.string(), count: z.int().nonnegative() })).optional(),
 
   /** Concurrency lock for AI revise (set while a revision is in flight). */
   revisingAt: z.date().nullish(),

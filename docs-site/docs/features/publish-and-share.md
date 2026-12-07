@@ -81,6 +81,24 @@ Never rely on a URL being hard to guess. If content shouldn't be seen by everyon
 - **Update:** change `title`, `description`, or `visibility` (owner/admin).
 - **Unpublish:** delete an item — it's soft-deleted and immediately drops from all listings and stops serving (404). The slug becomes free to reuse.
 
+## Counting events from your artifact
+
+Each published page counts its views. A bundle page can also count two events of its own: image saves and place searches. From your artifact's code, post a message to the page around it:
+
+```js
+// After the visitor saves an image
+window.parent.postMessage({ b4m: 'event', name: 'save_image' }, '*');
+
+// After the visitor searches for a place
+window.parent.postMessage({ b4m: 'event', name: 'search', term: 'Oakland, CA' }, '*');
+```
+
+- Only `save_image` and `search` are counted; any other name is ignored.
+- A search term is trimmed, lowercased and cut to 60 characters. Each page keeps counts for up to 100 distinct places; past that, searches are still counted but new places are not listed.
+- A page load sends at most 20 events, and the same search repeated within 2 seconds counts once.
+- Your own visits while signed in, and link-preview crawlers, are not counted.
+- You see views, image saves, searches and the top places on the page's card under Live Artifacts. Counts are totals; nothing about the visitor is stored.
+
 ## Safety notes
 
 - **Public means public.** Anyone with a public link can view it — don't publish anything you wouldn't post openly. Being absent from search results is not protection; see [Search engines](#search-engines).

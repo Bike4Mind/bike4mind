@@ -1,4 +1,4 @@
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, topSearchTerms } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import { Organization } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
@@ -201,6 +201,10 @@ const handler = baseApi({
               publishedAt: 1,
               updatedAt: 1,
               viewCount: 1,
+              saveImageCount: 1,
+              searchCount: 1,
+              // Trimmed to topSearchTerms below; owner/admin only (not in NON_OWNER_VISIBLE_FIELDS).
+              searchTerms: 1,
               ownerId: 1,
               previousVersionMeta: 1,
               versionsCount: 1,
@@ -287,7 +291,8 @@ const handler = baseApi({
 
   const rows = await Promise.all(
     ((result?.rows ?? []) as Array<Record<string, unknown>>).map(
-      async ({ replyTitleBody: body, thumbnailKey, ...row }) => {
+      async ({ replyTitleBody: body, thumbnailKey, searchTerms, ...rest }) => {
+        const row = searchTerms ? { ...rest, topSearchTerms: topSearchTerms(searchTerms) } : rest;
         const titled =
           typeof body === 'string' && typeof row.title === 'string'
             ? { ...row, title: displayReplyTitle(row.title, body) || row.title }

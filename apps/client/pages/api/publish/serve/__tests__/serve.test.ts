@@ -2347,21 +2347,24 @@ describe('GET /api/publish/serve - external view counting (Published gear feed)'
     expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1 } });
   });
 
-  it('a link-preview crawler does NOT count as a visitor', async () => {
+  it('a link-preview crawler does NOT count as a view at all', async () => {
     mockArtifactFindOne.mockReturnValue(renderedReply());
     const { promise } = run(['r', 'pub1'], {
       user: { id: 'someone-else' },
       userAgent: 'Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)',
     });
     await promise;
-    expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1 } });
+    await new Promise(r => setTimeout(r, 0));
+    expect(mockUpdateOne).not.toHaveBeenCalled();
+    expect(mockQualifies).not.toHaveBeenCalled();
   });
 
-  it('the signed-in OWNER does not count as an external view', async () => {
+  it('the signed-in OWNER does not count as a view at all', async () => {
     mockArtifactFindOne.mockReturnValue(renderedReply());
     const { promise } = run(['r', 'pub1'], { user: { id: 'owner1' } });
     await promise;
-    expect(mockUpdateOne).toHaveBeenCalledWith({ publicId: 'pub1' }, { $inc: { viewCount: 1 } });
+    await new Promise(r => setTimeout(r, 0));
+    expect(mockUpdateOne).not.toHaveBeenCalled();
   });
 
   // An anonymous navigation can't identify a signed-in viewer, so the wrapper asks the widget to

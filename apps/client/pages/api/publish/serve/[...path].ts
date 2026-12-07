@@ -1,5 +1,6 @@
 import { ApiKeyScope } from '@bike4mind/common';
 import { recordVerifiedView } from '@server/services/publish/recordVerifiedView';
+import { isCrawlerUserAgent } from '@server/services/publish/isCrawlerUserAgent';
 import {
   currentPublishedIndexKey,
   downloadPublishedIndex,
@@ -1652,14 +1653,8 @@ function cacheControlFor(visibility: PublishVisibility): string {
   return 'private, no-store, must-revalidate';
 }
 
-/** Link-preview crawlers and indexers fetch every pasted URL automatically -
- *  merely PASTING your own link into Slack must not count as "someone saw it".
- *  Substring match on the UA, lowercased; the generic bot/crawler/spider tail
- *  catches the long tail of unfurlers. */
-const CRAWLER_UA_RE =
-  /slackbot|discordbot|twitterbot|facebookexternalhit|linkedinbot|whatsapp|telegrambot|skypeuripreview|googlebot|bingbot|applebot|duckduckbot|yandex|baiduspider|petalbot|bot\b|crawler|spider|preview/i;
-
 /** Record view analytics and verified reward evidence after page admission.
+ * The signed-in owner and crawlers count nowhere; an anonymous owner cannot be told apart and counts.
  * Writes are best-effort so analytics failures do not interrupt serving a page.
  * Bundle browser navigations also report their authenticated view via /api/publish/view.
  * Anonymous views never count as external: without a credential the owner cannot be told apart.
@@ -1681,7 +1676,7 @@ function bumpViewCount(
   const { gateView, shareTokenEntryId } = opts;
   const isAuthed = !!viewer?.id;
   const isOwner = isAuthed && String(viewer!.id) === String(artifact.ownerId);
-  const isCrawler = !!userAgent && CRAWLER_UA_RE.test(userAgent);
+  const isCrawler = isCrawlerUserAgent(userAgent);
   const signedInOther = isAuthed && !isOwner && !isCrawler;
   // The per-link counter needs its own definition, NOT externalViewCount's: a share link exists
   // so the viewer does NOT sign in, so requiring authentication would leave it at zero forever.
@@ -1691,7 +1686,9 @@ function bumpViewCount(
   // for externalViewCount, where it was a credit-reward bypass): a per-link count is a
   // vanity/diagnostic number that grants nothing.
   const countsAsShareView = !!shareTokenEntryId && !isOwner && !isCrawler;
+  // Neither the owner nor a crawler is an audience, so no counter moves for them.
   void (async () => {
+    if (isOwner || isCrawler) return;
     const countsAsExternal =
       signedInOther &&
       (await hasQualifyingSocialParty(String(artifact.ownerId), [String(viewer!.id)]).catch(() => false));

@@ -737,3 +737,121 @@ describe('publish widget - Published-gear view report', () => {
     expect(viewCalls()).toHaveLength(0);
   });
 });
+
+describe('publish widget - artifact event bridge', () => {
+  const EVENT = '/api/publish/event';
+  let winListeners: Array<[string, EventListener]> = [];
+  const realWindowAdd = window.addEventListener.bind(window);
+
+  beforeEach(() => {
+    calls = [];
+    winListeners = [];
+    window.addEventListener = ((type: string, fn: EventListener, opts?: AddEventListenerOptions) => {
+      winListeners.push([type, fn]);
+      realWindowAdd(type, fn, opts);
+    }) as typeof window.addEventListener;
+    vi.useFakeTimers();
+    document.body.innerHTML = '<iframe></iframe>';
+  });
+
+  afterEach(() => {
+    winListeners.forEach(([type, fn]) => window.removeEventListener(type, fn));
+    window.addEventListener = realWindowAdd as typeof window.addEventListener;
+    window.localStorage.clear();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  const frameWindow = () => (document.querySelector('iframe') as HTMLIFrameElement).contentWindow as Window;
+  const eventCalls = () => calls.filter(c => c.url.includes(EVENT));
+  const eventBodies = () => eventCalls().map(c => JSON.parse(String(c.init?.body)));
+
+  async function fromFrame(data: unknown, source: Window | null = frameWindow()): Promise<void> {
+    window.dispatchEvent(new MessageEvent('message', { data, source }));
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  it('forwards an image save from the artifact frame with keepalive and no credential', async () => {
+    stubFetch({ signedIn: false });
+    await runWidget();
+
+    await fromFrame({ b4m: 'event', name: 'save_image' });
+
+    expect(eventCalls()).toHaveLength(1);
+    const { url, init } = eventCalls()[0];
+    expect(url).toBe(window.location.origin + EVENT);
+    expect(init?.method).toBe('POST');
+    expect(init?.keepalive).toBe(true);
+    expect((init?.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(eventBodies()[0]).toEqual({ path: window.location.pathname, name: 'save_image' });
+    expect(refreshCalls()).toHaveLength(0);
+  });
+
+  it('normalizes a search term before sending it', async () => {
+    stubFetch({ signedIn: false });
+    await runWidget();
+
+    await fromFrame({ b4m: 'event', name: 'search', term: '  Oakland,\n CA ' });
+
+    expect(eventBodies()).toEqual([{ path: window.location.pathname, name: 'search', term: 'oakland, ca' }]);
+  });
+
+  it('ignores messages that are not from the artifact frame', async () => {
+    stubFetch({ signedIn: false });
+    await runWidget();
+
+    await fromFrame({ b4m: 'event', name: 'save_image' }, window);
+
+    expect(eventCalls()).toHaveLength(0);
+  });
+
+  it.each([
+    ['an unknown event name', { b4m: 'event', name: 'click' }],
+    ['a search with no usable term', { b4m: 'event', name: 'search', term: '  ' }],
+    ['a search term with control characters', { b4m: 'event', name: 'search', term: 'a\u0007b' }],
+    ['a non-event message', { b4m: 'ready' }],
+    ['a string payload', 'save_image'],
+  ])('drops %s', async (_label, data) => {
+    stubFetch({ signedIn: false });
+    await runWidget();
+
+    await fromFrame(data);
+
+    expect(eventCalls()).toHaveLength(0);
+  });
+
+  it('ignores the same search repeated within two seconds', async () => {
+    stubFetch({ signedIn: false });
+    await runWidget();
+
+    await fromFrame({ b4m: 'event', name: 'search', term: 'Oakland' });
+    await fromFrame({ b4m: 'event', name: 'search', term: 'oakland' });
+    await vi.advanceTimersByTimeAsync(2500);
+    await fromFrame({ b4m: 'event', name: 'search', term: 'Oakland' });
+
+    expect(eventCalls()).toHaveLength(2);
+  });
+
+  it('sends at most 20 events per page load', async () => {
+    stubFetch({ signedIn: false });
+    await runWidget();
+
+    for (let i = 0; i < 25; i++) await fromFrame({ b4m: 'event', name: 'save_image' });
+
+    expect(eventCalls()).toHaveLength(20);
+  });
+
+  it('attaches a token the page already holds, without a new exchange', async () => {
+    document.body.innerHTML = '<iframe></iframe><script src="/api/publish/widget" data-b4m-count-view defer></script>';
+    window.localStorage.setItem('access-token-storage', JSON.stringify({ state: { hasSession: true }, version: 1 }));
+    stubFetch({ signedIn: true });
+    await runWidget();
+
+    await fromFrame({ b4m: 'event', name: 'save_image' });
+
+    expect(refreshCalls()).toHaveLength(1);
+    expect((eventCalls()[0].init?.headers as Record<string, string>).Authorization).toBe('Bearer fresh.token');
+  });
+});
