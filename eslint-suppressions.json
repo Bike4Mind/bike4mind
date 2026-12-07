@@ -2419,7 +2419,7 @@
   },
   "apps/client/pages/api/organizations/[id]/__tests__/addUser.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 8
+      "count": 5
     }
   },
   "apps/client/pages/api/organizations/[id]/__tests__/admins.test.ts": {
@@ -2509,7 +2509,7 @@
   },
   "apps/client/pages/api/organizations/__tests__/index.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 11
+      "count": 9
     }
   },
   "apps/client/pages/api/organizations/__tests__/stats.test.ts": {

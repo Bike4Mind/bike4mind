@@ -36,6 +36,7 @@ describe('sessionCapabilities', () => {
       turnRevision: true,
       sessionActions: true,
       skills: true,
+      background: true,
     };
     expect(sessionCapabilities({}, [])).toEqual(all);
     expect(sessionCapabilities({ hostId: LOCAL_HOST_ID }, [])).toEqual(all);
@@ -58,6 +59,7 @@ describe('sessionCapabilities', () => {
       turnRevision: false,
       sessionActions: false,
       skills: false,
+      background: false,
     });
   });
 
@@ -94,6 +96,15 @@ describe('sessionCapabilities', () => {
     expect(offered(remote([]))).toBe(false);
     expect(offered(remote(['sessionActions'], true, 5))).toBe(false);
     expect(offered(remote(['sessionActions'], false))).toBe(false);
+  });
+
+  it('offers the background task controls on a remote host only with the capability at 1.6 or later', () => {
+    const offered = (entry: HostEntry) => sessionCapabilities({ hostId: 'devbox' }, [entry]).background;
+    expect(offered(remote(['backgroundControl']))).toBe(true);
+    // `backgroundProcesses` is advertised by every host and only means background/stop.
+    expect(offered(remote(['backgroundProcesses']))).toBe(false);
+    expect(offered(remote(['backgroundControl'], true, 5))).toBe(false);
+    expect(offered(remote(['backgroundControl'], false))).toBe(false);
   });
 
   it('offers the skill picker on a remote host only with the capability at 1.6 or later', () => {

@@ -36,7 +36,7 @@ type GrantSummary = {
  * Active admin_grant Subscriptions across all Organizations. Used by the
  * admin UI to render a "Granted" badge per org row.
  */
-export function useAdminOrgGrants() {
+export function useAdminOrgGrants({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ADMIN_GRANTS_KEY,
     queryFn: async () => {
@@ -44,6 +44,7 @@ export function useAdminOrgGrants() {
       return res.data.grants;
     },
     staleTime: 1000 * 30,
+    enabled,
   });
 }
 

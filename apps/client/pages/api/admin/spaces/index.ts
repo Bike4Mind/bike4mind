@@ -4,7 +4,6 @@ import { orgDomainClaimRepository, spaceRepository, userRepository } from '@bike
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
-import { assertFullAdminForSpaces } from '@server/spaces/adminSpaces';
 
 const QuerySchema = z.object({
   search: z.string().trim().max(200).optional(),
@@ -21,12 +20,11 @@ const QuerySchema = z.object({
 const handler = adminApi({
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
-  adminPermissions: { GET: 'users:moderate' },
+  adminPermissions: { GET: 'orgs:manage' },
 })
   .use(rateLimit({ limit: 120, windowMs: 60_000, bucket: 'admin-spaces-list' }))
   .get(
     asyncHandler(async (req, res) => {
-      assertFullAdminForSpaces(req.user);
       const { search, page, limit, sort } = QuerySchema.parse(req.query);
 
       // A search term can also name the owner, by exact email or username.

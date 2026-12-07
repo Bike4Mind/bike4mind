@@ -1,7 +1,17 @@
 import type { z } from 'zod';
 import { BadRequestError, ConflictError, NotFoundError, assertFullAdmin, type AuditChange } from '@bike4mind/common';
 import type { ProductMonitoring, StatusProductDoc, StatusProductSiteDoc } from '@bike4mind/common/status';
-import { StatusComponent, StatusProduct, withTransaction } from '@bike4mind/database';
+import {
+  OAuthClientModel,
+  SideAppAlertState,
+  StatusProbeResult,
+  StatusProduct,
+  StatusComponent,
+  StatusRunState,
+  STATUS_RUN_STATE_ID,
+  withTransaction,
+  type IStatusProbeResultDoc,
+} from '@bike4mind/database';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import type {
   ProductCreateSchema,
@@ -39,6 +49,7 @@ const PATCH_FIELDS = [
   'dependsOn',
   'sites',
   'ownerIds',
+  'linkedClientId',
   'contactEmail',
   'internalNotes',
 ] as const;
@@ -172,6 +183,65 @@ function storedSites(
 
 const emptyAsUnset = (value: string | undefined) => (value === '' ? undefined : value);
 
+/** An unknown client id is a 400, so a typo never links a product to nothing. */
+async function checkLinkedClient(clientId: string | undefined): Promise<string | undefined> {
+  const id = emptyAsUnset(clientId);
+  if (id && !(await OAuthClientModel.exists({ clientId: id }))) {
+    throw new BadRequestError(`Unknown connected app: ${id}`);
+  }
+  return id;
+}
+
+/** Open health alerts of the linked connected app: raised from its sign-in traffic, not from probes. */
+async function openClientAlerts(clientId: string | undefined) {
+  if (!clientId) return [];
+  const alerts = await SideAppAlertState.find({ scope: clientId, open: true })
+    .sort({ openedAt: -1 })
+    .lean<{ _id: unknown; rule: string; openedAt: Date; lastNotifiedAt?: Date }[]>();
+  return alerts.map(alert => ({
+    id: String(alert._id),
+    rule: alert.rule,
+    openedAt: alert.openedAt,
+    lastNotifiedAt: alert.lastNotifiedAt ?? null,
+  }));
+}
+
+/** The newest stored result of each live site's probes, and when the status tick last finished. */
+async function lastCheck(product: StatusProductDoc) {
+  const probes = product.sites
+    .filter(site => !site.retiredAt)
+    .flatMap(site => site.probeKeys.map(probeKey => ({ siteKey: site.key, probeKey })));
+  const [runState, results] = await Promise.all([
+    StatusRunState.findOne({ _id: STATUS_RUN_STATE_ID }).select('lastFinishedAt').lean<{ lastFinishedAt?: Date }>(),
+    Promise.all(
+      probes.map(({ probeKey }) =>
+        StatusProbeResult.findOne({ probeKey }).sort({ at: -1 }).lean<IStatusProbeResultDoc>()
+      )
+    ),
+  ]);
+  return {
+    tickFinishedAt: runState?.lastFinishedAt ?? null,
+    results: probes.map(({ siteKey, probeKey }, index) => {
+      const result = results[index];
+      return {
+        siteKey,
+        probeKey,
+        result: result
+          ? {
+              at: result.at,
+              tier: result.tier,
+              outcome: result.outcome,
+              latencyMs: result.latencyMs ?? null,
+              statusCode: result.statusCode ?? null,
+              errorClass: result.errorClass ?? null,
+              errorDetail: result.errorDetail ?? null,
+            }
+          : null,
+      };
+    }),
+  };
+}
+
 export async function listProducts(req: StatusRequest) {
   const products = await StatusProduct.find({}).sort({ order: 1, key: 1 }).lean<StatusProductDoc[]>();
   const slugs = await slugsForKeys(products.flatMap(product => product.dependsOn));
@@ -185,10 +255,16 @@ export async function listProducts(req: StatusRequest) {
 
 export async function getProductDetail(req: StatusRequest, key: string) {
   const product = await loadByKey(key);
-  const slugs = await slugsForKeys(product.dependsOn);
+  const [slugs, alerts, check] = await Promise.all([
+    slugsForKeys(product.dependsOn),
+    openClientAlerts(product.linkedClientId),
+    lastCheck(product),
+  ]);
   return {
     product: productView(req, product),
     dependsOn: product.dependsOn.map(componentKey => ({ componentKey, slug: slugs.get(componentKey) ?? null })),
+    openAlerts: alerts,
+    lastCheck: check,
   };
 }
 
@@ -196,6 +272,7 @@ export async function getProductDetail(req: StatusRequest, key: string) {
 export async function createProduct(req: StatusRequest, input: Input<typeof ProductCreateSchema>) {
   const text = checkProductText(input, input.acknowledgedWarnings);
   const dependsOn = await resolveDependencies(input.dependsOn);
+  const linkedClientId = await checkLinkedClient(input.linkedClientId);
   const now = new Date();
   try {
     const created = await withTransaction(async () => {
@@ -213,6 +290,7 @@ export async function createProduct(req: StatusRequest, input: Input<typeof Prod
           dependsOn,
           sites: storedSites(text.sites ?? [], [], now),
           ownerIds: [...new Set(input.ownerIds)],
+          linkedClientId,
           contactEmail: emptyAsUnset(input.contactEmail),
           internalNotes: emptyAsUnset(input.internalNotes),
           version: 1,
@@ -247,6 +325,7 @@ export async function patchProduct(req: StatusRequest, key: string, input: Input
   if (fields.contactEmail !== undefined) next.contactEmail = emptyAsUnset(fields.contactEmail);
   if (fields.internalNotes !== undefined) next.internalNotes = emptyAsUnset(fields.internalNotes);
   if (fields.ownerIds !== undefined) next.ownerIds = [...new Set(fields.ownerIds)];
+  if (fields.linkedClientId !== undefined) next.linkedClientId = await checkLinkedClient(fields.linkedClientId);
   if (fields.dependsOn !== undefined) next.dependsOn = await resolveDependencies(fields.dependsOn);
   if (text.sites) next.sites = storedSites(text.sites, before.sites, new Date());
   for (const field of ['publicSlug', 'order', 'hosting', 'monitoring'] as const) {
