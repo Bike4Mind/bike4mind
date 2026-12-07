@@ -487,7 +487,7 @@ describe('StatusPageTab', () => {
     expect(screen.getByTestId('status-ops-alarms-row-dlq-x-messages')).toBeInTheDocument();
     expect(screen.getByTestId('status-ops-cron-creditHoldSweep')).toHaveTextContent('Failing');
     expect(screen.getByTestId('status-ops-external-error')).toHaveTextContent('could not be read');
-    expect(screen.getByTestId('ops-external-disagrees-alert')).toHaveTextContent(
+    expect(screen.getByTestId('status-ops-external-disagrees')).toHaveTextContent(
       'reads Down while the web app probes as operational'
     );
     expect(screen.queryByTestId('status-incidents-card')).not.toBeInTheDocument();

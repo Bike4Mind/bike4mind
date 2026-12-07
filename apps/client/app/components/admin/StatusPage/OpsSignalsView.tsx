@@ -343,7 +343,7 @@ export function OpsSignalsView() {
         />
       </StatStrip>
       {data?.externalNow.disagrees && (
-        <Alert color="warning" variant="soft" data-testid="ops-external-disagrees-alert">
+        <Alert color="warning" variant="soft" data-testid="status-ops-external-disagrees">
           External check disagrees: the off-app check reads {EXTERNAL_NOW_LABELS[data.externalNow.reading]} while the
           web app probes as {data.externalNow.webAppState?.replace('_', ' ')}. Only admins see this; the public page is
           unchanged.
