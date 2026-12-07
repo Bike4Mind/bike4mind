@@ -126,9 +126,10 @@ export async function sendDelegatedInvites(input: SendDelegatedInput): Promise<D
   const accounts = new Set(
     (
       await User.find({ email: { $in: emails } })
+        .collation({ locale: 'en', strength: 2 })
         .select('email')
         .lean<Array<{ email: string }>>()
-    ).map(u => u.email)
+    ).map(u => u.email.toLowerCase())
   );
   const existing = (await registrationInviteRepository.find({ email: { $in: emails } })) as IRegInviteDocument[];
   const liveByEmail = new Map<string, IRegInviteDocument[]>();

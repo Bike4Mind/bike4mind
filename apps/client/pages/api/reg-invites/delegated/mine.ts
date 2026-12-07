@@ -31,7 +31,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).get(async (req, res) => {
     )
   );
 
-  // The code is a credential, so it never leaves the server on this route.
+  // The code is shown once, in the send response, and is never listed again.
   const data = invites.map(invite => ({
     id: invite.id,
     email: invite.email ?? null,

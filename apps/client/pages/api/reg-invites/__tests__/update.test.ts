@@ -44,9 +44,18 @@ await import('../update');
 const ID1 = 'a'.repeat(24);
 const ID2 = 'b'.repeat(24);
 
-const run = async (ids: unknown, isAdmin = true, fields: Record<string, unknown> = { status: 'used' }) => {
+const run = async (
+  ids: unknown,
+  isAdmin = true,
+  fields: Record<string, unknown> = { status: 'used' },
+  adminPermissions?: string[]
+) => {
   const { req, res } = createMocks({ method: 'POST' });
-  Object.assign(req, { body: { ids, ...fields }, user: { id: 'admin-1', isAdmin }, ability: {} });
+  Object.assign(req, {
+    body: { ids, ...fields },
+    user: { id: 'admin-1', isAdmin, ...(adminPermissions ? { adminPermissions } : {}) },
+    ability: {},
+  });
   await h.handler!(req, res);
   return { req, res };
 };
@@ -268,13 +277,20 @@ describe('POST /api/reg-invites/update - delegated invites', () => {
     h.audit.mockResolvedValue(null);
   });
 
-  it('refuses a delegate who is not a full admin when a target is a delegated invite', async () => {
+  it('refuses a settings:manage delegate when a target is a delegated invite', async () => {
     h.find.mockResolvedValue([{ id: ID1 }]);
-    const { error } = await run([ID1], false).then(
-      () => ({ error: null }),
-      error => ({ error })
+    const { error } = await run([ID1], false, { status: 'used' }, ['settings:manage']).then(
+      () => ({ error: null as unknown as Error }),
+      (error: Error) => ({ error })
     );
-    expect(error).toBeTruthy();
+    expect(error?.message).toMatch(/Only full administrators can update delegated invites/);
     expect(h.formatRegInvites).not.toHaveBeenCalled();
+  });
+
+  it('lets a full admin update a delegated invite', async () => {
+    h.find.mockResolvedValue([{ id: ID1 }]);
+    const { res } = await run([ID1]);
+    expect(res._getStatusCode()).toBe(200);
+    expect(h.formatRegInvites).toHaveBeenCalled();
   });
 });

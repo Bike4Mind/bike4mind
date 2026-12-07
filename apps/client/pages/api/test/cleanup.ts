@@ -262,7 +262,7 @@ const handler = baseApi({ auth: false }).delete(
       deleteFrom(
         'packageInviterAssignments',
         PackageInviterAssignment.collection.deleteMany({
-          $or: [{ userId: { $in: userIdStrings } }, { grantedBy: { $in: userIdStrings } }],
+          userId: { $in: userIdStrings },
         })
       ),
 

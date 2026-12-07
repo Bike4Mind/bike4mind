@@ -4,6 +4,7 @@ import {
   CreditHolderType,
   assertCanActOnAdminTarget,
   grantPackageRefusalMessage,
+  resolveUserStorageLimit,
   sanitizeLandingPath,
 } from '@bike4mind/common';
 import { creditService, referService } from '@bike4mind/services';
@@ -16,11 +17,14 @@ import {
 } from '@bike4mind/database';
 import {
   auditBalanceCapRefusal,
+  isSelfOrImpersonator,
   parseAdminActionReason,
   recordAdminActionFromRequest,
 } from '@bike4mind/server-utils/utils/adminAudit';
 import { NotFoundError, parseOrBadRequest } from '@bike4mind/server-utils/utils/errors';
 import { assertCanSeedAccount } from '@server/admin/assertCanSeedAccount';
+import { creditGrantNeedsApproval } from '@server/admin/creditGrants/gate';
+import { isHeldSelfGrant } from '@server/admin/creditGrants/selfGrant';
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { z } from 'zod';
@@ -48,6 +52,16 @@ const handler = adminApi({
     if (!target) throw new NotFoundError('User not found');
     assertCanActOnAdminTarget(req.user, target, 'apply a package to');
 
+    // A held grant cannot be approved later: the approval executor does not replay the redemption.
+    const gate = await creditGrantNeedsApproval(pkg.credits, req.user.id, {
+      heldSelfGrant: isHeldSelfGrant(req.user, isSelfOrImpersonator(req.user, target.id)),
+    });
+    if (gate.policy) {
+      throw new ConflictError(
+        'These credits need approval. Use the standard credit grant flow for this user instead of applying the package.'
+      );
+    }
+
     try {
       const result = await withTransaction(async () => {
         const reservation = await grantPackageRepository.reserveRedemption(pkg.id, target.id);
@@ -61,6 +75,16 @@ const handler = adminApi({
           await User.updateOne(
             { _id: target.id, firstLandingPath: null },
             { $set: { firstLandingPath: landing } },
+            { runValidators: true }
+          );
+
+        const currentStorageMb = resolveUserStorageLimit(target).limitMb;
+        const storageLimitMb =
+          pkg.storageMb != null && pkg.storageMb > currentStorageMb ? pkg.storageMb : currentStorageMb;
+        if (storageLimitMb !== currentStorageMb)
+          await User.updateOne(
+            { _id: target.id },
+            { $set: { storageLimitOverride: storageLimitMb, storageLimit: storageLimitMb } },
             { runValidators: true }
           );
 
@@ -90,15 +114,17 @@ const handler = adminApi({
           target: { kind: 'user', id: target.id, displayName: target.email ?? target.username },
           summary: `applied grant package ${pkg.name}`,
           reason,
-          details: { grantPackageId: pkg.id, credits: pkg.credits, tags: pkg.tags ?? [] },
+          details: { grantPackageId: pkg.id, credits: pkg.credits, tags: pkg.tags ?? [], storageLimitMb },
           related: creditTransactionId ? { creditTransactionId } : undefined,
         });
-        return { credits: pkg.credits, tags: pkg.tags ?? [] };
+        return { credits: pkg.credits, tags: pkg.tags ?? [], storageLimitMb };
       });
       res.status(200).json({ applied: true, ...result });
     } catch (error) {
       await auditBalanceCapRefusal(req, error, 'user.grant_package.applied', { targetUserId: target.id });
       throw error;
+    } finally {
+      await gate.release();
     }
   })
 );

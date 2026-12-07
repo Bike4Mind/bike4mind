@@ -12,6 +12,8 @@ const h = vi.hoisted(() => ({
   addCredits: vi.fn(),
   audit: vi.fn(),
   seedCheck: vi.fn(),
+  gate: vi.fn(),
+  release: vi.fn(),
   requireActive: vi.fn(),
   send: vi.fn(),
   findLive: vi.fn(),
@@ -58,6 +60,7 @@ vi.mock('@server/invites/delegatedInvites', async importOriginal => ({
   ...(await importOriginal<typeof import('@server/invites/delegatedInvites')>()),
   sendDelegatedInvites: h.send,
 }));
+vi.mock('@server/admin/creditGrants/gate', () => ({ creditGrantNeedsApproval: h.gate }));
 vi.mock('@server/admin/assertCanSeedAccount', () => ({ assertCanSeedAccount: h.seedCheck }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/adminAudit')>()),
@@ -109,6 +112,8 @@ beforeEach(() => {
   h.assignments.assign.mockResolvedValue({ id: 'as1', userId: 'u1', grantPackageId: 'pk1', pendingCap: 5 });
   h.packages.reserveRedemption.mockResolvedValue({ outcome: 'reserved' });
   h.addCredits.mockResolvedValue({ creditTransactionId: 'ct1' });
+  h.release.mockResolvedValue(undefined);
+  h.gate.mockResolvedValue({ policy: null, release: h.release });
 });
 
 describe('assignments', () => {
@@ -206,6 +211,68 @@ describe('apply-to-existing', () => {
       expect.objectContaining({ action: 'user.grant_package.applied' })
     );
     expect(res._getJSONData()).toMatchObject({ applied: true, credits: 100 });
+  });
+
+  it('runs the credit gate with the package credits and releases the window afterwards', async () => {
+    expect((await call('apply', 'post', { body })).error).toBeNull();
+    expect(h.gate).toHaveBeenCalledWith(100, 'admin-1', { heldSelfGrant: false });
+    expect(h.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses without applying anything when the gate holds the credits', async () => {
+    h.gate.mockResolvedValue({ policy: { enabled: true } });
+    const { error } = await call('apply', 'post', { body });
+    expect(error?.statusCode).toBe(409);
+    expect(error?.message).toMatch(/standard credit grant flow/);
+    expect(h.packages.reserveRedemption).not.toHaveBeenCalled();
+    expect(h.users.addTagsToUser).not.toHaveBeenCalled();
+    expect(h.addCredits).not.toHaveBeenCalled();
+  });
+
+  it('holds a self-target as a self grant for an admin without credits:self_grant', async () => {
+    h.users.findById.mockResolvedValue({ id: 'delegate-1', email: 'd@example.com', isAdmin: false });
+    h.gate.mockResolvedValue({ policy: { enabled: false } });
+    const { error } = await call('apply', 'post', {
+      user: { ...FULL, id: 'delegate-1', isAdmin: true, impersonatedBy: 'someone' },
+      body: { ...body, userId: 'delegate-1' },
+    });
+    expect(h.gate).toHaveBeenCalledWith(100, 'delegate-1', { heldSelfGrant: true });
+    expect(error?.statusCode).toBe(409);
+    expect(h.addCredits).not.toHaveBeenCalled();
+  });
+
+  it('applies under the threshold and releases the window reservation when the apply fails', async () => {
+    h.addCredits.mockRejectedValue(new Error('ledger down'));
+    expect((await call('apply', 'post', { body })).error?.message).toMatch(/ledger down/);
+    expect(h.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('raises the storage limit to the package value and never lowers it', async () => {
+    h.requireActive.mockResolvedValue({ ...PKG, storageMb: 5000 });
+    h.users.findById.mockResolvedValue({
+      id: 'u1',
+      email: 'u1@example.com',
+      isAdmin: false,
+      storageLimitOverride: 1000,
+    });
+    const raised = await call('apply', 'post', { body });
+    expect(h.userUpdateOne).toHaveBeenCalledWith(
+      { _id: 'u1' },
+      { $set: { storageLimitOverride: 5000, storageLimit: 5000 } },
+      { runValidators: true }
+    );
+    expect(raised.res._getJSONData()).toMatchObject({ storageLimitMb: 5000 });
+
+    h.userUpdateOne.mockClear();
+    h.users.findById.mockResolvedValue({
+      id: 'u1',
+      email: 'u1@example.com',
+      isAdmin: false,
+      storageLimitOverride: 9000,
+    });
+    const kept = await call('apply', 'post', { body });
+    expect(h.userUpdateOne).not.toHaveBeenCalled();
+    expect(kept.res._getJSONData()).toMatchObject({ storageLimitMb: 9000 });
   });
 
   it('grants nothing on a repeat or a refused reservation', async () => {

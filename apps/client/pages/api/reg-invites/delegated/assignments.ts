@@ -17,9 +17,12 @@ const handler = baseApi({ auth: 'jwtOnly' }).get(async (req, res) => {
       return { assignment, pkg, pendingCount };
     })
   );
-  // A package that is gone, inactive or expired cannot send, so it is not offered.
+  // A package that is gone, inactive, expired or without a pending cap cannot send, so it is not offered.
   const data = rows
-    .filter(({ pkg }) => pkg && pkg.active && !(pkg.expiresAt && new Date(pkg.expiresAt) <= now))
+    .filter(
+      ({ pkg }) =>
+        pkg && pkg.active && pkg.inviterDefaultPendingCap != null && !(pkg.expiresAt && new Date(pkg.expiresAt) <= now)
+    )
     .map(({ assignment, pkg, pendingCount }) => ({
       id: assignment.id,
       package: { id: pkg!.id, name: pkg!.name, tags: pkg!.tags ?? [] },

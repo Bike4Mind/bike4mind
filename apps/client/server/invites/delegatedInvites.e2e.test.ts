@@ -116,6 +116,12 @@ describe('sendDelegatedInvites', () => {
     expect(await RegistrationInvite.countDocuments({ source: 'delegated' })).toBe(1);
   });
 
+  it('finds an account whose stored email differs in case', async () => {
+    const ctx = await setup(5);
+    await User.create({ name: 'mx', username: 'mx', email: 'Mixed@Example.com', password: 'x' });
+    expect((await send(ctx, ['mixed@example.com']))[0].outcome).toBe('has_account');
+  });
+
   it('refuses a different package own invite as pending_elsewhere', async () => {
     const ctx = await setup(5);
     const other = await setup(5, { name: 'Other' });

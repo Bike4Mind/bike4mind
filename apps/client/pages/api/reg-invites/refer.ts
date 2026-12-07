@@ -129,8 +129,8 @@ const handler = baseApi({
           const now = new Date();
           const isLive = (invite: IRegistrationInvite) =>
             invite.status === RegInviteStatusType.open && !invite.used && (!invite.expiresAt || invite.expiresAt > now);
-          // Only a referral-source invite is reusable here: the caller's own delegated or source-less invite
-          // carries a different grant, so it counts as another live invite and blocks a second code.
+          // Only a referral invite is reusable here, and a source-less own invite counts as one. The caller's
+          // delegated invite carries a different grant, so it counts as another live invite and blocks a second code.
           const ownLive = invites.find(
             invite =>
               invite.userId === userId &&

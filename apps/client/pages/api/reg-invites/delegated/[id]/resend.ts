@@ -5,7 +5,12 @@ import {
   registrationInviteRepository,
 } from '@bike4mind/database';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
-import { BadRequestError, NotFoundError, TooManyRequestsError } from '@bike4mind/server-utils/utils/errors';
+import {
+  BadRequestError,
+  ForbiddenError,
+  NotFoundError,
+  TooManyRequestsError,
+} from '@bike4mind/server-utils/utils/errors';
 import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
 import { isLiveInvite, resendDelegatedInvite } from '@server/invites/delegatedInvites';
 import { assertCanSendInvites } from '@server/invites/inviteSenderChecks';
@@ -32,6 +37,8 @@ const handler = baseApi({ auth: 'jwtOnly' })
       if (!assignment) throw new NotFoundError('Invite not found');
       const pkg = await grantPackageRepository.findById(invite.grantPackageId);
       if (!pkg || !pkg.active || isGrantPackageExpired(pkg)) throw new BadRequestError('This package is not available');
+      if (pkg.inviterDefaultPendingCap == null)
+        throw new ForbiddenError('This package is not open to delegated invites');
       fallbackLanding = pkg.landingPath;
       if (!(await packageInviterAssignmentRepository.reserveAddresses(assignment.id, 1))) {
         throw new TooManyRequestsError('Daily invite address limit reached. Try again tomorrow.');

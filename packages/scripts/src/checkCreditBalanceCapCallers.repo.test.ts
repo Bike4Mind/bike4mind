@@ -75,6 +75,11 @@ const EXPECTED: Record<string, Classification> = {
     onBalanceCapExceeded: ['params.onBalanceCapExceeded'],
     why: 'admin-comped subscription credits; the admin route refuses, a partner rule clamps',
   },
+  'apps/client/pages/api/admin/delegated-invites/apply-to-existing.ts': {
+    balanceCap: ["'enforce'"],
+    onBalanceCapExceeded: ["'refuse'"],
+    why: 'admin applies a grant package to an existing user, refused past the cap',
+  },
   'apps/client/pages/api/organizations/[id]/index.ts': {
     balanceCap: ["'enforce'"],
     onBalanceCapExceeded: ["'refuse'"],

@@ -6,7 +6,12 @@ import {
 } from '@bike4mind/database';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
-import { BadRequestError, NotFoundError, parseOrBadRequest } from '@bike4mind/server-utils/utils/errors';
+import {
+  BadRequestError,
+  ForbiddenError,
+  NotFoundError,
+  parseOrBadRequest,
+} from '@bike4mind/server-utils/utils/errors';
 import { isGrantPackageExpired } from '@bike4mind/common';
 import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
 import { countOutcomes, sendDelegatedInvites } from '@server/invites/delegatedInvites';
@@ -34,6 +39,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
     if (!assignment) throw new NotFoundError('You cannot send invites for this package');
     const pkg = await grantPackageRepository.findById(grantPackageId);
     if (!pkg || !pkg.active || isGrantPackageExpired(pkg)) throw new BadRequestError('This package is not available');
+    if (pkg.inviterDefaultPendingCap == null) throw new ForbiddenError('This package is not open to delegated invites');
     assertCanSendInvites(user, emails, 'invites');
 
     // Every address spends budget before any outcome is decided, so a probe costs the same whatever it finds.

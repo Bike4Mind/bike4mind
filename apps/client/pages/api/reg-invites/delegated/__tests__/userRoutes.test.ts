@@ -63,7 +63,7 @@ const call = async (handler: unknown, over: { body?: unknown; query?: unknown; u
 };
 
 const ASSIGNMENT = { id: 'as1', pendingCap: 3 };
-const PKG = { id: 'pk1', name: 'Partner prospect', active: true, landingPath: null };
+const PKG = { id: 'pk1', name: 'Partner prospect', active: true, landingPath: null, inviterDefaultPendingCap: 5 };
 const mkInvite = (over = {}) => ({
   id: 'inv1',
   userId: 'u1',
@@ -106,6 +106,11 @@ describe('POST /api/reg-invites/delegated/send', () => {
   it.each([
     ['no live assignment', () => h.assignments.findLive.mockResolvedValue(null), 404],
     ['an inactive package', () => h.packages.findById.mockResolvedValue({ ...PKG, active: false }), 400],
+    [
+      'a package with no pending cap',
+      () => h.packages.findById.mockResolvedValue({ ...PKG, inviterDefaultPendingCap: null }),
+      403,
+    ],
   ])('refuses %s', async (_name, arrange, status) => {
     arrange();
     const { error } = await call(sendHandler, { body });
@@ -160,6 +165,13 @@ describe('GET /api/reg-invites/delegated/mine and assignments', () => {
     expect(JSON.stringify(data)).not.toContain('SECRETCODE');
     expect(data.map((d: { state: string }) => d.state)).toEqual(['open', 'cancelled']);
     expect(data[0].packageName).toBe('Partner prospect');
+  });
+
+  it('omits assignments on a package with no pending cap', async () => {
+    h.assignments.listLiveForUser.mockResolvedValue([{ id: 'as1', grantPackageId: 'pk1', pendingCap: 3 }]);
+    h.packages.findById.mockResolvedValue({ ...PKG, inviterDefaultPendingCap: null });
+    const { res } = await call(assignmentsHandler);
+    expect(res._getJSONData().data).toEqual([]);
   });
 
   it('lists only live assignments on active packages', async () => {
@@ -220,6 +232,8 @@ describe('POST /api/reg-invites/delegated/[id]/cancel and resend', () => {
     h.assignments.findLive.mockResolvedValue(ASSIGNMENT);
     h.packages.findById.mockResolvedValue({ ...PKG, active: false });
     expect((await call(resendHandler, { query })).error?.statusCode).toBe(400);
+    h.packages.findById.mockResolvedValue({ ...PKG, inviterDefaultPendingCap: null });
+    expect((await call(resendHandler, { query })).error?.statusCode).toBe(403);
     expect(h.resend).not.toHaveBeenCalled();
   });
 });
