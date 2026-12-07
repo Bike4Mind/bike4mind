@@ -113,3 +113,13 @@ export * as prReportService from './prReportService';
 export * as ncmecService from './ncmecService';
 export * as adminAuditService from './adminAuditService';
 export * as spendFreezeService from './spendFreezeService';
+
+export {
+  PlatformCompletionMeter,
+  createPlatformProviderCallId,
+  platformPersistenceReserveMs,
+  PlatformCompletionAccountingError,
+  isPlatformCompletionAccountingError,
+  type PlatformCompletionAccountingContext,
+} from './billing/platformCompletionMeter';
+export { isAuditedProviderRoute, type AuditedProviderBackend } from './billing/auditedProviderRoute';

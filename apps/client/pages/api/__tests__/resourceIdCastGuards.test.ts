@@ -136,7 +136,7 @@ vi.mock('@server/utils/mcpEnvValidation', () => ({ assertNoForbiddenMcpEnvKeys: 
 vi.mock('@server/utils/mcpServerFlag', () => ({ assertMcpServerEnabled: () => Promise.resolve() }));
 vi.mock('@bike4mind/server-utils/utils/telemetryAnalysis', () => ({ DEFAULT_SLOS: {} }));
 vi.mock('@bike4mind/services', () => ({ MODAL_SAFE_DEFAULT_KEY: 'customer' }));
-vi.mock('@server/middlewares/optionalAuth', () => ({ optionalAuth: () => undefined }));
+vi.mock('@server/middlewares/optionalAuth', () => ({ optionalAuth: () => undefined, createOptionalAuth: () => () => undefined }));
 vi.mock('@server/services/publish', () => ({
   checkVisibility: async () => ({ ok: true }),
   canAnnotate: () => true,

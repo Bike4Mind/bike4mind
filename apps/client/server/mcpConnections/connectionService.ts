@@ -24,7 +24,7 @@ import {
   type McpConnectionOwner,
   type McpToolSettingsUpdate,
 } from '@bike4mind/common';
-import { mcpConnectionRepository } from '@bike4mind/database';
+import { mcpConnectionRepository } from '@bike4mind/database/models/ai/McpConnectionModel';
 import { RemoteMcpError } from '@bike4mind/mcp/remote';
 import { IntegrationAuditLogger } from '@bike4mind/server-utils/integrations/integrationAuditLogger';
 import { encryptToken } from '@bike4mind/server-utils/security/tokenEncryption';

@@ -56,7 +56,8 @@ vi.mock('@client/app/utils/authParams', () => ({
   parseAuthParams: (...args: unknown[]) => mockParseAuthParams(...args),
 }));
 
-vi.mock('@client/app/utils/authRedirect', () => ({
+vi.mock('@client/app/utils/authRedirect', async importOriginal => ({
+  ...(await importOriginal<typeof import('@client/app/utils/authRedirect')>()),
   applyRedirect: (...args: unknown[]) => mockApplyRedirect(...args),
 }));
 
@@ -263,6 +264,28 @@ describe('AuthSuccessPage', () => {
       expect(mockTrackSignupConversion).toHaveBeenCalledExactlyOnceWith('github');
       expect(JSON.parse(localStorage.getItem(FIRST_SIGNUP_SESSION_KEY) as string).userId).toBe(USER_DATA.id);
       expect(mockApplyRedirect).toHaveBeenCalledWith(mockRouterHistory, '/new');
+    });
+
+    it('lands on the first landing the completed challenge carries when no redirectTo was requested', async () => {
+      mockParseAuthParams.mockReturnValue(MFA_PARAMS);
+      mockSearch = {};
+      render(<AuthSuccessPage />);
+      await waitFor(() => expect(mockBeginMfa).toHaveBeenCalled());
+
+      mfaOptions.current?.onComplete({ accessToken: 'full', user: { ...USER_DATA, firstLandingPath: '/some/route' } });
+
+      expect(mockApplyRedirect).toHaveBeenCalledWith(mockRouterHistory, '/some/route');
+    });
+
+    it('keeps the requested redirectTo ahead of the first landing', async () => {
+      mockParseAuthParams.mockReturnValue(MFA_PARAMS);
+      mockSearch = { redirectTo: '/projects/p1' };
+      render(<AuthSuccessPage />);
+      await waitFor(() => expect(mockBeginMfa).toHaveBeenCalled());
+
+      mfaOptions.current?.onComplete({ accessToken: 'full', user: { ...USER_DATA, firstLandingPath: '/some/route' } });
+
+      expect(mockApplyRedirect).toHaveBeenCalledWith(mockRouterHistory, '/projects/p1');
     });
 
     it.each([

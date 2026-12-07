@@ -48,9 +48,9 @@ function readRouteBucketPrefixes(contents: string): string[] {
   return [...contents.matchAll(/routeBucket\(`\$\{routePrefix\}\/([a-z0-9-]+)`/g)].map(m => m[1]);
 }
 
-/** The names inside `cdnPath.startsWith('org-files/')` in appFileProxy.ts resolveProxyTarget. */
+/** The first segment of each `cdnPath.startsWith('org-files/')` (or `'a/b/'`) in appFileProxy.ts resolveProxyTarget. */
 function readProxyPrefixes(contents: string): string[] {
-  return [...contents.matchAll(/cdnPath\.startsWith\('([a-z0-9-]+)\/'\)/g)].map(m => m[1]);
+  return [...contents.matchAll(/cdnPath\.startsWith\('([a-z0-9-]+)\/(?:[a-z0-9-]+\/)*'\)/g)].map(m => m[1]);
 }
 
 describe('CDN user-file CSP prefix list stays in sync', () => {

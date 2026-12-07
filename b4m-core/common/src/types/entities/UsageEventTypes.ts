@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { ImageProviderUsage } from '../../imageProviderUsage';
+import { OpenAiNativeUsageObservations } from '../../openAiCacheWrite';
 import { PlatformAttribution, platformAccountingPayload } from './PlatformAccountingTypes';
 import { IBaseRepository } from './BaseTypes';
 import { IMongoDocument } from './common';
@@ -133,6 +135,8 @@ export const USAGE_EVENT_OPERATIONS = [
   'delegated_item',
   'document_obligation',
   'org_feedback_summary',
+  'quest_export_summary',
+  'lake_inconsistency_detection',
 ] as const;
 
 export type UsageEventOperation = (typeof USAGE_EVENT_OPERATIONS)[number];
@@ -305,6 +309,8 @@ export const AttributedUsageEvent = z.object({
   turnUsageTruncated: z.boolean().optional(),
   /** The part of cacheWriteTokens written with the 1-hour TTL, priced at rates.cacheWrite1h. Absent when none. */
   cacheWrite1hTokens: z.number().optional(),
+  openAiUsageObservations: OpenAiNativeUsageObservations.optional(),
+  imageProviderUsage: ImageProviderUsage.optional(),
   /** How the request ran, for the admin usage receipt (see UsageEventRequestMeta). */
   requestMeta: UsageEventRequestMeta.optional(),
   /** The completion run this call's spend belongs to (see UsageEventRun). */

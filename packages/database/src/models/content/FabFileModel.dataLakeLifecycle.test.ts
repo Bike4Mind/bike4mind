@@ -1758,7 +1758,7 @@ describe('FabFile data lake lifecycle membership', () => {
       expect(members.map(m => m.fabFileId).sort()).toEqual([...rows.memberIds].sort());
     });
 
-    it('projects the three fields the producer reads and NONE of the heavy payload', async () => {
+    it('projects source identity and readiness without the heavy payload', async () => {
       const rows = await seedLakeRows();
       // A member carrying every field the old unprojected read would have pulled into the Lambda.
       //
@@ -1775,7 +1775,7 @@ describe('FabFile data lake lifecycle membership', () => {
 
       const [member] = await page({ limit: 1 });
 
-      expect(Object.keys(member).sort()).toEqual(['fabFileId', 'fileName', 'tags']);
+      expect(Object.keys(member).sort()).toEqual(['chunkCount', 'fabFileId', 'fileName', 'isChunking', 'tags']);
       expect(member.tags).toEqual([{ name: DATALAKE_TAG }]);
     });
 

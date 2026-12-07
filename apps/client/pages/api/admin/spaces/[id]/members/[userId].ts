@@ -1,6 +1,12 @@
 import type { Request } from 'express';
 import { ApiKeyScope, BadRequestError } from '@bike4mind/common';
-import { inviteRepository, spaceRepository, userRepository, withTransaction } from '@bike4mind/database';
+import {
+  inviteRepository,
+  spaceAuditRepository,
+  spaceRepository,
+  userRepository,
+  withTransaction,
+} from '@bike4mind/database';
 import { spaceService } from '@bike4mind/services';
 import { adminApi } from '@server/middlewares/adminApi';
 import {
@@ -32,7 +38,14 @@ const handler = adminApi({
     const space = await spaceService.adminRemoveMember(
       req.user,
       { spaceId, userId },
-      { db: { spaces: spaceRepository, invites: inviteRepository, users: userRepository } }
+      {
+        db: {
+          spaces: spaceRepository,
+          spaceAudit: spaceAuditRepository,
+          invites: inviteRepository,
+          users: userRepository,
+        },
+      }
     );
     const role = space.members.find(member => member.userId === userId)?.role;
     const target = await userAuditTarget(userId);

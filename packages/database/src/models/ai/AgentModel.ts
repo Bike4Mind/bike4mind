@@ -291,6 +291,19 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
     return this.agentModel.countDocuments({ userId, deletedAt: null });
   }
 
+  /**
+   * Sum of the balances of the live agents `userId` owns. Counted against the owner's credit balance
+   * cap (see UserRepository.ownedAgentCredits). Runs in the ambient transaction, if any.
+   */
+  async sumCreditsByUserId(userId: string): Promise<number> {
+    const [row] = await this.agentModel.aggregate<{ total: number }>([
+      // deletedAt: null for the reason given on countByUserId.
+      { $match: { userId, deletedAt: null } },
+      { $group: { _id: null, total: { $sum: { $ifNull: ['$currentCredits', 0] } } } },
+    ]);
+    return row?.total ?? 0;
+  }
+
   async setHeartbeatStarted(agentId: string): Promise<void> {
     await this.agentModel.findByIdAndUpdate(agentId, {
       $set: { 'heartbeatConfig.heartbeatStartedAt': new Date() },
@@ -595,7 +608,8 @@ export const AgentSchema = new Schema<IAgent, IAgentModel, IAgentMethods>(
         id: { type: String, required: true },
         fromAgentId: { type: String, required: true },
         fromAgentName: { type: String, required: true },
-        text: { type: String, required: true, maxlength: 100 },
+        // Must stay in sync with the pendingMessages text limit in apps/client/pages/api/agents/[id]/index.ts.
+        text: { type: String, required: true, maxlength: 2000 },
         threadId: { type: String, required: true },
         exchangeNumber: { type: Number, required: true },
         createdAt: { type: Date, required: true },

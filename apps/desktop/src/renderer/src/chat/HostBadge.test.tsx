@@ -71,6 +71,14 @@ describe('host badge', () => {
     expect(byTestId('host-panel-action-disconnect-btn')).not.toBeNull();
   });
 
+  it('marks the portaled panel no-drive, so an agent cannot disconnect or reconnect a host', async () => {
+    await mountWith(connected, <HostBadge hostId={HOST_ID} />);
+    await click('host-badge');
+    await settle();
+    const marked = byTestId('host-panel-action-disconnect-btn')?.closest('[data-agent-no-drive]');
+    expect(marked?.getAttribute('data-agent-no-drive')).toBe('the remote host panel');
+  });
+
   it('counts running sessions from the host, not from the sessions this window loaded', async () => {
     const bridge = await mountWith(connected, <HostBadge hostId={HOST_ID} />, { statuses: [] });
     await click('host-badge');
@@ -92,9 +100,28 @@ describe('host badge', () => {
       <HostBadge hostId={HOST_ID} />
     );
     await click('host-badge');
+    expect(textOf('host-panel-state')).toBe('Connected');
     expect(byTestId('host-panel-action-update-btn')).not.toBeNull();
     expect(byTestId('host-panel-action-remove-btn')).toBeNull();
     expect(byTestId('host-panel-action-install-btn')).toBeNull();
+  });
+
+  it('hides the panel actions while an update runs', async () => {
+    await mountWith(
+      { ...connected, info: { ...connected.info, hostVersion: '1.0.0' } },
+      <HostBadge hostId={HOST_ID} />
+    );
+    let finish: (value: { status: 'installed'; version: string; restarted: boolean }) => void = () => undefined;
+    vi.spyOn(window.b4m.host, 'update').mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
+    await click('host-badge');
+    expect(textOf('host-panel-detail')).toContain(DESKTOP_VERSION);
+    await click('host-panel-action-update-btn');
+    expect(byTestId('host-panel-detail')).toBeNull();
+    expect(allByTestId('host-panel-action-reconnect-btn')).toHaveLength(0);
+    expect(allByTestId('host-panel-action-update-btn')).toHaveLength(0);
+    await act(async () => finish({ status: 'installed', version: DESKTOP_VERSION, restarted: true }));
+    await settle();
+    expect(allByTestId('host-panel-action-reconnect-btn')).toHaveLength(1);
   });
 
   it('offers no Update for a host newer than this Desktop, and says to update Desktop', async () => {

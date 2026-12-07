@@ -113,6 +113,26 @@ describe('parseCallableFunctionRunResult', () => {
     expect(error('v_input text with spaces')).toBeNull();
     expect(error(7)).toBeNull();
   });
+
+  it('keeps the refusal of a tool call made before run started', () => {
+    const reply = { outcome: 'error', reason: 'tool_call_outside_run', errorClass: 'FunctionCallError', durationMs: 1 };
+    expect(parseCallableFunctionRunResult(reply)).toEqual(reply);
+  });
+
+  it('rebuilds a pending tool request from its text and refuses one it cannot parse', () => {
+    const request = JSON.stringify({ arguments: { id: 'a' }, server: 'mcp.example.org', tool: 'describe_tool' });
+    const pending = (toolCall: unknown) =>
+      parseCallableFunctionRunResult({ outcome: 'refused', reason: 'tool_call_pending', durationMs: 1, toolCall });
+    expect(pending({ request, server: 'spoofed.example.org', tool: 'other', arguments: {} })).toEqual({
+      outcome: 'refused',
+      reason: 'tool_call_pending',
+      durationMs: 1,
+      toolCall: { request, server: 'mcp.example.org', tool: 'describe_tool', arguments: { id: 'a' } },
+    });
+    expect(pending(undefined)).toBeNull();
+    expect(pending({ request: JSON.stringify({ server: 'mcp.example.org', tool: 'x' }) })).toBeNull();
+    expect(pending({ request: '{"arguments": {}, "server": "a", "tool": "b", "extra": 1}' })).toBeNull();
+  });
 });
 
 describe('callableFunctionRuntimeConfigured', () => {

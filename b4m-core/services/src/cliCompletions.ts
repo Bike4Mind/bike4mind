@@ -16,6 +16,8 @@ import {
   withRequestTtlWrites,
   oneHourWritesOf,
   pricingTierForTokens,
+  mergeOpenAiNativeUsageObservations,
+  type IOpenAiNativeUsageObservations,
   publishesCacheReadRate,
   PUBLISHED_CACHE_READ_BACKENDS,
   CreditHolderType,
@@ -89,6 +91,7 @@ import {
 import { sentBelowReasoningFloor } from '@bike4mind/llm-adapters/model-sizing';
 import { WORKFLOW_REMINDER_MARKER } from '@bike4mind/agents';
 import { Logger } from '@bike4mind/observability';
+import { isAuditedProviderRoute } from './billing/auditedProviderRoute';
 import { getEffectiveLLMApiKeys } from './apiKeyService';
 import { subtractCredits, isMemberCreditCapExceeded, MEMBER_CREDIT_CAP_MESSAGE } from './creditService';
 import { assertSpendNotFrozen } from './spendFreezeService/assertSpendNotFrozen';
@@ -838,12 +841,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     }
   }
   const modelInfo = shadowModelInfo ?? requestedModelInfo;
-  const evaluationFamilyAllowed =
-    modelInfo?.backend === ModelBackend.OpenAI
-      ? !modelInfo.adapterFamily || ['openai-chat', 'openai-responses'].includes(modelInfo.adapterFamily)
-      : modelInfo?.backend === ModelBackend.Anthropic &&
-        (!modelInfo.adapterFamily || modelInfo.adapterFamily === 'anthropic-messages');
-  if (params.evaluation && (shadowModelInfo || !evaluationFamilyAllowed || params.serverTools?.length)) {
+  if (params.evaluation && (shadowModelInfo || !isAuditedProviderRoute(modelInfo) || params.serverTools?.length)) {
     throw new BadRequestError(
       'Evaluation requires exact audited provider routing without server-side client tool execution.'
     );
@@ -1314,7 +1312,18 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     });
 
   const reasoningWithholder = withholdReasoning ? createReasoningWithholder(reasoningChannel) : null;
-  const wrappedOnChunk = async (text: (string | null | undefined)[], info?: CompletionInfo) => {
+  let openAiUsageObservations: IOpenAiNativeUsageObservations | undefined;
+  const observedUsageFields = () => (openAiUsageObservations ? { openAiUsageObservations } : {});
+  const wrappedOnChunk = async (
+    text: (string | null | undefined)[],
+    info?: CompletionInfo & { openAiUsageObservations?: IOpenAiNativeUsageObservations }
+  ) => {
+    if (info?.openAiUsageObservations !== undefined) {
+      openAiUsageObservations = mergeOpenAiNativeUsageObservations(
+        openAiUsageObservations,
+        info.openAiUsageObservations
+      );
+    }
     if (info?.inputTokens) finalInputTokens = info.inputTokens;
     if (info?.outputTokens) finalOutputTokens = info.outputTokens;
     if (info?.cacheReadInputTokens) finalCacheReadTokens = info.cacheReadInputTokens;
@@ -1459,6 +1468,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
         db.usageEvents
           ?.record({
             requestId,
+            ...observedUsageFields(),
             userId,
             ownerId: holderId,
             ownerType: holderType,
@@ -1478,6 +1488,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
         db.usageEvents
           ?.record({
             requestId,
+            ...observedUsageFields(),
             userId,
             ownerId: holderId,
             ownerType: holderType,
@@ -1595,6 +1606,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     db.usageEvents
       ?.record({
         requestId,
+        ...observedUsageFields(),
         userId,
         ownerId: holderId,
         ownerType: holderType,

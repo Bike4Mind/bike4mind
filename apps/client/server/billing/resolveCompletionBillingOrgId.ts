@@ -1,5 +1,5 @@
 import { BILLING_ORGANIZATION_MISMATCH_ERROR_CODE, ForbiddenError, UnauthorizedError } from '@bike4mind/common';
-import { userRepository } from '@bike4mind/database';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
 import { adminRoleWithheldFor, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { MISMATCH_MESSAGE, apiKeyBillingOrgId } from './apiKeyBillingOrg';

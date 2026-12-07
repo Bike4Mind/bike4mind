@@ -1,5 +1,5 @@
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
-import { adminSettingsRepository } from '@bike4mind/database';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 
 /**
  * Atlassian OAuth scopes shared between the connect and token rotation flows.

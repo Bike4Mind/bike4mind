@@ -15,6 +15,7 @@ import { useHostRunningWork, type HostRunningCount } from '../host/useHostRunnin
 import { useNow } from '../host/useNow';
 import { useDesktopVersion } from '../host/useDesktopVersion';
 import { useHostRoute } from '../host/useSshAliases';
+import { CONTROL_HEIGHT } from '../themeComponents';
 import { useHostOperation } from '../host/hostOperations';
 import { HostActionButtons, useHostActions } from './HostActions';
 import { HostErrorDetail, HostOperationNotice, HostStatusDot } from './HostStatus';
@@ -75,7 +76,7 @@ function HostPanel({ entry, controller }: { entry: HostEntry; controller: Return
           <PanelRow label="Running sessions" value={runningLabel(running)} testId="host-panel-running" />
         </>
       )}
-      {view.detail && state.status !== 'failed' && (
+      {view.detail && operation.status !== 'running' && state.status !== 'failed' && (
         <Typography level="body-xs" textColor="text.secondary" data-testid="host-panel-detail">
           {view.detail}
         </Typography>
@@ -84,7 +85,7 @@ function HostPanel({ entry, controller }: { entry: HostEntry; controller: Return
         <HostErrorDetail failure={state.failure} hostKind={entry.kind} route={route} testId="host-panel-failure" />
       )}
       <HostOperationNotice operation={operation} route={route} testId="host-panel-operation" />
-      <Divider />
+      {((!controller.busy && controller.actions.length > 0) || Boolean(controller.error)) && <Divider />}
       <HostActionButtons controller={controller} testIdPrefix="host-panel-action" />
     </Stack>
   );
@@ -129,7 +130,15 @@ function HostBadgeFor({ entry }: { entry: HostEntry }) {
             )}
           </Box>
         </MenuButton>
-        <Menu size="sm" placement="bottom-end" sx={{ p: 1.25 }} data-testid="host-panel-menu">
+        {/* data-agent-no-drive on the portaled Menu itself: connect and install run ssh and a remote
+            shell as the user with no card. */}
+        <Menu
+          size="sm"
+          placement="bottom-end"
+          sx={{ p: 1.25 }}
+          data-testid="host-panel-menu"
+          data-agent-no-drive="the remote host panel"
+        >
           <HostPanel entry={entry} controller={controller} />
         </Menu>
       </Dropdown>
@@ -192,7 +201,14 @@ export function HostComposerChip({ hostId }: { hostId: string }) {
     <Stack
       direction="row"
       spacing={0.75}
-      sx={{ alignItems: 'center', px: 1, py: 0.25, borderRadius: 'sm', bgcolor: 'background.level1' }}
+      // The composer's control height, so it shares the row's centre line with the buttons beside it.
+      sx={{
+        alignItems: 'center',
+        minHeight: CONTROL_HEIGHT.sm,
+        px: 1,
+        borderRadius: 'sm',
+        bgcolor: 'background.level1',
+      }}
       data-testid="composer-host-chip"
       data-host-id={hostId}
     >

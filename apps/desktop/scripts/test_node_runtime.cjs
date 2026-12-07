@@ -148,6 +148,37 @@ test('the pinned runtimes cover the release matrix, each at its official nodejs.
   assert.deepEqual(Object.keys(pins.targets).sort(), ['darwin-arm64', 'linux-x64', 'win32-arm64', 'win32-x64']);
 });
 
+test('remote-only pins sit beside the packaged ones without ever being packaged', async () => {
+  const pins = runtime.loadPins();
+  assert.deepEqual(Object.keys(pins.remoteOnlyTargets).sort(), ['darwin-x64', 'linux-arm64']);
+  for (const key of Object.keys(pins.remoteOnlyTargets)) {
+    assert.equal(Object.hasOwn(pins.targets, key), false);
+    // Packaging only ever asks `targets`: these two still fail before anything is fetched, so no
+    // installer gains a runtime from them.
+    const [electronPlatformName] = key.split('-');
+    const arch = key.endsWith('arm64') ? Arch.arm64 : Arch.x64;
+    await assert.rejects(
+      runtime.prepareNodeRuntime({ electronPlatformName, arch }, { pins, cacheDir: scratch(), download: noDownload }),
+      new RegExp(`No Node runtime is pinned for ${key} `)
+    );
+  }
+});
+
+test('a remote-only pin must be a distinct tar.gz build at its official URL', () => {
+  const good = key => ({ url: runtime.officialUrl(VERSION, key), sha256: 'a'.repeat(64) });
+  const base = { 'linux-x64': good('linux-x64') };
+  const withRemote = remoteOnlyTargets => ({ version: VERSION, targets: base, remoteOnlyTargets });
+  const cases = [
+    [withRemote({ 'linux-x64': good('linux-x64') }), /in both targets and remoteOnlyTargets/],
+    [withRemote({ 'win32-x64': good('win32-x64') }), /must be a tar.gz build/],
+    [withRemote({ 'linux-arm64': { ...good('linux-arm64'), sha256: 'b'.repeat(63) } }), /not a hex SHA-256/],
+    [withRemote({ 'linux-arm64': { ...good('linux-arm64'), url: 'https://example.com/node.tar.gz' } }), /url must be/],
+    [withRemote({ 'linux-ia32': good('linux-x64') }), /unknown target/],
+  ];
+  for (const [raw, message] of cases) assert.throws(() => runtime.parsePins(raw), message);
+  assert.deepEqual(runtime.parsePins({ version: VERSION, targets: base }).remoteOnlyTargets, {});
+});
+
 test('pins that point elsewhere, carry no hash or predate Node 24 are refused', () => {
   const url = runtime.officialUrl(VERSION, 'linux-x64');
   const good = { url, sha256: 'a'.repeat(64) };

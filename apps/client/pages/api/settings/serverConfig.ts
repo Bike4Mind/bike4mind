@@ -1,3 +1,5 @@
+import { ApiKeyScope } from '@bike4mind/common';
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { Config } from '@bike4mind/server-utils/utils/config';
@@ -65,8 +67,12 @@ export type ServerConfig = {
 
 // Get Admin Settings - requires authentication
 // Public pre-login fields (apiUrl, defaultTheme) are served by /api/settings/serverConfigPublic
-const handler = baseApi({ auth: true }).get(
-  asyncHandler(async (req, res) => {
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE, ApiKeyScope.ME_READ, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+}).get(
+  asyncHandler<unknown, unknown, unknown, Record<string, string>>(async (req, res) => {
+    if (refuseExchangeKey(req, res)) return;
     // One key-table lookup, shared. Both computations below need the caller's effective LLM keys,
     // and this route is hit on every page load - resolving it twice was a second
     // `findByUserIdAndTypes` per request for an identical answer.

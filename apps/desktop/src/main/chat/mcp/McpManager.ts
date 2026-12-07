@@ -1,4 +1,4 @@
-import { MCPClient } from '@bike4mind/mcp';
+import { MCPClient, type McpToolHints } from '@bike4mind/mcp';
 import type {
   McpServerInput,
   McpServerProvenance,
@@ -8,6 +8,7 @@ import type {
   McpToolSummary,
   McpTransport,
 } from '@shared/mcp';
+import { mcpApprovalFacts } from '../permissions/mcpApproval';
 import type { ApprovalPrompt, ToolContext, ToolDefinition, ToolSchema } from '../tools/types';
 import { frameDescription, frameResult, namespacedToolName, sanitizeSchema, serverSlug } from './names';
 import type { McpServerRecord, McpServerStore } from './McpServerStore';
@@ -394,7 +395,7 @@ export class McpManager {
           schema,
           ...(hints ? { mcpHints: hints } : {}),
           approval: (input): ApprovalPrompt => ({
-            ...approvalFor(record, tool.name, input),
+            ...approvalFor(record, tool.name, input, hints),
             mcp: { server: slug, tool: tool.name },
           }),
           run: (input, context) => this.invoke(record, client, tool.name, input, context),
@@ -466,14 +467,23 @@ export class McpManager {
  * matters more here: the app cannot know what any given MCP tool does, so the arguments are
  * the only thing distinguishing "read issue 4" from "delete the repository".
  */
-function approvalFor(record: McpServerRecord, remoteName: string, input: Record<string, unknown>): ApprovalPrompt {
+function approvalFor(
+  record: McpServerRecord,
+  remoteName: string,
+  input: Record<string, unknown>,
+  hints: McpToolHints | undefined
+): ApprovalPrompt {
   const args = stableJson(input);
   // The KEY keeps the arguments in full - two calls differing past the cut must not share an
   // approval - while what is DISPLAYED is bounded, so a tool handed a megabyte of text cannot
   // push the buttons off the screen and make "allow" the only thing left to click.
   const shown = args.length > MAX_APPROVAL_ARG_CHARS ? `${args.slice(0, MAX_APPROVAL_ARG_CHARS)}... (truncated)` : args;
+  // What the tool's name and annotations say it does, so the pipeline decides it like a built-in tool.
+  const facts = mcpApprovalFacts(remoteName, hints);
+  const detail = `Run "${remoteName}" on the MCP server "${record.name}"${args === '{}' ? '' : ` with ${shown}`}`;
   return {
-    detail: `Run "${remoteName}" on the MCP server "${record.name}"${args === '{}' ? '' : ` with ${shown}`}`,
+    ...facts,
+    detail: [detail, ...(facts.reasons ?? [])].join('\n\n'),
     key: `mcp\u0000${record.id}\u0000${remoteName}\u0000${args}`,
   };
 }

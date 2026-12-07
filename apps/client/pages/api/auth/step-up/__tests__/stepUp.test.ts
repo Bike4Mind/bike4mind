@@ -109,6 +109,20 @@ const { sessions, authSessionRepository } = vi.hoisted(() => {
   return { sessions, authSessionRepository };
 });
 
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authSessionRepository: root.authSessionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/PasskeyCredentialModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    passkeyCredentialRepository: root.passkeyCredentialRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   userRepository: {
     findByIdWithPassword: h.findByIdWithPassword,
@@ -119,6 +133,13 @@ vi.mock('@bike4mind/database', () => ({
   passkeyCredentialRepository: { countByUser: h.countPasskeys },
   passkeyChallengeRepository: {},
   realtimeConnectionRepository: {},
+}));
+
+vi.mock('@bike4mind/auth/mfaService/utils', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/auth/mfaService/utils')>()),
+  userHasMFAConfigured: (user: { mfa?: { totpEnabled?: boolean; passkeyEnabled?: boolean } }) =>
+    !!user.mfa?.totpEnabled || !!user.mfa?.passkeyEnabled,
+  userHasTotpConfigured: (user: { mfa?: { totpEnabled?: boolean } }) => !!user.mfa?.totpEnabled,
 }));
 
 vi.mock('@bike4mind/services', async () => {
@@ -133,9 +154,6 @@ vi.mock('@bike4mind/services', async () => {
       OTC_CODE_LENGTH: actual.userService.OTC_CODE_LENGTH,
     },
     mfaService: {
-      userHasMFAConfigured: (user: { mfa?: { totpEnabled?: boolean; passkeyEnabled?: boolean } }) =>
-        !!user.mfa?.totpEnabled || !!user.mfa?.passkeyEnabled,
-      userHasTotpConfigured: (user: { mfa?: { totpEnabled?: boolean } }) => !!user.mfa?.totpEnabled,
       isUserLockedOut: (user: { mfa?: { lockedUntil?: Date } }) =>
         !!user.mfa?.lockedUntil && new Date(user.mfa.lockedUntil) > new Date(),
       getLockoutTimeRemaining: () => 15,

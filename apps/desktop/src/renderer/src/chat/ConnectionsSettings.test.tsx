@@ -50,6 +50,11 @@ async function mountWith(state: HostConnectionState | null, extra: Parameters<ty
   return bridge;
 }
 
+const primaryShown = () =>
+  allByTestId('connections-host')
+    .flatMap(row => Array.from(row.querySelectorAll<HTMLElement>('[data-testid^="connections-action-"][data-primary]')))
+    .map(button => button.dataset.testid);
+
 const actionsShown = () =>
   allByTestId('connections-host')
     .flatMap(row => Array.from(row.querySelectorAll<HTMLElement>('[data-testid^="connections-action-"]')))
@@ -100,6 +105,7 @@ describe('this computer in Connections', () => {
       );
     await emit(1, { phase: 'uploading', sentBytes: 50, totalBytes: 100 });
     expect(textOf('connections-host-status')).toBe('Installing');
+    expect(actionsShown()).toEqual([]);
     await emit(1, {
       phase: 'failed',
       failure: { kind: 'hashMismatch', detail: 'b4m-host.tgz does not match its manifest', stderrTail: '' },
@@ -195,8 +201,16 @@ describe('Connections page', () => {
 
   it('offers an update when the host program differs from this Desktop', async () => {
     await mountWith({ ...current, info: { ...current.info, hostVersion: '1.0.0' } });
-    expect(textOf('connections-host-status')).toBe('Update available');
+    expect(textOf('connections-host-status')).toBe('Connected');
+    expect(textOf('connections-host-detail')).toContain(DESKTOP_VERSION);
     expect(actionsShown()[0]).toBe('update');
+    expect(primaryShown()).toEqual(['connections-action-update-btn']);
+  });
+
+  it('draws no filled action for a connected host with nothing to update', async () => {
+    await mountWith(current);
+    expect(actionsShown()).toEqual(['reconnect', 'disconnect']);
+    expect(primaryShown()).toEqual([]);
   });
 
   it('shows endpoint, host version and account for a connected host', async () => {
@@ -214,6 +228,12 @@ describe('Connections page', () => {
     expect(byTestId('connections-alias')?.dataset.alias).toBe('gpu');
     await click('connections-alias-add-btn');
     expect(bridge.management.added).toEqual(['gpu']);
+  });
+
+  it('marks the add button no-drive, so an agent driving this app cannot register an SSH host', async () => {
+    await mountWith(null, { aliases: [{ alias: 'gpu', hostId: null }] });
+    const marked = byTestId('connections-alias-add-btn')?.closest('[data-agent-no-drive]');
+    expect(marked?.getAttribute('data-agent-no-drive')).toBe('the remote host settings');
   });
 
   it('lists an alias added to the SSH config while the page was open once the window regains focus', async () => {
@@ -340,7 +360,7 @@ describe('Connections page', () => {
     expect(byTestId('host-install-consent')).toBeNull();
   });
 
-  it('shows install progress', async () => {
+  it('shows install progress in place of the action buttons until it ends', async () => {
     const bridge = await mountWith({ status: 'needsInstall' });
     let release: () => void = () => undefined;
     bridge.install = () =>
@@ -358,7 +378,10 @@ describe('Connections page', () => {
     );
     expect(textOf('connections-host-operation-progress')).toContain('Uploading');
     expect(textOf('connections-host-status')).toBe('Installing');
+    expect(actionsShown()).toEqual([]);
     await act(async () => release());
+    await settle();
+    expect(actionsShown()).not.toEqual([]);
   });
 
   it('asks before an update that would stop running sessions, and forces only on yes', async () => {
@@ -416,6 +439,7 @@ describe('Connections page', () => {
     vi.spyOn(window.b4m.host, 'update').mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
     await click('connections-action-installDesktopBuild-btn');
     expect(textOf('connections-host-status')).toBe('Installing');
+    expect(actionsShown()).toEqual([]);
     await act(async () => finish({ status: 'installed', version: DESKTOP_VERSION, restarted: true }));
   });
 

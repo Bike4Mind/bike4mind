@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { clearClientCaches } from '@client/app/utils/clearClientCaches';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { Box } from '@mui/joy';
+import userEvent from '@testing-library/user-event';
 import {
   Outlet,
   RouterProvider,
@@ -23,41 +24,41 @@ import { resetRefreshCoordinator } from '@client/app/utils/refreshCoordinator';
 import { bootstrapSession, resetSessionBootstrap } from '@client/app/utils/sessionBootstrap';
 import LoginPage from './login';
 
-// A stand-in for MultiStepLogin that keeps the pieces of it these flows depend on, verbatim in
-// shape: the "already logged in" effect, the sign-in error effect that strips `error` from the
-// address, and finishLogin's store writes followed by applyRedirect.
-vi.mock('@client/app/components/MultiStepLogin', async () => {
-  const { useEffect } = await import('react');
-  const { useRouter } = await import('@tanstack/react-router');
-  const { applyRedirect } = await import('@client/app/utils/authRedirect');
-  const { useUser: useUserStore } = await import('@client/app/contexts/UserContext');
-  const { useAccessToken: useTokenStore } = await import('@client/app/hooks/useAccessToken');
-  const MultiStepLoginStandIn = () => {
-    const router = useRouter();
-    const currentUser = useUserStore(s => s.currentUser);
-    const accessToken = useTokenStore(s => s.accessToken);
-    const isLoggedIn = !!currentUser && !!accessToken;
-    useEffect(() => {
-      if (isLoggedIn) {
-        applyRedirect(router.history, new URLSearchParams(window.location.search).get('redirectTo'), '/new', true);
-      }
-    }, [isLoggedIn, router]);
-    useEffect(() => {
-      const url = new URL(window.location.href);
-      if (!url.searchParams.get('error')) return;
-      url.searchParams.delete('error');
-      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
-    }, []);
-    const finishLogin = () => {
-      useTokenStore.getState().setVerifiedSession('fresh-access');
-      useUserStore.getState().setCurrentUser({ id: 'u1', username: 'rider' } as never);
-      applyRedirect(router.history, new URLSearchParams(window.location.search).get('redirectTo'));
-    };
-    return <button data-testid="login-otc-verify-btn" onClick={finishLogin} />;
-  };
-  return { default: MultiStepLoginStandIn };
-});
-vi.mock('@client/app/hooks/data/settings', () => ({ usePublicConfig: () => ({ data: undefined }) }));
+const mocks = vi.hoisted(() => ({
+  verifyOTC: vi.fn(),
+  mfa: { options: null as { onComplete: (result: { user: Record<string, unknown> }) => void } | null },
+}));
+
+// The real MultiStepLogin renders here. Only its network and data hooks are replaced.
+vi.mock('@client/app/hooks/data/auth', () => ({
+  useSignupBotFields: () => ({ botFields: { formToken: 'tok', formExtra: '' }, honeypotProps: {} }),
+  useSendOTC: () => ({ mutateAsync: vi.fn().mockResolvedValue({ pendingToken: 'ptok' }), isPending: false }),
+  useVerifyOTC: () => ({ mutateAsync: mocks.verifyOTC, isPending: false }),
+  useStartOAuthSignIn: () => vi.fn(),
+}));
+vi.mock('@client/app/hooks/useMfaChallenge', () => ({
+  useMfaChallenge: (options: NonNullable<typeof mocks.mfa.options>) => {
+    mocks.mfa.options = options;
+    return { begin: vi.fn(), modalProps: { open: false } };
+  },
+}));
+vi.mock('@client/app/components/common/MFAModal', () => ({ default: () => null }));
+vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutate: vi.fn() }) }));
+vi.mock('@client/app/hooks/useCommonStyles', () => ({
+  useCommonStyles: () => ({ inputStyles: {}, dividerStyles: {} }),
+}));
+vi.mock('@client/app/hooks/useGetLogo', () => ({ default: () => '/logo.png' }));
+vi.mock('@client/app/premium-generated/premiumNavItems.generated', () => ({ premiumNavItems: [] }));
+vi.mock('next/image', () => ({ default: () => null }));
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (k: string) => k }),
+  Trans: ({ i18nKey }: { i18nKey?: string }) => i18nKey ?? null,
+}));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), dismiss: vi.fn() } }));
+vi.mock('@client/app/hooks/data/settings', () => ({
+  usePublicConfig: () => ({ data: undefined, isLoading: false, isPending: false }),
+  useBrandingSettings: () => ({}),
+}));
 vi.mock('@client/app/contexts/LLMContext', () => ({
   useLLM: { getState: () => ({ resetSettings: vi.fn() }) },
 }));
@@ -106,12 +107,54 @@ const AppRouter = ({ router }: { router: ReturnType<typeof buildRouter> }) => {
   return currentUser ? <>{routerComponent}</> : <div data-testid="signed-out-wrapper">{routerComponent}</div>;
 };
 
+const mount = async (url: string) => {
+  window.history.replaceState(null, '', url);
+  const router = buildRouter();
+  const seen: string[] = [];
+  router.history.subscribe(({ location }) => seen.push(location.pathname));
+  await act(() => router.load());
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CssVarsProvider theme={appTheme}>
+        <AppRouter router={router} />
+      </CssVarsProvider>
+    </QueryClientProvider>
+  );
+  return { router, seen };
+};
+
+/** Email step, then the code step, then verify: the real form's direct sign-in. */
+const signInWithCode = async () => {
+  const user = userEvent.setup();
+  await user.click(within(await screen.findByTestId('login-email-input')).getByRole('textbox'));
+  await user.paste('rider@test.com');
+  await user.click(screen.getByTestId('login-continue-btn'));
+  await user.click(within(await screen.findByTestId('login-otc-input')).getByRole('textbox'));
+  await user.paste('12345678');
+  await user.click(screen.getByTestId('login-verify-btn'));
+};
+
+const expectLandedOn = async (path: string, seen: string[]) => {
+  await waitFor(() => expect(document.querySelector('[data-testid^="page-"]')).toBeTruthy());
+  await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+  expect(`final=${window.location.pathname} seen=${JSON.stringify(seen)}`).toBe(
+    `final=${path} seen=${JSON.stringify(seen.filter(p => p !== '/new'))}`
+  );
+  expect(screen.getByTestId(`page-${path}`)).toBeTruthy();
+};
+
 describe('LoginPage in the router - a fresh sign-in', () => {
   beforeEach(() => {
     resetSessionBootstrap();
     resetRefreshCoordinator();
     useAccessToken.setState({ accessToken: null, hasSession: false, mfaPending: false, expired: false });
     useUser.setState({ currentUser: null });
+    mocks.verifyOTC.mockReset();
+    mocks.mfa.options = null;
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ requiresRedirect: false }),
+    }) as unknown as typeof fetch;
   });
 
   afterEach(() => {
@@ -120,31 +163,35 @@ describe('LoginPage in the router - a fresh sign-in', () => {
   });
 
   it('lands on redirectTo and stays there', async () => {
-    window.history.replaceState(null, '', '/login?redirectTo=%2Fprojects');
-    const router = buildRouter();
-    const seen: string[] = [];
-    router.history.subscribe(({ location }) => seen.push(location.pathname));
-    await act(() => router.load());
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <CssVarsProvider theme={appTheme}>
-          <AppRouter router={router} />
-        </CssVarsProvider>
-      </QueryClientProvider>
-    );
-
-    const verifyBtn = await screen.findByTestId('login-otc-verify-btn');
+    mocks.verifyOTC.mockResolvedValueOnce({ id: 'u1', username: 'rider', accessToken: 'fresh-access' });
+    const { seen } = await mount('/login?redirectTo=%2Fprojects');
+    await signInWithCode();
     vi.mocked(clearClientCaches).mockClear();
-    fireEvent.click(verifyBtn);
-
-    await waitFor(() =>
-      expect(screen.queryByTestId('page-/projects') ?? screen.queryByTestId('page-/new')).toBeTruthy()
-    );
-    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
-    expect(window.location.pathname).toBe('/projects');
-    expect(seen).not.toContain('/new');
+    await expectLandedOn('/projects', seen);
     expect(clearClientCaches).not.toHaveBeenCalled();
-    expect(screen.getByTestId('page-/projects')).toBeTruthy();
+  });
+
+  it('lands on the first landing after an email-code sign-in with no redirectTo', async () => {
+    mocks.verifyOTC.mockResolvedValueOnce({
+      id: 'u1',
+      username: 'rider',
+      accessToken: 'fresh-access',
+      firstLandingPath: '/projects',
+    });
+    const { seen } = await mount('/login');
+    await signInWithCode();
+    await expectLandedOn('/projects', seen);
+  });
+
+  it('lands on the first landing when the MFA challenge completes after an await', async () => {
+    const { seen } = await mount('/login');
+    await screen.findByTestId('login-email-input');
+    await act(async () => {
+      await Promise.resolve();
+      useAccessToken.getState().setVerifiedSession('fresh-access');
+      mocks.mfa.options?.onComplete({ user: { id: 'u1', username: 'rider', firstLandingPath: '/projects' } });
+    });
+    await expectLandedOn('/projects', seen);
   });
 
   it('keeps the form for a sign-in error even with a live cookie, after the error is stripped from the address', async () => {
@@ -179,14 +226,14 @@ describe('LoginPage in the router - a fresh sign-in', () => {
         </QueryClientProvider>
       );
 
-      await screen.findByTestId('login-otc-verify-btn');
+      await screen.findByTestId('login-email-input');
       await waitFor(() => expect(clearClientCaches).toHaveBeenCalled());
       await act(() => new Promise(resolve => setTimeout(resolve, 50)));
       expect(window.location.search).toBe('?redirectTo=%2Fprojects');
       expect(calls).toEqual([]);
       expect(seen.filter(path => path !== '/login')).toEqual([]);
       expect(window.location.pathname).toBe('/login');
-      expect(screen.getByTestId('login-otc-verify-btn')).toBeTruthy();
+      expect(screen.getByTestId('login-email-input')).toBeTruthy();
     } finally {
       api.defaults.adapter = realAdapter;
     }

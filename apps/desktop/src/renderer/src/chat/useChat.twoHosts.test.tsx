@@ -133,6 +133,21 @@ describe('sessions on a second host', () => {
     ]);
   });
 
+  it('keeps the host stamp on a remote row through pin and unpin, as the host replies unstamped', async () => {
+    const { remoteRow } = stubTwoHosts('pin', {
+      answer: (method, params) =>
+        method === 'session/setPinned' ? { summary: { ...remoteRow, pinned: params.pinned } } : undefined,
+    });
+    const sessions = await render<SessionsController>(() => useSessions());
+    const remote = () => sessions().sessions.find(entry => entry.id === remoteRow.id);
+
+    await act(async () => sessions().togglePin(remote() as ChatSessionSummary));
+    expect(remote()).toMatchObject({ pinned: true, hostId: DEVBOX });
+
+    await act(async () => sessions().togglePin(remote() as ChatSessionSummary));
+    expect(remote()).toMatchObject({ pinned: false, hostId: DEVBOX });
+  });
+
   it('keeps an offline host rows from the cache, marked stale, and goes live again on reconnect', async () => {
     const { remote, remoteRow } = stubTwoHosts('offline');
     const sessions = await render<SessionsController>(() => useSessions());
@@ -311,14 +326,17 @@ describe('sessions on a second host', () => {
       { connected: false },
       { getSessionStatuses, listTaskDecisions, onTaskDecisions: () => () => undefined }
     );
-    await render(() => [useSettledTurns(), useTaskDecisions()]);
+    const feeds = await render(() => ({ settled: useSettledTurns(), decisions: useTaskDecisions() }));
     expect(getSessionStatuses).toHaveBeenCalledTimes(1);
     expect(listTaskDecisions).toHaveBeenCalledTimes(1);
 
     await act(async () => remote.setConnected(true));
+    expect(feeds().settled).toBe(0);
     await act(async () => remote.setConnected(false));
     await act(async () => remote.setConnected(true));
     await act(async () => undefined);
+    // Back from away, it may have settled turns unheard in sessions now idle.
+    expect(feeds().settled).toBe(1);
     expect(getSessionStatuses).toHaveBeenCalledTimes(1);
     expect(listTaskDecisions).toHaveBeenCalledTimes(1);
     const remoteReads = remote.requests.filter(

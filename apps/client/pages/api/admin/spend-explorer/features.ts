@@ -1,7 +1,7 @@
 import { adminApi } from '@server/middlewares/adminApi';
 import { cacheRepository } from '@bike4mind/database';
 import { cacheService } from '@bike4mind/services';
-import { ApiKeyScope } from '@bike4mind/common';
+import { ANALYTICS_PAGE_READ, ApiKeyScope } from '@bike4mind/common';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { buildFeatures } from '@server/admin/spendExplorer/featureCost';
 import { FeaturesQuerySchema, SPEND_EXPLORER_CACHE_MS, spendExplorerCacheKey } from '@server/admin/spendExplorer/query';
@@ -13,7 +13,7 @@ import { FeaturesQuerySchema, SPEND_EXPLORER_CACHE_MS, spendExplorerCacheKey } f
  * Analytics account rule; optional userId narrows it to the calls one user ran.
  */
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: ANALYTICS_PAGE_READ },
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
 }).get(async (req, res) => {

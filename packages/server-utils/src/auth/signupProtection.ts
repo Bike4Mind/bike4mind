@@ -1,14 +1,10 @@
 import { Resource } from 'sst';
-import { StandardUnit } from '@aws-sdk/client-cloudwatch';
-import {
-  heldCreditRewardRepository,
-  shadowDetectionRepository,
-  signupGrantBudgetRepository,
-  signupProtectionRepository,
-} from '@bike4mind/database';
-import type { SignupProtection } from '@bike4mind/common';
+import { heldCreditRewardRepository } from '@bike4mind/database/models/billing/HeldCreditRewardModel';
+import { shadowDetectionRepository } from '@bike4mind/database/models/infra/security/ShadowDetectionModel';
+import { signupGrantBudgetRepository } from '@bike4mind/database/models/auth/SignupGrantBudgetModel';
+import { signupProtectionRepository } from '@bike4mind/database/models/auth/SignupProtectionModel';
+import { escapeSlackText, type SignupProtection } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
-import { escapeSlackText } from '@bike4mind/services';
 import { postMessageToSlackWithOutcome } from '../integrations/slack/slack';
 import { emitMetrics } from '../utils/cloudwatch';
 
@@ -84,7 +80,7 @@ export const signupProtection: SignupProtection = {
         name: 'SignupRefusals',
         value: 1,
         dimensions: { Stage: Resource.App.stage, Source: source },
-        unit: StandardUnit.Count,
+        unit: 'Count',
       }))
     );
   },

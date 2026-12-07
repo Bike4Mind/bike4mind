@@ -20,17 +20,14 @@ import {
 } from '@bike4mind/common';
 import { persistedIsAdmin } from '../auth/apiKeyAdminScope';
 import { recordAdminActionFromRequest, type AuditRequest } from '../utils/adminAudit';
-import { hardDeleteUser } from '../services/hardDeleteUser';
-import {
-  User,
-  adminAuditLogRepository,
-  adminSettingsRepository,
-  authSessionRepository,
-  realtimeConnectionRepository,
-  userRepository,
-} from '@bike4mind/database';
-import { adminAuditService, userService } from '@bike4mind/services';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { User, userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { adminAuditLogRepository } from '@bike4mind/database/models/infra/admin/AdminAuditLogModel';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { authSessionRepository } from '@bike4mind/database/models/auth/AuthSessionModel';
+import { realtimeConnectionRepository } from '@bike4mind/database/models/social/realtimeConnectionRepository';
+import * as adminAuditService from '@bike4mind/services/adminAuditService';
+import { revokeUserSessions } from '@bike4mind/services/userService/revokeSessions';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import type { Logger } from '@bike4mind/observability';
 import { entitlementsForEmail } from '../lib/entitlements/registry';
 import { partnerSignupGrantForEmail } from '../entitlements/partnerRules';
@@ -270,7 +267,7 @@ export const personaAuditTarget = (user: { id: string; username?: string | null;
 
 /** Signs the persona out everywhere: tokenVersion bump, every refresh session, open sockets. */
 export async function revokePersonaSessions(userId: string, logger?: Logger): Promise<void> {
-  await userService.revokeUserSessions(userId, {
+  await revokeUserSessions(userId, {
     db: {
       users: userRepository,
       authSessions: authSessionRepository,
@@ -290,6 +287,8 @@ export async function deletePersonaAccount(
   summary: string
 ): Promise<void> {
   const id = target.id;
+  // The delete path reaches every user-owned collection; loaded before the sign-out so a failed load changes nothing.
+  const { hardDeleteUser } = await import('../services/hardDeleteUser');
   await revokePersonaSessions(id, req.logger);
   await hardDeleteUser(
     id,

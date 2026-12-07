@@ -21,6 +21,7 @@ import {
   generationJobQueue,
   riskEvidenceQueue,
   contributedQueues,
+  overwatchAnalyticsEmitDLQ,
 } from './queues';
 import { lambdaVpc } from './vpc';
 import { callableFunctionDataForEraser } from './callableFunctionData';
@@ -47,6 +48,7 @@ import './statusPage';
 import './imageModerationReviewSweep';
 import './adminMorningBrief';
 import './organizationRetention';
+import './dataRetentionEnforcement';
 import { secrets } from './secrets';
 import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
@@ -273,6 +275,7 @@ const accountDeletionSweep =
             historyImportBucket,
             publishedArtifactsBucket,
             routerDistributionId,
+            overwatchAnalyticsEmitDLQ,
           ],
           environment: {
             ...DEFAULT_LAMBDA_ENVIRONMENT,

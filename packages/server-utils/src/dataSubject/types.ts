@@ -79,6 +79,12 @@ export type ErasureAction =
   | { action: 'retain'; reason: string; retention: RetentionPeriod; alsoRedact?: readonly string[] };
 
 /**
+ * How a policy period's `from` maps onto the record's date field: the date itself, or the end of the
+ * financial year that contains it.
+ */
+export type RetentionCountsFrom = 'recordDate' | 'financialYearEnd';
+
+/**
  * How long a retained record outlives the erasure request. `registry/retention.ts` holds the shared
  * periods, so a policy change is one edit.
  */
@@ -89,10 +95,11 @@ export type RetentionPeriod =
    */
   | { expiresBy: 'ttlIndex'; field: string; days: number }
   /**
-   * A policy period counted from `from`. Nothing deletes these records on a timer yet, so erasure
-   * lists them with the period rather than claiming they expire.
+   * A policy period counted from `from`. `retentionEnforcement.ts` anonymizes an erased person's
+   * reference once the period has ended. It needs `countsFrom` and a date field for the model in
+   * `RETENTION_ANCHOR_FIELDS`; without both, the reference is reported as unresolved and kept.
    */
-  | { expiresBy: 'policy'; years: number; from: string }
+  | { expiresBy: 'policy'; years: number; from: string; countsFrom?: RetentionCountsFrom }
   /** Kept while a condition holds rather than for a fixed time (a suppression entry, while the objection stands). */
   | { expiresBy: 'condition'; until: string };
 

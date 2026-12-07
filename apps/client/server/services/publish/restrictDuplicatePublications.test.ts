@@ -7,7 +7,7 @@ const { findMock, leanMock, updateManyMock, invalidateMock } = vi.hoisted(() => 
   invalidateMock: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
   PublishedArtifact: {
     find: (filter: unknown) => {
       findMock(filter);

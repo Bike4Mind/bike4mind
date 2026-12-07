@@ -56,6 +56,7 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
 }));
 vi.mock('@bike4mind/server-utils/utils/userRateTier', () => ({ resolveUserRateLimitPerMin: () => 60 }));
 vi.mock('@bike4mind/database', () => ({
+  withTransaction: async <T>(write: () => Promise<T>) => write(),
   agentRepository: { findById: mockFindById, update: mockUpdate, delete: mockDelete, claimCredits: mockClaimCredits },
   User: { updateMany: mockUpdateMany },
   userRepository: {},

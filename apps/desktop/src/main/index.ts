@@ -1,5 +1,7 @@
 // First, before any module that could read userData or touch safeStorage; see appIdentity.ts.
 import './bootstrapIdentity';
+// Second, before any module that registers an IPC handler; see ipcGate.ts.
+import './installIpcGate';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, screen, shell } from 'electron';
@@ -31,19 +33,19 @@ import { attachDevLogShortcut, closeDevLogWindow, registerDevLog } from './devlo
 import { registerFleet } from './fleet';
 import { registerLocalHost } from './localHost';
 import { registerModels } from './models';
-import { registerArtifactScheme } from './chat/artifacts/sandboxProtocol';
-import { registerModelScheme } from './chat/model3d/engineProtocol';
-import { registerMediaScheme } from './chat/media/protocol';
 import { isExternallyOpenable } from '@shared/externalLinks';
 import { persistConsoleWarnings } from './logFile';
 import { initialMainWindowPlacement, MainWindowStateStore, trackMainWindowState } from './mainWindowState';
-import { registerSkinScheme } from './mods/skinProtocol';
 import { registerSkins } from './mods';
+import { trustRendererWindow } from './ipcGate';
+import { registerInstalledApps } from './apps';
+import { registerPrivilegedSchemes } from './privilegedSchemes';
 import { registerRendererErrorLog } from './rendererErrors';
 import { claimSingleInstance } from './singleInstance';
 import { registerUpdates } from './update';
 import { registerTerminals } from './terminal';
 import { registerLocalUsage, registerUsage } from './usage';
+import { registerAmbientGlowAnalytics } from './appearance/ambientGlowAnalytics';
 import { registerAttention } from './attention';
 import { appWindows } from './windows';
 import { registerOrchestrateMini } from './orchestrateMini';
@@ -58,10 +60,7 @@ const rendererDevUrl = process.env.ELECTRON_RENDERER_URL;
 
 // Before `whenReady`, which is the only point a scheme's privileges can still be declared;
 // the handlers that serve them are installed later, in registerChat.
-registerMediaScheme();
-registerArtifactScheme();
-registerModelScheme();
-registerSkinScheme();
+registerPrivilegedSchemes();
 
 const mainWindowState = new MainWindowStateStore(join(app.getPath('userData'), 'main-window.json'));
 
@@ -100,6 +99,8 @@ function createWindow(): void {
       sandbox: true,
     },
   });
+
+  trustRendererWindow(window);
 
   // Showing only once the renderer has painted avoids a flash of empty chrome.
   // maximize() shows the window too, so it stands in for show() rather than following it.
@@ -207,12 +208,17 @@ void app.whenReady().then(async () => {
   // asks it whether encryption is available on its first access.
   const auth = registerAuth();
   registerSessionHandoff(auth, app.getPath('userData'));
+  // Not awaited: its IPC waits for start-up itself, and no app window opens until asked for.
+  void registerInstalledApps({ auth, userData: app.getPath('userData'), onAuthStateChanged }).catch((error: unknown) =>
+    console.error('Installed apps failed to start', error)
+  );
   const attention = registerAttention({
     openWindow: createWindow,
     notifyScopePath: join(app.getPath('userData'), 'attention-preferences.json'),
   });
   registerAccount(auth);
   registerUsage(auth);
+  registerAmbientGlowAnalytics(auth);
   const {
     service: chat,
     background,

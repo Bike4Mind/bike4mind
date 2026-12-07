@@ -4,6 +4,7 @@ import {
   buildRedirectTo,
   applyRedirect,
   appendRedirectTo,
+  resolveSignInRedirect,
   shouldRedirectToConsent,
 } from '../authRedirect';
 
@@ -247,5 +248,25 @@ describe('shouldRedirectToConsent', () => {
   it('does NOT redirect when there is no user (that path bounces to /login instead)', () => {
     expect(shouldRedirectToConsent({ currentUser: null, isHydrated: true, accessToken: TOKEN })).toBe(false);
     expect(shouldRedirectToConsent({ currentUser: null, isHydrated: false, accessToken: null })).toBe(false);
+  });
+});
+
+describe('resolveSignInRedirect', () => {
+  it('prefers an explicit redirectTo over the first landing', () => {
+    expect(resolveSignInRedirect('/projects/p1', '/some/route')).toBe('/projects/p1');
+  });
+
+  it('uses the first landing when there is no explicit redirectTo', () => {
+    expect(resolveSignInRedirect(null, '/some/route')).toBe('/some/route');
+    expect(resolveSignInRedirect(undefined, '/some/route')).toBe('/some/route');
+  });
+
+  it('falls through to the landing when the explicit value is unsafe', () => {
+    expect(resolveSignInRedirect('//evil.example', '/some/route')).toBe('/some/route');
+  });
+
+  it('returns undefined when neither is usable so the caller fallback applies', () => {
+    expect(resolveSignInRedirect(null, null)).toBeUndefined();
+    expect(resolveSignInRedirect(undefined, '//evil.example')).toBeUndefined();
   });
 });

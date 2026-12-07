@@ -1,11 +1,13 @@
 import { issueSessionForRequest } from '@server/auth/issueSession';
 import { ACCESS_TOKEN_TTL_SECONDS, authTokenGenerator } from '@server/auth/tokenGenerator';
 import { buildSessionDevice } from '@server/auth/sessionDevice';
-import { isTokenVersionCurrent, authSessionService } from '@bike4mind/services';
-import { User, userRepository, authSessionRepository, realtimeConnectionRepository } from '@bike4mind/database';
+import { isTokenVersionCurrent } from '@bike4mind/auth/tokens';
+import * as authSessionService from '@bike4mind/services/authSessionService';
+import { User, userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { authSessionRepository } from '@bike4mind/database/models/auth/AuthSessionModel';
+import { realtimeConnectionRepository } from '@bike4mind/database/models/social/realtimeConnectionRepository';
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
-import { HTTPError, UnauthorizedError } from '@bike4mind/utils';
 import { z } from 'zod';
 import { logAuthAudit } from '@server/utils/authAudit';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
@@ -15,7 +17,7 @@ import {
   assertApiKeyAccessAllowed,
 } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
 import { toApiKeyAuthError } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
-import { OAUTH_DEVICE_CLIENT_IDS } from '@bike4mind/common';
+import { HTTPError, OAUTH_DEVICE_CLIENT_IDS, UnauthorizedError } from '@bike4mind/common';
 
 const RefreshRequestSchema = z.object({
   grant_type: z.literal('refresh_token'),

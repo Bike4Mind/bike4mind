@@ -478,6 +478,19 @@ const DLQ_REGISTRY = [
     describe: entityAt('Analytics event', 'eventId'),
   },
   {
+    label: 'overwatch-analytics-emit',
+    displayName: 'Overwatch Analytics Emit',
+    application: 'OverwatchAnalytics',
+    sourceQueue: 'overwatchAnalyticsQueue',
+    description:
+      'Billing and hop analytics events that Overwatch ingest refused after retries. No consumer reads this queue; replay moves them into Overwatch Analytics.',
+    replay: 'safe',
+    replayNote:
+      'Each body is one raw analytics event with a stable eventId, which the Overwatch Analytics consumer dedups on, so a replay of an event already counted is a no-op. Replay skips the ingest endpoint checks, so inspect events that ingest rejected with a 400 (invalid schema or key) before replaying, and replay only when ingest is this deployment.',
+    owner: 'Analytics',
+    describe: entityAt('Analytics event', 'eventId'),
+  },
+  {
     label: 'agent-continuation',
     displayName: 'Agent Continuation',
     application: 'AgentExecutor',
@@ -764,6 +777,18 @@ const DLQ_REGISTRY = [
     description: 'Retains failed organization retention sweep invocations for inspection.',
     replayNote: 'No SQS replay destination; inspect the failed invocation before manual recovery.',
     owner: 'Organizations',
+    describe: noEntity,
+    staleWhen: 'superseded-schedule',
+  },
+  {
+    label: 'data-retention-enforcement',
+    displayName: 'Data Retention Enforcement',
+    application: 'Users',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed data-subject retention enforcement invocations for inspection.',
+    replayNote: 'No SQS replay destination; the next daily run re-derives the same work.',
+    owner: 'Accounts',
     describe: noEntity,
     staleWhen: 'superseded-schedule',
   },

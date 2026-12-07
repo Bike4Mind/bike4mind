@@ -11,7 +11,7 @@ type StoredSnapshot = {
 
 const { snapshots } = vi.hoisted(() => ({ snapshots: [] as StoredSnapshot[] }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/RateLimitSnapshotModel', () => ({
   rateLimitSnapshotRepository: {
     create: vi.fn(async (doc: StoredSnapshot) => {
       snapshots.push(doc);
@@ -28,7 +28,7 @@ vi.mock('./cloudwatch', () => ({
   recordRateLimitEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { rateLimitSnapshotRepository } from '@bike4mind/database';
+import { rateLimitSnapshotRepository } from '@bike4mind/database/models/infra/ops/RateLimitSnapshotModel';
 import { recordRateLimitEvent } from './cloudwatch';
 import { persistRateLimitEvents, throttleIfNearRateLimit } from './mcpRateLimitSnapshots';
 

@@ -1,5 +1,6 @@
 import { getEffectiveLLMApiKeys, GetEffectiveApiKeyAdapters } from '../apiKeyService';
 import {
+  type IImageProviderUsage,
   GenerateImageIvokeParamsSchema,
   IChatHistoryItemDocument,
   IConnection,
@@ -1116,6 +1117,7 @@ export class ImageGenerationService {
       const isXAIModel = (XAI_IMAGE_MODELS as readonly string[]).includes(model);
       const isGeminiModel = isGeminiImageModel(model);
 
+      let imageProviderUsage: IImageProviderUsage | undefined;
       let service: OpenAIImageService | BFLImageService | XAIImageService | GeminiImageService;
       if (isBFLModel) {
         service = aiImageService('bfl', apiKeyTable.bfl!, logger, this.imageProcessorLambdaName);
@@ -1124,7 +1126,9 @@ export class ImageGenerationService {
       } else if (isGeminiModel) {
         service = aiImageService('gemini', apiKeyTable.gemini!, logger, this.imageProcessorLambdaName);
       } else {
-        service = aiImageService('openai', apiKeyTable.openai!, logger, this.imageProcessorLambdaName);
+        service = aiImageService('openai', apiKeyTable.openai!, logger, this.imageProcessorLambdaName, usage => {
+          imageProviderUsage = usage;
+        });
       }
 
       let images: string[] = [];
@@ -1727,6 +1731,7 @@ export class ImageGenerationService {
             ownerType: organization ? CreditHolderType.Organization : CreditHolderType.User,
             sessionId,
             feature: 'image_generation',
+            ...(imageProviderUsage && { imageProviderUsage }),
             provider: modelInfo.backend,
             model,
             // Prompt tokens actually sent to the model, as reported by truncateImagePrompt. Image

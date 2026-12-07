@@ -272,7 +272,9 @@ export function readDocuments(
   const query = mongoose
     .model(model)
     .find(filter, projection ? projectionOf(projection) : undefined)
-    .setOptions({ strictQuery: 'throw', includeDeleted: true, ...(session ? { session } : {}) })
+    // includeTemporary: Session and Artifact hide temporary-session rows from reads; an export or
+    // erasure must still reach them. A no-op option on every other model.
+    .setOptions({ strictQuery: 'throw', includeDeleted: true, includeTemporary: true, ...(session ? { session } : {}) })
     .maxTimeMS(QUERY_MAX_TIME_MS);
   // Opt-in for the erasure plan only: `select: false` paths can still name the person, but the
   // export must not ship them (internal leases, callbacks), so it reads without this.

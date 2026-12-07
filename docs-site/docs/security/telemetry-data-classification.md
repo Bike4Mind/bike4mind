@@ -389,6 +389,21 @@ from `b4m_vid`, as the daily `active` event does. Its metadata is only:
 The action's own metadata is never sent. At most one event is sent per account
 and feature every 10 minutes on each server instance.
 
+## Desktop appearance choices
+
+When you answer the desktop app's one-time ambient glow card, or change the
+**Ambient glow** switch in Settings, the app records one
+`desktop_ambient_glow_choice` event through `POST /api/analytics/log-event`, in
+the same activity log as other in-app actions. Its metadata is only:
+
+- `enabled`: whether the glow is now on.
+- `source`: `prompt` for an answer on the card, `prompt_dismissed` when the card
+  was closed (which keeps the glow), or `settings` for the switch.
+
+The event is sent only while you are signed in to the hosted Bike4Mind server.
+A self-hosted or custom server, local-model use and a signed-out app record
+nothing, and the choice itself is stored on your device either way.
+
 ## Verified hops
 
 A verified hop records that a visitor clicked through from another Overwatch

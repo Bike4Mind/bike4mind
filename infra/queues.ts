@@ -855,6 +855,15 @@ const questExportQueueSubscription = questExportQueue.subscribe(
   SINGLE_RECORD_BATCH
 );
 
+// Billing emits that the ingest endpoint still refused after retries land here as raw events (see
+// packages/server-utils/src/analytics/emitDeadLetter.ts). No consumer: an operator replays them into
+// overwatchAnalyticsQueue from the admin Dead letters page, safe because that consumer dedups on eventId.
+const overwatchAnalyticsEmitDLQ = new sst.aws.Queue('overwatchAnalyticsEmitDLQ', {
+  transform: {
+    queue: { messageRetentionSeconds: 1209600, kmsMasterKeyId: 'alias/aws/sqs' }, // 14 days, KMS encrypted
+  },
+});
+
 // Account Erasure Queue
 // Admin data subject erasure: runs the account purge at once instead of waiting for the daily sweep.
 const accountErasureQueueDLQ = new sst.aws.Queue('accountErasureQueueDLQ', {});
@@ -880,6 +889,7 @@ const accountErasureQueueSubscription = accountErasureQueue.subscribe(
       historyImportBucket,
       publishedArtifactsBucket,
       routerDistributionId,
+      overwatchAnalyticsEmitDLQ,
     ],
     permissions: [
       {
@@ -1155,6 +1165,8 @@ const dataLakeResearchQueueSubscription = dataLakeResearchQueue.subscribe(
     timeout: '10 minutes',
     vpc: lambdaVpc,
     link: [...allSecrets, fabFileBucket, eventBus],
+    // The relevance judge defaults to Bedrock models, which sign with this role.
+    permissions: [{ actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'], resources: ['*'] }],
     environment: {
       ...DEFAULT_LAMBDA_ENVIRONMENT,
       // Research runs resolve the web-search provider like ChatCompletion does; same wiring
@@ -1887,6 +1899,7 @@ export {
   sreJobQueueDLQ,
   overwatchAnalyticsQueue,
   overwatchAnalyticsQueueDLQ,
+  overwatchAnalyticsEmitDLQ,
   agentContinuationQueueDLQ,
   optihashiRunCompletionQueueDLQ,
   bobRunQueueDLQ,

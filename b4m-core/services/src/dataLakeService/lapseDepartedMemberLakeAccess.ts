@@ -2,9 +2,11 @@ import type {
   IDataLakeAccessGrantDocument,
   IDataLakeAccessGrantRepository,
   IDataLakeDocument,
+  IDataLakeGrantOfferRepository,
   IDataLakeRepository,
 } from '@bike4mind/common';
 import { grantChange, ownershipChange } from './diffLakeConfig';
+import { cancelPendingOffer } from './cancelPendingOffer';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
 import { resolveEffectiveOwnerIds, type LakeGrant, type ManageActor } from './manageRule';
 import { recordLakeConfigChange, type LakeConfigAuditAdapters } from './recordLakeConfigChange';
@@ -23,6 +25,7 @@ export interface LapseDepartedMemberLakeAccessAdapters extends LakeConfigAuditAd
     // `touchIfStable` is phase 1's equivalent for a lapsed manage grant (see `lapseOwnGrants`).
     dataLakes: Pick<IDataLakeRepository, 'findByOrganizationId' | 'update' | 'touchIfStable'>;
     dataLakeAccessGrants: Pick<IDataLakeAccessGrantRepository, 'listByPrincipal' | 'listActiveByLakes' | 'upsertGrant'>;
+    grantOffers: Pick<IDataLakeGrantOfferRepository, 'findPendingFor' | 'resolve'>;
   };
 }
 
@@ -376,6 +379,7 @@ async function passOnCreatedLakes(
     const owners = resolveEffectiveOwnerIds(lake, grantsByLake.get(lake.id));
     if (owners.some(ownerId => ownerId !== departedUserId)) continue;
 
+    await cancelPendingOffer(lake.id, 'user', successorUserId, db);
     await db.dataLakeAccessGrants.upsertGrant({
       dataLakeId: lake.id,
       principalType: 'user',

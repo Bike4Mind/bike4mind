@@ -367,6 +367,7 @@ export const recordImageUsage: ImageJobDeps['recordUsage'] = async ({ job, credi
       ownerId: job.ownerId,
       ownerType: job.ownerType,
       feature: job.payload.request.mode === 'edit' ? 'image_edit' : 'image_generation',
+      ...(job.payload.imageProviderUsage && { imageProviderUsage: job.payload.imageProviderUsage }),
       provider: job.payload.providerId,
       model: job.payload.request.model,
       inputTokens: 0,

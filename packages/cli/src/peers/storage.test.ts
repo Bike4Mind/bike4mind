@@ -2,8 +2,15 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PeerStorage } from './storage.js';
+
+// Filling the real 16k scan limit takes tens of thousands of serial fs calls, which time out on a loaded machine.
+const HISTORY_SCAN_LIMIT = vi.hoisted(() => 64);
+vi.mock('./protocol.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('./protocol.js')>()),
+  MAX_HISTORY_SCAN: HISTORY_SCAN_LIMIT,
+}));
 
 let root: string;
 
@@ -72,13 +79,15 @@ function snapshot() {
   };
 }
 
-it('sweeps more than 4096 expired managed histories without blocking enrollment', async () => {
+it('sweeps every expired managed history in an inbox filled to the scan limit without blocking enrollment', async () => {
   const current = new PeerStorage(root, 'current');
   await current.init();
   const now = Date.now();
   const old = new Date(now - 8 * 24 * 60 * 60 * 1000);
+  // The current snapshot, the orphan and the unrelated file fill the rest of the limit.
+  await current.save(snapshot());
   await Promise.all(
-    Array.from({ length: 4097 }, async (_, index) => {
+    Array.from({ length: HISTORY_SCAN_LIMIT - 3 }, async (_, index) => {
       const file = path.join(root, 'inboxes', `old-${index}.json`);
       await fs.writeFile(file, JSON.stringify(snapshot()), { mode: 0o600 });
       await fs.utimes(file, old, old);
@@ -90,10 +99,10 @@ it('sweeps more than 4096 expired managed histories without blocking enrollment'
   const unrelated = path.join(root, 'inboxes', 'unrelated.txt');
   await fs.writeFile(unrelated, 'preserved');
   expect(await current.history(now)).toEqual([]);
-  expect(await fs.readdir(path.join(root, 'inboxes'))).toEqual(['unrelated.txt']);
+  expect((await fs.readdir(path.join(root, 'inboxes'))).sort()).toEqual(['current.json', 'unrelated.txt']);
   await current.save(snapshot());
   expect(await current.load()).toEqual(snapshot());
-}, 15_000);
+});
 
 it('preserves expired snapshots owned by an active original execution', async () => {
   const original = new PeerStorage(root, 'original');

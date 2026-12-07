@@ -99,6 +99,7 @@ describe('POST /api/files/copy-generated-image object-level authz', () => {
       ['s1'],
       {
         includeDeleted: true,
+        includeTemporary: true,
       }
     );
     expect(h.download).toHaveBeenCalledWith(KEY);

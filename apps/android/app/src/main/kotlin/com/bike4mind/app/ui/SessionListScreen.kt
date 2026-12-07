@@ -1,10 +1,12 @@
 package com.bike4mind.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -12,13 +14,19 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -132,7 +140,6 @@ fun SessionListScreen(
     // Scoped by AppRoot's ScreenScope: a sign-out clears it, so the next account never sees this list.
     val model = viewModel { SessionListViewModel(graph) }
     val state by model.state.collectAsStateWithLifecycle()
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -151,14 +158,52 @@ fun SessionListScreen(
             ExtendedFloatingActionButton(onClick = onNewChat, modifier = Modifier.testTag("sessions-new-conversation-btn")) { Text(stringResource(R.string.sessions_new_chat)) }
         },
     ) { padding ->
+        SessionListBody(
+            state = state,
+            onOpen = onOpen,
+            onLoadMore = model::loadMore,
+            onRefresh = model::refresh,
+            modifier = Modifier.padding(padding),
+            leadingItems = { item(key = "pending-shares") { PendingShares(graph) } },
+        )
+    }
+}
+
+/** The search field over the session list; owns the query so it survives rotation and recreation. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SessionListBody(
+    state: SessionListState,
+    onOpen: (String) -> Unit,
+    onLoadMore: () -> Unit,
+    onRefresh: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    leadingItems: LazyListScope.() -> Unit = {},
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val searching = SessionSearch.isActive(query)
+    val visibleSessions = remember(state.sessions, query) { SessionSearch.filter(state.sessions, query) }
+    Column(modifier = modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            singleLine = true,
+            placeholder = { Text(stringResource(R.string.sessions_search_hint)) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    TextButton(onClick = { query = "" }, modifier = Modifier.testTag("sessions-search-clear-btn")) { Text(stringResource(R.string.sessions_search_clear)) }
+                }
+            },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.s).testTag("sessions-search-field"),
+        )
         // An empty list shows the centered spinner below instead of the pull indicator.
         PullToRefreshBox(
             isRefreshing = state.refreshing && state.sessions.isNotEmpty(),
-            onRefresh = model::refresh,
-            modifier = Modifier.fillMaxSize().padding(padding).testTag("sessions-pull-refresh"),
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxWidth().weight(1f).testTag("sessions-pull-refresh"),
         ) {
             LazyColumn(modifier = Modifier.fillMaxSize().testTag("sessions-list")) {
-                item(key = "pending-shares") { PendingShares(graph) }
+                leadingItems()
                 state.defaultModel?.let { defaultModel ->
                     item {
                         Text(
@@ -173,7 +218,16 @@ fun SessionListScreen(
                         Text(state.error ?: stringResource(R.string.sessions_load_failed), color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(Spacing.m))
                     }
                 }
-                items(state.sessions, key = { it.id }) { session ->
+                if (searching && visibleSessions.isEmpty() && state.nextCursor == null && !state.loading) {
+                    item(key = "no-matches") {
+                        Text(
+                            text = stringResource(R.string.sessions_no_matches, SessionSearch.normalized(query)),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.fillMaxWidth().padding(Spacing.l).testTag("sessions-no-matches"),
+                        )
+                    }
+                }
+                items(visibleSessions, key = { it.id }) { session ->
                     ListItem(
                         headlineContent = { Text(session.title, maxLines = 1) },
                         supportingContent = session.lastUsedModel?.let { usedModel -> { Text(usedModel, maxLines = 1) } },
@@ -181,9 +235,10 @@ fun SessionListScreen(
                     )
                     HorizontalDivider()
                 }
+                // Pages keep loading while a query is active, so older notebooks that match surface as they arrive.
                 if (state.nextCursor != null) {
                     item {
-                        LaunchedEffect(state.sessions.size) { model.loadMore() }
+                        LaunchedEffect(state.sessions.size) { onLoadMore() }
                     }
                 }
             }

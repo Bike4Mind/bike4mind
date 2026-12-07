@@ -36,7 +36,7 @@ function surfaceFor(sessions: ChatSessionSummary[], rootId: string): boolean {
 }
 
 describe('isOrchestratorSession', () => {
-  it('is true while Orchestrate is on, and after it expires with the launch', () => {
+  it('is true while Orchestrate is on, or while only the orchestrator mark is set', () => {
     expect(isOrchestratorSession({ orchestrate: true })).toBe(true);
     expect(isOrchestratorSession({ orchestrator: true })).toBe(true);
     expect(isOrchestratorSession({})).toBe(false);
@@ -52,7 +52,7 @@ describe('agentsSurfaceAvailable', () => {
     expect(surfaceFor(sessions, 'root')).toBe(true);
   });
 
-  it('keeps it after a relaunch has expired the orchestrate flag', () => {
+  it('keeps it for a session carrying only the orchestrator mark', () => {
     const sessions = [session('root', { orchestrator: true }), child('a', 'root', { archived: true })];
     expect(surfaceFor(sessions, 'root')).toBe(true);
   });

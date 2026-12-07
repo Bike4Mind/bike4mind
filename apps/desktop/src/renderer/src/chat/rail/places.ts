@@ -55,7 +55,7 @@ export interface PlaceMemory {
 
 const STORAGE_KEY = 'b4m.chat.places';
 
-const isPlace = (value: unknown): value is Place => PLACES.some(entry => entry.place === value);
+export const isPlace = (value: unknown): value is Place => PLACES.some(entry => entry.place === value);
 
 export function readPlaceMemory(): PlaceMemory | null {
   try {

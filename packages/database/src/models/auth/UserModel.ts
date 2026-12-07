@@ -61,6 +61,7 @@ import { NotFoundError } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { decryptAtRest, encryptAtRest, isEncrypted } from '@bike4mind/utils/security';
 import { convertIds } from '../../utils/mongo';
+import { incrementCreditsCapped } from '../../utils/cappedCreditIncrement';
 import { CountersSchema } from '../infra/ops/CounterModel';
 import BaseRepository, { withTransaction } from '@bike4mind/db-core';
 import { AutoContainmentDecisionModel } from '../infra/security/AutoContainmentDecisionModel';
@@ -1188,6 +1189,25 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       { new: true }
     );
     return result;
+  }
+
+  /** See ICreditHolderCappedIncrement. */
+  async incrementCreditsCapped(
+    userId: string,
+    credits: number,
+    cap: number,
+    options: Parameters<IUserRepository['incrementCreditsCapped']>[3]
+  ) {
+    return incrementCreditsCapped(this.model, userId, credits, cap, options);
+  }
+
+  /**
+   * See IUserOwnedAgentCredits. Loaded on first use, so importing this model does not compile the
+   * Agent model.
+   */
+  async ownedAgentCredits(userId: string): Promise<number> {
+    const { agentRepository } = await import('../ai/AgentModel');
+    return agentRepository.sumCreditsByUserId(userId);
   }
 
   /**
@@ -2349,6 +2369,7 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     // the pending-free-credits tag and nulled once granted.
     pendingCreditGrant: { type: Number, default: null },
     grantPackageId: { type: String, default: null },
+    firstLandingPath: { type: String, default: null },
     // Canonical inbox (canonicalizeEmail) this account claimed its free-credit grant under; unset
     // until a grant is claimed. Unique, so one inbox earns one grant however many aliases sign up.
     freeCreditClaimEmail: { type: String },

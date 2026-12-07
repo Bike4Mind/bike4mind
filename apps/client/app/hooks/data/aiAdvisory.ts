@@ -16,8 +16,9 @@ export type AiAdvisorySummaryResponse = Omit<AiAdvisorySummary, 'since' | 'advis
 };
 
 /** The AI advisory: the dashboard strip and the Users list's badge share this one fetch. */
-export function useAiAdvisory() {
+export function useAiAdvisory(options?: { enabled?: boolean }) {
   return useQuery({
+    enabled: options?.enabled ?? true,
     queryKey: AI_ADVISORY_QUERY_KEY,
     queryFn: async () => (await api.get<AiAdvisorySummaryResponse>(ENDPOINT)).data,
     staleTime: STALE_MS,

@@ -70,8 +70,12 @@ describe('registerUser', () => {
     };
     mockSettings = { settingValue: 'tag1,tag2' };
 
-    mockAddCredits = vi.fn().mockResolvedValue({ id: 'newUserId', currentCredits: 10 });
-    vi.spyOn(creditService, 'addCredits').mockImplementation(mockAddCredits);
+    mockAddCredits = vi.fn(async ({ credits }: { credits: number }) => ({
+      creditHolder: { id: 'newUserId', currentCredits: 10 },
+      creditTransactionId: 'tx-1',
+      creditsAdded: credits,
+    }));
+    vi.spyOn(creditService, 'addCreditsWithLedgerRow').mockImplementation(mockAddCredits);
 
     mockAdapters = {
       db: {
@@ -255,6 +259,24 @@ describe('registerUser', () => {
       expect(created.grantPackageId).toBe('pkg-1');
       expect(grantPackages.reserveRedemption).toHaveBeenCalledWith('pkg-1', 'newUserId');
       expect(grantPackages.isInboxClaimed).toHaveBeenCalledWith('test@example.com');
+    });
+
+    it('stamps the package landing as the one-time first landing', async () => {
+      grantPackages.findById.mockResolvedValue({ ...pkg, landingPath: '/from/package' });
+      await registerUser(baseParams, mockAdapters);
+      expect(mockAdapters.db.users.create.mock.calls[0][0].firstLandingPath).toBe('/from/package');
+    });
+
+    it('lets the invite landing win over the package landing', async () => {
+      grantPackages.findById.mockResolvedValue({ ...pkg, landingPath: '/from/package' });
+      mockInvite.landingPath = '/from/invite';
+      await registerUser(baseParams, mockAdapters);
+      expect(mockAdapters.db.users.create.mock.calls[0][0].firstLandingPath).toBe('/from/invite');
+    });
+
+    it('stamps no landing when neither the invite nor the package sets one', async () => {
+      await registerUser(baseParams, mockAdapters);
+      expect(mockAdapters.db.users.create.mock.calls[0][0]).not.toHaveProperty('firstLandingPath');
     });
 
     it('stores a 0-credit package amount instead of leaving it to the default grant', async () => {
@@ -1078,8 +1100,12 @@ describe('registerViaOTC', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    mockAddCredits = vi.fn().mockResolvedValue({ id: 'newUserId', currentCredits: 100 });
-    vi.spyOn(creditService, 'addCredits').mockImplementation(mockAddCredits);
+    mockAddCredits = vi.fn(async ({ credits }: { credits: number }) => ({
+      creditHolder: { id: 'newUserId', currentCredits: 100 },
+      creditTransactionId: 'tx-1',
+      creditsAdded: credits,
+    }));
+    vi.spyOn(creditService, 'addCreditsWithLedgerRow').mockImplementation(mockAddCredits);
 
     mockAdapters = {
       db: {

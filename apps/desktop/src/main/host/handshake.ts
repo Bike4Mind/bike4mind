@@ -94,17 +94,20 @@ export type Handshake = { ok: true; info: HostInfo } | { ok: false; outcome: Con
  * Runs `host/initialize` on a fresh connection and checks the answer. A host that refuses this
  * client's major, or answers with another one, ends in an outcome that names which side must update.
  * `clientCapabilities`, when given, lists the client requests this connection serves (since 1.6).
+ * `environmentUrl`, when given, is the server this Desktop is signed in to; a remote host switches to it.
  */
 export async function initializeHost(
   transport: HostTransport,
   client: ClientIdentity,
   timeoutMs: number,
-  clientCapabilities: readonly string[] | null = null
+  clientCapabilities: readonly string[] | null = null,
+  environmentUrl: string | null = null
 ): Promise<Handshake> {
   const params = {
     ...client,
     protocol: HOST_PROTOCOL_VERSION,
     ...(clientCapabilities === null ? {} : { clientCapabilities: [...clientCapabilities] }),
+    ...(environmentUrl === null ? {} : { environmentUrl }),
   };
   let raw: unknown;
   try {

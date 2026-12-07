@@ -11,6 +11,7 @@ import type { DataLakeOrigin, PublicDataLakeSummary } from '@bike4mind/common';
 import { useBrowsePublicDataLakes } from '@client/app/hooks/data/dataLakes';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
 import { useFeatureFlags } from '@client/app/hooks/useAdminSettingsCache';
+import OpenLakePageLink from './lakePage/OpenLakePageLink';
 import DataLakeViewer from './DataLakeViewer';
 import { DataLakeIcon } from '@client/app/components/datalake/dataLakeBranding';
 import DataLakeEmptyState from '@client/app/components/datalake/DataLakeEmptyState';
@@ -220,6 +221,7 @@ export function DiscoverCard({
               )}
             </Stack>
             {showFollow && <LakeFollowButton lakeId={lake.id} lakeName={lake.name} isFollowed={!!lake.isFollowed} />}
+            <OpenLakePageLink lakeId={lake.id} testId={`datalake-discover-open-page-${lake.id}`} />
           </Stack>
           <Typography
             level="body-xs"
