@@ -267,6 +267,40 @@ export function usePublishStatusNow() {
   return useStatusMutation(async () => (await api.post<PublishOutcome>(`${BASE}/publish`)).data);
 }
 
+export type RunChecksOutcome = {
+  ran: true;
+  probesRun: number;
+  impairmentCount: number;
+  published: boolean;
+  publishError: 'busy' | 'failed' | 'skipped' | null;
+  seq: number | null;
+  warningCount: number;
+};
+
+/** Runs the probes once and publishes; the route only accepts it where statusTickMode is manual. */
+export function useRunStatusChecks() {
+  return useStatusMutation(async () => (await api.post<RunChecksOutcome>(`${BASE}/run-checks`)).data);
+}
+
+/** The admin-facing reason a run-checks request was refused, or null for any other error. */
+export function runChecksRefusal(error: unknown): string | null {
+  if (!isAxiosError(error)) return null;
+  const status = error.response?.status;
+  if (status === 429) {
+    const header = Number(error.response?.headers?.['retry-after']);
+    const body = (error.response?.data as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds;
+    const seconds = Number.isFinite(header) && header > 0 ? header : typeof body === 'number' ? body : null;
+    return `A run is in progress or just finished; try again${seconds ? ` in ${seconds}s` : ' shortly'}.`;
+  }
+  if (status === 409) {
+    const reason = (error.response?.data as { reason?: unknown } | undefined)?.reason;
+    return reason === 'disabled'
+      ? 'The status page is disabled, so no checks ran.'
+      : 'Checks run on a schedule here, so a manual run is not available.';
+  }
+  return null;
+}
+
 export type TextWarning = { code: string; message: string };
 
 /** The text-policy warnings a 400 `status_text_warnings` names; acknowledging them lets the write through. */
