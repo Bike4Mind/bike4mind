@@ -5,6 +5,9 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import HelpSuggestionBanner, { useDismissedHelpSuggestions } from './HelpSuggestionBanner';
 import OrgFormSaveBar from '../organizations/OrgFormSaveBar';
+import { act } from '@testing-library/react';
+import { CORE_TUTORIALS_API_BASE } from '@client/app/components/tutorial/hostBase';
+import { resetTutorialStores, tutorialStoreFor } from '@client/app/components/tutorial/useTutorialStore';
 import { NAV_DRAWER_Z_INDEX } from '@client/app/utils/navDrawerZIndex';
 
 // Control the current route path per-test.
@@ -30,6 +33,18 @@ describe('HelpSuggestionBanner', () => {
     openHelpPanelMock.mockClear();
     useDismissedHelpSuggestions.setState({ dismissedPaths: [] });
     localStorage.clear();
+  });
+
+  it('stands down while a core tutorial runs, and returns when it ends', () => {
+    resetTutorialStores();
+    render(<HelpSuggestionBanner />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('help-suggestion-banner')).toBeInTheDocument();
+    const store = tutorialStoreFor(CORE_TUTORIALS_API_BASE);
+    act(() => store.getState().begin({ moduleId: 'projects', sessionId: 's1', stepId: 'projects-open' }));
+    expect(screen.queryByTestId('help-suggestion-banner')).toBeNull();
+    act(() => store.getState().end());
+    expect(screen.getByTestId('help-suggestion-banner')).toBeInTheDocument();
+    expect(useDismissedHelpSuggestions.getState().dismissedPaths).toEqual([]);
   });
 
   it('temporarily hides help for a dirty, blocked or pending save bar without dismissing the route', () => {

@@ -573,6 +573,32 @@ export function dockCard({ side, card, viewport, obstacles }: DockCardInput): nu
   return Math.min(bottom, Math.max(DOCK, viewport.height - h - EDGE));
 }
 
+export interface HoldCardInput {
+  /** Where the previous step's card sat, or null before any card has been shown. */
+  held: Rect | null;
+  /** The ringed anchor, or null when the step has none on screen. */
+  target: Rect | null;
+  /** What the card must not cover: the step's avoided elements, and any open dialog's controls. */
+  obstacles: readonly Rect[];
+  card: { width: number; height: number };
+  viewport: { width: number; height: number };
+}
+
+/**
+ * The top-left corner for a card that stays where the previous step's card was, or null when that spot is
+ * off screen or would cover the target or an obstacle, so the step's own placement decides.
+ */
+export function holdCard({ held, target, obstacles, card, viewport }: HoldCardInput) {
+  if (!held) return null;
+  const { left, top } = held;
+  const rect = { left, top, right: left + card.width, bottom: top + card.height };
+  const fits =
+    left >= EDGE && top >= EDGE && rect.right <= viewport.width - EDGE && rect.bottom <= viewport.height - EDGE;
+  if (!fits || (target && overlap(rect, target) > 0)) return null;
+  if (obstacles.some(obstacle => overlap(rect, obstacle) > 0)) return null;
+  return { left, top };
+}
+
 export interface DockOverDialogInput {
   /** The side to try first, then the other. */
   side: 'left' | 'right';
@@ -708,6 +734,8 @@ export interface CoachMarkProps {
   placement?: TutorialCardSide;
   /** A CSS selector for what the card keeps clear of, beside its anchor or, with none, where it docks. */
   avoid?: string;
+  /** Stay where the previous step's card was while that spot is clear of the target and what the step avoids. */
+  keepPosition?: boolean;
   /** Card width in px; the default suits a short body. */
   width?: number;
   /** Opens the card over the middle of the page, on a scrim, in place of beside an anchor. */
@@ -743,6 +771,7 @@ export function CoachMark({
   anchorScope,
   placement,
   avoid,
+  keepPosition = false,
   width: cardWidth = CARD_WIDTH,
   panel = false,
   done = false,
@@ -899,6 +928,7 @@ export function CoachMark({
     hide();
   };
 
+  const shownAt = useRef<Rect | null>(null);
   const dockSide = placement === 'left' ? 'left' : 'right';
   // A dialog over the page that the step's anchor is not in: the card docks clear of what the step has the
   // user press there, rather than in its corner over the dialog's footer.
@@ -961,6 +991,23 @@ export function CoachMark({
     const { left, top } = placeCard({ target, obstacles, card, viewport, prefer: placement });
     position = { left, top };
   }
+  // The last place the card was shown, for the next step to stay at; the effect below keeps it current.
+  // eslint-disable-next-line react-hooks/refs -- read in render so a new step's first paint is already in place
+  const held = keepPosition && !phone && !panel ? shownAt.current : null;
+  const stayed = holdCard({
+    held,
+    target,
+    obstacles: [...obstacles, ...dialog.actions, ...dialog.controls],
+    card,
+    viewport,
+  });
+  if (stayed) position = stayed;
+  useLayoutEffect(() => {
+    const box = cardRef.current;
+    if (!box || hidden || veiled || panel || phone) return;
+    const { left, top, right, bottom } = box.getBoundingClientRect();
+    shownAt.current = { left, top, right, bottom };
+  });
   const label = progress ? `Step ${progress.index} of ${progress.count}` : heading;
   const frame = panel
     ? {

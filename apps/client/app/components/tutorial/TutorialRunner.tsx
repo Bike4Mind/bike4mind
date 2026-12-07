@@ -414,6 +414,7 @@ export function TutorialRunner({
         anchorScope={anchorScope}
         placement={cardSide(step, override)}
         avoid={override?.avoid ?? step.avoid}
+        keepPosition={step.keepPosition}
         width={step.cardWidth}
         panel={step.layout === 'panel'}
         // Closing the card that ends the module finishes it: there is nothing left to pause.
