@@ -67,16 +67,22 @@ describe('InboxTabs', () => {
   });
 
   it.each(['inbox-tab-messages', 'inbox-tab-invites', 'inbox-tab-feedback'])(
-    'lets %s shrink inside its own slot instead of pinning a fixed width',
+    'keeps %s at its content width instead of pinning or shrinking it',
     testId => {
       renderTabs();
       const style = getComputedStyle(screen.getByTestId(testId));
-      expect(style.minWidth).toBe('0px');
-      expect(style.flexShrink).toBe('1');
-      expect(style.overflowWrap).toBe('anywhere');
+      expect(style.flexShrink).toBe('0');
+      expect(style.minHeight).toBe('48px');
       expect(style.width).not.toBe('33.33%');
     }
   );
+
+  it('scrolls the tab row sideways rather than letting tabs overlap', () => {
+    renderTabs();
+    const style = getComputedStyle(screen.getByRole('tablist'));
+    expect(style.overflowX).toBe('auto');
+    expect(style.flexWrap).toBe('nowrap');
+  });
 
   it('switches to Your feedback on click', () => {
     renderTabs();
