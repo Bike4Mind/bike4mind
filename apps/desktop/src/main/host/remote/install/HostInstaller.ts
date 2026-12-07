@@ -316,6 +316,11 @@ export class HostInstaller implements HostInstallDriver<RemoteHostProbe> {
     return installBlocker(probe, alias, this.nodeVersion);
   }
 
+  /** Whether the launcher is one an older Desktop wrote, running on the machine's own Node.js. */
+  launcherUsesMachineNode(probe: RemoteHostProbe): boolean {
+    return probe.launcherNode.kind === 'system';
+  }
+
   /** Gets the pinned runtime from the provider and copies it to the machine, reporting both steps. */
   private async installRuntime(
     alias: string,

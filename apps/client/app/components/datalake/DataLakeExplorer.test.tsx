@@ -296,6 +296,9 @@ const { activeNotebook } = vi.hoisted(() => ({
 }));
 vi.mock('@client/app/hooks/useActiveNotebook', () => ({ useActiveNotebook: () => activeNotebook.value }));
 vi.mock('@client/app/hooks/useSetDataLakeMode', () => ({ default: () => setModeSpy }));
+// Mutable so the phone-layout tests can flip the explorer into one-pane-at-a-time mode.
+const mockIsMobile = vi.hoisted(() => ({ value: false }));
+vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsMobile: () => mockIsMobile.value }));
 // Mocked for the same reason as its sibling above: the real hook reaches useUpdateSession, and
 // this harness deliberately has no QueryClient. The double also REPLAYS the real hook's
 // optimistic write onto the mocked session - without it the picker's selection would never come
@@ -335,6 +338,7 @@ vi.mock('./DataLakeChatTree', () => ({
     uncategorized?: Pick<DataLakeUncategorized, 'count' | 'depth'> & { files: { id: string }[] };
     isError?: boolean;
     isLoading?: boolean;
+    containerSx?: { display?: string };
   }) => {
     const file = {
       id: 'file-123',
@@ -347,6 +351,7 @@ vi.mock('./DataLakeChatTree', () => ({
     return (
       <div
         data-testid="mock-tree"
+        data-display={props.containerSx?.display ?? ''}
         data-selected={Array.from(props.selectedFileIds).join(',')}
         data-can-delete={String(props.canDeleteFile(file))}
         data-drop-hint={props.dropHint ?? ''}
@@ -426,6 +431,7 @@ beforeEach(() => {
   sessionState.current = { id: 'sess-1', retrievalTags: [], lakeScopeExplicit: false };
   usePendingLakeScope.getState().setLakeTags([]);
   emptyStateProps.last = undefined;
+  mockIsMobile.value = false;
 });
 
 describe('DataLakeExplorer chat-first surface', () => {
@@ -1544,5 +1550,117 @@ describe('buildLakePrefixLookup', () => {
     const other = lake('Other', 'datalake:other', 'zeta:');
     expect(entries(buildLakePrefixLookup([outer, inner, other], [inner]))).toEqual({ 'acme:legal': 'Inner' });
     expect(entries(buildLakePrefixLookup([outer, inner, other], [other]))).toEqual({ zeta: 'Other' });
+  });
+});
+
+describe('DataLakeExplorer phone layout', () => {
+  const body = () => document.querySelector('.datalake-explorer-body');
+  const showTree = () => screen.queryByTestId('datalake-mobile-show-tree-btn');
+  const showChat = () => screen.queryByTestId('datalake-mobile-show-chat-btn');
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    activeNotebook.value = { onScreen: true, sessionId: 'sess-1' };
+    workBenchState.files = [];
+    addToNotebookContext.mockResolvedValue(true);
+    mockIsMobile.value = true;
+  });
+
+  it('opens an existing chat on the chat pane and switches panes without turning Data Lake mode off', () => {
+    renderExplorer();
+    expect(body()).toHaveAttribute('data-mobile-pane', 'chat');
+    expect(showChat()).toBeNull();
+
+    expect(screen.getByTestId('mock-tree')).toHaveAttribute('data-display', 'none');
+    expect(screen.getByTestId('datalake-chat-pane')).toHaveStyle({ display: 'flex' });
+
+    fireEvent.click(showTree()!);
+    expect(body()).toHaveAttribute('data-mobile-pane', 'tree');
+    expect(showTree()).toBeNull();
+    expect(screen.getByTestId('mock-tree')).toHaveAttribute('data-display', 'flex');
+    expect(screen.getByTestId('datalake-chat-pane')).toHaveStyle({ display: 'none' });
+
+    fireEvent.click(showChat()!);
+    expect(body()).toHaveAttribute('data-mobile-pane', 'chat');
+    expect(setModeSpy).not.toHaveBeenCalled();
+  });
+
+  it('switches to the chat pane when a session starts while the tree is showing', () => {
+    sessionState.currentSessionId = null;
+    const { rerender } = renderExplorer();
+    expect(body()).toHaveAttribute('data-mobile-pane', 'tree');
+
+    sessionState.currentSessionId = 'sess-1';
+    rerender(
+      <TestWrapper>
+        <DataLakeExplorer {...baseProps} />
+      </TestWrapper>
+    );
+    expect(body()).toHaveAttribute('data-mobile-pane', 'chat');
+  });
+
+  it('keeps the tree pane when the viewport crosses the phone breakpoint', () => {
+    const { rerender } = renderExplorer();
+    fireEvent.click(showTree()!);
+    const rerenderExplorer = () =>
+      rerender(
+        <TestWrapper>
+          <DataLakeExplorer {...baseProps} />
+        </TestWrapper>
+      );
+
+    mockIsMobile.value = false;
+    rerenderExplorer();
+    expect(showTree()).toBeNull();
+    mockIsMobile.value = true;
+    rerenderExplorer();
+    expect(body()).toHaveAttribute('data-mobile-pane', 'tree');
+  });
+
+  it('stays on the tree pane when the attach is refused', async () => {
+    renderExplorer();
+    fireEvent.click(showTree()!);
+    addToNotebookContext.mockResolvedValue(false);
+    fireEvent.click(screen.getByTestId('mock-attach'));
+    await waitFor(() => expect(addToNotebookContext).toHaveBeenCalled());
+    expect(body()).toHaveAttribute('data-mobile-pane', 'tree');
+  });
+
+  it('opens on the tree pane when there is no session yet', () => {
+    sessionState.currentSessionId = null;
+    renderExplorer();
+    expect(body()).toHaveAttribute('data-mobile-pane', 'tree');
+  });
+
+  it('lands on the chat pane after attaching a file', async () => {
+    renderExplorer();
+    fireEvent.click(showTree()!);
+    fireEvent.click(screen.getByTestId('mock-attach'));
+    await waitFor(() => expect(body()).toHaveAttribute('data-mobile-pane', 'chat'));
+  });
+
+  it('lands on the chat pane, where the embedded viewer lives, after viewing a file', () => {
+    renderExplorer();
+    fireEvent.click(showTree()!);
+    fireEvent.click(screen.getByTestId('mock-view'));
+    expect(body()).toHaveAttribute('data-mobile-pane', 'chat');
+  });
+
+  it('keeps the side-by-side layout on an overlay host', () => {
+    renderExplorer({ chatEmbedded: false });
+    expect(body()).not.toHaveAttribute('data-mobile-pane');
+    expect(showTree()).toBeNull();
+    expect(showChat()).toBeNull();
+  });
+
+  it('shows both panes and no switch on wider screens', () => {
+    mockIsMobile.value = false;
+    renderExplorer();
+    expect(body()).not.toHaveAttribute('data-mobile-pane');
+    expect(showTree()).toBeNull();
+    expect(showChat()).toBeNull();
+    expect(screen.getByTestId('mock-tree')).toBeInTheDocument();
+    expect(screen.getByTestId('my-chat')).toBeInTheDocument();
+    expect(screen.getByTestId('mock-tree')).toHaveAttribute('data-display', '');
   });
 });

@@ -835,6 +835,76 @@ describe('HostProvisioner over the real scripts, on a different build of this re
   });
 });
 
+describe('HostProvisioner over the real scripts, on a host an older Desktop installed', () => {
+  /** An older Desktop's install: this build, its launcher on the machine's own Node.js, its daemon running. */
+  function olderDesktopInstall(version: string): string {
+    const build = artifact(version);
+    mkdirSync(join(hostDirectory(), 'bin'), { recursive: true });
+    mkdirSync(join(hostDirectory(), 'versions', version), { recursive: true });
+    execFileSync('tar', ['-xzf', build.tarballPath, '-C', join(hostDirectory(), 'versions', version)]);
+    const systemNode = join(root, 'system-node');
+    writeExecutable(systemNode, `#!/bin/sh\nexec '${process.execPath}' "$@"\n`);
+    writeExecutable(
+      launcher(),
+      `#!/bin/sh\nnode='${systemNode}'\nexec "$node" "$HOME/.b4m/host/versions/${version}/b4m-host.cjs" "$@"\n`
+    );
+    return systemNode;
+  }
+
+  function desktop(version: string, consent: boolean) {
+    const build = artifact(version);
+    const reconnect = vi.fn();
+    const provisioner = new HostProvisioner({
+      installer: installer(),
+      artifact: async () => build,
+      version,
+      hosts: {
+        installTarget: () => ({ alias: 'test-host', installConsent: consent }),
+        setInstallConsent: async () => undefined,
+      },
+      reconnect,
+      runningWork: async () => ({
+        kind: 'sessions',
+        sessions: [{ sessionId: 's', status: 'processing', backgroundJobs: 0 }],
+      }),
+      onProgress: () => undefined,
+      log: () => undefined,
+    });
+    return { provisioner, reconnect };
+  }
+
+  it('moves its launcher onto the pinned runtime quietly when no daemon runs', async () => {
+    olderDesktopInstall('1.0.0');
+    const { provisioner } = desktop('1.0.0', true);
+    await provisioner.beforeConnect('h1', 'test-host');
+    const probe = await installer().probe('test-host');
+    expect(probe.launcherNode).toEqual({ kind: 'pinned', nodeVersion: PINNED });
+    expect(probe.runtimes).toEqual([PINNED]);
+    expect(runLauncher('version').stdout.trim()).toBe('1.0.0');
+  });
+
+  it('interrupts nothing while a daemon with work runs, even when the user asks for the update', async () => {
+    olderDesktopInstall('1.0.0');
+    writeFileSync(
+      join(hostDirectory(), 'host.lock'),
+      JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 })
+    );
+    const { provisioner } = desktop('1.0.0', true);
+    await provisioner.beforeConnect('h1', 'test-host');
+    expect((await installer().probe('test-host')).launcherNode).toEqual({ kind: 'system' });
+
+    await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
+      status: 'installed',
+      version: '1.0.0',
+      restarted: false,
+    });
+    const probe = await installer().probe('test-host');
+    expect(probe.launcherNode).toEqual({ kind: 'pinned', nodeVersion: PINNED });
+    expect(probe.daemon).toEqual({ state: 'running', version: '1.0.0' });
+    expect(existsSync(join(home, 'stopped'))).toBe(false);
+  });
+});
+
 describe('HostInstaller refuses machines it cannot install on', () => {
   it('names an unsupported system', async () => {
     rmSync(join(tools, 'uname'));

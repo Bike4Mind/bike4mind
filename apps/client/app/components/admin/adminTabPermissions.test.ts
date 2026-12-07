@@ -34,6 +34,7 @@ describe('canOpenAdminTab', () => {
     const everything = delegate('support:read', 'settings:manage', 'users:moderate', 'credits:adjust');
     expect(canOpenAdminTab(everything, AdminTab.Users)).toBe(false);
     expect(canOpenAdminTab(everything, AdminTab.Organizations)).toBe(false);
+    expect(canOpenAdminTab(everything, AdminTab.Spaces)).toBe(false);
     expect(canOpenAdminTab(everything, AdminTab.Feedback)).toBe(false);
     expect(canOpenAdminTab(everything, AdminTab.Tutorials)).toBe(false);
   });
@@ -121,21 +122,20 @@ describe('canOpenAdminTab', () => {
     expect(canOpenAdminTab({ isAdmin: false, adminPermissions: [] }, AdminTab.StatusPage)).toBe(false);
   });
 
-  it('keeps Spaces full-admin, even for a moderator', () => {
-    expect(canOpenAdminTab(admin, AdminTab.Spaces)).toBe(true);
-    expect(
-      canOpenAdminTab(
-        delegate('users:moderate', 'support:read', 'settings:manage', 'credits:adjust', 'logs:read_restricted'),
-        AdminTab.Spaces
-      )
-    ).toBe(false);
-  });
-
   it('opens Model logs and Moderation review to logs:read_restricted and not to a support reader or moderator', () => {
     for (const tab of [AdminTab.ModelLogs, AdminTab.ModerationIncidents]) {
       expect(canOpenAdminTab(delegate('logs:read_restricted'), tab)).toBe(true);
       expect(canOpenAdminTab(delegate('support:read', 'users:moderate', 'settings:manage'), tab)).toBe(false);
     }
+  });
+
+  it('opens Organizations and Spaces to an orgs:manage delegate and to no other delegate', () => {
+    expect(canOpenAdminTab(delegate('orgs:manage'), AdminTab.Organizations)).toBe(true);
+    expect(canOpenAdminTab(delegate('orgs:manage'), AdminTab.Spaces)).toBe(true);
+    expect(canEnterAdminConsole(delegate('orgs:manage'))).toBe(true);
+    expect(
+      canOpenAdminTab(delegate('users:moderate', 'support:read', 'settings:manage', 'credits:adjust'), AdminTab.Spaces)
+    ).toBe(false);
   });
 
   it('refuses everything to a user with no admin role', () => {
@@ -315,6 +315,16 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
       'GET admin/moderation-incidents/[id]/view.ts',
     ],
   ],
+  [
+    AdminTab.Spaces,
+    [
+      'GET admin/spaces/index.ts',
+      'GET admin/spaces/[id]/index.ts',
+      'GET admin/spaces/[id]/audit-events.ts',
+      'DELETE admin/spaces/[id]/index.ts',
+      'DELETE admin/spaces/[id]/members/[userId].ts',
+    ],
+  ],
   [AdminTab.ModelMetrics, ['GET admin/analytics.ts', 'GET admin/model-metrics.ts', 'GET admin/spend.ts']],
   [AdminTab.SlackMetrics, ['GET admin/event-metrics.ts']],
   [
@@ -419,18 +429,6 @@ it.each(['GET admin/model-logs.ts', 'GET admin/model-logs/[id].ts'])(
     ).toBe(true);
   }
 );
-
-// Unmapped on purpose: these routes refuse delegates in the handler. If that check goes, the tab can be mapped.
-it.each([
-  ['Spaces', 'GET admin/spaces/index.ts', AdminTab.Spaces],
-  ['Spaces', 'GET admin/spaces/[id]/index.ts', AdminTab.Spaces],
-  ['Spaces', 'DELETE admin/spaces/[id]/index.ts', AdminTab.Spaces],
-  ['Spaces', 'DELETE admin/spaces/[id]/members/[userId].ts', AdminTab.Spaces],
-])('keeps %s unmapped while its handler refuses delegates: %s', (_label, entry, tab) => {
-  const [method, route] = entry.split(' ');
-  expect(fullAdminChecks(routeSource(route), method)).not.toEqual([]);
-  expect(DELEGATED_ADMIN_TAB_PERMISSIONS[tab]).toBeUndefined();
-});
 
 describe('canEnterAdminConsole', () => {
   it('admits a full admin and a delegate with a tab to open', () => {

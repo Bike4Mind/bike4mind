@@ -11,8 +11,16 @@ import Textarea from '@mui/joy/Textarea';
 import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
 import { isStoppableState } from '@shared/agentState';
-import type { ChatApprovalAnswer, ChatMessage, ChatQueuedMessage, ChatToolCall, SendMessageResult } from '@shared/chat';
+import type {
+  ChatApprovalAnswer,
+  ChatMessage,
+  ChatQueueEvent,
+  ChatQueuedMessage,
+  ChatToolCall,
+  SendMessageResult,
+} from '@shared/chat';
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -25,9 +33,12 @@ import {
 import { hostChat } from '../../host/hostChat';
 import { hostClient } from '../../host/HostClient';
 import { sessionEvents } from '../../host/sessionEvents';
-import { useSessionCapabilities } from '../../host/sessionCapabilities';
-import { hostForSession } from '../../host/sessionHost';
-import { CaretDownIcon, DisclosureIcon } from '../icons';
+import { useHostSessionCapabilities } from '../../host/sessionCapabilities';
+import { hostForSession, useSessionHost } from '../../host/sessionHost';
+import { CaretDownIcon, DisclosureIcon, PaperclipIcon } from '../icons';
+import { AttachmentRow } from '../Attachments';
+import { UploadChips } from '../UploadChips';
+import { useAttachmentDraft } from '../useAttachments';
 import { ToolCallList } from '../ToolCallList';
 import { MessageThread } from '../MessageThread';
 import { HeldRelayRow } from '../HeldRelayCard';
@@ -232,7 +243,20 @@ export function PendingRequests({
   );
 }
 
-function ReplyBox({ agentId, actionButton, onSent }: { agentId: string; actionButton: ReactNode; onSent(): void }) {
+function ReplyBox({
+  agentId,
+  hostId,
+  canAttach,
+  actionButton,
+  onSent,
+}: {
+  agentId: string;
+  hostId: string;
+  canAttach: boolean;
+  actionButton: ReactNode;
+  onSent(): void;
+}) {
+  const draft = useAttachmentDraft(agentId, hostId);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [queued, setQueued] = useState<ChatQueuedMessage | null>(null);
@@ -243,41 +267,76 @@ function ReplyBox({ agentId, actionButton, onSent }: { agentId: string; actionBu
   // This session's queued ids as of the latest change; `version` counts changes so a send can tell
   // whether any arrived while it was in flight.
   const latestQueue = useRef<{ version: number; ids: ReadonlySet<string> }>({ version: 0, ids: new Set() });
+  const queuedId = useRef<string | null>(null);
+  const earlyReturns = useRef(new Map<string, NonNullable<ChatQueueEvent['returned']>>());
+  const restore = draft.restore;
+  const restoreQueued = useCallback(
+    (id: string, returned: NonNullable<ChatQueueEvent['returned']>) => {
+      const message = returned.messages.find(entry => entry.id === id);
+      if (!message?.attachments?.length) return;
+      restore(message.attachments);
+      setText(current => [message.text, current].filter(Boolean).join('\n\n'));
+      if (returned.detail) setError(returned.detail);
+    },
+    [restore]
+  );
 
   // Main flushes, merges or returns queued messages on its own; the note goes once ours leaves the queue.
   // Subscribed for the box's whole life, not just while a note shows: main can announce the enqueue
   // and the flush before `sendMessage` resolves, and a listener added after that would never hear it.
   useEffect(() => {
-    const hostId = hostForSession(agentId);
     return hostClient.onNotification('session/queueChanged', ({ event }, from) => {
       if (from !== hostId || event.sessionId !== agentId) return;
       const ids = new Set(event.queued.map(message => message.id));
       latestQueue.current = { version: latestQueue.current.version + 1, ids };
-      setQueued(current => (current && !ids.has(current.id) ? null : current));
+      if (event.returned && sendingRef.current) {
+        for (const message of event.returned.messages) earlyReturns.current.set(message.id, event.returned);
+      }
+      const id = queuedId.current;
+      if (id && !ids.has(id)) {
+        queuedId.current = null;
+        setQueued(null);
+        if (event.returned && !sendingRef.current) restoreQueued(id, event.returned);
+      }
     });
-  }, [agentId]);
+  }, [agentId, hostId, restoreQueued]);
 
+  const canSend = (text.trim().length > 0 || draft.attachments.length > 0) && !draft.busy && !sending;
   const send = async () => {
-    const trimmed = text.trim();
-    if (!trimmed || sendingRef.current) return;
+    if (!canSend || sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
     setError(null);
     const versionBefore = latestQueue.current.version;
+    const previousQueueId = queuedId.current;
+    let acceptedQueueId: string | null = null;
     try {
-      const result = await hostChat.sendMessage({ sessionId: agentId, text: trimmed });
+      const result = await hostChat.sendMessage({
+        sessionId: agentId,
+        text: text.trim(),
+        ...(draft.attachments.length > 0 && { attachments: draft.attachments }),
+      });
       if (!result.ok) {
         setError(result.error);
         return;
       }
       setText('');
+      draft.clear();
       onSent();
       const seen = latestQueue.current;
       const stillQueued = result.queued && (seen.version === versionBefore || seen.ids.has(result.message.id));
+      queuedId.current = stillQueued ? result.message.id : null;
       setQueued(stillQueued ? result.message : null);
+      if (result.queued) acceptedQueueId = result.message.id;
     } catch (caught) {
       setError(errorText(caught));
     } finally {
+      for (const id of new Set([previousQueueId, acceptedQueueId])) {
+        if (!id) continue;
+        const returned = earlyReturns.current.get(id);
+        if (returned) restoreQueued(id, returned);
+      }
+      earlyReturns.current.clear();
       sendingRef.current = false;
       setSending(false);
     }
@@ -301,6 +360,33 @@ function ReplyBox({ agentId, actionButton, onSent }: { agentId: string; actionBu
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+      {(draft.attachments.length > 0 || draft.uploads.length > 0 || draft.failed.length > 0) && (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxHeight: 112, overflowY: 'auto' }}>
+          <AttachmentRow
+            sessionId={agentId}
+            attachments={draft.attachments}
+            onRemove={sending ? undefined : draft.remove}
+          />
+          <UploadChips
+            uploads={draft.uploads}
+            failed={draft.failed}
+            onCancel={draft.cancel}
+            onRetry={key => {
+              if (!sendingRef.current) void draft.retry(key);
+            }}
+            onDismiss={draft.dismissFailed}
+          />
+        </Box>
+      )}
+      {draft.rejected.length > 0 && (
+        <Box role="alert" sx={{ maxHeight: 80, overflowY: 'auto' }}>
+          {draft.rejected.map(({ name, reason }) => (
+            <Typography key={JSON.stringify([name, reason])} level="body-xs" color="danger">
+              {name}: {reason}
+            </Typography>
+          ))}
+        </Box>
+      )}
       <Textarea
         minRows={1}
         maxRows={6}
@@ -345,12 +431,22 @@ function ReplyBox({ agentId, actionButton, onSent }: { agentId: string; actionBu
         sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}
       >
         {actionButton}
-        <Button
-          size="sm"
-          disabled={!text.trim() || sending}
-          data-testid="orchestrator-peek-send-btn"
-          onClick={() => void send()}
-        >
+        {canAttach && (
+          <IconButton
+            size="sm"
+            variant="plain"
+            color="neutral"
+            aria-label="Attach a file"
+            title="Attach a file"
+            disabled={draft.busy || sending}
+            data-testid="orchestrator-peek-attach-btn"
+            onClick={() => void draft.pick()}
+            sx={{ ml: 'auto' }}
+          >
+            <PaperclipIcon />
+          </IconButton>
+        )}
+        <Button size="sm" disabled={!canSend} data-testid="orchestrator-peek-send-btn" onClick={() => void send()}>
           Send
         </Button>
       </Box>
@@ -364,7 +460,8 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
   const [actionsOpen, setActionsOpen] = useState(false);
   const [taskControlsState, setTaskControlsState] = useState<'unopened' | 'open' | 'closed'>('unopened');
   const taskControlsId = useId();
-  const capabilities = useSessionCapabilities(agent.id);
+  const hostId = useSessionHost(agent.id);
+  const capabilities = useHostSessionCapabilities(hostId);
   useEffect(() => {
     setTaskControlsState('unopened');
   }, [agent.id]);
@@ -600,7 +697,10 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
       </Box>
 
       <ReplyBox
+        key={JSON.stringify([hostId, agent.id])}
         agentId={agent.id}
+        hostId={hostId}
+        canAttach={capabilities.attachments}
         onSent={refresh}
         actionButton={
           <Dropdown open={visible && actionsOpen} onOpenChange={(_event, open) => setActionsOpen(visible && open)}>

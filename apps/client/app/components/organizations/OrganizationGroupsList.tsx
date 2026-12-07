@@ -19,6 +19,7 @@ import GroupWorkOutlinedIcon from '@mui/icons-material/GroupWorkOutlined';
 import {
   GROUP_TYPE_CATALOG,
   getGroupType,
+  hasTeamOrgPermission,
   IOrganizationDocument,
   isKnownGroupType,
   IUserDocument,
@@ -26,6 +27,7 @@ import {
 } from '@bike4mind/common';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { useUser } from '@client/app/contexts/UserContext';
 import { useGetOrganizationUsers } from '@client/app/hooks/data/user';
 import {
   assignGroupMember,
@@ -61,6 +63,7 @@ export const OrganizationGroupsList: FC<OrganizationGroupsListProps> = ({
   emptyStateMessage = 'Create a standard group to organize members and share projects. Special group types require platform staff approval.',
 }) => {
   const queryClient = useQueryClient();
+  const { currentUser } = useUser();
   const orgId = organization.id;
 
   const { data: members = [] } = useGetOrganizationUsers(orgId);
@@ -224,6 +227,8 @@ export const OrganizationGroupsList: FC<OrganizationGroupsListProps> = ({
               unassignMutation.mutate({ groupId: group.id, userId, label, groupName: group.name })
             }
             isMutating={renameMutation.isPending || assignMutation.isPending || unassignMutation.isPending}
+            // The server refuses project sharing without team member management (e.g. an orgs:manage delegate).
+            canShareProjects={!!currentUser && hasTeamOrgPermission(currentUser, organization, 'manageMembers')}
           />
         ))
       )}
@@ -242,7 +247,8 @@ const GroupCard: FC<{
   onAssign: (userId: string) => void;
   onUnassign: (userId: string, label: string) => void;
   isMutating: boolean;
-}> = ({ group, membersById, members, owner, onRename, onAssign, onUnassign, isMutating }) => {
+  canShareProjects: boolean;
+}> = ({ group, membersById, members, owner, onRename, onAssign, onUnassign, isMutating, canShareProjects }) => {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(group.name);
 
@@ -394,7 +400,7 @@ const GroupCard: FC<{
             data-testid={`org-group-assign-input-${group.type}`}
           />
         </FormControl>
-        <GroupProjectSharing organizationId={group.organizationId} groupId={group.id} />
+        {canShareProjects && <GroupProjectSharing organizationId={group.organizationId} groupId={group.id} />}
       </Stack>
     </Card>
   );

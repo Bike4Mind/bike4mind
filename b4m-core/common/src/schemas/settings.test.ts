@@ -308,6 +308,13 @@ describe('public settings projection (M2.5 security boundary)', () => {
     });
   });
 
+  describe('statusPagePublicEnabled', () => {
+    it('is user-readable so the incident banner can skip polling while the page is off', () => {
+      expect(userReadableSettingKeys()).toContain('statusPagePublicEnabled');
+      expect(settingsMap.statusPagePublicEnabled.defaultValue).toBe(false);
+    });
+  });
+
   describe('recommendedModelIds', () => {
     it('is user-readable and defaults to empty, which the picker resolves to DefaultAPIModel', () => {
       expect(userReadableSettingKeys()).toContain('recommendedModelIds');

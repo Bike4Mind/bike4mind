@@ -108,6 +108,27 @@ function keeps(installed: string, version: string, userAsked: boolean): boolean 
 const launcherKept = (probe: HostProbe, version: string, userAsked: boolean): boolean =>
   probe.launcher.state === 'works' && keeps(probe.launcher.version, version, userAsked);
 
+/**
+ * A working launcher of this very build that only needs moving off the machine's own Node.js
+ * (see HostInstallDriver.launcherUsesMachineNode) onto the runtime Desktop installs. It moves with
+ * the next install, as an older build does, but only where an install can run: a machine that cannot
+ * take one (no glibc, say) keeps the launcher that works. A newer build, or a different build of
+ * this release, is never replaced for this alone.
+ */
+function launcherMoves<Probe extends HostProbe>(
+  driver: HostInstallDriver<Probe>,
+  probe: Probe,
+  alias: string,
+  version: string
+): boolean {
+  return (
+    probe.launcher.state === 'works' &&
+    relateHostBuild(probe.launcher.version, version).kind === 'same' &&
+    driver.launcherUsesMachineNode(probe) &&
+    driver.installBlocker(probe, alias) === null
+  );
+}
+
 /** A running daemon a connection serves from as it is, never stopped for this Desktop's build without the user. */
 const daemonKept = (probe: HostProbe, version: string): boolean =>
   probe.daemon.state === 'running' && keeps(probe.daemon.version, version, false);
@@ -132,6 +153,10 @@ const otherDaemonRuns = (probe: HostProbe, target: string, userAsked: boolean): 
  * (`needsUpdate`). `install` and `update` are the user's answers, and only they replace a
  * different build of this release. An update never stops a daemon with work running unless the
  * caller passes `force` after seeing that work.
+ *
+ * A working launcher of this build that still runs on the machine's own Node.js (an older Desktop
+ * wrote it) is moved onto the pinned runtime like an older build is, quietly or by the user's
+ * answer; a daemon running then is left as it is (launcherMoves).
  *
  * Calls for one host run one at a time, so a connection attempt waits for an install in flight
  * rather than racing it; a second Desktop is kept out by the installer's remote lock.
@@ -247,7 +272,10 @@ export class HostProvisioner<Probe extends HostProbe = HostProbe> {
       this.ready.add(hostId);
       return;
     }
-    if (launcherKept(probe, version, false) || daemonKept(probe, version)) {
+    // A daemon already running is served as it is even when its launcher is to move: nothing is
+    // stopped for that, and the launcher moves with the next install after the daemon has ended.
+    const moving = launcherMoves(installer, probe, alias, version);
+    if ((launcherKept(probe, version, false) && !moving) || daemonKept(probe, version)) {
       this.ready.add(hostId);
       return;
     }
@@ -278,6 +306,14 @@ export class HostProvisioner<Probe extends HostProbe = HostProbe> {
       const failure = await this.installQuietly(hostId, alias, probe);
       if (!failure) return;
       if (failure.kind === 'sshFailed') throw new HostConnectError({ ...failure, kind: 'sshFailed' });
+    }
+    if (moving) {
+      // The launcher works as it is, so a move that did not happen (no consent, or one that failed:
+      // no way to download the runtime, a home that cannot run it) never costs the user a host they
+      // could use. Only Update or Install moves it then; a failed quiet move is tried again next run.
+      this.options.log(`HOST ${hostId}: connecting to the launcher on the machine's own Node.js without moving it`);
+      this.ready.add(hostId);
+      return;
     }
     // The active build cannot run at all, so the host cannot be used until it is updated.
     throw new HostNeedsUserError({ status: 'needsUpdate', required: probe.launcher.state !== 'works' });
@@ -319,7 +355,7 @@ export class HostProvisioner<Probe extends HostProbe = HostProbe> {
       emit({ phase: 'probing' });
       const probe = await installer.probe(alias);
       const userAsked = startedBy === 'user';
-      const launcherOk = launcherKept(probe, version, userAsked);
+      const launcherOk = launcherKept(probe, version, userAsked) && !launcherMoves(installer, probe, alias, version);
       // What the launcher serves once the daemon is restarted: its own version when that is kept.
       const kept = launcherOk && probe.launcher.state === 'works' ? probe.launcher.version : version;
       const restart = otherDaemonRuns(probe, kept, userAsked);
