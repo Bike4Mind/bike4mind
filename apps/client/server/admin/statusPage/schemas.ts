@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 import { AdminActionReasonSchema } from '@bike4mind/common';
 import {
@@ -6,9 +7,14 @@ import {
   COMPONENT_VISIBILITIES,
   INCIDENT_CLASSIFICATIONS,
   INCIDENT_KINDS,
+  MAX_PRODUCT_DEPENDENCIES,
+  MAX_PRODUCT_SITES,
   OVERALL_IMPACTS,
+  PRODUCT_HOSTING,
+  PRODUCT_MONITORING,
   PUBLIC_INCIDENT_ID_PATTERN,
   PUBLIC_SLUG_PATTERN,
+  isHttpsUrl,
 } from '@bike4mind/common/status';
 
 const version = z.number().int().min(1);
@@ -153,6 +159,141 @@ export const ComponentOverrideSchema = z
   });
 
 export const ComponentOverrideClearSchema = z.object({ version, reason: AdminActionReasonSchema }).strict();
+
+const hasNoCredentials = (value: string) => {
+  try {
+    const url = new URL(value);
+    return url.username === '' && url.password === '';
+  } catch {
+    return false;
+  }
+};
+const httpsUrl = z
+  .string()
+  .max(2_048)
+  .refine(isHttpsUrl, 'Must be an https address')
+  .refine(hasNoCredentials, 'Must not contain a user name or password');
+const objectId = z.string().regex(/^[a-f0-9]{24}$/, 'Not a valid id');
+const hostName = z
+  .string()
+  .max(253)
+  .regex(
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/,
+    'Must be a lowercase host name'
+  )
+  .refine(
+    value => isIP(value) === 0 && !/^\d+$/.test(value.split('.').pop() ?? ''),
+    'Must be a host name, not an IP address'
+  );
+const order = z.number().int().min(0).max(100_000);
+const productName = z.string().min(1).max(500);
+/** An empty string clears an optional text field on PATCH. */
+const clearable = <T extends z.ZodType>(schema: T) => z.union([z.literal(''), schema]);
+
+const productSites = z
+  .array(
+    z
+      .object({
+        key: slug,
+        publicSlug: slug,
+        name: productName,
+        url: httpsUrl,
+        order,
+        probeKeys: z.array(z.string().min(1).max(120)).max(20).default([]),
+        retired: z.boolean().optional(),
+      })
+      .strict()
+  )
+  .max(MAX_PRODUCT_SITES)
+  .superRefine((sites, ctx) => {
+    for (const field of ['key', 'publicSlug'] as const) {
+      const seen = new Set<string>();
+      sites.forEach((site, index) => {
+        if (seen.has(site[field])) {
+          ctx.addIssue({ code: 'custom', path: [index, field], message: `Each site needs its own ${field}` });
+        }
+        seen.add(site[field]);
+      });
+    }
+  });
+
+/** Component public slugs; stored as the components' internal keys. */
+const dependsOn = z.array(slug).max(MAX_PRODUCT_DEPENDENCIES);
+const ownerIds = z.array(objectId).max(20);
+const contactEmail = z.email().max(320);
+const internalNotes = z.string().max(4_000);
+const productDescription = z.string().max(1_000);
+
+/** Egress is not accepted here: only a full admin sets it, through the egress route. */
+export const ProductCreateSchema = z
+  .object({
+    key: slug,
+    publicSlug: slug,
+    name: productName,
+    description: productDescription.optional(),
+    homepageUrl: httpsUrl.optional(),
+    order: order.default(0),
+    hosting: z.enum(PRODUCT_HOSTING),
+    monitoring: z.enum(PRODUCT_MONITORING),
+    dependsOn: dependsOn.default([]),
+    sites: productSites.default([]),
+    ownerIds: ownerIds.default([]),
+    contactEmail: contactEmail.optional(),
+    internalNotes: internalNotes.optional(),
+    acknowledgedWarnings,
+  })
+  .strict();
+
+export const ProductPatchSchema = withAtLeastOne(
+  z
+    .object({
+      version,
+      reason: AdminActionReasonSchema,
+      publicSlug: slug.optional(),
+      name: productName.optional(),
+      description: productDescription.optional(),
+      homepageUrl: clearable(httpsUrl).optional(),
+      order: order.optional(),
+      hosting: z.enum(PRODUCT_HOSTING).optional(),
+      monitoring: z.enum(PRODUCT_MONITORING).optional(),
+      dependsOn: dependsOn.optional(),
+      sites: productSites.optional(),
+      ownerIds: ownerIds.optional(),
+      contactEmail: clearable(contactEmail).optional(),
+      internalNotes: internalNotes.optional(),
+      acknowledgedWarnings,
+    })
+    .strict(),
+  ['version', 'reason', 'acknowledgedWarnings']
+);
+
+export const ProductEgressSchema = z
+  .object({
+    version,
+    reason: AdminActionReasonSchema,
+    checkUrl: httpsUrl,
+    allowedHosts: z.array(hostName).min(1).max(20),
+    /** The name of a stored secret, never the secret itself. */
+    credentialRef: z
+      .string()
+      .regex(/^[A-Za-z0-9_./-]{1,128}$/)
+      .optional(),
+  })
+  .strict()
+  .refine(
+    value => {
+      try {
+        return value.allowedHosts.includes(new URL(value.checkUrl).hostname);
+      } catch {
+        return false;
+      }
+    },
+    { path: ['allowedHosts'], message: 'The allowed hosts must include the check address host' }
+  );
+
+export const ProductPublishSchema = z.object({ version }).strict();
+
+export const ProductVersionReasonSchema = z.object({ version, reason: AdminActionReasonSchema }).strict();
 
 export const MAX_CORRECTION_SPAN_MS = 7 * 24 * 60 * 60 * 1000;
 
