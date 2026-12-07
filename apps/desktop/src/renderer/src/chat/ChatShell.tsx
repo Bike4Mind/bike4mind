@@ -2208,6 +2208,7 @@ export function ChatShell({
       }}
     >
       <SpawnFailureToast />
+      {sessionCopy.toast}
       {conversation.localCopy && conversation.localCopy.sessionId === activeId && (
         <LocalCopyDialog
           key={conversation.localCopy.sessionId}
@@ -2583,14 +2584,13 @@ export function ChatShell({
                       </IconButton>
                     </Box>
                   </Tooltip>
-                  {persistedId && conversation.session && (
+                  {persistedId && conversation.session?.id === persistedId && (
                     <SessionOverflowMenu
                       onCopy={kind =>
                         void sessionCopy.copy({ id: persistedId, model: conversation.session?.model ?? '' }, kind)
                       }
                     />
                   )}
-                  {sessionCopy.toast}
                 </Box>
               </Box>
             </Box>
