@@ -1324,6 +1324,25 @@ describe('production director tools', () => {
       expect(assembled.clips).toBe(3);
     });
 
+    it('leaves clips and audio from an earlier run out of the cut once their steps are off', async () => {
+      await run(productionStoryboardTool, harness, STORYBOARD);
+      await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
+      await run(productionAddAudioTool, harness, FULL_AUDIO);
+      expect(harness.composition().shots.every(shot => shot.clipFileId)).toBe(true);
+
+      Object.assign(harness.composition(), {
+        directorSteps: { clips: false, voiceover: false, music: false, soundEffects: false },
+      });
+      const assembled = JSON.parse(await run(productionAssembleTool, harness, { compositionId: COMPOSITION_ID }));
+      expect(assembled.audio).toEqual({ music: 0, voice: 0, sfx: 0 });
+      expect(assembled.stills).toHaveLength(3);
+      const { shots, timeline } = harness.composition();
+      const videoTrack = timeline.tracks.find(track => track.id === 'director-video');
+      expect(videoTrack?.clips.map(clip => ('fileId' in clip ? clip.fileId : undefined))).toEqual(
+        shots.map(shot => shot.chosenFileId)
+      );
+    });
+
     it('runs the steps left on', async () => {
       Object.assign(harness.composition(), { directorSteps: { music: false } });
       await run(productionStoryboardTool, harness, STORYBOARD);
