@@ -497,8 +497,92 @@ describe('ChatService waking an Orchestrate parent', () => {
       }, WAIT);
       expect(wake.automatic).toMatchObject({ kind: 'agents-settled', sessionIds: [child.id] });
 
+      const restarted = build();
+      expect(await restarted.listTaskDecisions()).toHaveLength(0);
+      restarted.dispose();
+
       await service.setSessionArchived(child.id, false);
       expect(await service.listTaskDecisions()).toHaveLength(1);
+    });
+
+    it('wakes the parent once for an agent archived while parked on an approval', async () => {
+      const activity = new SessionActivity(() => {});
+      service.dispose();
+      service = build({ activity });
+      const parent = await idleParentWithAgents(1);
+      const agentId = await childId('a-0');
+      const agentStream = await nthStreamOf('task a-0', 1);
+      agentStream.write(frame({ type: 'content', text: 'about to run a command' }));
+      activity.approvalRequested(agentId);
+
+      await service.setSessionArchived(agentId, true);
+
+      await vi.waitUntil(async () => (await wakes(parent.id)).length === 1, WAIT);
+      await settleTime();
+      expect(await wakes(parent.id)).toHaveLength(1);
+      expect(await archivedNotes(parent.id)).toHaveLength(1);
+    });
+
+    it('still reports an archive when reading the pull request fails', async () => {
+      const warn = vi.fn();
+      service.dispose();
+      service = build({
+        pullRequestOf: vi.fn().mockRejectedValue(new Error('monitor down')),
+        logger: { debug: vi.fn(), warn },
+      });
+      const { parent, agentId } = await parentAfterFirstWake();
+
+      await service.setSessionArchived(agentId, true);
+
+      const [note] = await vi.waitUntil(async () => {
+        const found = await archivedNotes(parent.id);
+        return found.length > 0 ? found : undefined;
+      }, WAIT);
+      expect(note.content).toContain('no pull request');
+      await vi.waitUntil(async () => (await wakes(parent.id)).length === 2, WAIT);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not read the pull request'));
+    });
+
+    it('archives the session even when the parent cannot be told', async () => {
+      const warn = vi.fn();
+      service.dispose();
+      service = build({ logger: { debug: vi.fn(), warn } });
+      const { parent, agentId } = await parentAfterFirstWake();
+      const realGet = store.get.bind(store);
+      const failing = vi.spyOn(store, 'get').mockImplementation(async id => {
+        if (id === parent.id) throw new Error('store unavailable');
+        return realGet(id);
+      });
+
+      const summary = await service.setSessionArchived(agentId, true);
+      failing.mockRestore();
+
+      expect(summary?.archived).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not tell the parent'));
+      expect(await archivedNotes(parent.id)).toHaveLength(0);
+    });
+
+    it('keeps the archived note when the agent then ends the turn it was archived in', async () => {
+      const parent = await orchestrator();
+      await service.send(parent.id, 'go');
+      callTools(await nthStreamOf('go', 1), spawnTools('a', 1));
+      const stillRunning = await nthStreamOf('go', 2);
+      const agentId = await childId('a-0');
+      const agentStream = await nthStreamOf('task a-0', 1);
+
+      await service.setSessionArchived(agentId, true);
+      reply(agentStream, 'did a-0');
+      await idle(agentId);
+      reply(stillRunning, 'Started it.');
+
+      await vi.waitUntil(async () => (await reports(parent.id, 'a-0')).length === 2, WAIT);
+      expect(await archivedNotes(parent.id)).toHaveLength(1);
+      const [wake] = await vi.waitUntil(async () => {
+        const found = await wakes(parent.id);
+        return found.length > 0 ? found : undefined;
+      }, WAIT);
+      expect(wake.content).toContain('archived by the user');
+      expect(await wakes(parent.id)).toHaveLength(1);
     });
 
     it('tells the parent of each finished agent the bulk archive put away', async () => {
