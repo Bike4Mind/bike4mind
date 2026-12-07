@@ -190,6 +190,48 @@ describe('EcosystemView', () => {
     expect(within(drawer).getByTestId('status-product-egress-card')).toBeInTheDocument();
   });
 
+  it('sends only the changed fields on edit, and a removed site as retired', async () => {
+    const blog = {
+      key: 'blog',
+      publicSlug: 'blog',
+      name: 'Blog',
+      url: 'https://blog.example.com',
+      order: 1,
+      probeKeys: [],
+    };
+    rows = [product({ sites: [...(product().sites as object[]), blog] })];
+    patchMock.mockResolvedValueOnce({ data: { product: product({ version: 2 }) } });
+    renderView();
+    await openMenu();
+    fireEvent.click(await screen.findByTestId(`status-product-edit-${KEY}`));
+    fireEvent.change(await screen.findByTestId('status-product-edit-dialog-name'), {
+      target: { value: 'Acme handbook' },
+    });
+    fireEvent.click(screen.getByTestId('status-product-edit-dialog-site-0-remove'));
+    fireEvent.click(screen.getByTestId('status-product-edit-dialog-reason-input-preset-0'));
+    fireEvent.click(screen.getByTestId('status-product-edit-dialog-confirm-btn'));
+
+    await waitFor(() =>
+      expect(patchMock).toHaveBeenCalledWith(`${BASE}/products/${KEY}`, {
+        version: 1,
+        reason: 'Correct the product details',
+        name: 'Acme handbook',
+        sites: [
+          { ...blog, order: 0 },
+          {
+            key: 'main',
+            publicSlug: 'main',
+            name: 'Docs site',
+            url: 'https://docs.example.com',
+            order: 0,
+            probeKeys: ['acme.contract'],
+            retired: true,
+          },
+        ],
+      })
+    );
+  });
+
   it('keeps a support reader read-only and out of egress', async () => {
     user.currentUser = { isAdmin: false, adminPermissions: ['support:read'] };
     renderView();
