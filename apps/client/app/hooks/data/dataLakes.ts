@@ -3410,5 +3410,5 @@ export function useSuggestResearchSites() {
 
 export function researchAssistErrorText(error: unknown): string {
   if (isAxiosError(error) && error.response?.status === 429) return 'Too many requests. Try again in a while.';
-  return 'Could not get a suggestion. Try again.';
+  return serverRefusalMessage(error) ?? 'Could not get a suggestion. Try again.';
 }

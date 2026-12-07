@@ -12,7 +12,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/joy';
-import { normalizeDomainEntry } from '@bike4mind/common';
+import { normalizeDomainEntry, RESEARCH_DOMAIN_LIST_MAX } from '@bike4mind/common';
 import type { ResearchUnlistedSources } from '@bike4mind/common';
 
 import { ChipListInput } from '../../common/ChipListInput';
@@ -73,14 +73,19 @@ export const SiteListsEditor: React.FC<SiteListsEditorProps> = ({
   const suggest = useSuggestResearchSites();
   const [suggestions, setSuggestions] = useState<SuggestedSite[]>([]);
   const [suggestError, setSuggestError] = useState<string | null>(null);
+  const [suggestedEmpty, setSuggestedEmpty] = useState(false);
 
   const runSuggest = () => {
     if (!assist) return;
     setSuggestError(null);
+    setSuggestedEmpty(false);
     suggest.mutate(
       { name: assist.lakeName, description: assist.lakeDescription, query: assist.query.trim(), lists },
       {
-        onSuccess: sites => setSuggestions(sites),
+        onSuccess: sites => {
+          setSuggestions(sites);
+          setSuggestedEmpty(sites.length === 0);
+        },
         onError: err => setSuggestError(researchAssistErrorText(err)),
       }
     );
@@ -93,6 +98,7 @@ export const SiteListsEditor: React.FC<SiteListsEditorProps> = ({
 
   const listed = new Set([...lists.trusted, ...lists.review, ...lists.blocked]);
   const visibleSuggestions = suggestions.filter(site => !listed.has(site.host));
+  const reviewFull = lists.review.length >= RESEARCH_DOMAIN_LIST_MAX;
 
   return (
     <Stack spacing={1.5} data-testid="datalake-research-sites-group">
@@ -129,7 +135,7 @@ export const SiteListsEditor: React.FC<SiteListsEditorProps> = ({
             size="sm"
             variant="soft"
             loading={suggest.isPending}
-            disabled={suggest.isPending}
+            disabled={suggest.isPending || !assist.query.trim()}
             onClick={runSuggest}
             data-testid="research-sites-suggest-btn"
           >
@@ -140,7 +146,15 @@ export const SiteListsEditor: React.FC<SiteListsEditorProps> = ({
               {suggestError}
             </FormHelperText>
           )}
-          {visibleSuggestions.length > 0 && (
+          {suggestedEmpty && (
+            <FormHelperText data-testid="research-sites-suggest-empty">No new sites to suggest.</FormHelperText>
+          )}
+          {visibleSuggestions.length > 0 && reviewFull && (
+            <FormHelperText data-testid="research-sites-suggest-full">
+              Ask me first is full. Remove a site to add more.
+            </FormHelperText>
+          )}
+          {visibleSuggestions.length > 0 && !reviewFull && (
             <Stack spacing={0.5}>
               <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
                 Click a site to add it to Ask me first.

@@ -8,6 +8,8 @@ import { getThemeConfig } from '@client/app/utils/themes';
 const h = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post, get: vi.fn() } }));
 
+import { RESEARCH_DOMAIN_LIST_MAX } from '@bike4mind/common';
+
 import { SiteListsEditor } from './SiteListsEditor';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -185,6 +187,28 @@ describe('SiteListsEditor', () => {
           'Too many requests. Try again in a while.'
         )
       );
+    });
+
+    it('says so when no sites come back', async () => {
+      h.post.mockResolvedValue({ data: { sites: [] } });
+      renderEditor({ assist });
+      expect(screen.queryByTestId('research-sites-suggest-empty')).toBeNull();
+      fireEvent.click(screen.getByTestId('research-sites-suggest-btn'));
+      expect(await screen.findByTestId('research-sites-suggest-empty')).toHaveTextContent('No new sites to suggest.');
+    });
+
+    it('is disabled while the research query is blank', () => {
+      renderEditor({ assist: { ...assist, query: '   ' } });
+      expect(screen.getByTestId('research-sites-suggest-btn')).toBeDisabled();
+    });
+
+    it('offers no add action once Ask me first is at the cap', async () => {
+      h.post.mockResolvedValue({ data: { sites: suggestions } });
+      const full = Array.from({ length: RESEARCH_DOMAIN_LIST_MAX }, (_, i) => `site${i}.com`);
+      renderEditor({ assist, lists: { trusted: [], review: full, blocked: [] } });
+      fireEvent.click(screen.getByTestId('research-sites-suggest-btn'));
+      expect(await screen.findByTestId('research-sites-suggest-full')).toBeInTheDocument();
+      expect(screen.queryByTestId('research-sites-suggestion-one.com')).toBeNull();
     });
   });
 });
