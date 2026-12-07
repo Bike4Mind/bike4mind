@@ -163,6 +163,48 @@ describe('renderer-only session drafts', () => {
     expect(draft.session).toBeNull();
   });
 
+  it('shows the first prompt and worktree progress while the session it created is being set up', async () => {
+    let accept!: (result: { ok: true; messageId: string }) => void;
+    sendMessage.mockReturnValueOnce(
+      new Promise(done => {
+        accept = done;
+      })
+    );
+    await act(async () => {
+      draft.start('code', { directory: '/repo', branch: 'main', workspace: true });
+    });
+    expect(controller().messages).toEqual([]);
+    let sent!: Promise<boolean>;
+    await act(async () => {
+      sent = controller().send('Build it');
+    });
+    // The session already exists (the sidebar lists it as preparing), so the pane must not stay
+    // on the empty setup page that an unsent draft shows.
+    expect(createCodeSession).toHaveBeenCalledOnce();
+    expect(opened).not.toHaveBeenCalled();
+    expect(controller().messages).toMatchObject([{ role: 'user', content: 'Build it' }]);
+    expect(controller().preparing).toMatchObject({ base: 'main' });
+    await act(async () => {
+      accept({ ok: true, messageId: 'message' });
+      expect(await sent).toBe(true);
+    });
+    expect(opened).toHaveBeenCalledExactlyOnceWith('created');
+    expect(draft.session).toBeNull();
+  });
+
+  it('drops the shown first prompt when the first send is refused', async () => {
+    sendMessage.mockResolvedValue({ ok: false, error: 'Model unavailable' });
+    await act(async () => {
+      draft.start('code', { directory: '/repo', branch: 'main', workspace: true });
+    });
+    await act(async () => {
+      expect(await controller().send('Keep this')).toBe(false);
+    });
+    expect(controller().messages).toEqual([]);
+    expect(controller().preparing).toBeNull();
+    expect(controller().sendError).toBe('Model unavailable');
+  });
+
   it('keeps the draft and rolls back a refused first send', async () => {
     sendMessage.mockResolvedValue({ ok: false, error: 'Model unavailable' });
     await act(async () => {

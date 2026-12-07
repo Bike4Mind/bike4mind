@@ -1550,7 +1550,7 @@ export function ChatShell({
       ? hostBlock.reason
         ? 'Read-only until its host is connected'
         : 'This conversation could not be opened'
-      : creatingCode
+      : creatingCode || sessionDraft.busy
         ? 'Starting a session...'
         : mode === 'code'
           ? 'Start a Code session to type here'
