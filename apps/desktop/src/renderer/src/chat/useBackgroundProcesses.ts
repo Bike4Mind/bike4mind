@@ -36,11 +36,13 @@ export function useBackgroundProcesses(sessionId: string | null): BackgroundProc
   // Bumped by a resync, which may have skipped output: the list and its tails are read again.
   const [reads, setReads] = useState(0);
 
+  // Another conversation's rows must never show under this one's id, whether or not its load succeeds.
   useEffect(() => {
-    if (!sessionId) {
-      setProcesses([]);
-      return;
-    }
+    setProcesses([]);
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!sessionId) return;
 
     let current = true;
     const load = async () => {
@@ -54,8 +56,11 @@ export function useBackgroundProcesses(sessionId: string | null): BackgroundProc
       );
       if (current) setProcesses(withOutput);
     };
-    // The host may be unreachable.
-    load().catch(error => console.warn('Could not read the background processes', error));
+    // The host may be unreachable, or too old to list; show nothing rather than a stale list.
+    load().catch(error => {
+      console.warn('Could not read the background processes', error);
+      if (current) setProcesses([]);
+    });
 
     return () => {
       current = false;
