@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { RESEARCH_CONFIG_QUERY_MAX_CHARS } from '@bike4mind/common';
@@ -109,5 +109,34 @@ describe('TopicSourcePanel', () => {
     expect(screen.getByTestId('topic-query-counter').textContent).toBe(
       `${query.length}/${RESEARCH_CONFIG_QUERY_MAX_CHARS}`
     );
+  });
+
+  it('offers Search and Feed, and shows the feed address only for Feed', () => {
+    renderPanel();
+    fireEvent.click(screen.getByTestId('topic-template-card-aiLabReleases'));
+    expect(screen.getByTestId('topic-source-type-select')).toBeInTheDocument();
+    expect(screen.queryByTestId('topic-feed-url-input')).toBeNull();
+
+    act(() => useDataLakeWizardStore.getState().setTopic({ source: 'feed' }));
+    expect(screen.getByTestId('topic-feed-url-input')).toBeInTheDocument();
+  });
+
+  it('stores the feed address and flags one that is not http(s)', () => {
+    renderPanel();
+    fireEvent.click(screen.getByTestId('topic-template-card-aiLabReleases'));
+    act(() => useDataLakeWizardStore.getState().setTopic({ source: 'feed' }));
+
+    fireEvent.change(screen.getByTestId('topic-feed-url-input'), { target: { value: 'not a url' } });
+    expect(useDataLakeWizardStore.getState().topic.feedUrl).toBe('not a url');
+    expect(screen.getByTestId('topic-feed-url-help').textContent).toMatch(/http:\/\/ or https:\/\//);
+
+    fireEvent.change(screen.getByTestId('topic-feed-url-input'), { target: { value: 'https://example.com/feed.xml' } });
+    expect(screen.getByTestId('topic-feed-url-help').textContent).not.toMatch(/Enter a full address/);
+  });
+
+  it('starts a fresh session on Search with no feed address', () => {
+    act(() => useDataLakeWizardStore.getState().setTopic({ source: 'feed', feedUrl: 'https://example.com/feed.xml' }));
+    useDataLakeWizardStore.getState().resetWizard();
+    expect(useDataLakeWizardStore.getState().topic).toMatchObject({ source: 'search', feedUrl: '' });
   });
 });

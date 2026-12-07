@@ -98,6 +98,7 @@ const proposal = {
 };
 
 let lakeResponse: () => unknown;
+let runsResponse: () => unknown[];
 let feedResponse: (config?: { params?: { before?: string } }) => Promise<unknown>;
 
 const FEED_FILE = {
@@ -119,7 +120,7 @@ const routeGet = (url: string, config?: { params?: { before?: string } }) => {
   if (url === '/api/data-lakes/lake1/proposals/host-counts') return Promise.resolve({ data: { data: {} } });
   if (url === '/api/data-lakes/lake1/research/configs')
     return Promise.resolve({ data: { data: [], pendingProposals: 0 } });
-  if (url === '/api/data-lakes/lake1/research/runs') return Promise.resolve({ data: { data: [] } });
+  if (url === '/api/data-lakes/lake1/research/runs') return Promise.resolve({ data: { data: runsResponse() } });
   return Promise.reject(Object.assign(new Error('not found'), { isAxiosError: true, response: { status: 404 } }));
 };
 
@@ -152,6 +153,7 @@ describe('LakePage', () => {
     h.get.mockImplementation(routeGet);
     lakeResponse = () => ({ ...LAKE, viewer: { ...managerViewer, pendingProposalCount: 1 } });
     feedResponse = feedWith([]);
+    runsResponse = () => [];
   });
   afterEach(() => vi.useRealTimers());
 
@@ -429,5 +431,50 @@ describe('LakePage', () => {
     expect(hiddenRuleDisplays(panelKnows)).toEqual(['none']);
     expect(panelNew).not.toHaveAttribute('hidden');
     expect(getComputedStyle(panelNew).display).toBe('flex');
+  });
+
+  describe('research running banner', () => {
+    const queuedRun = { id: 'run-1', dataLakeId: 'lake1', status: 'queued', createdAt: new Date().toISOString() };
+    const doneRun = { ...queuedRun, status: 'completed' };
+
+    it('shows for a manager on What is new while the newest run is queued', async () => {
+      lakeResponse = () => ({ ...LAKE, viewer: managerViewer });
+      runsResponse = () => [queuedRun];
+      renderPage('new');
+
+      expect(await screen.findByTestId('lake-research-running-banner')).toHaveTextContent(
+        'Research is running. New items show up here when it finishes, usually within a few minutes.'
+      );
+    });
+
+    it('reads the runs on every tab for a manager, but the configs only on Needs a decision', async () => {
+      lakeResponse = () => ({ ...LAKE, viewer: managerViewer });
+      runsResponse = () => [queuedRun];
+      renderPage('knows');
+
+      expect(await screen.findByTestId('lake-research-running-banner')).toBeInTheDocument();
+      expect(calledUrls()).toContain('/api/data-lakes/lake1/research/runs');
+      expect(calledUrls()).not.toContain('/api/data-lakes/lake1/research/configs');
+    });
+
+    it('stays hidden once the newest run has finished', async () => {
+      lakeResponse = () => ({ ...LAKE, viewer: managerViewer });
+      runsResponse = () => [doneRun];
+      renderPage('new');
+
+      await waitFor(() => expect(calledUrls()).toContain('/api/data-lakes/lake1/research/runs'));
+      await screen.findByTestId('lake-page-tab-new');
+      expect(screen.queryByTestId('lake-research-running-banner')).toBeNull();
+    });
+
+    it('is not shown to a reader, who also never reads the runs', async () => {
+      lakeResponse = () => ({ ...LAKE, viewer: readerViewer });
+      runsResponse = () => [queuedRun];
+      renderPage('new');
+
+      await screen.findByTestId('lake-page-tab-new');
+      expect(screen.queryByTestId('lake-research-running-banner')).toBeNull();
+      expect(calledUrls().filter(u => u.includes('/research/'))).toEqual([]);
+    });
   });
 });

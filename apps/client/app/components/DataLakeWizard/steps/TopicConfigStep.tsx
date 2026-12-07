@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from '@tanstack/react-router';
 import {
   Alert,
   Box,
@@ -41,6 +42,8 @@ export default function TopicConfigStep({ onRetry, onDone }: TopicConfigStepProp
   const topic = useDataLakeWizardStore(s => s.topic);
   const setTopic = useDataLakeWizardStore(s => s.setTopic);
   const progress = useDataLakeWizardStore(s => s.topicProgress);
+  const closeManager = useDataLakeWizardStore(s => s.closeManager);
+  const navigate = useNavigate();
   const template = getLakeTopicTemplate(topic.templateId);
   const research = template?.research ?? null;
   const lakeExists = !!progress.lakeId;
@@ -61,6 +64,14 @@ export default function TopicConfigStep({ onRetry, onDone }: TopicConfigStepProp
     (heldTypedPrefix ? `This prefix is held by another lake. Try "${suggestedTagPrefix}".` : null);
   // A prefix problem must never hide behind a closed disclosure, or the create button is disabled for no visible reason.
   const showMore = moreOpen || !!prefixIssue;
+  // A created lake opens on its page. The id is read before onDone resets the wizard and clears it.
+  const handleDone = () => {
+    const { lakeId } = progress;
+    onDone();
+    if (!lakeId) return;
+    closeManager();
+    navigate({ to: '/lakes/$lakeId', params: { lakeId }, search: { tab: 'new' } });
+  };
   const busy = progress.status === 'running';
   const locked = busy || progress.status === 'complete';
 
@@ -203,7 +214,13 @@ export default function TopicConfigStep({ onRetry, onDone }: TopicConfigStepProp
             variant="soft"
             data-testid="topic-create-complete"
             endDecorator={
-              <Button size="sm" color="success" variant="solid" onClick={onDone} data-testid="topic-create-done-btn">
+              <Button
+                size="sm"
+                color="success"
+                variant="solid"
+                onClick={handleDone}
+                data-testid="topic-create-done-btn"
+              >
                 Done
               </Button>
             }

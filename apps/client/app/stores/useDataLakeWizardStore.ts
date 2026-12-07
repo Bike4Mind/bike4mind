@@ -10,6 +10,7 @@ import type {
   DataLakeStatus,
   ResearchPresetId,
   ResearchScheduleCadence,
+  ResearchSource,
   ResearchUnlistedSources,
   TaxonomyStatus,
 } from '@bike4mind/common';
@@ -123,6 +124,8 @@ export interface UploadProgress {
 /** What a topic create will set up, seeded from a template and editable before create. */
 export interface TopicDraft {
   templateId: LakeTopicTemplateId | null;
+  source: ResearchSource;
+  feedUrl: string;
   query: string;
   trustedDomains: string[];
   reviewDomains: string[];
@@ -178,6 +181,8 @@ const DEFAULT_CONFIG: DataLakeFormValues = {
 
 const DEFAULT_TOPIC: TopicDraft = {
   templateId: null,
+  source: 'search',
+  feedUrl: '',
   query: '',
   trustedDomains: [],
   reviewDomains: [],
