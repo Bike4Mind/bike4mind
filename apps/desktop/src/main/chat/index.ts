@@ -643,7 +643,7 @@ export function registerChat(
     writeClipboard: text => clipboard.writeText(text),
     logger,
   });
-  const { service, store, access, approvals, approvalLog, background, foreground } = runtime;
+  const { service, store, access, approvals, approvalLog, background } = runtime;
   const capabilitiesReady = Promise.all([
     access.list(),
     projectTrust.list(),

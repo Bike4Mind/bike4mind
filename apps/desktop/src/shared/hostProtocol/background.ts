@@ -17,7 +17,7 @@ const processId = z.string().min(1).max(64);
 const callId = z.string().min(1).max(256);
 
 export const backgroundMethods = {
-  // Running and recently finished, oldest first. Nothing is persisted: a host restart empties it.
+  // Running and recently finished. Nothing is persisted: a host restart empties it.
   'background/list': {
     params: z.strictObject({ sessionId }),
     result: z.strictObject({ processes: z.array(backgroundProcessPayloadSchema) }),

@@ -36,7 +36,7 @@ describe('IPC_CHANNELS', () => {
     for (const channel of channels) expect(Object.values(IPC_CHANNELS)).not.toContain(channel);
   });
 
-  // Background processes travel the host protocol (`backgroundProcesses`) too.
+  // Background processes travel the host protocol (`backgroundControl`) too.
   it('has no channel for the background processes the host protocol serves', () => {
     const names = ['chatListBackground', 'chatReadBackground', 'chatStopBackground', 'chatMoveToBackground'];
     const channels = [

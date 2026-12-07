@@ -46,11 +46,15 @@ export function useBackgroundProcesses(sessionId: string | null): BackgroundProc
     const load = async () => {
       const list = await hostChat.listBackgroundProcesses(sessionId);
       const withOutput = await Promise.all(
-        list.map(async info => ({ ...info, output: await hostChat.readBackgroundOutput(sessionId, info.id) }))
+        list.map(async info => ({
+          ...info,
+          // A process pruned between the list and its read keeps its row, with no output.
+          output: await hostChat.readBackgroundOutput(sessionId, info.id).catch(() => ''),
+        }))
       );
       if (current) setProcesses(withOutput);
     };
-    // The host may be unreachable, or a process may have gone between the list and its read.
+    // The host may be unreachable.
     load().catch(error => console.warn('Could not read the background processes', error));
 
     return () => {
