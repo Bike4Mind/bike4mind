@@ -10,6 +10,7 @@ import {
   ecosystemRow,
   fakeSource,
   incidentsIndex,
+  minutesAgo,
   okDays,
   summary,
   uptimeFile,
@@ -147,6 +148,37 @@ describe('ecosystem section', () => {
     });
     await screen.findByTestId('status-ecosystem-product-example-app');
     expect(screen.getByRole('status').textContent).toContain('All systems operational');
+  });
+
+  it('marks a product last known when the index is stale and unknown when hard-stale', async () => {
+    const stale = await page({
+      ...hub(),
+      'ecosystem/index.json': { ...ecosystemIndex([ecosystemRow()]), generatedAt: minutesAgo(10) },
+    });
+    const row = await screen.findByTestId('status-ecosystem-product-example-app');
+    expect(row.textContent).toContain('Operational');
+    expect(row.textContent).toMatch(/Last known state, as of /);
+    stale.unmount();
+
+    await page({
+      ...hub(),
+      'ecosystem/index.json': { ...ecosystemIndex([ecosystemRow()]), generatedAt: minutesAgo(20) },
+    });
+    const hard = await screen.findByTestId('status-ecosystem-product-example-app');
+    expect(hard.textContent).toContain('Unknown');
+    expect(hard.textContent).not.toContain('Operational');
+  });
+
+  it('shows sites as unknown when the product file is hard-stale', async () => {
+    await page(
+      withProduct({
+        'ecosystem/products/example-app.json': { ...ecosystemProduct(), generatedAt: minutesAgo(20) },
+      })
+    );
+    await expand();
+    const web = await screen.findByTestId('status-ecosystem-site-example-app-web');
+    expect(web.textContent).toContain('Unknown');
+    expect(web.textContent).not.toContain('Operational');
   });
 
   it('is not shown off the overview route', async () => {

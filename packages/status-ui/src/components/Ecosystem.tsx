@@ -3,12 +3,16 @@ import {
   ECOSYSTEM_INDEX_FILE,
   LenientPublicEcosystemIndexSchema,
   LenientPublicEcosystemProductSchema,
+  STATUS_HARD_STALE_AFTER_SECONDS,
+  STATUS_STALE_AFTER_SECONDS,
   classifyLink,
   ecosystemProductFile,
+  type DisplayState,
   type PublicEcosystemIndexRow,
   type PublicEcosystemProduct,
 } from '@bike4mind/common/status';
 import type { FileResponse, StatusDataSource } from '../dataSource';
+import { formatWithUtc } from '../format';
 import { StatePill } from './StatePill';
 
 export const ECOSYSTEM_POLL_MS = 60_000;
@@ -65,6 +69,23 @@ function useEcosystemFile<T>(source: StatusDataSource, path: string, schema: Par
   return state;
 }
 
+type Freshness = 'fresh' | 'stale' | 'hard_stale';
+
+/** Same thresholds as the hub rows: a file the publisher stopped refreshing never stays green. */
+function freshnessOf(generatedAt: string, now: number): Freshness {
+  const age = now - Date.parse(generatedAt);
+  if (!Number.isFinite(age) || age > STATUS_HARD_STALE_AFTER_SECONDS * 1000) return 'hard_stale';
+  return age > STATUS_STALE_AFTER_SECONDS * 1000 ? 'stale' : 'fresh';
+}
+
+const shownState = (state: DisplayState, freshness: Freshness): DisplayState =>
+  freshness === 'hard_stale' ? 'unknown' : state;
+
+function StaleNote({ freshness, generatedAt }: { freshness: Freshness; generatedAt: string }) {
+  if (freshness !== 'stale') return null;
+  return <p className="su-muted">Last known state, as of {formatWithUtc(generatedAt)}</p>;
+}
+
 const bySortOrder = (a: { order: number; slug: string }, b: { order: number; slug: string }) =>
   a.order - b.order || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0);
 
@@ -102,11 +123,13 @@ function ProductDetail({
   slug,
   names,
   linkHosts,
+  now,
 }: {
   source: StatusDataSource;
   slug: string;
   names: ReadonlyMap<string, string>;
   linkHosts: readonly string[];
+  now: number;
 }) {
   const file = useEcosystemFile<PublicEcosystemProduct>(
     source,
@@ -117,6 +140,7 @@ function ProductDetail({
   if (file.status !== 'ok') return <p className="su-muted">{SITES_UNAVAILABLE_TEXT}</p>;
 
   const product = file.data.product;
+  const freshness = freshnessOf(file.data.generatedAt, now);
   const runsOn = product.dependsOn.flatMap(dependency => {
     const name = names.get(dependency);
     return name ? [name] : [];
@@ -125,6 +149,7 @@ function ProductDetail({
   return (
     <>
       {product.description && <p className="su-muted">{product.description}</p>}
+      <StaleNote freshness={freshness} generatedAt={file.data.generatedAt} />
       {product.url && (
         <p className="su-muted">
           <PolicyLink url={product.url} label="Homepage" linkHosts={linkHosts} />
@@ -139,14 +164,14 @@ function ProductDetail({
             <li
               key={site.slug}
               className="su-row"
-              data-state={site.state}
+              data-state={shownState(site.state, freshness)}
               data-testid={`status-ecosystem-site-${slug}-${site.slug}`}
             >
               <div className="su-row-head">
                 <span className="su-row-name">
                   <PolicyLink url={site.url} label={site.name} linkHosts={linkHosts} />
                 </span>
-                <StatePill state={site.state} />
+                <StatePill state={shownState(site.state, freshness)} />
               </div>
             </li>
           ))}
@@ -161,16 +186,23 @@ function ProductRow({
   row,
   names,
   linkHosts,
+  now,
+  freshness,
+  generatedAt,
 }: {
   source: StatusDataSource;
   row: PublicEcosystemIndexRow;
   names: ReadonlyMap<string, string>;
   linkHosts: readonly string[];
+  now: number;
+  freshness: Freshness;
+  generatedAt: string;
 }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
+  const state = shownState(row.state, freshness);
   return (
-    <li className="su-row" data-state={row.state} data-testid={`status-ecosystem-product-${row.slug}`}>
+    <li className="su-row" data-state={state} data-testid={`status-ecosystem-product-${row.slug}`}>
       <div className="su-row-head">
         <button
           type="button"
@@ -185,10 +217,11 @@ function ProductRow({
             {row.siteCount} {row.siteCount === 1 ? 'site' : 'sites'}
           </span>
         </button>
-        <StatePill state={row.state} />
+        <StatePill state={state} />
       </div>
+      <StaleNote freshness={freshness} generatedAt={generatedAt} />
       <div id={panelId} hidden={!open} data-testid={`status-ecosystem-panel-${row.slug}`}>
-        {open && <ProductDetail source={source} slug={row.slug} names={names} linkHosts={linkHosts} />}
+        {open && <ProductDetail source={source} slug={row.slug} names={names} linkHosts={linkHosts} now={now} />}
       </div>
     </li>
   );
@@ -202,21 +235,35 @@ export function EcosystemSection({
   source,
   names,
   linkHosts,
+  now,
 }: {
   source: StatusDataSource;
   /** Hub component names by public slug, for a product's dependencies. */
   names: ReadonlyMap<string, string>;
   linkHosts: readonly string[];
+  /** Server time, as the hub rows use it. */
+  now: number;
 }) {
   const index = useEcosystemFile(source, ECOSYSTEM_INDEX_FILE, LenientPublicEcosystemIndexSchema);
   if (index.status !== 'ok' || index.data.products.length === 0) return null;
   const products = [...index.data.products].sort(bySortOrder);
+  const { generatedAt } = index.data;
+  const freshness = freshnessOf(generatedAt, now);
   return (
     <section className="su-section" aria-labelledby="su-ecosystem-title" data-testid="status-ecosystem-section">
       <h2 id="su-ecosystem-title">Ecosystem</h2>
       <ul className="su-rows">
         {products.map(row => (
-          <ProductRow key={row.slug} source={source} row={row} names={names} linkHosts={linkHosts} />
+          <ProductRow
+            key={row.slug}
+            source={source}
+            row={row}
+            names={names}
+            linkHosts={linkHosts}
+            now={now}
+            freshness={freshness}
+            generatedAt={generatedAt}
+          />
         ))}
       </ul>
     </section>

@@ -95,7 +95,7 @@ function PageBody({
                     linkHosts={policy.linkHosts}
                   />
                 )}
-                <EcosystemSection source={dataSource} names={names} linkHosts={policy.linkHosts} />
+                <EcosystemSection source={dataSource} names={names} linkHosts={policy.linkHosts} now={now} />
                 <PastIncidents
                   incidents={merged.incidents}
                   now={now}
