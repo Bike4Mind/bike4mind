@@ -712,6 +712,7 @@ describe('production director tools', () => {
     harness.config.inputReadyTimeoutMs = 0;
 
     const first = JSON.parse(await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID }));
+    expect(first.pending).toBe(true);
     expect(first.next).toContain('call production_generate_shot again');
     expect(first.shots.every((shot: { problem?: string; pending?: string[] }) => !shot.problem && shot.pending)).toBe(
       true
@@ -720,6 +721,46 @@ describe('production director tools', () => {
     harness.config.video!.createJob = createJob;
     await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
     expect(harness.composition().shots.every(shot => shot.clipFileId)).toBe(true);
+  });
+
+  it('makes new takes for a shot that already has a pick with retake, keeping the pick and its clip', async () => {
+    await run(productionStoryboardTool, harness, STORYBOARD);
+    await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
+    const before = harness.composition().shots[0]!;
+    const images = harness.counts.image;
+
+    const result = JSON.parse(
+      await run(productionGenerateShotTool, harness, {
+        compositionId: COMPOSITION_ID,
+        shotIds: ['shot-1'],
+        retake: true,
+        takesPerShot: 2,
+        animate: false,
+      })
+    );
+
+    expect(result.pending).toBeUndefined();
+    expect(harness.counts.image).toBe(images + 2);
+    const after = harness.composition().shots[0]!;
+    expect(after.fileIds).toHaveLength(before.fileIds.length + 2);
+    expect(after.chosenFileId).toBe(before.chosenFileId);
+    expect(after.clipFileId).toBe(before.clipFileId);
+  });
+
+  it('starts new jobs for the same retake under a new job scope, and replays them under the same one', async () => {
+    await run(productionStoryboardTool, harness, STORYBOARD);
+    await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID, animate: false });
+    const retake = { compositionId: COMPOSITION_ID, shotIds: ['shot-1'], retake: true, animate: false };
+
+    harness.config.jobScope = 'action:run-1';
+    await run(productionGenerateShotTool, harness, retake);
+    const afterFirst = harness.counts.image;
+    await run(productionGenerateShotTool, harness, retake);
+    expect(harness.counts.image).toBe(afterFirst);
+
+    harness.config.jobScope = 'action:run-2';
+    await run(productionGenerateShotTool, harness, retake);
+    expect(harness.counts.image).toBe(afterFirst + 1);
   });
 
   it('refuses to change a shot that has takes unless replace is true', async () => {

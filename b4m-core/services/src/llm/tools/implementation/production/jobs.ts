@@ -51,8 +51,8 @@ export const isTerminal = (job: ProductionJobView): boolean => TERMINAL_GENERATI
  */
 const MAX_ATTEMPTS = 3;
 
-export const attemptKey = (context: Context, request: unknown, attempt: number) =>
-  buildJobIdempotencyKey(context.userId, context.questId, attempt === 0 ? request : { request, attempt });
+export const attemptKey = (context: Context, request: unknown, attempt: number, scope?: string) =>
+  buildJobIdempotencyKey(context.userId, scope ?? context.questId, attempt === 0 ? request : { request, attempt });
 
 export const DEAD_REPLAY_MESSAGE = 'failed: this exact request already failed the most times it is retried; change it';
 
@@ -208,7 +208,8 @@ export async function submitShotImages(
           idempotencyKey: attemptKey(
             context,
             { request, count, compositionId: shot.compositionId, ...target },
-            attempt
+            attempt,
+            config.jobScope
           ),
         });
         const replayed = created;
@@ -311,7 +312,7 @@ export async function submitShotClip(
         source: 'agent',
         apiKeyId: context.apiKeyId,
         questId: context.questId,
-        idempotencyKey: attemptKey(context, request, attempt),
+        idempotencyKey: attemptKey(context, request, attempt, config.jobScope),
       })
     );
   try {
@@ -385,7 +386,7 @@ export async function submitMusic(
         apiKeyId: context.apiKeyId,
         sessionId: context.sessionId,
         questId: context.questId,
-        idempotencyKey: attemptKey(context, request, attempt),
+        idempotencyKey: attemptKey(context, request, attempt, config.jobScope),
       })
     );
     if (!result) return { ok: false, message: DEAD_REPLAY_MESSAGE };

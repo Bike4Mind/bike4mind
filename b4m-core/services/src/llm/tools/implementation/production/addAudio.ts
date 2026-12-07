@@ -55,7 +55,9 @@ const description =
   'unless named in `replace`, or, for music, unless the cut has grown past it. Run it after the shots are final (production_generate_shot), then call ' +
   'production_assemble.';
 
-type Outcome<T> = { clips: T; notes: string[] };
+type Outcome<T> = { clips: T; notes: string[]; pending?: boolean };
+
+const PENDING_CODE = 'pending';
 
 // A clip sets its shot's length, and production_storyboard refuses to lengthen a shot past its clip.
 const fitAdvice = (shot: StudioShot): string =>
@@ -74,11 +76,15 @@ async function makeVoiceover(
   if (!audio) return { clips: [], notes: ['Voiceover is not available for this run.'], cutLines: [] };
   const lines: (PlacedAudio & { slot: ShotSlot })[] = [];
   const notes: string[] = [];
+  let pending = false;
   for (const slot of slots.filter(candidate => candidate.shot.voiceLine)) {
     const result = await audio.speech({ text: slot.shot.voiceLine as string });
     if (result.ok)
       lines.push({ id: `${slot.shot.id}-voice`, fileId: result.fileId, durationMs: result.durationMs, slot });
-    else notes.push(`voiceover for ${slot.shot.id} failed (${result.code}): ${result.message}`);
+    else if (result.code === PENDING_CODE) {
+      pending = true;
+      notes.push(`voiceover for ${slot.shot.id} is ${result.message}`);
+    } else notes.push(`voiceover for ${slot.shot.id} failed (${result.code}): ${result.message}`);
   }
   if (lines.length === 0 && notes.length === 0) notes.push('No shot has a voice line, so there is no voiceover.');
   const clips = buildVoiceClips(lines, totalMs);
@@ -93,7 +99,7 @@ async function makeVoiceover(
       );
     }
   }
-  return { clips, notes, cutLines };
+  return { clips, notes, cutLines, pending };
 }
 
 async function makeSoundEffects(
@@ -104,6 +110,7 @@ async function makeSoundEffects(
   if (!audio) return { clips: [], notes: ['Sound effects are not available for this run.'] };
   const effects: (PlacedAudio & { slot: ShotSlot })[] = [];
   const notes: string[] = [];
+  let pending = false;
   const seen = new Set<string>();
   for (const { shotId, prompt } of requests) {
     const slot = slots.find(candidate => candidate.shot.id === shotId);
@@ -113,9 +120,12 @@ async function makeSoundEffects(
     const durationSeconds = Math.min(SFX_MAX_SECONDS, slot.durationMs / 1000);
     const result = await audio.soundEffect({ prompt, durationSeconds });
     if (result.ok) effects.push({ id: `${shotId}-sfx`, fileId: result.fileId, durationMs: result.durationMs, slot });
-    else notes.push(`sound effect for ${shotId} failed (${result.code}): ${result.message}`);
+    else if (result.code === PENDING_CODE) {
+      pending = true;
+      notes.push(`sound effect for ${shotId} is ${result.message}`);
+    } else notes.push(`sound effect for ${shotId} failed (${result.code}): ${result.message}`);
   }
-  return { clips: buildSfxClips(effects), notes };
+  return { clips: buildSfxClips(effects), notes, pending };
 }
 
 async function makeMusic(
@@ -124,7 +134,7 @@ async function makeMusic(
   prompt: string,
   totalMs: number,
   underVoice: boolean
-): Promise<Outcome<StudioAudioClip[]> & { pending?: string }> {
+): Promise<Outcome<StudioAudioClip[]> & { pendingJob?: string }> {
   const submitted = await submitMusic(context, config, { prompt, seconds: totalMs / 1000 });
   if (!submitted.ok) return { clips: [], notes: [`music not started: ${submitted.message}`] };
   const jobId = submitted.jobIds[0] as string;
@@ -138,7 +148,7 @@ async function makeMusic(
   }
   const outcome = jobOutcome(job);
   return outcome.startsWith('still')
-    ? { clips: [], notes: [], pending: jobId }
+    ? { clips: [], notes: [], pendingJob: jobId }
     : { clips: [], notes: [`music ${outcome}`] };
 }
 
@@ -152,8 +162,11 @@ async function addAudio(context: Context, config: ProductionToolConfig, args: Ad
   const timeline = composition.timeline;
   const replacements: Parameters<typeof withDirectorTracks>[1] = {};
   const notes: string[] = [];
-  const audio = config.audio && createProductionAudio(context, config.audio);
+  const audio =
+    config.audio &&
+    createProductionAudio(context, config.audio, { jobScope: config.jobScope, deadlineAt: config.deadlineAt });
   let pendingMusic: string | undefined;
+  let audioPending = false;
   let cutLines: string[] = [];
 
   // Each part is paid for as it is made, so one part failing must not lose the others before they are saved.
@@ -172,6 +185,7 @@ async function addAudio(context: Context, config: ProductionToolConfig, args: Ad
       if (voice.clips.length > 0) replacements.voice = voice.clips;
       notes.push(...voice.notes);
       cutLines = voice.cutLines;
+      audioPending ||= voice.pending === true;
     });
   }
   if (args.soundEffects?.length && wants('soundEffects', args, directorClips(timeline, 'sfx'))) {
@@ -180,6 +194,7 @@ async function addAudio(context: Context, config: ProductionToolConfig, args: Ad
       const sfx = await makeSoundEffects(audio, slots, requests);
       if (sfx.clips.length > 0) replacements.sfx = sfx.clips;
       notes.push(...sfx.notes);
+      audioPending ||= sfx.pending === true;
     });
   }
   const musicShortMs = musicShortfallMs(timeline, musicReachMs(config, totalMs));
@@ -194,7 +209,7 @@ async function addAudio(context: Context, config: ProductionToolConfig, args: Ad
           notes.push(`the music bed ended ${musicShortMs} ms before the cut, so a new one was made.`);
       }
       notes.push(...music.notes);
-      pendingMusic = music.pending;
+      pendingMusic = music.pendingJob;
     });
   }
 
@@ -209,13 +224,15 @@ async function addAudio(context: Context, config: ProductionToolConfig, args: Ad
     added: Object.fromEntries(Object.entries(replacements).map(([kind, clips]) => [kind, clips?.length ?? 0])),
     ...(notes.length > 0 && { notes }),
     ...(cutLines.length > 0 && { cutLines }),
-    next: pendingMusic
-      ? 'The music is still rendering: call production_add_audio again with the same arguments to wait for it.'
-      : cutLines.length > 0
-        ? `The voice lines of ${cutLines.join(', ')} are cut short (see notes). Fit them and replace the voiceover, ` +
-          'or call production_assemble and tell the user which lines are cut, quoting them from the notes; never ' +
-          'say a cut line fits.'
-        : 'Call production_assemble to lay out the cut.',
+    ...((pendingMusic || audioPending) && { pending: true }),
+    next:
+      pendingMusic || audioPending
+        ? 'Some audio is still rendering: call production_add_audio again with the same arguments to wait for it.'
+        : cutLines.length > 0
+          ? `The voice lines of ${cutLines.join(', ')} are cut short (see notes). Fit them and replace the voiceover, ` +
+            'or call production_assemble and tell the user which lines are cut, quoting them from the notes; never ' +
+            'say a cut line fits.'
+          : 'Call production_assemble to lay out the cut.',
   });
 }
 

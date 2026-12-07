@@ -42,7 +42,16 @@ const schema = z.object({
     .min(1)
     .max(IMAGE_JOB_BATCH_MAX)
     .optional()
-    .describe('Key-frame takes to make for a shot that has no chosen take yet. Default 1.'),
+    .describe(
+      'Key-frame takes to make for a shot that has no chosen take yet (or every shot, with retake). Default 1.'
+    ),
+  retake: z
+    .boolean()
+    .optional()
+    .describe(
+      'Make new takes for the shots even when they already have a chosen take; the pick and its clip are kept. ' +
+        'Default false.'
+    ),
   animate: z
     .boolean()
     .optional()
@@ -131,9 +140,10 @@ async function makeTakes(
   compositionId: string,
   shots: readonly StudioShot[],
   takes: number,
-  reports: Map<string, ShotReport>
+  reports: Map<string, ShotReport>,
+  retake = false
 ): Promise<{ shots: StudioShot[]; productLook?: ProductLook['status'] }> {
-  const needing = shots.filter(candidate => !candidate.chosenFileId);
+  const needing = shots.filter(candidate => retake || !candidate.chosenFileId);
   for (const shot of needing.filter(candidate => !candidate.prompt)) {
     reports.set(shot.id, { id: shot.id, problem: 'no prompt; storyboard it first' });
   }
@@ -299,7 +309,15 @@ export const productionGenerateShotTool: ToolDefinition = {
             });
             shots = updated.shots.filter(shot => selected.some(candidate => candidate.id === shot.id));
           }
-          const taken = await makeTakes(context, config, args.compositionId, shots, args.takesPerShot ?? 1, reports);
+          const taken = await makeTakes(
+            context,
+            config,
+            args.compositionId,
+            shots,
+            args.takesPerShot ?? 1,
+            reports,
+            args.retake
+          );
           shots = taken.shots;
           // A prompt-less shot is an editor-made still; animate it only when the director names it.
           const toAnimate = shots.filter(shot => shot.prompt || args.shotIds?.includes(shot.id));
@@ -331,6 +349,7 @@ export const productionGenerateShotTool: ToolDefinition = {
             shots: summary,
             ...(taken.productLook && { productLook: taken.productLook }),
             ...(videoNote && { note: videoNote }),
+            ...(stillRunning && { pending: true }),
             next: stillRunning
               ? 'Some jobs are still running: call production_generate_shot again with the same arguments to wait for them.'
               : 'Call production_add_audio, then production_assemble.',
