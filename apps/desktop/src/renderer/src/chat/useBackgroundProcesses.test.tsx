@@ -12,14 +12,19 @@ const host = vi.hoisted(() => ({
 vi.mock('../host/hostChat', () => ({ hostChat: host }));
 const events = vi.hoisted(() => ({
   handler: null as null | ((event: unknown) => void),
+  resync: null as null | (() => void),
   emit(event: unknown) {
     events.handler?.(event);
   },
 }));
 
 vi.mock('../host/useSessionEvents', () => ({
-  useSessionEvents: (_sessionId: string | null, handlers: { event?: (event: unknown) => void }) => {
+  useSessionEvents: (
+    _sessionId: string | null,
+    handlers: { event?: (event: unknown) => void; resync?: () => void }
+  ) => {
     events.handler = handlers.event ?? null;
+    events.resync = handlers.resync ?? null;
   },
 }));
 
@@ -98,5 +103,17 @@ describe('useBackgroundProcesses', () => {
     await act(async () => resolveList([info('a')]));
 
     expect(result.current?.processes.map(entry => entry.id).sort()).toEqual(['a', 'live']);
+  });
+
+  it('drops a row the host no longer lists after a resync', async () => {
+    host.listBackgroundProcesses.mockResolvedValueOnce([info('a'), info('b')]).mockResolvedValueOnce([info('a')]);
+    host.readBackgroundOutput.mockResolvedValue('tail');
+
+    const { result } = await mountHook('s1');
+    expect(result.current?.processes.map(entry => entry.id)).toEqual(['a', 'b']);
+
+    await act(async () => events.resync?.());
+
+    expect(result.current?.processes.map(entry => entry.id)).toEqual(['a']);
   });
 });

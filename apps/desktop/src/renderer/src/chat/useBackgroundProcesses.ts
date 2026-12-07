@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BackgroundProcessInfo, ChatMoveToBackgroundResult } from '@shared/chat';
 import { hostChat } from '../host/hostChat';
 import { useSessionEvents } from '../host/useSessionEvents';
@@ -35,6 +35,7 @@ export function useBackgroundProcesses(sessionId: string | null): BackgroundProc
   const [processes, setProcesses] = useState<BackgroundProcessView[]>([]);
   // Bumped by a resync, which may have skipped output: the list and its tails are read again.
   const [reads, setReads] = useState(0);
+  const addedDuringLoad = useRef(new Set<string>());
 
   // Another conversation's rows must never show under this one's id, whether or not its load succeeds.
   useEffect(() => {
@@ -45,6 +46,7 @@ export function useBackgroundProcesses(sessionId: string | null): BackgroundProc
     if (!sessionId) return;
 
     let current = true;
+    addedDuringLoad.current.clear();
     const load = async () => {
       const list = await hostChat.listBackgroundProcesses(sessionId);
       const withOutput = await Promise.all(
@@ -55,10 +57,11 @@ export function useBackgroundProcesses(sessionId: string | null): BackgroundProc
         }))
       );
       if (!current) return;
-      // A live status event may have added a row while the load was in flight; keep it.
+      // Rows a status event added mid-load are newer than the list; anything else absent from it is gone.
       setProcesses(live => {
         const loaded = new Set(withOutput.map(entry => entry.id));
-        return [...withOutput, ...live.filter(entry => !loaded.has(entry.id))];
+        const added = live.filter(entry => addedDuringLoad.current.has(entry.id) && !loaded.has(entry.id));
+        return [...withOutput, ...added];
       });
     };
     // The host may be unreachable, or too old to list; show nothing rather than a stale list.
@@ -80,6 +83,7 @@ export function useBackgroundProcesses(sessionId: string | null): BackgroundProc
       if (event.type === 'background-status') {
         setProcesses(current => {
           const known = current.some(entry => entry.id === event.process.id);
+          if (!known) addedDuringLoad.current.add(event.process.id);
           return known
             ? current.map(entry => (entry.id === event.process.id ? { ...entry, ...event.process } : entry))
             : [...current, { ...event.process, output: '' }];
