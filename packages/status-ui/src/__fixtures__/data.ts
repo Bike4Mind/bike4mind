@@ -1,6 +1,8 @@
 import { vi } from 'vitest';
 import type {
   PublicBreakglass,
+  PublicEcosystemIndex,
+  PublicEcosystemProduct,
   PublicExternal,
   PublicIncidentDetail,
   PublicIncidentHead,
@@ -157,6 +159,47 @@ export const detail = (overrides: Partial<PublicIncidentDetail['incident']> = {}
     postmortem: null,
   };
 };
+
+export const ecosystemIndex = (products: PublicEcosystemIndex['products'] = []): PublicEcosystemIndex => ({
+  schemaVersion: 1,
+  seq: 48211,
+  generatedAt: minutesAgo(1),
+  products,
+});
+
+export const ecosystemRow = (
+  overrides: Partial<PublicEcosystemIndex['products'][number]> = {}
+): PublicEcosystemIndex['products'][number] => ({
+  slug: 'example-app',
+  name: 'Example App',
+  order: 0,
+  state: 'operational',
+  url: 'https://app.example.com',
+  siteCount: 2,
+  ...overrides,
+});
+
+export const ecosystemProduct = (
+  overrides: Partial<PublicEcosystemProduct['product']> = {}
+): PublicEcosystemProduct => ({
+  schemaVersion: 1,
+  seq: 48211,
+  generatedAt: minutesAgo(1),
+  product: {
+    slug: 'example-app',
+    name: 'Example App',
+    description: 'A companion app.',
+    url: 'https://app.example.com',
+    order: 0,
+    state: 'operational',
+    dependsOn: ['chat'],
+    sites: [
+      { slug: 'web', name: 'Web app', url: 'https://app.example.com/web', order: 0, state: 'operational' },
+      { slug: 'docs-site', name: 'Docs', url: 'https://docs.other.example.org/', order: 1, state: 'degraded' },
+    ],
+    ...overrides,
+  },
+});
 
 export type FakeFiles = Record<string, unknown | { status: number; body?: string } | null>;
 
