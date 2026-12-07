@@ -232,6 +232,18 @@ describe('renaming the open session from the sidebar', () => {
 // The dialog's own choices (default, unchecked, cancel, unsafe) are DeleteSessionDialog.test.tsx's;
 // here only the wiring through the real sessions owner.
 describe('deleting the open session from the sidebar', () => {
+  function holdDeletion() {
+    let resolve!: () => void;
+    let reject!: (error: Error) => void;
+    deleteSession.mockReturnValueOnce(
+      new Promise<void>((done, fail) => {
+        resolve = done;
+        reject = fail;
+      })
+    );
+    return { resolve, reject };
+  }
+
   async function openDeleteDialog() {
     await openSession();
     await act(async () => el('chat-session-menu-btn').click());
@@ -254,14 +266,36 @@ describe('deleting the open session from the sidebar', () => {
     expectSessionDeleted();
   });
 
-  it('preserves the row and open conversation on refusal, then retries without cleanup', async () => {
-    deleteSession.mockRejectedValueOnce(new Error('Worktree is locked'));
+  it('closes the modal while cleanup runs and preserves navigation to another conversation', async () => {
+    const { resolve } = holdDeletion();
     await openDeleteDialog();
     await act(async () => el('delete-session-confirm-btn').click());
-    expect(deleteSession).toHaveBeenNthCalledWith(1, OPEN.id, true);
+    expect(query('delete-session-dialog')).toBeNull();
+    expect(el('delete-session-progress').textContent).toContain('Deleting conversation');
+    expect(el('chat-session-title').textContent).toBe(OPEN.title);
+    await act(async () => el('chat-session-menu-btn').click());
+    await act(async () => el('chat-delete-session-btn').click());
+    expect(query('delete-session-dialog')).toBeNull();
+    expect(deleteSession).toHaveBeenCalledOnce();
+    await act(async () => el('sidebar-section-new-btn').click());
+    await act(async () => el('test-send').click());
+    expect(el('chat-session-title').textContent).toBe(FRESH.title);
+    await act(async () => resolve());
+    expect(el('chat-session-title').textContent).toBe(FRESH.title);
+    expect(query('delete-session-progress')).toBeNull();
+  });
+
+  it('reports a background refusal and lets the user review deletion without cleanup', async () => {
+    const { reject } = holdDeletion();
+    await openDeleteDialog();
+    await act(async () => el('delete-session-confirm-btn').click());
+    expect(query('delete-session-dialog')).toBeNull();
+    await act(async () => reject(new Error('Worktree is locked')));
     expect(el('chat-session-title-text').textContent).toBe(OPEN.title);
     expect(el('chat-session-title').textContent).toBe(OPEN.title);
-    expect(el('delete-session-error').textContent).toContain('Worktree is locked');
+    expect(el('delete-session-failure').textContent).toContain('Worktree is locked');
+    await act(async () => el('delete-session-retry-btn').click());
+    expect(el('delete-session-worktree-checkbox').querySelector('input')?.checked).toBe(false);
     await act(async () => el('delete-session-confirm-btn').click());
     expect(deleteSession).toHaveBeenCalledTimes(2);
     expect(deleteSession).toHaveBeenNthCalledWith(2, OPEN.id, false);

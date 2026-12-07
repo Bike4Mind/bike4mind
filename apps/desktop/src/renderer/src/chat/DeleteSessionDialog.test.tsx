@@ -45,7 +45,7 @@ const safe: SessionWorktreeRemoval = {
 
 async function mount(
   inspection: SessionWorktreeRemoval | null,
-  onDelete = vi.fn(async () => {}),
+  onDelete = vi.fn(),
   {
     nested = [],
     withNested = inspection,
@@ -207,17 +207,5 @@ describe('DeleteSessionDialog', () => {
     await act(async () => element('delete-session-cancel-btn').click());
     expect(onDelete).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledOnce();
-  });
-  it('keeps the dialog open and shows git refusals', async () => {
-    const { onClose } = await mount(
-      safe,
-      vi.fn(async () => {
-        throw new Error('Worktree is locked');
-      })
-    );
-    await act(async () => element('delete-session-confirm-btn').click());
-    expect(element('delete-session-error').textContent).toContain('Worktree is locked');
-    expect(onClose).not.toHaveBeenCalled();
-    expect(checkbox().checked).toBe(false);
   });
 });

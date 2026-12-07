@@ -5,6 +5,7 @@ import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
+import Snackbar from '@mui/joy/Snackbar';
 import Stack from '@mui/joy/Stack';
 import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
@@ -1977,7 +1978,14 @@ export function ChatShell({
     [sessionDraft.start, clearCodeError, markSessionStart]
   );
 
-  const [deleteSessionId, setDeleteSessionId] = useState<string | null>(null);
+  const [deleteRequest, setDeleteRequest] = useState<{ id: string; keepWorktree?: boolean } | null>(null);
+  const deleteSessionId = deleteRequest?.id;
+  const pendingDeletions = useRef(new Set<string>());
+  const [deletingIds, setDeletingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const deletingCount = deletingIds.size;
+  const deletingActiveSession = activeId !== null && deletingIds.has(activeId);
+  const [deleteFailures, setDeleteFailures] = useState<{ id: string; title: string; message: string }[]>([]);
+  const deleteFailure = deleteFailures[0];
   const deleteTarget = useMemo(
     () => (deleteSessionId ? sessions.find(session => session.id === deleteSessionId) : undefined),
     [sessions, deleteSessionId]
@@ -1988,28 +1996,47 @@ export function ChatShell({
     [sessions, deleteSessionId]
   );
   const onDelete = useCallback(
-    async (
+    (
       sessionId: string,
       removeWorktree: boolean,
       nestedIds: readonly string[] = [],
       nestedWorktreeIds: readonly string[] = []
     ) => {
-      const settle = (ids: readonly string[]) => {
-        for (const id of ids) {
+      const ids = [sessionId, ...nestedIds];
+      const pending = pendingDeletions.current;
+      const reportFailure = (message: string) =>
+        setDeleteFailures(current => [...current, { id: sessionId, title: deleteTarget?.title ?? '', message }]);
+      if (ids.some(id => pending.has(id))) {
+        reportFailure('One of these conversations is already being deleted.');
+        return;
+      }
+      for (const id of ids) pending.add(id);
+      setDeletingIds(new Set(pending));
+
+      const settle = (deleted: readonly string[]) => {
+        for (const id of deleted) {
           clearAddFolderAlert(id);
           clearDefaultsReadFailure(id);
         }
-        setActiveId(current => (current && ids.includes(current) ? null : current));
+        setActiveId(current => (current && deleted.includes(current) ? null : current));
       };
-      try {
-        settle(await remove(sessionId, removeWorktree, nestedIds, nestedWorktreeIds));
-      } catch (err) {
-        settle((err as { deleted?: string[] }).deleted ?? []);
-        throw err;
-      }
+      void remove(sessionId, removeWorktree, nestedIds, nestedWorktreeIds)
+        .then(settle)
+        .catch((err: unknown) => {
+          if (err instanceof Error && 'deleted' in err && Array.isArray(err.deleted)) settle(err.deleted);
+          reportFailure(err instanceof Error ? err.message : 'Could not delete the conversation');
+        })
+        .finally(() => {
+          for (const id of ids) pending.delete(id);
+          setDeletingIds(new Set(pending));
+        });
     },
-    [remove, clearAddFolderAlert, clearDefaultsReadFailure]
+    [remove, clearAddFolderAlert, clearDefaultsReadFailure, deleteTarget?.title]
   );
+
+  function openDeleteDialog(id: string, keepWorktree = false) {
+    if (!pendingDeletions.current.has(id)) setDeleteRequest({ id, keepWorktree });
+  }
 
   const thread = opening ? (
     <Box sx={{ flex: 1 }} data-testid="chat-thread-opening" />
@@ -2225,9 +2252,65 @@ export function ChatShell({
           title={deleteTarget?.title ?? ''}
           nested={deleteNested}
           inspectWorktrees={deleteCapabilities.desktopChat}
+          defaultRemoveWorktree={!deleteRequest?.keepWorktree}
           onDelete={onDelete}
-          onClose={() => setDeleteSessionId(null)}
+          onClose={() => setDeleteRequest(null)}
         />
+      )}
+      {deletingCount > 0 && !deleteFailure && (
+        <Snackbar
+          open
+          role="status"
+          variant="soft"
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+          data-testid="delete-session-progress"
+        >
+          {deletingCount === 1 ? 'Deleting conversation...' : `Deleting ${deletingCount} conversations...`}
+        </Snackbar>
+      )}
+      {deleteFailure && (
+        <Snackbar
+          open
+          color="danger"
+          variant="soft"
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+          data-testid="delete-session-failure"
+          endDecorator={
+            <Stack direction="row" spacing={0.5}>
+              {sessions.some(session => session.id === deleteFailure.id) && (
+                <Button
+                  size="sm"
+                  variant="soft"
+                  color="danger"
+                  onClick={() => {
+                    openDeleteDialog(deleteFailure.id, true);
+                    setDeleteFailures(current => current.slice(1));
+                  }}
+                  data-testid="delete-session-retry-btn"
+                >
+                  Review deletion
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="plain"
+                color="danger"
+                onClick={() => setDeleteFailures(current => current.slice(1))}
+              >
+                Dismiss
+              </Button>
+            </Stack>
+          }
+        >
+          <div>
+            <Typography level="title-sm" textColor="inherit">
+              {deleteFailure.title ? `Could not delete "${deleteFailure.title}"` : 'Deletion failed'}
+            </Typography>
+            <Typography level="body-sm" textColor="inherit">
+              {deleteFailure.message}
+            </Typography>
+          </div>
+        </Snackbar>
       )}
       {drop.over && (
         <Box
@@ -2317,7 +2400,7 @@ export function ChatShell({
             onNewSessionOnHost={hostId => void startOnHost(hostId)}
             onAddProject={(hostId, directory) => void startOnHost(hostId, directory)}
             hostListings={hostListings}
-            onDelete={setDeleteSessionId}
+            onDelete={openDeleteDialog}
             onTogglePin={session => void togglePin(session)}
             onSetOrchestratorLabel={(session, label) => void setOrchestratorLabel(session, label)}
             onToggleArchived={session => void toggleArchived(session)}
@@ -2967,8 +3050,8 @@ export function ChatShell({
                 sessionId={activeId}
                 webLinked={linkedWebChat}
                 promptHistory={sentPrompts}
-                disabled={!activeId || creatingCode || sessionDraft.busy || openFailed}
-                disabledPlaceholder={disabledPlaceholder}
+                disabled={!activeId || deletingActiveSession || creatingCode || sessionDraft.busy || openFailed}
+                disabledPlaceholder={deletingActiveSession ? 'Deleting conversation...' : disabledPlaceholder}
                 streaming={turnOpen}
                 attachments={draft}
                 canAttach={capabilities.attachments}
