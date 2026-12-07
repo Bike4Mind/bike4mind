@@ -1,4 +1,4 @@
-import { ApiKeyScope, MODERATION_PAGE_READ } from '@bike4mind/common';
+import { ApiKeyScope, MODERATION_INCIDENTS_READ } from '@bike4mind/common';
 import { imageModerationIncidentRepository } from '@bike4mind/database';
 import { getReviewerListStatus } from '@bike4mind/server-utils/moderation/imageModerationIncidents';
 import { adminApi } from '@server/middlewares/adminApi';
@@ -12,7 +12,7 @@ const handler = adminApi({
   // A new route outside /api/v1 takes signed-in sessions only (scripts/check-contract-gate.sh).
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
-  adminPermissions: { GET: MODERATION_PAGE_READ },
+  adminPermissions: { GET: MODERATION_INCIDENTS_READ },
 }).get(async (_req, res) => {
   const [summary, reviewerLists] = await Promise.all([
     imageModerationIncidentRepository.summarize(),

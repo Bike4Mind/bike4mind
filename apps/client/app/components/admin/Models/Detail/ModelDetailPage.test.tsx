@@ -541,6 +541,13 @@ describe('links from a model page into other admin tabs', () => {
     expect(screen.getAllByTestId('models-tab-blocked-action')).toHaveLength(2);
   });
 
+  it('enables Logs for a support reader who can also read restricted logs', async () => {
+    user.current = { isAdmin: false, adminPermissions: ['support:read', 'logs:read_restricted'] };
+    await open();
+
+    expect(screen.getByTestId('model-detail-logs-link')).toHaveAttribute('aria-disabled', 'false');
+  });
+
   it('keeps Open key settings working for a settings manager, since General settings opens to them', async () => {
     user.current = { isAdmin: false, adminPermissions: ['support:read', 'settings:manage'] };
     const fix = await open();
