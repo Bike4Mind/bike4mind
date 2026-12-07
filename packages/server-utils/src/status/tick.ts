@@ -18,6 +18,7 @@ import { syncCatalog } from './catalogSync';
 import { statusSiteConfigured, statusTickMode } from './config';
 import { isVendorProbe } from './componentState';
 import { claimDirtyDays, planRollupDays, settleDirtyDays, type RollupPlan } from './dirtyDays';
+import { loadListedProducts, productIntervalEntries } from './ecosystem';
 import {
   collectStatusDefinitions,
   type CollectedStatusDefinitions,
@@ -342,6 +343,7 @@ async function runProbePhase(args: {
     agentQueue: probeEnv.agentQueue,
     realtimeAlarms: probeEnv.realtimeAlarms,
     sites: probeEnv.sites,
+    oidcDiscoveryUrl: probeEnv.oidcDiscoveryUrl,
   };
 
   const timeoutMs = Math.min(PROBE_TIMEOUT_MS, deadline - clock().getTime());
@@ -438,12 +440,19 @@ async function runProbePhase(args: {
   const now = finishedAt;
   const overrides = await overridesInForce(now);
   const runtimes = buildComponentRuntimes({ components, probes: catalog.probes, states, overrides, now });
+  const products = await loadListedProducts().catch(error => {
+    warnings.push(`ecosystem_history_skipped:${errorClass(error)}`);
+    return [];
+  });
   await recordComponentIntervals(
-    runtimes.map(runtime => ({
-      componentKey: runtime.component.key,
-      monitoring: runtime.component.monitoring,
-      state: runtime.automaticState,
-    })),
+    [
+      ...runtimes.map(runtime => ({
+        componentKey: runtime.component.key,
+        monitoring: runtime.component.monitoring,
+        state: runtime.automaticState,
+      })),
+      ...productIntervalEntries(products, runtimes),
+    ],
     now
   );
 

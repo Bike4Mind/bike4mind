@@ -5,7 +5,14 @@ import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DESKTOP_ARTIFACT_PROMPT } from './artifacts/prompt';
-import { buildSystemMessage, ChatService, MAX_CONCURRENT_SPAWNED, worktreePreamble } from './ChatService';
+import { splitTaskPreamble } from '@shared/taskPreamble';
+import {
+  buildSystemMessage,
+  ChatService,
+  MAX_CONCURRENT_SPAWNED,
+  SHARED_CHECKOUT_PREAMBLE,
+  worktreePreamble,
+} from './ChatService';
 import { MessageQueue } from './MessageQueue';
 import { git } from './project/git';
 import { appWorktreeRoot } from './project/workspace';
@@ -460,6 +467,14 @@ describe('orchestratorGuidance', () => {
       expect(text).toContain('Never use git stash');
       expect(text).toContain('shared by every worktree');
       expect(text.endsWith(']')).toBe(true);
+    });
+
+    it('is recognised by the renderer, which folds it away in the agent drawer', () => {
+      const worktree = worktreePreamble('/repo', { branch: 'agent/x', base: 'main', workingDirectory: '/wt/x' });
+      for (const preamble of [worktree, SHARED_CHECKOUT_PREAMBLE]) {
+        expect(splitTaskPreamble(`${preamble}\n\ndo the thing`)).toEqual({ preamble, task: 'do the thing' });
+      }
+      expect(splitTaskPreamble('[a note]\n\ndo the thing')).toBeNull();
     });
   });
 });

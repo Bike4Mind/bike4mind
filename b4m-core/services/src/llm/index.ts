@@ -7,6 +7,14 @@ export * from './artifactGating';
 export * from './forcedRetrievalAbstention';
 export * from './ImageGeneration';
 export * from './ChatCompletionFeatures';
+export type {
+  AdminAssistantBudget,
+  AdminAssistantBudgetHold,
+  AdminAssistantBudgetLimit,
+  AdminAssistantBudgetPlan,
+  AdminAssistantBudgetRefusal,
+  AdminAssistantTurnUsage,
+} from './chatPayer';
 export * from './ImageEdit';
 export * from './imageModerationGate';
 export * from './refineText';

@@ -89,7 +89,9 @@ export function ThreadDock({
   const modePalette = useTheme().palette.mode;
   const palette = scene?.skin?.[modePalette];
   // The header stays mounted while hidden too, so reopening never shifts the thread under the reader.
-  const hasHeader = mode !== 'chat' && onClose !== undefined;
+  // The scene overlay has none: the stage header's chat toggle and Escape close it.
+  const hasHeader = mode !== 'chat' && onClose !== undefined && !scene;
+  const sceneOverlay = scene !== undefined && mode !== 'chat';
 
   useEffect(() => {
     if (mode !== 'docked' || !onClose) return;
@@ -119,6 +121,7 @@ export function ThreadDock({
             minWidth: 0,
             minHeight: 0,
             boxSizing: 'border-box',
+            pt: 0.75,
             display: 'flex',
             flexDirection: 'column',
             visibility: mode === 'hidden' ? 'hidden' : 'visible',
@@ -148,7 +151,9 @@ export function ThreadDock({
   return (
     <Box
       ref={hostRef}
-      data-scene-conversation={scene && mode !== 'chat' ? '' : undefined}
+      data-scene-conversation={sceneOverlay ? '' : undefined}
+      role={sceneOverlay ? 'region' : undefined}
+      aria-label={sceneOverlay ? 'Conversation' : undefined}
       data-testid={mode === 'docked' ? 'orchestrator-dock' : mode === 'hidden' ? 'orchestrator-dock-hidden' : undefined}
       sx={sx}
     >
