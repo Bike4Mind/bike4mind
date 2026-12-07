@@ -24,7 +24,7 @@ export function prepareRouterRequestFunction(code: string): string {
   return minifyRouterFunction(pinUrlOriginHost(code));
 }
 
-const CLOUDFRONT_IMPORT = /^\s*import cf from ["']cloudfront["'];?\s*/;
+const CLOUDFRONT_IMPORT = /^\s*import\s+cf\s+from\s*["']cloudfront["'];?\s*/;
 
 export function minifyRouterFunction(code: string): string {
   // As a module, esbuild could rename the top-level `handler` CloudFront calls by name. Minify the body

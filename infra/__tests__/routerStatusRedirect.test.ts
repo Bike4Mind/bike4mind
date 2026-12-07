@@ -243,6 +243,12 @@ describe('router function minification', () => {
     expect(code).not.toContain('someVeryLongLocalName');
   });
 
+  it('accepts a whitespace-minified leading import', () => {
+    const code = minifyRouterFunction('import cf from"cloudfront";async function handler(e){return e}');
+    expect(code.startsWith(IMPORT)).toBe(true);
+    expect(minifyRouterFunction(code)).toBe(code);
+  });
+
   it('refuses a second or non-leading cloudfront import', () => {
     expect(() =>
       minifyRouterFunction(
