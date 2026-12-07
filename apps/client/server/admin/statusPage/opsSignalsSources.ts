@@ -165,9 +165,6 @@ export async function readQueueSignals(): Promise<OpsSection<QueueSignal>> {
   return errors.length > 0 ? { items, error: errors.join('; ') } : { items };
 }
 
-/** Set by infra/statusOpsSignals.ts: the ECS services the view reports, as `{ label, cluster, service }[]`. */
-export const ECS_SERVICES_ENV = 'STATUS_ECS_SERVICES';
-
 interface EcsTarget {
   label: string;
   cluster: string;
@@ -197,7 +194,8 @@ export function parseEcsTargets(raw: string | undefined): EcsTarget[] {
 const ECS_DESCRIBE_BATCH = 10;
 
 export async function readEcsServices(): Promise<OpsSection<EcsServiceSignal>> {
-  const targets = parseEcsTargets(process.env[ECS_SERVICES_ENV]);
+  // Linked by infra/statusOpsSignals.ts as `{ label, cluster, service }[]`; unlinked on self-host.
+  const targets = parseEcsTargets(Resource.statusEcsServices?.list);
   if (targets.length === 0) return { items: [], notConfigured: true };
   const client = new ECSClient({});
   const byCluster = new Map<string, string[]>();
