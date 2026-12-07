@@ -69,9 +69,9 @@ machine's sessions). The wire types, the method table (`HostMethods`) and the no
 - **Regenerate** with `make generate-host-protocol`. CI regenerates and fails on any diff, and a change to the schema
   or the generator runs this job, so a protocol change shows up here in the same PR.
 - **Open payloads.** Where the schema lists only some fields (session summaries, turn params, events), the listed
-  fields are typed and the rest are kept in `additionalFields` and sent back unchanged.
+  fields are typed and the rest are kept in `additionalFields` and sent back unchanged (numbers travel as `JSONValue`, a Double, so an integer above 2^53 loses precision; the protocol's integers stay below it).
 - **Test fixtures.** `scripts/host-protocol/fixtures.json` holds synthetic host messages; the same file generates
-  `HostProtocolFixtures` for the Android suite, so both platforms decode the same bytes.
+  `HostProtocolFixtures` for the tests, and the Android app generates its own from the same file, so both platforms decode the same bytes.
 
 ## Generated API client
 

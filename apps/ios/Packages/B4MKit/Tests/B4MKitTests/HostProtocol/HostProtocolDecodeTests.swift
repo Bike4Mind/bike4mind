@@ -5,6 +5,8 @@ import XCTest
 
 /// Decodes the synthetic host messages in `HostProtocolFixtures` (the same bytes the Android suite decodes)
 /// into the generated types, and checks that what the phone sends encodes to the shape the host expects.
+private struct FixtureKindError: Error { let expected: String }
+
 final class HostProtocolDecodeTests: XCTestCase {
   private func message(_ json: String) throws -> HostMessage {
     try HostMessage.decode(Data(json.utf8))
@@ -12,14 +14,14 @@ final class HostProtocolDecodeTests: XCTestCase {
 
   private func result<Result: Decodable>(_ json: String, as type: Result.Type) throws -> Result {
     guard case .success(_, let value) = try message(json) else {
-      throw XCTSkip("fixture is not a success response")
+      throw FixtureKindError(expected: "a success response")
     }
     return try HostPayload.decode(Result.self, method: "test", from: value)
   }
 
   private func notification(_ json: String) throws -> HostNotificationEvent {
     guard case .notification(let method, let params) = try message(json) else {
-      throw XCTSkip("fixture is not a notification")
+      throw FixtureKindError(expected: "a notification")
     }
     return try HostNotificationEvent.decode(method: method, params: params)
   }
@@ -156,6 +158,21 @@ final class HostProtocolDecodeTests: XCTestCase {
     XCTAssertThrowsError(try message(#"{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":1,"message":"x"}}"#))
     XCTAssertThrowsError(try message(#"{"jsonrpc":"2.0","id":{},"method":"host/info"}"#))
     XCTAssertThrowsError(try message("[]"))
+  }
+
+  func testEnvelopeEdgeCases() throws {
+    // A failure must carry its id key (null when unreadable).
+    XCTAssertThrowsError(try message(#"{"jsonrpc":"2.0","error":{"code":-32600,"message":"x"}}"#))
+    // Integral numbers written with a fraction part are still integers; real fractions are not.
+    XCTAssertEqual(try message(#"{"jsonrpc":"2.0","id":1.0,"result":1}"#), .success(id: .number(1), result: 1))
+    XCTAssertThrowsError(try message(#"{"jsonrpc":"2.0","id":1.5,"result":1}"#))
+    guard
+      case .failure(_, let error) = try message(#"{"jsonrpc":"2.0","id":1,"error":{"code":-32600.0,"message":"x"}}"#)
+    else { return XCTFail("not a failure") }
+    XCTAssertEqual(error.code, -32600)
+    // A null params reads as absent.
+    XCTAssertEqual(
+      try message(#"{"jsonrpc":"2.0","method":"a/b","params":null}"#), .notification(method: "a/b", params: nil))
   }
 
   func testAResultOfNullIsStillASuccess() throws {

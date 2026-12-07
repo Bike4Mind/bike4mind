@@ -26,6 +26,7 @@ public actor HostRequestTable {
 
   private var entries: [HostRequestID: Entry] = [:]
   private var lastID = 0
+  private var isClosed = false
 
   public init() {}
 
@@ -40,6 +41,7 @@ public actor HostRequestTable {
     method: String, params: JSONValue? = nil, timeout: Duration? = nil,
     write: @Sendable (HostMessage) throws -> Void
   ) async throws -> JSONValue {
+    if isClosed { throw HostRequestError.closed(method: method) }
     lastID += 1
     let id = HostRequestID.number(lastID)
     let message = HostMessage.request(id: id, method: method, params: params)
@@ -89,8 +91,10 @@ public actor HostRequestTable {
     }
   }
 
-  /// Fails every waiting request because the connection closed, and empties the table.
+  /// Fails every waiting request because the connection closed, and empties the table. The table stays closed:
+  /// a later `send` fails with `.closed` instead of waiting on a connection that is gone.
   public func failAll() {
+    isClosed = true
     let waiting = entries
     entries.removeAll()
     for entry in waiting.values {

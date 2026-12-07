@@ -47,9 +47,10 @@ public struct HostError: Error, Codable, Hashable, Sendable {
   }
 }
 
-/// One JSON-RPC 2.0 message of the host protocol, as the host's own envelope parser classifies it: a message
-/// with `method` and `id` is a request, with `method` and no `id` a notification, with `result` a success and
-/// with `error` a failure. Anything else, or a `jsonrpc` other than "2.0", does not decode.
+/// One JSON-RPC 2.0 message of the host protocol, classified like the host's own envelope parser for every shape
+/// a host emits: a message with `method` and `id` is a request, with `method` and no `id` a notification, with
+/// `result` a success and with `error` a failure (its `id` key present, null when unreadable). Anything else, or
+/// a `jsonrpc` other than "2.0", does not decode. A `null` `params` or `error.data` reads as absent.
 public enum HostMessage: Hashable, Sendable, Codable {
   case request(id: HostRequestID, method: String, params: JSONValue?)
   case notification(method: String, params: JSONValue?)
@@ -82,6 +83,10 @@ public enum HostMessage: Hashable, Sendable, Codable {
       if container.contains(.result) {
         throw DecodingError.dataCorruptedError(
           forKey: .result, in: container, debugDescription: "A response carries a result or an error, not both")
+      }
+      guard container.contains(.id) else {
+        throw DecodingError.dataCorruptedError(
+          forKey: .id, in: container, debugDescription: "A failure response needs an id (or null)")
       }
       let id = try container.decodeIfPresent(HostRequestID.self, forKey: .id)
       self = .failure(id: id, error: try container.decode(HostError.self, forKey: .error))

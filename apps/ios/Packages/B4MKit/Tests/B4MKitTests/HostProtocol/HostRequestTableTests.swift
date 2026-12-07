@@ -163,4 +163,19 @@ final class HostRequestTableTests: XCTestCase {
     let get = try await call.value
     XCTAssertEqual(get.cursor.seq, 42)
   }
+
+  func testASendAfterTheConnectionClosedFailsFast() async throws {
+    let table = HostRequestTable()
+    await table.failAll()
+    let wire = Wire()
+    do {
+      _ = try await table.send(method: "x", write: wire.write)
+      XCTFail("expected the table to be closed")
+    } catch let error as HostRequestError {
+      XCTAssertEqual(error, .closed(method: "x"))
+    }
+    XCTAssertTrue(wire.messages.isEmpty)
+    let pending = await table.pendingCount
+    XCTAssertEqual(pending, 0)
+  }
 }
