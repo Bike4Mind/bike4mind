@@ -958,11 +958,11 @@ and about 400 MB free in the home directory while the runtime is installed.
   download the runtime, say) connects to the working launcher and tries again on the next run.
   A machine that cannot take an install, such as an Alpine one, keeps its launcher and is not
   offered an update.
-- **Pruning.** Activating a version removes every runtime directory but the pinned one, and only
-  when no daemon runs (or its lock names a process that is gone); otherwise they stay for the next
-  install. Another install's temporary files in `runtime/` are never touched.
-- **Pin bumps.** A new release with a new pin installs the new runtime with its host update and
-  prunes the old one under the rule above.
+- **Pruning.** Cleaning up after an update removes every runtime directory except the pinned one
+  and the one a still-running daemon runs on (or keeps all of them when that cannot be told); a
+  daemon on the machine's own Node.js keeps none of them. Another install's temporary files in
+  `runtime/` are never touched. A new release with a new pin installs the new runtime with its
+  host update and the old one goes under the same rule.
 - The scripts are in `src/main/host/remote/install/` (`remoteScripts.ts`, `runtimeInstallScript.ts`);
   `HostInstaller.repo.test.ts` runs them for real in a temporary `HOME` whose `PATH` has no
   `node` (`pnpm --filter @bike4mind/desktop test:repo`).

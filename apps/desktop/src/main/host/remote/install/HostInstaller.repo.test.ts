@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   chmodSync,
@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   readFileSync,
   rmSync,
   statSync,
@@ -14,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { HOST_EXIT_CODES } from '../../../../host/headless/exitCodes';
 import type { ProcessSpec } from '../processTransport';
@@ -57,12 +58,17 @@ const BASE_TOOLS = [
   'cat',
   'head',
   'tail',
+  'rmdir',
   'sed',
+  'ps',
+  'tr',
   'grep',
   'df',
 ];
 const SHA_TOOLS = ['sha256sum', 'shasum', 'openssl'] as const;
 const PINNED = remoteRuntimePins.nodeVersion;
+/** The line a launcher written for the pinned runtime names its node with; a prune requires it. */
+const PINNED_NODE_LINE = `node="$HOME/.b4m/host/runtime/${PINNED}/bin/node"`;
 
 const which = (tool: string): string | null => {
   const found = spawnSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim();
@@ -158,7 +164,7 @@ function artifact(version: string, options: { reports?: string; padding?: number
       `const command = process.argv[2];`,
       `if (command === 'version') { console.log(${JSON.stringify(options.reports ?? version)}); process.exit(0); }`,
       `if (command === 'stop') { require('fs').writeFileSync(require('path').join(process.env.HOME, 'stopped'), ${JSON.stringify(version)}); process.exit(0); }`,
-      `process.exit(1);`,
+      `if (command === 'daemon') { setInterval(() => {}, 1000); } else { process.exit(1); }`,
     ].join('\n')
   );
   if (options.padding) writeFileSync(join(source, 'padding.bin'), randomBytes(options.padding));
@@ -599,74 +605,104 @@ describe('HostInstaller.install', () => {
     expect(installedVersions()).toEqual(['2.0.0']);
   });
 
-  describe('pruning Node runtimes other than the pinned one', () => {
-    const OLD = '22.0.0';
-    const deadPid = (): number =>
-      Number(spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' }).stdout.trim());
+  it('leaves only the new version once an update has restarted the daemon and pruned', async () => {
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+    const hostLock = join(hostDirectory(), 'host.lock');
+    writeFileSync(hostLock, JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 }));
 
-    /** An older runtime directory, and another install's temporary file beside it, as a pin bump leaves them. */
-    async function withOldRuntime(): Promise<void> {
-      await installFresh(installer(), artifact('1.0.0'));
-      mkdirSync(join(runtimeDirectory(), OLD, 'bin'), { recursive: true });
-      writeFileSync(
-        join(runtimeDirectory(), `${PINNED}.${'a'.repeat(16)}-${Math.floor(Date.now() / 1000)}.upload`),
-        ''
-      );
-    }
-
-    const entries = () => runtimeEntries().filter(name => !name.endsWith('.upload'));
-
-    it('removes them once the active version is switched and no daemon runs', async () => {
-      await withOldRuntime();
-      await installFresh(installer(), artifact('2.0.0'));
-      expect(entries()).toEqual([PINNED]);
-      expect(runtimeEntries()).toHaveLength(2);
-      expect(runLauncher('version').stdout.trim()).toBe('2.0.0');
-    });
-
-    it('removes them when the last daemon has exited', async () => {
-      await withOldRuntime();
-      writeFileSync(
-        join(hostDirectory(), 'host.lock'),
-        JSON.stringify({ pid: deadPid(), version: '1.0.0', startedAt: 0 })
-      );
-      await installFresh(installer(), artifact('2.0.0'));
-      expect(entries()).toEqual([PINNED]);
-    });
-
-    it('leaves them while a daemon runs', async () => {
-      await withOldRuntime();
-      writeFileSync(
-        join(hostDirectory(), 'host.lock'),
-        JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 })
-      );
-      await installFresh(installer(), artifact('2.0.0'));
-      expect(entries()).toEqual([OLD, PINNED]);
-    });
-
-    it('leaves them when the daemon lock cannot be read', async () => {
-      await withOldRuntime();
-      writeFileSync(join(hostDirectory(), 'host.lock'), 'not json');
-      await installFresh(installer(), artifact('2.0.0'));
-      expect(entries()).toEqual([OLD, PINNED]);
-    });
-
-    it('leaves them when the daemon lock names no process', async () => {
-      await withOldRuntime();
-      writeFileSync(join(hostDirectory(), 'host.lock'), JSON.stringify({ version: '1.0.0', startedAt: 0 }));
-      await installFresh(installer(), artifact('2.0.0'));
-      expect(entries()).toEqual([OLD, PINNED]);
-    });
-
-    it('prunes after activate as well, when the install staged the version first', async () => {
-      await withOldRuntime();
-      const target = installer();
+    let previous = '1.0.0';
+    for (const version of ['2.0.0', '3.0.0']) {
       const probe = await target.probe('test-host');
-      await target.install('test-host', artifact('2.0.0'), probe, undefined, { activate: false });
-      expect(entries()).toEqual([OLD, PINNED]);
-      await target.activate('test-host', '2.0.0', probe);
-      expect(entries()).toEqual([PINNED]);
-    });
+      await target.install('test-host', artifact(version), probe, undefined, { activate: false });
+      await target.activate('test-host', version, probe);
+      expect(installedVersions()).toEqual([previous, version]);
+      // What stopDaemon leaves behind: the daemon gone, its lock with it.
+      rmSync(hostLock, { force: true });
+      await target.pruneVersions('test-host', version, probe);
+      expect(installedVersions()).toEqual([version]);
+      writeFileSync(hostLock, JSON.stringify({ pid: process.pid, version, startedAt: 0 }));
+      previous = version;
+    }
+    expect(runLauncher('version').stdout.trim()).toBe('3.0.0');
+    expect(lockHeld()).toBe(false);
+  });
+
+  it('pruneVersions keeps a version a live daemon still runs', async () => {
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+    writeFileSync(
+      join(hostDirectory(), 'host.lock'),
+      JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 })
+    );
+    const probe = await target.probe('test-host');
+    await target.install('test-host', artifact('2.0.0'), probe);
+
+    await target.pruneVersions('test-host', '2.0.0', probe);
+
+    expect(installedVersions()).toEqual(['1.0.0', '2.0.0']);
+  });
+
+  it('keeps a newer active build when an older cleanup resumes after the old daemon stopped', async () => {
+    const delayedPruner = installer();
+    const newerInstaller = installer();
+    await installFresh(delayedPruner, artifact('1.0.0'));
+    const hostLock = join(hostDirectory(), 'host.lock');
+    writeFileSync(hostLock, JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 }));
+    const olderProbe = await delayedPruner.probe('test-host');
+
+    await newerInstaller.install('test-host', artifact('2.0.0'), olderProbe, undefined, { activate: false });
+    await newerInstaller.activate('test-host', '2.0.0', olderProbe);
+    expect(installedVersions()).toEqual(['1.0.0', '2.0.0']);
+    expect(runLauncher('version')).toMatchObject({ status: 0, stdout: '2.0.0\n' });
+    // The daemon stop has completed; the newer reconnect has not started its replacement yet.
+    rmSync(hostLock, { force: true });
+
+    await delayedPruner.pruneVersions('test-host', '1.0.0', olderProbe);
+
+    expect(installedVersions()).toEqual(['1.0.0', '2.0.0']);
+    expect(runLauncher('version')).toMatchObject({ status: 0, stdout: '2.0.0\n' });
+    expect(lockHeld()).toBe(false);
+    // The same current-version cleanup still removes the old build once it is safe.
+    await newerInstaller.pruneVersions('test-host', '2.0.0', olderProbe);
+    expect(installedVersions()).toEqual(['2.0.0']);
+    expect(runLauncher('version')).toMatchObject({ status: 0, stdout: '2.0.0\n' });
+  });
+
+  it.each(['missing', 'failed-with-matching-output', 'unexpected-version'] as const)(
+    'prunes nothing when the current launcher is %s',
+    async mode => {
+      const target = installer();
+      await installFresh(target, artifact('1.0.0'));
+      const hostLock = join(hostDirectory(), 'host.lock');
+      writeFileSync(hostLock, JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 }));
+      const probe = await target.probe('test-host');
+      await target.install('test-host', artifact('2.0.0'), probe);
+      rmSync(hostLock, { force: true });
+      if (mode === 'missing') rmSync(launcher());
+      else
+        writeExecutable(
+          launcher(),
+          mode === 'failed-with-matching-output'
+            ? `#!/bin/sh\n${PINNED_NODE_LINE}\nprintf "2.0.0\\n"\nexit 1\n`
+            : `#!/bin/sh\n${PINNED_NODE_LINE}\nprintf "unknown\\n"\n`
+        );
+
+      await target.pruneVersions('test-host', '2.0.0', probe);
+
+      expect(installedVersions()).toEqual(['1.0.0', '2.0.0']);
+      expect(lockHeld()).toBe(false);
+    }
+  );
+
+  it('pruneVersions removes nothing when the version to keep is not installed', async () => {
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+
+    await target.pruneVersions('test-host', '2.0.0', await target.probe('test-host'));
+
+    expect(installedVersions()).toEqual(['1.0.0']);
+    expect(runLauncher('version').stdout.trim()).toBe('1.0.0');
   });
 
   it('serializes concurrent installs to one machine through the remote lock', async () => {
@@ -893,6 +929,185 @@ describe('HostInstaller refuses machines it cannot install on', () => {
   });
 });
 
+describe('lock wait', () => {
+  it('starts over when an uninstall removes the host directory while an install waits', async () => {
+    const target = installer(scriptSpec(), 20);
+    const probe = await target.probe('test-host');
+    mkdirSync(hostDirectory(), { recursive: true });
+    symlinkSync(`${'ab'.repeat(16)}-${Math.floor(Date.now() / 1000)}`, join(hostDirectory(), 'install.lock'));
+
+    const install = target.install('test-host', artifact('1.0.0'), probe);
+    while (!existsSync(join(hostDirectory(), 'versions'))) await new Promise(resolve => setTimeout(resolve, 50));
+    rmSync(join(home, '.b4m'), { recursive: true, force: true });
+    await install;
+
+    expect(installedVersions()).toEqual(['1.0.0']);
+    // The uninstall took the runtime too; the install put it back before going on.
+    expect(runtimeEntries()).toEqual([PINNED]);
+    expect(provider.ensure).toHaveBeenCalledTimes(2);
+    expect(runLauncher('version')).toMatchObject({ status: 0, stdout: '1.0.0\n' });
+    expect(lockHeld()).toBe(false);
+  });
+});
+
+describe('lock wait after a partial uninstall', () => {
+  it('recreates versions and bin when the lock is released with them already removed', async () => {
+    const target = installer(scriptSpec(), 20);
+    const probe = await target.probe('test-host');
+    mkdirSync(hostDirectory(), { recursive: true });
+    const lock = join(hostDirectory(), 'install.lock');
+    symlinkSync(`${'ab'.repeat(16)}-${Math.floor(Date.now() / 1000)}`, lock);
+
+    const install = target.install('test-host', artifact('1.0.0'), probe);
+    while (!existsSync(join(hostDirectory(), 'versions'))) await new Promise(resolve => setTimeout(resolve, 50));
+    rmSync(join(hostDirectory(), 'versions'), { recursive: true, force: true });
+    rmSync(join(hostDirectory(), 'bin'), { recursive: true, force: true });
+    rmSync(lock);
+    await install;
+
+    expect(installedVersions()).toEqual(['1.0.0']);
+    expect(lockHeld()).toBe(false);
+  });
+});
+
+describe('prune after an uninstall', () => {
+  it('is a no-op that does not recreate the host directories', async () => {
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+    const probe = await target.probe('test-host');
+    rmSync(hostDirectory(), { recursive: true, force: true });
+    mkdirSync(hostDirectory(), { recursive: true });
+
+    await expect(target.pruneVersions('test-host', '1.0.0', probe)).resolves.toBeUndefined();
+
+    expect(existsSync(join(hostDirectory(), 'versions'))).toBe(false);
+    expect(existsSync(join(hostDirectory(), 'bin'))).toBe(false);
+    expect(lockHeld()).toBe(false);
+  });
+
+  it('is a no-op when the host directory itself is gone', async () => {
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+    const probe = await target.probe('test-host');
+    rmSync(join(home, '.b4m'), { recursive: true, force: true });
+
+    await expect(target.pruneVersions('test-host', '1.0.0', probe)).resolves.toBeUndefined();
+
+    expect(existsSync(join(home, '.b4m'))).toBe(false);
+  });
+});
+
+describe('pruning Node runtimes', () => {
+  const OLD_RUNTIME = '20.0.0';
+
+  /** Another runtime beside the pinned one, as an earlier Desktop's install left it. */
+  function placeOldRuntime(): void {
+    const bin = join(runtimeDirectory(), OLD_RUNTIME, 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeExecutable(
+      join(bin, 'node'),
+      `#!/bin/sh\nif [ "$1" = --version ]; then echo v${OLD_RUNTIME}; exit 0; fi\nexec '${process.execPath}' "$@"\n`
+    );
+  }
+
+  it("removes runtimes other than the pinned one, but not another run's copy in progress", async () => {
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+    placeOldRuntime();
+    const inProgress = `${PINNED}.${'cd'.repeat(8)}-${Math.floor(Date.now() / 1000)}.tmp`;
+    mkdirSync(join(runtimeDirectory(), inProgress));
+
+    await target.pruneVersions('test-host', '1.0.0', await target.probe('test-host'));
+
+    expect(runtimeEntries()).toEqual([PINNED, inProgress].sort());
+    expect(runLauncher('version')).toMatchObject({ status: 0, stdout: '1.0.0\n' });
+  });
+
+  it('removes them on an install that activates, too', async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    placeOldRuntime();
+
+    await installFresh(installer(), artifact('2.0.0'));
+
+    expect(runtimeEntries()).toEqual([PINNED]);
+  });
+
+  it('keeps the runtime a live daemon runs on', async () => {
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+    placeOldRuntime();
+    const daemon = spawn(process.execPath, [join(hostDirectory(), 'versions', '1.0.0', 'b4m-host.cjs'), 'daemon'], {
+      argv0: join(runtimeDirectory(), OLD_RUNTIME, 'bin', 'node'),
+      stdio: 'ignore',
+    });
+    try {
+      const pid = daemon.pid ?? 0;
+      writeFileSync(join(hostDirectory(), 'host.lock'), JSON.stringify({ pid, version: '1.0.0', startedAt: 0 }));
+
+      await target.pruneVersions('test-host', '1.0.0', await target.probe('test-host'));
+
+      expect(runtimeEntries()).toEqual([OLD_RUNTIME, PINNED].sort());
+    } finally {
+      daemon.kill();
+    }
+  });
+
+  it('keeps the runtime a live daemon runs on through a symlinked home', async () => {
+    const realHome = join(root, 'real-home');
+    mkdirSync(realHome);
+    const linkedHome = join(root, 'linked-home');
+    symlinkSync(realHome, linkedHome);
+    home = linkedHome;
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+    placeOldRuntime();
+    const daemon = spawn(process.execPath, [join(hostDirectory(), 'versions', '1.0.0', 'b4m-host.cjs'), 'daemon'], {
+      argv0: join(realpathSync(realHome), '.b4m', 'host', 'runtime', OLD_RUNTIME, 'bin', 'node'),
+      stdio: 'ignore',
+    });
+    try {
+      const pid = daemon.pid ?? 0;
+      writeFileSync(join(hostDirectory(), 'host.lock'), JSON.stringify({ pid, version: '1.0.0', startedAt: 0 }));
+
+      await target.pruneVersions('test-host', '1.0.0', await target.probe('test-host'));
+
+      expect(runtimeEntries()).toEqual([OLD_RUNTIME, PINNED].sort());
+    } finally {
+      daemon.kill();
+    }
+  });
+
+  it('prunes nothing while the launcher runs on another runtime', async () => {
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+    const probe = await target.probe('test-host');
+    await target.install('test-host', artifact('2.0.0'), probe, undefined, { activate: false });
+    placeOldRuntime();
+    // Another Desktop, pinned to another runtime, activated the same version since.
+    writeExecutable(launcher(), launcherScript('2.0.0', OLD_RUNTIME));
+    expect(runLauncher('version')).toMatchObject({ status: 0, stdout: '2.0.0\n' });
+
+    await target.pruneVersions('test-host', '2.0.0', probe);
+
+    expect(runtimeEntries()).toEqual([OLD_RUNTIME, PINNED].sort());
+    expect(installedVersions()).toEqual(['1.0.0', '2.0.0']);
+    expect(lockHeld()).toBe(false);
+  });
+
+  it('is a no-op when the pinned runtime is gone', async () => {
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+    const probe = await target.probe('test-host');
+    await target.install('test-host', artifact('2.0.0'), probe, undefined, { activate: false });
+    rmSync(join(runtimeDirectory(), PINNED), { recursive: true, force: true });
+
+    await expect(target.pruneVersions('test-host', '2.0.0', probe)).resolves.toBeUndefined();
+
+    expect(installedVersions()).toEqual(['1.0.0', '2.0.0']);
+    expect(lockHeld()).toBe(false);
+  });
+});
+
 describe('HostInstaller.stopDaemon', () => {
   it('stops through the active launcher', async () => {
     await installFresh(installer(), artifact('1.0.0'));
@@ -902,6 +1117,179 @@ describe('HostInstaller.stopDaemon', () => {
 
   it('does nothing where nothing is installed', async () => {
     await expect(installer().stopDaemon('test-host')).resolves.toBeUndefined();
+  });
+});
+
+describe('HostInstaller.uninstall', () => {
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it('stops the daemon through the launcher and removes the host directory', async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    writeFileSync(join(hostDirectory(), 'host.log'), 'log');
+    expect(runtimeEntries()).toEqual([PINNED]);
+
+    await installer().uninstall('test-host');
+
+    expect(readFileSync(join(home, 'stopped'), 'utf8')).toBe('1.0.0');
+    expect(existsSync(hostDirectory())).toBe(false);
+    expect(existsSync(join(home, '.b4m'))).toBe(false);
+  });
+
+  it('signals a daemon the launcher did not stop, then removes everything', async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    const daemon = spawn(process.execPath, [join(hostDirectory(), 'versions', '1.0.0', 'b4m-host.cjs'), 'daemon'], {
+      stdio: 'ignore',
+    });
+    const exited = new Promise(resolve => daemon.once('exit', resolve));
+    const pid = daemon.pid ?? 0;
+    writeFileSync(join(hostDirectory(), 'host.lock'), JSON.stringify({ pid, version: '1.0.0', startedAt: 0 }));
+
+    await installer().uninstall('test-host');
+    await exited;
+
+    expect(alive(pid)).toBe(false);
+    expect(existsSync(hostDirectory())).toBe(false);
+  });
+
+  it('signals a daemon run by a versioned node binary', async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    const versionedNode = join(home, 'bin', 'node-22');
+    mkdirSync(dirname(versionedNode), { recursive: true });
+    symlinkSync(process.execPath, versionedNode);
+    const daemon = spawn(versionedNode, [join(hostDirectory(), 'versions', '1.0.0', 'b4m-host.cjs'), 'daemon'], {
+      stdio: 'ignore',
+    });
+    const exited = new Promise(resolve => daemon.once('exit', resolve));
+    const pid = daemon.pid ?? 0;
+    writeFileSync(join(hostDirectory(), 'host.lock'), JSON.stringify({ pid, version: '1.0.0', startedAt: 0 }));
+
+    await installer().uninstall('test-host');
+    await exited;
+
+    expect(alive(pid)).toBe(false);
+    expect(existsSync(hostDirectory())).toBe(false);
+  });
+
+  it('leaves an unrelated process with host-like arguments alive', async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    const unrelated = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'b4m-host-log-reader'], {
+      stdio: 'ignore',
+    });
+    const exited = new Promise(resolve => unrelated.once('exit', resolve));
+    const pid = unrelated.pid ?? 0;
+    expect(pid).toBeGreaterThan(0);
+    try {
+      writeFileSync(join(hostDirectory(), 'host.lock'), JSON.stringify({ pid, version: '1.0.0', startedAt: 0 }));
+      await installer().uninstall('test-host');
+      expect(alive(pid)).toBe(true);
+    } finally {
+      unrelated.kill();
+      await exited;
+    }
+  });
+
+  it('leaves a live process that is not the host daemon alone', async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    writeFileSync(
+      join(hostDirectory(), 'host.lock'),
+      JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 })
+    );
+
+    await installer().uninstall('test-host');
+
+    expect(alive(process.pid)).toBe(true);
+    expect(existsSync(hostDirectory())).toBe(false);
+  });
+
+  it('succeeds where nothing is installed', async () => {
+    await expect(installer().uninstall('test-host')).resolves.toBeUndefined();
+    expect(existsSync(hostDirectory())).toBe(false);
+  });
+
+  it("refuses a directory holding this machine's local Desktop layout", async () => {
+    mkdirSync(hostDirectory(), { recursive: true });
+    writeFileSync(join(hostDirectory(), 'current.json'), '{}');
+
+    const error = await failureOf(installer().uninstall('test-host'));
+
+    expect(error.failure.kind).toBe('installFailed');
+    expect(error.failure.detail).toContain('uninstall it there');
+    expect(error.machineUntouched).toBe(true);
+    expect(existsSync(join(hostDirectory(), 'current.json'))).toBe(true);
+  });
+
+  it("waits on Desktop's own lock file instead of clearing it, removing nothing", async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    const lock = join(hostDirectory(), 'install.lock');
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, token: 'local', startedAt: Date.now() }));
+
+    const error = await failureOf(installer(scriptSpec(), 1).uninstall('test-host'));
+
+    expect(error.failure.kind).toBe('installBusy');
+    expect(error.machineUntouched).toBe(true);
+    expect(readFileSync(lock, 'utf8')).toContain('"local"');
+    expect(installedVersions()).toEqual(['1.0.0']);
+  });
+
+  it("refuses once Desktop's first install, which held the lock, has written its pointer", async () => {
+    mkdirSync(hostDirectory(), { recursive: true });
+    const lock = join(hostDirectory(), 'install.lock');
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, token: 'local', startedAt: Date.now() }));
+    const finishLocalInstall = setTimeout(() => {
+      writeFileSync(join(hostDirectory(), 'current.json'), '{}');
+      rmSync(lock);
+    }, 1500);
+
+    const error = await failureOf(installer(scriptSpec(), 20).uninstall('test-host'));
+    clearTimeout(finishLocalInstall);
+
+    expect(error.failure.detail).toContain('uninstall it there');
+    expect(existsSync(join(hostDirectory(), 'current.json'))).toBe(true);
+  });
+
+  it('kills the daemon by /proc where ps has no -p, and refuses when it cannot tell', async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    const noPs = join(root, 'no-ps');
+    mkdirSync(noPs);
+    writeExecutable(join(noPs, 'ps'), '#!/bin/sh\nexit 1\n');
+    const daemon = spawn(process.execPath, [join(hostDirectory(), 'versions', '1.0.0', 'b4m-host.cjs'), 'daemon'], {
+      stdio: 'ignore',
+    });
+    const pid = daemon.pid ?? 0;
+    writeFileSync(join(hostDirectory(), 'host.lock'), JSON.stringify({ pid, version: '1.0.0', startedAt: 0 }));
+
+    const run = installer(scriptSpec({ env: { HOME: home, PATH: `${noPs}:${tools}` } })).uninstall('test-host');
+
+    if (existsSync('/proc/self/cmdline')) {
+      await run;
+      expect(existsSync(hostDirectory())).toBe(false);
+    } else {
+      const error = await failureOf(run);
+      daemon.kill();
+      expect(error.failure.detail).toContain('files were left in place');
+      expect(error.failure.detail).toContain('rm -rf ~/.b4m/host');
+      expect(error.failure.stderrTail).toBe('');
+      expect(installedVersions()).toEqual(['1.0.0']);
+    }
+  });
+
+  it('gives up with installBusy while an install holds a fresh lock, removing nothing', async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    const now = Math.floor(Date.now() / 1000);
+    symlinkSync(`${'ab'.repeat(16)}-${now}`, join(hostDirectory(), 'install.lock'));
+
+    const error = await failureOf(installer(scriptSpec(), 1).uninstall('test-host'));
+
+    expect(error.failure.kind).toBe('installBusy');
+    expect(installedVersions()).toEqual(['1.0.0']);
+    expect(lockHeld()).toBe(true);
   });
 });
 
