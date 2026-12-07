@@ -36,7 +36,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 ## Summary
 
-1376 routes: 163 contracted, 11 aliases of another route, 406 with no static caller in `apps/client/app`.
+1380 routes: 163 contracted, 11 aliases of another route, 410 with no static caller in `apps/client/app`.
 
 | Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -44,7 +44,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | [type] | 5 | 0 | 4 | 1 | 0 | 0 | 0 |
 | account | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | activities | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| admin | 414 | 0 | 195 | 212 | 0 | 7 | 87 |
+| admin | 418 | 0 | 195 | 216 | 0 | 7 | 91 |
 | agent-executions | 2 | 0 | 2 | 0 | 0 | 0 | 0 |
 | agent-quest | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
 | agents | 10 | 0 | 10 | 0 | 0 | 0 | 0 |
@@ -488,6 +488,10 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/status-page/overview` | GET | jwt | - | GET: ? | no | - | 1: `hooks/data/statusPage.ts` |
 | `/api/admin/status-page/preview` | GET | jwt | - | GET: ? | no | - | 0 |
 | `/api/admin/status-page/probes/[probeKey]` | GET | jwt | - | GET: ? | no | - | 0 |
+| `/api/admin/status-page/products` | GET, POST | jwt | - | GET: ?; POST: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/products/[key]` | GET, PATCH, DELETE | jwt | - | GET: ?; PATCH: `status:manage`; DELETE: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/products/[key]/egress` | POST, DELETE | jwt | - | POST: `status:manage`; DELETE: `status:manage` | no | - | 0 |
+| `/api/admin/status-page/products/[key]/publish` | POST | jwt | - | POST: `status:manage` | no | - | 0 |
 | `/api/admin/status-page/publish` | POST | jwt | - | POST: `status:manage` | no | - | 1: `hooks/data/statusPage.ts` |
 | `/api/admin/stripe-disputes` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/stripeDisputes.ts` |
 | `/api/admin/stripe-disputes/resolve` | POST | jwt | `admin:*` | POST: `users:moderate` | no | - | 0 |
@@ -2152,7 +2156,7 @@ a path built in a way the generator misreads, or a string that is not an API cal
 | `/api/admin/users/:param` | `hooks/data/adminUserCredits.ts` |
 | `/api/admin/users/:param/:param` | `components/admin/Users/Profile/actions/accountDialogs.tsx` |
 | `/api/research/tasks/:param` | `hooks/data/researchTasks.ts` |
-| `/api/status` | `routes/status/StatusRoutePage.tsx` |
+| `/api/status` | `components/status/statusData.ts` |
 | `/api/tutorials` | `components/tutorial/hostBase.ts` |
 | `/api/webhooks/deliveries/:param` | `hooks/data/useWebhookDeliveries.ts` |
 | `/api/webhooks/deliveries/stats` | `hooks/data/useWebhookDeliveries.ts` |
