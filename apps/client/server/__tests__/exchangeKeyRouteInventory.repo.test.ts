@@ -190,6 +190,7 @@ const ALLOWED_ENDPOINTS = [
   'POST /api/v1/image-edits',
   'POST /api/v1/image-generations',
   'POST /api/v1/image-jobs/:id/cancel',
+  'POST /api/v1/medium-descriptions',
   'POST /api/v1/music-generations/:id/cancel',
   'POST /api/v1/scene-compositions/:id/cancel',
   'POST /api/v1/sessions',

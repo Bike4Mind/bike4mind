@@ -155,6 +155,10 @@ describe('API reference facts shared with the generated docs', () => {
     expect(section('## Public endpoints (generated docs)')).toContain('`/api/v1/text-refinements`');
   });
 
+  it('names the medium-description endpoint in the generated-docs inventory', () => {
+    expect(section('## Public endpoints (generated docs)')).toContain('`/api/v1/medium-descriptions`');
+  });
+
   it('points at the generated docs for the reads exempt from the per-day ceiling', () => {
     const rateLimits = section('### Rate Limits');
     expect(rateLimits).toMatch(/exempt from the per-day ceiling/);
