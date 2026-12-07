@@ -27,7 +27,7 @@ import { hostClient } from '../../host/HostClient';
 import { sessionEvents } from '../../host/sessionEvents';
 import { useSessionCapabilities } from '../../host/sessionCapabilities';
 import { hostForSession } from '../../host/sessionHost';
-import { CaretDownIcon } from '../icons';
+import { CaretDownIcon, DisclosureIcon } from '../icons';
 import { ToolCallList } from '../ToolCallList';
 import { MessageThread } from '../MessageThread';
 import { HeldRelayRow } from '../HeldRelayCard';
@@ -407,14 +407,6 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
   }, []);
 
   const taskOpen = taskControlsState === 'open';
-  const caret = (up: boolean) => (
-    <Box
-      component="span"
-      sx={{ display: 'inline-flex', transition: 'transform 120ms', transform: up ? 'rotate(180deg)' : 'none' }}
-    >
-      <CaretDownIcon />
-    </Box>
-  );
 
   return (
     <Box
@@ -476,13 +468,13 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
           {agent.workerTask && capabilities.sessionActions && (
             <Button
               size="sm"
-              variant={taskOpen ? 'solid' : 'outlined'}
+              variant={taskOpen ? 'soft' : 'outlined'}
               color={taskOpen ? 'primary' : 'neutral'}
               aria-expanded={taskOpen}
               aria-controls={taskControlsId}
               data-testid="orchestrator-peek-task-toggle"
               data-open={taskOpen ? 'true' : 'false'}
-              endDecorator={caret(taskOpen)}
+              endDecorator={<DisclosureIcon open={taskOpen} />}
               onClick={() => setTaskControlsState(current => (current === 'open' ? 'closed' : 'open'))}
               sx={{
                 minHeight: 0,
@@ -492,6 +484,7 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
                 borderRadius: 'sm',
                 flexShrink: 0,
                 '--Button-gap': '4px',
+                '&:focus:not(:focus-visible)': { outline: 'none' },
               }}
             >
               Review task
@@ -548,7 +541,7 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
               data-testid="orchestrator-peek-task-collapse"
               onClick={() => setTaskControlsState('closed')}
             >
-              {caret(true)}
+              <DisclosureIcon open />
             </IconButton>
           </Box>
           <Box sx={{ minHeight: 0, overflowY: 'auto', p: 1 }}>
