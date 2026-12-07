@@ -19,6 +19,9 @@ type SmartToolMemoryState = {
   bySession: Record<string, readonly B4MLLMTools[]>;
   /** Adds the rememberable `tools` to the session's memory and returns the session's full memory. */
   remember: (sessionId: string, tools: readonly B4MLLMTools[]) => readonly B4MLLMTools[];
+  /** Moves an optimistic session's memory to the id the server minted for it (useSessionCacheMigration). */
+  migrate: (fromId: string, toId: string) => void;
+  forget: (sessionId: string) => void;
 };
 
 export const useSmartToolMemory = create<SmartToolMemoryState>()((set, get) => ({
@@ -30,5 +33,24 @@ export const useSmartToolMemory = create<SmartToolMemoryState>()((set, get) => (
     const next = [...previous, ...additions];
     set(state => ({ bySession: { ...state.bySession, [sessionId]: next } }));
     return next;
+  },
+  migrate: (fromId, toId) => {
+    const moved = get().bySession[fromId];
+    if (!moved || fromId === toId) return;
+    set(state => {
+      const bySession = { ...state.bySession };
+      const existing = bySession[toId] ?? [];
+      delete bySession[fromId];
+      bySession[toId] = [...existing, ...moved.filter(tool => !existing.includes(tool))];
+      return { bySession };
+    });
+  },
+  forget: sessionId => {
+    if (!(sessionId in get().bySession)) return;
+    set(state => {
+      const bySession = { ...state.bySession };
+      delete bySession[sessionId];
+      return { bySession };
+    });
   },
 }));

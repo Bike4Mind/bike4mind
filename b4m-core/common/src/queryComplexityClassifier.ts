@@ -31,6 +31,18 @@ function isDateSignal(message: string): boolean {
 }
 
 /**
+ * Tools whose mere presence in a send makes classifyQueryComplexity return 'complex'. The client's
+ * Smart-mode tool memory (useSmartToolMemory) never carries these across turns, since a carried one
+ * would mark every later turn of the session complex.
+ */
+export const COMPLEXITY_FORCING_TOOLS: ReadonlySet<string> = new Set([
+  'deep_research',
+  'image_generation',
+  'recharts',
+  'chess_engine',
+]);
+
+/**
  * Classifies the complexity of a query based on various factors including:
  * - Message patterns (simple greetings, basic questions)
  * - Tool usage (deep research, image generation, recharts, chess engine)
@@ -47,18 +59,6 @@ function isDateSignal(message: string): boolean {
  * @param sessionAgentIds - Optional array of agent IDs attached to the session
  * @returns QueryComplexityType - 'simple', 'contextual', or 'complex'
  */
-/**
- * Tools whose mere presence in a send makes classifyQueryComplexity return 'complex'. The client's
- * Smart-mode tool memory (useSmartToolMemory) never carries these across turns, since a carried one
- * would mark every later turn of the session complex.
- */
-export const COMPLEXITY_FORCING_TOOLS: ReadonlySet<string> = new Set([
-  'deep_research',
-  'image_generation',
-  'recharts',
-  'chess_engine',
-]);
-
 export function classifyQueryComplexity(
   message: string,
   sessionFabFileIds: string[],
