@@ -9314,7 +9314,10 @@ export class ChatService {
     return false;
   }
 
-  /** Whether any agent this parent started is still working, waiting on approval or has input waiting. */
+  /**
+   * Whether any agent this parent started is still working, waiting on approval or has input waiting.
+   * An archived agent's held queue runs nothing until it is restored, so only its in-flight turn counts.
+   */
   private async agentStillRunning(parentId: string): Promise<boolean> {
     if (this.agentRunningNow(parentId)) return true;
     const sessions = await this.deps.store.list();
@@ -9322,7 +9325,7 @@ export class ChatService {
       entry =>
         entry.origin?.parentSessionId === parentId &&
         isAgentSession(entry) &&
-        (this.hasTurnInFlight(entry.id) || (this.deps.queue?.list(entry.id).length ?? 0) > 0)
+        (this.hasTurnInFlight(entry.id) || (!entry.archived && (this.deps.queue?.list(entry.id).length ?? 0) > 0))
     );
   }
 

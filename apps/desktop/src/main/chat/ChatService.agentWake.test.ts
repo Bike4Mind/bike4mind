@@ -565,6 +565,23 @@ describe('ChatService waking an Orchestrate parent', () => {
       expect(wake.content).toContain('archived by the user');
     });
 
+    it('counts an agent archived with only a held queue toward the parent wake', async () => {
+      const queue = new MessageQueue(() => {});
+      service.dispose();
+      service = build({ queue });
+      const { parent, agentId } = await parentAfterFirstWake();
+      queue.enqueue(agentId, 'held follow-up');
+
+      await service.setSessionArchived(agentId, true);
+
+      await vi.waitUntil(async () => (await archivedNotes(parent.id)).length === 1, WAIT);
+      const [, wake] = await vi.waitUntil(async () => {
+        const found = await wakes(parent.id);
+        return found.length === 2 ? found : undefined;
+      }, WAIT);
+      expect(wake.content).toContain('archived by the user');
+    });
+
     it('tells the parent once when the same agent is archived twice at the same time', async () => {
       const { parent, agentId } = await parentAfterFirstWake();
 
