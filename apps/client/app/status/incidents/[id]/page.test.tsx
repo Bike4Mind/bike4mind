@@ -59,6 +59,11 @@ describe('status incident permalink page', () => {
     expect(await generateMetadata(params('k3v9q2m7xa'))).toEqual({});
   });
 
+  it('still renders without preview tags when the preview read throws', async () => {
+    mocks.readIncidentPreview.mockRejectedValue(new Error('config unavailable'));
+    expect(await generateMetadata(params('k3v9q2m7xa'))).toEqual({});
+  });
+
   it('refreshes the cached page at the incident file cadence', () => {
     expect(revalidate).toBe(60);
   });
