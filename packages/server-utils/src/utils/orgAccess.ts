@@ -112,8 +112,12 @@ export async function verifyOrgMembership(user: IUserDocument, orgId: string) {
 /**
  * Read-tier sibling of `verifyOrgMembership` that also admits a Team manager whose `users[]` row
  * grants no membership permission (and a platform admin), for status surfaces a manager sees beside the roster they
- * administer, such as the Team's plan. Same answer as `organizationService.get`, so the two cannot
- * disagree about who may open a Team. Never use it to guard a write.
+ * administer, such as the Team's plan. Never use it to guard a write.
+ *
+ * Narrower than `organizationService.get`: that also admits an `orgs:manage` delegate
+ * (canAdministerOrganization), so a delegate off the roster opens the Team page but is refused here.
+ * The page skips these reads for them; keep `canReadOrgPlan` (apps/client/app/routes/organizations/orgTabAccess.ts)
+ * in sync with this gate.
  *
  * The membership lookup runs first, so the common member path stays a single query; the manager
  * fallback costs one more only for callers the shareable ACL rejected. Non-oracular: a missing org

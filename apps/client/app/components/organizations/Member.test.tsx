@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -36,6 +36,7 @@ const mocks = vi.hoisted(() => ({
     currentSeats: number;
     availableSeats: number;
     pendingSeats?: number;
+    pendingSeatsKnown?: boolean;
   },
   membersState: { isLoading: false, isError: false },
   refetch: vi.fn(),
@@ -1091,23 +1092,22 @@ describe('OrganizationMembers MFA policy save ownership', () => {
 });
 
 describe('OrganizationMembers invites request', () => {
+  // The membership gate itself is useOrganizationSeats' (organizationInviteSeats.test.tsx); the
+  // roster only follows its pendingSeatsKnown, so the two cannot drift apart.
   beforeEach(() => {
     mocks.invitesOptions.mockClear();
     mocks.members = [{ id: 'm1', name: 'Member One' }];
+    mocks.viewer = { id: 'owner1', isAdmin: false };
   });
 
-  it('is skipped for a delegated admin who is not a member of the organization', () => {
-    mocks.viewer = { id: 'delegate', isAdmin: false };
+  it('is skipped when the seats hook says pending invites are not readable', () => {
+    mocks.seats = { maxSeats: 0, currentSeats: 0, availableSeats: 0, pendingSeatsKnown: false };
     renderMembers(buildOrg({}));
     expect(mocks.invitesOptions).toHaveBeenLastCalledWith({ enabled: false });
   });
 
-  it('is made for the owner and for a platform admin', () => {
-    mocks.viewer = { id: 'owner1', isAdmin: false };
-    renderMembers(buildOrg({}));
-    expect(mocks.invitesOptions).toHaveBeenLastCalledWith({ enabled: true });
-    cleanup();
-    mocks.viewer = { id: 'root', isAdmin: true };
+  it('is made when the seats hook says pending invites are readable', () => {
+    mocks.seats = { maxSeats: 0, currentSeats: 0, availableSeats: 0, pendingSeatsKnown: true };
     renderMembers(buildOrg({}));
     expect(mocks.invitesOptions).toHaveBeenLastCalledWith({ enabled: true });
   });
