@@ -1,6 +1,11 @@
 import { IAppFileDocument, IShareableDocument, IShareableStaticMethods } from '.';
 import { IBaseRepository } from './BaseTypes';
-import { ICreditHolder, ICreditHolderFlooredDebit, ICreditHolderMethods } from './CreditHolderTypes';
+import {
+  ICreditHolder,
+  ICreditHolderCappedIncrement,
+  ICreditHolderFlooredDebit,
+  ICreditHolderMethods,
+} from './CreditHolderTypes';
 import { IModelConfig } from './ModelConfigTypes';
 import type { AssignableOrgRole } from '../../constants/orgRoles';
 import type { OrganizationRetentionPolicy } from './OrganizationRetention';
@@ -145,7 +150,11 @@ export interface OrgMemberPopulation {
 }
 
 export interface IOrganizationRepository
-  extends IBaseRepository<IOrganizationDocument>, ICreditHolderMethods, ICreditHolderFlooredDebit {
+  extends
+    IBaseRepository<IOrganizationDocument>,
+    ICreditHolderMethods,
+    ICreditHolderFlooredDebit,
+    ICreditHolderCappedIncrement {
   shareable: IShareableStaticMethods<IOrganizationDocument>;
 
   /**

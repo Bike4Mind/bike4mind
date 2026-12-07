@@ -41,6 +41,25 @@ describe('recommendTools - decide', () => {
   });
 });
 
+describe('recommendTools - wolfram_alpha', () => {
+  const recommends = (prompt: string) => recommendTools(prompt).some(r => r.tool === 'wolfram_alpha');
+
+  it('fires on computational and science prompts', () => {
+    expect(recommends('what is the derivative of x^2')).toBe(true);
+    expect(recommends('convert 5 miles to kilometers')).toBe(true);
+    expect(recommends('what is the speed of light')).toBe(true);
+    expect(recommends('the sum of the first 100 primes')).toBe(true);
+    expect(recommends('what is the atomic weight of gold')).toBe(true);
+  });
+
+  it('does not fire on everyday lookups, which web_search covers', () => {
+    expect(recommends('What is the capital of France?')).toBe(false);
+    expect(recommends('population of Tokyo')).toBe(false);
+    expect(recommends('raise the rate limit on our API')).toBe(false);
+    expect(recommends('recommend a TV series')).toBe(false);
+  });
+});
+
 describe('mergeTools', () => {
   it('unions recommendations with manually pinned tools and dedupes', () => {
     const merged = mergeTools([{ tool: 'image_generation', reason: 'Image Gen' }], ['web_search']);

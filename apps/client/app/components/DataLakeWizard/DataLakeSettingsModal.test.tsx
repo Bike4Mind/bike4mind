@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 // The link needs a router context these tests do not mount; lakePage/OpenLakePageLink.test.tsx covers it.
+vi.mock('@client/app/contexts/AdminSettingsContext', () => ({
+  useAdminSettings: () => ({ getSetting: (_key: string, fallback = '') => fallback }),
+}));
 vi.mock('@client/app/components/DataLakeWizard/lakePage/OpenLakePageLink', () => ({
   default: ({ testId }: { testId: string }) => <a data-testid={testId}>Open page</a>,
 }));
@@ -1156,7 +1159,7 @@ describe('DataLakeSettingsModal - Spend tab visibility', () => {
     await user.click(screen.getByTestId('datalake-settings-tab-spend'));
 
     expect(screen.getByTestId('datalake-spend-panel')).toBeInTheDocument();
-    expect(screen.getByTestId('datalake-spend-lifetime')).toHaveTextContent('$5.00');
+    expect(screen.getByTestId('datalake-spend-summary')).toHaveTextContent('$5.00 lifetime');
   });
 
   it('hides the Settings form Save/Cancel actions while the Spend tab is open (nothing to save there)', async () => {

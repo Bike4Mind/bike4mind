@@ -20,7 +20,9 @@
 //
 // CSP: connect.facebook.net (script-src) and www.facebook.com (img-src +
 // connect-src, since fbevents picks either transport for the beacon) must stay
-// allow-listed in proxy.ts, or this fails with no visible error.
+// allow-listed in proxy.ts, or this fails with no visible error. The script
+// origin must also bypass the service worker (bypassesServiceWorker in
+// app/swRoutes.ts), for the same reason.
 
 type FbqFn = ((...args: unknown[]) => void) & {
   callMethod?: (...args: unknown[]) => void;

@@ -354,7 +354,8 @@ export const InlineChessBoard: React.FC<{
   fen: string;
   chessData: Record<string, unknown>;
   fenResult: ChessFenResult;
-  onOpenPanel: () => void;
+  /** Omitted where the host has no side panel: the board is then display-only. */
+  onOpenPanel?: () => void;
 }> = ({ fen, chessData, fenResult, onOpenPanel }) => {
   const turnLabel = chessData.turn === 'w' ? 'White' : 'Black';
   let statusText = `${turnLabel} to move`;
@@ -381,7 +382,7 @@ export const InlineChessBoard: React.FC<{
       <Box
         data-testid="chess-board-click-target"
         onClick={onOpenPanel}
-        sx={{ cursor: 'pointer', '&:hover': { opacity: 0.85 } }}
+        sx={onOpenPanel ? { cursor: 'pointer', '&:hover': { opacity: 0.85 } } : undefined}
       >
         <ChessBoard fen={fen} lastMove={lastMove} />
       </Box>
@@ -392,7 +393,7 @@ export const InlineChessBoard: React.FC<{
       {fenResult.illegalAiMove && fenResult.correctedFen && (
         <IllegalMoveWarning illegalMove={fenResult.illegalAiMove} correctedFen={fenResult.correctedFen} />
       )}
-      {!fenResult.illegalAiMove && (
+      {!fenResult.illegalAiMove && onOpenPanel && (
         <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
           Click to open interactive board
         </Typography>

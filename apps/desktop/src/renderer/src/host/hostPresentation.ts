@@ -4,6 +4,7 @@ import type {
   HostEntry,
   HostInstallFailure,
   HostOfflineReason,
+  RuntimeDownloadFailureReason,
 } from '@shared/hostConnection';
 import type { HostConnectFailure } from '@shared/hostProtocol';
 import { relateHostBuild, type HostBuildRelation } from '@shared/hostBuild';
@@ -24,6 +25,8 @@ export type HostAction =
   | 'signInApp'
   /** Shows the host key of a machine whose connection stopped at it, to check and trust in Desktop. */
   | 'reviewHostKey'
+  /** Removes the host program from the machine, then the host from Desktop. Remote hosts only. */
+  | 'uninstall'
   | 'remove';
 
 export type HostTone = 'success' | 'warning' | 'danger' | 'neutral' | 'primary';
@@ -118,6 +121,39 @@ const FAILURE_TITLE: Record<HostConnectFailure['kind'], string> = {
 const isLocalRuntimeFailure = (failure: HostConnectFailure | HostInstallFailure, hostKind: HostEntry['kind']) =>
   hostKind === 'local' && failure.kind === 'nodeMissing';
 
+/** An uninstall's installFailed, which failureTitle would name as an install's. */
+export const UNINSTALL_FAILED_TITLE = 'Uninstalling the host program failed';
+
+const RUNTIME_DOWNLOAD_TITLE: Record<RuntimeDownloadFailureReason, string> = {
+  offline: 'Could not download the Node runtime',
+  http: 'nodejs.org did not serve the Node runtime',
+  tooLarge: 'The Node runtime download was larger than expected',
+  localDiskFull: 'Not enough disk space on this computer for the Node runtime',
+};
+
+const RUNTIME_DOWNLOAD_NEXT_STEP: Record<RuntimeDownloadFailureReason, string> = {
+  offline: "Check this computer's internet connection, then try again.",
+  http: 'nodejs.org may be busy for a moment. Try again in a few minutes.',
+  tooLarge: 'Try again. If it happens again, a proxy or firewall on this network may be changing the download.',
+  localDiskFull: 'Free up space on this computer, then try again.',
+};
+
+/**
+ * Titles for the failures of putting the Node runtime on a remote machine (main/host/remote). The
+ * same kinds on this computer's host (main/host/local) mean its own runtime or files, and keep
+ * their own titles.
+ */
+function remoteRuntimeTitle(failure: HostConnectFailure | HostInstallFailure): string | null {
+  if (failure.kind === 'runtimeDownloadFailed') return RUNTIME_DOWNLOAD_TITLE[failure.reason];
+  // A remote launcher exits nodeMissing when the pinned runtime is gone (remoteScripts.ts launcherScript).
+  if (failure.kind === 'runtimeMissing' || failure.kind === 'nodeMissing')
+    return 'The Node runtime does not run on this machine';
+  if (failure.kind === 'hashMismatch') return 'The Node runtime did not match its checksum';
+  if (failure.kind === 'diskFull') return 'Not enough disk space on this machine';
+  if (failure.kind === 'unsupportedLibc') return "This machine's Linux is not supported";
+  return null;
+}
+
 export function failureTitle(
   failure: HostConnectFailure | HostInstallFailure,
   hostKind: HostEntry['kind'] = 'remote'
@@ -125,6 +161,8 @@ export function failureTitle(
   if (isLocalRuntimeFailure(failure, hostKind))
     return 'The Node runtime that ships with this app is missing or could not start';
   if (failure.kind === 'sshFailed') return SSH_FAILURE_TITLE[classifySshFailure(failure.stderrTail)];
+  const runtimeTitle = hostKind === 'remote' ? remoteRuntimeTitle(failure) : null;
+  if (runtimeTitle) return runtimeTitle;
   if (failure.kind in FAILURE_TITLE) return FAILURE_TITLE[failure.kind as HostConnectFailure['kind']];
   if (failure.kind === 'installBusy') return 'Another install is running on this machine';
   if (failure.kind === 'artifactUnavailable') return 'This app has no copy of the host program to install';
@@ -153,9 +191,16 @@ export function failureMessage(
 export const HOST_KEY_OUTSIDE_STEP =
   'Connect once with ssh in a terminal, check that the fingerprint it shows is the machine\'s, and answer "yes". Then try again.';
 
-/** The one step after an ssh or host key failure, for a host added by name or from ~/.ssh/config alike; null for any other failure. */
-export function failureNextStep(failure: HostConnectFailure | HostInstallFailure): string | null {
+/** The one step after a failure Desktop recognises, for a host added by name or from ~/.ssh/config alike; null for any other failure. */
+export function failureNextStep(
+  failure: HostConnectFailure | HostInstallFailure,
+  hostKind: HostEntry['kind'] = 'remote'
+): string | null {
   if (failure.kind === 'hostKeyUnavailable') return HOST_KEY_OUTSIDE_STEP;
+  if (hostKind === 'remote') {
+    const runtimeStep = remoteRuntimeNextStep(failure);
+    if (runtimeStep) return runtimeStep;
+  }
   if (failure.kind === 'sshTooOldForHostKeys') {
     return 'Update OpenSSH on this computer to 7.6 or newer and try again. Or connect once with ssh in a terminal, check that the fingerprint it shows is the machine\'s, and answer "yes".';
   }
@@ -164,6 +209,24 @@ export function failureNextStep(failure: HostConnectFailure | HostInstallFailure
   }
   if (failure.kind !== 'sshFailed') return null;
   return sshFailureNextStep(classifySshFailure(failure.stderrTail));
+}
+
+function remoteRuntimeNextStep(failure: HostConnectFailure | HostInstallFailure): string | null {
+  switch (failure.kind) {
+    case 'runtimeDownloadFailed':
+      return RUNTIME_DOWNLOAD_NEXT_STEP[failure.reason];
+    case 'hashMismatch':
+      return 'Nothing was installed. Try again: Desktop fetches and checks the runtime again.';
+    case 'diskFull':
+      return 'Free up space in the home directory on this machine, then try again.';
+    case 'runtimeMissing':
+    case 'nodeMissing':
+      return 'If the home directory is on a filesystem mounted noexec, ask whoever runs the machine to allow programs to run there, then try again.';
+    case 'unsupportedLibc':
+      return 'Connect a machine running a glibc-based Linux, such as Debian, Ubuntu or Fedora, or macOS.';
+    default:
+      return null;
+  }
 }
 
 export function hostStatusView(
@@ -208,7 +271,7 @@ export function hostStatusView(
 }
 
 /** Actions that stop something are never the highlighted one. */
-const QUIET: ReadonlySet<HostAction> = new Set(['disconnect', 'remove']);
+const QUIET: ReadonlySet<HostAction> = new Set(['disconnect', 'uninstall', 'remove']);
 
 /**
  * The one action drawn filled, or null for none: the first offered, unless it stops something. A
@@ -248,22 +311,23 @@ export function hostActions(entry: HostEntry, desktopVersion: string): HostActio
     case 'connecting':
       return ['disconnect'];
     case 'reconnecting':
-      return ['reconnect', 'disconnect'];
+      return ['reconnect', 'disconnect', 'uninstall'];
     case 'connected':
-      return [...buildActions(state, desktopVersion), 'reconnect', 'disconnect'];
+      return [...buildActions(state, desktopVersion), 'reconnect', 'disconnect', 'uninstall'];
     case 'offline':
-      return [OFFLINE_RECOVERY[state.reason], 'remove'];
+      return [OFFLINE_RECOVERY[state.reason], 'uninstall', 'remove'];
     case 'needsInstall':
       return ['install', 'remove'];
     case 'needsUpdate':
-      return ['update', 'remove'];
+      return ['update', 'uninstall', 'remove'];
     case 'needsSignIn':
-      return ['signIn', 'disconnect', 'remove'];
+      return ['signIn', 'disconnect', 'uninstall', 'remove'];
     case 'accountMismatch':
-      return ['disconnect', 'remove'];
+      return ['disconnect', 'uninstall', 'remove'];
     case 'failed':
-      // Reconnecting would stop at the same unknown key; reviewing it is the way on.
-      return [awaitsHostKeyReview(state.failure) ? 'reviewHostKey' : 'reconnect', 'remove'];
+      // Reconnecting would stop at the same unknown key; reviewing it is the way on, and ssh
+      // cannot reach the machine to uninstall until the key is trusted.
+      return awaitsHostKeyReview(state.failure) ? ['reviewHostKey', 'remove'] : ['reconnect', 'uninstall', 'remove'];
   }
 }
 

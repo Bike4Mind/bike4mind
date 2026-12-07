@@ -13,6 +13,8 @@ import { ForbiddenError } from './errors';
  * The list/search exclusion is enforced in the Session model (temporarySessionPlugin in
  * packages/database), so a new listing is safe without knowing the mode exists. Writers that move
  * one specific session's content elsewhere call assertSessionNotTemporary at their entry point.
+ * Artifacts made in a temporary session carry `retentionMode: 'temporary'` too and are hidden from
+ * artifact lists and search by the same rule (ArtifactModel in packages/database).
  * apps/client/server/sessions/temporarySessionGuards.repo.test.ts checks that each entry point its
  * patterns find names the guard; it does not prove where the guard sits, so the riskiest doors
  * (clone, publish, memory) also have behavioral tests.

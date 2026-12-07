@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   deploymentMediaOrigins,
   resolveObjectStoreOrigin,
+  resolveStatusSiteOrigin,
   resolveWhatsNewUpstreamOrigin,
 } from './deploymentMediaOrigins';
 
@@ -26,6 +27,15 @@ describe('deploymentMediaOrigins', () => {
     expect(resolveWhatsNewUpstreamOrigin(' https://up.test/api/v1/whats-new ')).toBe('https://up.test');
     expect(resolveWhatsNewUpstreamOrigin('http://up.test/api/v1/whats-new')).toBe('');
     expect(resolveWhatsNewUpstreamOrigin(undefined)).toBe('');
+    warn.mockRestore();
+  });
+
+  it('takes the status site origin over https only', () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    expect(resolveStatusSiteOrigin('https://status.test')).toBe('https://status.test');
+    expect(resolveStatusSiteOrigin('http://status.test')).toBe('');
+    expect(resolveStatusSiteOrigin('https://status.test; script-src *')).toBe('');
+    expect(resolveStatusSiteOrigin(undefined)).toBe('');
     warn.mockRestore();
   });
 });

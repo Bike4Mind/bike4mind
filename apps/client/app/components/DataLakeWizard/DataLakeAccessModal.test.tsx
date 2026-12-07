@@ -11,6 +11,8 @@ const downloadCsv = vi.fn();
 const transferMutate = vi.fn();
 const cancelOfferMutate = vi.fn();
 const grantMutate = vi.fn();
+const refetchGrantOffers = vi.fn();
+let grantOffersError = false;
 /** `mutateAsync`, because the confirm dialog awaits the DELETE to decide whether to close. */
 const revokeMutate = vi.fn();
 const mockState: {
@@ -37,6 +39,13 @@ vi.mock('@client/app/hooks/data/dataLakes', () => ({
   useLakeOwnershipCandidates: () => mockState.candidates,
   useTransferLakeOwnership: () => ({ mutateAsync: transferMutate, isPending: false }),
   useCancelLakeOwnershipOffer: () => ({ mutateAsync: cancelOfferMutate, isPending: false }),
+  useLakePendingGrantOffers: () => ({
+    data: [],
+    isError: grantOffersError,
+    isFetching: false,
+    refetch: refetchGrantOffers,
+  }),
+  useCancelLakeGrantOffer: () => ({ mutate: vi.fn(), isPending: false }),
   useGrantLakeAccess: () => ({ mutateAsync: grantMutate, isPending: false }),
   useRevokeLakeAccess: () => ({
     mutateAsync: revokeMutate,
@@ -122,6 +131,7 @@ const loaded = (view: LakeAccessViewWithAdminBypass, canTransferOwnership = fals
 
 beforeEach(() => {
   vi.clearAllMocks();
+  grantOffersError = false;
   user = userEvent.setup({ delay: null });
   mockState.revokePending = false;
   mockState.revokeVariables = undefined;
@@ -133,6 +143,16 @@ beforeEach(() => {
 });
 
 describe('DataLakeAccessModal', () => {
+  it('shows failed pending-offer reads with a retry instead of hiding the section', async () => {
+    grantOffersError = true;
+    render(<DataLakeAccessModal lake={lake} onClose={vi.fn()} />, { wrapper: Wrapper });
+    expect(screen.getByTestId('datalake-access-pending-offers-error')).toHaveTextContent(
+      'Could not load pending access offers'
+    );
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetchGrantOffers).toHaveBeenCalledOnce();
+  });
+
   it('is closed when no lake is passed', () => {
     render(<DataLakeAccessModal lake={null} onClose={vi.fn()} />, { wrapper: Wrapper });
     expect(screen.queryByTestId('datalake-access-modal')).not.toBeInTheDocument();
@@ -181,9 +201,13 @@ describe('DataLakeAccessModal', () => {
     expect(alert).not.toHaveTextContent(/complete retained window/i);
   });
 
-  it('reports candidate-cap pressure with both counts, qualified as window-scoped', () => {
+  it('reports candidate-cap pressure with both counts, qualified as window-scoped', async () => {
     render(<DataLakeAccessModal lake={lake} onClose={vi.fn()} />, { wrapper: Wrapper });
-    const line = screen.getByTestId('datalake-access-cap-pressure');
+    expect(screen.getByTestId('datalake-access-cap-pressure')).toHaveTextContent(
+      'Search limit reached on 4 of 9 turns in this window.'
+    );
+    await user.click(screen.getByTestId('datalake-access-cap-pressure-detail-toggle'));
+    const line = screen.getByTestId('datalake-access-cap-pressure-detail');
     // Both numbers, never the at-cap count alone: 4 on its own reads as a rate out of every turn.
     // TURN, not read: a zero row raises this counter while staying out of readCount, so the label
     // has to be the wider word or the two numbers cannot be reconciled by the person reading them.
@@ -210,9 +234,13 @@ describe('DataLakeAccessModal', () => {
     expect(screen.getByTestId('datalake-access-cap-pressure')).toHaveTextContent(/not reported for this window/i);
   });
 
-  it('reports supersession pressure with both counts and the total withheld', () => {
+  it('reports supersession pressure with both counts and the total withheld', async () => {
     render(<DataLakeAccessModal lake={lake} onClose={vi.fn()} />, { wrapper: Wrapper });
-    const line = screen.getByTestId('datalake-access-supersession-pressure');
+    expect(screen.getByTestId('datalake-access-supersession-pressure')).toHaveTextContent(
+      'Older versions held back on 3 of 9 turns in this window.'
+    );
+    await user.click(screen.getByTestId('datalake-access-supersession-pressure-detail-toggle'));
+    const line = screen.getByTestId('datalake-access-supersession-pressure-detail');
     expect(line).toHaveTextContent(/3 of 9 reported turn/i);
     expect(line).not.toHaveTextContent(/reported read/i);
     expect(line).toHaveTextContent(/5 withheld in total/i);
@@ -311,6 +339,29 @@ describe('DataLakeAccessModal', () => {
     mockState.view = loaded({ ...fullView, historyTruncated: false, windowStartsAt: undefined });
     render(<DataLakeAccessModal lake={lake} onClose={vi.fn()} />, { wrapper: Wrapper });
     expect(screen.getByTestId('datalake-access-cap-pressure')).not.toHaveTextContent(/in this window/i);
+  });
+
+  it('keeps the pressure detail collapsed until its Details toggle is clicked, then hides it again', async () => {
+    render(<DataLakeAccessModal lake={lake} onClose={vi.fn()} />, { wrapper: Wrapper });
+    const toggle = screen.getByTestId('datalake-access-cap-pressure-detail-toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('datalake-access-cap-pressure-detail')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('datalake-access-supersession-pressure-detail')).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('datalake-access-cap-pressure-detail')).toHaveTextContent(/most recently/i);
+    // Each line toggles on its own.
+    expect(screen.queryByTestId('datalake-access-supersession-pressure-detail')).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(screen.queryByTestId('datalake-access-cap-pressure-detail')).not.toBeInTheDocument();
+  });
+
+  it('offers no Details toggle on a not-reported pressure line', () => {
+    mockState.view = loaded({ ...fullView, candidateCapPressure: { turnsWithSignal: 0, turnsAtCap: 0 } });
+    render(<DataLakeAccessModal lake={lake} onClose={vi.fn()} />, { wrapper: Wrapper });
+    expect(screen.queryByTestId('datalake-access-cap-pressure-detail-toggle')).not.toBeInTheDocument();
   });
 
   it('flags that the channels compose conjunctively when a prerequisite narrows access', () => {

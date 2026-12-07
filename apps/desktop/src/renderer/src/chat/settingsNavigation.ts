@@ -47,7 +47,15 @@ export const SECTION_INTRO: Record<Exclude<SettingsSection, 'permissions'>, stri
  * SettingsPanel.test.tsx fails on one that is missing, and the screen shows a stray one on Advanced.
  */
 export const PAGE_ENTRIES = {
-  general: ['launch-place', 'appearance', 'menu-bar', 'prompt-suggestions', 'nested-sessions', 'pr-attention-sort'],
+  general: [
+    'launch-place',
+    'appearance',
+    'ambient-glow',
+    'menu-bar',
+    'prompt-suggestions',
+    'nested-sessions',
+    'pr-attention-sort',
+  ],
   notifications: ['notify-scope', 'orchestrator-sound', 'orchestrator-sound-mix'],
   agents: [
     'spawn-location',
@@ -83,6 +91,7 @@ export function sectionOfSetting(id: string): SettingsSection | undefined {
 export const SETTING_KEYWORDS: Record<SettingId, string> = {
   'launch-place': 'startup open launch start studio code chat',
   appearance: 'theme dark light mode color colour',
+  'ambient-glow': 'glow gradient background black oled plain',
   'menu-bar': 'tray status bar menubar quick approvals tavern',
   'prompt-suggestions': 'suggestion next prompt autocomplete follow up',
   'nested-sessions': 'nest group tree children sub sessions sidebar',

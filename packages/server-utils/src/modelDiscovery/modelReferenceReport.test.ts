@@ -45,6 +45,20 @@ beforeEach(() => {
 });
 
 describe('modelReferenceReport', () => {
+  it('audits a chosen approval judge model and skips auto', async () => {
+    const base = mocks.getSettingsValue.getMockImplementation();
+    mocks.getSettingsValue.mockImplementation(async (key: string) =>
+      key === 'ApprovalJudgeModel' ? 'gone-judge' : base?.(key)
+    );
+    expect(await modelReferenceReport()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ key: 'ApprovalJudgeModel', referencedId: 'gone-judge' })])
+    );
+    mocks.getSettingsValue.mockImplementation(async (key: string) =>
+      key === 'ApprovalJudgeModel' ? 'auto' : base?.(key)
+    );
+    expect((await modelReferenceReport()).some(row => row.key === 'ApprovalJudgeModel')).toBe(false);
+  });
+
   it('audits configured defaults with the system key table', async () => {
     const report = await modelReferenceReport();
     expect(report).toEqual(

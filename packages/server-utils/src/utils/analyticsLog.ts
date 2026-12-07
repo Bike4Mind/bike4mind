@@ -9,9 +9,8 @@ import {
   incrementUserCounter,
   type AddUserCounterParameters,
 } from '@bike4mind/services/countersService/incrementUserCounter';
-import { isValidEnumValue } from '@bike4mind/utils/analytics';
 import { Logger, type ILogger } from '@bike4mind/observability';
-import { ANALYTICS_EVENTS, AnalyticsEventPayloads, AnalyticsEvents } from '../types/analytics/index';
+import { AnalyticsEventPayloads, isAnalyticsEvent } from '../types/analytics/index';
 import { recordOrganizationAuditEventSafe } from './organizationAudit';
 
 interface LogEventOptions {
@@ -111,9 +110,7 @@ export async function logEvent(event: AnalyticsEventPayloads, options?: LogEvent
         },
       },
       fn: {
-        isValidCounterEvent: (event: string): event is AnalyticsEvents => {
-          return isValidEnumValue(event, ANALYTICS_EVENTS);
-        },
+        isValidCounterEvent: isAnalyticsEvent,
       },
     }
   );

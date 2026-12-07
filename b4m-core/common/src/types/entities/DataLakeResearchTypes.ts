@@ -100,10 +100,12 @@ export const RESEARCH_FEED_MAX_RETRIES = 3;
 export const RESEARCH_FEED_SNIPPET_MAX_CHARS = 600;
 
 /**
- * The relevance judge used when a config names no model, or names one this deployment no longer
- * offers. Lives here rather than in the service so the config form can name it.
+ * Code default of the `ResearchJudgeDefaultModel` admin setting, and the last fallback when neither a
+ * config nor that setting names a model this deployment offers. Bedrock, because it needs only AWS IAM
+ * and so works on previews and fresh deploys; self-host has no IAM and uses the Anthropic-hosted twin.
  */
-export const RESEARCH_RELEVANCE_MODEL_DEFAULT: string = ChatModels.GPT4_1_MINI;
+export const RESEARCH_RELEVANCE_MODEL_DEFAULT: string =
+  process.env.B4M_SELF_HOST === 'true' ? ChatModels.CLAUDE_5_5_HAIKU : ChatModels.CLAUDE_5_5_HAIKU_BEDROCK;
 
 /** How many search hits a run may ask its provider for. */
 export const RESEARCH_MAX_RESULTS_DEFAULT = 10;
@@ -236,7 +238,7 @@ export const RESEARCH_PRESETS: Record<ResearchPresetId, ResearchPreset> = {
   },
   standard: { maxResults: 25, maxProposals: 10, costCeilingMicroUsd: 250_000 },
   deep: {
-    model: ChatModels.GPT4_1,
+    model: process.env.B4M_SELF_HOST === 'true' ? ChatModels.CLAUDE_5_5_SONNET : ChatModels.CLAUDE_5_5_SONNET_BEDROCK,
     maxResults: RESEARCH_MAX_RESULTS_LIMIT,
     maxProposals: RESEARCH_MAX_PROPOSALS_LIMIT,
     costCeilingMicroUsd: 1_000_000,

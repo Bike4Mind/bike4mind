@@ -1,12 +1,14 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { sandboxedHome } from '../../../../vitest.tempRoot';
+import { RUN_ROOT_ENV, RUN_ROOT_PREFIX, redirectTmpdir, sandboxedHome } from '../../../../vitest.tempRoot';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildProfile, gitDirectories, protectionFor, sandboxAvailable, sandboxCommand, secretPaths } from './sandbox';
+
+const MAX_UNIX_SOCKET_PATH_BYTES = 104;
 
 describe('buildProfile', () => {
   it('denies writes everywhere before allowing them under each granted root', () => {
@@ -209,6 +211,22 @@ describe('network and launching in the profile', () => {
     expect(profile).not.toContain(`unix-socket (subpath "${realpathSync(tmpdir())}")`);
   });
 
+  it("allows only the sockets test tools make in the shared temp folders: tsx's pipe and mongod's", () => {
+    const profile = buildProfile(['/Users/someone/code'], []);
+    const temp = realpathSync(tmpdir()).replace(/[.]/g, '[.]');
+
+    expect(profile).toContain(
+      `(allow network-bind network-inbound network-outbound (local unix-socket (regex #"^${temp}/tsx-[0-9]+/[0-9]+[.]pipe$")))`
+    );
+    expect(profile).toContain(
+      `(allow network-outbound (remote unix-socket (regex #"^${temp}/tsx-[0-9]+/[0-9]+[.]pipe$")))`
+    );
+    expect(profile).toContain(
+      '(allow network-bind network-inbound (local unix-socket (regex #"^/private/tmp/mongodb-[0-9]+[.]sock$")))'
+    );
+    expect(profile).not.toMatch(/remote unix-socket \(regex #"\^\/private\/tmp\/mongodb/);
+  });
+
   it('allows the git folders a worktree writes but never their hooks or config', () => {
     const profile = buildProfile(['/Users/someone/wt'], [], {
       writable: ['/Users/someone/main/.git'],
@@ -300,6 +318,30 @@ describe('gitDirectories', () => {
         return { ok: false, output: `${failed.stdout ?? ''}${failed.stderr ?? ''}` };
       } finally {
         await sandboxed.cleanup();
+      }
+    }
+
+    // macOS caps a Unix socket path at 104 bytes (sun_path), and the per-file temp root vitest.setup.ts
+    // nests inside the run root is too deep for a socket under it: newer Node rejects it with EINVAL.
+    // So socket tests point tmpdir() at a fresh folder beside the run root, in the account's real, short
+    // temp folder as in production. The run-root prefix lets removeDeadRunRoots sweep one a killed run leaves.
+    async function withSocketSizedTmpdir<T>(body: () => Promise<T>): Promise<T> {
+      const runRoot = process.env[RUN_ROOT_ENV];
+      if (!runRoot)
+        throw new Error(`${RUN_ROOT_ENV} is not set: this helper only runs under the desktop vitest config.`);
+      const temp = mkdtempSync(join(dirname(runRoot), `${RUN_ROOT_PREFIX}${process.pid}-s-`));
+      const longestPipe = join(temp, `tsx-${userInfo().uid}`, '99999.pipe');
+      if (Buffer.byteLength(longestPipe) >= MAX_UNIX_SOCKET_PATH_BYTES) {
+        rmSync(temp, { recursive: true, force: true });
+        throw new Error(`${longestPipe} does not fit in a Unix socket address; set TMPDIR to a shorter folder.`);
+      }
+      const previous = tmpdir();
+      redirectTmpdir(temp);
+      try {
+        return await body();
+      } finally {
+        redirectTmpdir(previous);
+        rmSync(temp, { recursive: true, force: true });
       }
     }
 
@@ -423,6 +465,60 @@ describe('gitDirectories', () => {
         rmSync(path, { force: true });
       }
     });
+
+    it('runs a tsx-style IPC pipe in the shared temp folder: listen, then connect from a child', () =>
+      withSocketSizedTmpdir(async () => {
+        // A file rather than `node -e`, so bash does not expand the template literal.
+        writeFileSync(
+          join(worktree, 'pipe.js'),
+          [
+            "const net = require('net'), os = require('os'), path = require('path'), fs = require('fs');",
+            "const dir = path.join(os.tmpdir(), 'tsx-' + os.userInfo().uid);",
+            'fs.mkdirSync(dir, { recursive: true });',
+            "const pipe = path.join(dir, process.pid + '.pipe');",
+            'fs.rmSync(pipe, { force: true });',
+            'const server = net.createServer(c => c.on("data", d => { console.log(String(d)); server.close(); fs.rmSync(pipe, { force: true }); }));',
+            "server.listen(pipe, () => require('child_process').spawn(process.execPath, ['-e', `require('net').connect(${JSON.stringify(pipe)}).end('relayed')`], { stdio: 'inherit' }));",
+          ].join('\n')
+        );
+        expect(await run('node pipe.js', [worktree], worktree)).toMatchObject({ ok: true, output: 'relayed\n' });
+      }));
+
+    it("binds mongod's default socket in /tmp but cannot connect to one it did not make", async () => {
+      const port = 40000 + (process.pid % 20000);
+      const path = `/tmp/mongodb-${port}.sock`;
+      rmSync(path, { force: true });
+      const bound = await run(
+        `node -e "require('net').createServer().listen('${path}',function(){console.log('bound');this.close()})"`,
+        [worktree],
+        worktree
+      );
+      expect(bound).toMatchObject({ ok: true, output: 'bound\n' });
+
+      const server = createServer(socket => socket.end('reached')).listen(path);
+      await new Promise(resolve => server.once('listening', resolve));
+      try {
+        const reached = await run(
+          `node -e "require('net').connect('${path}').on('data',d=>{console.log(String(d))}).on('error',e=>{console.log(e.code);process.exit(1)})"`,
+          [worktree],
+          worktree
+        );
+        expect(reached.output).not.toContain('reached');
+      } finally {
+        server.close();
+        rmSync(path, { force: true });
+      }
+    });
+
+    it('still cannot bind other sockets in the shared temp folders', () =>
+      withSocketSizedTmpdir(async () => {
+        const result = await run(
+          `node -e "require('net').createServer().listen(require('path').join(require('os').tmpdir(),'other-${process.pid}.sock')).on('error',e=>{console.log(e.code);process.exit(1)})"`,
+          [worktree],
+          worktree
+        );
+        expect(result).toMatchObject({ ok: false, output: 'EPERM\n' });
+      }));
 
     it('cannot open an app', async () => {
       expect((await run('/usr/bin/open -g -a TextEdit', [worktree], worktree)).ok).toBe(false);

@@ -77,6 +77,7 @@ import {
 import { toAttachmentInputs, type AttachmentDraft } from './useAttachments';
 import { readWebUploadNoticeSeen, showWebUploadNotice, WEB_UPLOAD_NOTICE } from './webUploadState';
 import type { SkillsController } from './useSkills';
+import { CONTROL_HEIGHT } from '../themeComponents';
 
 const ATTACH_SHORTCUT = attachShortcut(isMac);
 
@@ -991,8 +992,15 @@ export function Composer({
       </Box>
 
       {/* Attach on the left, what answers the turn on the right - the shape Claude Code uses.
-          The window's last row, so a wider gap below than above. */}
-      <Stack direction="row" alignItems="flex-start" sx={{ ...contentColumnSx, pt: 1, pb: 2, gap: 1 }}>
+          The window's last row, so a wider gap below than above. Top-aligned so the controls stay
+          level with the model when the tune tray wraps, which only lines up their centres if every
+          control is one height: the theme sizes Button and IconButton to the sm step but not
+          MenuButton (the approval pill, the model and tray pickers), which reads this variable. */}
+      <Stack
+        direction="row"
+        alignItems="flex-start"
+        sx={{ ...contentColumnSx, pt: 1, pb: 2, gap: 1, '--Button-minHeight': CONTROL_HEIGHT.sm }}
+      >
         {/* No correction of its own: its box goes on the content edge like every other control
             in the column, and the '+' rides inside it. Pulling the box left so the glyph alone
             sat on the line is what used to send its hover surface outside the column. */}

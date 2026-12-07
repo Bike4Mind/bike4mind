@@ -62,6 +62,7 @@ beforeEach(() => {
       getSession: vi.fn().mockResolvedValue(null),
       getHeldRelays: vi.fn().mockResolvedValue([]),
       onStreamEvent: vi.fn(() => () => undefined),
+      onAttachmentUploadProgress: vi.fn(() => () => undefined),
       onQueueChanged: vi.fn(() => () => undefined),
       getRunSpend: vi.fn().mockResolvedValue({ status: 'unattributed' }),
     },
@@ -320,16 +321,19 @@ describe('OrchestratorStage', () => {
     });
   });
 
-  it('summarises the roster, with ~ when a cost is unknown', async () => {
+  const summaryChips = () => Array.from(el('orchestrator-summary-strip').children).map(chip => chip.textContent);
+
+  it('summarises the roster as one chip per count, with ~ when a cost is unknown', async () => {
     await renderStage(FIXTURE);
-    expect(query('orchestrator-summary-strip')?.textContent).toBe(
-      '4 agents \u00B7 2 working \u00B7 1 done \u00B7 ~30 credits'
-    );
+    expect(summaryChips()).toEqual(['4 agents', '2 working', '1 done', '~30 credits']);
+    expect(el('orchestrator-summary-working').textContent).toBe('2 working');
+    expect(el('orchestrator-summary-done').textContent).toBe('1 done');
+    expect(el('orchestrator-summary-strip').title).toBe('4 agents \u00B7 2 working \u00B7 1 done \u00B7 ~30 credits');
   });
 
   it('uses the singular for one agent, and shows no needs-you pill when nothing needs the user', async () => {
     await renderStage([agentFixture('w', 'working', { credits: 1 })]);
-    expect(query('orchestrator-summary-strip')?.textContent).toBe('1 agent \u00B7 1 working \u00B7 1 credit');
+    expect(summaryChips()).toEqual(['1 agent', '1 working', '1 credit']);
     expect(query('orchestrator-needs-you-pill')).toBeNull();
   });
 
@@ -348,6 +352,7 @@ describe('OrchestratorStage', () => {
     );
     expect(el('orchestrator-needs-you-pill').textContent).toBe('1 need you');
     expect(el('orchestrator-summary-strip').textContent).not.toContain('need you');
+    expect(query('orchestrator-summary-needs-you'), 'the pill carries the count, not a chip').toBeNull();
     await act(async () => el('orchestrator-needs-you-pill').click());
     expect(onParentFocus).toHaveBeenCalledTimes(1);
     expect(query('orchestrator-peek-drawer')).toBeNull();
@@ -654,6 +659,7 @@ describe('OrchestratorStage', () => {
         }),
         respondToApproval: vi.fn().mockResolvedValue(undefined),
         onStreamEvent: vi.fn(() => () => undefined),
+        onAttachmentUploadProgress: vi.fn(() => () => undefined),
         onQueueChanged: vi.fn(() => () => undefined),
       };
       (window as unknown as { b4m: unknown }).b4m = { host: chatBackedHostBridge(), chat };

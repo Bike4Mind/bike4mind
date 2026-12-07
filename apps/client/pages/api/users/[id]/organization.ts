@@ -1,4 +1,4 @@
-import { IOrganizationDocument, toSafeOrganization } from '@bike4mind/common';
+import { IOrganizationDocument, orgViewerOf, toSafeOrganization } from '@bike4mind/common';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { User, userRepository } from '@bike4mind/database';
@@ -35,7 +35,7 @@ const handler = baseApi()
 
       // The caller may be a member (not owner) of their primary org, so strip billing
       // identifiers unless they own it or are an admin.
-      return res.json(toSafeOrganization(organization, { userId: req.user.id, isAdmin: req.user.isAdmin }));
+      return res.json(toSafeOrganization(organization, orgViewerOf(req.user)));
     })
   )
   // Clear the user's active-organization pointer, returning them to their personal scope + balance.

@@ -31,6 +31,12 @@ export function makeContext(overrides: Partial<ProbeContext> = {}): ProbeContext
     integrationHealth: { latest: async () => null, lastSeenRowId: () => null },
     external: null,
     mail: null,
+    generationJobs: null,
+    files: null,
+    agentQueue: null,
+    realtimeAlarms: null,
+    sites: { website: null, docs: null },
+    oidcDiscoveryUrl: null,
     ...overrides,
   };
 }

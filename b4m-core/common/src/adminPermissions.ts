@@ -3,6 +3,7 @@ import { ForbiddenError } from './errors';
 
 export const ADMIN_PERMISSIONS = [
   'support:read',
+  'logs:read_restricted',
   'credits:adjust',
   'users:moderate',
   'users:impersonate',
@@ -11,6 +12,9 @@ export const ADMIN_PERMISSIONS = [
   'users:export',
   'settings:manage',
   'models:curate',
+  'analytics:read',
+  'status:manage',
+  'orgs:manage',
   'credits:self_grant',
   'credits:approve_self_grant',
 ] as const;
@@ -96,6 +100,19 @@ export const sortAdminPermissions = (ids: readonly string[]): AdminPermissionId[
 export type AdminPermissionRequirement = AdminPermissionId | readonly AdminPermissionId[];
 
 /**
+ * Model log listing: browsing needs `support:read` or `logs:read_restricted`, while opening one log's
+ * content needs `logs:read_restricted` itself (`pages/api/admin/model-logs/[id].ts`).
+ */
+export const MODEL_LOGS_READ = ['support:read', 'logs:read_restricted'] as const satisfies readonly AdminPermissionId[];
+
+/** Moderation incident list and summary; viewing an incident's image needs `logs:read_restricted` itself. */
+export const MODERATION_INCIDENTS_READ = [
+  'support:read',
+  'users:moderate',
+  'logs:read_restricted',
+] as const satisfies readonly AdminPermissionId[];
+
+/**
  * The reads of a page whose writes need `settings:manage`: a settings manager can open the page
  * it edits without also holding `support:read`. Shared by those routes' GET declarations and their
  * admin console tabs (`adminTabPermissions.ts`), so the two stay in step.
@@ -107,6 +124,21 @@ export const MODERATION_PAGE_READ = ['support:read', 'users:moderate'] as const 
 
 /** The same for credits: the credit, grant and subscription reads a `credits:adjust` delegate needs beside its writes. */
 export const CREDITS_PAGE_READ = ['support:read', 'credits:adjust'] as const satisfies readonly AdminPermissionId[];
+
+/** The reads of the status page admin: a `status:manage` delegate sees what a support reader sees. */
+export const STATUS_PAGE_READ = ['support:read', 'status:manage'] as const satisfies readonly AdminPermissionId[];
+
+/**
+ * Reads the Revenue, Credits and Dashboard tabs share with pages that stay open to `support:read`, so
+ * an `analytics:read` delegate can load them without narrowing those other pages.
+ */
+export const ANALYTICS_PAGE_READ = ['support:read', 'analytics:read'] as const satisfies readonly AdminPermissionId[];
+
+/** The credit reads a `credits:adjust` delegate needs, plus the Credits tab's `analytics:read` delegates. */
+export const CREDITS_ANALYTICS_READ = [
+  ...CREDITS_PAGE_READ,
+  'analytics:read',
+] as const satisfies readonly AdminPermissionId[];
 
 /**
  * Settings that constrain delegated admins themselves, so `settings:manage` alone must not loosen them:
@@ -131,6 +163,8 @@ export const FULL_ADMIN_SETTING_KEYS: ReadonlySet<string> = new Set([
   'statusPageEnabled',
   'statusPagePublicEnabled',
   'statusPageSyntheticLlmEnabled',
+  // The kill switch for relay tickets (apps/client/server/remoteHosts).
+  'remoteAccessEnabled',
 ]);
 
 export type AdminIdentity = {

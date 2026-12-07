@@ -1,4 +1,5 @@
 import type { HostBridgeApi } from './hostBridge';
+import type { InstalledAppOpenResult, InstalledAppsSnapshot, InstalledAppUninstallResult } from './installedApps';
 import type { HostConnectionsApi, HostInstallApi } from './hostConnection';
 import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
@@ -43,7 +44,6 @@ import type {
 import type {
   AttachmentUploadProgress,
   AttachmentUploadResult,
-  BackgroundProcessInfo,
   ChatArtifactContent,
   ChatArtifactCounts,
   ChatArtifactLibrary,
@@ -63,7 +63,6 @@ import type {
   ChatImageRef,
   ChatModelCatalog,
   CreationTool,
-  ChatMoveToBackgroundResult,
   ChatHeldRelay,
   ChatSessionMode,
   ChatSessionExportResult,
@@ -147,6 +146,7 @@ import type {
 } from './models';
 import type { AccountUsageResult, LocalUsageResult, UsageWindowId } from './usage';
 import type { FleetState } from './fleet';
+import type { AmbientGlowChoice } from './appearance';
 import type { LaunchSignals } from './launchSignals';
 import type {
   ModelBuildReport,
@@ -160,7 +160,6 @@ import type {
   ModelViewState,
 } from './model3d';
 import type { SimulatorFrame, SimulatorPaneInput, SimulatorViewDevice, SimulatorViewState } from './simulator';
-import type { LocalHistoryResult, LocalHistoryState } from './history';
 import type { OrchestrateMiniPayload } from './orchestrateMini';
 import type { WatchDecision, WatchPreferences, WatchPreferencesPatch, WatchSnapshot } from './watch';
 
@@ -193,6 +192,7 @@ export const IPC_CHANNELS = {
   hostSshTrustKey: 'host:ssh-trust-key',
   hostInstall: 'host:install',
   hostUpdate: 'host:update',
+  hostUninstall: 'host:uninstall',
   /** main -> renderer: one step of an install or update of a remote host program. */
   hostInstallProgress: 'host:install-progress',
   /** Each host's latest unfinished install step, for a renderer that starts listening late. */
@@ -213,6 +213,9 @@ export const IPC_CHANNELS = {
   libraryLocate: 'library:locate',
   productionsList: 'productions:list',
   productionsGet: 'productions:get',
+  productionsCreate: 'productions:create',
+  productionsDelete: 'productions:delete',
+  productionsPoster: 'productions:poster',
   productionsRename: 'productions:rename',
   productionsReorder: 'productions:reorder',
   productionsRenders: 'productions:renders',
@@ -240,6 +243,7 @@ export const IPC_CHANNELS = {
   accountSelectionChanged: 'account:selection-changed',
   usageGetHistory: 'usage:get-history',
   usageGetLocal: 'usage:get-local',
+  appearanceRecordAmbientGlowChoice: 'appearance:record-ambient-glow-choice',
   fleetGetState: 'fleet:get-state',
   fleetRefresh: 'fleet:refresh',
   fleetSetConsent: 'fleet:set-consent',
@@ -258,11 +262,6 @@ export const IPC_CHANNELS = {
   chatSpawnLocation: 'chat:spawn-location',
   chatListCreationTools: 'chat:list-creation-tools',
   chatSettleLocalModel: 'chat:settle-local-model',
-  chatSetSessionHistory: 'chat:set-session-history',
-  chatSearchHistory: 'chat:search-history',
-  chatClearHistory: 'chat:clear-history',
-  chatHistoryState: 'chat:history-state',
-  chatHistoryChanged: 'chat:history-changed',
   /** The Settings cap on automatic turn extensions; main validates it, see @shared/turnExtensionSetting. */
   chatGetTurnExtensions: 'chat:get-turn-extensions',
   chatSetTurnExtensions: 'chat:set-turn-extensions',
@@ -324,9 +323,6 @@ export const IPC_CHANNELS = {
   chatReadArtifactPublishState: 'chat:read-artifact-publish-state',
   /** main -> renderer push, one per publish step. */
   chatArtifactPublishProgress: 'chat:artifact-publish-progress',
-  chatListBackground: 'chat:list-background',
-  chatReadBackground: 'chat:read-background',
-  chatMoveToBackground: 'chat:move-to-background',
   chatListVideoJobs: 'chat:list-video-jobs',
   chatCancelVideoJob: 'chat:cancel-video-job',
   chatRecheckVideoJob: 'chat:recheck-video-job',
@@ -665,6 +661,16 @@ export const IPC_CHANNELS = {
   soundPacksList: 'soundpacks:list',
   /** Pushed with the fresh list when the mods folder changes. */
   soundPacksChanged: 'soundpacks:changed',
+  // Installed apps (main/apps). The first five are the main renderer's; installed-app windows
+  // are refused on them.
+  installedAppsList: 'installedapps:list',
+  installedAppsRefresh: 'installedapps:refresh',
+  installedAppsOpen: 'installedapps:open',
+  installedAppsUninstall: 'installedapps:uninstall',
+  /** main -> renderer push whenever the list or a window's running state changes. */
+  installedAppsChanged: 'installedapps:changed',
+  /** An installed app's `window.b4m` (preload/installedApp.ts); answers only installed-app main frames. */
+  installedAppBridgeRequest: 'installedapp:bridge-request',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -678,6 +684,13 @@ export interface AppInfo {
   chromeVersion: string;
   /** Lets the renderer, which has no `os`, print paths under it as `~`. */
   homeDirectory: string;
+  /** Which release line this build ships on; see main/buildChannel.ts. */
+  buildChannel: 'stable' | 'canary';
+  /** `process.platform` and `process.arch` of main, e.g. `darwin` / `arm64`. */
+  platform: string;
+  arch: string;
+  /** The OS's own version string (macOS `26.6`, Windows `10.0.26100`), from Electron. */
+  osVersion: string;
 }
 
 /**
@@ -920,6 +933,15 @@ export interface DesktopApi {
     /** Called with the id of the server (`local` for this computer) whose models changed. */
     onInstalledChanged(listener: (serverId: string) => void): () => void;
   };
+  /** Installed apps (main/apps): the install UI's data and actions; no app content reaches here. */
+  installedApps: {
+    list(): Promise<InstalledAppsSnapshot>;
+    /** Re-read the install records from the server, then the list. */
+    refresh(): Promise<InstalledAppsSnapshot>;
+    open(appId: string): Promise<InstalledAppOpenResult>;
+    uninstall(appId: string): Promise<InstalledAppUninstallResult>;
+    onChanged(listener: (snapshot: InstalledAppsSnapshot) => void): () => void;
+  };
   auth: {
     getState(): Promise<AuthState>;
     signIn(): Promise<void>;
@@ -978,6 +1000,10 @@ export interface DesktopApi {
      */
     getLocal(window: UsageWindowId, force?: boolean): Promise<LocalUsageResult>;
   };
+  appearance: {
+    /** Sent to analytics only when signed in to the hosted server; anything else records nothing. */
+    recordAmbientGlowChoice(choice: AmbientGlowChoice): Promise<void>;
+  };
   fleet: {
     getState(): Promise<FleetState>;
     /** Read Fleet's installer file again. Its key stays in main; the state never carries it. */
@@ -1008,11 +1034,6 @@ export interface DesktopApi {
     listCreationTools(model: string): Promise<CreationTool[]>;
     /** Device-local only: moves a conversation whose model is not installed to the pick a send would use. */
     settleLocalModel(sessionId: string): Promise<{ session: ChatSessionSummary; notice?: string } | null>;
-    setSessionHistory(sessionId: string, enabled: boolean): Promise<ChatSessionSummary | null>;
-    searchHistory(query: string): Promise<LocalHistoryResult[]>;
-    clearHistory(): Promise<LocalHistoryState>;
-    historyState(): Promise<LocalHistoryState>;
-    onHistoryChanged(listener: () => void): () => void;
     /** How many times a productive turn is carried on past its budget; 0 always stops. */
     getTurnExtensions(): Promise<number>;
     /** Answers with what was saved: anything out of range lands as the default. */
@@ -1193,21 +1214,6 @@ export interface DesktopApi {
     readArtifactPublishState(artifactId: string): Promise<ChatArtifactPublish | null>;
     /** Which publish step is in flight, so a large bundle is not a frozen card. */
     onArtifactPublishProgress(listener: (progress: ChatArtifactPublishProgress) => void): () => void;
-    /**
-     * Background commands belonging to this conversation, running and recently finished.
-     *
-     * The renderer holds no state main does not: a window reload loses the live tail but not
-     * the processes, so this is called on mount to rejoin whatever is still running.
-     */
-    listBackgroundProcesses(sessionId: string): Promise<BackgroundProcessInfo[]>;
-    /** The newest output of one background process, for the panel after a reload. */
-    readBackgroundOutput(sessionId: string, processId: string): Promise<string>;
-    /**
-     * Move a command still running in the foreground to the background, so the turn stops
-     * waiting on it. Keyed on the tool call it belongs to, which is what the transcript row
-     * already holds. Never rejects; see ChatMoveToBackgroundResult.
-     */
-    moveCommandToBackground(sessionId: string, callId: string): Promise<ChatMoveToBackgroundResult>;
     /**
      * The conversation's video jobs, oldest first. Asking also resumes polling for any that are
      * unfinished, which is how a job outlives a restart: it picks up when its card is next shown.

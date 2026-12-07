@@ -121,7 +121,7 @@ export function mergeContributed(
   return { registry, accepted, problems };
 }
 
-const CORE_REGISTRY = mergeRegistries(DOMAIN_REGISTRIES);
+export const CORE_REGISTRY = mergeRegistries(DOMAIN_REGISTRIES);
 const CONTRIBUTED = mergeContributed(CORE_REGISTRY, premiumDataSubjectRegistries);
 
 /** Keyed by Mongoose model name (`mongoose.modelNames()`), not collection name. */

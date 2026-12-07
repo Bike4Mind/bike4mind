@@ -5,6 +5,7 @@ import type { AppMenuAction, RendererErrorReport } from '@shared/appShell';
 import type { SpawnLocation } from '@shared/spawnLocation';
 import type { AccountSelection } from '@shared/account';
 import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth';
+import type { InstalledAppsSnapshot } from '@shared/installedApps';
 import type {
   ChatArtifactPublishProgress,
   ChatArtifactListQuery,
@@ -55,6 +56,7 @@ import type { TerminalCreateRequest, TerminalDataEvent, TerminalsChangedEvent } 
 import type { SkinSummary, SoundPackSummary } from '@shared/mods';
 import type { UpdateState } from '@shared/update';
 import type { UsageWindowId } from '@shared/usage';
+import type { AmbientGlowChoice } from '@shared/appearance';
 import type { FleetState } from '@shared/fleet';
 import type { ModelCaptureRequestEvent, ModelStateUpdate, ModelVersionsUpdate } from '@shared/model3d';
 import type { SimulatorFrame, SimulatorPaneInput, SimulatorViewState } from '@shared/simulator';
@@ -112,6 +114,7 @@ const api: DesktopApi = {
     },
     install: hostId => ipcRenderer.invoke(IPC_CHANNELS.hostInstall, hostId),
     update: (hostId, options) => ipcRenderer.invoke(IPC_CHANNELS.hostUpdate, hostId, options),
+    uninstall: (hostId, options) => ipcRenderer.invoke(IPC_CHANNELS.hostUninstall, hostId, options),
     onInstallProgress: (listener, onSnapshot) => {
       const handler = (_event: unknown, progress: HostInstallProgressEvent) => listener(progress);
       let live = true;
@@ -135,6 +138,9 @@ const api: DesktopApi = {
   productions: {
     list: request => ipcRenderer.invoke(IPC_CHANNELS.productionsList, request),
     get: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsGet, ref),
+    create: request => ipcRenderer.invoke(IPC_CHANNELS.productionsCreate, request),
+    remove: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsDelete, ref),
+    poster: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsPoster, ref),
     rename: request => ipcRenderer.invoke(IPC_CHANNELS.productionsRename, request),
     reorder: request => ipcRenderer.invoke(IPC_CHANNELS.productionsReorder, request),
     renders: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsRenders, ref),
@@ -240,6 +246,17 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.modelsInstalledChanged, handler);
     },
   },
+  installedApps: {
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsList),
+    refresh: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsRefresh),
+    open: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsOpen, appId),
+    uninstall: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsUninstall, appId),
+    onChanged: listener => {
+      const handler = (_event: unknown, snapshot: InstalledAppsSnapshot) => listener(snapshot);
+      ipcRenderer.on(IPC_CHANNELS.installedAppsChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.installedAppsChanged, handler);
+    },
+  },
   auth: {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.authGetState),
     signIn: () => ipcRenderer.invoke(IPC_CHANNELS.authSignIn),
@@ -278,6 +295,10 @@ const api: DesktopApi = {
     getLocal: (window: UsageWindowId, force?: boolean) =>
       ipcRenderer.invoke(IPC_CHANNELS.usageGetLocal, window, force ?? false),
   },
+  appearance: {
+    recordAmbientGlowChoice: (choice: AmbientGlowChoice) =>
+      ipcRenderer.invoke(IPC_CHANNELS.appearanceRecordAmbientGlowChoice, choice),
+  },
   fleet: {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.fleetGetState),
     refresh: () => ipcRenderer.invoke(IPC_CHANNELS.fleetRefresh),
@@ -308,16 +329,6 @@ const api: DesktopApi = {
     },
     listCreationTools: (model: string) => ipcRenderer.invoke(IPC_CHANNELS.chatListCreationTools, model),
     settleLocalModel: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatSettleLocalModel, sessionId),
-    setSessionHistory: (sessionId: string, enabled: boolean) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatSetSessionHistory, sessionId, enabled),
-    searchHistory: (query: string) => ipcRenderer.invoke(IPC_CHANNELS.chatSearchHistory, query),
-    clearHistory: () => ipcRenderer.invoke(IPC_CHANNELS.chatClearHistory),
-    historyState: () => ipcRenderer.invoke(IPC_CHANNELS.chatHistoryState),
-    onHistoryChanged: listener => {
-      const handler = () => listener();
-      ipcRenderer.on(IPC_CHANNELS.chatHistoryChanged, handler);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.chatHistoryChanged, handler);
-    },
     getTurnExtensions: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetTurnExtensions),
     setTurnExtensions: (extensions: number) => ipcRenderer.invoke(IPC_CHANNELS.chatSetTurnExtensions, extensions),
     getShellSandbox: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetShellSandbox),
@@ -415,11 +426,6 @@ const api: DesktopApi = {
       ipcRenderer.on(IPC_CHANNELS.chatArtifactPublishProgress, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.chatArtifactPublishProgress, handler);
     },
-    listBackgroundProcesses: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatListBackground, sessionId),
-    readBackgroundOutput: (sessionId: string, processId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatReadBackground, sessionId, processId),
-    moveCommandToBackground: (sessionId: string, callId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatMoveToBackground, sessionId, callId),
     listVideoJobs: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatListVideoJobs, sessionId),
     cancelVideoJob: (sessionId: string, jobId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatCancelVideoJob, sessionId, jobId),

@@ -5,6 +5,7 @@ import type {
   HostInstallProgressEvent,
   HostInstallResult,
   HostRunningWork,
+  HostUninstallResult,
 } from '@shared/hostConnection';
 import {
   HOST_CONNECT_FAILURE_KINDS,
@@ -18,17 +19,23 @@ import { HostNeedsUserError, initializeHost, withTimeout, type ClientIdentity } 
 import { HostArtifactRuntimeMissingError, type HostArtifact } from './hostArtifact';
 import type { HostInstallDriver } from './hostInstallDriver';
 import { HostInstallError } from './HostInstaller';
-import { installBlocker, type HostProbe } from './hostProbe';
+import type { HostProbe } from './hostProbe';
 
 /**
  * Where a host is installed to: the target its driver reaches it through (an SSH alias, or the
  * local machine's label), and whether the user agreed to installs. `installWhenAbsent`: a machine
  * with no install gets one without asking, as this computer does; otherwise it waits for the user.
  */
-export type HostInstallTarget = { alias: string; installConsent: boolean; installWhenAbsent?: boolean };
+export type HostInstallTarget = {
+  alias: string;
+  installConsent: boolean;
+  installWhenAbsent?: boolean;
+  /** False for a host the user disconnected; an uninstall refused untouched leaves it that way. */
+  enabled?: boolean;
+};
 
-export type HostProvisionerOptions = {
-  installer: HostInstallDriver;
+export type HostProvisionerOptions<Probe extends HostProbe = HostProbe> = {
+  installer: HostInstallDriver<Probe>;
   /** This Desktop's copy of the host program; rejects when it has none it can use. */
   artifact(): Promise<HostArtifact>;
   /** This Desktop's version: the one it installs and connects to. */
@@ -39,6 +46,16 @@ export type HostProvisionerOptions = {
   };
   /** Starts connecting to the host now (ConnectionManager.connect). */
   reconnect(hostId: string): void;
+  /**
+   * Takes the host offline (ConnectionManager.disconnect), so no connection respawns its daemon.
+   * This and `forget` are omitted for the local host, which is never uninstalled.
+   */
+  disconnect?(hostId: string): void;
+  /**
+   * Removes the host from this Desktop, its saved host key included (ConnectionManager.remove). It
+   * rejects only for a host already gone; saving the removal logs its own failures (SshHostDirectory).
+   */
+  forget?(hostId: string): Promise<void>;
   /** What the daemon `alias` reaches is doing; see queryRunningWork. */
   runningWork(alias: string): Promise<HostRunningWork>;
   onProgress(event: HostInstallProgressEvent): void;
@@ -91,6 +108,27 @@ function keeps(installed: string, version: string, userAsked: boolean): boolean 
 const launcherKept = (probe: HostProbe, version: string, userAsked: boolean): boolean =>
   probe.launcher.state === 'works' && keeps(probe.launcher.version, version, userAsked);
 
+/**
+ * A working launcher of this very build that only needs moving off the machine's own Node.js
+ * (see HostInstallDriver.launcherUsesMachineNode) onto the runtime Desktop installs. It moves with
+ * the next install, as an older build does, but only where an install can run: a machine that cannot
+ * take one (no glibc, say) keeps the launcher that works. A newer build, or a different build of
+ * this release, is never replaced for this alone.
+ */
+function launcherMoves<Probe extends HostProbe>(
+  driver: HostInstallDriver<Probe>,
+  probe: Probe,
+  alias: string,
+  version: string
+): boolean {
+  return (
+    probe.launcher.state === 'works' &&
+    relateHostBuild(probe.launcher.version, version).kind === 'same' &&
+    driver.launcherUsesMachineNode(probe) &&
+    driver.installBlocker(probe, alias) === null
+  );
+}
+
 /** A running daemon a connection serves from as it is, never stopped for this Desktop's build without the user. */
 const daemonKept = (probe: HostProbe, version: string): boolean =>
   probe.daemon.state === 'running' && keeps(probe.daemon.version, version, false);
@@ -116,16 +154,20 @@ const otherDaemonRuns = (probe: HostProbe, target: string, userAsked: boolean): 
  * different build of this release. An update never stops a daemon with work running unless the
  * caller passes `force` after seeing that work.
  *
+ * A working launcher of this build that still runs on the machine's own Node.js (an older Desktop
+ * wrote it) is moved onto the pinned runtime like an older build is, quietly or by the user's
+ * answer; a daemon running then is left as it is (launcherMoves).
+ *
  * Calls for one host run one at a time, so a connection attempt waits for an install in flight
  * rather than racing it; a second Desktop is kept out by the installer's remote lock.
  */
-export class HostProvisioner {
+export class HostProvisioner<Probe extends HostProbe = HostProbe> {
   /** Hosts checked at this version since they were last installed or updated by this run. */
   private readonly ready = new Set<string>();
   private readonly queues = new Map<string, Promise<void>>();
   private attempts = 0;
 
-  constructor(private readonly options: HostProvisionerOptions) {}
+  constructor(private readonly options: HostProvisionerOptions<Probe>) {}
 
   /**
    * Called by the host's connector before it opens a connection through `alias`, outside the
@@ -161,10 +203,66 @@ export class HostProvisioner {
     );
   }
 
+  /**
+   * Removes the host program from the machine and then the host from this Desktop. A daemon with
+   * work running (or none it can list) is left alone unless `force`. The host is disconnected
+   * before the daemon is stopped, as a live connection would start it again, and forgotten only
+   * once the machine is clean, since forgetting drops the host key ssh still needs. Never rejects
+   * for a failure on the machine: that is `failed`, and the host stays, disconnected only when the
+   * uninstall may have stopped its daemon (it is reconnected when the script refused untouched and the host was connected).
+   */
+  uninstall(hostId: string, options: { force: boolean }): Promise<HostUninstallResult> {
+    return this.serialized(hostId, () => this.removeInstall(hostId, options.force));
+  }
+
+  private async removeInstall(hostId: string, force: boolean): Promise<HostUninstallResult> {
+    const target = this.options.hosts.installTarget(hostId);
+    if (!target) throw new Error(`Host ${hostId} has no SSH alias to uninstall through`);
+    const { alias } = target;
+    const { installer, disconnect, forget } = this.options;
+    if (!installer.uninstall || !disconnect || !forget) {
+      throw new Error(`Host ${hostId} cannot be uninstalled from Desktop`);
+    }
+    const emit = this.emitter(hostId, 'user', 'uninstall');
+    let disconnected = false;
+    try {
+      emit({ phase: 'probing' });
+      const probe = await installer.probe(alias);
+      if (!force && probe.daemon.state !== 'none') {
+        const work = await this.options.runningWork(alias);
+        if (work.kind === 'unknown' || work.sessions.length > 0) {
+          emit({ phase: 'confirmationRequired' });
+          return { status: 'confirmationRequired', work };
+        }
+      }
+      this.ready.delete(hostId);
+      disconnect(hostId);
+      disconnected = true;
+      emit({ phase: 'stopping' });
+      await installer.uninstall(alias);
+    } catch (error) {
+      const failure = failureOf(error);
+      emit({ phase: 'failed', failure });
+      this.options.log(`HOST ${hostId}: uninstalling from ${alias} failed: ${failure.detail}`);
+      if (disconnected && target.enabled !== false && error instanceof HostInstallError && error.machineUntouched) {
+        this.options.reconnect(hostId);
+      }
+      return { status: 'failed', failure };
+    }
+    emit({ phase: 'removed' });
+    this.options.log(`HOST ${hostId}: uninstalled the host program from ${alias}`);
+    try {
+      await forget(hostId);
+    } catch (error) {
+      this.options.log(`HOST ${hostId}: uninstalled, but the host was already removed: ${messageOf(error)}`);
+    }
+    return { status: 'uninstalled' };
+  }
+
   private async check(hostId: string, alias: string): Promise<void> {
     if (this.ready.has(hostId)) return;
     const { installer, version } = this.options;
-    let probe: HostProbe;
+    let probe: Probe;
     try {
       probe = await installer.probe(alias);
     } catch (error) {
@@ -174,13 +272,16 @@ export class HostProvisioner {
       this.ready.add(hostId);
       return;
     }
-    if (launcherKept(probe, version, false) || daemonKept(probe, version)) {
+    // A daemon already running is served as it is even when its launcher is to move: nothing is
+    // stopped for that, and the launcher moves with the next install after the daemon has ended.
+    const moving = launcherMoves(installer, probe, alias, version);
+    if ((launcherKept(probe, version, false) && !moving) || daemonKept(probe, version)) {
       this.ready.add(hostId);
       return;
     }
-    // The blocker judges the Node.js the login shell finds now, which only an install uses; the
-    // launcher and a daemon it started run the Node.js written into the launcher at install time.
-    const blocker = this.blockerFor(probe, alias);
+    // The blocker judges what an install would need now; the launcher and a daemon it started run
+    // on what was installed then.
+    const blocker = this.options.installer.installBlocker(probe, alias);
     const blocking = blocker && asConnectFailure(blocker);
     if (probe.launcher.state === 'absent') {
       if (this.options.hosts.installTarget(hostId)?.installWhenAbsent === true) {
@@ -206,12 +307,20 @@ export class HostProvisioner {
       if (!failure) return;
       if (failure.kind === 'sshFailed') throw new HostConnectError({ ...failure, kind: 'sshFailed' });
     }
+    if (moving) {
+      // The launcher works as it is, so a move that did not happen (no consent, or one that failed:
+      // no way to download the runtime, a home that cannot run it) never costs the user a host they
+      // could use. Only Update or Install moves it then; a failed quiet move is tried again next run.
+      this.options.log(`HOST ${hostId}: connecting to the launcher on the machine's own Node.js without moving it`);
+      this.ready.add(hostId);
+      return;
+    }
     // The active build cannot run at all, so the host cannot be used until it is updated.
     throw new HostNeedsUserError({ status: 'needsUpdate', required: probe.launcher.state !== 'works' });
   }
 
   /** An update nobody asked for: no daemon runs and the user agreed to installs. Null when it worked. */
-  private async installQuietly(hostId: string, alias: string, probe: HostProbe): Promise<HostInstallFailure | null> {
+  private async installQuietly(hostId: string, alias: string, probe: Probe): Promise<HostInstallFailure | null> {
     const emit = this.emitter(hostId, 'app', probe.launcher.state === 'absent' ? 'install' : 'update');
     try {
       emit({ phase: 'preparing' });
@@ -246,13 +355,13 @@ export class HostProvisioner {
       emit({ phase: 'probing' });
       const probe = await installer.probe(alias);
       const userAsked = startedBy === 'user';
-      const launcherOk = launcherKept(probe, version, userAsked);
+      const launcherOk = launcherKept(probe, version, userAsked) && !launcherMoves(installer, probe, alias, version);
       // What the launcher serves once the daemon is restarted: its own version when that is kept.
       const kept = launcherOk && probe.launcher.state === 'works' ? probe.launcher.version : version;
       const restart = otherDaemonRuns(probe, kept, userAsked);
-      // Only an install needs the login shell's Node.js; nothing has changed yet, so the host
-      // stays usable on the build it has.
-      const blocker = launcherOk ? null : this.blockerFor(probe, alias);
+      // Only an install meets the blocker; nothing has changed yet, so the host stays usable on
+      // the build it has.
+      const blocker = launcherOk ? null : installer.installBlocker(probe, alias);
       if (blocker) throw new HostInstallError(blocker);
       if (launcherOk && !restart) {
         // Nothing to replace: a newer host is left as it is, as a downgrade would be no update,
@@ -294,6 +403,8 @@ export class HostProvisioner {
       emit({ phase: 'done', version: kept });
       this.options.log(`HOST ${hostId}: installed the host program ${kept} on ${alias}`);
       this.options.reconnect(hostId);
+      // Not awaited: the prune waits on the install lock, which another install may hold.
+      if (restart) void this.pruneQuietly(hostId, alias, kept, probe);
       return { status: 'installed', version: kept, restarted: restart };
     } catch (error) {
       const failure = failureOf(error);
@@ -303,9 +414,14 @@ export class HostProvisioner {
     }
   }
 
-  private blockerFor(probe: HostProbe, alias: string): HostInstallFailure | null {
-    const { installer } = this.options;
-    return installer.installBlocker ? installer.installBlocker(probe, alias) : installBlocker(probe, alias);
+  /** The update already succeeded; a version left behind only costs disk, so a failure is logged. */
+  private async pruneQuietly(hostId: string, alias: string, keep: string, probe: Probe): Promise<void> {
+    if (!this.options.installer.pruneVersions) return;
+    try {
+      await this.options.installer.pruneVersions(alias, keep, probe);
+    } catch (error) {
+      this.options.log(`HOST ${hostId}: could not remove old host versions on ${alias}: ${failureOf(error).detail}`);
+    }
   }
 
   private async artifact(): Promise<HostArtifact> {

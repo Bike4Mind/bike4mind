@@ -13,9 +13,15 @@ const SITE_ENV = {
   STATUS_SNAPSHOT_REGION: 'us-east-2',
 };
 
+const PARTITION = 'aws';
+
 async function load(stage: string, env: Record<string, string | undefined>) {
   vi.resetModules();
   vi.stubGlobal('$app', { name: 'test-app', stage });
+  vi.stubGlobal('aws', { getPartitionOutput: () => ({ partition: PARTITION }) });
+  vi.stubGlobal('$interpolate', (strings: TemplateStringsArray, ...values: unknown[]) =>
+    String.raw({ raw: strings }, ...values)
+  );
   for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
   return import('../statusSnapshotAccess');
 }
@@ -33,12 +39,51 @@ describe('status snapshot access', () => {
     for (const stage of ['dev', 'production', 'pr12']) {
       const access = await load(stage, {});
       expect(access.statusSnapshotAccess.environment).toEqual({});
+      expect(access.statusSiteWebEnvironment).toEqual({ STATUS_PAGE_URL: '', NEXT_PUBLIC_STATUS_PAGE_URL: '' });
     }
+  });
+
+  it('grants the tick only the metric statement when no bucket is set', async () => {
+    const access = await load('production', {});
+    expect(access.statusSnapshotAccess.tick.map(statement => statement.actions)).toEqual([
+      ['cloudwatch:PutMetricData'],
+    ]);
+  });
+
+  it('grants writes on the data prefix except breakglass.json, and only reads of the break-glass inputs', async () => {
+    const access = await load('production', SITE_ENV);
+    const [metrics, ...rest] = access.statusSnapshotAccess.tick;
+    expect(metrics.actions).toEqual(['cloudwatch:PutMetricData']);
+    expect(rest).toEqual([
+      { actions: ['s3:PutObject', 's3:DeleteObject'], resources: [`arn:${PARTITION}:s3:::snapshots/data/v1/*`] },
+      {
+        effect: 'deny',
+        actions: ['s3:PutObject', 's3:DeleteObject'],
+        resources: [`arn:${PARTITION}:s3:::snapshots/data/v1/breakglass.json`],
+      },
+      {
+        actions: ['s3:GetObject'],
+        resources: [
+          `arn:${PARTITION}:s3:::snapshots/data/v1/breakglass.json`,
+          `arn:${PARTITION}:s3:::snapshots/data/v1/summary.json`,
+        ],
+      },
+      {
+        actions: ['s3:ListBucket'],
+        resources: [`arn:${PARTITION}:s3:::private`],
+        conditions: [{ test: 'StringLike', variable: 's3:prefix', values: ['breakglass/journal/*'] }],
+      },
+      { actions: ['s3:GetObject'], resources: [`arn:${PARTITION}:s3:::private/breakglass/journal/*`] },
+    ]);
   });
 
   it('passes the status site env through on production', async () => {
     const access = await load('production', SITE_ENV);
     expect(access.statusSnapshotAccess.environment).toEqual(SITE_ENV);
+    expect(access.statusSiteWebEnvironment).toEqual({
+      STATUS_PAGE_URL: SITE_ENV.STATUS_PAGE_URL,
+      NEXT_PUBLIC_STATUS_PAGE_URL: SITE_ENV.STATUS_PAGE_URL,
+    });
   });
 
   it('fails the deploy when a bucket or region is set without the URL', async () => {

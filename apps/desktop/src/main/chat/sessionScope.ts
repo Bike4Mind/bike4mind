@@ -127,6 +127,12 @@ export function sessionScopeForChat(state: AuthState | null | undefined): Sessio
   return { environmentUrl: 'b4m-device-local://offline', accountId: 'device', local: true };
 }
 
+/** The key the local history index is kept under; null while no scope applies. */
+export function sessionScopeKeyForChat(state: AuthState | null | undefined): string | null {
+  const scope = sessionScopeForChat(state);
+  return scope ? sessionScopeKey(scope) : null;
+}
+
 /**
  * Move conversations written before storage was scoped into the scope that is signed in now.
  *

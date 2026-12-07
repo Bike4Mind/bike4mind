@@ -1424,19 +1424,77 @@ describe('web session sync', () => {
       expect((await service.state()).web.progress).toBeUndefined();
     });
 
+    // Every background task the service starts (a focus sync, a poll tick, a hint count) is
+    // recorded so a test awaits the work itself: it runs real file I/O, which no fake clock flushes.
+    // Captured while the clock is real: a test may fake setTimeout before it settles.
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    const SETTLE_DEADLINE_MS = 2_000;
+    function trackBackground(service: ClaudeImportService) {
+      const pending: Promise<unknown>[] = [];
+      const errors: unknown[] = [];
+      let running = 0;
+      const target = service as unknown as { runBackground: (work: () => Promise<unknown>) => void };
+      const runBackground = target.runBackground.bind(service);
+      target.runBackground = work =>
+        runBackground(() => {
+          running++;
+          const run = work().finally(() => running--);
+          pending.push(run.catch(error => errors.push(error)));
+          return run;
+        });
+      // The service only logs a failed task, so surface it here rather than as a later count mismatch.
+      // A task waiting on a faked timer would never finish; the real-time deadline names that
+      // instead of letting the test die at the vitest timeout.
+      return async () => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const deadline = new Promise<never>((_, reject) => {
+          timer = realSetTimeout(
+            () =>
+              reject(new Error(`settle(): ${running} background task(s) still pending after ${SETTLE_DEADLINE_MS}ms`)),
+            SETTLE_DEADLINE_MS
+          );
+        });
+        try {
+          while (pending.length > 0) await Promise.race([pending.shift(), deadline]);
+        } finally {
+          realClearTimeout(timer);
+        }
+        if (errors.length > 0) throw errors.shift();
+      };
+    }
+    const listReads = (web: ReturnType<typeof fakeWeb>) =>
+      web.get.mock.calls.filter(([url]) => new URL(url, 'https://web.test').pathname === '/api/v1/sessions').length;
+    // Holds every web read until released; `reached` resolves once the first one is waiting.
+    function gateWeb(web: ReturnType<typeof fakeWeb>) {
+      const inner = web.get.getMockImplementation()!;
+      let release!: () => void;
+      let enter!: () => void;
+      const gate = new Promise<void>(resolve => (release = resolve));
+      const reached = new Promise<void>(resolve => (enter = resolve));
+      web.get.mockImplementation(async url => {
+        enter();
+        await gate;
+        return inner(url);
+      });
+      return { release, reached };
+    }
+
     describe('on window focus', () => {
       afterEach(() => vi.useRealTimers());
-      const listReads = (web: ReturnType<typeof fakeWeb>) =>
-        web.get.mock.calls.filter(([url]) => new URL(url, 'https://web.test').pathname === '/api/v1/sessions').length;
-      const settle = () => new Promise(resolve => setTimeout(resolve, 25));
 
-      it('syncs at most once a minute', async () => {
+      async function syncedService(web: ReturnType<typeof fakeWeb>) {
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(new Date('2026-03-01T00:00:00Z'));
-        const web = fakeWeb(oneNotebook());
         const { service } = await setup(new Map([['account-a', web.api]]));
         await service.setWebSettings({ enabled: true });
         await service.syncWeb();
+        return { service, settle: trackBackground(service) };
+      }
+
+      it('syncs at most once a minute', async () => {
+        const web = fakeWeb(oneNotebook());
+        const { service, settle } = await syncedService(web);
         const base = listReads(web);
 
         vi.advanceTimersByTime(30_000);
@@ -1446,55 +1504,37 @@ describe('web session sync', () => {
 
         vi.advanceTimersByTime(31_000);
         service.onWindowFocus();
-        await vi.waitFor(() => expect(listReads(web)).toBe(base + 1));
+        await settle();
+        expect(listReads(web)).toBe(base + 1);
       });
 
       it('does nothing while a web sync is already running', async () => {
-        vi.useFakeTimers({ toFake: ['Date'] });
-        vi.setSystemTime(new Date('2026-03-01T00:00:00Z'));
         const web = fakeWeb(oneNotebook());
-        const { service } = await setup(new Map([['account-a', web.api]]));
-        await service.setWebSettings({ enabled: true });
-        await service.syncWeb();
+        const { service, settle } = await syncedService(web);
         const base = listReads(web);
 
-        const inner = web.get.getMockImplementation()!;
-        let release!: () => void;
-        const gate = new Promise<void>(resolve => (release = resolve));
-        web.get.mockImplementation(async url => {
-          await gate;
-          return inner(url);
-        });
+        const { release, reached } = gateWeb(web);
         vi.advanceTimersByTime(61_000);
         service.onWindowFocus();
-        await vi.waitFor(() => expect(listReads(web)).toBe(base + 1));
+        await reached;
+        expect(listReads(web)).toBe(base + 1);
         vi.advanceTimersByTime(120_000);
         service.onWindowFocus();
         release();
-        await vi.waitFor(() => expect(listReads(web)).toBe(base + 1));
         await settle();
         expect(listReads(web)).toBe(base + 1);
       });
 
       it('counts the minute from the end of a run that outlasted it', async () => {
-        vi.useFakeTimers({ toFake: ['Date'] });
-        vi.setSystemTime(new Date('2026-03-01T00:00:00Z'));
         const web = fakeWeb(oneNotebook());
-        const { service } = await setup(new Map([['account-a', web.api]]));
-        await service.setWebSettings({ enabled: true });
-        await service.syncWeb();
+        const { service, settle } = await syncedService(web);
         const base = listReads(web);
 
-        const inner = web.get.getMockImplementation()!;
-        let release!: () => void;
-        const gate = new Promise<void>(resolve => (release = resolve));
-        web.get.mockImplementation(async url => {
-          await gate;
-          return inner(url);
-        });
+        const { release, reached } = gateWeb(web);
         vi.advanceTimersByTime(61_000);
         const run = service.syncWeb();
-        await vi.waitFor(() => expect(listReads(web)).toBe(base + 1));
+        await reached;
+        expect(listReads(web)).toBe(base + 1);
         vi.advanceTimersByTime(90_000);
         release();
         await run;
@@ -1506,68 +1546,66 @@ describe('web session sync', () => {
 
         vi.advanceTimersByTime(56_000);
         service.onWindowFocus();
-        await vi.waitFor(() => expect(listReads(web)).toBe(base + 2));
+        await settle();
+        expect(listReads(web)).toBe(base + 2);
       });
     });
 
     describe('while a window stays focused', () => {
-      // File I/O resolves on real time, so waits use the timer captured before the clock is faked.
-      const realSetTimeout = globalThis.setTimeout;
-      const realSleep = (ms: number) => new Promise(resolve => realSetTimeout(resolve, ms));
-      const until = async (check: () => boolean) => {
-        for (let i = 0; i < 200 && !check(); i++) await realSleep(10);
-        expect(check()).toBe(true);
-      };
       const MINUTE = 60_000;
-      const listReads = (web: ReturnType<typeof fakeWeb>) =>
-        web.get.mock.calls.filter(([url]) => new URL(url, 'https://web.test').pathname === '/api/v1/sessions').length;
-      // The next poll is armed only once the previous one's sync finishes, so advancing before then moves no timer.
-      const pollArmed = (service: ClaudeImportService) =>
-        (service as unknown as { webPollTimer: unknown }).webPollTimer !== null;
 
+      // A poll tick re-arms the next one only after its sync finishes, so `advance` moves the clock
+      // in slices shorter than the poll interval and awaits the work after each: a timer re-armed
+      // mid-advance then still fires within the same call.
       async function focusedService(web: ReturnType<typeof fakeWeb>) {
         vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
         vi.setSystemTime(new Date('2026-03-01T00:00:00Z'));
         const { service } = await setup(new Map([['account-a', web.api]]));
         await service.setWebSettings({ enabled: true });
         await service.syncWeb();
+        const settle = trackBackground(service);
         service.onWindowFocus();
-        return service;
+        await settle();
+        const advance = async (ms: number) => {
+          for (let left = ms; left > 0; left -= MINUTE) {
+            await vi.advanceTimersByTimeAsync(Math.min(left, MINUTE));
+            await settle();
+          }
+        };
+        return { service, settle, advance };
       }
       afterEach(() => vi.useRealTimers());
 
       it('picks up the web every three minutes', async () => {
         const web = fakeWeb(oneNotebook());
-        const service = await focusedService(web);
+        const { advance } = await focusedService(web);
         const base = listReads(web);
 
-        await vi.advanceTimersByTimeAsync(3 * MINUTE - 1000);
-        await realSleep(30);
+        await advance(3 * MINUTE - 1000);
         expect(listReads(web)).toBe(base);
-        await vi.advanceTimersByTimeAsync(1000);
-        await until(() => listReads(web) === base + 1);
-        await until(() => pollArmed(service));
-        await vi.advanceTimersByTimeAsync(3 * MINUTE);
-        await until(() => listReads(web) === base + 2);
+        await advance(1000);
+        expect(listReads(web)).toBe(base + 1);
+        await advance(3 * MINUTE);
+        expect(listReads(web)).toBe(base + 2);
       });
 
       it('stops once no window of the app is focused, and resumes on the next focus', async () => {
         const web = fakeWeb(oneNotebook());
-        const service = await focusedService(web);
+        const { service, settle, advance } = await focusedService(web);
         const base = listReads(web);
 
         service.onAppBlur();
-        await vi.advanceTimersByTimeAsync(30 * MINUTE);
-        await realSleep(30);
+        await advance(30 * MINUTE);
         expect(listReads(web)).toBe(base);
 
         service.onWindowFocus();
-        await until(() => listReads(web) === base + 1);
+        await settle();
+        expect(listReads(web)).toBe(base + 1);
       });
 
       it('backs off after a failed poll and resets once one succeeds', async () => {
         const web = fakeWeb(oneNotebook());
-        const service = await focusedService(web);
+        const { advance } = await focusedService(web);
         const inner = web.get.getMockImplementation()!;
         let failing = true;
         web.get.mockImplementation(async url => {
@@ -1576,38 +1614,31 @@ describe('web session sync', () => {
         });
         const base = listReads(web);
 
-        await vi.advanceTimersByTimeAsync(3 * MINUTE);
-        await until(() => listReads(web) === base + 1);
-        await until(() => pollArmed(service));
-        failing = false;
-        await vi.advanceTimersByTimeAsync(3 * MINUTE);
-        await realSleep(30);
+        await advance(3 * MINUTE);
         expect(listReads(web)).toBe(base + 1);
-        await vi.advanceTimersByTimeAsync(3 * MINUTE);
-        await until(() => listReads(web) === base + 2);
-        await until(() => pollArmed(service));
-        await vi.advanceTimersByTimeAsync(3 * MINUTE);
-        await until(() => listReads(web) === base + 3);
+        failing = false;
+        await advance(3 * MINUTE);
+        expect(listReads(web)).toBe(base + 1);
+        await advance(3 * MINUTE);
+        expect(listReads(web)).toBe(base + 2);
+        await advance(3 * MINUTE);
+        expect(listReads(web)).toBe(base + 3);
       });
 
       it('never stacks a poll on a sync that is still running', async () => {
         const web = fakeWeb(oneNotebook());
-        await focusedService(web);
-        const inner = web.get.getMockImplementation()!;
-        let release!: () => void;
-        const gate = new Promise<void>(resolve => (release = resolve));
-        web.get.mockImplementation(async url => {
-          await gate;
-          return inner(url);
-        });
+        const { settle } = await focusedService(web);
+        const { release, reached } = gateWeb(web);
         const base = listReads(web);
 
         await vi.advanceTimersByTimeAsync(3 * MINUTE);
-        await until(() => listReads(web) === base + 1);
+        await reached;
+        expect(listReads(web)).toBe(base + 1);
         await vi.advanceTimersByTimeAsync(10 * MINUTE);
-        await realSleep(30);
         expect(listReads(web)).toBe(base + 1);
         release();
+        await settle();
+        expect(listReads(web)).toBe(base + 1);
       });
     });
   });

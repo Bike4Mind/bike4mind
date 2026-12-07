@@ -6,6 +6,7 @@ import { ChatModels } from '@bike4mind/common';
 import type {
   BackgroundProcessInfo,
   ChatApprovalAnswer,
+  ChatMoveToBackgroundResult,
   ChatSessionMode,
   CreateCodeSessionRequest,
   CreateCodeSessionResult,
@@ -42,7 +43,12 @@ import { sessionScopeForChat, sessionScopeKey } from '../main/chat/sessionScope'
 import { SessionEventLog } from '../main/chat/SessionEventLog';
 import { SessionStore } from '../main/chat/SessionStore';
 import { TurnExtensionsPreference } from '../main/chat/TurnExtensionsPreference';
-import { ApprovalJudgePreference, parseApprovalJudgeOverride } from '../main/chat/permissions/approvalJudge';
+import {
+  ApprovalJudgePreference,
+  defaultApprovalJudge,
+  parseApprovalJudgeOverride,
+} from '../main/chat/permissions/approvalJudge';
+import { BUILD_CHANNEL } from '../main/buildChannel';
 import { ShellSandboxPreference } from '../main/chat/ShellSandboxPreference';
 import { AccessStore } from '../main/chat/tools/AccessStore';
 import { ApprovalGate } from '../main/chat/tools/ApprovalGate';
@@ -51,6 +57,7 @@ import { ForegroundCommandRegistry } from '../main/chat/tools/ForegroundCommandR
 import { keepSessionWritesIn } from '../main/chat/tools/sessionScripts';
 import { LocalUsageService } from '../main/usage/LocalUsageService';
 import { browseDirectory, type BrowseDirectoryResult } from './fs/browseDirectory';
+import { createDirectory, type CreateDirectoryResult } from './fs/createDirectory';
 import { startupSweep } from './recovery/startupSweep';
 import { AttachmentUploads } from './attachments/AttachmentUploads';
 import {
@@ -113,6 +120,9 @@ export type HostRuntimeOptions = {
   hooks?: HostHooks;
 };
 
+/** How much of a background process's output one read returns when the client names no cursor. */
+const BACKGROUND_READ_CHARS = 20_000;
+
 export type StopBackgroundResult = { ok: true; process: BackgroundProcessInfo } | { ok: false; reason: 'notFound' };
 
 /**
@@ -145,6 +155,7 @@ export class HostRuntime {
   private readonly logger: ChatServiceLogger;
   private readonly protection: HostProtection;
   private readonly media: HostCollaborators['media'];
+  private readonly history: HostCollaborators['history'];
   /** Null when the app gave no attachment store; the attachment methods are then unavailable. */
   readonly attachments: AttachmentStore | null;
   /** Uploads into `attachments`; null with it. */
@@ -162,6 +173,7 @@ export class HostRuntime {
     this.logger = logger;
     this.protection = protection;
     this.media = passedThrough.media;
+    this.history = passedThrough.history;
     this.attachments = passedThrough.attachments ?? null;
     this.uploads = this.attachments && new AttachmentUploads(this.attachments, { logger });
     this.recentFolders = new RecentFolderStore(join(dataDirectory, 'recent-folders.json'));
@@ -223,6 +235,7 @@ export class HostRuntime {
     this.turnExtensions = new TurnExtensionsPreference(join(dataDirectory, 'turn-extensions.json'));
     const approvalJudge = new ApprovalJudgePreference(
       join(dataDirectory, 'approval-judge.json'),
+      defaultApprovalJudge(BUILD_CHANNEL),
       APPROVAL_JUDGE_OVERRIDE
     );
     this.shellSandbox = new ShellSandboxPreference(join(dataDirectory, 'shell-sandbox.json'));
@@ -264,11 +277,13 @@ export class HostRuntime {
         events.streamEvent(this.eventLog.append({ type: 'background-output', sessionId, processId, stream, text })),
       status: (sessionId, process) => {
         events.streamEvent(this.eventLog.append({ type: 'background-status', sessionId, process }));
+        events.backgroundChanged?.(sessionId);
         // Only ever fires from start/finish, after `background` has been assigned.
         backgroundJobs.update(sessionId, this.background.wakingJobs(sessionId), process.status);
       },
       // Only ever fires once a process has run, long after the service below exists.
       exited: (sessionId, processId) => this.service.backgroundExited(sessionId, processId),
+      changed: sessionId => events.backgroundChanged?.(sessionId),
     });
     this.foreground = new ForegroundCommandRegistry();
 
@@ -430,6 +445,10 @@ export class HostRuntime {
     return browseDirectory(path, { homeDirectory: this.homeDirectory });
   }
 
+  createDirectory(parent: string, name: string): Promise<CreateDirectoryResult> {
+    return createDirectory(parent, name, { homeDirectory: this.homeDirectory });
+  }
+
   renameSession(sessionId: string, title: string) {
     return this.service.renameSession(sessionId, title);
   }
@@ -494,6 +513,33 @@ export class HostRuntime {
   /** `/compact`: all or nothing, and refused while a turn is replying. */
   compactContext(sessionId: string, focus?: string) {
     return this.service.compactContext(sessionId, focus);
+  }
+
+  /** Null when nothing was applied: an unknown session, or a newer change to it superseded this one. */
+  setSessionHistory(sessionId: string, enabled: boolean) {
+    return this.service.setSessionHistory(sessionId, enabled);
+  }
+
+  searchHistory(query: string, limit?: number) {
+    return this.service.searchHistory(query, limit);
+  }
+
+  historyState() {
+    return this.availableHistory().state();
+  }
+
+  clearHistory() {
+    return this.availableHistory().clear();
+  }
+
+  /** False when the index could not open; the history methods then answer capabilityUnavailable. */
+  get hasHistory(): boolean {
+    return this.history !== undefined;
+  }
+
+  private availableHistory(): NonNullable<HostCollaborators['history']> {
+    if (!this.history) throw new Error('Local history is unavailable.');
+    return this.history;
   }
 
   /** Null for an unknown session. */
@@ -594,6 +640,20 @@ export class HostRuntime {
   async stopBackgroundProcess(sessionId: string, processId: string): Promise<StopBackgroundResult> {
     const process = await this.background.kill(processId, sessionId);
     return process ? { ok: true, process } : { ok: false, reason: 'notFound' };
+  }
+
+  listBackgroundProcesses(sessionId: string): BackgroundProcessInfo[] {
+    return this.background.list(sessionId);
+  }
+
+  /** Null for a process the session does not own; see BackgroundProcessRegistry.readForPanel. */
+  readBackgroundOutput(sessionId: string, processId: string, cursor?: number) {
+    return this.background.readForPanel(processId, sessionId, cursor, BACKGROUND_READ_CHARS);
+  }
+
+  /** Never throws: a refusal is an answer the user is entitled to read. */
+  moveToBackground(sessionId: string, callId: string): ChatMoveToBackgroundResult {
+    return this.foreground.moveToBackground(sessionId, callId);
   }
 
   sessionStatuses() {

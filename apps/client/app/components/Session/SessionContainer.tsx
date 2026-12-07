@@ -26,6 +26,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useFileDropZone } from './hooks/useFileDropZone';
 import { SessionExportActionsDisabledProvider, useSessionExportActionsDisabled } from './SessionExportActionsContext';
 import { SessionReadOnlyProvider, useSessionReadOnly } from './SessionReadOnlyContext';
+import { ViewOnlyComposer } from './ViewOnlyComposer';
+import { useSessionViewOnly } from '@client/app/hooks/useSessionViewOnly';
 import { applySessionCreated } from './hooks/applySessionCreated';
 import { useSessionCacheMigration } from './hooks/useSessionCacheMigration';
 import { ChatCompletionProvider } from '@client/app/contexts/ChatCompletionContext';
@@ -201,7 +203,12 @@ const DropFilesOverlay: FC = () => (
   </Box>
 );
 
-const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly' | 'disableExportActions'>> = ({
+type SessionContainerBodyProps = Omit<SessionLayoutProps, 'readOnly' | 'disableExportActions'> & {
+  showViewOnlyComposer: boolean;
+};
+
+const SessionContainerBody: FC<SessionContainerBodyProps> = ({
+  showViewOnlyComposer,
   listClosed,
   currentSessionId,
   isLoading,
@@ -216,7 +223,7 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly' | 'disableExp
 }) => {
   const readOnly = useSessionReadOnly();
   const containerRef = useRef<HTMLDivElement>(null);
-  const { setCurrentSessionId, setCurrentSession } = useSessions();
+  const { setCurrentSessionId, setCurrentSession, currentSession } = useSessions();
   const queryClient = useQueryClient();
   const { migrateQuests, migrateSession, cleanupOptimistic } = useSessionCacheMigration();
   const pendingFirstMessage = useSessionLayout(s => s.pendingFirstMessage);
@@ -401,6 +408,12 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly' | 'disableExp
   const chatPanePadding = isVerticalSplit ? { paddingRight: '8px' } : {};
   const knowledgePanePadding = isVerticalSplit ? { paddingLeft: '8px' } : {};
 
+  const composer = !readOnly ? (
+    <SessionBottom ref={sessionBottomRef} />
+  ) : showViewOnlyComposer && currentSession ? (
+    <ViewOnlyComposer ownerId={String(currentSession.userId)} />
+  ) : null;
+
   return (
     <ChatCompletionProvider sessionId={currentSessionId ?? null}>
       <Box
@@ -535,7 +548,7 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly' | 'disableExp
                       zIndex: 10,
                     }}
                   >
-                    {!readOnly && <SessionBottom ref={sessionBottomRef} />}
+                    {composer}
                   </Box>
                 </>
               )}
@@ -632,7 +645,7 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly' | 'disableExp
                   backgroundColor: 'background.body',
                 }}
               >
-                {!readOnly && <SessionBottom ref={sessionBottomRef} />}
+                {composer}
               </Box>
             </Box>
           </FloatingChatWindow>
@@ -687,7 +700,7 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly' | 'disableExp
                   backgroundColor: 'background.body',
                 }}
               >
-                {!readOnly && <SessionBottom ref={sessionBottomRef} />}
+                {composer}
               </Box>
             </Box>
           </DockedChatPanel>
@@ -698,13 +711,17 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly' | 'disableExp
 };
 
 // An enclosing SessionReadOnlyProvider also counts, so a host can set read-only once for a whole subtree.
+// A notebook shared to the viewer without edit is read-only too; a host that set read-only itself
+// shows its own notice, so the view-only composer appears only when that is the sole reason.
 const SessionContainer: FC<SessionLayoutProps> = ({ readOnly = false, disableExportActions = false, ...props }) => {
   const inheritedReadOnly = useSessionReadOnly();
   const inheritedExportActionsDisabled = useSessionExportActionsDisabled();
+  const viewOnly = useSessionViewOnly(props.currentSessionId);
+  const hostReadOnly = inheritedReadOnly || readOnly;
   return (
-    <SessionReadOnlyProvider readOnly={inheritedReadOnly || readOnly}>
+    <SessionReadOnlyProvider readOnly={hostReadOnly || viewOnly}>
       <SessionExportActionsDisabledProvider disabled={inheritedExportActionsDisabled || disableExportActions}>
-        <SessionContainerBody {...props} />
+        <SessionContainerBody {...props} showViewOnlyComposer={viewOnly && !hostReadOnly} />
       </SessionExportActionsDisabledProvider>
     </SessionReadOnlyProvider>
   );

@@ -14,7 +14,16 @@ afterEach(() => {
   for (const directory of temporaryDirectories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-function runInstall(failures: number, hangs = 0, attemptTimeout: string | null = '1') {
+// Only the stall test needs an attempt timeout it can trip. Elsewhere a short one cut off a stub that a loaded
+// machine had not yet started, which read as a spurious retry.
+const STALL_ATTEMPT_TIMEOUT_SECONDS = 3;
+const ATTEMPT_TIMEOUT_SECONDS = 60;
+
+function runInstall(
+  failures: number,
+  hangs = 0,
+  attemptTimeout: string | null = String(hangs ? STALL_ATTEMPT_TIMEOUT_SECONDS : ATTEMPT_TIMEOUT_SECONDS)
+) {
   const directory = mkdtempSync(path.join(tmpdir(), 'ci-sst-install-'));
   temporaryDirectories.push(directory);
   const counterPath = path.join(directory, 'count');

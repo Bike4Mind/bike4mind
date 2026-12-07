@@ -2,10 +2,9 @@ import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ensurePeerRoot } from './transport.js';
-import { isPeerIdentity } from './protocol.js';
+import { isPeerIdentity, MAX_HISTORY_SCAN } from './protocol.js';
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
-const MAX_HISTORY_SCAN = 16_384;
 const MAX_HISTORY_BYTES = 64 * 1024 * 1024;
 
 export function hasLivePeerWriter(value: unknown): boolean {

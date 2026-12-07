@@ -1,16 +1,18 @@
 import {
   CreditHolderType,
+  type CreditBalanceCapExceededError,
   IAdminSettingsRepository,
   ICreditLotRepository,
   type IGrantPackageRepository,
   ICreditTransactionRepository,
   IUserRepository,
   type IUserDocument,
+  isCreditBalanceCapExceededError,
   PENDING_FREE_CREDITS_TAG,
   resolveSignupGrantSchedule,
   type SignupProtection,
 } from '@bike4mind/common';
-import { addCredits, DuplicateCreditTransactionError } from '../creditService';
+import { addCreditsWithLedgerRow, DuplicateCreditTransactionError } from '../creditService';
 import type { SignupRiskBand, SignupRiskSignals } from './signupRisk';
 import { dropBudgetHold, hasSignupBacklog, releaseSignupTranche } from './stagedSignupGrant';
 import { protectSignupCredits } from './signupProtection';
@@ -39,6 +41,12 @@ export type FreeCreditAdapters = {
   bypassBudget?: boolean;
   /** Called only after the first staged assessment commits, including a zero-credit hold. */
   emitRiskBand?: (band: SignupRiskBand) => Promise<void>;
+  /**
+   * A grant that would pass the balance cap: 'clamp' (default) pays what fits; 'refuse' pays nothing and
+   * throws CreditBalanceCapExceededError, rolling the grant back. Set by an admin release, which the
+   * admin can retry once the balance falls; see releasePendingFreeCredits for how a refusal is reported.
+   */
+  onBalanceCapExceeded?: 'clamp' | 'refuse';
 };
 
 type FreeCreditLogger = { error: (message: string, ...args: unknown[]) => void };
@@ -51,6 +59,11 @@ export type GrantFreeCreditsResult = {
   heldUntil?: Date;
   creditsGranted: number;
   currentCredits: number | null;
+  /**
+   * Set when the balance cap clamped the grant (`creditsGranted` is then what landed, 0 when none did): the
+   * amount the grant counted as released, which revoking the release must check the account against.
+   */
+  clampedFrom?: number;
 };
 
 export type ReleasePendingFreeCreditsResult = {
@@ -59,9 +72,13 @@ export type ReleasePendingFreeCreditsResult = {
   budgetExhausted?: boolean;
   /** True when the grant threw; the tag is kept for a retry. */
   failed?: boolean;
+  /** Set instead of `failed` when a 'refuse' release would have passed the balance cap; the grant is still held. */
+  capRefusal?: CreditBalanceCapExceededError;
   creditsGranted: number;
   /** Balance after the grant; null when nothing was granted. */
   currentCredits: number | null;
+  /** See GrantFreeCreditsResult. */
+  clampedFrom?: number;
   /** Fields the caller merges into its own single user update. Empty when nothing was released. */
   patch: { tags?: string[]; pendingCreditGrant?: null };
 };
@@ -92,11 +109,18 @@ const legacyOtcRegisterTransactionId = (userId: string) => `otc-register-grant:$
  */
 export const grantFreeCredits = async (
   user: Pick<FreeCreditUser, 'id' | 'pendingCreditGrant'>,
-  { db, reason, collectRiskSignals, bypassBudget, emitRiskBand }: FreeCreditAdapters
+  { db, reason, collectRiskSignals, bypassBudget, emitRiskBand, onBalanceCapExceeded }: FreeCreditAdapters
 ): Promise<GrantFreeCreditsResult> => {
   const persisted = await db.users.findById(user.id);
   if (persisted?.signupGrant)
-    return releaseSignupTranche(user.id, { db, reason, collectRiskSignals, bypassBudget, emitRiskBand });
+    return releaseSignupTranche(user.id, {
+      db,
+      reason,
+      collectRiskSignals,
+      bypassBudget,
+      emitRiskBand,
+      onBalanceCapExceeded,
+    });
   if (await protectSignupCredits(user.id, db)) {
     const alreadyGranted = await db.creditTransactions.findOne({
       transactionId: { $in: [`verify-grant:${user.id}`, legacyOtcRegisterTransactionId(user.id)] },
@@ -107,7 +131,7 @@ export const grantFreeCredits = async (
   }
   const result = await grantFlatFreeCredits(
     user,
-    { db, reason, bypassBudget },
+    { db, reason, bypassBudget, onBalanceCapExceeded },
     !!persisted?.referredByUserId,
     persisted?.grantPackageId ?? null,
     persisted?.signupGrantHeldReason === 'budget_exhausted'
@@ -120,7 +144,12 @@ export const grantFreeCredits = async (
 
 async function grantFlatFreeCredits(
   user: Pick<FreeCreditUser, 'id' | 'pendingCreditGrant'>,
-  { db, reason, bypassBudget }: Pick<FreeCreditAdapters, 'db' | 'reason' | 'bypassBudget'>,
+  {
+    db,
+    reason,
+    bypassBudget,
+    onBalanceCapExceeded,
+  }: Pick<FreeCreditAdapters, 'db' | 'reason' | 'bypassBudget' | 'onBalanceCapExceeded'>,
   referred: boolean,
   grantPackageId: string | null,
   alreadyHeld: boolean
@@ -196,7 +225,7 @@ async function grantFlatFreeCredits(
       await budget.release();
       return { creditsGranted: 0, currentCredits: null };
     }
-    const holder = await addCredits(
+    const { creditHolder, creditsAdded } = await addCreditsWithLedgerRow(
       {
         ownerId: user.id,
         ownerType: CreditHolderType.User,
@@ -210,10 +239,16 @@ async function grantFlatFreeCredits(
         db: { creditTransactions: db.creditTransactions, creditLots: db.creditLots },
         creditHolderMethods: db.users,
         duplicateTransactionId: 'throw',
+        balanceCap: 'enforce',
+        onBalanceCapExceeded,
       }
     );
     credited = true;
-    return { creditsGranted: amount, currentCredits: holder.currentCredits };
+    return {
+      creditsGranted: creditsAdded,
+      currentCredits: creditHolder.currentCredits,
+      ...(creditsAdded < amount ? { clampedFrom: amount } : {}),
+    };
   } catch (error) {
     // A peer already wrote this ledger row, so the draw it made is the one that counts.
     if (error instanceof DuplicateCreditTransactionError) return { creditsGranted: 0, currentCredits: null };
@@ -239,15 +274,23 @@ export const releasePendingFreeCredits = async (
       await protectSignupCredits(user.id, adapters.db);
       return { released: false, creditsGranted: 0, currentCredits: null, patch: {} };
     }
-    const { creditsGranted, currentCredits, withheld, budgetExhausted } = await grantFreeCredits(user, adapters);
+    const { creditsGranted, currentCredits, withheld, budgetExhausted, clampedFrom } = await grantFreeCredits(
+      user,
+      adapters
+    );
     if (withheld) return { released: false, budgetExhausted, creditsGranted: 0, currentCredits: null, patch: {} };
     return {
       released: true,
       creditsGranted,
       currentCredits,
+      ...(clampedFrom !== undefined ? { clampedFrom } : {}),
       patch: { tags: tags.filter(tag => tag !== PENDING_FREE_CREDITS_TAG), pendingCreditGrant: null },
     };
   } catch (error) {
+    // A refusal is the admin's answer, not a failure: the grant stays held and the tag stays for a later release.
+    if (isCreditBalanceCapExceededError(error)) {
+      return { released: false, capRefusal: error, creditsGranted: 0, currentCredits: null, patch: {} };
+    }
     adapters.logger.error(
       `Free credit grant failed for user ${user.id}; keeping ${PENDING_FREE_CREDITS_TAG} for retry`,
       error

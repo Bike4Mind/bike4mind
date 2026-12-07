@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { newSessionDefaultsSchema, type NewSessionDefaults } from '@shared/sessionDefaults';
-import type { ChatAttachment, ChatSession, ChatSessionMode, CreateCodeSessionRequest } from '@shared/chat';
+import {
+  OPTIMISTIC_ID_PREFIX,
+  type ChatAttachment,
+  type ChatMessage,
+  type ChatSession,
+  type ChatSessionMode,
+  type CreateCodeSessionRequest,
+} from '@shared/chat';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import { draftCanStartOnWeb } from '@shared/webLinkedChat';
 import { hostChat, type SessionSettingsChange } from '../host/hostChat';
@@ -8,8 +15,31 @@ import { hostRegistry, hostServes } from '../host/hostRegistry';
 import { sessionDirectory } from '../host/sessionDirectory';
 import type { ConversationController, SessionPlacement } from './useChat';
 import { canHoldWorktree, worktreeByDefault } from './worktreeDefault';
+import { preparingOnSend, type WorkspaceProgress } from './workspaceProgress';
 
 export const isSessionDraft = (id: string | null): boolean => !!id?.startsWith('draft-');
+
+/**
+ * The first turn of a draft that is being sent. The session it creates is listed in the sidebar
+ * before the pane is handed over to it, so until then the draft shows the same prompt and worktree
+ * progress the session's own send would (useChat.send), not the empty setup page.
+ */
+type FirstTurn = { draftId: string; message: ChatMessage; preparing: WorkspaceProgress | null };
+
+function firstTurn(draft: ChatSession, text: string, attachments: readonly ChatAttachment[]): FirstTurn {
+  const now = Date.now();
+  return {
+    draftId: draft.id,
+    message: {
+      id: `${OPTIMISTIC_ID_PREFIX}${now}`,
+      role: 'user',
+      content: text.trim(),
+      createdAt: new Date(now).toISOString(),
+      ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+    },
+    preparing: draft.mode === 'code' ? preparingOnSend(draft.project, false, now) : null,
+  };
+}
 
 const DEFAULT_FIELDS = ['model', 'approvalMode', 'reasoningEffort', 'promptCacheTtl'] as const;
 
@@ -54,6 +84,7 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
   const defaultsVersion = useRef(0);
   const explicitDefaults = useRef(new Set<keyof NewSessionDefaults>());
   const [busy, setBusy] = useState(false);
+  const [sendingTurn, setSendingTurn] = useState<FirstTurn | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [projectError, setProjectError] = useState<string | null>(null);
 
@@ -225,6 +256,7 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
       const hostId = draftHost.current;
       sending.current = true;
       setBusy(true);
+      setSendingTurn(firstTurn(initial, text, attachments));
       setError(null);
       let id: string | null = null;
       let accepted = false;
@@ -273,14 +305,13 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
             attachments.map(attachment => attachment.id)
           );
         }
-        // History, delegation and shared folders are still Desktop's own, so only a local draft
-        // carries them.
+        // History, delegation and shared folders are applied to a local draft only.
         if (hostId === LOCAL_HOST_ID) {
           const requireSaved = (value: unknown) => {
             if (!value) throw new Error('Could not apply the draft settings.');
           };
           if (draft.historyEnabled !== undefined)
-            requireSaved(await window.b4m.chat.setSessionHistory(id, draft.historyEnabled));
+            requireSaved(await hostChat.setSessionHistory(id, draft.historyEnabled));
           if (draft.orchestrate) {
             const budget = orchestrateBudget.current;
             requireSaved(
@@ -306,6 +337,8 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
           if (current.current?.id === draft.id) {
             current.current = null;
             setSession(null);
+            // The pane belongs to the session now; the draft cleanup below must not keep it disabled.
+            setBusy(false);
             onCreated(id);
           }
         }
@@ -332,6 +365,7 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
         }
         sending.current = false;
         setBusy(false);
+        setSendingTurn(null);
       }
     },
     [onCreated, onListChanged, loadDefaults]
@@ -339,6 +373,8 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
 
   const wrap = (base: ConversationController): ConversationController => {
     if (!session) return base;
+    // Keyed to the draft that sent it: a draft started while that send is still out shows its own setup.
+    const shownTurn = sendingTurn?.draftId === session.id ? sendingTurn : null;
     const changeProject = async (change: Partial<NonNullable<ChatSession['project']>>) => {
       const project = current.current?.project;
       if (project) await patch({ project: { ...project, ...change } });
@@ -346,7 +382,8 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
     return {
       ...base,
       session,
-      messages: [],
+      messages: shownTurn ? [shownTurn.message] : [],
+      preparing: shownTurn?.preparing ?? null,
       sendError: error,
       send,
       setModel: model => patch({ model }),

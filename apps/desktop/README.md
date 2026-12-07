@@ -937,6 +937,36 @@ In Code conversations, how the session panel opens depends on the width of the c
 In the orchestrator view there is no free margin beside the stage, so a wide pane reserves space
 instead. Layout transitions respect the system's reduced-motion preference.
 
+## Remote machines and their Node runtime
+
+A remote machine added over SSH needs no Node.js of its own. Installing the host program on it
+first puts the pinned Node runtime (`node-runtime.json`, the same pin as the local host's) at
+`~/.b4m/host/runtime/<node version>`: Desktop downloads the official archive, checks its SHA-256
+and caches it on this computer, streams the raw bytes over ssh, and the machine checks the hash
+again (with `sha256sum`, `shasum` or `openssl`), unpacks it with `tar` and `gzip` and requires
+`bin/node --version` to match before the rename that activates it. The launcher
+(`~/.b4m/host/bin/b4m-host`) and every install script run on that runtime and never on the
+machine's own Node.js. Linux machines need glibc (Debian, Ubuntu, Fedora and the like; not Alpine)
+and about 400 MB free in the home directory while the runtime is installed.
+
+- **Hosts an older Desktop installed** have a launcher on the machine's own Node.js. It keeps
+  working. When no daemon runs and the user agreed to installs on that host, the next connection
+  moves it to the pinned runtime quietly; without that consent the host connects as it is and
+  Install or Update moves it. A running daemon is never stopped for this: it keeps running where
+  it is, and the launcher moves with the next install after it has ended. If that machine's Node.js
+  is gone the launcher fails and the update is required. A failed quiet move (this computer cannot
+  download the runtime, say) connects to the working launcher and tries again on the next run.
+  A machine that cannot take an install, such as an Alpine one, keeps its launcher and is not
+  offered an update.
+- **Pruning.** Cleaning up after an update removes every runtime directory except the pinned one
+  and the one a still-running daemon runs on (or keeps all of them when that cannot be told); a
+  daemon on the machine's own Node.js keeps none of them. Another install's temporary files in
+  `runtime/` are never touched. A new release with a new pin installs the new runtime with its
+  host update and the old one goes under the same rule.
+- The scripts are in `src/main/host/remote/install/` (`remoteScripts.ts`, `runtimeInstallScript.ts`);
+  `HostInstaller.repo.test.ts` runs them for real in a temporary `HOME` whose `PATH` has no
+  `node` (`pnpm --filter @bike4mind/desktop test:repo`).
+
 ## Orchestration worker models and task evidence
 
 Settings -> General -> Orchestration worker models configures implementation, exploration,
@@ -981,8 +1011,8 @@ message cannot authorize a permission, model, or spending increase.
 
 Automatic upgrades are unavailable until shared root-budget admission is connected. This
 release does not enforce a root spending cap or reconcile total orchestration cost. Contract,
-selection, pending decision, evidence and attempt lineage survive restart; as before,
-Orchestrate itself requires re-enabling after relaunch.
+selection, pending decision, evidence and attempt lineage survive restart, and
+Orchestrate stays on until the user turns it off.
 
 If a configured model disappears, becomes unavailable or lacks required capabilities, explicit
 role-routed work blocks before starting; no more expensive or hosted replacement is selected.
@@ -1220,6 +1250,20 @@ electron-vite 6 goes stable.
 Emotion arrives transitively via `@mui/system` -> `@mui/styled-engine`; per `CLAUDE.md` it is
 not installed directly.
 
+## Host protocol schema
+
+`protocol/host-protocol.schema.json` is the host protocol (every method, notification, capability gate and error code in `src/shared/hostProtocol`, plus the subset the phone apps use) as JSON Schema. The iOS and Android apps generate their types from it, so it is checked in and never edited by hand.
+
+A change to anything in `src/shared/hostProtocol` (a new protocol file, a new method, a changed shape or a minor bump) regenerates it in the same PR:
+
+```bash
+pnpm --filter @bike4mind/desktop protocol:schema
+```
+
+`protocol:schema:check` reports drift without writing, and the `hostProtocolSchema` test fails the build until the file matches. The chat payloads (sessions, summaries, stream events, `turn/send` and the like) are hand-written TypeScript types that the protocol checks with structural guards, not Zod models. The schema marks each one `x-structuralGuard` and lists only the fields the host checks, so a client generating types from it must still model the rest by hand until those payloads move into Zod.
+
+A new method a phone should use is also added to `PHONE_HOST_METHODS` or `PHONE_HOST_NOTIFICATIONS` in `src/shared/hostProtocol/schemaExport.ts`.
+
 ## Importing `@bike4mind/common` into the renderer
 
 The renderer no longer imports it (auth needs only main-process code), but the two
@@ -1274,6 +1318,16 @@ changes (`git restore`, `git reset --hard`). Merging a pull request, deleting co
 MCP tool whose name deletes ask in every mode, Full access included. Explicit user
 permission rules retain precedence. Unless the sandbox setting below is on, commands run as the user
 without an OS sandbox, so these checks are not filesystem confinement.
+
+On Canary builds an AI check (the approval judge) settles some of those stops in Approve for me: a
+call no rule, hard-floor item or loop holds, such as a `.env` read or a command Desktop cannot
+follow, runs unasked when the check allows it, and shows the card when the check is unsure, fails or
+times out. Stable builds keep it off. `B4M_DESKTOP_APPROVAL_JUDGE` (`off`, `shadow`
+or `on`) overrides the default. After 2 refusals or more than 20 allows in one turn, the check is
+skipped and every such call asks until the next user message. The check's model comes from the admin
+setting "Desktop Approval Judge Model" (default `auto`: Haiku 5.5 on Bedrock, then direct). A chosen
+model the server does not offer makes those calls ask. Desktop reads the setting once per environment,
+so a change takes effect after a restart.
 
 On macOS, Settings -> Permissions -> "Run commands in a sandbox" (off by default) runs each shell
 command under `sandbox-exec`. The command can write only in the shared folders, their git folders and

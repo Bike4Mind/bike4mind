@@ -2,6 +2,7 @@ import { StatusSnapshot, type IStatusSnapshotDoc } from '@bike4mind/database';
 import { isDuplicateKeyError } from '../../utils/isDuplicateKeyError';
 import {
   isContentAddressed,
+  isFeedKind,
   PublishDeadlineError,
   serializePublicFile,
   type PublishBatch,
@@ -51,7 +52,10 @@ export function createMongoPublisher(): StatusPublisher {
   return {
     name: 'mongo',
     async publish(batch: PublishBatch, ctx: PublishContext): Promise<PublishOutcome> {
-      const prepared = batch.files.map(file => ({ file, ...serializePublicFile(file) }));
+      // The app's own route builds its feeds from the stored files, so they are not stored twice.
+      const prepared = batch.files
+        .filter(file => !isFeedKind(file.kind))
+        .map(file => ({ file, ...serializePublicFile(file) }));
       const stored = new Map(
         (
           await StatusSnapshot.find({ key: { $in: prepared.map(item => item.file.key) } })

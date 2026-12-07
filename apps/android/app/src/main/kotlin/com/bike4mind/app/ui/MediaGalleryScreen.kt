@@ -70,6 +70,8 @@ import com.bike4mind.kit.media.MediaKind
 import com.bike4mind.kit.studio.GenerationKind
 import com.bike4mind.kit.studio.PhotoUploadException
 import com.bike4mind.kit.studio.RegionEditController
+import com.bike4mind.kit.studio.SceneComposerController
+import com.bike4mind.kit.studio.SceneDraft
 import com.bike4mind.kit.studio.StudioInput
 import com.bike4mind.kit.studio.StudioSeed
 import com.bike4mind.kit.studio.TrackedGeneration
@@ -217,9 +219,33 @@ class MediaGalleryViewModel(private val graph: AppGraph) : ViewModel() {
         closeRegionEdit()
         closeAll()
     }
+
+    /** The Scene being composed over the files, if any. */
+    val scene = MutableStateFlow<SceneSession?>(null)
+
+    fun composeScene(item: MediaItem) {
+        val draft = SceneDraft.startingFrom(item) ?: return
+        closeScene()
+        val job = SupervisorJob(viewModelScope.coroutineContext[Job])
+        val scope = CoroutineScope(viewModelScope.coroutineContext + job)
+        scene.value = SceneSession(graph.sceneComposer(draft, scope).also { it.load() }, job)
+    }
+
+    fun closeScene() {
+        scene.value?.job?.cancel()
+        scene.value = null
+    }
+
+    /** The Scene started: back to the grid, where its tile shows the progress. */
+    fun sceneStarted() {
+        closeScene()
+        closeAll()
+    }
 }
 
 class RegionEditSession(val controller: RegionEditController, val imageUrl: String, val job: Job)
+
+class SceneSession(val controller: SceneComposerController, val job: Job)
 
 /** One open file's controllers, sharing [job]. */
 class MediaDetailSession(
@@ -243,6 +269,7 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
     val state by controller.state.collectAsStateWithLifecycle()
     val openDetail by model.openDetail.collectAsStateWithLifecycle()
     val regionEdit by model.regionEdit.collectAsStateWithLifecycle()
+    val scene by model.scene.collectAsStateWithLifecycle()
     val create by model.create.state.collectAsStateWithLifecycle()
     val generations by model.generations.generations.collectAsStateWithLifecycle()
     val succeeded by model.generations.succeededCount.collectAsStateWithLifecycle()
@@ -283,6 +310,19 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
         return
     }
 
+    scene?.let { composing ->
+        BackHandler(onBack = model::closeScene)
+        key(composing) {
+            SceneComposerScreen(
+                graph = graph,
+                controller = composing.controller,
+                onClose = model::closeScene,
+                onStarted = model::sceneStarted,
+            )
+        }
+        return
+    }
+
     openDetail.lastOrNull()?.let { session ->
         BackHandler(onBack = model::close)
         // Keyed so a file opened over another starts with fresh screen state.
@@ -293,6 +333,7 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
                 onBack = model::close,
                 onOpen = model::push,
                 onEditRegions = { url -> model.editRegions(session.detail.state.value.item, url) },
+                onScene = model::composeScene,
                 turnInto = { item ->
                     TurnIntoMenu(
                         item = item,

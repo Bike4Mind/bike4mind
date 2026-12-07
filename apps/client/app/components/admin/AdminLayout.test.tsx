@@ -166,6 +166,18 @@ describe('AdminLayoutRoute', () => {
       expect(within(sidebar).getByTestId('admin-approvals-btn')).toBeInTheDocument();
       expect(within(sidebar).queryByTestId('admin-modals-tab-btn')).toBeNull();
       expect(within(sidebar).queryByTestId('admin-users-tab-btn')).toBeNull();
+      expect(within(sidebar).queryByTestId('admin-moderation-incidents-btn')).toBeNull();
+    });
+
+    it('with logs:read_restricted alone enters the console and sees Moderation review', async () => {
+      mockUseUser.mockReturnValue(delegate(['logs:read_restricted']));
+
+      await renderAt('/admin');
+
+      await screen.findByTestId('admin-layout');
+      const sidebar = desktopSidebar();
+      expect(within(sidebar).getByTestId('admin-moderation-incidents-btn')).toBeInTheDocument();
+      expect(within(sidebar).queryByTestId('admin-approvals-btn')).toBeNull();
     });
 
     it('with settings:manage can follow a Modals deep link', async () => {

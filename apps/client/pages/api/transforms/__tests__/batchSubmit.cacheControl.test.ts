@@ -59,6 +59,7 @@ vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
 
 vi.mock('@bike4mind/llm-adapters', () => ({
   getAvailableModels: async () => [],
+  supportsAnthropicEffort: () => true,
   AnthropicBatchService: {
     fromApiKey: () => ({
       submitBatch: async (requests: any) => {
@@ -185,6 +186,35 @@ describe('POST /api/transforms/batch -- cache_control pass-through', () => {
     const bad = structuredClone(splitRequest);
     (bad.messages[0].content[0] as any).cache_control = { type: 'permanent' };
     const { req, res } = post({ requests: [bad] });
+    await expect(mockRefs.postHandler!(req, res)).rejects.toThrow(ZodError);
+    expect(mockRefs.submitted).toBeNull();
+  });
+});
+
+describe('POST /api/transforms/batch -- effort pass-through', () => {
+  beforeEach(() => {
+    mockRefs.submitted = null;
+  });
+
+  it('carries output_config.effort to the service', async () => {
+    const { req, res } = post({
+      requests: [{ ...splitRequest, model: 'claude-opus-5-5', output_config: { effort: 'low' } }],
+    });
+    await mockRefs.postHandler!(req, res);
+
+    expect(res._getStatusCode()).toBe(202);
+    expect(mockRefs.submitted[0].effort).toBe('low');
+  });
+
+  it('leaves effort unset when the request has none', async () => {
+    const { req, res } = post({ requests: [splitRequest] });
+    await mockRefs.postHandler!(req, res);
+
+    expect('effort' in mockRefs.submitted[0]).toBe(false);
+  });
+
+  it('rejects an unknown effort level instead of dropping it', async () => {
+    const { req, res } = post({ requests: [{ ...splitRequest, output_config: { effort: 'extreme' } }] });
     await expect(mockRefs.postHandler!(req, res)).rejects.toThrow(ZodError);
     expect(mockRefs.submitted).toBeNull();
   });

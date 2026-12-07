@@ -16,6 +16,7 @@ type RosterHandler = (req: unknown, res: unknown) => unknown;
 const mockRefs = vi.hoisted(() => ({
   deleteHandler: null as null | ((req: any, res: any) => unknown),
   getHandler: null as null | RosterHandler,
+  postHandler: null as null | ((req: unknown, res: unknown) => unknown),
 }));
 
 // Set by the withTransaction mock only after the wrapped callback resolves, so a test can assert the
@@ -37,7 +38,10 @@ vi.mock('@server/middlewares/baseApi', () => {
       mockRefs.getHandler = fn;
       return chain;
     },
-    post: () => chain,
+    post: (...fns: unknown[]) => {
+      mockRefs.postHandler = fns[fns.length - 1] as (req: unknown, res: unknown) => unknown;
+      return chain;
+    },
     delete: (fn: any) => {
       mockRefs.deleteHandler = fn;
       return chain;
@@ -78,6 +82,10 @@ const getRoster = vi.hoisted(() =>
     ],
   }))
 );
+const addMember = vi.hoisted(() =>
+  vi.fn(async () => ({ user: { id: 'newbie', name: 'New Bie', username: 'newbie', email: 'newbie@acme.test' } }))
+);
+vi.mock('@bike4mind/services/organizationService/addMember', () => ({ addMember }));
 vi.mock('@bike4mind/services/organizationService/leave', () => ({ leave }));
 vi.mock('@bike4mind/services/organizationService/getUsers', () => ({ getRoster }));
 vi.mock('@bike4mind/db-core', async importOriginal => ({
@@ -91,6 +99,7 @@ vi.mock('@bike4mind/db-core', async importOriginal => ({
 // The lake repos the route passes to the service throw when the handler runs.
 vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
 vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeGrantOfferModel', () => ({ dataLakeGrantOfferRepository: {} }));
 vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', () => ({ lakeConfigChangeEventRepository: {} }));
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
@@ -294,5 +303,39 @@ describe('GET /api/organizations/[id]/members - staff read recording', () => {
     await expect(mockRefs.getHandler!(req, res)).rejects.toThrow('not found');
     expect(recordOrganizationRead).not.toHaveBeenCalled();
     expect(res._isEndCalled()).toBe(false);
+  });
+});
+
+describe('POST /api/organizations/[id]/members (direct add) - orgs:manage gate', () => {
+  beforeEach(() => addMember.mockClear());
+
+  const post = (user: Record<string, unknown>) => {
+    const { req, res } = createMocks({ method: 'POST', query: { id: 'org1' }, body: { userId: 'newbie' } });
+    Object.assign(req, { user, logger: { info: vi.fn() }, ability: {} });
+    return { req, res };
+  };
+
+  it('refuses a delegate holding only users:moderate and adds nobody', async () => {
+    const { req, res } = post({ id: 'd1', isAdmin: false, adminPermissions: ['users:moderate'] });
+    await expect(mockRefs.postHandler!(req, res)).rejects.toMatchObject({ statusCode: 403 });
+    expect(addMember).not.toHaveBeenCalled();
+  });
+
+  it('refuses a plain org manager and adds nobody', async () => {
+    const { req, res } = post({ id: 'manager1', isAdmin: false });
+    await expect(mockRefs.postHandler!(req, res)).rejects.toMatchObject({ statusCode: 403 });
+    expect(addMember).not.toHaveBeenCalled();
+  });
+
+  it('lets an orgs:manage delegate add the member, acting as the caller', async () => {
+    const user = { id: 'd1', isAdmin: false, adminPermissions: ['orgs:manage'] };
+    const { req, res } = post(user);
+    await mockRefs.postHandler!(req, res);
+    expect(addMember).toHaveBeenCalledTimes(1);
+    expect(addMember).toHaveBeenCalledWith(
+      user,
+      expect.objectContaining({ organizationId: 'org1', userId: 'newbie' }),
+      expect.anything()
+    );
   });
 });

@@ -85,7 +85,7 @@ const auth = {
 } as unknown as HostAuth;
 
 const simulator = { driver: {}, view: {} } as unknown as NonNullable<HostMachineTools['simulator']>;
-const fakeHistory = {} as unknown as LocalHistory;
+const fakeHistory = { close: vi.fn() } as unknown as LocalHistory;
 
 async function compose(overrides: Partial<ComposeHostOptions> & { platform?: NodeJS.Platform } = {}) {
   const directory = await root();
@@ -144,6 +144,9 @@ describe('composeHost with headless dependencies', () => {
       'localUsage',
       'turnCursor',
       'skills',
+      'folderCreate',
+      'history',
+      'backgroundControl',
     ]);
     const options = lastRuntimeOptions();
     // Only the screen, which is reached through a connected app window.
@@ -151,6 +154,7 @@ describe('composeHost with headless dependencies', () => {
     expect(options.machine?.clientTools).toBe(host.server.clientRequests);
     expect(keys(options.collaborators)).toEqual([
       'attachments',
+      'history',
       'models',
       'permissions',
       'shareableUnderProtected',
@@ -209,6 +213,25 @@ describe('composeHost feature detection', () => {
     expect(host.history).toBeUndefined();
     expect(keys(lastRuntimeOptions().collaborators)).not.toContain('history');
     expect(logger.warn).toHaveBeenCalledWith('CHAT: local history is unavailable: disk I/O error');
+    expect((await info(host.server)).capabilities).toEqual(
+      KNOWN_HOST_CAPABILITIES.filter(name => name !== 'history' && name !== 'terminals')
+    );
+  });
+
+  it("hands the index's change signal to the shell's own sink as well as to the clients", async () => {
+    const historyChanged = vi.fn();
+    let signal: (() => void) | undefined;
+    await compose({
+      events: { ...silentSink, historyChanged },
+      optional: {
+        history: changed => {
+          signal = changed;
+          return fakeHistory;
+        },
+      },
+    });
+    signal?.();
+    expect(historyChanged).toHaveBeenCalledOnce();
   });
 
   it('off a Mac, starts without the simulator tools and changes nothing else', async () => {

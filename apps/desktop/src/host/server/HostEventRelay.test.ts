@@ -44,4 +44,21 @@ describe('HostEventRelay', () => {
     expect(calls).toEqual(['primary:queue', 'server:queue']);
     expect(reportError).toHaveBeenCalledWith(new Error('boom'));
   });
+
+  it('forwards backgroundChanged to the primary sink and each subscriber', () => {
+    const received: string[] = [];
+    const relay = new HostEventRelay(vi.fn());
+    const sink = relay.tee({
+      ...recordingSink([], 'primary'),
+      backgroundChanged: sessionId => received.push(`primary:${sessionId}`),
+    });
+    relay.subscribe({
+      ...recordingSink([], 'server'),
+      backgroundChanged: sessionId => received.push(`server:${sessionId}`),
+    });
+
+    sink.backgroundChanged?.('s1');
+
+    expect(received).toEqual(['primary:s1', 'server:s1']);
+  });
 });

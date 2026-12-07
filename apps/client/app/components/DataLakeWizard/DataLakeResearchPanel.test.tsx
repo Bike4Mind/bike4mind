@@ -5,13 +5,13 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { IDataLakeResearchConfigResponse, IDataLakeResearchRunDocument } from '@bike4mind/common';
 import {
-  ChatModels,
   emptyResearchRunTotals,
   RESEARCH_COST_CEILING_MICRO_USD_DEFAULT,
   RESEARCH_ITEM_RULE_CONDITION_MAX_CHARS,
   RESEARCH_ITEM_RULES_MAX,
   RESEARCH_MAX_RESULTS_LIMIT,
   RESEARCH_MIN_RELEVANCE_DEFAULT,
+  RESEARCH_PRESETS,
   RESEARCH_RELEVANCE_MODEL_DEFAULT,
   RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT,
   RESEARCH_RUN_STALE_AFTER_MS,
@@ -30,7 +30,7 @@ vi.mock('@client/app/components/Session/ModelSelection', () => ({
   }) => (
     <div data-testid="model-selection-stub" data-hide-manage-models={String(props.hideManageModels)}>
       {props.stickyHeader}
-      {['gpt-4.1-mini', 'gpt-4.1-mini-2025-04-14', 'o3-deep-research', 'claude-x']
+      {[RESEARCH_RELEVANCE_MODEL_DEFAULT, 'gpt-4.1-mini', 'gpt-4.1-mini-2025-04-14', 'o3-deep-research', 'claude-x']
         .filter(id => props.isModelSelectable?.({ id }) ?? true)
         .map(id => (
           <button
@@ -155,6 +155,8 @@ const siteChips = (list: 'trusted' | 'review' | 'blocked') => {
   const chips = screen.queryByTestId(`research-sites-${list}-chips`);
   return chips ? Array.from(chips.children).map(chip => chip.textContent) : [];
 };
+
+const DEEP_MODEL = RESEARCH_PRESETS.deep.model as string;
 
 describe('DataLakeResearchPanel', () => {
   it('says up front that only a trusted site can skip review, never a score', () => {
@@ -1585,15 +1587,15 @@ describe('DataLakeResearchPanel', () => {
 
   describe('quick-pick presets', () => {
     const offered = [
-      { id: ChatModels.GPT4_1_MINI, label: 'GPT-4.1 mini' },
-      { id: ChatModels.GPT4_1, label: 'GPT-4.1' },
+      { id: RESEARCH_RELEVANCE_MODEL_DEFAULT, label: 'Default judge' },
+      { id: DEEP_MODEL, label: 'Deep judge' },
     ];
     const pressed = (id: string) => screen.getByTestId(`datalake-research-preset-${id}`).getAttribute('aria-pressed');
     const advanced = () => screen.getByTestId('datalake-research-advanced');
     const noPresetPressed = () => ['quick', 'standard', 'deep'].every(id => pressed(id) !== 'true');
     const deepConfig = (overrides: Partial<IDataLakeResearchConfigResponse> = {}) =>
       config({
-        model: ChatModels.GPT4_1,
+        model: DEEP_MODEL,
         maxResults: 50,
         maxProposals: 25,
         costCeilingMicroUsd: 1_000_000,
@@ -1652,7 +1654,7 @@ describe('DataLakeResearchPanel', () => {
       fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
       expect(spies.onCreate).toHaveBeenCalledWith(
         expect.objectContaining({
-          model: ChatModels.GPT4_1,
+          model: DEEP_MODEL,
           maxResults: 50,
           maxProposals: 25,
           costCeilingMicroUsd: 1_000_000,
@@ -1729,7 +1731,12 @@ describe('DataLakeResearchPanel', () => {
       renderPanel({
         modelOptions: offered,
         configs: [
-          config({ model: ChatModels.GPT4_1_MINI, maxResults: 10, maxProposals: 5, costCeilingMicroUsd: 50_000 }),
+          config({
+            model: RESEARCH_RELEVANCE_MODEL_DEFAULT,
+            maxResults: 10,
+            maxProposals: 5,
+            costCeilingMicroUsd: 50_000,
+          }),
         ],
       });
       fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
@@ -1743,7 +1750,7 @@ describe('DataLakeResearchPanel', () => {
         modelOptions: offered,
         configs: [
           config({
-            model: ChatModels.GPT4_1_MINI,
+            model: RESEARCH_RELEVANCE_MODEL_DEFAULT,
             maxResults: 10,
             maxProposals: 5,
             costCeilingMicroUsd: 50_000,
@@ -1767,9 +1774,7 @@ describe('DataLakeResearchPanel', () => {
     it('does not report unsaved edits after returning to the preset a saved config already uses', () => {
       renderPanel({
         modelOptions: offered,
-        configs: [
-          config({ model: ChatModels.GPT4_1, maxResults: 50, maxProposals: 25, costCeilingMicroUsd: 1_000_000 }),
-        ],
+        configs: [config({ model: DEEP_MODEL, maxResults: 50, maxProposals: 25, costCeilingMicroUsd: 1_000_000 })],
       });
       fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
       fireEvent.click(screen.getByTestId('datalake-research-preset-quick'));
@@ -1786,7 +1791,7 @@ describe('DataLakeResearchPanel', () => {
       fireEvent.click(screen.getByTestId('datalake-research-preset-deep'));
       fireEvent.click(screen.getByTestId('datalake-research-save-btn'));
 
-      expect(spies.onCreate).toHaveBeenCalledWith(expect.objectContaining({ model: ChatModels.GPT4_1 }));
+      expect(spies.onCreate).toHaveBeenCalledWith(expect.objectContaining({ model: DEEP_MODEL }));
     });
 
     it('falls back to the default judge for Deep when the loaded catalog is empty', () => {
@@ -1849,7 +1854,7 @@ describe('DataLakeResearchPanel', () => {
       expect(advanced()).not.toBeVisible();
     });
 
-    it('reads a default-judge config at Deep levers as Deep only when GPT-4.1 is not offered', () => {
+    it('reads a default-judge config at Deep levers as Deep only when its Deep judge is not offered', () => {
       const { unmount } = renderPanel({ modelOptions: [offered[0]], configs: [deepConfig({ model: undefined })] });
       fireEvent.click(screen.getByTestId('datalake-research-edit-btn-config-1'));
       expect(pressed('deep')).toBe('true');
@@ -2460,16 +2465,16 @@ describe('DataLakeResearchPanel usability copy', () => {
   });
 
   describe('site lists', () => {
-    it('lays out the three lists, the auto-add switch under Always use, then the unlisted choice', () => {
+    it('lays out the three lists, the auto-add switch, then the unlisted choice', () => {
       renderPanel();
       fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
       const group = screen.getByTestId('datalake-research-sites-group');
       expect(within(group).getByText('Which sites to use')).toBeTruthy();
       const order = [
         'research-sites-trusted-input',
-        'datalake-research-auto-admit-toggle',
         'research-sites-review-input',
         'research-sites-blocked-input',
+        'datalake-research-auto-admit-toggle',
         'research-sites-unlisted-select',
       ].map(id => within(group).getByTestId(id));
       order.slice(1).forEach((el, i) => {
@@ -2509,6 +2514,7 @@ describe('DataLakeResearchPanel usability copy', () => {
 
 describe('DataLakeResearchPanel relevance model picker', () => {
   const offered = [
+    { id: RESEARCH_RELEVANCE_MODEL_DEFAULT, label: 'GPT-4.1 mini' },
     { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },
     { id: 'gpt-4.1-mini-2025-04-14', label: 'GPT-4.1 mini (pinned)' },
     { id: 'claude-x', label: 'Claude X' },
