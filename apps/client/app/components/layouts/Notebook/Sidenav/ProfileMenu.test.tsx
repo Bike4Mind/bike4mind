@@ -6,6 +6,7 @@ import { getThemeConfig } from '@client/app/utils/themes';
 import { UiNavigationEvents } from '@bike4mind/common';
 import { useCookieSettings } from '@client/app/components/CookieConsentBanner';
 import { defaultFeedbackRollupWindow } from '@client/app/utils/feedbackRollupWindow';
+import enLocale from '@client/app/locales/en.json';
 import ProfileMenu, { AccountCard, closeSideNavOnOverlay } from './ProfileMenu';
 import { useTutorialPicker } from '@client/app/components/tutorial/core/tutorialPickerStore';
 
@@ -357,6 +358,21 @@ describe('ProfileMenu - API Docs', () => {
     expect(clicked[0].getAttribute('href')).toBe('/api/v1/docs');
     expect(clicked[0].target).toBe('_blank');
     expect(screen.queryByTestId('profile-menu-panel')).not.toBeInTheDocument();
+  });
+});
+
+describe('ProfileMenu - About Us', () => {
+  it('labels the row that opens the About page "About Us"', () => {
+    render(
+      <TestWrapper>
+        <ProfileMenu />
+      </TestWrapper>
+    );
+    fireEvent.click(screen.getByTestId('profile-menu-card'));
+    fireEvent.click(screen.getByTestId('profile-menu-more'));
+
+    expect(screen.getByTestId('profile-more-about')).toHaveTextContent('About Us');
+    expect(enLocale.about.title).toBe('About Us');
   });
 });
 

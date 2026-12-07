@@ -30,6 +30,8 @@ export type HostEventSink = {
   loopChanged(sessionId: string, state: LoopState | null): void;
   /** The local history index changed; a sink that has no window to tell leaves it out. */
   historyChanged?(): void;
+  /** A background process of the session started, ended or was stopped; a sink with no window to tell leaves it out. */
+  backgroundChanged?(sessionId: string): void;
 };
 
 /**

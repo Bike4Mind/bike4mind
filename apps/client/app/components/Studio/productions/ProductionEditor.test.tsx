@@ -52,7 +52,7 @@ vi.mock('@client/app/utils/filesAPICalls', () => ({
 vi.mock('./probeMediaDuration', () => ({ probeMediaDurationMs: async () => 6_000 }));
 // The Library browser has its own tests; here it only has to open and hand back the picked files.
 vi.mock('@client/app/hooks/useFeatureEnabled', () => ({
-  useFeatureEnabled: () => ({ isFeatureEnabled: () => false }),
+  useFeatureEnabled: () => ({ isFeatureEnabled: () => false, isAdminFeatureEnabled: () => true, isLoading: false }),
 }));
 vi.mock('@client/app/components/Files/EmbeddedFileBrowser', () => ({
   default: forwardRef(function PickerStub(
@@ -293,6 +293,35 @@ describe('ProductionEditor', () => {
     fireEvent.change(screen.getByTestId('production-brief-summary-input'), { target: { value: '' } });
     await elapse(FIELD_AUTOSAVE_DELAY_MS);
     expect(h.updateMutate).toHaveBeenLastCalledWith({ brief: {} });
+  });
+
+  it('offers Direct first in the toolbar and in every empty area of a new production', () => {
+    renderEditor({
+      ...composition(),
+      shots: [
+        { id: 'shot-1', title: 'Hook', intent: 'hook', fileIds: [] },
+        { id: 'shot-2', title: 'Product', intent: 'product reveal', fileIds: [] },
+      ],
+    });
+    const toolbarDirect = screen.getByTestId('production-direct-btn');
+    expect(toolbarDirect).toHaveTextContent('Make it with AI');
+    expect(toolbarDirect).toBeEnabled();
+    expect(screen.getByTestId('production-shots-unstarted')).toBeInTheDocument();
+    expect(screen.getByTestId('production-shots-empty-direct-btn')).toHaveTextContent(
+      'Describe your video and let AI build it'
+    );
+    expect(screen.getByTestId('production-timeline-empty-direct-btn')).toBeEnabled();
+  });
+
+  it('drops the empty-state Direct actions once shots are authored and clips placed', () => {
+    renderEditor({
+      ...composition(),
+      shots: [{ id: 'shot-1', title: 'Hook', prompt: 'A runner at dawn', fileIds: [] }],
+    });
+    expect(screen.queryByTestId('production-shots-unstarted')).toBeNull();
+    fireEvent.click(screen.getByTestId('production-add-captions-btn'));
+    expect(screen.queryByTestId('production-timeline-empty')).toBeNull();
+    expect(screen.getByTestId('production-direct-btn')).toBeInTheDocument();
   });
 
   it('removes the selected clip from the inspector', () => {

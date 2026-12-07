@@ -1,6 +1,12 @@
-import { IGroupRepository, IOrganizationRepository, IProjectRepository, IUserDocument } from '@bike4mind/common';
+import {
+  ForbiddenError,
+  hasTeamOrgPermission,
+  IGroupRepository,
+  IOrganizationRepository,
+  IProjectRepository,
+  IUserDocument,
+} from '@bike4mind/common';
 import { NotFoundError } from '@bike4mind/utils';
-import { assertCanManageOrgGroups } from './groupMembership';
 
 export async function shareGroupProject(
   actingUser: IUserDocument,
@@ -27,7 +33,10 @@ export async function shareGroupProject(
 ) {
   const organization = await db.organizations.findById(organizationId);
   if (!organization) throw new NotFoundError('Organization not found');
-  assertCanManageOrgGroups(actingUser, organization);
+  // Sharing puts content into the team, so an orgs:manage delegate's roster authority does not cover it.
+  if (!hasTeamOrgPermission(actingUser, organization, 'manageMembers')) {
+    throw new ForbiddenError("Not authorized to manage this organization's groups");
+  }
   const group = await db.groups.findById(groupId);
   if (!group || group.organizationId !== organizationId) throw new NotFoundError('Group not found');
   if (!(await db.projects.setOwnedGroupReadAccess(projectId, actingUser.id, groupId, enabled))) {

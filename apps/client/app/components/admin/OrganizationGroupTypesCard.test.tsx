@@ -17,6 +17,13 @@ vi.mock('@client/app/utils/groupsAPICalls', () => ({
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
+const adminUser = vi.hoisted(() => ({
+  current: { id: 'admin-1', isAdmin: true, adminPermissions: [] as string[], roleAdminPermissions: [] as string[] },
+}));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: adminUser.current }) }));
+const FULL_ADMIN = adminUser.current;
+const DELEGATE = { id: 'delegate-1', isAdmin: false, adminPermissions: ['orgs:manage'], roleAdminPermissions: [] };
+
 const appTheme = extendTheme({ ...getThemeConfig() });
 const renderCard = (org: WithId<IOrganizationDocument>) => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -33,6 +40,7 @@ const makeOrg = (overrides: Partial<IOrganizationDocument>): WithId<IOrganizatio
 
 describe('OrganizationGroupTypesCard', () => {
   beforeEach(() => {
+    adminUser.current = FULL_ADMIN;
     fetchOrganizationGroups.mockReset();
     setOrganizationGroupTypes.mockReset();
     fetchOrganizationGroups.mockResolvedValue([]);
@@ -123,5 +131,15 @@ describe('OrganizationGroupTypesCard', () => {
 
     expect(screen.getByTestId('org-group-types-action-dialog')).toHaveTextContent('will not restore those assignments');
     expect(screen.queryByTestId('undo-toast')).not.toBeInTheDocument();
+  });
+
+  it('still lists groups but disables the picker and save for a delegate without settings:manage', async () => {
+    adminUser.current = DELEGATE;
+    renderCard(makeOrg({ allowedGroupTypes: ['sales'] }));
+
+    await waitFor(() => expect(fetchOrganizationGroups).toHaveBeenCalledWith('org1'));
+    expect(screen.getByTestId('org-group-types-save-btn')).toBeDisabled();
+    expect(screen.getByTestId('admin-missing-permission-action')).toBeInTheDocument();
+    expect(screen.getByRole('combobox')).toBeDisabled();
   });
 });

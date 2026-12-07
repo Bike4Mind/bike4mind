@@ -158,6 +158,14 @@ describe('installBlocker', () => {
     );
   });
 
+  it('tells a musl machine that already runs the host program that it keeps running but cannot be updated', () => {
+    const working = probe({ libc: 'musl', launcher: { state: 'works', version: '1.0.0' } });
+    expect(installBlocker(working, 'box', PINNED)?.detail).toContain('keeps running as it is, but cannot be updated');
+    expect(installBlocker(probe({ libc: 'musl', launcher: { state: 'absent' } }), 'box', PINNED)?.detail).not.toContain(
+      'keeps running'
+    );
+  });
+
   it('asks only for tar once the pinned runtime is there, so updates keep working', () => {
     const installed = probe({
       runtimes: [PINNED],

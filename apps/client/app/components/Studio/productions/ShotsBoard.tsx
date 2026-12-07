@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { styled } from '@mui/system';
 import { Button, Chip, IconButton, Input, Stack, Textarea, Typography } from '@mui/joy';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
@@ -20,6 +20,7 @@ import { getFabFileByIdFromServer } from '@client/app/utils/filesAPICalls';
 import { StudioPanel, StudioSectionLabel } from '../design/StudioPanel';
 import { studioColor, studioRadius } from '../design/studioTokens';
 import { toggleShotCharacter } from './characterEdits';
+import { isAuthoredShot } from './DirectButton';
 import FieldSaveStatus from './FieldSaveStatus';
 import LibraryThumb from './LibraryThumb';
 import {
@@ -63,13 +64,18 @@ type ShotsBoardProps = {
   onTimelineChange: (timeline: StudioTimeline) => void;
   /** Appends one file to the video track, sized from its media like a Library pick. */
   onSendTake: (file: IFabFileDocument) => void;
+  /**
+   * The primary action offered ahead of adding shots by hand, while the board is empty or holds only the
+   * template's starter shots (a new production starts with them).
+   */
+  emptyAction?: ReactNode;
 };
 
 /**
  * The shots board: the production's ordered shot list, each shot's prompt and takes, and the chosen take that goes
  * to the timeline, one shot at a time or the whole board laid end to end.
  */
-const ShotsBoard = ({ composition, timeline, onTimelineChange, onSendTake }: ShotsBoardProps) => {
+const ShotsBoard = ({ composition, timeline, onTimelineChange, onSendTake, emptyAction }: ShotsBoardProps) => {
   const { value: shots, set, status } = useFieldAutosave(composition.id, 'shots', composition.shots);
   const { pick, picker } = useLibraryPicker();
   const queryClient = useQueryClient();
@@ -169,31 +175,42 @@ const ShotsBoard = ({ composition, timeline, onTimelineChange, onSendTake }: Sho
       </Stack>
 
       {shots.length === 0 ? (
-        <Typography level="body-sm" data-testid="production-shots-empty">
-          No shots yet. Add one, then pick its takes from your Library.
-        </Typography>
+        <Stack spacing={1} alignItems="flex-start" data-testid="production-shots-empty">
+          {emptyAction}
+          <Typography level="body-sm">
+            {emptyAction ? 'Or add a shot yourself' : 'No shots yet. Add one'}, then pick its takes from your Library.
+          </Typography>
+        </Stack>
       ) : (
-        <ShotList>
-          {shots.map((shot, index) => (
-            <ShotRow
-              key={shot.id}
-              shot={shot}
-              index={index}
-              isLast={index === shots.length - 1}
-              onPatch={patch => edit(current => updateShot(current, shot.id, patch))}
-              onMove={offset => edit(current => moveShot(current, shot.id, offset))}
-              onRemove={() => edit(current => removeShot(current, shot.id))}
-              onPickTakes={() => pickTakes(shot.id)}
-              onChoose={fileId => edit(current => chooseTake(current, shot.id, fileId))}
-              onRemoveTake={fileId => edit(current => removeTake(current, shot.id, fileId))}
-              onSend={() => void sendOne(shot)}
-              characters={composition.brandKit.characters}
-              onToggleCharacter={characterId =>
-                edit(current => toggleShotCharacter(current, shot.id, characterId, composition.brandKit.characters))
-              }
-            />
-          ))}
-        </ShotList>
+        <>
+          {emptyAction && !shots.some(isAuthoredShot) && (
+            <Stack spacing={1} alignItems="flex-start" data-testid="production-shots-unstarted">
+              {emptyAction}
+              <Typography level="body-sm">Or fill in the starter shots below yourself.</Typography>
+            </Stack>
+          )}
+          <ShotList>
+            {shots.map((shot, index) => (
+              <ShotRow
+                key={shot.id}
+                shot={shot}
+                index={index}
+                isLast={index === shots.length - 1}
+                onPatch={patch => edit(current => updateShot(current, shot.id, patch))}
+                onMove={offset => edit(current => moveShot(current, shot.id, offset))}
+                onRemove={() => edit(current => removeShot(current, shot.id))}
+                onPickTakes={() => pickTakes(shot.id)}
+                onChoose={fileId => edit(current => chooseTake(current, shot.id, fileId))}
+                onRemoveTake={fileId => edit(current => removeTake(current, shot.id, fileId))}
+                onSend={() => void sendOne(shot)}
+                characters={composition.brandKit.characters}
+                onToggleCharacter={characterId =>
+                  edit(current => toggleShotCharacter(current, shot.id, characterId, composition.brandKit.characters))
+                }
+              />
+            ))}
+          </ShotList>
+        </>
       )}
       {picker}
     </StudioPanel>

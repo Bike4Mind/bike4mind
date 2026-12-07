@@ -52,6 +52,7 @@ function setup(
     pruneVersions: vi.fn(async () => undefined),
     uninstall: vi.fn(async (): Promise<void> => undefined),
     installBlocker: (machine: RemoteHostProbe, alias: string) => installBlocker(machine, alias, PINNED),
+    launcherUsesMachineNode: (machine: RemoteHostProbe) => machine.launcherNode.kind === 'system',
   };
   const consent = { value: options.consent ?? false };
   const progress: HostInstallProgressEvent[] = [];
@@ -575,6 +576,105 @@ describe('HostProvisioner.install and update', () => {
     await expect(connect).resolves.toBeUndefined();
     // The install left the host ready, so the connection needed no probe of its own.
     expect(installer.probe).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** A host an older Desktop installed: this build's launcher, on the machine's own Node.js. */
+const ON_MACHINE_NODE: Partial<RemoteHostProbe> = {
+  launcher: { state: 'works', version: VERSION },
+  launcherNode: { kind: 'system' },
+  runtimes: [],
+};
+
+describe('HostProvisioner moves a launcher off the Node.js of the machine', () => {
+  it('moves it quietly with the next install when no daemon runs and the user agreed to installs', async () => {
+    const { provisioner, installer, phases } = setup(machine(ON_MACHINE_NODE), { consent: true });
+    await provisioner.beforeConnect('h1', 'box');
+    expect(installer.install).toHaveBeenCalledTimes(1);
+    expect(phases()).toEqual(['preparing', 'done']);
+  });
+
+  it('connects as it is without consent, so a host that works is never stranded by a move that cannot succeed', async () => {
+    const { provisioner, installer } = setup(machine(ON_MACHINE_NODE));
+    await expect(provisioner.beforeConnect('h1', 'box')).resolves.toBeUndefined();
+    expect(installer.install).not.toHaveBeenCalled();
+  });
+
+  it('keeps a host connectable after the user asked for the move and it failed', async () => {
+    const { provisioner, installer } = setup(machine(ON_MACHINE_NODE));
+    installer.install.mockRejectedValueOnce(
+      new HostInstallError({ kind: 'runtimeMissing', detail: 'noexec', stderrTail: '' })
+    );
+    await expect(provisioner.update('h1', { force: false })).resolves.toMatchObject({ status: 'failed' });
+    await expect(provisioner.beforeConnect('h1', 'box')).resolves.toBeUndefined();
+  });
+
+  it('requires the update when that Node.js is gone and the launcher fails', async () => {
+    const { provisioner } = setup(machine({ ...ON_MACHINE_NODE, launcher: { state: 'fails', exitCode: 127 } }));
+    await expect(provisioner.beforeConnect('h1', 'box')).rejects.toMatchObject({
+      state: { status: 'needsUpdate', required: true },
+    });
+  });
+
+  it('leaves a running daemon alone, consent or not', async () => {
+    const { provisioner, installer } = setup(
+      machine({ ...ON_MACHINE_NODE, daemon: { state: 'running', version: VERSION } }),
+      {
+        consent: true,
+      }
+    );
+    await expect(provisioner.beforeConnect('h1', 'box')).resolves.toBeUndefined();
+    expect(installer.install).not.toHaveBeenCalled();
+    expect(installer.stopDaemon).not.toHaveBeenCalled();
+  });
+
+  it('connects as it is when the quiet move fails, and tries again on the next run', async () => {
+    const { provisioner, installer, phases } = setup(machine(ON_MACHINE_NODE), { consent: true });
+    installer.install.mockRejectedValueOnce(
+      new HostInstallError({ kind: 'runtimeDownloadFailed', reason: 'offline', detail: 'offline', stderrTail: '' })
+    );
+    await expect(provisioner.beforeConnect('h1', 'box')).resolves.toBeUndefined();
+    expect(phases()).toEqual(['preparing', 'failed']);
+    await provisioner.beforeConnect('h1', 'box');
+    expect(installer.probe).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the launcher where an install cannot run, as an update of this build would', async () => {
+    const { provisioner, installer } = setup(machine({ ...ON_MACHINE_NODE, libc: 'musl' }), { consent: true });
+    await expect(provisioner.beforeConnect('h1', 'box')).resolves.toBeUndefined();
+    expect(installer.install).not.toHaveBeenCalled();
+    const result = await provisioner.update('h1', { force: false });
+    expect(result).toEqual({ status: 'upToDate', version: VERSION });
+    expect(installer.install).not.toHaveBeenCalled();
+  });
+
+  it('moves it when the user asks for the update, and activates without stopping a daemon of this build', async () => {
+    const { provisioner, installer } = setup(
+      machine({ ...ON_MACHINE_NODE, daemon: { state: 'running', version: VERSION } })
+    );
+    const result = await provisioner.update('h1', { force: false });
+    expect(result).toEqual({ status: 'installed', version: VERSION, restarted: false });
+    expect(installer.install).toHaveBeenCalledWith('box', ARTIFACT, expect.anything(), expect.any(Function), {
+      activate: true,
+    });
+    expect(installer.stopDaemon).not.toHaveBeenCalled();
+  });
+
+  it('never moves a newer build for this alone', async () => {
+    const { provisioner, installer } = setup(
+      machine({ ...ON_MACHINE_NODE, launcher: { state: 'works', version: '3.0.0' } }),
+      { consent: true }
+    );
+    await expect(provisioner.beforeConnect('h1', 'box')).resolves.toBeUndefined();
+    expect(installer.install).not.toHaveBeenCalled();
+  });
+
+  it('keeps a launcher on the pinned runtime as it is', async () => {
+    const { provisioner, installer } = setup(machine({ launcher: { state: 'works', version: VERSION } }), {
+      consent: true,
+    });
+    await provisioner.beforeConnect('h1', 'box');
+    expect(installer.install).not.toHaveBeenCalled();
   });
 });
 

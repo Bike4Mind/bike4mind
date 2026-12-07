@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  APPROVAL_JUDGE_MODELS,
   CHAT_MODELS,
   ChatModels,
   isClaudeModelId,
@@ -93,4 +94,18 @@ describe('gpt-5 dated snapshot', () => {
       expect(settingsMap[key].schema.safeParse(ChatModels.GPT5).success).toBe(true);
     }
   );
+});
+
+describe('ApprovalJudgeModel setting', () => {
+  const schema = settingsMap.ApprovalJudgeModel.schema;
+
+  it('defaults to auto and accepts only auto or an eval-qualified judge model', () => {
+    expect(settingsMap.ApprovalJudgeModel.defaultValue).toBe('auto');
+    for (const model of ['auto', ...APPROVAL_JUDGE_MODELS]) expect(schema.safeParse(model).success).toBe(true);
+    expect(schema.safeParse(ChatModels.CLAUDE_4_5_HAIKU).success).toBe(false);
+  });
+
+  it('lists only catalog models', () => {
+    for (const model of APPROVAL_JUDGE_MODELS) expect(CHAT_MODELS).toContain(model);
+  });
 });

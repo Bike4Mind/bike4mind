@@ -24,7 +24,8 @@
     "sessionActions",
     "skills",
     "folderCreate",
-    "history"
+    "history",
+    "backgroundControl"
   ],
   "errorCodes": {
     "parseError": -32700,
@@ -840,6 +841,218 @@
             "additionalProperties": false
           }
         ]
+      }
+    },
+    "background/list": {
+      "requires": {
+        "capability": "backgroundControl",
+        "sinceMinor": 6
+      },
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "sessionId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "processes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "sessionId": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "sessionId",
+                "status"
+              ],
+              "additionalProperties": true,
+              "x-structuralGuard": true
+            }
+          }
+        },
+        "required": [
+          "processes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "background/moveToBackground": {
+      "requires": {
+        "capability": "backgroundControl",
+        "sinceMinor": 6
+      },
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "callId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "sessionId",
+          "callId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "const": true
+              },
+              "process": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "sessionId": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "sessionId",
+                  "status"
+                ],
+                "additionalProperties": true,
+                "x-structuralGuard": true
+              }
+            },
+            "required": [
+              "ok",
+              "process"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "const": false
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ok",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "background/read": {
+      "requires": {
+        "capability": "backgroundControl",
+        "sinceMinor": 6
+      },
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "processId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "cursor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "sessionId",
+          "processId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "process": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "sessionId": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "sessionId",
+              "status"
+            ],
+            "additionalProperties": true,
+            "x-structuralGuard": true
+          },
+          "text": {
+            "type": "string"
+          },
+          "cursor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "missed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "process",
+          "text",
+          "cursor",
+          "missed"
+        ],
+        "additionalProperties": false
       }
     },
     "background/stop": {
@@ -3966,6 +4179,45 @@
     }
   },
   "notifications": {
+    "background/changed": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "processes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "sessionId": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "sessionId",
+                "status"
+              ],
+              "additionalProperties": true,
+              "x-structuralGuard": true
+            }
+          }
+        },
+        "required": [
+          "sessionId",
+          "processes"
+        ],
+        "additionalProperties": false
+      }
+    },
     "history/changed": {
       "params": {
         "type": "object",

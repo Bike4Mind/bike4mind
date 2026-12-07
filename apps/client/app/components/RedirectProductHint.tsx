@@ -7,14 +7,16 @@ import { premiumNavItems } from '@client/app/premium-generated/premiumNavItems.g
 import { premiumNavItemForRedirect } from '@client/app/utils/premiumNav';
 import { sanitizeRedirectTo } from '@client/app/utils/authRedirect';
 
-// The item's own name for what the redirect carries, read from the sanitized redirect's query. Never throws:
+// The item's own name for what the redirect carries, read from the sanitized redirect's query and path (an item
+// may own several paths, and only some of them read the query). Never throws:
 // the callback is the product's and the input is a signed-out visitor's.
 function targetNameOf(item: PremiumNavDescriptor, redirectTo: string | null): string | null {
   if (!item.redirectTargetName) return null;
   try {
     const safe = sanitizeRedirectTo(redirectTo);
     if (!safe) return null;
-    return item.redirectTargetName(new URL(safe, 'http://localhost').searchParams) || null;
+    const url = new URL(safe, 'http://localhost');
+    return item.redirectTargetName(url.searchParams, url.pathname) || null;
   } catch {
     return null;
   }

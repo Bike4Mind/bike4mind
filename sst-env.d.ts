@@ -276,6 +276,22 @@ declare module "sst" {
       "type": "sst.sst.Secret"
       "value": string
     }
+    "RELAY_TICKET_SIGNING_KEY": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
+    "STATUS_ATLAS_CLIENT_ID": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
+    "STATUS_ATLAS_CLIENT_SECRET": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
+    "STATUS_ATLAS_PROJECT_ID": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
     "Router": {
       "type": "sst.aws.Router"
       "url": string

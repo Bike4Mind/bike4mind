@@ -14,6 +14,7 @@ export const ADMIN_PERMISSIONS = [
   'models:curate',
   'analytics:read',
   'status:manage',
+  'orgs:manage',
   'credits:self_grant',
   'credits:approve_self_grant',
 ] as const;
@@ -162,6 +163,8 @@ export const FULL_ADMIN_SETTING_KEYS: ReadonlySet<string> = new Set([
   'statusPageEnabled',
   'statusPagePublicEnabled',
   'statusPageSyntheticLlmEnabled',
+  // The kill switch for relay tickets (apps/client/server/remoteHosts).
+  'remoteAccessEnabled',
 ]);
 
 export type AdminIdentity = {
