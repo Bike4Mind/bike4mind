@@ -41,6 +41,7 @@ import {
 } from './shared';
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
 import { ComponentOverrideDialog, type ComponentDialogMode } from './StatusPage/ComponentDialogs';
+import { DatabaseView } from './StatusPage/DatabaseView';
 import { OpsSignalsView } from './StatusPage/OpsSignalsView';
 import { CreateIncidentDialog, IncidentActionDialog, type IncidentDialogMode } from './StatusPage/IncidentDialogs';
 import {
@@ -64,6 +65,15 @@ const VIEW_LABELS: Record<IncidentListState, string> = {
   resolved: 'Resolved',
   retracted: 'Retracted',
   all: 'All',
+};
+
+const EMPTY_TITLES: Record<IncidentListState, string> = {
+  active: 'No active incidents',
+  draft: 'No draft incidents',
+  scheduled: 'No scheduled incidents',
+  resolved: 'No resolved incidents',
+  retracted: 'No retracted incidents',
+  all: 'No incidents yet',
 };
 
 const ACTIONS_BY_LIFECYCLE: Record<IncidentLifecycle, readonly IncidentDialogMode[]> = {
@@ -100,12 +110,15 @@ const publishNotice = (outcome: PublishOutcome, done: string): string =>
     ? `${done} Saved, but the public page did not update (${outcome.error === 'busy' ? 'another publish was running' : 'the publish failed'}). Use Publish now.`
     : done;
 
-type TabView = 'page' | 'ops';
+type TabView = 'page' | 'ops' | 'database';
 
 const TAB_VIEWS = [
   { value: 'page', label: 'Incidents and components' },
   { value: 'ops', label: 'Ops signals' },
 ] as const;
+
+// Mirrors the database route: it needs settings:manage on top of reading the status page.
+const TAB_VIEWS_WITH_DATABASE = [...TAB_VIEWS, { value: 'database', label: 'Database' }] as const;
 
 type IncidentDialogState = { publicId: string; mode: IncidentDialogMode };
 type ComponentDialogState = { slug: string; mode: ComponentDialogMode };
@@ -115,6 +128,7 @@ export default function StatusPageTab() {
   const { currentUser } = useUser();
   const fullAdmin = isFullAdmin(currentUser);
   const manageMissing = useMissingAdminPermission('status:manage');
+  const databaseMissing = useMissingAdminPermission('settings:manage');
   const [tabView, setTabView] = useState<TabView>('page');
   const [view, setView] = useState<IncidentListState>('active');
   const overview = useStatusOverview();
@@ -356,7 +370,7 @@ export default function StatusPageTab() {
         </Alert>
       )}
       <SegmentedControl<TabView>
-        options={TAB_VIEWS}
+        options={databaseMissing ? TAB_VIEWS : TAB_VIEWS_WITH_DATABASE}
         value={tabView}
         onChange={setTabView}
         aria-label="Status page view"
@@ -364,6 +378,8 @@ export default function StatusPageTab() {
       />
       {tabView === 'ops' ? (
         <OpsSignalsView />
+      ) : tabView === 'database' && !databaseMissing ? (
+        <DatabaseView />
       ) : (
         <>
           <StatStrip aria-label="Status page key numbers">
@@ -416,7 +432,7 @@ export default function StatusPageTab() {
                 rowActions={row => incidentMenu(row, 'status-incident-actions')}
                 empty={
                   <EmptyState
-                    title={`No ${VIEW_LABELS[view].toLowerCase()} incidents`}
+                    title={EMPTY_TITLES[view]}
                     action={
                       <AdminPermissionAction requirement="status:manage">
                         {disabled => (

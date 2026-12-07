@@ -37,6 +37,20 @@ describe('resolveNativeTheme', () => {
     expect(role('sendButton')?.dark).toEqual(role('accent')?.dark);
   });
 
+  it('draws the send glyph white in light mode and dark at 3:1 or more on the dark fill', () => {
+    expect(role('sendButtonGlyph')?.light).toEqual({ red: 0xff, green: 0xff, blue: 0xff, alpha: 1 });
+    expect(role('sendButtonGlyph')?.dark).toEqual({ red: 0x0e, green: 0x12, blue: 0x14, alpha: 1 });
+    // WCAG 2 relative luminance.
+    const luminance = ({ red, green, blue }: { red: number; green: number; blue: number }) => {
+      const lin = (c: number) => (c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * lin(red) + 0.7152 * lin(green) + 0.0722 * lin(blue);
+    };
+    const [lo, hi] = [luminance(role('sendButton')!.dark), luminance(role('sendButtonGlyph')!.dark)].sort(
+      (a, b) => a - b
+    );
+    expect((hi + 0.05) / (lo + 0.05)).toBeGreaterThanOrEqual(3);
+  });
+
   it('carries the web radius scale and an 8pt spacing ramp', () => {
     expect(theme.radii).toEqual([
       { name: 'xs', value: 2 },

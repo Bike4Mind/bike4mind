@@ -93,11 +93,23 @@ describe('ZeroCreditWarning', () => {
     );
   });
 
-  it('still says the credits are used up when the daily budget pause holds the grant', () => {
+  it('says the grant is being prepared, not used up, when the daily budget pause holds it', () => {
     state.currentUser = {
       emailVerified: true,
       tags: [PENDING_FREE_CREDITS_TAG],
       signupGrantHeldReason: 'budget_exhausted',
+    };
+    renderWarning();
+    expect(screen.getByTestId('credits-warning-reason')).toHaveTextContent('Your free credits are being prepared.');
+    expect(screen.queryByTestId('credits-warning-verify-btn')).toBeNull();
+  });
+
+  it('still says the credits are used up when a budget-paused grant has already released and been spent', () => {
+    state.currentUser = {
+      emailVerified: true,
+      tags: [],
+      signupGrantHeldReason: 'budget_exhausted',
+      signupGrant: { stage: 'active' },
     };
     renderWarning();
     expect(screen.getByTestId('credits-warning-reason')).toHaveTextContent("You've used all of your credits.");

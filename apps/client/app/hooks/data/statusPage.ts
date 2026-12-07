@@ -202,6 +202,69 @@ export function useStatusOpsSignals(enabled: boolean) {
   });
 }
 
+export type DatabaseSection<T> = { value: T | null; error?: string };
+
+export type DatabaseMember = {
+  host: string;
+  role: 'primary' | 'secondary' | 'passive' | 'arbiter' | 'router' | 'standalone';
+};
+
+export type DatabaseDriverCheck = {
+  key: string;
+  label: string;
+  state: 'pass' | 'warn' | 'fail' | 'info';
+  detail: string;
+};
+
+export type StatusDatabaseView = {
+  generatedAt: string;
+  connected: boolean;
+  hosting: 'mongodb_cloud' | 'self_managed';
+  ping: DatabaseSection<{ samplesMs: number[]; medianMs: number }>;
+  topology: DatabaseSection<{
+    kind: 'replica_set' | 'sharded' | 'standalone' | 'load_balanced';
+    setName: string | null;
+    primary: string | null;
+    members: DatabaseMember[];
+  }>;
+  size: DatabaseSection<{
+    name: string;
+    collections: number | null;
+    objects: number | null;
+    dataSize: number | null;
+    storageSize: number | null;
+    indexSize: number | null;
+    totalSize: number | null;
+  }>;
+  driver: {
+    name: string;
+    version: string | null;
+    odmVersion: string;
+    serverVersion: string | null;
+    srv: boolean;
+    tls: boolean;
+    retryWrites: boolean;
+    retryReads: boolean;
+    readPreference: string;
+    writeConcern: string | null;
+    minPoolSize: number;
+    maxPoolSize: number;
+    serverSelectionTimeoutMS: number;
+    compressors: string[];
+  } | null;
+  checks: DatabaseDriverCheck[];
+};
+
+/** Runs live database commands, so it loads only while the view is open. */
+export function useStatusDatabase(enabled: boolean) {
+  return useQuery({
+    queryKey: [...STATUS_PAGE_QUERY_KEY, 'database'],
+    queryFn: async () => (await api.get<StatusDatabaseView>(`${BASE}/database`)).data,
+    enabled,
+    refetchInterval: enabled ? 60_000 : false,
+  });
+}
+
 export function useStatusComponents() {
   return useQuery({
     queryKey: [...STATUS_PAGE_QUERY_KEY, 'components'],

@@ -58,7 +58,7 @@ export function resolveProxyTarget(cdnPath: string): ProxyTarget | null {
   if (cdnPath.startsWith('profile-photos/')) {
     return { bucket: 'appFiles', key: cdnPath };
   }
-  if (cdnPath.startsWith('tavern-sounds/')) {
+  if (cdnPath.startsWith('tavern-sounds/defaults/')) {
     return { bucket: 'appFiles', key: cdnPath };
   }
   if (cdnPath.startsWith('tavern-icons/')) {

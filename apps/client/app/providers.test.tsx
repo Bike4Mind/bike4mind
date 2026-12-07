@@ -46,6 +46,7 @@ vi.mock('@client/app/components/CookieConsentBanner', () => ({ CookieConsentBann
 vi.mock('@client/app/components/ImpersonationBanner', () => ({
   ImpersonationBanner: () => <div data-testid="impersonation-banner" />,
 }));
+vi.mock('@client/app/components/status/IncidentBanner', () => ({ IncidentBanner: none }));
 vi.mock('@client/app/components/QuestPreparationOverlay', () => ({ QuestPreparationOverlay: none }));
 vi.mock('@client/app/utils/localStorageCleanup', () => ({ runLocalStorageCleanup: vi.fn() }));
 vi.mock('@client/app/utils/sessionBootstrap', () => ({
