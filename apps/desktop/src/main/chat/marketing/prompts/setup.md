@@ -27,6 +27,7 @@ Write `.bike4mind/marketing/brand.md`: front matter between `---` lines, then a 
 - `neverSay`: phrases to avoid (ask the user)
 - `run`: `install` (optional), `start`, `url` (a local address), `readyPath` (optional), `timeoutSec`; each command on a single line
 - `login`: `kind: none`, or `kind: form` with `path`, `userEnv`, `passwordEnv`; the last two are variable names such as `DEMO_USER` and `DEMO_PASSWORD`, never values
+  - or `kind: email-code` with `path`, `emailEnv` (a variable name such as `DEMO_EMAIL`), `codeLength` (4 to 8, default 6) and `mailbox` with `kind: mailpit` and `url` (the local Mailpit web address, usually port 8025 on localhost). Pick it only when the app signs in with an emailed one-time code and the user runs a local Mailpit that receives the app's mail; the code is read from there
 - `seed`: `command`, the command that runs the seed script
 - `cadence` (optional): `maxDraftsPerDay`
 
@@ -53,7 +54,7 @@ For each one, say what is missing and give the install command to fix it (for ex
 
 ## 6. Prove one dry run
 
-Show it working once, end to end, with the ordinary tools. Run the install command, the start command (as a background process) and the seed command from the brand file with the shell and background tools; each one shows the user an approval card, which is expected here. Wait until the app answers, open its local address with `browser_navigate`, sign in with the demo account if the brand file sets a login, and take one `browser_screenshot` of the main screen. Fix what fails and run again. When it works, stop the dev server you started.
+Show it working once, end to end, with the ordinary tools. Run the install command, the start command (as a background process) and the seed command from the brand file with the shell and background tools; each one shows the user an approval card, which is expected here. Wait until the app answers, open its local address with `browser_navigate`, sign in with the demo account if the brand file sets a login (for `email-code`, read the code from the Mailpit page at the mailbox url), and take one `browser_screenshot` of the main screen. Fix what fails and run again. When it works, stop the dev server you started.
 
 ## 7. Hand over to the user
 

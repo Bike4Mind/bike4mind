@@ -133,4 +133,59 @@ describe('ProductBrandFrontmatterSchema', () => {
       ).toBe(false);
     }
   );
+
+  describe('email-code login', () => {
+    const emailCode = {
+      kind: 'email-code' as const,
+      path: '/login',
+      emailEnv: 'MARKETING_DEMO_EMAIL',
+      mailbox: { kind: 'mailpit' as const, url: 'http://localhost:8025' },
+    };
+    const parseLogin = (login: Record<string, unknown>) =>
+      ProductBrandFrontmatterSchema.safeParse({ ...minimal, login });
+
+    it('accepts a local mailpit mailbox and defaults codeLength to 6', () => {
+      const result = parseLogin(emailCode);
+      expect(result.success).toBe(true);
+      expect(result.data?.login).toMatchObject({ kind: 'email-code', codeLength: 6 });
+    });
+
+    it.each(['http://127.0.0.1:8025', 'http://[::1]:8025', 'http://mail.localhost:8025'])(
+      'accepts local mailbox url %s',
+      url => {
+        expect(parseLogin({ ...emailCode, mailbox: { kind: 'mailpit', url } }).success).toBe(true);
+      }
+    );
+
+    it.each(['http://mail.example.com:8025', 'https://mail.example.com', 'ftp://localhost:8025', 'not a url'])(
+      'refuses non-local or non-http mailbox url %s',
+      url => {
+        const result = parseLogin({ ...emailCode, mailbox: { kind: 'mailpit', url } });
+        expect(result.success).toBe(false);
+        expect(result.error?.issues.some(i => i.path.join('.') === 'login.mailbox.url')).toBe(true);
+      }
+    );
+
+    it.each([3, 9, 6.5, '6'])('refuses codeLength %s', codeLength => {
+      const result = parseLogin({ ...emailCode, codeLength });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues.some(i => i.path.join('.') === 'login.codeLength')).toBe(true);
+    });
+
+    it('refuses a literal email in place of the variable name', () => {
+      const result = parseLogin({ ...emailCode, emailEnv: 'demo@acme.example' });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues.some(i => i.path.join('.') === 'login.emailEnv')).toBe(true);
+    });
+
+    it('refuses unknown keys on the login and the mailbox, and an unknown mailbox kind', () => {
+      expect(parseLogin({ ...emailCode, codePattern: '\\d+' }).success).toBe(false);
+      expect(parseLogin({ ...emailCode, mailbox: { ...emailCode.mailbox, token: 'x' } }).success).toBe(false);
+      expect(parseLogin({ ...emailCode, mailbox: { kind: 'imap', url: 'http://localhost:8025' } }).success).toBe(false);
+    });
+
+    it('refuses a login path off the origin', () => {
+      expect(parseLogin({ ...emailCode, path: '//evil.example.com/login' }).success).toBe(false);
+    });
+  });
 });

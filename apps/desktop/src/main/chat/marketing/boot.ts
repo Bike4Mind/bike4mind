@@ -9,10 +9,10 @@ const POLL_INTERVAL_MS = 1000;
 const PROBE_TIMEOUT_MS = 5000;
 const TAIL_LINES = 40;
 const TAIL_CHARS = 16_000;
-const LOGIN_SNAPSHOT_CHARS = 20_000;
+export const LOGIN_SNAPSHOT_CHARS = 20_000;
 /** How long the submitted sign-in gets to navigate away, in ms. */
-const LOGIN_SETTLE_MS = 15_000;
-const USER_INPUT_TYPES = new Set(['email', 'text']);
+export const LOGIN_SETTLE_MS = 15_000;
+export const USER_INPUT_TYPES = new Set(['email', 'text']);
 
 /** Runs one approved command to completion in `cwd`; rejects when it fails or `signal` aborts. */
 export type RunCommand = (command: string, cwd: string, signal: AbortSignal) => Promise<void>;
@@ -49,7 +49,7 @@ export function resolveOnAppOrigin(appUrl: string, path: string): string {
   return target.href;
 }
 
-function delay(ms: number, signal: AbortSignal): Promise<void> {
+export function delay(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {
     const done = () => {
       clearTimeout(timer);
@@ -181,7 +181,7 @@ export interface FormLoginInput {
   password: string;
 }
 
-function sameOrigin(left: string, right: string): boolean {
+export function sameOrigin(left: string, right: string): boolean {
   try {
     return new URL(left).origin === new URL(right).origin;
   } catch {

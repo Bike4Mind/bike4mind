@@ -9,6 +9,7 @@ import { bootProductApp, performFormLogin } from './boot';
 import { MAX_BOOTS_PER_RUN, MAX_CAPTURES_PER_RUN, MAX_RENDERS_PER_RUN, MAX_VOICE_CALLS_PER_RUN } from './caps';
 import { listCandidates } from './candidates';
 import { captureScreens } from './capture';
+import { performEmailCodeLogin } from './emailCodeLogin';
 import type { MarketingGrant, MarketingServices } from './grant';
 import { TEST_APP_URL, testBrand, testGrant } from './grantFixture.testHelper';
 import { MarketingStore, marketingStatePath } from './MarketingStore';
@@ -21,6 +22,10 @@ vi.mock('./boot', async importOriginal => ({
   ...(await importOriginal<typeof import('./boot')>()),
   bootProductApp: vi.fn(),
   performFormLogin: vi.fn(),
+}));
+vi.mock('./emailCodeLogin', async importOriginal => ({
+  ...(await importOriginal<typeof import('./emailCodeLogin')>()),
+  performEmailCodeLogin: vi.fn(),
 }));
 vi.mock('./candidates', async importOriginal => ({
   ...(await importOriginal<typeof import('./candidates')>()),
@@ -261,6 +266,57 @@ describe('marketing tools', () => {
       await expect(run('marketing_boot_app', {})).rejects.toThrow(/APP_PASSWORD/);
       expect(vi.mocked(performFormLogin)).not.toHaveBeenCalled();
       expect(background.kill).toHaveBeenCalledWith('proc-1', 'session-1');
+    });
+
+    describe('email-code login', () => {
+      const EMAIL = 'demo@acme-notes.test';
+      const emailCodeLogin = {
+        kind: 'email-code' as const,
+        path: '/login',
+        emailEnv: 'APP_EMAIL',
+        codeLength: 6,
+        mailbox: { kind: 'mailpit' as const, url: 'http://localhost:8025' },
+      };
+
+      beforeEach(() => {
+        grant.brand = testBrand({ run: { start: 'pnpm dev', url: TEST_APP_URL }, login: emailCodeLogin });
+        services.readEnv = vi.fn(async () => ({ APP_EMAIL: EMAIL }));
+        vi.mocked(bootProductApp).mockResolvedValue({ processId: 'proc-1', url: TEST_APP_URL });
+        vi.mocked(performEmailCodeLogin).mockReset();
+      });
+
+      it('signs in with the email from the project env and never returns it', async () => {
+        const text = await run('marketing_boot_app', {});
+
+        expect(services.readEnv).toHaveBeenCalledWith(root, ['APP_EMAIL']);
+        expect(vi.mocked(performEmailCodeLogin)).toHaveBeenCalledWith(
+          page,
+          expect.objectContaining({ appUrl: TEST_APP_URL, path: '/login', email: EMAIL, codeLength: 6 })
+        );
+        expect(vi.mocked(performFormLogin)).not.toHaveBeenCalled();
+        expect(text).toContain('signed in');
+        expect(text).not.toContain(EMAIL);
+      });
+
+      it('stops the app and redacts the email when sign-in fails', async () => {
+        vi.mocked(performEmailCodeLogin).mockRejectedValue(new Error(`Login failed for ${EMAIL}`));
+
+        const message = await run('marketing_boot_app', {}).catch((error: Error) => error.message);
+
+        expect(message).toMatch(/Login failed/);
+        expect(message).not.toContain(EMAIL);
+        expect(background.kill).toHaveBeenCalledWith('proc-1', 'session-1');
+      });
+
+      it('refuses sign-in when the email variable is missing, naming only the variable', async () => {
+        services.readEnv = vi.fn(async () => ({}));
+
+        await expect(run('marketing_boot_app', {})).rejects.toThrow(
+          'Sign-in is set up but APP_EMAIL is not set in .env or .env.local.'
+        );
+        expect(vi.mocked(performEmailCodeLogin)).not.toHaveBeenCalled();
+        expect(background.kill).toHaveBeenCalledWith('proc-1', 'session-1');
+      });
     });
 
     it('does not boot a second app while one is running, and stops at MAX_BOOTS_PER_RUN attempts', async () => {

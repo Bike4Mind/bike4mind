@@ -55,13 +55,35 @@ const localUrlSchema = z
   .url()
   .refine(isLocalBrandUrl, 'run.url must be a local URL (localhost, 127.0.0.1, [::1] or *.localhost)');
 
+export const PRODUCT_LOGIN_CODE_LENGTH_MIN = 4;
+export const PRODUCT_LOGIN_CODE_LENGTH_MAX = 8;
+
+const envVarNameSchema = z.string().regex(ENV_VAR_NAME, 'Name an environment variable, not a literal value');
+
+// Only a local mail catcher: the sign-in code is read from the developer's own machine, never a hosted inbox.
+const mailboxSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('mailpit'),
+    url: z
+      .url({ protocol: /^https?$/ })
+      .refine(isLocalBrandUrl, 'mailbox.url must be a local URL (localhost, 127.0.0.1, [::1] or *.localhost)'),
+  }),
+]);
+
 const loginSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('none') }),
   z.strictObject({
     kind: z.literal('form'),
     path: sameOriginPathSchema,
-    userEnv: z.string().regex(ENV_VAR_NAME, 'Name an environment variable, not a literal value'),
-    passwordEnv: z.string().regex(ENV_VAR_NAME, 'Name an environment variable, not a literal value'),
+    userEnv: envVarNameSchema,
+    passwordEnv: envVarNameSchema,
+  }),
+  z.strictObject({
+    kind: z.literal('email-code'),
+    path: sameOriginPathSchema,
+    emailEnv: envVarNameSchema,
+    codeLength: z.number().int().min(PRODUCT_LOGIN_CODE_LENGTH_MIN).max(PRODUCT_LOGIN_CODE_LENGTH_MAX).default(6),
+    mailbox: mailboxSchema,
   }),
 ]);
 
@@ -110,3 +132,4 @@ export const ProductBrandFrontmatterSchema = z.strictObject({
 });
 
 export type ProductBrandFrontmatter = z.infer<typeof ProductBrandFrontmatterSchema>;
+export type ProductLoginMailbox = z.infer<typeof mailboxSchema>;

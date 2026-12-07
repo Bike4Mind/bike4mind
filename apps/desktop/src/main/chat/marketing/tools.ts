@@ -16,7 +16,9 @@ import {
 } from './caps';
 import { clampMaxCommits, listCandidates } from './candidates';
 import { captureScreens, type CaptureAspect } from './capture';
+import { performEmailCodeLogin } from './emailCodeLogin';
 import type { MarketingGrant, MarketingRunCounters, MarketingToolContext, MarketingToolName } from './grant';
+import { createMailpitClient } from './mailbox';
 import { renderCut } from './render';
 import { decideCursor, saveDraft, type DraftInput } from './saveDraft';
 import { synthesizeVoice } from './voice';
@@ -229,26 +231,57 @@ async function stopApp(context: ToolContext, grant: MarketingGrant, processId: s
   }
 }
 
-/** Signs in through the app's form; the credential values never reach the result or an error. */
+type BrandLogin = MarketingGrant['brand']['login'];
+
+function missingEnvError(names: readonly string[], env: Record<string, string | undefined>): MarketingToolError | null {
+  const missing = names.filter(name => !env[name]);
+  if (missing.length === 0) return null;
+  return new MarketingToolError(`Sign-in is set up but ${missing.join(' and ')} is not set in .env or .env.local.`);
+}
+
+/** The env var names a login reads; their values are the secrets kept out of results and errors. */
+function loginEnvNames(login: Exclude<BrandLogin, { kind: 'none' }>): string[] {
+  return login.kind === 'form' ? [login.userEnv, login.passwordEnv] : [login.emailEnv];
+}
+
+async function performLogin(
+  page: BrowserPage,
+  login: Exclude<BrandLogin, { kind: 'none' }>,
+  env: Record<string, string | undefined>,
+  appUrl: string,
+  signal: AbortSignal
+): Promise<void> {
+  if (login.kind === 'form') {
+    await performFormLogin(page, {
+      appUrl,
+      path: login.path,
+      user: env[login.userEnv] ?? '',
+      password: env[login.passwordEnv] ?? '',
+    });
+    return;
+  }
+  await performEmailCodeLogin(page, {
+    appUrl,
+    path: login.path,
+    email: env[login.emailEnv] ?? '',
+    codeLength: login.codeLength,
+    mailbox: createMailpitClient(login.mailbox.url),
+    signal,
+  });
+}
+
+/** Signs in as the brand file's login says; the credential values never reach the result or an error. */
 async function signIn(marketing: MarketingToolContext, context: ToolContext, processId: string): Promise<boolean> {
   const { grant } = marketing;
   const login = grant.brand.login;
-  if (login.kind !== 'form') return false;
-  const env = await marketing.readEnv(grant.root, [login.userEnv, login.passwordEnv]);
-  const user = env[login.userEnv];
-  const password = env[login.passwordEnv];
-  const secrets = [user, password].filter((value): value is string => !!value);
+  if (login.kind === 'none') return false;
+  const names = loginEnvNames(login);
+  const env = await marketing.readEnv(grant.root, names);
+  const secrets = names.map(name => env[name]).filter((value): value is string => !!value);
   try {
-    const missing = [login.userEnv, login.passwordEnv].filter(name => !env[name]);
-    if (missing.length > 0) {
-      throw new MarketingToolError(`Sign-in is set up but ${missing.join(' and ')} is not set in .env or .env.local.`);
-    }
-    await performFormLogin(await requirePage(context), {
-      appUrl: grant.brand.run.url,
-      path: login.path,
-      user: user ?? '',
-      password: password ?? '',
-    });
+    const missing = missingEnvError(names, env);
+    if (missing) throw missing;
+    await performLogin(await requirePage(context), login, env, grant.brand.run.url, context.signal);
     return true;
   } catch (error) {
     await stopApp(context, grant, processId);
