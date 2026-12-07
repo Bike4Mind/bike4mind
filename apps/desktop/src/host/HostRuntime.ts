@@ -282,7 +282,7 @@ export class HostRuntime {
     this.foreground = new ForegroundCommandRegistry();
 
     const agentPullRequests: ChatServiceDeps['pullRequests'] = pullRequests && {
-      bindForAgent: (sessionId, target) => pullRequests().bindForAgent(sessionId, target),
+      bindForAgent: (sessionId, target, role) => pullRequests().bindForAgent(sessionId, target, role),
       dismiss: sessionId => pullRequests().dismiss(sessionId),
     };
 

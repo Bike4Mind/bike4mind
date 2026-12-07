@@ -13,7 +13,7 @@ import type { McpToolHints } from '@bike4mind/mcp';
 import type { BrowserSnapshot } from '@shared/browserPage';
 import type { McpServerState, McpServersState } from '@shared/mcp';
 import type { LoopResult, LoopStart, LoopState } from '@shared/loop';
-import type { PrActionResult, PrBindOutcome } from '@shared/pullRequest';
+import type { PrActionResult, PrBindOutcome, PrRole } from '@shared/pullRequest';
 import type {
   ChatApprovalOption,
   ChatArtifact,
@@ -529,7 +529,7 @@ export interface LoopContext {
 
 /** One session's PR binding, as set_session_pull_request may change it. See PrMonitor. */
 export interface PullRequestContext {
-  bind(target: string): Promise<PrBindOutcome>;
+  bind(target: string, role?: PrRole): Promise<PrBindOutcome>;
   clear(): Promise<PrActionResult>;
 }
 

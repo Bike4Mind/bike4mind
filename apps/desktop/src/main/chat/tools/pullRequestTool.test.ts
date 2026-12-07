@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { PrSummaryEvent } from '@shared/pullRequest';
+import type { PrRole, PrSummaryEvent } from '@shared/pullRequest';
 import { REF, TrackedMonitor, collector, fakeGithub, quietLogger, tempStore } from '../../pr/prTestSupport';
 import { setSessionPullRequest } from './pullRequestTool';
 import { findTool, toolsForRequest } from './registry';
@@ -35,7 +35,7 @@ function setup(code = true) {
     signal: new AbortController().signal,
     sessionId: SESSION,
     pullRequests: {
-      bind: (target: string) => monitor.bindForAgent(SESSION, target),
+      bind: (target: string, role?: PrRole) => monitor.bindForAgent(SESSION, target, role),
       clear: () => monitor.dismiss(SESSION),
     },
     report: { label: (text: string) => labels.push(text) },
@@ -61,6 +61,31 @@ describe('set_session_pull_request', () => {
       },
     ]);
     expect(fake.calls).toEqual(['snapshot']);
+    monitor.dispose();
+  });
+
+  it('changes a status binding to a pinned reviewer binding without carrying author automation over', async () => {
+    const { store, out, pushed, monitor, run } = setup();
+    await store.set(SESSION, { ...REF, source: 'agent', role: 'author', boundAt: '', autoFix: true });
+
+    await expect(run({ pull_request: REF.url, role: 'reviewer' })).resolves.toContain('tracking its review');
+    await monitor.idle();
+
+    expect(await store.get(SESSION)).toMatchObject({ number: REF.number, role: 'reviewer', source: 'agent' });
+    expect((await store.get(SESSION))?.autoFix).toBeUndefined();
+    expect(out.last()?.binding?.role).toBe('reviewer');
+    expect(pushed.at(-1)?.summary).toMatchObject({ reviewing: true });
+    monitor.dispose();
+  });
+
+  it('protects armed auto-merge when changing the role on the same PR', async () => {
+    const { store, monitor, run } = setup();
+    await store.set(SESSION, { ...REF, source: 'agent', role: 'author', boundAt: '', autoMerge: true });
+
+    await expect(run({ pull_request: REF.url, role: 'reviewer' })).rejects.toThrow(
+      'Turn off auto-merge on #611 before changing its role.'
+    );
+    expect((await store.get(SESSION))?.role).toBe('author');
     monitor.dispose();
   });
 
