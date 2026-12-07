@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes';
-import { InviteType, IFabFileDocument, ISessionDocument, MAX_BULK_ITEMS } from '@bike4mind/common';
+import { InviteType, IFabFileDocument, ISessionDocument, MAX_BULK_ITEMS, Permission } from '@bike4mind/common';
 import {
   MAX_EMAIL_MESSAGE_LENGTH,
   MAX_EMAIL_RECIPIENTS,
@@ -26,6 +26,8 @@ const mocks = vi.hoisted(() => ({
   shareDocumentOptions: null as { onError?: (error: unknown) => void } | null,
   shareData: undefined as { link: string } | undefined,
   cancelInvite: vi.fn(),
+  setMemberPermissions: vi.fn(),
+  getSession: vi.fn(),
   confirm: vi.fn(),
   apiPost: vi.fn(),
   apiGet: vi.fn(),
@@ -47,6 +49,7 @@ vi.mock('@client/app/hooks/data/invites', () => ({
 }));
 vi.mock('@client/app/hooks/data/user', () => ({
   useUserRevokeSharing: () => ({ mutate: vi.fn() }),
+  useSetSessionMemberPermissions: () => ({ mutate: mocks.setMemberPermissions, isPending: false }),
   useGetUser: (id: string) => ({ data: mocks.getUser(id), isFetching: false }),
   userQueryKey: (id: string) => ['users', id],
 }));
@@ -63,6 +66,7 @@ vi.mock('@client/app/contexts/ApiContext', () => ({
   api: { post: mocks.apiPost, get: mocks.apiGet },
 }));
 vi.mock('sonner', () => ({ toast: mocks.toast }));
+vi.mock('@client/app/utils/sessionsAPICalls', () => ({ getSessionByIdFromServer: mocks.getSession }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const createQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -109,6 +113,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.mutateAsync.mockResolvedValue({});
   mocks.apiGet.mockResolvedValue({ data: { policy: null } });
+  mocks.getSession.mockRejectedValue(new Error('not stubbed'));
   mocks.shareData = undefined;
   mocks.currentUser = { id: 'u1', email: 'me@test.com', username: 'me' };
 });
@@ -629,5 +634,76 @@ describe('ShareModal - Email tab', () => {
     expect(screen.getByTestId('share-modal-email-message-count')).toHaveTextContent(`0/${MAX_EMAIL_MESSAGE_LENGTH}`);
     await user.type(screen.getByTestId('share-modal-email-message-input'), 'hello');
     expect(screen.getByTestId('share-modal-email-message-count')).toHaveTextContent(`5/${MAX_EMAIL_MESSAGE_LENGTH}`);
+  });
+});
+
+describe('ShareModal - member roles', () => {
+  const linkJoiner = { userId: 'u2', permissions: [Permission.read, Permission.share] };
+
+  const renderNotebook = (ownerId = 'u1') =>
+    render(
+      <TestWrapper>
+        <ShareDocumentModal
+          id="notebook-1"
+          name="My Notebook"
+          type={InviteType.Session}
+          ownerId={ownerId}
+          users={[linkJoiner]}
+          open
+          onClose={vi.fn()}
+        />
+      </TestWrapper>
+    );
+
+  beforeEach(() => {
+    mocks.getUser.mockReturnValue({ id: 'u2', username: 'recipient-b' });
+  });
+
+  it('shows the owner each member on the link tab, starting a link join at view', () => {
+    renderNotebook();
+
+    expect(screen.getByTestId('share-modal-recipient-chip')).toHaveTextContent('recipient-b');
+    expect(screen.getByTestId('share-modal-member-role-select')).toHaveTextContent('Can view');
+  });
+
+  it("grants edit by adding update to the member's permissions", async () => {
+    mocks.setMemberPermissions.mockImplementation((_vars, options) => options.onSuccess());
+    renderNotebook();
+    const user = setupUser();
+
+    await user.click(screen.getByTestId('share-modal-member-role-select'));
+    await user.click(await screen.findByTestId('share-modal-member-role-edit'));
+
+    expect(mocks.setMemberPermissions).toHaveBeenCalledWith(
+      { sessionId: 'notebook-1', userId: 'u2', permissions: [Permission.read, Permission.share, Permission.update] },
+      expect.any(Object)
+    );
+    expect(screen.getByTestId('share-modal-member-role-select')).toHaveTextContent('Can edit');
+  });
+
+  it('re-reads the members on open, so a link join after the list loaded shows up', async () => {
+    mocks.getSession.mockResolvedValue({ id: 'notebook-1', users: [linkJoiner] });
+    render(
+      <TestWrapper>
+        <ShareDocumentModal
+          id="notebook-1"
+          name="My Notebook"
+          type={InviteType.Session}
+          ownerId="u1"
+          users={[]}
+          open
+          onClose={vi.fn()}
+        />
+      </TestWrapper>
+    );
+
+    expect(await screen.findByTestId('share-modal-member-role-select')).toHaveTextContent('Can view');
+    expect(mocks.getSession).toHaveBeenCalledWith('notebook-1');
+  });
+
+  it('gives a sharee who is not the owner no role control', () => {
+    renderNotebook('someone-else');
+
+    expect(screen.queryByTestId('share-modal-member-role-select')).not.toBeInTheDocument();
   });
 });
