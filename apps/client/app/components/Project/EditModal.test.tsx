@@ -65,6 +65,7 @@ describe('ProjectEditModal long description layout', () => {
     );
     const form = screen.getByTestId('project-edit-modal-form');
     expect(getComputedStyle(form).overflowY).toBe('auto');
+    expect(getComputedStyle(form.parentElement!).minHeight).toBe('0px');
     expect(form).toContainElement(screen.getByTestId('description-textarea'));
     expect(form).not.toContainElement(screen.getByRole('button', { name: 'Cancel' }));
     expect(form).not.toContainElement(screen.getByTestId('update-project-btn'));

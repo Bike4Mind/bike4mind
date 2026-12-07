@@ -126,6 +126,8 @@ describe('ProjectCreateModal long description layout', () => {
     openDialog();
     const fields = screen.getByTestId('create-project-form-fields');
     expect(getComputedStyle(fields).overflowY).toBe('auto');
+    expect(getComputedStyle(fields.parentElement!).minHeight).toBe('0px');
+    expect(getComputedStyle(fields.closest('form')!).minHeight).toBe('0px');
     expect(fields).toContainElement(screen.getByTestId('description-textarea'));
     expect(fields).not.toContainElement(screen.getByRole('button', { name: 'Cancel' }));
     expect(fields).not.toContainElement(screen.getByTestId('create-project-submit-btn'));

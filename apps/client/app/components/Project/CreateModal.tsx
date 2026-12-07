@@ -117,8 +117,7 @@ const ProjectCreateModal = ({ label, testId = 'new-project-btn' }: { label?: str
         disableRestoreFocus
       >
         <ModalDialog data-testid="create-project-modal-dialog">
-          {/* minHeight 0 down the chain lets only the fields box scroll, so a long description
-              cannot push the title and action buttons out of the dialog's max height. */}
+          {/* minHeight 0 down the chain so only the fields box scrolls and the buttons stay in view. */}
           <form
             noValidate
             onSubmit={handleSubmit(handleCreate)}
