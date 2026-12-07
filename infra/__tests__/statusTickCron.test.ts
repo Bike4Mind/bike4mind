@@ -97,15 +97,23 @@ describe('statusTick cron', () => {
     expect(block).toMatch(/STATUS_DOCS_MARKER:\s*process\.env\.STATUS_DOCS_MARKER \|\| ''/);
   });
 
-  it('grants the tick only metric publishing in its own namespace and object writes under the snapshot prefix', () => {
+  it('grants the tick metric publishing, snapshot writes and only break-glass reads', () => {
     const tick = ACCESS.slice(ACCESS.indexOf('tick: ['));
-    expect(tick.match(/actions:/g)).toHaveLength(2);
+    expect(tick.match(/actions:/g)).toHaveLength(6);
     expect(tick).toMatch(/actions:\s*\['s3:PutObject', 's3:DeleteObject'\]/);
     expect(tick).toContain('/data/v1/*');
     expect(tick).toMatch(/actions:\s*\['cloudwatch:PutMetricData'\]/);
     expect(tick).toMatch(/resources:\s*\['\*'\]/);
     expect(tick).toMatch(/variable:\s*'cloudwatch:namespace',\s*values:\s*\[STATUS_PAGE_NAMESPACE\]/);
-    expect(ACCESS).not.toMatch(/s3:(Get|List)/);
+    expect(tick).toMatch(/effect: 'deny' as const,\s*actions:\s*\['s3:PutObject', 's3:DeleteObject'\]/);
+    const reads = [...tick.matchAll(/actions:\s*\['s3:(?:Get|List)\w+'\],\s*resources:\s*\[([^\]]*)\]/g)];
+    expect(reads).toHaveLength(3);
+    for (const [, resources] of reads)
+      expect(resources).toMatch(/breakglass\.json`|breakglass\/journal\/\*`|STATUS_PRIVATE_BUCKET\}`/);
+  });
+
+  it('loads the break-glass operator group from the cron module', () => {
+    expect(read('cron.ts')).toContain("import './statusBreakGlassOperators';");
   });
 
   it('is loaded by the cron module and the admin DLQ logs policy, and registered with the DLQ surfaces', () => {
