@@ -2,8 +2,8 @@
  * Write-side fab-file hooks: create/upload, delete (single, bulk, all), chunk, clone,
  * rename, update, download, and presigned-url minting. The delete paths,
  * useCreateFabFileWithUpload, and useUpdateFabFile also invalidate the cross-domain
- * ['file-tags'] key (owned by tag.ts - per-tag counts derive from files). useDeleteFile and
- * useBulkDeleteFiles also invalidate studioImageJobKeys.all, since the Studio list drops jobs whose file is gone.
+ * ['file-tags'] key (owned by tag.ts - per-tag counts derive from files). The delete hooks
+ * also invalidate studioImageJobKeys.all, since the Studio list drops jobs whose file is gone.
  */
 import {
   CreateFabFileRequestInputType,
@@ -46,6 +46,7 @@ export function useDeleteAllFiles(options: { onSuccess?: () => void } = {}) {
       // Deleting all files zeroes every tag's file count - invalidate so the tag browser
       // doesn't keep showing stale counts (matches useDeleteFile/useBulkDeleteFiles below).
       queryClient.invalidateQueries({ queryKey: ['file-tags'] });
+      queryClient.invalidateQueries({ queryKey: studioImageJobKeys.all });
       // The composer's pending-attachment chips are a denormalized Zustand snapshot, not
       // backed by the fabFiles query cache, so invalidation above doesn't reach them - clear
       // them explicitly or they keep rendering chips for now-deleted files (see #1279).

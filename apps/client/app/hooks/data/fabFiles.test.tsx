@@ -181,6 +181,7 @@ describe('useDeleteAllFiles', () => {
 
     const keys = invalidate.mock.calls.map(call => JSON.stringify((call[0] as { queryKey: unknown[] })?.queryKey));
     expect(keys).toContain(JSON.stringify(['file-tags']));
+    expect(keys).toContain(JSON.stringify(['studioImageJobs']));
   });
 });
 

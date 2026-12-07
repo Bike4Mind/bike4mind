@@ -67,6 +67,29 @@ describe('StudioGallery takes variant', () => {
   });
 });
 
+describe('StudioGallery empty page with more to load', () => {
+  it('pages on by itself instead of showing the empty state', () => {
+    const galleryQuery = query({ hasNextPage: true });
+    renderGallery('takes', galleryQuery);
+    expect(screen.queryByTestId('gallery-empty')).not.toBeInTheDocument();
+    expect(screen.getByTestId('gallery-load-more-btn')).toBeInTheDocument();
+    expect(galleryQuery.fetchNextPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not keep fetching after a failed page', () => {
+    const galleryQuery = query({ hasNextPage: true, isFetchNextPageError: true });
+    renderGallery('takes', galleryQuery);
+    expect(galleryQuery.fetchNextPage).not.toHaveBeenCalled();
+    expect(screen.getByTestId('gallery-load-more-error')).toBeInTheDocument();
+  });
+
+  it('does not fetch when items are already showing', () => {
+    const galleryQuery = query({ data: { pages: [{ data: [{ id: 'a' }] }] }, hasNextPage: true });
+    renderGallery('takes', galleryQuery);
+    expect(galleryQuery.fetchNextPage).not.toHaveBeenCalled();
+  });
+});
+
 describe('StudioGallery cards variant', () => {
   it('keeps the stock loading spinner and plain empty text', () => {
     const { unmount } = renderGallery('cards', query({ data: undefined, isPending: true }));

@@ -124,7 +124,7 @@ const ImageJobPreview = ({ fileId, prompt, cutout }: { fileId: string; prompt: s
       </span>
     );
   }
-  // The list refetch after a delete normally removes the card first; this covers the gap and deletes made elsewhere.
+  // A card mounted after its file was deleted elsewhere; otherwise the list refetch after a delete drops the card.
   if (isAxiosError(file.error) && file.error.response?.status === 404) {
     return <PreviewMessage testId="image-job-image-deleted">This image was deleted.</PreviewMessage>;
   }

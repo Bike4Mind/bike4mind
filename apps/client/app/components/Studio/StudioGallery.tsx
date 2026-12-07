@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useEffect, type ReactNode } from 'react';
 import { Box, Button, CircularProgress, Stack, Typography } from '@mui/joy';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import PhotoLibraryOutlinedIcon from '@mui/icons-material/PhotoLibraryOutlined';
@@ -48,6 +48,13 @@ const StudioGallery = <TItem extends { id: string }>({
   const takes = variant === 'takes';
   const emptyMessage = `${noun.charAt(0).toUpperCase() + noun.slice(1)} you generate will appear here.`;
 
+  // A server can filter out every row of a page (e.g. image jobs whose file was deleted) and still return a cursor;
+  // page on by itself until something shows or the list ends, so the user is never told they have nothing.
+  const loadedNothing = !!data && data.pages.every(page => page.data.length === 0);
+  useEffect(() => {
+    if (loadedNothing && hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage();
+  }, [loadedNothing, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
+
   if (isPending) {
     return takes ? (
       <StudioTakesLoading testId={`${testId}-loading`} label={`Loading your ${noun}`} />
@@ -72,7 +79,7 @@ const StudioGallery = <TItem extends { id: string }>({
 
   // An item created after page 1 was fetched shifts the later pages, so a later page can repeat a row.
   const items = [...new Map(data.pages.flatMap(page => page.data).map(item => [item.id, item] as const)).values()];
-  if (items.length === 0) {
+  if (items.length === 0 && !hasNextPage) {
     return takes ? (
       <StudioTakesMessage icon={<PhotoLibraryOutlinedIcon />} testId={`${testId}-empty`}>
         {emptyMessage}

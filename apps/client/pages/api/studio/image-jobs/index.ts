@@ -80,10 +80,8 @@ const handler = baseApi({ auth: 'jwtOnly' })
       // Deleting a file leaves its job behind, and its card could only show a dead image. next_cursor comes
       // from the unfiltered rows, so a page can come back short and paging still works.
       const fileIds = jobs.flatMap(job => job.payload.output?.fileId || []);
-      const existing = fileIds.length ? new Set(await fabFileRepository.findExistingIdsByIds(fileIds)) : null;
-      const visible = existing
-        ? jobs.filter(job => !job.payload.output?.fileId || existing.has(job.payload.output.fileId))
-        : jobs;
+      const existing = new Set(fileIds.length ? await fabFileRepository.findExistingIdsByIds(fileIds) : []);
+      const visible = jobs.filter(job => !job.payload.output?.fileId || existing.has(job.payload.output.fileId));
       return res.json({ data: visible.map(toStudioImageJob), next_cursor: nextCursor });
     })
   );
