@@ -60,9 +60,11 @@ import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliati
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
 import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
+import { dataRetentionEnforcementDeadLetter } from './dataRetentionEnforcement';
 import { businessMetricAlertsDLQ } from './businessMetricAlerts';
 import { sideAppHealthAlertsDLQ } from './sideAppHealthAlerts';
 import { statusTickDLQ } from './statusPage';
+import { statusSiteWebEnvironment } from './statusSnapshotAccess';
 import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { dlqAlarmHandlerDlq } from './dlqAlarmHandlerDeadLetter';
 import { mcpHandler } from './mcp';
@@ -202,8 +204,9 @@ import { lambdaVpc } from './vpc';
 import { wafLabelForwarding, wafQueryWebAclArn, wafReadPermissions, wafWebAclArn } from './waf';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
 import { callableFunctionDataForWeb } from './callableFunctionData';
-import { previewSleepForWeb } from './previewSleep';
-import { statusOpsSignalsForWeb } from './statusOpsSignals';
+import { previewSleepForWeb, previewSleepTargetsLink } from './previewSleep';
+import { statusEcsServicesLink, statusOpsSignalsForWeb } from './statusOpsSignals';
+import { checkLambdaEnvironmentSize, withoutEmptyValues } from './lambdaEnvironmentSize';
 import { callableFunctionSourceFetchForWeb } from './callableFunctionSourceFetch';
 import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
 import { openNextBuildCommand } from '../scripts/opennext-build-command.mjs';
@@ -316,6 +319,9 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       ...(accountDeletionSweepDeadLetter && { 'account-deletion-sweep': accountDeletionSweepDeadLetter.queue.url }),
       ...(dlqTriageSweepDeadLetter && { 'dlq-triage-sweep': dlqTriageSweepDeadLetter.queue.url }),
       ...(organizationRetentionDeadLetter && { 'organization-retention': organizationRetentionDeadLetter.queue.url }),
+      ...(dataRetentionEnforcementDeadLetter && {
+        'data-retention-enforcement': dataRetentionEnforcementDeadLetter.queue.url,
+      }),
       ...(businessMetricAlertsDLQ && { 'business-metric-alerts': businessMetricAlertsDLQ.url }),
       ...(sideAppHealthAlertsDLQ && { 'side-app-health-alerts': sideAppHealthAlertsDLQ.url }),
       ...(statusTickDLQ && { 'status-tick': statusTickDLQ.url }),
@@ -431,6 +437,9 @@ export const web = new sst.aws.Nextjs(
       ...allSecrets,
       websocketApi,
       historyImportBucket,
+      // JSON lists kept out of the 4 KB-capped environment (infra/lambdaEnvironmentSize.ts).
+      previewSleepTargetsLink,
+      statusEcsServicesLink,
       // Linked so the frontend can resolve Resource.ChatCompletion.url to POST quests.
       chatCompletion,
       imageProcessor,
@@ -642,7 +651,6 @@ export const web = new sst.aws.Nextjs(
       ...mailBodyEnvironment(appFilesBucket),
       ...callableFunctionDataForWeb.environment,
       ...previewSleepForWeb.environment,
-      ...statusOpsSignalsForWeb.environment,
       ...callableFunctionSourceFetchForWeb.environment,
       ...callableFunctionRuntimeForCallers.environment,
       ...DEFAULT_LAMBDA_ENVIRONMENT,
@@ -707,6 +715,7 @@ export const web = new sst.aws.Nextjs(
       // fallback (issue #9310). Empty == client renders without a product name / external links.
       NEXT_PUBLIC_APP_NAME: process.env.APP_NAME || '',
       NEXT_PUBLIC_WEBSITE_URL: process.env.WEBSITE_URL || '',
+      ...statusSiteWebEnvironment,
       // The origin THIS app is served at, read at build time by app/robots.ts and
       // app/sitemap.ts. Distinct from WEBSITE_URL (the marketing site) and from APP_URL
       // above, which resolves at deploy time and so cannot reach a force-static build.
@@ -792,6 +801,23 @@ export const web = new sst.aws.Nextjs(
         }
         // SST defaults the server log group to 1 month; bound it explicitly to limit retained request logs.
         args.logging = { retention: '1 week' };
+        // The `environment` above also feeds `next build`, which inlines NEXT_PUBLIC_* values, so only the
+        // Lambda drops the empty ones: every runtime reader treats an empty variable and an unset one alike,
+        // and each dropped key is bytes back under the 4 KB environment limit.
+        args.environment = $output(args.environment ?? {}).apply(withoutEmptyValues);
+        // Sizes the Lambda's input environment, SST's own variables included, so an oversized one fails here
+        // with the largest variables named, before AWS rejects the update with a bare byte count.
+        args.transform = {
+          ...args.transform,
+          function: fnArgs => {
+            fnArgs.environment = $output(fnArgs.environment ?? {}).apply(environment => {
+              const verdict = checkLambdaEnvironmentSize('frontend server', environment.variables ?? {});
+              if (verdict.status === 'over-limit') throw new Error(verdict.message);
+              if (verdict.status === 'near-limit') console.warn(`::warning::${verdict.message}`);
+              return environment;
+            });
+          },
+        };
         // Loads the OpenNext bundle during Lambda init, ahead of the warmer's early return. Skipped in
         // `sst dev`, where this transform also shapes SST's placeholder dev server, which has no index.mjs.
         if (!$dev) {

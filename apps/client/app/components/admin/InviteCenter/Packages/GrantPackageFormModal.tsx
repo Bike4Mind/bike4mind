@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 import {
   isGrantPackageExpired,
   requiresGrantReason,
+  sanitizeLandingPath,
   updateRequiresGrantReason,
   type GrantPackageReasonPolicy,
   type IGrantPackageDocument,
@@ -56,6 +57,8 @@ type Draft = {
   active: boolean;
   /** YYYY-MM-DD from the date input; empty means the package never expires. */
   expiresOn: string;
+  /** Where invitees land after first sign-in; empty keeps the default. */
+  landingPath: string;
 };
 
 const expiryDay = (pkg: IGrantPackageDocument | null): string => dayOf(pkg?.expiresAt);
@@ -67,6 +70,7 @@ const toDraft = (pkg: IGrantPackageDocument | null): Draft => ({
   dailyCap: pkg?.dailyCap != null ? String(pkg.dailyCap) : '',
   active: pkg?.active ?? true,
   expiresOn: expiryDay(pkg),
+  landingPath: pkg?.landingPath ?? '',
 });
 
 const WHOLE = /^\d+$/;
@@ -98,8 +102,15 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
     !expiryChanged && current?.expiresAt ? new Date(current.expiresAt) : expiresAtFromDay(draft.expiresOn);
   const expiryInvalid =
     expiresAt !== null && (Number.isNaN(expiresAt.getTime()) || (!current && isGrantPackageExpired({ expiresAt })));
+  const landingText = draft.landingPath.trim();
+  const landingInvalid = landingText !== '' && sanitizeLandingPath(landingText) === null;
   const valid =
-    draft.name.trim() !== '' && credits !== null && totalCap !== 'invalid' && dailyCap !== 'invalid' && !expiryInvalid;
+    draft.name.trim() !== '' &&
+    credits !== null &&
+    totalCap !== 'invalid' &&
+    dailyCap !== 'invalid' &&
+    !expiryInvalid &&
+    !landingInvalid;
 
   const reasonRequired =
     valid &&
@@ -118,6 +129,7 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
         totalCap,
         dailyCap,
         active: draft.active,
+        landingPath: landingText === '' ? null : landingText,
         ...(expiryChanged ? { expiresAt } : {}),
         ...(reasonRequired ? { reason: composeAdminReason(reason) } : {}),
       };
@@ -170,7 +182,7 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
   });
 
   const blocked = !valid
-    ? 'Fill in a name, credits, valid caps and a future expiry date.'
+    ? 'Fill in a name, credits, valid caps, a future expiry date and a landing path that starts with a single /.'
     : reasonRequired && !isAdminReasonComplete(reason)
       ? ADMIN_REASON_HINT
       : null;
@@ -245,6 +257,18 @@ export function GrantPackageFormModal({ open, onClose, onSaved, editing, reasonP
             />
             <FormHelperText>
               Redeemable through the end of this day (UTC). Without a date the package never expires.
+            </FormHelperText>
+          </FormControl>
+          <FormControl error={landingInvalid}>
+            <FormLabel>Landing path</FormLabel>
+            <Input
+              value={draft.landingPath}
+              placeholder="/new"
+              onChange={e => set({ landingPath: e.target.value })}
+              slotProps={{ input: { 'data-testid': 'grant-package-landing-path-input' } }}
+            />
+            <FormHelperText>
+              Where invitees land after their first sign-in, for example /some/route. Leave empty to keep the default.
             </FormHelperText>
           </FormControl>
           {current && (

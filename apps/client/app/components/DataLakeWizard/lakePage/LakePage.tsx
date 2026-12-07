@@ -175,7 +175,10 @@ export default function LakePage({
         onChange={(_e, value) => onTabChange(value as LakePageTab)}
         sx={{ flex: 1, minHeight: 0, background: 'transparent' }}
       >
-        <TabList data-testid="lake-page-tablist" sx={{ px: { xs: 1, sm: 2 }, overflowX: 'auto', flexWrap: 'nowrap' }}>
+        <TabList
+          data-testid="lake-page-tablist"
+          sx={{ px: { xs: 1, sm: 2 }, overflowX: 'auto', flexWrap: 'nowrap', flexShrink: 0 }}
+        >
           {showDecisions && (
             <Tab value="decisions" data-testid="lake-page-tab-decisions">
               {proposals.data?.length
@@ -195,7 +198,12 @@ export default function LakePage({
         {/* Kept mounted, as in the settings modal: a skipped card holds its decline for a few
             seconds, and an unmount would send it early. */}
         {showDecisions && (
-          <TabPanel value="decisions" keepMounted sx={{ px: { xs: 2, sm: 3 }, overflow: 'auto' }}>
+          <TabPanel
+            value="decisions"
+            keepMounted
+            data-testid="lake-page-panel-decisions"
+            sx={{ px: { xs: 2, sm: 3 }, flex: 1, minHeight: 0, overflow: 'auto' }}
+          >
             <DataLakeProposalsPanel key={lake.id} {...panelProps} />
           </TabPanel>
         )}

@@ -167,6 +167,8 @@ export interface InvokeRemoteMcpCallTool extends InvokeRemoteMcpBase {
   approved?: boolean;
   /** Platform connectors the user switched on, by id. Only a connector named here is reached as a platform one. */
   platformConnectionIds?: readonly string[];
+  /** Refuse a tool the credentialed row does not mark read-only, whatever the organization allows. */
+  requireReadOnly?: boolean;
 }
 
 export type InvokeRemoteMcpRequest = InvokeRemoteMcpListTools | InvokeRemoteMcpCallTool;
@@ -177,6 +179,10 @@ export interface InvokeRemoteMcpOptions {
   context?: CustomMcpContext;
   /** Called with the stored API key the run will use, so a caller can guard its own write against rotation. */
   onApiKeyLoaded?: (valueEnc: string | null) => void;
+  /** Called with the credential header values before each attempt sends them, so a caller can redact them. */
+  onAuthHeaders?: (values: string[]) => void;
+  /** Called with the decrypted connection URL before the call sends it, so a caller can redact it. */
+  onRequestUrl?: (url: string) => void;
 }
 
 function sha256(value: string): string {
@@ -457,6 +463,10 @@ export async function invokeRemoteMcp(
       audit.failure('tool_not_approved');
       throw new ConflictError('This tool has not been reviewed and enabled', { code: 'tool_not_approved' });
     }
+    if (request.requireReadOnly && !isReadOnlyMcpConnectionTool(tool)) {
+      audit.failure('tool_not_read_only');
+      throw new ConflictError('This tool is not marked read-only', { code: 'tool_not_read_only' });
+    }
     if (!isReadOnlyMcpConnectionTool(tool) && context.policies.some(policy => !policy.allowWriteTools)) {
       audit.failure('policy_blocked', { policyVerdict: 'write_tools_not_allowed' });
       throw new CustomMcpPolicyBlockedError(
@@ -497,15 +507,18 @@ export async function invokeRemoteMcp(
     sentAccessTokenEnc = enc ?? null;
   };
   try {
+    const headers = await buildAuthHeaders(connection, context.network, undefined, onIssued);
+    options.onAuthHeaders?.(Object.values(headers));
     const payload: RemoteMcpRunPayload = {
       url: decryptToken(connection.urlEnc) ?? '',
       transport: transportFor(connection, request.action),
-      headers: await buildAuthHeaders(connection, context.network, undefined, onIssued),
+      headers,
       action: request.action,
       ...(request.action === 'callTool' ? { toolName: request.toolName, args } : {}),
       limits: clampLimits(request.limits),
       network: context.network,
     };
+    options.onRequestUrl?.(payload.url);
     // An injected runner is a test seam: on a hosted runtime it must not bypass the fail-closed guard.
     const runner =
       options.runner && (inProcessAllowed() || process.env.NODE_ENV === 'test')
@@ -521,9 +534,9 @@ export async function invokeRemoteMcp(
           // The server rejected a token we thought was valid (revoked, or rotated early): refresh once and retry.
           if (!(error instanceof RemoteMcpAuthRequiredError) || !connection.auth.oauth?.hasAccessToken) throw error;
           // A refresh that fails (a slow authorization server, a held lease) is not the MCP server being down.
-          let headers: Record<string, string>;
+          let retryHeaders: Record<string, string>;
           try {
-            headers = await buildAuthHeaders(
+            retryHeaders = await buildAuthHeaders(
               connection,
               context.network,
               { token: payload.headers.Authorization?.replace(/^Bearer /, '') },
@@ -533,7 +546,8 @@ export async function invokeRemoteMcp(
             if (refreshError instanceof RemoteMcpError) return { ok: false as const, error: refreshError };
             throw refreshError;
           }
-          return { ok: true as const, run: await runner({ ...payload, headers }) };
+          options.onAuthHeaders?.(Object.values(retryHeaders));
+          return { ok: true as const, run: await runner({ ...payload, headers: retryHeaders }) };
         }
       } catch (error) {
         if (error instanceof RemoteMcpError && !OUTAGE_CODES.has(error.code)) return { ok: false as const, error };

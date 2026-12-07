@@ -54,6 +54,7 @@ import {
   TEAM_PLAN_SEATS_HARD_LIMIT,
 } from '../constants/organization';
 import { CHAT_MODELS, ChatModels, supportedChatModels } from '../models';
+import { RESEARCH_RELEVANCE_MODEL_DEFAULT } from '../types/entities/DataLakeResearchTypes';
 import { DECISION_MODEL_IDS } from '../decisions/catalog';
 import {
   BedrockEmbeddingModel,
@@ -322,6 +323,7 @@ export const SettingKeySchema = z.enum([
   'DefaultChunkSize',
   'DefaultAPIModel',
   'recommendedModelIds',
+  'ResearchJudgeDefaultModel',
   'AutoNameNotebook',
   'FormatPromptTemplate',
   'ArtifactEmissionPrompt',
@@ -430,6 +432,7 @@ export const SettingKeySchema = z.enum([
   'kyleFeedback',
   'EnableUserDeletionEmailNotification',
   'EnableUserDeletionSlackNotification',
+  'dataRetentionEnforcementMode',
   'AdminEmail',
   'mailFrom',
   'MaxFileSize',
@@ -1353,6 +1356,10 @@ function makeStringSetting(
  */
 export const PROVIDER_CREDENTIAL_MODES = ['static', 'federated'] as const;
 export type ProviderCredentialMode = (typeof PROVIDER_CREDENTIAL_MODES)[number];
+
+/** Modes of the data-subject retention reconciler; read by apps/workers/src/cron/dataRetentionEnforcement.ts. */
+export const DATA_RETENTION_ENFORCEMENT_MODES = ['off', 'shadow', 'enforce'] as const;
+export type DataRetentionEnforcementMode = (typeof DATA_RETENTION_ENFORCEMENT_MODES)[number];
 
 /** Modes of the spend monitor's automatic pause; read by apps/workers/src/cron/spendMonitor/autoPause.ts. */
 export const SPEND_AUTO_PAUSE_MODES = ['off', 'shadow', 'enforce'] as const;
@@ -2826,6 +2833,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'EnableUserDeletionEmailNotification', order: 1 },
       { key: 'EnableUserDeletionSlackNotification', order: 2 },
       { key: 'CSMandCTAFlag', order: 3 },
+      { key: 'dataRetentionEnforcementMode', order: 4 },
       { key: 'defaultTags', order: 5 },
     ],
   },
@@ -3246,6 +3254,22 @@ export const settingsMap = {
     category: 'AI',
     order: 1,
     // publicSafe: read by LLMContext at startup; a model name is not sensitive (M2.5).
+    publicSafe: true,
+  }),
+  ResearchJudgeDefaultModel: makeStringSetting({
+    key: 'ResearchJudgeDefaultModel',
+    name: 'Data Lakes: Research judge default model',
+    // Bedrock by default for the same reason as DefaultAPIModel: an Anthropic-hosted id 401s on a
+    // deployment with no Anthropic key. Resolved by runLakeResearch, which falls back to the code
+    // default when the stored model is not offered here.
+    defaultValue: RESEARCH_RELEVANCE_MODEL_DEFAULT,
+    description:
+      'The model that scores research results for relevance when a research configuration does not name one. A configuration that picks its own model keeps it.',
+    options: CHAT_MODELS,
+    category: 'AI',
+    order: 5,
+    dependsOn: 'EnableDataLakes',
+    // publicSafe: the research form names the default judge; a model id is not sensitive.
     publicSafe: true,
   }),
   recommendedModelIds: makeObjectSetting<string[]>({
@@ -5202,6 +5226,17 @@ export const settingsMap = {
     category: 'Users',
     group: API_SERVICE_GROUPS.USER_MANAGEMENT.id,
     order: 2,
+  }),
+  dataRetentionEnforcementMode: makeStringSetting({
+    key: 'dataRetentionEnforcementMode',
+    name: 'Data Retention Enforcement Mode',
+    defaultValue: 'shadow',
+    options: [...DATA_RETENTION_ENFORCEMENT_MODES],
+    description:
+      'What the daily retention job does with a record kept after an account was erased, once its retention period has ended. "shadow" (default): counts the references it would anonymize and changes nothing. "enforce": replaces the erased person\'s reference with the deleted-user placeholder. "off": the job does nothing.',
+    category: 'Users',
+    group: API_SERVICE_GROUPS.USER_MANAGEMENT.id,
+    order: 4,
   }),
   AdminEmail: makeStringSetting({
     key: 'AdminEmail',

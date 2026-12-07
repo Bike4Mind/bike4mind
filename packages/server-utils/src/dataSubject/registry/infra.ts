@@ -118,7 +118,8 @@ export const infraHolders = {
       { path: 'targetId', matchBy: 'userId', action: 'retain', ...AUDIT_LOG, where: { action: 'member.removed' } },
     ],
   },
-  // Append-only, like OrganizationAuditEvent: the model rejects every update, so references are retained.
+  // Append-only, like OrganizationAuditEvent: erasure cannot anonymize in place. The retention job does,
+  // through the raw collection, once the period ends.
   SpaceAuditEvent: {
     kind: 'holder',
     references: [
@@ -131,7 +132,8 @@ export const infraHolders = {
     kind: 'holder',
     references: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
   },
-  // Append-only: the model rejects every update, so the entry cannot be anonymized in place. Free-text `summary`,
+  // Append-only: the model rejects every update, so erasure cannot anonymize the entry in place. The retention
+  // job (retentionEnforcement.ts) does, through the raw collection, once the period ends. Free-text `summary`,
   // `changes` and `details` are not scanned for the person.
   AdminAuditLog: {
     kind: 'holder',

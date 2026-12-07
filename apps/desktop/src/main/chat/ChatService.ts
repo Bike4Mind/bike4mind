@@ -7707,8 +7707,8 @@ export class ChatService {
         ...(project ? { project: childProject(project, null) } : {}),
         ...(parent.grantedDirectories?.length ? { grantedDirectories: [...parent.grantedDirectories] } : {}),
         origin: { parentSessionId: parent.id, depth, seedPrompt: opening.selection, kind: 'side-chat' },
-        // The same ceiling a spawn gets; see spawnSessionWithWorkspaceLease.
-        approvalMode: parent.approvalMode === 'full' ? 'auto' : parent.approvalMode,
+        // Inherited as a spawn inherits it; see spawnSessionWithWorkspaceLease.
+        approvalMode: parent.approvalMode,
       });
       const stored = await this.deps.store.appendMessage(child.id, {
         id: randomUUID(),
@@ -8514,13 +8514,13 @@ export class ChatService {
         // continued, and never holds a folder the parent did not.
         ...(parent.grantedDirectories?.length ? { grantedDirectories: [...parent.grantedDirectories] } : {}),
         origin: { parentSessionId: parent.id, depth, seedPrompt: brief },
-        // Inherit, never widen - the rule the folder grants above already follow - with one
-        // ceiling on top of it: 'full' does not cross into a session nobody is watching. It
-        // is the mode where a command may read any file on the machine, and it is already
-        // scoped to the run of the app the user chose it in; handing it to an autonomous
-        // child would make it outlive both the choice and the person who made it. There is
-        // deliberately no argument on session_spawn through which a mode could be named.
-        approvalMode: parent.approvalMode === 'full' ? 'auto' : parent.approvalMode,
+        // Inherit, never widen - the rule the folder grants above already follow. Read live, not
+        // from `parent`: that is the snapshot the turn started with, so a mode the user lowered
+        // mid-turn would otherwise still reach the child. A child's 'full' is stamped with this
+        // launch like the parent's, so it expires on relaunch. Later changes to the parent's mode
+        // do not reach it. There is deliberately no argument on session_spawn through which a
+        // mode could be named.
+        approvalMode: await this.deps.store.approvalMode(parent.id),
       });
       timer.lap('create');
 
