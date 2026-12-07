@@ -1599,6 +1599,24 @@ describe('DataLakeExplorer phone layout', () => {
     expect(body()).toHaveAttribute('data-mobile-pane', 'chat');
   });
 
+  it('keeps the tree pane when the viewport crosses the phone breakpoint', () => {
+    const { rerender } = renderExplorer();
+    fireEvent.click(showTree()!);
+    const rerenderExplorer = () =>
+      rerender(
+        <TestWrapper>
+          <DataLakeExplorer {...baseProps} />
+        </TestWrapper>
+      );
+
+    mockIsMobile.value = false;
+    rerenderExplorer();
+    expect(showTree()).toBeNull();
+    mockIsMobile.value = true;
+    rerenderExplorer();
+    expect(body()).toHaveAttribute('data-mobile-pane', 'tree');
+  });
+
   it('stays on the tree pane when the attach is refused', async () => {
     renderExplorer();
     fireEvent.click(showTree()!);

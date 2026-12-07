@@ -184,9 +184,13 @@ export default function DataLakeExplorer({
   const phoneSinglePane = useIsMobile() && chatEmbedded;
   const [mobilePane, setMobilePane] = useState<'tree' | 'chat'>(() => (currentSessionId ? 'chat' : 'tree'));
   // A new or switched session (Start chat, attach on /new, sidenav) is a chat the user wants to see.
+  // Keyed on the id changing only, so a viewport crossing the phone breakpoint keeps the chosen pane.
+  const lastSessionIdRef = useRef(currentSessionId);
   useEffect(() => {
-    if (phoneSinglePane && currentSessionId) setMobilePane('chat');
-  }, [phoneSinglePane, currentSessionId]);
+    if (currentSessionId === lastSessionIdRef.current) return;
+    lastSessionIdRef.current = currentSessionId;
+    if (currentSessionId) setMobilePane('chat');
+  }, [currentSessionId]);
   const setLakeScope = useSetLakeScope();
   // Lake scope chosen BEFORE there is a session to write it to: /new defers creation to the first
   // message, and useCreateDataLakeSession reads this store to create the session already scoped.
