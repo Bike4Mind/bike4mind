@@ -59,7 +59,7 @@
     "openapi-typescript": "^7.13.0",
     "prettier": "^3.9.6",
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   }
 }
