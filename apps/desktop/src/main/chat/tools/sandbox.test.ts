@@ -1,12 +1,14 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { redirectTmpdir, sandboxedHome } from '../../../../vitest.tempRoot';
+import { RUN_ROOT_ENV, RUN_ROOT_PREFIX, redirectTmpdir, sandboxedHome } from '../../../../vitest.tempRoot';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildProfile, gitDirectories, protectionFor, sandboxAvailable, sandboxCommand, secretPaths } from './sandbox';
+
+const MAX_UNIX_SOCKET_PATH_BYTES = 104;
 
 describe('buildProfile', () => {
   it('denies writes everywhere before allowing them under each granted root', () => {
@@ -306,23 +308,6 @@ describe('gitDirectories', () => {
   });
 
   describe.skipIf(!sandboxAvailable())('under sandbox-exec', () => {
-    async function withShortSocketTempRoot(action: () => Promise<void>): Promise<void> {
-      const previous = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP };
-      const directory = mkdtempSync('/private/tmp/b4m-ipc-');
-      try {
-        // Profile construction and both subprocesses must see the same isolated temp root.
-        redirectTmpdir(directory);
-        await action();
-      } finally {
-        for (const name of ['TMPDIR', 'TEMP', 'TMP'] as const) {
-          const value = previous[name];
-          if (value === undefined) delete process.env[name];
-          else process.env[name] = value;
-        }
-        rmSync(directory, { recursive: true, force: true });
-      }
-    }
-
     async function run(command: string, roots: string[], cwd: string): Promise<{ ok: boolean; output: string }> {
       const sandboxed = await sandboxCommand(command, roots, []);
       try {
@@ -333,6 +318,30 @@ describe('gitDirectories', () => {
         return { ok: false, output: `${failed.stdout ?? ''}${failed.stderr ?? ''}` };
       } finally {
         await sandboxed.cleanup();
+      }
+    }
+
+    // macOS caps a Unix socket path at 104 bytes (sun_path), and the per-file temp root vitest.setup.ts
+    // nests inside the run root is too deep for a socket under it: newer Node rejects it with EINVAL.
+    // So socket tests point tmpdir() at a fresh folder beside the run root, in the account's real, short
+    // temp folder as in production. The run-root prefix lets removeDeadRunRoots sweep one a killed run leaves.
+    async function withSocketSizedTmpdir<T>(body: () => Promise<T>): Promise<T> {
+      const runRoot = process.env[RUN_ROOT_ENV];
+      if (!runRoot)
+        throw new Error(`${RUN_ROOT_ENV} is not set: this helper only runs under the desktop vitest config.`);
+      const temp = mkdtempSync(join(dirname(runRoot), `${RUN_ROOT_PREFIX}${process.pid}-s-`));
+      const longestPipe = join(temp, `tsx-${userInfo().uid}`, '99999.pipe');
+      if (Buffer.byteLength(longestPipe) >= MAX_UNIX_SOCKET_PATH_BYTES) {
+        rmSync(temp, { recursive: true, force: true });
+        throw new Error(`${longestPipe} does not fit in a Unix socket address; set TMPDIR to a shorter folder.`);
+      }
+      const previous = tmpdir();
+      redirectTmpdir(temp);
+      try {
+        return await body();
+      } finally {
+        redirectTmpdir(previous);
+        rmSync(temp, { recursive: true, force: true });
       }
     }
 
@@ -457,8 +466,8 @@ describe('gitDirectories', () => {
       }
     });
 
-    it('runs a tsx-style IPC pipe in the shared temp folder: listen, then connect from a child', async () => {
-      await withShortSocketTempRoot(async () => {
+    it('runs a tsx-style IPC pipe in the shared temp folder: listen, then connect from a child', () =>
+      withSocketSizedTmpdir(async () => {
         // A file rather than `node -e`, so bash does not expand the template literal.
         writeFileSync(
           join(worktree, 'pipe.js'),
@@ -473,8 +482,7 @@ describe('gitDirectories', () => {
           ].join('\n')
         );
         expect(await run('node pipe.js', [worktree], worktree)).toMatchObject({ ok: true, output: 'relayed\n' });
-      });
-    });
+      }));
 
     it("binds mongod's default socket in /tmp but cannot connect to one it did not make", async () => {
       const port = 40000 + (process.pid % 20000);
@@ -502,30 +510,15 @@ describe('gitDirectories', () => {
       }
     });
 
-    it('still cannot bind other sockets in the shared temp folders', async () => {
-      await withShortSocketTempRoot(async () => {
-        const path = join(tmpdir(), `other-${process.pid}.sock`);
-        // Prove this exact address is valid without the sandbox before asserting a policy denial.
-        const control = createServer();
-        await new Promise<void>((resolve, reject) => {
-          control.once('error', reject);
-          control.listen(path, () => {
-            control.close(error => {
-              control.removeListener('error', reject);
-              if (error) reject(error);
-              else resolve();
-            });
-          });
-        });
-        rmSync(path, { force: true });
+    it('still cannot bind other sockets in the shared temp folders', () =>
+      withSocketSizedTmpdir(async () => {
         const result = await run(
           `node -e "require('net').createServer().listen(require('path').join(require('os').tmpdir(),'other-${process.pid}.sock')).on('error',e=>{console.log(e.code);process.exit(1)})"`,
           [worktree],
           worktree
         );
         expect(result).toMatchObject({ ok: false, output: 'EPERM\n' });
-      });
-    });
+      }));
 
     it('cannot open an app', async () => {
       expect((await run('/usr/bin/open -g -a TextEdit', [worktree], worktree)).ok).toBe(false);

@@ -17,6 +17,7 @@ import { actionButtonSx } from '@client/app/components/common/actionButtonSx';
 import { artifactFileName } from '@client/app/utils/artifactFileName';
 import { getCodeFileType } from './codeArtifactFileType';
 import { useSessionExportActionsDisabled } from '@client/app/components/Session/SessionExportActionsContext';
+import { useArtifactViewerAvailable } from '@client/app/components/Session/ArtifactViewerContext';
 import { CodeBlockActionControls, useCodeBlockActionOutlet } from '@client/app/components/common/CodeBlockActions';
 
 interface CodeArtifactData {
@@ -36,6 +37,7 @@ interface CodeArtifactPreviewCardProps {
 const CodeArtifactPreviewCard: React.FC<CodeArtifactPreviewCardProps> = ({ data, artifactId, onExpand }) => {
   const { currentSession, setCurrentSession, currentSessionId } = useSessions();
   const exportActionsDisabled = useSessionExportActionsDisabled();
+  const viewerAvailable = useArtifactViewerAvailable();
   const workBenchFiles = useWorkBenchFiles(currentSessionId);
   const { setWorkBenchFiles } = useWorkBenchActions();
   const { outputSlot, outlet } = useCodeBlockActionOutlet();
@@ -225,18 +227,20 @@ const CodeArtifactPreviewCard: React.FC<CodeArtifactPreviewCardProps> = ({ data,
               </Tooltip>
             )}
 
-            <Tooltip title="Open in full viewer" placement="top">
-              <IconButton
-                size="sm"
-                variant="plain"
-                color="neutral"
-                sx={actionButtonSx}
-                onClick={handleOpenInViewer}
-                data-testid="code-artifact-expand-btn"
-              >
-                <ExpandIcon />
-              </IconButton>
-            </Tooltip>
+            {viewerAvailable && (
+              <Tooltip title="Open in full viewer" placement="top">
+                <IconButton
+                  size="sm"
+                  variant="plain"
+                  color="neutral"
+                  sx={actionButtonSx}
+                  onClick={handleOpenInViewer}
+                  data-testid="code-artifact-expand-btn"
+                >
+                  <ExpandIcon />
+                </IconButton>
+              </Tooltip>
+            )}
           </Box>
         </Stack>
 
