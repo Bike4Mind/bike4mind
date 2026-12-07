@@ -60,10 +60,23 @@ private struct ReadProbeStore: SharedSessionStorage {
 final class CachedSharedSessionAccessTests: XCTestCase {
   private let clock = Date(timeIntervalSince1970: 1_800_000_000)
 
+  private struct TokenHeader: Encodable {
+    let alg = "HS256"
+    let typ = "JWT"
+  }
+
+  private struct TokenClaims: Encodable {
+    let id: String
+    let exp: Int
+  }
+
   private func token(_ userID: String) -> String {
-    let header = Base64URL.encode(Fixtures.json(["alg": "HS256", "typ": "JWT"]))
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    let header = Base64URL.encode(try! encoder.encode(TokenHeader()))
     let payload = Base64URL.encode(
-      Fixtures.json(["id": userID, "exp": Int(clock.addingTimeInterval(3_600).timeIntervalSince1970)]))
+      try! encoder.encode(
+        TokenClaims(id: userID, exp: Int(clock.addingTimeInterval(3_600).timeIntervalSince1970))))
     return "\(header).\(payload).signature"
   }
 
