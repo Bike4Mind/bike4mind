@@ -25,6 +25,8 @@ import { alarmSlackMentionFunctionArgs } from './alarmSlackMention';
 import { llmSpendLogSources } from './llmSpendLogGroups';
 import { businessMetricAlertsDLQ } from './businessMetricAlerts';
 import { sideAppHealthAlertsDLQ } from './sideAppHealthAlerts';
+import { statusTickDLQ } from './statusPage';
+import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { DEFAULT_LAMBDA_ENVIRONMENT } from './constants';
 import {
   fabFileVectorizeQueueDLQ,
@@ -63,6 +65,7 @@ import {
   sreFixQueueDLQ,
   sreJobQueueDLQ,
   overwatchAnalyticsQueueDLQ,
+  overwatchAnalyticsEmitDLQ,
   agentContinuationQueueDLQ,
   optihashiRunCompletionQueueDLQ,
   bobRunQueueDLQ,
@@ -90,10 +93,12 @@ import {
 import type { InspectableDlqDescriptor } from '@bike4mind/infra';
 import { youngAccountSpendAlertDeadLetter } from './youngAccountSpendAlertDeadLetter';
 import { apiProbeDetectorDeadLetter } from './apiProbeDetectorDeadLetter';
+import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
+import { dataRetentionEnforcementDeadLetter } from './dataRetentionEnforcement';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSweepDeadLetter';
@@ -593,6 +598,13 @@ const DLQ_DESCRIPTORS: InfraDlqDescriptor[] = [
     sourceQueue: 'overwatchAnalyticsQueue',
     queue: overwatchAnalyticsQueueDLQ,
   },
+  {
+    label: 'overwatch-analytics-emit',
+    displayName: 'Overwatch Analytics Emit',
+    application: 'OverwatchAnalytics',
+    sourceQueue: 'overwatchAnalyticsQueue',
+    queue: overwatchAnalyticsEmitDLQ,
+  },
   // queues.ts - agent executor
   {
     label: 'agent-continuation',
@@ -692,6 +704,15 @@ if (isMonitoredStage) {
     });
   }
 
+  if (detectionClearCaseDigestDeadLetter) {
+    createDlqAlarms({
+      label: 'detection-clear-case-digest',
+      displayName: 'Detection Clear-Case Digest',
+      application: 'Security',
+      queue: detectionClearCaseDigestDeadLetter.queue,
+    });
+  }
+
   if (imageModerationReviewSweepDeadLetter) {
     createDlqAlarms({
       label: 'image-moderation-review-sweep',
@@ -752,6 +773,15 @@ if (isMonitoredStage) {
       displayName: 'Organization Retention',
       application: 'Organization',
       queue: organizationRetentionDeadLetter.queue,
+    });
+  }
+
+  if (dataRetentionEnforcementDeadLetter) {
+    createDlqAlarms({
+      label: 'data-retention-enforcement',
+      displayName: 'Data Retention Enforcement',
+      application: 'Users',
+      queue: dataRetentionEnforcementDeadLetter.queue,
     });
   }
 
@@ -838,6 +868,24 @@ if (sideAppHealthAlertsDLQ && dlqAlarmTopic) {
     displayName: 'Side App Health Alerts',
     application: 'SideApps',
     queue: sideAppHealthAlertsDLQ,
+  });
+}
+
+if (statusTickDLQ && dlqAlarmTopic) {
+  createDlqAlarms({
+    label: 'status-tick',
+    displayName: 'Status Tick',
+    application: 'StatusPage',
+    queue: statusTickDLQ,
+  });
+}
+
+if (integrationHealthCheckDeadLetter && dlqAlarmTopic) {
+  createDlqAlarms({
+    label: 'integration-health-check',
+    displayName: 'Integration Health Check',
+    application: 'Integrations',
+    queue: integrationHealthCheckDeadLetter.queue,
   });
 }
 

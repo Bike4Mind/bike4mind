@@ -17,6 +17,7 @@ import {
   CONVERSATIONAL_VOICE_MODEL_ID,
   createVoiceSessionContract,
   insufficientCreditsError,
+  requestPublicLakeScope,
   type ChatModelName,
   type IAgent,
   type ISessionDocument,
@@ -203,6 +204,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   // request-body fields, so the proxy URL can't be used to impersonate a user.
   // Coerce ids to strings - req.user.organizationId is a Mongo ObjectId, and the
   // token schema (and JWT payload) require plain strings.
+  const publicLakeScope = requestPublicLakeScope(Boolean(req.apiKeyInfo), undefined);
   const sessionToken = signVoiceSessionToken(
     {
       userId: String(req.user.id),
@@ -210,6 +212,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
       sessionId: String(resolvedSessionId),
       reasoningModelId,
       ...requestTurnAuth(req),
+      ...(publicLakeScope ? { publicLakeScope } : {}),
       fileInputsAllowed: fileInputsAllowedFor(req),
       ...(req.apiKeyInfo?.billingOwnerType ? { apiKeyBillingOwnerType: req.apiKeyInfo.billingOwnerType } : {}),
       ...(adminRoleWithheldFor(req.apiKeyInfo) ? { adminRoleWithheld: true } : {}),

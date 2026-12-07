@@ -44,8 +44,27 @@ struct RootView: View {
     Group {
       switch auth.state {
       case .restoring:
-        ProgressView()
-          .task { auth.restore() }
+        if let issue = auth.restoreIssue {
+          VStack(spacing: 16) {
+            Text("Sign-in could not be restored")
+              .font(.headline)
+            Text(
+              issue == .differentServer
+                ? "The stored sign-in belongs to another server. Your saved data has been kept."
+                : "Stored sign-in data could not be read safely. Your saved data has been kept."
+            )
+            .multilineTextAlignment(.center)
+            Text("Unlock the device and try again. If this continues, contact support before removing app data.")
+              .multilineTextAlignment(.center)
+              .foregroundStyle(.secondary)
+            Button("Try again") { auth.restore() }
+          }
+          .padding()
+          .accessibilityIdentifier("session-restore-issue")
+        } else {
+          ProgressView()
+            .task { auth.restore() }
+        }
       case .signedOut(let reason):
         if Onboarding.shouldShow(isCompleted: isOnboardingCompleted, signOutReason: reason) {
           OnboardingView { isOnboardingCompleted = true }

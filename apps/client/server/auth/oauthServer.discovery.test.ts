@@ -1,6 +1,27 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { OAUTH_RSA_PRIVATE_KEY: 'not-configured' } }));
+vi.mock('@bike4mind/database/models/auth/OAuthClientModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthClientRepository: root.oauthClientRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/OAuthClientRoleAssignmentModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthClientRoleAssignmentRepository: root.oauthClientRoleAssignmentRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/OAuthAuthorizationCodeModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthAuthorizationCodeRepository: root.oauthAuthorizationCodeRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   oauthClientRepository: {},
   oauthAuthorizationCodeRepository: {},

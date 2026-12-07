@@ -161,6 +161,7 @@ describe('GrantPackagesTab', () => {
         dailyCap: null,
         active: true,
         expiresAt: null,
+        landingPath: null,
       })
     );
   });

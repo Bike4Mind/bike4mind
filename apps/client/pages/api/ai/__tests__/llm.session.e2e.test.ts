@@ -42,10 +42,7 @@ vi.mock('@bike4mind/services/llm/ChatCompletionInvoke', async orig => ({
     invoke = (...a: unknown[]) => mockInvoke(...a);
   },
 }));
-vi.mock('@bike4mind/utils', async orig => ({
-  ...(await orig<Record<string, unknown>>()),
-  SQSService: class {},
-}));
+vi.mock('@bike4mind/utils/queue', () => ({ SQSService: class {} }));
 vi.mock('@bike4mind/server-utils/utils/chatCompletionDefaults', () => ({
   getDefaultChatCompletionOptions: () => ({}),
   getSharedTokenizer: () => ({}),

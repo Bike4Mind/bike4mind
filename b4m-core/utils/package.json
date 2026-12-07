@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/utils",
-  "version": "13.2.0",
+  "version": "13.3.0",
   "publishConfig": {
     "access": "restricted"
   },
@@ -338,6 +338,106 @@
       "require": {
         "types": "./dist/security/testing.d.cts",
         "default": "./dist/security/testing.cjs"
+      }
+    },
+    "./signedUrlWindow": {
+      "import": {
+        "types": "./dist/signedUrlWindow.d.mts",
+        "default": "./dist/signedUrlWindow.mjs"
+      },
+      "require": {
+        "types": "./dist/signedUrlWindow.d.cts",
+        "default": "./dist/signedUrlWindow.cjs"
+      }
+    },
+    "./fileContentToken": {
+      "import": {
+        "types": "./dist/fileContentToken.d.mts",
+        "default": "./dist/fileContentToken.mjs"
+      },
+      "require": {
+        "types": "./dist/fileContentToken.d.cts",
+        "default": "./dist/fileContentToken.cjs"
+      }
+    },
+    "./signedUrlExpiry": {
+      "import": {
+        "types": "./dist/signedUrlExpiry.d.mts",
+        "default": "./dist/signedUrlExpiry.mjs"
+      },
+      "require": {
+        "types": "./dist/signedUrlExpiry.d.cts",
+        "default": "./dist/signedUrlExpiry.cjs"
+      }
+    },
+    "./ws/ClientMessageSender": {
+      "import": {
+        "types": "./dist/ws/ClientMessageSender.d.mts",
+        "default": "./dist/ws/ClientMessageSender.mjs"
+      },
+      "require": {
+        "types": "./dist/ws/ClientMessageSender.d.cts",
+        "default": "./dist/ws/ClientMessageSender.cjs"
+      }
+    },
+    "./user": {
+      "import": {
+        "types": "./dist/user.d.mts",
+        "default": "./dist/user.mjs"
+      },
+      "require": {
+        "types": "./dist/user.d.cts",
+        "default": "./dist/user.cjs"
+      }
+    },
+    "./file": {
+      "import": {
+        "types": "./dist/file.d.mts",
+        "default": "./dist/file.mjs"
+      },
+      "require": {
+        "types": "./dist/file.d.cts",
+        "default": "./dist/file.cjs"
+      }
+    },
+    "./cachedSignedUrl": {
+      "import": {
+        "types": "./dist/cachedSignedUrl.d.mts",
+        "default": "./dist/cachedSignedUrl.mjs"
+      },
+      "require": {
+        "types": "./dist/cachedSignedUrl.d.cts",
+        "default": "./dist/cachedSignedUrl.cjs"
+      }
+    },
+    "./queue": {
+      "import": {
+        "types": "./dist/queue/index.d.mts",
+        "default": "./dist/queue/index.mjs"
+      },
+      "require": {
+        "types": "./dist/queue/index.d.cts",
+        "default": "./dist/queue/index.cjs"
+      }
+    },
+    "./tokenCounting": {
+      "import": {
+        "types": "./dist/tokenCounting.d.mts",
+        "default": "./dist/tokenCounting.mjs"
+      },
+      "require": {
+        "types": "./dist/tokenCounting.d.cts",
+        "default": "./dist/tokenCounting.cjs"
+      }
+    },
+    "./circuitBreaker": {
+      "import": {
+        "types": "./dist/circuitBreaker.d.mts",
+        "default": "./dist/circuitBreaker.mjs"
+      },
+      "require": {
+        "types": "./dist/circuitBreaker.d.cts",
+        "default": "./dist/circuitBreaker.cjs"
       }
     }
   },

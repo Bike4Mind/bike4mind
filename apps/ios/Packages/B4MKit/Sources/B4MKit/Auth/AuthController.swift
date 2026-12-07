@@ -23,6 +23,13 @@ public final class AuthController: SharedSessionAdmissionProviding {
     case locked
   }
 
+  /// A restore failure that needs attention. The session remains fenced in `.restoring`.
+  public enum RestoreIssue: Equatable, Sendable {
+    case invalidRecord
+    case differentServer
+    case storageFailure
+  }
+
   public typealias SignOutReason = SessionTermination.Reason
 
   public struct SessionEndScope: Sendable {
@@ -32,6 +39,7 @@ public final class AuthController: SharedSessionAdmissionProviding {
   }
 
   public private(set) var state: State = .restoring
+  public private(set) var restoreIssue: RestoreIssue?
   public private(set) var environment: ServerEnvironment
 
   /// Face ID / Touch ID gate on returning to the app. Off by default.
@@ -104,6 +112,7 @@ public final class AuthController: SharedSessionAdmissionProviding {
   /// returns to the foreground: it is not evidence of a signed-out user.
   public func restore() {
     guard state == .restoring else { return }
+    restoreIssue = nil
     do {
       if let pendingLocalTermination {
         guard endSession(pendingLocalTermination.reason) else { return }
@@ -133,6 +142,13 @@ public final class AuthController: SharedSessionAdmissionProviding {
       logger.error("Keychain read failed during restore: \(error, privacy: .public)")
       if sharedSession != nil {
         state = .restoring
+        if case SharedSessionError.invalidRecord = error {
+          restoreIssue = .invalidRecord
+        } else if case SharedSessionError.changed = error {
+          restoreIssue = .differentServer
+        } else {
+          restoreIssue = .storageFailure
+        }
         observeProtectedDataIfNeeded()
       } else {
         state = .signedOut(nil)
@@ -329,7 +345,7 @@ public final class AuthController: SharedSessionAdmissionProviding {
     if state == .restoring { restore() }
     if state == .restoring { throw KeychainError(status: errSecInteractionNotAllowed) }
     if case .signedOut = state { throw AuthError.signedOut }
-    let snapshot = try currentSharedSnapshot()
+    let snapshot = try await currentSharedSnapshotForAccess()
 
     if let token = cachedAccessToken, token.isUsable(at: now()) {
       return token.value
@@ -369,6 +385,28 @@ public final class AuthController: SharedSessionAdmissionProviding {
       (try? admission.withCurrent { true }) == true
     else { return }
     endSession(.sessionEnded)
+  }
+
+  /// File-lock contention must not park the MainActor, even when the bearer is still cached.
+  private func currentSharedSnapshotForAccess() async throws -> SharedSessionSnapshot? {
+    guard let coordinator = sharedSession else { return nil }
+    guard let expected = sharedSnapshot else { throw AuthError.signedOut }
+    let generation = sessionGeneration
+    do {
+      let current = try await Task.detached {
+        try coordinator.current(incarnation: expected.record.incarnation)
+      }.value
+      guard generation == sessionGeneration else { throw AuthError.signedOut }
+      return current
+    } catch {
+      // An older read, including its failure, must never end a replacement login.
+      guard generation == sessionGeneration else { throw AuthError.signedOut }
+      if case SharedSessionError.changed = error {
+        endSession(.sessionEnded)
+        throw AuthError.signedOut
+      }
+      throw error
+    }
   }
 
   private func currentSharedSnapshot() throws -> SharedSessionSnapshot? {

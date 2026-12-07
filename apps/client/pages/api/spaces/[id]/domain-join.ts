@@ -1,6 +1,12 @@
 // POST /api/spaces/:id/domain-join - join a Space through the caller's verified email domain, as a plain member.
 // 403 unverified email, non-granting domain, removed or full; 409 already a member.
-import { adminSettingsRepository, spaceRepository, userRepository, withTransaction } from '@bike4mind/database';
+import {
+  adminSettingsRepository,
+  spaceAuditRepository,
+  spaceRepository,
+  userRepository,
+  withTransaction,
+} from '@bike4mind/database';
 import { spaceService } from '@bike4mind/services';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
@@ -22,7 +28,11 @@ const handler = baseApi({ auth: 'jwtOnly' })
         spaceService.joinViaDomain(
           user,
           { spaceId: req.query.id ?? '' },
-          { db: { spaces: spaceRepository }, limits: { spaceMaxMembers }, isDomainJoinable }
+          {
+            db: { spaces: spaceRepository, spaceAudit: spaceAuditRepository },
+            limits: { spaceMaxMembers },
+            isDomainJoinable,
+          }
         )
       );
       res.status(204).end();

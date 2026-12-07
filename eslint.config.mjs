@@ -412,6 +412,40 @@ const SERVER_UTILS_BOUNDARY = {
   ],
 };
 
+// @bike4mind/status-ui is a React package that both the status site and the app's /status route bundle,
+// so it must not reach into app code, server code or the app's UI library; it reads shared types and
+// helpers from the dependency-free `@bike4mind/common/status` entry only.
+const STATUS_UI_BOUNDARY_MESSAGE =
+  '@bike4mind/status-ui must not import app code, server code, Next.js or MUI. Pass what it needs in ' +
+  'as props, and import shared helpers from @bike4mind/common/status.';
+const STATUS_UI_BOUNDARY = {
+  paths: [
+    { name: 'next', message: STATUS_UI_BOUNDARY_MESSAGE },
+    { name: '@bike4mind/common', message: STATUS_UI_BOUNDARY_MESSAGE },
+  ],
+  patterns: [
+    {
+      group: [
+        '**/apps/**',
+        '@server',
+        '@client',
+        '@pages',
+        '@public',
+        '@/*',
+        '@workers',
+        '@bike4mind/client',
+        '@bike4mind/workers',
+        '@bike4mind/server-utils',
+        '@bike4mind/database',
+        'next/*',
+        '@mui/*',
+        '@emotion/*',
+      ],
+      message: STATUS_UI_BOUNDARY_MESSAGE,
+    },
+  ],
+};
+
 // Local rules, served as one plugin. `--cache` keys results on the plugin's name@version, not on
 // the rule source, so the version is a hash of that source - editing a rule invalidates the cache.
 const localRuleSources = [
@@ -880,6 +914,20 @@ export default defineConfig([
     },
   },
 
+  // packages/status-ui - the public status renderer. Same last-rule-wins reasoning as the block above.
+  {
+    files: ['packages/status-ui/**/*.{ts,tsx,mts,cts,js,mjs}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [...b4mv3RestrictedPaths, ...noHeavyBarrelImportsInClient, ...STATUS_UI_BOUNDARY.paths],
+          patterns: [...b4mv3RestrictedPatterns, ...STATUS_UI_BOUNDARY.patterns],
+        },
+      ],
+    },
+  },
+
   // Server code logs through the structured Logger (redaction + metadata), never console.* directly;
   // see b4m-core/observability. Its own rule id, so the no-restricted-imports blocks above are untouched.
   // server-utils/src/bootstrap patches console by design, so it is exempt.
@@ -963,7 +1011,11 @@ export default defineConfig([
   },
   // Tests may stub crypto.randomUUID; the serwist route runs in Node at build time.
   {
-    files: ['apps/client/app/**/*.{test,spec}.{ts,tsx}', 'apps/client/app/**/__tests__/**', 'apps/client/app/serwist/**'],
+    files: [
+      'apps/client/app/**/*.{test,spec}.{ts,tsx}',
+      'apps/client/app/**/__tests__/**',
+      'apps/client/app/serwist/**',
+    ],
     rules: { 'no-restricted-syntax': ['error', ...spaRestrictedSyntax] },
   },
   {

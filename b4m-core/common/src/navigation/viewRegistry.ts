@@ -510,7 +510,7 @@ export const VIEW_REGISTRY: NavigableView[] = [
     section: 'admin',
     label: 'Security Dashboard',
     description:
-      'Security views: Incident (queues, alarms, payments), Firewall (traffic and blocked requests) and Scans (scheduled security scan results)',
+      'Security views: Incident (queues, alarms, payments), Firewall (traffic and blocked requests), Scans (scheduled security scan results) and Abuse controls (every abuse-limiting setting by group)',
     navigationType: 'tab',
     target: '26', // AdminTab.SecurityDashboard
     keywords: ['security', 'threats', 'firewall', 'waf', 'security scans'],
@@ -1079,6 +1079,17 @@ export const VIEW_REGISTRY: NavigableView[] = [
     navigationType: 'tab',
     target: '42', // AdminTab.DlqReplay
     keywords: ['dlq', 'dead letters', 'dead-letter queue', 'failed messages', 'replay', 'retry'],
+    requiresAdmin: true,
+  },
+  {
+    id: 'admin.status_page',
+    section: 'admin',
+    label: 'Status page',
+    description:
+      'Run incidents on the public status page from draft to resolution, and pin or suppress a component state',
+    navigationType: 'tab',
+    target: '86', // AdminTab.StatusPage
+    keywords: ['status page', 'incident', 'outage', 'maintenance', 'publish', 'pin', 'component status'],
     requiresAdmin: true,
   },
   {

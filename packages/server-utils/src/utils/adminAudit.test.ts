@@ -3,21 +3,34 @@ import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 const h = vi.hoisted(() => ({
   append: vi.fn(),
   findById: vi.fn(),
+  findOrganizationById: vi.fn(),
   organizationAudit: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/AdminAuditLogModel', () => ({
   adminAuditLogRepository: { append: h.append },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { findAll: async () => [], findBySettingNames: async () => [] },
 }));
-vi.mock('@bike4mind/database/auth', () => ({ userRepository: { findById: h.findById } }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: h.findOrganizationById },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: h.findById } }));
 vi.mock('./organizationAudit', async importOriginal => ({
   ...(await importOriginal<typeof import('./organizationAudit')>()),
   recordOrganizationAuditEvent: h.organizationAudit,
 }));
 
 import {
+  CreditBalanceCapExceededError,
+  CreditHolderType,
+  ORG_CREDIT_BALANCE_CAP,
+  USER_CREDIT_BALANCE_CAP,
+} from '@bike4mind/common';
+import {
   ADMIN_ACTION_REASON_MISSING_MESSAGE,
+  auditBalanceCapRefusal,
   denySelfAdminAction,
   parseAdminActionReason,
   recordAdminActionFromRequest,
@@ -349,5 +362,94 @@ describe('resolveAdminAuditFromRequest', () => {
     await expect(resolveAdminAuditFromRequest(buildRequest({ user: undefined }))).rejects.toThrow(
       'requires an authenticated request'
     );
+  });
+});
+
+describe('auditBalanceCapRefusal', () => {
+  const refusal = (ownerType: CreditHolderType, ownerId: string | null) =>
+    new CreditBalanceCapExceededError({
+      ownerType,
+      ownerId,
+      balance: 1_600_000,
+      cap: ownerType === CreditHolderType.Organization ? ORG_CREDIT_BALANCE_CAP : USER_CREDIT_BALANCE_CAP,
+      requestedCredits: 100_000,
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.append.mockImplementation(async (entry: Record<string, unknown>) => ({ id: 'entry-1', ...entry }));
+  });
+
+  it('records a refused user grant as a denied credit action against the user', async () => {
+    h.findById.mockResolvedValueOnce({ email: 'target@example.com' });
+
+    await auditBalanceCapRefusal(buildRequest(), refusal(CreditHolderType.User, 'u1'), 'user.credits.adjusted');
+
+    expect(appended()).toMatchObject({
+      action: 'user.credits.denied',
+      target: { kind: 'user', id: 'u1', displayName: 'target@example.com' },
+      details: {
+        attemptedAction: 'user.credits.adjusted',
+        requestedCredits: 100_000,
+        balance: 1_600_000,
+        cap: USER_CREDIT_BALANCE_CAP,
+      },
+    });
+    // A positive `credits` would count the refused grant toward the grant thresholds.
+    expect(appended().details).not.toHaveProperty('credits');
+    expect(appended().details).not.toHaveProperty('heldCredits');
+  });
+
+  it("records the credits the user's agents hold when they counted toward the refusal", async () => {
+    h.findById.mockResolvedValueOnce({ email: 'target@example.com' });
+    const withAgents = new CreditBalanceCapExceededError({
+      ownerType: CreditHolderType.User,
+      ownerId: 'u1',
+      balance: 600_000,
+      heldCredits: 1_000_000,
+      cap: USER_CREDIT_BALANCE_CAP,
+      requestedCredits: 100_000,
+    });
+
+    await auditBalanceCapRefusal(buildRequest(), withAgents, 'user.credits.adjusted');
+
+    expect(appended().details).toMatchObject({ balance: 600_000, heldCredits: 1_000_000 });
+  });
+
+  it('targets the organization for a refused org grant', async () => {
+    h.findOrganizationById.mockResolvedValueOnce({ name: 'Acme' });
+
+    await auditBalanceCapRefusal(
+      buildRequest(),
+      refusal(CreditHolderType.Organization, 'org-1'),
+      'org.credits.topped_up'
+    );
+
+    expect(appended().target).toEqual({ kind: 'organization', id: 'org-1', displayName: 'Acme' });
+  });
+
+  it('targets the named user when the action is recorded against one', async () => {
+    h.findById.mockResolvedValueOnce({ username: 'grantee' });
+
+    await auditBalanceCapRefusal(
+      buildRequest(),
+      refusal(CreditHolderType.Organization, null),
+      'user.subscription.granted',
+      { targetUserId: 'u2' }
+    );
+
+    expect(appended().target).toEqual({ kind: 'user', id: 'u2', displayName: 'grantee' });
+  });
+
+  it('ignores every other error', async () => {
+    await auditBalanceCapRefusal(buildRequest(), new Error('boom'), 'user.credits.adjusted');
+    expect(h.append).not.toHaveBeenCalled();
+  });
+
+  it('never throws when the denied entry cannot be written', async () => {
+    h.findById.mockRejectedValueOnce(new Error('db down'));
+    await expect(
+      auditBalanceCapRefusal(buildRequest(), refusal(CreditHolderType.User, 'u1'), 'user.credits.adjusted')
+    ).resolves.toBeUndefined();
   });
 });

@@ -7,7 +7,7 @@ import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
 import { SessionList } from './SessionList';
-import { localHostConnections } from '../__fixtures__/chatBackedHostBridge';
+import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -71,7 +71,6 @@ async function mount(sessions: ChatSessionSummary[], handlers: Partial<Handlers>
           onToggleCollapsed={() => {}}
           onSelect={() => {}}
           onCreate={() => {}}
-          onOpenArtifacts={() => {}}
           onCreateInProject={() => {}}
           onCreateInSection={() => {}}
           onDelete={handlers.onDelete ?? (() => {})}
@@ -110,7 +109,7 @@ const press = async (key: string, init: KeyboardEventInit = {}) => {
 };
 
 beforeEach(() => {
-  Object.assign(window, { b4m: { host: localHostConnections() } });
+  Object.assign(window, { b4m: { host: chatBackedHostBridge() } });
 });
 
 afterEach(() => {

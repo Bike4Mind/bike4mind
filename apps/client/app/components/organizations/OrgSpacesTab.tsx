@@ -22,6 +22,8 @@ const JOINED_VIA_LABEL: Record<NonNullable<OrgSpacePerson['joinedVia']>, string>
   domain: 'Domain',
 };
 
+const SPACE_ID_PATTERN = /^[a-f0-9]{24}$/i;
+
 const personLabel = (person: OrgSpacePerson) => person.email ?? person.username ?? person.userId;
 
 const PersonCell: React.FC<{ person: OrgSpacePerson }> = ({ person }) => (
@@ -37,9 +39,11 @@ const OrgSpaceDetail: React.FC<{
   spaceId: string | null;
   onClose: () => void;
 }> = ({ organizationId, spaceId, onClose }) => {
-  const query = useOrgSpace(organizationId, spaceId);
+  // A malformed id is answered here without a request, so the toast never depends on the server's 400 path.
+  const isMalformed = !!spaceId && !SPACE_ID_PATTERN.test(spaceId);
+  const query = useOrgSpace(organizationId, isMalformed ? null : spaceId);
   const status = isAxiosError(query.error) ? query.error.response?.status : undefined;
-  const isUnknown = status === 400 || status === 404;
+  const isUnknown = isMalformed || status === 400 || status === 404;
 
   useEffect(() => {
     if (!spaceId || !isUnknown) return;

@@ -34,6 +34,14 @@ let inTransaction = false;
 let insideTransactionAtAudit: boolean | undefined;
 const mockUserFindById = vi.fn();
 const mockOrgFindById = vi.fn();
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
 vi.mock('@bike4mind/database', () => ({
   creditLotRepository: {},
   creditTransactionRepository: {},
@@ -74,6 +82,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => {
   return {
     ...actual,
     recordAdminActionFromRequest: record,
+    auditBalanceCapRefusal: vi.fn(async () => undefined),
     denySelfAdminAction: vi.fn(async (req: unknown, { action, attempted, target }: Record<string, unknown>) => {
       await record(req as never, { action, target, details: { attemptedAction: attempted } } as never);
       throw new ForbiddenError('Admins cannot perform this action on their own account.');
@@ -83,8 +92,10 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => {
 vi.mock('sst', () => ({ Resource: { websocket: { managementEndpoint: 'ws-endpoint' } } }));
 
 import { SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
-import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { auditBalanceCapRefusal, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { getTeamPlanSettings } from '@bike4mind/server-utils/services/teamPlanSettings';
 import { sendToClient } from '@bike4mind/server-utils/websocket/utils';
+import { CreditBalanceCapExceededError, CreditHolderType, USER_CREDIT_BALANCE_CAP } from '@bike4mind/common';
 const approvalMocks = vi.hoisted(() => ({
   policy: vi.fn(async (_credits: number): Promise<unknown> => null),
   request: vi.fn(),
@@ -130,7 +141,11 @@ describe('POST /api/admin/users/[userId]/grant-subscription - team seat bounds',
     mockUserFindById.mockResolvedValue({ id: 'user-1', email: 'u@example.com' });
     mockOrgCreate.mockResolvedValue({ id: 'org-1', name: 'Acme' });
     mockSubCreate.mockResolvedValue({ id: 'sub-1' });
-    mockAddCredits.mockResolvedValue({ creditHolder: { currentCredits: 0 }, creditTransactionId: 'tx-sub-grant' });
+    mockAddCredits.mockImplementation(async ({ credits }: { credits: number }) => ({
+      creditHolder: { currentCredits: 0 },
+      creditTransactionId: 'tx-sub-grant',
+      creditsAdded: credits,
+    }));
   });
 
   it('grants a team within the configured range at the configured credits per seat', async () => {
@@ -206,6 +221,33 @@ describe('POST /api/admin/users/[userId]/grant-subscription - team seat bounds',
     await expect(run()).rejects.toThrow();
     expect(mockOrgCreate).not.toHaveBeenCalled();
   });
+
+  it('refuses a team grant past the org balance cap before creating the org, and audits it', async () => {
+    const plan = { minSeats: 3, maxSeats: 8, creditsPerSeat: 1000 };
+    vi.mocked(getTeamPlanSettings).mockResolvedValue({ ...plan, creditsPerSeat: 3_000_000 } as never);
+    try {
+      const { run } = call(6);
+      await expect(run()).rejects.toThrow(
+        "This organization's balance is 0. The maximum is 16,670,000, so you can grant up to 16,670,000."
+      );
+    } finally {
+      vi.mocked(getTeamPlanSettings).mockResolvedValue(plan as never);
+    }
+    expect(mockOrgCreate).not.toHaveBeenCalled();
+    expect(mockSubCreate).not.toHaveBeenCalled();
+    expect(mockAddCredits).not.toHaveBeenCalled();
+    expect(auditBalanceCapRefusal).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(CreditBalanceCapExceededError),
+      'user.subscription.granted',
+      { targetUserId: 'user-1' }
+    );
+  });
+
+  it('caps the team credits and refuses rather than clamps', async () => {
+    await call(5).run();
+    expect(mockAddCredits.mock.calls[0][1]).toMatchObject({ balanceCap: 'enforce', onBalanceCapExceeded: 'refuse' });
+  });
 });
 
 describe('POST /api/admin/users/[userId]/grant-subscription - individual', () => {
@@ -227,7 +269,11 @@ describe('POST /api/admin/users/[userId]/grant-subscription - individual', () =>
     mockUserFindById.mockResolvedValue({ id: 'user-1', email: 'u@example.com' });
     mockSubCreate.mockResolvedValue({ id: 'sub-1' });
     mockFindUserSub.mockResolvedValue(null);
-    mockAddCredits.mockResolvedValue({ creditHolder: { currentCredits: 0 }, creditTransactionId: 'tx-sub-grant' });
+    mockAddCredits.mockImplementation(async ({ credits }: { credits: number }) => ({
+      creditHolder: { currentCredits: 0 },
+      creditTransactionId: 'tx-sub-grant',
+      creditsAdded: credits,
+    }));
   });
 
   it('creates an admin-grant row granted by the admin and adds plan credits times months', async () => {
@@ -259,6 +305,28 @@ describe('POST /api/admin/users/[userId]/grant-subscription - individual', () =>
       })
     );
     expect(res._getJSONData()).toMatchObject({ subscriptionRecordId: 'sub-1' });
+  });
+
+  it('refuses an individual grant past the user balance cap with the room left, and audits it', async () => {
+    const refusal = new CreditBalanceCapExceededError({
+      ownerType: CreditHolderType.User,
+      ownerId: 'user-1',
+      balance: 1_600_000,
+      cap: USER_CREDIT_BALANCE_CAP,
+      requestedCredits: plan.credits * 2,
+    });
+    mockAddCredits.mockRejectedValueOnce(refusal);
+
+    const { run } = callIndividual(plan.priceId);
+
+    await expect(run()).rejects.toThrow(
+      "This user's balance is 1,600,000. The maximum is 1,666,667, so you can grant up to 66,667."
+    );
+    expect(mockAddCredits.mock.calls[0][1]).toMatchObject({ balanceCap: 'enforce', onBalanceCapExceeded: 'refuse' });
+    expect(auditBalanceCapRefusal).toHaveBeenCalledWith(expect.anything(), refusal, 'user.subscription.granted', {
+      targetUserId: 'user-1',
+    });
+    expect(recordAdminActionFromRequest).not.toHaveBeenCalled();
   });
 
   it('still answers success for an individual grant when the post-commit cache push fails', async () => {
@@ -326,7 +394,11 @@ describe('POST /api/admin/users/[userId]/grant-subscription - reason and self-gr
     mockOrgCreate.mockResolvedValue({ id: 'org-1', name: 'Acme' });
     mockSubCreate.mockResolvedValue({ id: 'sub-1' });
     mockFindUserSub.mockResolvedValue(null);
-    mockAddCredits.mockResolvedValue({ creditHolder: { currentCredits: 0 }, creditTransactionId: 'tx-sub-grant' });
+    mockAddCredits.mockImplementation(async ({ credits }: { credits: number }) => ({
+      creditHolder: { currentCredits: 0 },
+      creditTransactionId: 'tx-sub-grant',
+      creditsAdded: credits,
+    }));
   });
 
   describe.each(bodies)('%s grant', (_type, body) => {
@@ -388,7 +460,11 @@ describe('POST /api/admin/users/[userId]/grant-subscription - approval gate', ()
     mockUserFindById.mockResolvedValue({ id: 'user-1', email: 'u@example.com' });
     mockOrgCreate.mockResolvedValue({ id: 'org-1', name: 'Acme' });
     mockSubCreate.mockResolvedValue({ id: 'sub-1' });
-    mockAddCredits.mockResolvedValue({ creditHolder: { currentCredits: 0 }, creditTransactionId: 'tx-sub-grant' });
+    mockAddCredits.mockImplementation(async ({ credits }: { credits: number }) => ({
+      creditHolder: { currentCredits: 0 },
+      creditTransactionId: 'tx-sub-grant',
+      creditsAdded: credits,
+    }));
     approvalMocks.request.mockResolvedValue(PENDING);
   });
 
@@ -420,7 +496,7 @@ describe('POST /api/admin/users/[userId]/grant-subscription - approval gate', ()
       query: { userId: 'admin-1' },
       body: { subscriptionType: 'team', organizationName: 'Acme', seats: 5, reason: REASON },
     });
-    (req as unknown as { user: unknown }).user = { isAdmin: true, id: 'admin-1' };
+    (req as unknown as { user: unknown }).user = { isAdmin: true, id: 'admin-1', impersonatedBy: 'admin-2' };
     (req as unknown as { logger: unknown }).logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     await (handler as unknown as (rq: unknown, rs: unknown) => Promise<unknown>)(req, res);
     expect(res._getStatusCode()).toBe(202);
@@ -435,8 +511,24 @@ describe('POST /api/admin/users/[userId]/grant-subscription - approval gate', ()
     );
   });
 
+  it('runs a Super Admin grant to their own account at once, since they hold credits:self_grant', async () => {
+    mockUserFindById.mockResolvedValue({ id: 'admin-1', email: 'a@example.com' });
+    const { req, res } = createMocks({
+      method: 'POST',
+      query: { userId: 'admin-1' },
+      body: { subscriptionType: 'team', organizationName: 'Acme', seats: 5, reason: REASON },
+    });
+    (req as unknown as { user: unknown }).user = { isAdmin: true, id: 'admin-1' };
+    (req as unknown as { logger: unknown }).logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    await (handler as unknown as (rq: unknown, rs: unknown) => Promise<unknown>)(req, res);
+    expect(approvalMocks.gateOptions).toHaveBeenCalledWith({ heldSelfGrant: false });
+    expect(approvalMocks.request).not.toHaveBeenCalled();
+    expect(res._getStatusCode()).not.toBe(202);
+    expect(mockSubCreate).toHaveBeenCalled();
+  });
+
   it.each([
-    ['direct', undefined],
+    ['impersonated, without the account permission', { impersonatedBy: 'admin-2' }],
     ['impersonated', { impersonatedBy: 'admin-2', adminPermissions: ['credits:self_grant'] }],
   ])('holds a %s self-grant with approvals disabled and answers 202', async (_label, extra) => {
     mockUserFindById.mockResolvedValue({ id: 'admin-1', email: 'a@example.com' });
@@ -499,7 +591,11 @@ describe('team grant crediting an organization the admin belongs to', () => {
     mockOrgFindById.mockResolvedValue(ORG);
     mockOrgCreate.mockResolvedValue({ id: 'org-2', name: 'Acme', userId: 'admin-1', seats: 5 });
     mockSubCreate.mockResolvedValue({ id: 'sub-1' });
-    mockAddCredits.mockResolvedValue({ creditHolder: { currentCredits: 0 }, creditTransactionId: 'tx-sub-grant' });
+    mockAddCredits.mockImplementation(async ({ credits }: { credits: number }) => ({
+      creditHolder: { currentCredits: 0 },
+      creditTransactionId: 'tx-sub-grant',
+      creditsAdded: credits,
+    }));
     approvalMocks.request.mockResolvedValue(PENDING);
   });
 
@@ -510,7 +606,7 @@ describe('team grant crediting an organization the admin belongs to', () => {
       { ...existingOrgBody, organizationId: undefined, organizationName: 'Acme', billingOwnerId: 'admin-1' },
     ],
   ])('holds a grant to %s for credits:approve_self_grant', async (_label, body) => {
-    const { res, run } = callAs(body);
+    const { res, run } = callAs(body, { isAdmin: true, id: 'admin-1', impersonatedBy: 'admin-2' });
     await run();
     expect(approvalMocks.gateOptions).toHaveBeenCalledWith({ heldSelfGrant: true });
     expect(res._getStatusCode()).toBe(202);

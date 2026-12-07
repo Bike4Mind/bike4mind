@@ -77,4 +77,16 @@ describe('Messages', () => {
 
     expect(screen.getByTestId('inbox-message-reply-btn')).toBeTruthy();
   });
+
+  it.each([
+    [[], '0 people \u00b7 0 messages'],
+    [
+      [{ id: 'm1', userId: 'u2', sender: { id: 'u2', name: 'Pat' }, type: 'common', title: 'Hi', message: 'Hi' }],
+      '1 person \u00b7 1 message',
+    ],
+  ])('words the header summary for %j', (items, expected) => {
+    h.inbox = items as Record<string, unknown>[];
+    render(<Messages />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('inbox-messages-summary')).toHaveTextContent(expected);
+  });
 });

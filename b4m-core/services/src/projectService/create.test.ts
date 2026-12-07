@@ -2,7 +2,13 @@ import { describe, it, expect, beforeEach, vi, Mock } from 'vitest';
 import { createProject } from './create';
 import { createMockProjectRepository } from '../__tests__/utils/testUtils';
 import { createShareableFake } from '../__tests__/utils/shareableFake';
-import { IProjectDocument, IProjectRepository, attachOrgApiKeyReach, orgApiKeyReachOf } from '@bike4mind/common';
+import {
+  IProjectDocument,
+  IProjectRepository,
+  UnprocessableEntityError,
+  attachOrgApiKeyReach,
+  orgApiKeyReachOf,
+} from '@bike4mind/common';
 
 describe('projectService - create', () => {
   const userId = 'test-user-123';
@@ -135,6 +141,17 @@ describe('projectService - create', () => {
     };
 
     await expect(createProject({ id: userId }, invalidParams, adapters)).rejects.toThrow();
+  });
+
+  it.each([['  '], ['\t\n']])('rejects the whitespace-only name %j without writing', async name => {
+    await expect(createProject({ id: userId }, { name }, adapters)).rejects.toThrow(UnprocessableEntityError);
+    expect(mockProjectRepo.create).not.toHaveBeenCalled();
+  });
+
+  it('stores a padded name exactly as sent', async () => {
+    await createProject({ id: userId }, { name: ' Foo ' }, adapters);
+
+    expect(mockProjectRepo.create).toHaveBeenCalledWith(expect.objectContaining({ name: ' Foo ' }));
   });
 
   it('checks file and session readability without the caller org key reach', async () => {

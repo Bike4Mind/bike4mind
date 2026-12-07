@@ -1,14 +1,27 @@
+import {
+  signupReviewSubject,
+  SIGNUP_GRANT_BUDGET_PAUSE_COPY,
+  type SignupReviewHold,
+} from '@client/app/utils/onboarding';
+
 /** Why the balance is 0, in one sentence for the out-of-credits block. */
 export function zeroCreditReason({
   awaitingVerification,
+  budgetPaused,
+  heldForReview,
   personal,
 }: {
   awaitingVerification: boolean;
+  /** The daily budget pause is holding the starter grant. Never true together with heldForReview. */
+  budgetPaused?: boolean;
+  /** Verified, with the starter grant held by a review. Never true together with awaitingVerification. */
+  heldForReview?: SignupReviewHold | null;
   /** The spent balance is the user's own, not an organization's. */
   personal: boolean;
 }): string {
   if (!personal) return 'Your organization has used all of its credits.';
-  return awaitingVerification
-    ? 'Your free credits are held until you verify your email.'
-    : "You've used all of your credits.";
+  if (awaitingVerification) return 'Your free credits are held until you verify your email.';
+  if (budgetPaused) return SIGNUP_GRANT_BUDGET_PAUSE_COPY;
+  if (heldForReview) return `Your free credits are on hold while we review ${signupReviewSubject(heldForReview)}.`;
+  return "You've used all of your credits.";
 }

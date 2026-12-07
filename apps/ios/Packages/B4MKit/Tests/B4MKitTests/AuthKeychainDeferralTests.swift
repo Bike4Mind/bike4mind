@@ -48,6 +48,7 @@ final class AuthKeychainDeferralTests: XCTestCase {
 
     auth.restore()
     XCTAssertEqual(auth.state, .restoring, "before first unlock the session is unknown, not gone")
+    XCTAssertNil(auth.restoreIssue, "Transient storage unavailability must remain retryable")
 
     do {
       _ = try await auth.accessToken()

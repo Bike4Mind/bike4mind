@@ -8,7 +8,7 @@ import {
   type IMcpConnectionTool,
   type McpConnectionOwner,
 } from '@bike4mind/common';
-import { mcpConnectionRepository, measureStoredMcpToolsBytes } from '@bike4mind/database';
+import { mcpConnectionRepository, measureStoredMcpToolsBytes } from '@bike4mind/database/models/ai/McpConnectionModel';
 import type { RemoteMcpListToolsResult } from '@bike4mind/mcp/remote';
 import {
   cleanDiscoveredTools,

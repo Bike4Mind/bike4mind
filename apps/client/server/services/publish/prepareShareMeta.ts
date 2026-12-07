@@ -13,6 +13,11 @@ import { escapeHtml } from '@bike4mind/server-utils/services/publish/viewerSecur
 const MAX_DESCRIPTION_LEN = 300;
 const MAX_EXCERPT_LEN = 1500;
 
+// Inline tags render with no gap of their own, so they are removed outright;
+// every other tag becomes a space so adjacent blocks don't run together.
+const INLINE_TAG_RE =
+  /<\/?(?:a|abbr|b|bdi|bdo|cite|code|data|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)(?=[\s/>])[^>]*>/gi;
+
 /** Strip HTML tags, drop script/style/comment contents, decode common entities, collapse whitespace. */
 export function stripToText(input: string, max: number): string {
   if (!input) return '';
@@ -20,6 +25,7 @@ export function stripToText(input: string, max: number): string {
     .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
     .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(INLINE_TAG_RE, '')
     .replace(/<[^>]*>/g, ' ')
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')

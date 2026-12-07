@@ -5,45 +5,59 @@ import {
   acceptOutcomeScreen,
   type ShareAcceptScreen,
 } from '@client/app/utils/shareAcceptErrors';
-import CheckIcon from '@mui/icons-material/Check';
-import HandymanOutlinedIcon from '@mui/icons-material/HandymanOutlined';
-import DoDisturbIcon from '@mui/icons-material/DoDisturb';
-import GroupIcon from '@mui/icons-material/Group';
-import HomeIcon from '@mui/icons-material/Home';
-import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
-import NoteAltOutlinedIcon from '@mui/icons-material/NoteAltOutlined';
-import PsychologyIcon from '@mui/icons-material/Psychology';
-import HubIconIcon from '@mui/icons-material/Hub';
-import {
-  Avatar,
-  Box,
-  Button,
-  Divider,
-  IconButton,
-  LinearProgress,
-  ListItem,
-  ListItemContent,
-  ListItemDecorator,
-  Modal,
-  ModalClose,
-  Sheet,
-  Tooltip,
-  Typography,
-} from '@mui/joy';
+import LinkRoundedIcon from '@mui/icons-material/LinkRounded';
+import { Avatar, Box, Button, LinearProgress, Modal, Sheet, Typography } from '@mui/joy';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import React from 'react';
+import { toast } from 'sonner';
+import SpaceJoinLanding from '@client/app/components/spaces/SpaceJoinLanding';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useQuery } from '@tanstack/react-query';
+import { useOpenSessionHome } from '@client/app/hooks/useJoinSessionInvite';
+import { initialsOf } from '@client/app/hooks/useCollaborator';
+import { markSessionJoined } from '@client/app/utils/joinedSession';
 
-const DOCUMENT_ICONS = {
-  FabFile: <PsychologyIcon />,
-  Group: <GroupIcon />,
-  Organization: <HomeIcon />,
-  Session: <NoteAltOutlinedIcon />,
-  Tool: <HandymanOutlinedIcon />,
-  Project: <HubIconIcon />,
-  Space: <GroupIcon />,
+// What the invite is for, as it reads after "invited you to", and the verb on the accept button.
+const INVITE_COPY: Record<string, { noun: string; accept: string }> = {
+  FabFile: { noun: 'a file', accept: 'Accept' },
+  Group: { noun: 'a group', accept: 'Join group' },
+  Organization: { noun: 'an organization', accept: 'Join organization' },
+  Session: { noun: 'a session', accept: 'Join session' },
+  Tool: { noun: 'a tool', accept: 'Accept' },
+  Project: { noun: 'a project', accept: 'Join project' },
+  Space: { noun: 'a space', accept: 'Join space' },
 };
+const DEFAULT_INVITE_COPY = { noun: 'a document', accept: 'Accept' };
+
+const CARD_SX = {
+  boxSizing: 'border-box',
+  width: '420px',
+  maxWidth: 'calc(100vw - 32px)',
+  p: '28px 28px 24px',
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  textAlign: 'center',
+  border: '1px solid',
+  borderColor: 'divider',
+  borderRadius: '16px',
+  backgroundColor: 'background.surface',
+  boxShadow: '0 20px 50px rgba(0, 0, 0, 0.2)',
+  outline: 'none',
+} as const;
+
+const TITLE_SX = {
+  fontSize: '21px',
+  lineHeight: '27px',
+  fontWeight: 600,
+  letterSpacing: '-0.01em',
+  color: 'text.primary',
+  textWrap: 'balance',
+  overflowWrap: 'anywhere',
+} as const;
+
+const ACTIONS_SX = { display: 'flex', justifyContent: 'center', gap: '10px', mt: '24px', width: '100%' } as const;
+const ACTION_SX = { minHeight: '42px', px: '18px', borderRadius: '10px', fontSize: '14.5px', fontWeight: 600 } as const;
 
 const StatusModal = ({
   testId,
@@ -63,12 +77,15 @@ const StatusModal = ({
   onClose: () => void;
 }) => (
   <Modal open sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }} onClose={onClose}>
-    <Sheet data-testid={testId} sx={{ minHeight: '200px', width: '420px', padding: '20px' }}>
-      <ModalClose variant="plain" sx={{ m: 1 }} />
-      <Box display={'flex'} flexDirection={'column'} gap={2}>
-        <Typography level={'h3'}>{title}</Typography>
-        <Typography level={'body-md'}>{body}</Typography>
-        <Button data-testid={actionTestId} onClick={onAction}>
+    <Sheet role="dialog" aria-modal="true" aria-labelledby={`${testId}-title`} data-testid={testId} sx={CARD_SX}>
+      <Typography id={`${testId}-title`} sx={TITLE_SX}>
+        {title}
+      </Typography>
+      <Typography level="body-sm" sx={{ mt: '10px', textWrap: 'pretty' }}>
+        {body}
+      </Typography>
+      <Box sx={ACTIONS_SX}>
+        <Button data-testid={actionTestId} variant="outlined" color="neutral" onClick={onAction} sx={ACTION_SX}>
           {actionLabel}
         </Button>
       </Box>
@@ -85,6 +102,7 @@ const SharePage = () => {
   const { id } = useParams({ strict: false });
   const { currentUser } = useUser();
   const goHome = () => navigate({ to: '/' });
+  const openSession = useOpenSessionHome();
 
   // Parse multiple IDs from URL (comma-separated)
   const inviteIds = React.useMemo(() => {
@@ -134,7 +152,12 @@ const SharePage = () => {
     (item.invite?.type === 'Organization' || item.invite?.type === 'Space') && item.invite?.isLinkOnly === true;
   // An org or Space share link's username is its minter, who following it is usually already a member;
   // the accept route reports that, so it is not treated as "your own invite".
-  const hasOwnInvite = invites.some(item => !isOrgShareLink(item) && item.invite?.username === currentUser?.username);
+  const isOwnInvite = (item: (typeof invites)[number]) =>
+    !isOrgShareLink(item) && item.invite?.username === currentUser?.username;
+  // Only a link that is all your own gets the own-link card; mixed with someone else's invites,
+  // the others stay answerable and yours are left out of the answer.
+  const hasOwnInvite = invites.length > 0 && invites.every(isOwnInvite);
+  const skipsOwnInvites = !hasOwnInvite && invites.some(isOwnInvite);
   // An Organization or Space share link names nobody, so there is no pending entry for Refuse to clear.
   const allShareLinks = invites.every(isOrgShareLink);
 
@@ -158,9 +181,7 @@ const SharePage = () => {
   const handleBulkAction = async (action: 'accept' | 'refuse') => {
     setLoading(true);
 
-    const validInvites = invites.filter(item =>
-      action === 'accept' ? isOrgShareLink(item) || item.invite?.username !== currentUser?.username : true
-    );
+    const validInvites = invites.filter(item => !isOwnInvite(item));
 
     try {
       // A single accept's mapped failure or already-member outcome gets a screen (and no toast); anything
@@ -187,6 +208,12 @@ const SharePage = () => {
           documentId: validInvites[0].invite?.documentId,
           inviteType: validInvites[0].invite?.type,
         });
+        return;
+      }
+      const joined = single && outcome.status === 'fulfilled' ? validInvites[0].invite : undefined;
+      if (joined?.type === 'Session' && joined.documentId) {
+        markSessionJoined(joined.documentId);
+        await openSession(joined.documentId);
         return;
       }
       goHome();
@@ -258,106 +285,155 @@ const SharePage = () => {
       />
     );
   }
+  // Your own Space link keeps the card below, which offers it for copying.
+  if (isSpaceInvite && invites.length === 1 && !hasOwnInvite && !query.isFetching) {
+    return <SpaceJoinLanding inviteId={invites[0].id} invite={invites[0].invite} onClose={goHome} />;
+  }
+  const first = (invites.find(item => !isOwnInvite(item)) ?? invites[0])?.invite;
+  const copy = (!isMultiple && INVITE_COPY[first?.type ?? '']) || DEFAULT_INVITE_COPY;
+  const inviter = first?.inviterName || first?.username || 'Someone';
+  const me = currentUser?.name || currentUser?.username;
+  const note = invites.find(item => item.invite?.description)?.invite?.description;
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      toast.success('Link copied');
+    } catch {
+      toast.error('Could not copy the link');
+    }
+  };
+
   return (
     <Modal open sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }} onClose={goHome}>
-      <Sheet sx={{ minHeight: '200px', width: '420px', padding: '20px' }}>
-        <ModalClose variant="plain" sx={{ m: 1 }} />
+      <Sheet data-testid="share-invite-card" sx={CARD_SX}>
         {query.isFetching ? (
-          <LinearProgress />
+          <LinearProgress sx={{ width: '100%' }} />
         ) : (
-          <Box display={'flex'} flexDirection={'column'}>
-            <Typography level={'h3'}>
-              {isSpaceInvite
-                ? 'Space Invitation'
-                : isMultiple
-                  ? `${invites.length} Document Share Requests`
-                  : 'Document Share Request'}
-            </Typography>
-            <Divider sx={{ my: '20px' }} />
-
-            <ListItem
-              onClick={() => null}
-              sx={{
-                my: '5px',
-                border: '1px solid transparent',
-                borderRadius: '5px',
-              }}
-            >
-              <ListItemDecorator>
-                <Avatar color={'primary'}>{DOCUMENT_ICONS[invites[0]?.invite?.type || 'FabFile']}</Avatar>
-              </ListItemDecorator>
-              &nbsp;
-              <ListItemContent>
-                <Box display={'flex'} flexDirection={'row'} alignItems={'center'}>
-                  <Box display={'flex'} flexDirection={'column'}>
-                    {invites.map(({ id: inviteId, invite }) => {
-                      if (!invite) return null;
-                      return (
-                        <Typography
-                          key={inviteId}
-                          sx={{
-                            fontSize: '16px',
-                            fontStyle: 'normal',
-                            fontWeight: '400',
-                            display: '-webkit-box',
-                            WebkitLineClamp: 1,
-                            WebkitBoxOrient: 'vertical',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            wordBreak: 'break-all',
-                            ml: 2,
-                            mb: 1,
-                          }}
-                        >
-                          {invite.name}
-                        </Typography>
-                      );
-                    })}
-                  </Box>
-                </Box>
-              </ListItemContent>
-              <ListItemDecorator>
-                {invites.some(item => item.invite?.description) && (
-                  <Tooltip title={invites.find(item => item.invite?.description)?.invite?.description}>
-                    <InfoOutlinedIcon sx={{ width: '20px', mr: '10px' }} />
-                  </Tooltip>
-                )}
-                {!allShareLinks && (
-                  <Tooltip title={'Refuse'}>
-                    <IconButton
-                      sx={{ mr: '15px' }}
-                      variant={'outlined'}
-                      disabled={loading}
-                      color={'danger'}
-                      onClick={() => handleBulkAction('refuse')}
-                    >
-                      <DoDisturbIcon />
-                    </IconButton>
-                  </Tooltip>
-                )}
-                <Tooltip title={hasOwnInvite ? "You can't accept your own invite" : 'Accept'}>
-                  <IconButton
-                    variant={'outlined'}
-                    disabled={loading || hasOwnInvite}
-                    color={'success'}
-                    onClick={() => handleBulkAction('accept')}
-                  >
-                    <CheckIcon />
-                  </IconButton>
-                </Tooltip>
-              </ListItemDecorator>
-            </ListItem>
-
-            <Box sx={{ mt: '10px' }}>
-              <Typography level={'body-xs'}>
-                {hasOwnInvite
-                  ? 'Some invites are your own. You cannot accept invites you created.'
-                  : isSpaceInvite
-                    ? `${invites[0]?.invite?.username || 'Someone'} has invited you to join a space!`
-                    : `${invites[0]?.invite?.username || 'Someone'} has invited you to share ${isMultiple ? 'documents' : 'a document'}!`}
-              </Typography>
+          <>
+            <Box sx={{ display: 'flex', alignItems: 'center' }}>
+              {!hasOwnInvite && (
+                <Avatar variant="outlined" color="neutral" sx={{ '--Avatar-size': '44px', fontWeight: 600 }}>
+                  {initialsOf(inviter)}
+                </Avatar>
+              )}
+              <Avatar
+                variant="solid"
+                color="primary"
+                src={currentUser?.photoUrl ?? undefined}
+                sx={{
+                  '--Avatar-size': '44px',
+                  fontWeight: 600,
+                  ...(!hasOwnInvite && {
+                    ml: '-8px',
+                    boxSizing: 'content-box',
+                    border: '3px solid',
+                    borderColor: 'background.surface',
+                  }),
+                }}
+              >
+                {initialsOf(me)}
+              </Avatar>
             </Box>
-          </Box>
+
+            <Typography level="body-sm" sx={{ mt: '16px', fontSize: '14px', lineHeight: '20px' }}>
+              {hasOwnInvite ? (
+                isMultiple ? (
+                  'These are your own share links for'
+                ) : (
+                  'This is your own share link for'
+                )
+              ) : (
+                <>
+                  <Typography component="span" sx={{ fontWeight: 600, color: 'text.primary' }}>
+                    {inviter}
+                  </Typography>{' '}
+                  {isSpaceInvite
+                    ? 'invited you to join a space'
+                    : isMultiple
+                      ? `invited you to ${invites.length} documents`
+                      : `invited you to ${copy.noun}`}
+                </>
+              )}
+            </Typography>
+
+            <Box sx={{ mt: '4px', display: 'flex', flexDirection: 'column', gap: '2px', maxWidth: '100%' }}>
+              {invites.map(({ id: inviteId, invite }) =>
+                invite ? (
+                  <Typography
+                    key={inviteId}
+                    sx={isMultiple ? { ...TITLE_SX, fontSize: '17px', lineHeight: '24px' } : TITLE_SX}
+                  >
+                    {invite.name}
+                  </Typography>
+                ) : null
+              )}
+            </Box>
+
+            {(hasOwnInvite || note) && (
+              <Typography level="body-sm" sx={{ mt: '10px', textWrap: 'pretty', overflowWrap: 'anywhere' }}>
+                {hasOwnInvite ? 'Send it to someone else. You cannot accept an invite you created.' : note}
+              </Typography>
+            )}
+            {skipsOwnInvites && (
+              <Typography level="body-sm" data-testid="share-own-skipped-note" sx={{ mt: '10px' }}>
+                Invites you created yourself are left out.
+              </Typography>
+            )}
+
+            <Box sx={ACTIONS_SX}>
+              {hasOwnInvite ? (
+                <>
+                  <Button
+                    variant="outlined"
+                    color="neutral"
+                    startDecorator={<LinkRoundedIcon />}
+                    onClick={copyLink}
+                    data-testid="share-copy-link-btn"
+                    sx={ACTION_SX}
+                  >
+                    Copy link
+                  </Button>
+                  <Button color="primary" onClick={goHome} data-testid="share-own-home-btn" sx={ACTION_SX}>
+                    Go home
+                  </Button>
+                </>
+              ) : (
+                <>
+                  {!allShareLinks && (
+                    <Button
+                      variant="outlined"
+                      color="neutral"
+                      disabled={loading}
+                      onClick={() => handleBulkAction('refuse')}
+                      data-testid="share-decline-btn"
+                      sx={ACTION_SX}
+                    >
+                      Decline
+                    </Button>
+                  )}
+                  <Button
+                    color="primary"
+                    loading={loading}
+                    onClick={() => handleBulkAction('accept')}
+                    data-testid="share-accept-btn"
+                    sx={ACTION_SX}
+                  >
+                    {copy.accept}
+                  </Button>
+                </>
+              )}
+            </Box>
+
+            {!hasOwnInvite && (currentUser?.email || currentUser?.username) && (
+              <Typography level="body-xs" sx={{ mt: '14px', fontSize: '12.5px', lineHeight: '18px' }}>
+                Joining as{' '}
+                <Typography component="span" sx={{ fontWeight: 500, color: 'text.secondary' }}>
+                  {currentUser.email || currentUser.username}
+                </Typography>
+              </Typography>
+            )}
+          </>
         )}
       </Sheet>
     </Modal>

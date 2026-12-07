@@ -31,6 +31,7 @@ const mockDlqUrls = vi.hoisted(() => ({
   'sre-fix': 'https://sqs.us-east-2.amazonaws.com/123456789/sreFixQueueDLQ',
   'sre-job': 'https://sqs.us-east-2.amazonaws.com/123456789/sreJobQueueDLQ',
   'overwatch-analytics': 'https://sqs.us-east-2.amazonaws.com/123456789/overwatchAnalyticsQueueDLQ',
+  'overwatch-analytics-emit': 'https://sqs.us-east-2.amazonaws.com/123456789/overwatchAnalyticsEmitDLQ',
   'agent-continuation': 'https://sqs.us-east-2.amazonaws.com/123456789/agentContinuationQueueDLQ',
   'optihashi-run-completion': 'https://sqs.us-east-2.amazonaws.com/123456789/optihashiRunCompletionQueueDLQ',
   'bob-run': 'https://sqs.us-east-2.amazonaws.com/123456789/bobRunQueueDLQ',
@@ -50,6 +51,7 @@ const mockDlqUrls = vi.hoisted(() => ({
     [
       'young-account-spend-alert',
       'api-probe-detector',
+      'detection-clear-case-digest',
       'cloud-security-scan',
       'image-moderation-review-sweep',
       'spend-monitor',
@@ -59,6 +61,7 @@ const mockDlqUrls = vi.hoisted(() => ({
       'account-deletion-sweep',
       'dlq-triage-sweep',
       'organization-retention',
+      'data-retention-enforcement',
       'fab-file-moderation',
       'telemetry-alert-rule',
       'moderation-alerts',
@@ -70,6 +73,8 @@ const mockDlqUrls = vi.hoisted(() => ({
       'completion-events',
       'business-metric-alerts',
       'side-app-health-alerts',
+      'status-tick',
+      'integration-health-check',
       'alarm-handler',
     ].map(label => [label, `https://sqs.us-east-2.amazonaws.com/123456789/${label}`])
   ),
@@ -219,6 +224,7 @@ describe('dlqRegistry', () => {
       expect(byLabel('spend-monitor')).toBeUndefined();
       expect(byLabel('young-account-spend-alert')).toBeUndefined();
       expect(byLabel('api-probe-detector')).toBeUndefined();
+      expect(byLabel('detection-clear-case-digest')).toBeUndefined();
     });
 
     it('includes tavern-heartbeat entry', () => {

@@ -40,6 +40,7 @@ import CreateKnowledgeFromUrl from '../../Knowledge/CreateKnowledgeFromUrl';
 import { useKnowledgeModal } from '../../Knowledge/KnowledgeModal';
 import TagForm from '../../Tag/Form';
 import { useFileBrowserInstance } from './instanceContext';
+import { isCoreTutorialWalkActive } from '../../tutorial/core/walkActive';
 import FileBrowserActions from './Actions';
 import FileBrowserFilter from './Filter';
 import { withGeneratedFilter } from './GeneratedFilterToggle';
@@ -181,6 +182,16 @@ const FileBrowserContent = () => {
   const allFiles = data?.data || [];
   const totalFiles = data?.total || 0;
   const totalPages = Math.ceil(totalFiles / FILES_PER_PAGE);
+
+  // `data.total` is the filtered count, so with a filter active an empty result must not read as "no files".
+  const searchTerm = filter.search ?? '';
+  const emptyDescription = searchTerm
+    ? searchTerm.trim()
+      ? `No files match "${searchTerm.trim()}"`
+      : 'No files match your search'
+    : hasFilters
+      ? 'No files match your filters'
+      : 'You have no files';
 
   // What Select All should select for the currently active tab: the Overview tab only
   // ever shows the "Recent" files, not the full paginated list.
@@ -332,6 +343,8 @@ const FileBrowserContent = () => {
     }
 
     const fileNames = applicableFiles.map(f => f.fileName).join(', ');
+    // A tour step after adding a file says "Press Send", and the default bottom-right toast sits on Send.
+    const toastOptions = isCoreTutorialWalkActive() ? { position: 'top-center' as const } : undefined;
     const newWorkBenchFiles = [...workBenchFiles, ...applicableFiles];
     const knowledgeIds = newWorkBenchFiles.map(f => f.id);
 
@@ -348,13 +361,14 @@ const FileBrowserContent = () => {
               t('file_browser.add_to_session_success', {
                 fileNames,
                 sessionName: formatSessionTitle(currentSession.name),
-              })
+              }),
+              toastOptions
             );
           },
         }
       );
     }
-    toast.success(t('file_browser.add_file_success', { fileNames }));
+    toast.success(t('file_browser.add_file_success', { fileNames }), toastOptions);
 
     setSelectedIds(new Set<string>());
     setOpen(false);
@@ -688,10 +702,10 @@ const FileBrowserContent = () => {
                 }}
               >
                 <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
-                  Total Files - {totalFiles}
+                  {hasFilters ? 'Matching Files' : 'Total Files'} - {totalFiles}
                   <FieldTooltip
                     ariaLabel="Help: Files count"
-                    content="This is the number of unique files you own. Workspace counts below show how many of your files belong to each tag namespace — a single file can appear in multiple workspaces if it has tags from different namespaces, so workspace totals may add up to more than this number."
+                    content={`${hasFilters ? 'This is the number of your files matching the current search and filters.' : 'This is the number of unique files you own.'} Workspace counts below show how many of your files belong to each tag namespace - a single file can appear in multiple workspaces if it has tags from different namespaces, so workspace totals may add up to more than this number.`}
                     placement="bottom-start"
                     iconSize={16}
                   />
@@ -811,7 +825,6 @@ const FileBrowserContent = () => {
               selectedIds={selectedIds}
               recentFiles={recentFiles}
               isLoadingRecent={isLoadingRecent}
-              recentTotal={recentData?.total}
               onNavigateToNamespace={namespace => {
                 if (namespace) {
                   setTagViewInitialNamespace(namespace);
@@ -893,7 +906,20 @@ const FileBrowserContent = () => {
                   files={allFiles}
                   fileTags={fileTags}
                   viewType={viewAction.viewMode as 'list' | 'grid'}
-                  emptyDescription="You have no files"
+                  emptyDescription={emptyDescription}
+                  emptyAction={
+                    searchTerm ? (
+                      <Button
+                        data-testid="file-browser-clear-search-btn"
+                        variant="outlined"
+                        color="neutral"
+                        size="sm"
+                        onClick={() => handleFilterChange({ ...filter, search: '' })}
+                      >
+                        Clear search
+                      </Button>
+                    ) : undefined
+                  }
                   sortField={sortField}
                   sortDirection={sortDirection}
                   onSortChange={handleSortChange}

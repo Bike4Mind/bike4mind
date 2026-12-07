@@ -134,7 +134,7 @@ describe('releaseDueSubscriptionRewards against a real replica set', () => {
   it('rolls the claim back when the grant fails, then pays once on the next run', async () => {
     const inviter = await seedDueReward();
     const incrementCredits = vi
-      .spyOn(userRepository, 'incrementCredits')
+      .spyOn(userRepository, 'incrementCreditsCapped')
       .mockRejectedValueOnce(new Error('grant failed'));
 
     const failedRun = await releaseDueSubscriptionRewards({ now: NOW, paymentOutcome: stillPaid });

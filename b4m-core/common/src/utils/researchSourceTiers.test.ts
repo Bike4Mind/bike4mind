@@ -43,6 +43,28 @@ describe('normalizeDomainEntry', () => {
     expect(normalizeDomainEntry('www.com')).toBe('www.com');
     expect(normalizeDomainEntry('https://')).toBe('');
   });
+
+  it('rejects text that cannot be a hostname instead of keeping its percent-encoded form', () => {
+    expect(normalizeDomainEntry('hello world')).toBe('');
+    expect(normalizeDomainEntry('bad site name')).toBe('');
+    expect(normalizeDomainEntry('not a domain \u{1F600}')).toBe('');
+    expect(normalizeDomainEntry('a<b>c')).toBe('');
+    expect(normalizeDomainEntry('100%.com')).toBe('');
+  });
+
+  it('rejects a bare word, which can never match a result host', () => {
+    expect(normalizeDomainEntry('reuters')).toBe('');
+    expect(normalizeDomainEntry('reuters.')).toBe('');
+    expect(normalizeDomainEntry('https://localhost/x')).toBe('');
+    expect(normalizeDomainEntry('reuters.com')).toBe('reuters.com');
+  });
+
+  it('keeps ports, wildcards, IPv4 and internationalized names', () => {
+    expect(normalizeDomainEntry('*.Example.com:8080/path')).toBe('example.com');
+    expect(normalizeDomainEntry('192.168.0.1')).toBe('192.168.0.1');
+    expect(normalizeDomainEntry('my_site.example.com')).toBe('my_site.example.com');
+    expect(normalizeDomainEntry('bücher.example')).toBe('xn--bcher-kva.example');
+  });
 });
 
 describe('upgradeLegacyResearchLevers - legacy mapping', () => {

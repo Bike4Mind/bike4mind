@@ -6,6 +6,8 @@ export const STATUS_STALE_AFTER_SECONDS = 240;
 export const STATUS_HARD_STALE_AFTER_SECONDS = 900;
 export const STATUS_UPTIME_WINDOW_DAYS = 90;
 export const UPCOMING_MAINTENANCE_DAYS = 7;
+/** How long one step-up stamp keeps a status write open; every other admin route keeps the shorter default. */
+export const STATUS_STEP_UP_WINDOW_MS = 60 * 60 * 1000;
 
 /** Incident ids are random and carry no prefix or time component. */
 export const PUBLIC_INCIDENT_ID_PATTERN = /^[a-z0-9]{10}$/;
@@ -65,6 +67,8 @@ export interface StatusComponentDoc {
   hysteresis?: { fail: number; recover: number };
   retiredAt?: Date;
   parentKey?: string;
+  /** Optimistic-concurrency counter; a document stored without one reads as 1. */
+  version?: number;
   createdAt: Date;
   updatedAt: Date;
 }

@@ -6,9 +6,9 @@ import {
   MAX_STORAGE_LIMIT_MB,
   OrganizationSharingPolicySchema,
   isOrgMember,
+  NotFoundError,
+  secureParameters,
 } from '@bike4mind/common';
-import { secureParameters } from '@bike4mind/utils';
-import { NotFoundError } from '@bike4mind/utils';
 import { z } from 'zod';
 
 const updateSchema = z.object({

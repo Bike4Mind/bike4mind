@@ -43,10 +43,20 @@ vi.mock('electron', async () => {
         super();
         harness.windows.push(this);
       }
-      webContents = { setWindowOpenHandler: vi.fn(), on: vi.fn() };
+      webContents = { id: harness.windows.length, setWindowOpenHandler: vi.fn(), on: vi.fn(), once: vi.fn() };
       loadFile = vi.fn();
     },
-    ipcMain: { handle: vi.fn() },
+    ipcMain: {
+      handle: vi.fn(),
+      handleOnce: vi.fn(),
+      on: vi.fn(),
+      once: vi.fn(),
+      addListener: vi.fn(),
+      prependListener: vi.fn(),
+      prependOnceListener: vi.fn(),
+      removeListener: vi.fn(),
+      off: vi.fn(),
+    },
     screen: { getAllDisplays: () => [] },
     shell: {},
     dialog: { showMessageBox: harness.showMessageBox },
@@ -63,7 +73,7 @@ vi.mock('./attention', () => ({
 }));
 vi.mock('./usage', () => ({ registerUsage: vi.fn(), registerLocalUsage: vi.fn() }));
 vi.mock('./fleet', () => ({
-  registerFleet: () => ({ setDirectoryResolver: vi.fn(), setModelResolver: vi.fn() }),
+  registerFleet: () => ({ dispose: vi.fn() }),
 }));
 vi.mock('./models', () => ({ registerModels: () => harness.models }));
 vi.mock('./terminal', () => ({ registerTerminals: () => harness.terminals }));
@@ -89,8 +99,6 @@ vi.mock('./windows', () => ({ appWindows: () => harness.windows }));
 // resetModules re-evaluates the real watch's import graph before every test, about 100ms each.
 vi.mock('./watch', () => ({
   registerWatch: () => ({
-    observeStream: vi.fn(),
-    observeStatus: vi.fn(),
     closeMini: vi.fn(),
     start: async () => undefined,
     scopeChanged: vi.fn(),
@@ -99,10 +107,8 @@ vi.mock('./watch', () => ({
 vi.mock('./chat/sessionScope', () => ({ sessionScopeFor: () => null, sessionScopeForChat: () => null }));
 vi.mock('./chat/browser/browserScope', () => ({ closeBrowsersOnScopeChange: vi.fn() }));
 vi.mock('./chat/tools/userPath', () => ({ resolveUserPath: vi.fn() }));
-vi.mock('./chat/artifacts/sandboxProtocol', () => ({ registerArtifactScheme: vi.fn() }));
-vi.mock('./chat/model3d/engineProtocol', () => ({ registerModelScheme: vi.fn() }));
-vi.mock('./chat/media/protocol', () => ({ registerMediaScheme: vi.fn() }));
-vi.mock('./mods/skinProtocol', () => ({ registerSkinScheme: vi.fn() }));
+vi.mock('./privilegedSchemes', () => ({ registerPrivilegedSchemes: vi.fn() }));
+vi.mock('./apps', () => ({ registerInstalledApps: vi.fn(async () => ({})) }));
 vi.mock('./mods', () => ({ registerSkins: vi.fn() }));
 vi.mock('./orchestrateMini', () => ({
   registerOrchestrateMini: () => ({
@@ -114,6 +120,7 @@ vi.mock('./orchestrateMini', () => ({
   }),
 }));
 vi.mock('./host/registerHostConnections', () => ({ registerHostConnections: vi.fn() }));
+vi.mock('./localHost', () => ({ registerLocalHost: () => ({ sessions: { dispose: vi.fn() }, usage: {} }) }));
 vi.mock('./host/remote/registerSshHosts', () => ({ registerSshHosts: () => ({ dispose: vi.fn() }) }));
 vi.mock('./chat', () => ({
   registerChat: () => ({

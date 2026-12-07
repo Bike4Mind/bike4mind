@@ -24,7 +24,8 @@ import { parseRemote } from './repository';
 import { toReplyUsage, usageTotals } from './replyUsage';
 import type { FleetState } from '@shared/fleet';
 import type { VaultFile } from '../auth/tokenVault';
-import type { ChatStreamEvent, ChatToolCall } from '@shared/chat';
+import type { ChatToolCall } from '@shared/chat';
+import type { MainStreamEvent } from '../localHost/localSessions';
 
 describe('FleetService', () => {
   // Conditions here hold a few promise turns in; vi.waitFor's default 50ms poll would wait each one out.
@@ -905,6 +906,7 @@ describe('ActivityRecorder', () => {
       record: events => recorded.push(...events),
       repositoryFor: vi.fn(async () => repository),
       modelFor,
+      recordingSince: T0,
       now: () => now,
       newId: () => `event-${String(++n).padStart(4, '0')}`,
     });
@@ -927,10 +929,127 @@ describe('ActivityRecorder', () => {
       ...over,
     }) as ChatToolCall;
 
+  // A `start` seen live carries the moment it arrived; tests override it for a replayed one.
   const ev = (event: Record<string, unknown>) =>
-    ({ sessionId: SESSION, messageId: 'reply-1', ...event }) as ChatStreamEvent;
+    ({
+      sessionId: SESSION,
+      messageId: 'reply-1',
+      ...(event.type === 'start' ? { startedAt: T0 } : {}),
+      ...event,
+    }) as MainStreamEvent;
 
   describe('ActivityRecorder', () => {
+    it('records a turn followed again from its start once: same start time, each tool once', async () => {
+      const { recorder, recorded, advance } = setup();
+      const tool = ev({ type: 'tool-end', call: call({ startedAt: T0 + 1000, endedAt: T0 + 4000 }) });
+      recorder.observe(ev({ type: 'start' }));
+      recorder.observe(tool);
+      advance(10_000);
+      // The follow is lost and taken up again: the host replays the turn from its start.
+      recorder.observe(ev({ type: 'start' }));
+      recorder.observe(tool);
+      advance(20_000);
+      recorder.observe(ev({ type: 'done', content: 'ok' }));
+      await waitFor(() => expect(recorded.some(event => event.type === 'session')).toBe(true));
+      expect(recorded.filter(event => event.type === 'tool')).toHaveLength(1);
+      expect(recorded.find(event => event.type === 'session')).toMatchObject({
+        occurredAt: new Date(T0).toISOString(),
+        durationMs: 30_000,
+      });
+    });
+
+    describe('with the reply in the local daemon, across an app relaunch', () => {
+      const LAUNCH = T0 + 10_000;
+      /** One app run's recorder; `recordingSince` is when that run began recording. */
+      function run(recordingSince: number, recorded: ActivityEvent[], clock: { now: number }, prefix: string) {
+        let n = 0;
+        return new ActivityRecorder({
+          enabled: () => true,
+          record: events => recorded.push(...events),
+          repositoryFor: async () => null,
+          modelFor: async () => null,
+          recordingSince,
+          now: () => clock.now,
+          newId: () => `${prefix}-${++n}`,
+        });
+      }
+      const replayedStart = ev({ type: 'start', startedAt: T0 });
+      const before = ev({ type: 'tool-end', call: call({ id: 'before', startedAt: T0 + 1000, endedAt: T0 + 4000 }) });
+      const straddling = ev({
+        type: 'tool-end',
+        call: call({ id: 'straddling', startedAt: T0 + 8000, endedAt: LAUNCH + 2000 }),
+      });
+      const after = ev({
+        type: 'tool-end',
+        call: call({ id: 'after', startedAt: LAUNCH + 3000, endedAt: LAUNCH + 4000 }),
+      });
+
+      it('records each tool once and times the reply from its real start when it spans the relaunch', async () => {
+        const recorded: ActivityEvent[] = [];
+        const clock = { now: T0 };
+        const first = run(T0 - 60_000, recorded, clock, 'first');
+        first.observe(ev({ type: 'start', startedAt: T0 }));
+        first.observe(before);
+        // The app quits; the daemon carries on and the next run replays the reply from its start.
+        clock.now = LAUNCH + 5000;
+        const second = run(LAUNCH, recorded, clock, 'second');
+        second.observe(replayedStart);
+        second.observe(before);
+        second.observe(straddling);
+        second.observe(after);
+        clock.now = T0 + 30_000;
+        second.observe(ev({ type: 'done', content: 'ok' }));
+        await waitFor(() => expect(recorded.some(event => event.type === 'session')).toBe(true));
+
+        const ids = recorded.map(event => event.eventId);
+        expect(new Set(ids).size).toBe(ids.length);
+        expect(recorded.filter(event => event.type === 'tool').map(event => event.occurredAt)).toEqual(
+          [T0 + 1000, T0 + 8000, LAUNCH + 3000].map(at => new Date(at).toISOString())
+        );
+        expect(recorded.filter(event => event.type === 'session')).toEqual([
+          expect.objectContaining({ occurredAt: new Date(T0).toISOString(), durationMs: 30_000 }),
+        ]);
+      });
+
+      it('times a reply that started while the app was closed from its real start, counting only what ended since', async () => {
+        const recorded: ActivityEvent[] = [];
+        const clock = { now: LAUNCH + 5000 };
+        const recorder = run(LAUNCH, recorded, clock, 'only');
+        recorder.observe(replayedStart);
+        recorder.observe(before);
+        recorder.observe(after);
+        clock.now = T0 + 45_000;
+        recorder.observe(ev({ type: 'done', content: 'ok' }));
+        await waitFor(() => expect(recorded.some(event => event.type === 'session')).toBe(true));
+
+        expect(recorded.filter(event => event.type === 'tool').map(event => event.occurredAt)).toEqual([
+          new Date(LAUNCH + 3000).toISOString(),
+        ]);
+        expect(recorded.find(event => event.type === 'session')).toMatchObject({
+          occurredAt: new Date(T0).toISOString(),
+          durationMs: 45_000,
+        });
+      });
+
+      it('records a call that straddles the relaunch once, in the run that saw it end', async () => {
+        const recorded: ActivityEvent[] = [];
+        const clock = { now: T0 };
+        run(T0 - 60_000, recorded, clock, 'first').observe(ev({ type: 'start', startedAt: T0 }));
+        clock.now = LAUNCH + 5000;
+        const second = run(LAUNCH, recorded, clock, 'second');
+        second.observe(replayedStart);
+        second.observe(straddling);
+        second.observe(straddling);
+        expect(recorded.filter(event => event.type === 'tool')).toEqual([
+          expect.objectContaining({
+            eventId: 'second-1',
+            occurredAt: new Date(T0 + 8000).toISOString(),
+            durationMs: LAUNCH + 2000 - (T0 + 8000),
+          }),
+        ]);
+      });
+    });
+
     it('turns a reply into session, tool and repository events, metadata only', async () => {
       const { recorder, recorded, advance } = setup();
       recorder.observe(ev({ type: 'start' }));
@@ -1009,6 +1128,7 @@ describe('ActivityRecorder', () => {
         record,
         repositoryFor: () => repository,
         modelFor: async () => null,
+        recordingSince: T0,
         now: () => T0,
       });
       recorder.observe(ev({ type: 'start' }));

@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { BadRequestError, ConflictError, type AuditChange } from '@bike4mind/common';
+import {
+  BadRequestError,
+  ConflictError,
+  type CreditBalanceCapExceededError,
+  isCreditBalanceCapExceededError,
+  type AuditChange,
+} from '@bike4mind/common';
 import {
   ADMIN_USERS_BULK_MAX,
   ADMIN_USERS_BULK_MAX_CREDIT_TOTAL,
@@ -8,6 +14,7 @@ import {
   type AdminUsersBulkExecuteRequest,
   type AdminUsersBulkResult,
   blocksEmailDomains,
+  gradesDetections,
 } from '../../app/utils/adminUsersBulk';
 import type { AccountSubscriptionCancellation } from '../../billing/cancelAccountSubscriptions';
 import { emailDomainsOf } from './emailDomains';
@@ -31,6 +38,7 @@ import {
   idempotencyKey,
   undoKey,
   userOwnerKey,
+  type GradeBatchDetections,
   type RunInTransaction,
   type UndoRecord,
   type UserUndoSnapshot,
@@ -65,6 +73,8 @@ export type ExecuteDeps = ResolveDeps & {
     batchId: string,
     deadline: number
   ) => Promise<AccountSubscriptionCancellation>;
+  /** Runs the request's detectionGrade after the users commit. Its failure never fails the batch. */
+  gradeDetections: GradeBatchDetections;
   logger?: UsersBulkLogger;
   now?: () => Date;
   newBatchId?: () => string;
@@ -157,6 +167,7 @@ async function applySteps(
     ({ creditTransactionId } = await db.adjustCredits({
       userId,
       delta,
+      purpose: 'adjustment',
       actorId,
       previousBalance: user.currentCredits,
       note: reason,
@@ -230,7 +241,33 @@ async function applyToUser(user: BulkUser, context: ApplyContext, deps: ExecuteD
     };
   } catch (error) {
     deps.logger?.error('Users bulk action failed for user', { userId: user.id, error });
+    if (isCreditBalanceCapExceededError(error)) await auditCapRefusal(user, error, context, deps);
     return { status: 'failed', userId: user.id, error: errorMessage(error) };
+  }
+}
+
+/** After the rollback, so the denied entry is not undone with the refused change. Best-effort, as a denial is. */
+async function auditCapRefusal(
+  user: BulkUser,
+  error: CreditBalanceCapExceededError,
+  { action, batchId }: ApplyContext,
+  deps: Pick<ExecuteDeps, 'audit' | 'logger'>
+) {
+  try {
+    await deps.audit({
+      action: 'user.credits.denied',
+      user,
+      summary: `blocked a bulk credit adjustment: ${error.requestedCredits} credits would pass the balance cap`,
+      details: {
+        attemptedAction: AUDIT_ACTION[action.type],
+        batchId,
+        requestedCredits: error.requestedCredits,
+        balance: error.balance,
+        cap: error.cap,
+      },
+    });
+  } catch (auditError) {
+    deps.logger?.error('Users bulk balance cap refusal was not audited', { userId: user.id, error: auditError });
   }
 }
 
@@ -346,6 +383,8 @@ export async function executeAdminUsersBulk(
   };
   const snapshots: UserUndoSnapshot[] = [];
   const failed: AdminUsersBulkResult['failed'] = [];
+  // Applied or skipped (already in the action's state): the accounts a grade may name.
+  const inTargetState: string[] = [];
   const subscriptionCancelFailures: AdminUsersBulkResult['subscriptionCancelFailures'] = [];
   // Subscriptions canceled for skipped (already suspended) users, which have no undo snapshot.
   const skippedCancellations: { userId: string; subscriptionIds: string[] }[] = [];
@@ -369,6 +408,7 @@ export async function executeAdminUsersBulk(
     for (const [index, outcome] of outcomes.entries()) {
       if (outcome.status === 'applied') {
         snapshots.push(outcome.snapshot);
+        inTargetState.push(outcome.snapshot.userId);
         changed = true;
         if (outcome.subscriptionCancelError) {
           subscriptionCancelFailures.push({ userId: outcome.snapshot.userId, error: outcome.subscriptionCancelError });
@@ -376,6 +416,7 @@ export async function executeAdminUsersBulk(
       } else if (outcome.status === 'failed') failed.push({ userId: outcome.userId, error: outcome.error });
       else {
         const userId = chunk[index].id;
+        inTargetState.push(userId);
         if (outcome.canceledSubscriptions) {
           skippedCancellations.push({ userId, subscriptionIds: outcome.canceledSubscriptions });
         }
@@ -390,6 +431,17 @@ export async function executeAdminUsersBulk(
   }
 
   const remaining = users.length - attempted;
+  const detectionGrade = await gradeDetectionsOf(
+    request,
+    {
+      batchId,
+      actorId: actor.id,
+      inTargetState,
+      // The grading writes run after the users, so they keep to the same request-timeout bound.
+      withinBudget: remaining === 0 && now().getTime() < deadline + SUBSCRIPTION_CANCEL_GRACE_MS,
+    },
+    deps
+  );
   const canceledSubscriptions = [
     ...snapshots.flatMap(s =>
       s.canceledSubscriptions ? [{ userId: s.userId, subscriptionIds: s.canceledSubscriptions }] : []
@@ -408,6 +460,7 @@ export async function executeAdminUsersBulk(
     blockedDomains,
     canceledSubscriptions: canceledSubscriptions.reduce((sum, entry) => sum + entry.subscriptionIds.length, 0),
     subscriptionCancelFailures,
+    ...(detectionGrade ? { detectionGrade } : {}),
   };
 
   const stored = await deps.store
@@ -439,6 +492,7 @@ export async function executeAdminUsersBulk(
         blockedDomains,
         canceledSubscriptions,
         subscriptionCancelFailures,
+        ...(detectionGrade ? { detectionGrade } : {}),
         // A failed user's own entry rolled back with it, so this is the only record of the failure.
         failed,
       },
@@ -448,6 +502,39 @@ export async function executeAdminUsersBulk(
     );
 
   return result;
+}
+
+/**
+ * Grades the request's detections once the batch has run, each only if it names an account that ended
+ * in the requested state. Skipped when no account did (every attempted user failed), since then nothing
+ * confirmed the abuse; reported as not graded when the batch ran out of time, so a re-run grades them.
+ * Never throws: the users are committed, so a grading failure is reported, not raised.
+ */
+async function gradeDetectionsOf(
+  request: AdminUsersBulkExecuteRequest,
+  {
+    batchId,
+    actorId,
+    inTargetState,
+    withinBudget,
+  }: { batchId: string; actorId: string; inTargetState: string[]; withinBudget: boolean },
+  deps: Pick<ExecuteDeps, 'gradeDetections' | 'logger'>
+): Promise<AdminUsersBulkResult['detectionGrade']> {
+  const items = request.detectionGrade?.items;
+  if (!items || !gradesDetections(request.action) || inTargetState.length === 0) return undefined;
+  if (!withinBudget) return { graded: 0, notGraded: items.length };
+  try {
+    return await deps.gradeDetections({
+      items,
+      userIds: inTargetState,
+      reason: request.reason,
+      reviewerId: actorId,
+      batchId,
+    });
+  } catch (error) {
+    deps.logger?.error('Users bulk detection grading failed after the batch committed', { batchId, error });
+    return { graded: 0, notGraded: items.length, failed: true };
+  }
 }
 
 async function blockDomainsOf(users: readonly BulkUser[], batchId: string, deps: ExecuteDeps): Promise<string[]> {

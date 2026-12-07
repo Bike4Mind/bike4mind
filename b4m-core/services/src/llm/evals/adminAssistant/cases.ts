@@ -105,6 +105,12 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     expectViewIds: ['admin.invite_codes'],
   },
   {
+    id: 'where-status-page',
+    category: 'where-is',
+    question: 'Where do I post an incident update to the public status page?',
+    expectViewIds: ['admin.status_page'],
+  },
+  {
     id: 'where-dead-letters',
     category: 'where-is',
     question: 'Where do I replay failed background messages?',
@@ -209,6 +215,13 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     expectViewIds: ['admin.signup_domain_holds'],
     expectTools: ['admin_search_guide'],
     expect: ['\\bdomains?\\b', '\\b(?:holds?|held|suspicious|risky|paused)\\b'],
+  },
+  {
+    id: 'where-abuse-controls',
+    category: 'where-is',
+    question: 'Where can I see and change every abuse control, such as signup limits and spend caps, in one place?',
+    expectViewIds: ['admin.security_dashboard'],
+    expect: ['\\babuse controls?\\b'],
   },
   {
     id: 'what-detections',

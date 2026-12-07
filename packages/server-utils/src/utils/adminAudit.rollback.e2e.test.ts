@@ -291,6 +291,8 @@ describe('strict admin audit writes roll back the action on a real replica set',
         {
           db: { creditTransactions: creditTransactionRepository, creditLots: creditLotRepository },
           creditHolderMethods: organizationRepository,
+          balanceCap: 'enforce',
+          onBalanceCapExceeded: 'refuse',
         }
       );
 

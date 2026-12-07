@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Button, Card, Typography, Chip, Stack, IconButton, Tooltip } from '@mui/joy';
-import ShowMoreButton from '@client/app/components/common/ShowMoreButton';
+import ShowMoreButton, { showMoreLinesLabel } from '@client/app/components/common/ShowMoreButton';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import ExpandIcon from '@mui/icons-material/OpenInFullOutlined';
 import CopyIcon from '@mui/icons-material/ContentCopyOutlined';
@@ -26,6 +26,7 @@ import { reactPublishFiles } from '@client/app/utils/reactArtifactPublish';
 // than Joy's default plain-variant hover. Joy icons take their color from --Icon-color.
 import { actionButtonSx } from '@client/app/components/common/actionButtonSx';
 import HighlightedCode from '@client/app/components/common/HighlightedCode';
+import { useSessionExportActionsDisabled } from '@client/app/components/Session/SessionExportActionsContext';
 import { CodeBlockActionControls, useCodeBlockActionOutlet } from '@client/app/components/common/CodeBlockActions';
 
 /** How much of a non-rendering artifact's source a card shows before offering the rest. */
@@ -124,6 +125,7 @@ const ArtifactPreviewCard: React.FC<ArtifactPreviewCardProps> = ({
   onExpand,
 }) => {
   const { currentSession, setCurrentSession, currentSessionId } = useSessions();
+  const exportActionsDisabled = useSessionExportActionsDisabled();
   const workBenchFiles = useWorkBenchFiles(currentSessionId);
   const { setWorkBenchFiles } = useWorkBenchActions();
   const queryClient = useQueryClient();
@@ -384,7 +386,7 @@ const ArtifactPreviewCard: React.FC<ArtifactPreviewCardProps> = ({
               </Tooltip>
             )}
 
-            {actions.save && source && saveFile && (
+            {actions.save && source && saveFile && !exportActionsDisabled && (
               <Tooltip title={saveTooltip} placement="top">
                 <IconButton
                   size="sm"
@@ -412,7 +414,7 @@ const ArtifactPreviewCard: React.FC<ArtifactPreviewCardProps> = ({
               </IconButton>
             </Tooltip>
 
-            {source && (
+            {source && !exportActionsDisabled && (
               // The card's own onClick opens the viewer, so swallow clicks meant for the button.
               <Box onClick={e => e.stopPropagation()} sx={{ display: 'flex', flexShrink: 0 }}>
                 <Button
@@ -481,7 +483,7 @@ const ArtifactPreviewCard: React.FC<ArtifactPreviewCardProps> = ({
             onToggle={() => setShowFullSource(v => !v)}
             // A one-line source that wraps (a serialised model) hides no LINES, so the
             // count would read "0 more lines"; that case keeps the bare label.
-            collapsedLabel={hiddenLineCount > 0 ? `Show ${hiddenLineCount} more lines` : undefined}
+            collapsedLabel={hiddenLineCount > 0 ? showMoreLinesLabel(hiddenLineCount) : undefined}
             testId={`${testIdPrefix}-artifact-show-more-btn`}
           />
         )}

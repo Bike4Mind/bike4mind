@@ -91,6 +91,27 @@ vi.mock('@bike4mind/database/infra', () => ({
     findById: mockFindOrg,
   },
 }));
+// The market helpers import these from the model subpaths; they have to see the same mocks as the route.
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async () => ({
+  organizationRepository: (await import('@bike4mind/database/infra')).organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', async () => ({
+  spaceRepository: (await import('@bike4mind/database')).spaceRepository,
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => ({
+  adminSettingsRepository: (await import('@bike4mind/database')).adminSettingsRepository,
+}));
+vi.mock('@bike4mind/database/models/social/InboxModel', async () => ({
+  inboxRepository: (await import('@bike4mind/database')).inboxRepository,
+}));
+vi.mock('@bike4mind/database/models/ai/SkillListingModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  SkillListing: (await import('@bike4mind/database')).SkillListing,
+}));
+vi.mock('@bike4mind/database/models/ai/SkillListingVersionModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  SkillListingVersion: (await import('@bike4mind/database')).SkillListingVersion,
+}));
 
 process.env.APP_URL = 'https://app.example.test/';
 

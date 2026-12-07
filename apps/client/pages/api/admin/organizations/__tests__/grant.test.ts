@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { ApiKeyScope } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  CreditBalanceCapExceededError,
+  CreditHolderType,
+  ORG_CREDIT_BALANCE_CAP,
+} from '@bike4mind/common';
 
 // Captures the config so a test can assert requiredScopes: the scope gate lives in
 // apiKeyAuth (real middleware, not exercised here), so asserting the handler is
@@ -38,6 +43,14 @@ vi.mock('@bike4mind/services', () => ({
 let inTransaction = false;
 let insideTransactionAtAudit: boolean | undefined;
 const mockUserFindByEmail = vi.fn();
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
 vi.mock('@bike4mind/database', () => ({
   creditLotRepository: {},
   creditTransactionRepository: {},
@@ -70,11 +83,14 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
     insideTransactionAtAudit = inTransaction;
     return null;
   }),
+  auditBalanceCapRefusal: vi.fn(async () => {
+    insideTransactionAtAudit = inTransaction;
+  }),
 }));
 vi.mock('@bike4mind/server-utils/entitlements/paidStanding', () => ({ priceAffectsEntitlements: vi.fn(() => true) }));
 vi.mock('sst', () => ({ Resource: { websocket: { managementEndpoint: 'ws-endpoint' } } }));
 
-import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { auditBalanceCapRefusal, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { priceAffectsEntitlements } from '@bike4mind/server-utils/entitlements/paidStanding';
 import { sendToClient } from '@bike4mind/server-utils/websocket/utils';
 const approvalMocks = vi.hoisted(() => ({
@@ -111,10 +127,11 @@ const BODY = {
   reason: 'Sales-approved pilot',
 };
 
-function call(options: { isAdmin?: boolean; body?: object }) {
+function call(options: { isAdmin?: boolean; impersonated?: boolean; body?: object }) {
   const { req, res } = createMocks({ method: 'POST', body: options.body ?? BODY });
-  (req as unknown as { user: { isAdmin: boolean; id: string; username: string } }).user = {
+  (req as unknown as { user: { isAdmin: boolean; id: string; username: string; impersonatedBy?: string } }).user = {
     isAdmin: options.isAdmin ?? true,
+    ...(options.impersonated && { impersonatedBy: 'admin-2' }),
     id: 'admin-1',
     username: 'admin',
   };
@@ -188,6 +205,28 @@ describe('POST /api/admin/organizations/grant', () => {
         related: { creditTransactionId: 'tx-grant' },
       })
     );
+  });
+
+  it('audits initial credits past the balance cap against the owner, outside the transaction, and rethrows', async () => {
+    const refusal = new CreditBalanceCapExceededError({
+      ownerType: CreditHolderType.Organization,
+      ownerId: 'org-1',
+      balance: 0,
+      cap: ORG_CREDIT_BALANCE_CAP,
+      requestedCredits: 20_000_000,
+    });
+    mockAddCredits.mockRejectedValueOnce(refusal);
+    insideTransactionAtAudit = undefined;
+
+    const { run } = call({});
+
+    await expect(run()).rejects.toBe(refusal);
+    // The org id is rolled back with the transaction, so the entry targets the owner.
+    expect(auditBalanceCapRefusal).toHaveBeenCalledWith(expect.anything(), refusal, 'org.credits.granted', {
+      targetUserId: 'owner-1',
+    });
+    expect(insideTransactionAtAudit).toBe(false);
+    expect(recordAdminActionFromRequest).not.toHaveBeenCalled();
   });
 
   it('records no related ledger link when there are no initial credits', async () => {
@@ -271,7 +310,7 @@ describe('POST /api/admin/organizations/grant - approval gate', () => {
   it('holds a grant to the admin own account for credits:approve_self_grant', async () => {
     approvalMocks.policy.mockResolvedValueOnce(POLICY);
     mockUserFindByEmail.mockResolvedValue({ id: 'admin-1', email: 'owner@example.com' });
-    const { res, run } = call({});
+    const { res, run } = call({ impersonated: true });
     await run();
     expect(res._getStatusCode()).toBe(202);
     expect(approvalMocks.request).toHaveBeenCalledWith(
@@ -285,8 +324,18 @@ describe('POST /api/admin/organizations/grant - approval gate', () => {
     );
   });
 
+  it('runs a Super Admin grant to their own account at once, since they hold credits:self_grant', async () => {
+    mockUserFindByEmail.mockResolvedValue({ id: 'admin-1', email: 'owner@example.com' });
+    const { res, run } = call({});
+    await run();
+    expect(approvalMocks.gateOptions).toHaveBeenCalledWith({ heldSelfGrant: false });
+    expect(approvalMocks.request).not.toHaveBeenCalled();
+    expect(res._getStatusCode()).not.toBe(202);
+    expect(mockOrgCreate).toHaveBeenCalled();
+  });
+
   it.each([
-    ['direct', undefined],
+    ['impersonated, without the account permission', { impersonatedBy: 'admin-2' }],
     ['impersonated', { impersonatedBy: 'admin-2', adminPermissions: ['credits:self_grant'] }],
   ])('holds a %s self-grant with approvals disabled and answers 202', async (_label, extra) => {
     mockUserFindByEmail.mockResolvedValue({ id: 'admin-1', email: 'owner@example.com' });

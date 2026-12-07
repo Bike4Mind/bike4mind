@@ -16,6 +16,55 @@ const mocks = vi.hoisted(() => ({
   deletedSignupCounts: vi.fn(),
 }));
 
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/AuthEventModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authEventRepository: root.authEventRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    cacheRepository: root.cacheRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/security/ShadowDetectionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    shadowDetectionRepository: root.shadowDetectionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/SignupTraceModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    signupTraceRepository: root.signupTraceRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    usageEventRepository: root.usageEventRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userRepository: root.userRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   cacheRepository: { claimDedup: mocks.claimDedup, deleteByKey: mocks.deleteByKey },
@@ -35,6 +84,10 @@ vi.mock('@bike4mind/database', () => ({
 }));
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+  getSettingsMap: async () => mocks.settings,
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap: async () => mocks.settings,
 }));
 vi.mock('@bike4mind/server-utils/auth/signupNetworkSignals', () => ({

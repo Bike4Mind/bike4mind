@@ -55,6 +55,19 @@ vi.mock('@bike4mind/database', () => ({
     recordProgress: h.recordProgress,
   },
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    lakeConfigChangeEventRepository: root.lakeConfigChangeEventRepository,
+  };
+});
 vi.mock('@bike4mind/services', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/services')>();
   const real = actual.dataLakeResearchService;
@@ -113,6 +126,7 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
 vi.mock('@bike4mind/server-utils/dataLakes/proposalAdmissionDeps', () => ({ admitProposedSource: vi.fn() }));
 vi.mock('@bike4mind/server-utils/dataLakes/serializeLakeClaim', () => ({ serializeLakeClaim: vi.fn() }));
 
+import { getSettingsByNames } from '@bike4mind/utils';
 import { runLakeResearch } from './runLakeResearch';
 
 const logger = {
@@ -155,6 +169,7 @@ const liveConfig = (overrides: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getSettingsByNames).mockResolvedValue({});
   h.claimForExecution.mockResolvedValue(claimedRun());
   h.recordProgress.mockResolvedValue(undefined);
   h.findLakeById.mockResolvedValue({ id: 'lake-1', createdByUserId: 'owner-1' });
@@ -1316,6 +1331,21 @@ describe('runLakeResearch', () => {
     });
 
     it('uses the default when the config names no model', async () => {
+      expect((await judgeWith(undefined))?.model).toBe('default-judge-model');
+    });
+
+    it("uses the admin's default judge when the config names no model", async () => {
+      vi.mocked(getSettingsByNames).mockResolvedValue({ ResearchJudgeDefaultModel: 'gpt-4.1-mini' });
+      expect((await judgeWith(undefined))?.model).toBe('gpt-4.1-mini');
+    });
+
+    it("falls back to the admin's default judge when the configured model is gone", async () => {
+      vi.mocked(getSettingsByNames).mockResolvedValue({ ResearchJudgeDefaultModel: 'gpt-4.1-mini' });
+      expect((await judgeWith('a-retired-model'))?.model).toBe('gpt-4.1-mini');
+    });
+
+    it("keeps the code default when the admin's default judge is not offered here", async () => {
+      vi.mocked(getSettingsByNames).mockResolvedValue({ ResearchJudgeDefaultModel: 'claude-haiku-5-5' });
       expect((await judgeWith(undefined))?.model).toBe('default-judge-model');
     });
 

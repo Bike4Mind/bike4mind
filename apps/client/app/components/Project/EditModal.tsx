@@ -1,9 +1,10 @@
-import { IProjectDocument } from '@bike4mind/common';
+import { IProjectDocument, ProjectNameSchema } from '@bike4mind/common';
 import { useUpdateProject } from '@client/app/hooks/data/projects';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
   Box,
   Button,
+  DialogTitle,
   FormControl,
   FormLabel,
   Input,
@@ -52,7 +53,7 @@ const ProjectEditModal: FC<ProjectEditModalProps> = ({ project, children, onSucc
     defaultValues: project,
     resolver: zodResolver(
       z.object({
-        name: z.string().min(1, 'Project name is required.'),
+        name: ProjectNameSchema,
         description: z.string(),
       }) as any
     ),
@@ -89,9 +90,13 @@ const ProjectEditModal: FC<ProjectEditModalProps> = ({ project, children, onSucc
               minWidth: { xs: '100%', sm: '400px' },
             }}
           >
-            <Box fontSize="20px" lineHeight="20px" className="project-edit-modal-title">
+            <DialogTitle
+              component="h2"
+              className="project-edit-modal-title"
+              sx={{ fontSize: '20px', lineHeight: '20px' }}
+            >
               Edit Project
-            </Box>
+            </DialogTitle>
             <Box display="flex" flexDirection="column" gap="30px" data-testid="project-edit-modal-form">
               <FormControl className="project-edit-form-control">
                 <FormLabel className="project-edit-form-label">Project Name</FormLabel>

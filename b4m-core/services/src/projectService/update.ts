@@ -1,10 +1,9 @@
-import { IProjectRepository } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
+import { IProjectRepository, NotFoundError, ProjectNameSchema, secureParameters } from '@bike4mind/common';
 import { z } from 'zod';
 
 const updateProjectSchema = z.object({
   id: z.string(),
-  name: z.string().optional(),
+  name: ProjectNameSchema.optional(),
   description: z.string().optional(),
 });
 

@@ -16,13 +16,12 @@
  * retrieval agreeing on a transferred lake.
  */
 import { DATA_LAKES, hasDeveloperUserTag, type DataLakeConfig } from '@bike4mind/common';
-import { dataLakeService } from '@bike4mind/services';
-import {
-  adminSettingsRepository,
-  dataLakeAccessGrantRepository,
-  dataLakeRepository,
-  organizationRepository,
-} from '@bike4mind/database';
+import { getDynamicDataLakeAccess } from '@bike4mind/services/dataLakeService/getDynamicDataLakeTags';
+import { registryMembershipScope } from '@bike4mind/services/dataLakeService/lakeMembershipScope';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { getRequestEntitlements, getUserEntitlements, type EntitlementRequest } from '../entitlements/index';
 import type { Logger } from '@bike4mind/observability';
 import { getRequestMembershipOrgIds, type MembershipRequest } from './requestMembership';
@@ -30,7 +29,7 @@ import { getRequestMembershipOrgIds, type MembershipRequest } from './requestMem
 type RetrievalScopeRequest = EntitlementRequest & MembershipRequest;
 
 /** The tag/prefix triple `semanticDataLakeSearch` scopes on. Mirrors the core resolver's return. */
-export type RetrievalLakeScope = Awaited<ReturnType<typeof dataLakeService.getDynamicDataLakeAccess>>;
+export type RetrievalLakeScope = Awaited<ReturnType<typeof getDynamicDataLakeAccess>>;
 
 const dedupe = (values: string[]): string[] => Array.from(new Set(values));
 
@@ -89,7 +88,7 @@ export function withStaticRegistryBypass(
           slug: lake.slug,
           datalakeTag: lake.datalakeTag,
           fileTagPrefix: lake.fileTagPrefix,
-          membership: dataLakeService.registryMembershipScope(lake),
+          membership: registryMembershipScope(lake),
           source: 'registry' as const,
         })),
     ],
@@ -205,7 +204,7 @@ export async function resolveRetrievalLakeScopeForUser(
   // Projected field-for-field to what ToolContext hands the same function in the chat tool, so
   // "same lake set" is a property of the call, not a coincidence. Membership is resolved INSIDE the
   // shared resolver from user.id, not from user.organizationId (the selected-org display pointer).
-  const scope = await dataLakeService.getDynamicDataLakeAccess(
+  const scope = await getDynamicDataLakeAccess(
     {
       db: {
         dataLakes: dataLakeRepository,

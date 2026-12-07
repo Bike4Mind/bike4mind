@@ -234,6 +234,8 @@ export interface RawDataLake {
   status?: string;
   file_count?: number;
   can_manage?: boolean;
+  access_reason?: string;
+  is_followed?: boolean;
   [key: string]: unknown;
 }
 
@@ -400,11 +402,36 @@ export class B4mApiClient {
   async listDataLakes(args: {
     limit: number;
     cursor?: string;
+    public_lakes?: 'all' | 'followed';
   }): Promise<{ data: RawDataLake[]; nextCursor: string | null }> {
     const result = await this.sdk.call('listDataLakes', {
-      query: { limit: args.limit, ...(args.cursor ? { cursor: args.cursor } : {}) },
+      query: {
+        limit: args.limit,
+        ...(args.cursor ? { cursor: args.cursor } : {}),
+        ...(args.public_lakes ? { public_lakes: args.public_lakes } : {}),
+      },
     });
     return { data: result.data ?? [], nextCursor: result.next_cursor ?? null };
+  }
+
+  /** GET /api/v1/public-data-lakes: the public catalog, cursor-paginated. */
+  async listPublicDataLakes(args: { limit: number; cursor?: string; search?: string }) {
+    const result = await this.sdk.call('listPublicDataLakes', {
+      query: {
+        limit: args.limit,
+        ...(args.cursor ? { cursor: args.cursor } : {}),
+        ...(args.search ? { search: args.search } : {}),
+      },
+    });
+    return { data: result.data ?? [], nextCursor: result.next_cursor ?? null };
+  }
+
+  async followLake(lakeId: string) {
+    return this.sdk.call('followDataLake', { params: { id: lakeId } });
+  }
+
+  async unfollowLake(lakeId: string) {
+    return this.sdk.call('unfollowDataLake', { params: { id: lakeId } });
   }
 
   async listResearchConfigs(lakeId: string, page: Page) {
@@ -433,6 +460,11 @@ export class B4mApiClient {
       params: { id: lakeId, config_id: configId },
       redirect: 'manual',
     });
+  }
+
+  async moveResearchSite(lakeId: string, configId: string, body: JsonBody<'moveDataLakeResearchSite'>) {
+    return (await this.sdk.call('moveDataLakeResearchSite', { params: { id: lakeId, config_id: configId }, body }))
+      .data;
   }
 
   async startResearchRun(lakeId: string, configId: string) {

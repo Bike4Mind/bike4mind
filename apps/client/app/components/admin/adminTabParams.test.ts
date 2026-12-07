@@ -380,6 +380,12 @@ describe('Security tab params', () => {
     });
   });
 
+  it('accepts the abuse controls view', () => {
+    expect(parseAdminSearch({ tab: 'security-dashboard', securityView: 'abuse-controls' })).toMatchObject({
+      securityView: 'abuse-controls',
+    });
+  });
+
   it('keeps them on the security tab and drops them on a switch away', () => {
     expect(adminSearchForTab(securitySearch, 'security-dashboard')).toMatchObject(securitySearch);
     const switched = adminSearchForTab(securitySearch, 'users');

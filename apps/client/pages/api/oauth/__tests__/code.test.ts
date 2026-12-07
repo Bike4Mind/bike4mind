@@ -34,6 +34,13 @@ vi.mock('@server/auth/oauthServer', () => ({
   validateClient: h.validateClient,
   generateAuthCode: h.generateAuthCode,
 }));
+vi.mock('@bike4mind/database/models/auth/OAuthGrantModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthGrantRepository: root.oauthGrantRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   oauthGrantRepository: { findGrant: h.findGrant, upsertGrant: h.upsertGrant },
 }));

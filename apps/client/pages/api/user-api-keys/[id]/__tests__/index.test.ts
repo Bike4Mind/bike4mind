@@ -51,15 +51,9 @@ const updateEmbedKey = vi.hoisted(() =>
 // the site that must not drift from the service's resolution, so stubbing it
 // here would make the org-admin assertions below vacuous.
 const deleteUserApiKey = vi.hoisted(() => vi.fn().mockResolvedValue({ name: 'widget' }));
-vi.mock('@bike4mind/services', async importOriginal => {
-  const actual = await importOriginal<typeof import('@bike4mind/services')>();
-  return {
-    userApiKeyService: {
-      updateEmbedKey,
-      deleteUserApiKey,
-      resolveOwnedApiKey: actual.userApiKeyService.resolveOwnedApiKey,
-    },
-  };
+vi.mock('@bike4mind/services/userApiKeyService', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/services/userApiKeyService')>();
+  return { updateEmbedKey, deleteUserApiKey, resolveOwnedApiKey: actual.resolveOwnedApiKey };
 });
 // The route reads the stored key via findByUserIdAndId - both for the branding
 // echo-vs-elevation decision and (post-#891) for the owner ref the gate resolves.
@@ -90,6 +84,20 @@ const organizationRepository = vi.hoisted(() => ({
   findById: vi.fn(),
   findIdsAdministeredBy: vi.fn().mockResolvedValue([]),
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    organizationRepository: root.organizationRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userRepository: root.userRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({ organizationRepository, userRepository, agentRepository }));
 
 import { ConflictError, CreditHolderType } from '@bike4mind/common';

@@ -1,5 +1,17 @@
 # @bike4mind/resource
 
+## 3.7.2
+
+### Patch Changes
+
+- [#9500](https://github.com/Bike4Mind/bike4mind/pull/9500) [`624c6d8`](https://github.com/Bike4Mind/bike4mind/commit/624c6d8ddec8d910b677b6177566a6c24c26ecd4) Thanks [@poysama](https://github.com/poysama)! - rework the security scans view
+
+## 3.7.1
+
+### Patch Changes
+
+- [#9124](https://github.com/Bike4Mind/bike4mind/pull/9124) [`c2c575d`](https://github.com/Bike4Mind/bike4mind/commit/c2c575d2e472c1dd7b28b3e549d9bd2f9868b0a4) Thanks [@poysama](https://github.com/poysama)! - remove SecOps triage
+
 ## 3.7.0
 
 ### Minor Changes

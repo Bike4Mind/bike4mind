@@ -12,10 +12,11 @@ import { KnowledgeType } from '@bike4mind/common';
 import { createFabFileOnServerWithUpload } from '@client/app/utils/filesAPICalls';
 import { toast } from 'sonner';
 import { brand } from '@client/app/utils/themes/colors';
-import ShowMoreButton from '@client/app/components/common/ShowMoreButton';
+import ShowMoreButton, { showMoreLinesLabel } from '@client/app/components/common/ShowMoreButton';
 import { actionButtonSx } from '@client/app/components/common/actionButtonSx';
 import { artifactFileName } from '@client/app/utils/artifactFileName';
 import { getCodeFileType } from './codeArtifactFileType';
+import { useSessionExportActionsDisabled } from '@client/app/components/Session/SessionExportActionsContext';
 import { CodeBlockActionControls, useCodeBlockActionOutlet } from '@client/app/components/common/CodeBlockActions';
 
 interface CodeArtifactData {
@@ -34,6 +35,7 @@ interface CodeArtifactPreviewCardProps {
 
 const CodeArtifactPreviewCard: React.FC<CodeArtifactPreviewCardProps> = ({ data, artifactId, onExpand }) => {
   const { currentSession, setCurrentSession, currentSessionId } = useSessions();
+  const exportActionsDisabled = useSessionExportActionsDisabled();
   const workBenchFiles = useWorkBenchFiles(currentSessionId);
   const { setWorkBenchFiles } = useWorkBenchActions();
   const { outputSlot, outlet } = useCodeBlockActionOutlet();
@@ -215,11 +217,13 @@ const CodeArtifactPreviewCard: React.FC<CodeArtifactPreviewCardProps> = ({ data,
               </IconButton>
             </Tooltip>
 
-            <Tooltip title="Save as file to workbench" placement="top">
-              <IconButton size="sm" variant="plain" color="neutral" sx={actionButtonSx} onClick={handleSaveAsFile}>
-                <SaveIcon />
-              </IconButton>
-            </Tooltip>
+            {!exportActionsDisabled && (
+              <Tooltip title="Save as file to workbench" placement="top">
+                <IconButton size="sm" variant="plain" color="neutral" sx={actionButtonSx} onClick={handleSaveAsFile}>
+                  <SaveIcon />
+                </IconButton>
+              </Tooltip>
+            )}
 
             <Tooltip title="Open in full viewer" placement="top">
               <IconButton
@@ -294,7 +298,7 @@ const CodeArtifactPreviewCard: React.FC<CodeArtifactPreviewCardProps> = ({ data,
               <ShowMoreButton
                 expanded={showFullBody}
                 onToggle={() => setShowFullBody(v => !v)}
-                collapsedLabel={`Show ${codeLines.length - settings.maxVisibleLines} more lines`}
+                collapsedLabel={showMoreLinesLabel(codeLines.length - settings.maxVisibleLines)}
                 testId="code-artifact-show-more-btn"
               />
             )}

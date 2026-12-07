@@ -25,6 +25,7 @@ describe('joinViaDomain', () => {
   let joinable: boolean;
   const db = {
     spaces: { findLiveById: vi.fn(async () => current), addMember: vi.fn() },
+    spaceAudit: { record: vi.fn(async () => undefined) },
   };
   const isDomainJoinable = vi.fn(async () => joinable);
   const run = (u: IUserDocument) =>
@@ -44,6 +45,20 @@ describe('joinViaDomain', () => {
       expect.objectContaining({ userId: 'u1', role: 'member', joinedVia: 'domain' }),
       { cap: 5, clearRemoved: false }
     );
+    expect(db.spaceAudit.record).toHaveBeenCalledWith({
+      spaceId: 'space1',
+      actorUserId: 'u1',
+      action: 'member.joined',
+      targetUserId: 'u1',
+      newRole: 'member',
+      metadata: { via: 'domain' },
+    });
+  });
+
+  it('writes no audit row when the join is refused', async () => {
+    db.spaces.addMember.mockResolvedValue(null);
+    await expect(run(user())).rejects.toBeInstanceOf(ForbiddenError);
+    expect(db.spaceAudit.record).not.toHaveBeenCalled();
   });
 
   it('refuses an unverified email before reading the Space', async () => {
@@ -133,12 +148,16 @@ describe('listDomainSuggestions', () => {
 });
 
 describe('recheckDomainMembers', () => {
-  const db = { spaces: { listDomainJoinedForUser: vi.fn(), removeMember: vi.fn() } };
+  const db = {
+    spaces: { listDomainJoinedForUser: vi.fn(), removeMember: vi.fn() },
+    spaceAudit: { record: vi.fn() },
+  };
   const isDomainJoinable = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
     db.spaces.listDomainJoinedForUser.mockResolvedValue([space({ id: 'a' }), space({ id: 'b' })]);
+    db.spaces.removeMember.mockResolvedValue(space());
   });
 
   it('pulls only the Spaces the new address no longer qualifies for, without blocking', async () => {
@@ -149,6 +168,23 @@ describe('recheckDomainMembers', () => {
     } as never);
     expect(db.spaces.removeMember).toHaveBeenCalledTimes(1);
     expect(db.spaces.removeMember).toHaveBeenCalledWith('b', 'u1', { block: false });
+  });
+
+  it('writes a self-removal audit row per removed Space, and none when the row was already gone', async () => {
+    isDomainJoinable.mockResolvedValue(false);
+    db.spaces.removeMember.mockResolvedValueOnce(space()).mockResolvedValueOnce(null);
+    await recheckDomainMembers('u1', { oldEmail: 'a@acme.com', newEmail: 'a@other.com' }, {
+      db,
+      isDomainJoinable,
+    } as never);
+    expect(db.spaceAudit.record).toHaveBeenCalledTimes(1);
+    expect(db.spaceAudit.record).toHaveBeenCalledWith({
+      spaceId: 'a',
+      actorUserId: 'u1',
+      action: 'member.removed',
+      targetUserId: 'u1',
+      metadata: { blocked: false, reason: 'email_changed' },
+    });
   });
 
   it('keeps every membership when the new address is still joinable', async () => {

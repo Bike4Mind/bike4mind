@@ -52,9 +52,9 @@ vi.mock('@bike4mind/server-utils/utils/orgAccess', () => ({
 }));
 
 // The role matrix below runs the REAL verifyOrgPermission (via importActual) against this stub of the
-// /infra entry; the rest of the file keeps the mocked gate above.
+// organization model; the rest of the file keeps the mocked gate above.
 const mockOrgFindById = vi.hoisted(() => vi.fn());
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findById: (...args: unknown[]) => mockOrgFindById(...args) },
 }));
 
@@ -88,6 +88,9 @@ vi.mock('@bike4mind/server-utils/services/teamPlanSettings', async importOrigina
 
 const mockGetSettingsValue = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/database', () => ({
+  adminSettingsRepository: { getSettingsValue: (...args: unknown[]) => mockGetSettingsValue(...args) },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { getSettingsValue: (...args: unknown[]) => mockGetSettingsValue(...args) },
 }));
 

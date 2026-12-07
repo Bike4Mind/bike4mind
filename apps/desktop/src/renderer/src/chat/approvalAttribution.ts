@@ -9,12 +9,13 @@ const CLOSED_REASON: Record<Exclude<ChatApprovalSystemReason, 'error'>, string> 
 
 /**
  * The one line under a settled call that did not run as asked, or null for one that did: who or
- * what let a call through is routine and would sit under nearly every call. A system close is
- * worded as "not run" rather than as a refusal, because nobody refused it.
+ * what let a call through is routine and would sit under nearly every call. The exception is the
+ * approval judge, which ran a call nobody clicked for, so its reason stays readable in place. A
+ * system close is worded as "not run" rather than as a refusal, because nobody refused it.
  */
 export function describeApproval(approval: ChatToolApproval): string | null {
   const { decidedBy, outcome } = approval;
-  if (outcome === 'allowed') return null;
+  if (outcome === 'allowed') return decidedBy.kind === 'judge' ? `Approved for you: ${decidedBy.reason}` : null;
   switch (decidedBy.kind) {
     case 'user':
       return decidedBy.answer === 'redirect'
@@ -26,6 +27,9 @@ export function describeApproval(approval: ChatToolApproval): string | null {
       return 'Denied in this chat';
     case 'floor':
       return `Blocked - ${decidedBy.reason}`;
+    case 'judge':
+      // A judge decision is only ever recorded as allowed, handled above.
+      return null;
     case 'mode':
       // A mode decision is only ever recorded as allowed today.
       return 'Denied by the approval mode';

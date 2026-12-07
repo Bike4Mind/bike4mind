@@ -861,11 +861,12 @@ interface WordScope {
   /** Variables a plain top-level `NAME=literal` set earlier in the script, which bash expands to that text. */
   assigned?: ReadonlyMap<string, string>;
   /**
-   * Whether `$NAME` holds a value that cannot start with `-`: the script sets it only to such literals, or not at all
-   * so it comes from the environment Desktop starts bash with. Absent when the script may rebind names the walk
-   * cannot see (eval, sourcing, IFS).
+   * Whether `$NAME` holds a value that cannot start with `-`: the script sets it only to such literals or to a query
+   * INERT_GIT_PRINT matches, or not at all so it comes from the environment Desktop starts bash with. `unquoted` also
+   * asks that the value be one word with no glob. Absent when the script may rebind names the walk cannot see (eval,
+   * sourcing, IFS).
    */
-  inertVariable?: (name: string) => boolean;
+  inertVariable?: (name: string, unquoted: boolean) => boolean;
   homeUsed(): void;
 }
 
@@ -1014,6 +1015,8 @@ export interface VariableSet {
   appends?: boolean;
   /** The start of the one command a prefix assignment (`NAME=x cmd`, `env NAME=x cmd`) applies to. */
   prefixOf?: number;
+  /** A plain assignment's value as written, before its quotes were removed. */
+  raw?: string;
 }
 
 /**
@@ -1062,6 +1065,7 @@ export function scriptVariables(root: Node): ScriptVariables {
   let startIndex = 0;
   let uncertainOrder = false;
   let prefixOf: number | undefined;
+  let raw: string | undefined;
   const add = (name: string, value: string | null | undefined, nameref = false, appends = false): void => {
     set.push({
       name: name.trim(),
@@ -1071,6 +1075,7 @@ export function scriptVariables(root: Node): ScriptVariables {
       uncertainOrder,
       ...(appends ? { appends } : {}),
       ...(prefixOf !== undefined ? { prefixOf } : {}),
+      ...(raw !== undefined ? { raw } : {}),
     });
   };
   const named = (word: string, value: null | undefined, nameref = false): void => {
@@ -1084,12 +1089,14 @@ export function scriptVariables(root: Node): ScriptVariables {
     startIndex = node.startIndex;
     uncertainOrder = underBranch;
     prefixOf = undefined;
+    raw = undefined;
     if (node.type === 'variable_assignment') {
       if (node.parent?.type === 'command') prefixOf = node.parent.startIndex;
       const name = node.childForFieldName('name');
       const base = name?.type === 'subscript' ? name.childForFieldName('name') : name;
       const appends = node.children.some(child => child?.type === '+=');
-      add(base?.text ?? '', wordValue(node.childForFieldName('value')?.text ?? ''), false, appends);
+      raw = node.childForFieldName('value')?.text ?? '';
+      add(base?.text ?? '', wordValue(raw), false, appends);
       continue;
     }
     if (node.type === 'expansion') {
@@ -1447,6 +1454,17 @@ const OPEN_GIT_WORD: GitWord = { text: '', whole: false, splits: true };
  */
 const INERT_GIT_PRINT =
   /^\$\(\s*git\s+(?:branch\s+--show-current|symbolic-ref\s+--short\s+HEAD|rev-parse\s+(?:--abbrev-ref\s+|--short\s+)?(?:HEAD|@)|merge-base\s+(?!-)[\w./@^~-]+\s+(?!-)[\w./@^~-]+)\s*\)$/;
+/**
+ * Whether a variable set holds the output of a query INERT_GIT_PRINT matches. A prefix assignment (`B=$(...) cmd`) is
+ * left out: bash expands the command's words before it applies.
+ */
+function printsRefName(set: VariableSet): boolean {
+  if (typeof set.value !== 'string' || set.prefixOf !== undefined) return false;
+  // Quotes and escapes are already gone from `value`, so a single-quoted or escaped `$(` would match as a query.
+  const value = /^"(.*)"$/s.exec(set.raw ?? '')?.[1] ?? set.raw ?? '';
+  return !/['\\]/.test(value) && INERT_GIT_PRINT.test(value);
+}
+
 /** Names bash or one of its builtins sets on its own (`$_` is the last word of the previous command). */
 const SHELL_SET_NAMES = /^(_|REPLY|MAPFILE|OPTARG|OPTIND|COPROC\w*|READLINE_\w+|PIPESTATUS|PS\d)$/;
 
@@ -1458,11 +1476,21 @@ function inertStart(pieces: readonly WordPiece[], scope: WordScope): boolean {
   const [next] = after;
   if (after.some(piece => !('char' in piece)) || (next !== undefined && 'char' in next && next.char === '-'))
     return false;
-  if (INERT_GIT_PRINT.test(first.expansion)) return true;
-  if (first.unquoted) return false;
-  const named = ASSIGNED_VARIABLE.exec(first.expansion);
+  return inertExpansion(first.expansion, first.unquoted === true, scope);
+}
+
+/** Whether `expansion` holds a value that cannot start with `-` and, `unquoted`, stays one word with no glob. */
+function inertExpansion(expansion: string, unquoted: boolean, scope: WordScope): boolean {
+  if (scope.inertVariable === undefined) return false;
+  if (INERT_GIT_PRINT.test(expansion)) return true;
+  const named = ASSIGNED_VARIABLE.exec(expansion);
   const name = named?.[1] ?? named?.[2];
-  return name !== undefined && !UNBOUND_NAMES.test(name) && !SHELL_SET_NAMES.test(name) && scope.inertVariable(name);
+  return (
+    name !== undefined &&
+    !UNBOUND_NAMES.test(name) &&
+    !SHELL_SET_NAMES.test(name) &&
+    scope.inertVariable(name, unquoted)
+  );
 }
 // `"$@"`, `"${a[@]}"` and the like expand to several words even inside double quotes.
 const QUOTED_SPLIT = /^\$\{?[@*]|\[[@*]\]/;
@@ -1495,7 +1523,7 @@ function gitWords(raw: string, scope: WordScope, fill?: GitFill): GitWord[] {
       (piece, index) =>
         'expansion' in piece &&
         !(inert && index === 0) &&
-        (piece.unquoted === true || QUOTED_SPLIT.test(piece.expansion))
+        (piece.unquoted === true ? !inertExpansion(piece.expansion, true, plain) : QUOTED_SPLIT.test(piece.expansion))
     );
     return {
       text: text.slice(0, end),
@@ -2070,6 +2098,9 @@ function treeOperands(
 /** Names a `find -name` pattern must not match for a delete to leave the session's settings alone. */
 const SETTINGS_NAMES = ['.claude', 'settings.json', 'settings.local.json'];
 
+/** find tests taking one value that a `-not`/`!` may negate without widening a `-name` narrowing. */
+const FIND_NEGATED_TESTS: ReadonlySet<string> = new Set(['-name', '-iname', '-path', '-ipath', '-wholename', '-type']);
+
 /** Whether a `find -name` pattern may match a settings name; one with an escape is not read. */
 const mayNameSettings = (pattern: string): boolean =>
   pattern.includes('\\') ||
@@ -2083,7 +2114,8 @@ const mayNameSettings = (pattern: string): boolean =>
 
 /**
  * What a find expression does to the tree it walks: `write` for `-delete`, `rm {}` or an `-fprint` file, unless
- * the delete follows only ANDed `-name`/`-type` tests none of which can match a settings name. A program it runs
+ * the delete follows only ANDed `-name`/`-type` tests none of which can match a settings name, and negated
+ * name, path or type tests, which only drop entries. A program it runs
  * (`-exec`, `-ok`, and the `dir` forms) is `untrackable` unless its other operands are static, which are returned
  * in `reads`, and it only reads or is an `-exec`; none is a shell, even behind a wrapper. Such a `writer` writes
  * what find prints. `runs` holds each program's words, which are judged as a command of their own would be.
@@ -2151,8 +2183,14 @@ export function findActions(args: readonly string[]): {
       at++;
     } else if (/^-i?name$/.test(word)) {
       const pattern = words[++at];
-      if (pattern === undefined || mayNameSettings(pattern)) narrowed = false;
+      // `-iname` matches in any case, so its pattern is weighed in any case too.
+      const weighed = word === '-iname' ? pattern?.toLowerCase() : pattern;
+      if (weighed === undefined || mayNameSettings(weighed)) narrowed = false;
       named = true;
+    } else if ((word === '-not' || word === '!') && FIND_NEGATED_TESTS.has(words[at + 1] ?? '')) {
+      // A negated test only drops entries from what an ANDed `-name` already narrowed; it names none itself.
+      if (words[at + 2] === undefined) narrowed = false;
+      at += 2;
     } else if (/^-(type|maxdepth|mindepth)$/.test(word)) {
       at++;
     } else if (/^-(depth|xdev|mount|prune|print0?)$/.test(word)) {
@@ -2571,6 +2609,31 @@ export function awkProgramActs(program: string): boolean {
   return /\bsystem\s*\(|\|\s*&?\s*getline|\bgetline\b[^;{}\n]*<|\bprintf?\b[^;{}\n]*[>|]|@(include|load)\b/.test(
     program
   );
+}
+
+/** Arithmetic over names and whole numbers alone: `n+40`, `n - 3`. */
+const PLAIN_ARITHMETIC = /^\s*(?:[A-Za-z_]\w*|\d+)\s*(?:[-+*]\s*(?:[A-Za-z_]\w*|\d+)\s*)*$/;
+
+/**
+ * `raw` with each expansion of a name in `numbers`, and each `$(( ))` over those names and whole numbers, filled in
+ * as a number; null when any other expansion, or a quote it does not model, is left.
+ */
+function numbersFilled(raw: string, numbers: ReadonlySet<string>): string | null {
+  if (numbers.size === 0 || !raw.includes('$')) return null;
+  const text = /^"[^"\\`]*"$/.test(raw) ? raw.slice(1, -1) : raw;
+  if (/["'\\`]/.test(text)) return null;
+  let known = true;
+  const filled = text.replace(
+    /\$\(\(([^()]*)\)\)|\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g,
+    (_match, arithmetic: string | undefined, braced: string | undefined, bare: string | undefined) => {
+      const names = arithmetic === undefined ? [braced ?? bare ?? ''] : (arithmetic.match(/[A-Za-z_]\w*/g) ?? []);
+      if ((arithmetic !== undefined && !PLAIN_ARITHMETIC.test(arithmetic)) || !names.every(name => numbers.has(name))) {
+        known = false;
+      }
+      return '1';
+    }
+  );
+  return known && !filled.includes('$') ? `'${filled}'` : null;
 }
 
 /** A word's value when the scan can read it whole, else null. */
@@ -3690,6 +3753,158 @@ function feeder(node: Node): { producer: Node | null; filtered: boolean } {
   return { producer, filtered };
 }
 
+/** A lister whose names a substitution, loop or assignment hands on, and the command that prints them. */
+interface ListedSource {
+  listing: Listing;
+  producer: Node;
+}
+
+/**
+ * The lister a `$( )`, backquoted or `<( )` substitution runs, maybe followed by line filters (linesFilter); null
+ * for any other body, so what it prints is only names the listing check reads.
+ */
+function substitutionLister(substitution: Node, script: string): ListedSource | null {
+  const body = substitution.namedChildren.filter((child): child is Node => child !== null && child.type !== 'comment');
+  const [inner] = body;
+  if (body.length !== 1 || inner === undefined) return null;
+  let producer: Node | null = null;
+  if (inner.type === 'command') producer = inner;
+  else if (inner.type === 'pipeline') {
+    const last = inner.lastNamedChild;
+    if (last?.type !== 'command' || !linesFilter(words(last))) return null;
+    producer = feeder(last).producer;
+  }
+  const listing = producer ? listsNames(words(producer), script) : null;
+  // Bash drops the NUL bytes a substitution prints, which joins NUL-ended names.
+  return producer && listing && !listing.nul ? { listing, producer } : null;
+}
+
+/** The substitution `raw` is as a whole word, quoted or not: `$(x)`, `` `x` ``, `"$(x)"`. */
+function wholeSubstitution(node: Node, raw: string): Node | null {
+  for (const found of node.descendantsOfType('command_substitution')) {
+    if (found && (found.text === raw || `"${found.text}"` === raw)) return found;
+  }
+  return null;
+}
+
+/** A word that is one variable and nothing else, quoted (group 1) or not: `$f`, `"${f}"`. */
+const WHOLE_VARIABLE = /^(")?\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))\1$/;
+
+/**
+ * The one variable a `while` condition of only `read [-r] NAME` sets, with at most an empty `IFS=` before it,
+ * which keeps a name's own blanks; null for any other condition.
+ */
+function readVariable(condition: Node | null): string | null {
+  if (condition?.type !== 'command') return null;
+  const prefixes = condition.namedChildren.filter(child => child?.type === 'variable_assignment');
+  if (prefixes.some(prefix => prefix?.text !== 'IFS=')) return null;
+  if (condition.namedChildren.some(child => child?.type.endsWith('redirect'))) return null;
+  const [program, ...args] = words(condition);
+  if (program !== 'read') return null;
+  const name = args.filter(arg => arg !== '-r');
+  return name.length === 1 && /^[A-Za-z_]\w*$/.test(name[0] as string) ? (name[0] as string) : null;
+}
+
+/** The lister a `while read` loop reads lines from: piped into it, or redirected from `< <(lister)`. */
+function whileLister(loop: Node, script: string): ListedSource | null {
+  const statement = loop.parent;
+  if (statement?.type === 'redirected_statement' && statement.childForFieldName('body')?.id === loop.id) {
+    const redirects = statement.namedChildren.filter(
+      (child): child is Node => child !== null && child.id !== loop.id && child.type !== 'comment'
+    );
+    const [only] = redirects;
+    const source = only?.type === 'file_redirect' ? only.childForFieldName('destination') : null;
+    if (redirects.length !== 1 || !only || redirectOperator(only) !== '<' || source?.type !== 'process_substitution') {
+      return null;
+    }
+    if (pipedFrom(statement) !== null) return null;
+    return substitutionLister(source, script);
+  }
+  const { producer } = feeder(loop);
+  const listing = producer ? listsNames(words(producer), script) : null;
+  // read splits at newlines, so a NUL-ended listing reaches it as one line.
+  return producer && listing && !listing.nul ? { listing, producer } : null;
+}
+
+/**
+ * Whether every use of `name` in `script` stays in the fresh temp file or folder it names: no `..` part follows it
+ * in its word, and no `cd` or `pushd` takes it (the scan's placeholder for it is a folder that does not exist).
+ */
+function tempUsesStayIn(name: string, script: string): boolean {
+  const use = new RegExp(`\\$(?:\\{${name}\\}|${name}(?!\\w))([^\\s;&|<>()]*)`, 'g');
+  for (const match of script.matchAll(use)) {
+    if (/(^|\/)\.\.(\/|$)/.test((match[1] ?? '').replace(/["']/g, ''))) return false;
+  }
+  return !new RegExp(`\\b(?:cd|pushd)\\b[^;&|\\n]*\\$\\{?${name}\\b`).test(script);
+}
+
+/** mktemp options that keep its fresh file or folder in the temp folder: `-d`, `-q`, `-t NAME` with a plain NAME. */
+function makesTempFile(tokens: readonly string[]): boolean {
+  const [program, ...args] = tokens.map(unquote);
+  if (program !== 'mktemp') return false;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index] as string;
+    if (['-d', '-q', '-dq', '-qd', '--directory', '--quiet'].includes(arg)) continue;
+    if (arg === '-t' && /^(?!\.\.?$)[\w.-]+$/.test(args[index + 1] ?? '')) {
+      index++;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+/** grep options that keep `grep -n PATTERN FILE` printing only `LINE:text` lines (see printsLineNumbers). */
+const LINE_GREP_FLAGS = /^-[nEFiwxvsP]+$/;
+const LINE_GREP_LONG =
+  /^--(line-number|ignore-case|fixed-strings|extended-regexp|perl-regexp|word-regexp|line-regexp|invert-match|no-messages)$/;
+const FIRST_FIELD_CUT = /^(-d ?: -f ?1|-f ?1 -d ?:)$/;
+
+/**
+ * Whether a substitution prints only line numbers: `grep -n PATTERN FILE` over the one file `file` accepts, then
+ * `cut -d: -f1` and `head`/`tail` line filters in any order. A number is all bash arithmetic can read without
+ * running code, which a word it evaluates as a name (`a[$(x)]`) would.
+ */
+function printsLineNumbers(substitution: Node, file: (raw: string) => boolean): boolean {
+  const body = substitution.namedChildren.filter((child): child is Node => child !== null && child.type !== 'comment');
+  const [inner] = body;
+  if (body.length !== 1 || inner?.type !== 'pipeline') return false;
+  const members = inner.namedChildren.filter((child): child is Node => child !== null && child.type !== 'comment');
+  const [grep, ...filters] = members;
+  if (grep === undefined || members.some(member => member.type !== 'command')) return false;
+  if (members.some(member => member.namedChildren.some(child => child?.type === 'variable_assignment'))) return false;
+  if (filters.some(filter => pipedFrom(filter) === null)) return false;
+  let cuts = 0;
+  for (const filter of filters) {
+    const [program = '', ...args] = fixedWords(words(filter)) ?? [];
+    if (program === 'cut' && FIRST_FIELD_CUT.test(args.join(' '))) cuts++;
+    else if (!((program === 'head' || program === 'tail') && linesFilter(words(filter)))) return false;
+  }
+  const raw = words(grep);
+  const fileRaw = raw.at(-1);
+  const fixed = fixedWords(raw.slice(0, -1));
+  if (cuts !== 1 || fixed === null || fileRaw === undefined || unquote(fileRaw).startsWith('-')) return false;
+  const [program, ...args] = fixed;
+  if (program !== 'grep') return false;
+  let numbered = false;
+  let given = false;
+  let operands = 0;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index] as string;
+    if (arg === '-e' || arg === '-m') {
+      if (args[++index] === undefined) return false;
+      given ||= arg === '-e';
+    } else if (LINE_GREP_FLAGS.test(arg)) numbered ||= arg.includes('n');
+    else if (arg === '--line-number') numbered = true;
+    else if (!LINE_GREP_LONG.test(arg) && !/^-m\d+$/.test(arg)) {
+      if (arg.startsWith('-')) return false;
+      operands++;
+    }
+  }
+  // Only the last word names a file: the pattern comes before it, or from `-e`.
+  return numbered && operands === (given ? 0 : 1) && file(fileRaw);
+}
+
 /** Each word's value when none expands (no expansion, glob, brace or tilde), else null. */
 function fixedWords(raw: readonly string[]): string[] | null {
   return everyWord(raw, word => {
@@ -4085,16 +4300,20 @@ function movesShell(name: string, args: readonly string[]): boolean {
   return name === 'shopt' && args.some(arg => arg === 'lastpipe' || /[{}]/.test(arg));
 }
 
-/** Builtins and forms that can assign a variable by name, which a loop body must not hold for its variable to stay bound. */
+/**
+ * Builtins and forms that can assign a variable by name, which a loop body must not hold for its variable to stay bound.
+ * A nested `for` or `select` sets only its own variable, which bodyKeeps checks by name.
+ */
 const ASSIGNS_BY_NAME =
-  /\b(eval|source|declare|typeset|local|export|readonly|read|mapfile|readarray|getopts|let|unset|alias|trap|for|select|cd|pushd|popd|chdir)\b|\(\(|(^|[;&|\n(]\s*)\.\s|\bprintf\b[^;&|\n]*\s-v/;
+  /\b(eval|source|declare|typeset|local|export|readonly|read|mapfile|readarray|getopts|let|unset|alias|trap|cd|pushd|popd|chdir)\b|\(\(|(^|[;&|\n(]\s*)\.\s|\bprintf\b[^;&|\n]*\s-v/;
 
 /** A longer loop body leaves its variable unbound, which keeps the patterns below bounded. */
 const LOOP_BODY = 4096;
 
 /**
  * Whether `for NAME in WORDS` keeps NAME to its words through the body: each word is a literal or a glob,
- * and the body neither assigns NAME, changes directory, nor calls a function of the script, which may assign it.
+ * and the body neither assigns NAME, changes directory, nor calls a function of the script,
+ * which may assign it.
  */
 function loopBinds(
   isFor: boolean,
@@ -4103,12 +4322,20 @@ function loopBinds(
   body: string,
   functions: ReadonlySet<string>
 ): boolean {
-  if (!isFor || !/^[A-Za-z_]\w*$/.test(name) || values.length === 0 || body.length > LOOP_BODY) return false;
+  if (!isFor || values.length === 0) return false;
   if (values.some(value => /[$`~]/.test(value))) return false;
+  return bodyKeeps(name, body, functions);
+}
+
+/** Whether a loop body keeps `name` to what the loop gives it (see loopBinds). */
+function bodyKeeps(name: string, body: string, functions: ReadonlySet<string>): boolean {
+  if (!/^[A-Za-z_]\w*$/.test(name) || body.length > LOOP_BODY) return false;
   if (ASSIGNS_BY_NAME.test(body)) return false;
   const bodyWords = new Set(body.split(/[^\w.+-]+/));
   if ([...functions].some(defined => bodyWords.has(defined))) return false;
-  return !new RegExp(`(^|[^\\w$])${name}(\\[[^\\]]*\\])?\\+?=|\\$\\{${name}:?=`).test(body);
+  return !new RegExp(
+    `(^|[^\\w$])${name}(\\[[^\\]]*\\])?\\+?=|\\$\\{${name}:?=|\\b(for|select)\\s+${name}\\b|\\b(for|select)\\s+[^\\w\\s]`
+  ).test(body);
 }
 
 /** Shells xargs may hand listed names to, as a script's arguments the scan cannot follow. */
@@ -6541,6 +6768,71 @@ function readOnlyGh(args: readonly string[]): boolean {
   return own(GH_READS, sub)?.has(action) === true;
 }
 
+/**
+ * Whether every computed word of a gh read keeps it a read: for `gh api`, which a stray `-X` or `-f` turns into a
+ * write, each one opens with literal text. Other gh reads take no option that writes, so any word may be computed there.
+ */
+function ghReadStaysRead(raw: readonly string[]): boolean {
+  if (raw.length === 0 || isDynamic(raw[0] as string) || unquote(raw[0] as string) !== 'gh') return false;
+  const args = raw.slice(1);
+  if (!readOnlyGh(args.map(unquote))) return false;
+  if (!ghApi(args)) return true;
+  return args.every(arg => !isDynamic(arg) || opensLiterally(wordPieces(arg)));
+}
+
+/** Whether a gh call's words (after `gh`) name the `api` subcommand. */
+function ghApi(args: readonly string[]): boolean {
+  return args.map(unquote).find(arg => !arg.startsWith('-')) === 'api';
+}
+
+/** Whether a word opens with a literal character other than `-`, so no expansion can make it an option. */
+function opensLiterally(pieces: readonly WordPiece[]): boolean {
+  const lead = pieces.find(piece => !('char' in piece) || piece.char !== '');
+  return lead !== undefined && 'char' in lead && lead.char !== '-';
+}
+
+/**
+ * The gh read a `$( )` or backquoted substitution runs when it only reads from GitHub: one gh read (ghReadStaysRead),
+ * maybe followed by line filters (linesFilter), with no redirect; null otherwise. Its own words still need checking
+ * where it runs, since a computed one may carry something from this computer into the request.
+ */
+function gitHubReadIn(substitution: Node): Node | null {
+  const body = substitution.namedChildren.filter((child): child is Node => child !== null && child.type !== 'comment');
+  const [inner] = body;
+  if (body.length !== 1 || inner === undefined) return null;
+  const stages = inner.type === 'pipeline' ? inner.namedChildren : [inner];
+  if (stages.some(stage => stage?.type !== 'command') || inner.text.includes('|&')) return null;
+  const [gh, ...filters] = stages as Node[];
+  if (gh === undefined || gh.namedChildren.some(child => child?.type !== 'command_name' && !isWordNode(child))) {
+    return null;
+  }
+  return ghReadStaysRead(words(gh)) && filters.every(filter => linesFilter(words(filter))) ? gh : null;
+}
+
+/** Children of a command that are its words, not a redirect or prefix assignment. */
+function isWordNode(child: Node | null): boolean {
+  return child !== null && child.type !== 'variable_assignment' && !child.type.endsWith('redirect');
+}
+
+/**
+ * `node`'s text with each single-quoted string emptied: bash runs nothing inside one, so a body check can skip it.
+ * The whole text when an offset does not land on the string it should, so nothing is skipped by mistake.
+ */
+function withoutSingleQuoted(node: Node): string {
+  const source = node.text;
+  let text = '';
+  let at = 0;
+  for (const quoted of node.descendantsOfType('raw_string')) {
+    if (!quoted) continue;
+    const start = quoted.startIndex - node.startIndex;
+    if (start < at) continue;
+    if (source.slice(start, start + quoted.text.length) !== quoted.text) return source;
+    text += `${source.slice(at, start)}''`;
+    at = start + quoted.text.length;
+  }
+  return text + source.slice(at);
+}
+
 /** Environment variables that only tune a run's output or parallelism. Any other name in front of a command makes it uncoverable. */
 const TUNING_VARIABLE = /^(CI|NODE_ENV|FORCE_COLOR|NO_COLOR|TZ|DEBUG|LANG|LC_[A-Z]+|VITEST_MAX_WORKERS)$/;
 
@@ -6936,8 +7228,29 @@ export async function scanShell(
     const rebound = anyName || REBINDS_HOME.test(gateText);
     const user = loginName();
     const loopBindings = new Map<string, LoopBinding>();
+    // Variables a loop or an assignment sets from a lister's output, read only where that lister ran.
+    const listedBindings = new Map<string, { source: ListedSource; cwd: string; reader?: Node }>();
+    // Variables set from a substitution that prints only line numbers (printsLineNumbers).
+    const numericBindings = new Set<string>();
+    /**
+     * Names bound to a fresh mktemp name, each with the statement whose `&&` chain it opens: past that statement a
+     * failed mktemp may have left the name empty, so `"$tmp/x"` would name `/x`.
+     */
+    const tempBindings = new Map<string, number>();
     // Plain top-level `NAME=literal` assignments, bound in walk order so only later words see them.
     const literalBindings = new Map<string, string>();
+    // Variables set from a substitution that only reads from GitHub (readsGitHubHere): how many such sets the walk has
+    // passed, and whether one may hold a value whose unquoted use bash splits or globs.
+    // `blocks` are the statement lists a capture surely runs in; a use outside all of them may see an inherited value.
+    const gitHubCaptures = new Map<string, { sets: number; splits: boolean; blocks: Node[] }>();
+    const noteGitHubCapture = (name: string, splits: boolean, block: Node): void => {
+      const seen = gitHubCaptures.get(name);
+      gitHubCaptures.set(name, {
+        sets: (seen?.sets ?? 0) + 1,
+        splits: splits || seen?.splits === true,
+        blocks: [...(seen?.blocks ?? []), block],
+      });
+    };
     // git settings the script or this process may hand git, so what it reports from a folder is not what the scan asks.
     const gitEnvironment =
       anyName ||
@@ -7096,13 +7409,73 @@ export async function scanShell(
     };
 
     // A name the script never sets holds what bash inherits from this process.
-    const inertVariable = (name: string): boolean =>
-      (variables.set.some(set => set.name === name) || !(process.env[name] ?? '').startsWith('-')) &&
-      variables.set.every(
-        set =>
-          set.name !== name ||
-          (typeof set.value === 'string' && !set.appends && !set.nameref && LITERAL_VALUE.test(set.value))
+    const inertVariable = (name: string, unquoted: boolean): boolean => {
+      const sets = variables.set.filter(set => set.name === name);
+      if (sets.some(set => set.appends || set.nameref || typeof set.value !== 'string')) return false;
+      if (!unquoted) {
+        return (
+          (sets.length > 0 || !(process.env[name] ?? '').startsWith('-')) &&
+          sets.every(set => typeof set.value === 'string' && (LITERAL_VALUE.test(set.value) || printsRefName(set)))
+        );
+      }
+      // Unquoted, bash splits and globs the value, so only a query printing one ref name qualifies; a literal the walk
+      // fills in itself (WordScope.assigned). What bash inherits may also be expanded before the query sets it.
+      const inherited = process.env[name];
+      return (
+        sets.length > 0 &&
+        (inherited === undefined || LITERAL_VALUE.test(inherited)) &&
+        sets.every(set => printsRefName(set))
       );
+    };
+
+    /**
+     * Whether `$name` holds only what GitHub reads printed where `use` runs: every set of it the script makes is one,
+     * all passed, and one of them surely ran before `use` (it opens a statement list `use` sits in, walked earlier).
+     */
+    const fromGitHub = (name: string, use: Node): { splits: boolean } | null => {
+      if (anyName || sourced || MAY_UNBIND.test(gateText)) return null;
+      const captured = gitHubCaptures.get(name);
+      const sets = variables.set.filter(set => set.name.replace(/\[[^]*$/, '') === name).length;
+      if (captured === undefined || captured.sets !== sets) return null;
+      return captured.blocks.some(block => encloses(block, use)) ? captured : null;
+    };
+
+    /**
+     * Whether a word of a gh read is built only from literal text, variables bound to literals and what GitHub reads
+     * printed, so it carries nothing from this computer. For `gh api` it must open with literal text and a value bash
+     * may split must be quoted, so no part of it becomes an option.
+     */
+    const gitHubWord = (raw: string, api: boolean, use: Node): boolean => {
+      const pieces = wordPieces(raw);
+      if (api && isDynamic(raw) && !opensLiterally(pieces)) return false;
+      return pieces.every(piece => {
+        if ('char' in piece) return true;
+        const unquoted = piece.unquoted === true;
+        const substitution = use
+          .descendantsOfType('command_substitution')
+          .find(found => found !== null && found.text === piece.expansion);
+        if (substitution) return readsGitHubHere(substitution) && !(api && unquoted);
+        const named = ASSIGNED_VARIABLE.exec(piece.expansion);
+        const name = named?.[1] ?? named?.[2];
+        if (name === undefined) return false;
+        if (literalBindings.has(name)) return true;
+        const bound = loopBindings.get(name);
+        if (bound) return !(api && unquoted) || bound.values.every(value => PLAIN_LOOP_VALUE.test(value));
+        const captured = fromGitHub(name, use);
+        return captured !== null && !(api && unquoted && captured.splits);
+      });
+    };
+
+    /**
+     * Whether a substitution only reads from GitHub (gitHubReadIn) where it runs now: every word of its gh read passes
+     * gitHubWord, so the request carries nothing from this computer either.
+     */
+    const readsGitHubHere = (substitution: Node): boolean => {
+      const gh = gitHubReadIn(substitution);
+      if (gh === null) return false;
+      const args = words(gh).slice(1);
+      return args.every(arg => gitHubWord(arg, ghApi(args), gh));
+    };
 
     const scope = (): WordScope => {
       const shellPath = (path: string): string => wslLocation(path)?.linuxPath ?? path;
@@ -7734,11 +8107,12 @@ export async function scanShell(
 
     /**
      * Whether what a lister or static producer reads now is what it prints when `node` runs: no other command of
-     * the script writes, changes git state or cannot be read before it, nor anywhere when `node` may run again (in a
-     * loop, a branch or a function body) or alongside it in its pipeline; the last two are settled after the walk.
+     * the script writes, changes git state or cannot be read before it (a `while read` loop's own `reader` aside), nor
+     * anywhere when `node` may run again (in a loop, a branch or a function body) or alongside it in its pipeline; the
+     * last two are settled after the walk.
      */
-    const trusted = (node: Node, producer: Node | null): boolean => {
-      const own = new Set([node.id, ...(producer ? [producer.id] : [])]);
+    const trusted = (node: Node, producer: Node | null, reader?: Node): boolean => {
+      const own = new Set([node.id, ...(producer ? [producer.id] : []), ...(reader ? [reader.id] : [])]);
       if (unreadOperands > 0 || touchedBy.some(id => !own.has(id))) return false;
       const pipeline = node.parent?.type === 'pipeline' ? node.parent.descendantsOfType('command') : [];
       laterChecks.push({
@@ -7834,6 +8208,36 @@ export async function scanShell(
       return dirs;
     };
 
+    /**
+     * Whether a git report (`readOnlyGit`) only reads the folder it runs in: its repository's own config files (config
+     * and config.worktree, includes not followed, so an include itself counts) set nothing that has git run a program,
+     * and its hooks folder holds only `.sample` files (`git status` runs `post-index-change` with no config line).
+     * False when the scan cannot tell, or finds no repository there (a folder it may not have placed as git will).
+     */
+    const gitReportOnlyReads = async (tokens: readonly string[]): Promise<boolean> => {
+      const words = state.lost || !readOnlyGit(tokens) ? null : bashOptions(tokens);
+      if (words === null) return false;
+      let folder = state.cwd;
+      for (let at = 1; at < words.length && words[at].startsWith('-'); at++) {
+        if (words[at] === '-C') folder = resolveOperand(folder, words[++at] ?? '');
+      }
+      const dirs = await gitDirsOf(folder);
+      if (dirs === null || dirs.length === 0) return false;
+      for (const dir of dirs) {
+        for (const file of ['config', 'config.worktree']) {
+          const entries = await gitConfigFile(join(dir, file));
+          if (entries === null || entries.some(({ key, value }) => configRunsProgram(key, value ?? undefined))) {
+            return false;
+          }
+        }
+        const hooks = await readdir(join(dir, 'hooks')).catch((error: NodeJS.ErrnoException) =>
+          error.code === 'ENOENT' ? [] : null
+        );
+        if (hooks === null || hooks.some(name => !name.endsWith('.sample'))) return false;
+      }
+      return true;
+    };
+
     const physicalForms = new Map<string, Promise<string | null>>();
 
     /** Whether `write` may change that config, by the path it names or the one its links lead to. */
@@ -7924,9 +8328,15 @@ export async function scanShell(
     /**
      * Checks what a lister may print as operands of a program that reads it, or writes it when `writing`: each
      * folder it lists from, each link it may print, and, for a writer, each settings file it may print and each
-     * folder holding one. When xargs `split`s names at blanks and quotes, no printed name may hold one.
+     * folder holding one. When xargs `split`s names at blanks and quotes, no printed name may hold one, nor, when bash
+     * also `globs` them, a glob character.
      */
-    const listingChecked = async (listing: Listing, writing: boolean, split: boolean): Promise<boolean> => {
+    const listingChecked = async (
+      listing: Listing,
+      writing: boolean,
+      split: boolean,
+      globs = false
+    ): Promise<boolean> => {
       const { folders, tracked, links: found, tests, settings } = listing;
       if (state.lost || sep !== '/' || wslLocation(state.cwd) !== null) return false;
       // Under a GIT_* setting git may read another index or repository than the one the scan asks about.
@@ -7962,7 +8372,7 @@ export async function scanShell(
       const printed: string[] = [];
       if (found === 'index') {
         const listed = await indexListed(state.cwd, listing.pathspecs ?? starts, stopped);
-        if (listed === null || (split && listed.odd)) return false;
+        if (listed === null || (split && listed.odd) || (globs && listed.globbed)) return false;
         printed.push(...listed.links);
         if (writing && settings.kind === 'index') {
           for (const file of listed.settings) {
@@ -7991,7 +8401,7 @@ export async function scanShell(
         if (diff === null || !pathspecsKept(diff.pathspecs)) return false;
         const pathspecs = [...diff.pathspecs, ...(listing.pathspecs ?? []), ...matched];
         const listed = await diffListed(top, diff.targets, diff.worktree, pathspecs, stopped);
-        if (listed === null || (split && listed.odd)) return false;
+        if (listed === null || (split && listed.odd) || (globs && listed.globbed)) return false;
         printed.push(...listed.links);
         if (writing) for (const file of listed.settings) writes.add(file);
       }
@@ -8008,7 +8418,8 @@ export async function scanShell(
           starts,
           settings.kind === 'find' ? (tests ?? []) : [],
           roots,
-          walked ? ['-type', 'f'] : []
+          walked ? ['-type', 'f'] : [],
+          globs
         );
         if (odd === null) return false;
         for (const path of odd) if (!walked || (await mayHold(path, walked.patterns))) return false;
@@ -8638,6 +9049,35 @@ export async function scanShell(
       await checkRemoteHelpers(node, git.sub, git.rest, git.cwd);
     };
 
+    /**
+     * Whether `raw`, read by `node`, stands for names a lister prints: a whole substitution of one, or a variable a
+     * loop or assignment bound to one where it ran. Those names are checked as xargs's are (listingChecked), split at
+     * blanks; true once they are judged, false when `raw` is no such word or the names may be written.
+     */
+    const readsListed = async (
+      node: Node,
+      consumer: readonly string[],
+      raw: string,
+      reach: Reach | null
+    ): Promise<boolean> => {
+      if (reach === 'write' || !onlyReads(consumer)) return false;
+      let source: ListedSource | null = null;
+      let reader: Node | undefined;
+      // Unquoted, IFS decides where bash splits the names.
+      const splitsAsListed = raw.startsWith('"') || !/\bIFS\b/.test(gateText);
+      const substitution = wholeSubstitution(node, raw);
+      if (substitution) source = splitsAsListed ? substitutionLister(substitution, gateText) : null;
+      else {
+        const match = WHOLE_VARIABLE.exec(raw);
+        const bound = listedBindings.get(match?.[2] ?? match?.[3] ?? '');
+        if (bound && !state.lost && bound.cwd === state.cwd && splitsAsListed) ({ source, reader } = bound);
+      }
+      if (source === null) return false;
+      if (!trusted(node, source.producer, reader) || !(await listingChecked(source.listing, false, true, true)))
+        unreadOperands++;
+      return true;
+    };
+
     const runCommand = async (
       node: Node,
       written: string[],
@@ -8962,7 +9402,7 @@ export async function scanShell(
         !onlyReads(tokens)
       ) {
         readOnly = false;
-      } else if (part && onlyReads(tokens, false)) {
+      } else if (part && (onlyReads(tokens, false) || (await gitReportOnlyReads(tokens)))) {
         part.reads = true;
       }
       // Only a file the call reads counts: not the file a copy writes, and in inline code only a string naming one,
@@ -8999,7 +9439,13 @@ export async function scanShell(
           unreadOperands++;
         }
       }
-      if (runsOpaqueScript(name, wrappedRest)) unreadOperands++;
+      if (
+        runsOpaqueScript(
+          name,
+          wrappedRest.map(arg => numbersFilled(arg, numericBindings) ?? arg)
+        )
+      )
+        unreadOperands++;
       const files = optionFiles(name, wrappedRest);
       if (files === null) unreadOperands++;
       for (const { raw, write } of files ?? []) {
@@ -9041,6 +9487,16 @@ export async function scanShell(
         const patterns = patternWords(name, wrappedRest);
         // A program the scan does not model is decided as before: an operand it cannot read is checked as far as it can be.
         const modeled = MODELED_PROGRAMS.has(name);
+        // echo and printf only print their words; `printf -v` assigns one to a variable instead.
+        const printsOnly =
+          name === 'echo' || (name === 'printf' && !wrappedRest.some(arg => /^-[A-Za-z]*v/.test(unquote(arg))));
+        // A gh read names nothing on this computer, so its words are judged only by where their values come from.
+        const gitHubRead = wrapperWordCount === 0 && ghReadStaysRead([wrapped ?? '', ...wrappedRest]);
+        const gitHubApi = ghApi(wrappedRest);
+        // A computed word gitHubWord does not vouch for may carry anything, even an option that turns gh api into a
+        // write, so it is unread rather than judged as a path below (which passes `"$x"` and `-...`).
+        const gitHubCall =
+          wrapperWordCount === 0 && name === 'gh' && (gitHubApi || readOnlyGh(wrappedRest.map(unquote)));
         // Programs outside the folder-discovery list can still name permission files (sed,
         // awk, dd, ...). Record static operands for the permission-file floor too, including
         // option values, without treating every ordinary argument as an outside folder grant.
@@ -9057,9 +9513,15 @@ export async function scanShell(
             for (const part of passed) await check(part, state.cwd, false, 'windows');
             if (passed.length > 0) continue;
           }
+          if (gitHubRead && gitHubWord(arg, gitHubApi, node)) continue;
+          if (gitHubCall && isDynamic(arg)) {
+            unreadOperands++;
+            continue;
+          }
           const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : arg;
-          // An option's empty value (`--format=`) names no place, though expandBraces reads it as a dropped alternative.
-          if ((value === '' && arg.startsWith('-')) || value.startsWith('-')) continue;
+          // An option's empty value (`--format=`) and the `=` of `test a = b` name no place, though expandBraces reads
+          // an empty word as a dropped alternative.
+          if ((value === '' && (arg.startsWith('-') || arg === '=')) || value.startsWith('-')) continue;
           const words = operandWords(value, scope());
           // Braces the scan cannot expand as bash does may make any name, so whatever their shape they are unread.
           if (words === null) {
@@ -9070,7 +9532,7 @@ export async function scanShell(
           // An expansion is an unread path where a path is expected: an option's folder or file, a tree
           // operand, or a word with a separator outside the expansion (`"$X"/f`, but not `"$PAT"`).
           const option = PATH_OPTION_VALUE.test(wordValue(arg)) || PATH_OPTIONS.has(wordValue(rest[index - 1] ?? ''));
-          const pattern = patterns.has(index - wrapperWordCount);
+          const pattern = patterns.has(index - wrapperWordCount) || (printsOnly && index >= wrapperWordCount);
           for (const word of words) {
             const pathLike = option || reach !== null || (!pattern && /[\\/]/.test(word.text));
             await checkArgument(word, reach, pathLike, counts);
@@ -9081,7 +9543,9 @@ export async function scanShell(
         const probe = READ_PROBES.has(name) && containedCommand(tokens);
         for (const [index, arg] of wrappedRest.entries()) {
           if (arg.startsWith('-') || (name === 'chmod' && arg.startsWith('+'))) continue;
-          await check(arg, state.cwd, probe, 'program', trees.operands.get(index) ?? null);
+          const reach = trees.operands.get(index) ?? null;
+          if (await readsListed(node, withoutWrappers(tokens), arg, reach)) continue;
+          await check(arg, state.cwd, probe, 'program', reach);
         }
       }
       if (trees.cwd) {
@@ -9473,6 +9937,14 @@ export async function scanShell(
         for (const word of bound) noteWrite(wordValue(word), into);
         return;
       }
+      // A variable a top-level assignment bound (bindLiteral) writes where its value lands.
+      if (!value && literalBindings.size > 0 && raw.includes('$')) {
+        const words = operandWords(raw, scope());
+        if (words?.length && words.every(word => word.expandAt === null && !word.glob.some(Boolean) && word.text)) {
+          for (const word of words) noteWrite(word.text, into, true);
+          return;
+        }
+      }
       // The word as bash passes it (`.cl''aude`), and as written, in case a quote kept a `~` literal.
       for (const text of new Set([expand(unquote(raw)), expand(value ? raw : wordValue(raw))])) {
         if (!text || HARMLESS_REDIRECT_TARGETS.has(text)) continue;
@@ -9638,27 +10110,145 @@ export async function scanShell(
     };
 
     /**
-     * Binds a top-level `NAME=literal` the script sets nowhere else, so a later `$NAME/x` reads as the path bash
-     * builds. A set the scan cannot pin (quoted or expanded value, a second or conditional set, a subshell or list,
-     * unset, eval, sourcing, IFS) stays unbound, so a word using it stays unread.
+     * Binds a top-level `NAME=VALUE` the script sets nowhere else, so a later `$NAME/x` reads as the path bash
+     * builds: a literal, a fresh temp file from mktemp (makesTempFile), names a lister prints (substitutionLister),
+     * or a line number (printsLineNumbers). A set the scan cannot pin (any other value, a second or conditional set,
+     * a subshell, unset, eval, sourcing, IFS) stays unbound, so a word using it stays unread.
      */
     const bindLiteral = (node: Node): void => {
-      if (node.type !== 'variable_assignment' || node.parent?.type !== 'program') return;
+      if (node.type !== 'variable_assignment' || !runsFirst(node)) return;
       if (branching > 0 || sourced || state.lost || MAY_UNBIND.test(gateText)) return;
-      // `NAME=x &` sets it in a subshell, so later words see the variable unset.
-      if (backgrounded || node.nextSibling?.type === '&') return;
       if (node.children.some(child => child?.type === '+=')) return;
       const name = node.childForFieldName('name');
       const value = node.childForFieldName('value');
-      if (name?.type !== 'variable_name' || UNBOUND_NAMES.test(name.text)) return;
-      if (!value || !LITERAL_VALUE.test(value.text)) return;
+      if (name?.type !== 'variable_name' || UNBOUND_NAMES.test(name.text) || !value) return;
       const sets = variables.set.filter(each => each.name.replace(/\[[^]*$/, '') === name.text);
       if (sets.length !== 1 || sets[0]?.uncertainOrder || sets[0]?.prefixOf !== undefined) return;
-      literalBindings.set(name.text, value.text);
+      if (LITERAL_VALUE.test(value.text)) {
+        literalBindings.set(name.text, value.text);
+        return;
+      }
+      const [quoted] = value.type === 'string' ? value.namedChildren : [];
+      const substitution =
+        value.type === 'command_substitution'
+          ? value
+          : quoted?.type === 'command_substitution' && value.text === `"${quoted.text}"`
+            ? quoted
+            : null;
+      if (substitution === null) return;
+      const [inner, ...more] = substitution.namedChildren.filter(child => child?.type !== 'comment');
+      const [tempFolder] = temp;
+      const guarded = successChain(node);
+      if (
+        guarded !== null &&
+        more.length === 0 &&
+        inner?.type === 'command' &&
+        makesTempFile(words(inner)) &&
+        !/\bTMPDIR\b/.test(gateText) &&
+        tempFolder !== undefined &&
+        /^[\w./-]+$/.test(tempFolder) &&
+        tempUsesStayIn(name.text, gateText) &&
+        wslLocation(state.cwd) === null
+      ) {
+        literalBindings.set(name.text, posix.join(tempFolder, 'tmp.XXXXXXXXXX'));
+        tempBindings.set(name.text, guarded.id);
+        return;
+      }
+      const listed = substitutionLister(substitution, gateText);
+      if (listed) listedBindings.set(name.text, { source: listed, cwd: state.cwd });
+      else if (printsLineNumbers(substitution, plainFile)) numericBindings.add(name.text);
+    };
+
+    /**
+     * Records `NAME=$(gh read)` and `NAME="$(gh read)"` (readsGitHubHere) when it surely runs in its statement list
+     * (alwaysRunsIn). Any other capture stays unrecorded, so fromGitHub sees a set that is not one and the use asks.
+     */
+    const noteAssignedCapture = (node: Node): void => {
+      if (node.type !== 'variable_assignment' || node.children.some(child => child?.type === '+=')) return;
+      const block = alwaysRunsIn(node);
+      if (block === null) return;
+      const name = node.childForFieldName('name');
+      const value = node.childForFieldName('value');
+      if (name?.type !== 'variable_name' || !value) return;
+      const [quoted] = value.type === 'string' ? value.namedChildren : [];
+      const substitution =
+        value.type === 'command_substitution'
+          ? value
+          : quoted?.type === 'command_substitution' && value.text === `"${quoted.text}"`
+            ? quoted
+            : null;
+      if (substitution !== null && readsGitHubHere(substitution)) noteGitHubCapture(name.text, true, block);
+    };
+
+    /**
+     * The statement list `node` runs in whenever that list does: the script or a loop body, when `node` is a statement
+     * of it or opens one of its `&&`/`||` lists. Null inside a branch, subshell, pipeline, function body or later part
+     * of a list, where it may never run (runsFirst is the script-level case).
+     */
+    const alwaysRunsIn = (node: Node): Node | null => {
+      // A backgrounded statement (`NAME=x &`, `NAME=x && y &`) runs in a subshell, so later words see the value it
+      // inherited; the `&` may sit on any list around `node`, so any `&` in the script counts.
+      if (backgrounded) return null;
+      let at = node;
+      // tree-sitter hangs a redirect at the end of `a && b > x` on the whole list, which still runs `a` first.
+      while (
+        (at.parent?.type === 'list' || at.parent?.type === 'redirected_statement') &&
+        at.parent.namedChildren.find(child => child?.type !== 'comment')?.id === at.id
+      ) {
+        at = at.parent;
+      }
+      return at.parent?.type === 'program' || at.parent?.type === 'do_group' ? at.parent : null;
+    };
+
+    const encloses = (outer: Node, inner: Node): boolean => {
+      for (let at: Node | null = inner; at !== null; at = at.parent) if (at.id === outer.id) return true;
+      return false;
+    };
+
+    /**
+     * The top-level statement `node` opens as the first of an `&&` chain, so everything after it in that statement runs
+     * only when it succeeded; null when `node` is not first in one, or an `||` may run a later part after it failed.
+     */
+    const successChain = (node: Node): Node | null => {
+      let at = node;
+      let chained = false;
+      while (
+        (at.parent?.type === 'list' || at.parent?.type === 'redirected_statement') &&
+        at.parent.namedChildren.find(child => child?.type !== 'comment')?.id === at.id
+      ) {
+        at = at.parent;
+        if (at.type !== 'list') continue;
+        if (at.children.some(child => child?.type === '||')) return null;
+        chained ||= at.children.some(child => child?.type === '&&');
+      }
+      return chained && at.parent?.type === 'program' ? at : null;
+    };
+
+    /** Whether `node` runs whenever the script does: a top-level statement, or the first of a top-level list. */
+    const runsFirst = (node: Node): boolean => alwaysRunsIn(node)?.type === 'program';
+
+    /** A word naming one file by plain characters, which no grep message about it can turn into code. */
+    const plainFile = (raw: string): boolean => {
+      const resolved = operandWords(raw, scope());
+      const [word] = resolved ?? [];
+      return (
+        resolved?.length === 1 &&
+        word !== undefined &&
+        word.expandAt === null &&
+        !word.glob.includes(true) &&
+        /^[\w./+@-]+$/.test(word.text)
+      );
     };
 
     const visitNode = async (node: Node): Promise<void> => {
       if (!state.lost) visited.add(state.cwd);
+      if (node.parent?.type === 'program') {
+        for (const [name, statement] of tempBindings) {
+          if (statement === node.id) continue;
+          literalBindings.delete(name);
+          tempBindings.delete(name);
+        }
+      }
       if (node.type === 'command') return run(node);
       // `export X=..`, `declare -x X=..` and a statement-level `X=..` set the environment every
       // later command inherits - `GIT_CONFIG_PARAMETERS` runs code through a plain `git status` -
@@ -9673,6 +10263,7 @@ export async function scanShell(
         setsEnvironment = true;
         for (const child of node.children) if (child) await visit(child);
         bindLiteral(node);
+        noteAssignedCapture(node);
         return;
       }
       // `select` parses as a for_statement too; its header rebinds a variable that may be
@@ -9688,17 +10279,60 @@ export async function scanShell(
           potentialOutbound = true;
           setsEnvironment = true;
         }
-        const values = node.childrenForFieldName('value').map(value => value?.text ?? '');
-        const bind =
-          loopBinds(node.text.startsWith('for'), variable, values, body?.text ?? '', functions) && !state.lost;
+        const valueNodes = node.childrenForFieldName('value');
+        const values = valueNodes.map(value => value?.text ?? '');
+        const isFor = node.text.startsWith('for');
+        const bodyText = body ? withoutSingleQuoted(body) : '';
+        const bind = loopBinds(isFor, variable, values, bodyText, functions) && !state.lost;
+        // `for f in $(lister)` takes the names the lister prints, split as an unquoted substitution splits them.
+        const [only] = valueNodes;
+        const splitsOne =
+          !bind &&
+          isFor &&
+          valueNodes.length === 1 &&
+          only?.type === 'command_substitution' &&
+          !/\bIFS\b/.test(gateText) &&
+          bodyKeeps(variable, bodyText, functions);
+        const listed = splitsOne && !state.lost ? substitutionLister(only, gateText) : null;
+        // bash globs the list, so a printed `*` may become local names that an unquoted use splits again; gh api
+        // must quote it. The loop may run no round, so the value only holds inside its body.
+        if (splitsOne && body && readsGitHubHere(only)) noteGitHubCapture(variable, true, body);
         const outer = loopBindings.get(variable);
+        const outerListed = listedBindings.get(variable);
         if (bind) loopBindings.set(variable, { values, unquoted: !/\bIFS\b/.test(gateText) });
         else loopBindings.delete(variable);
+        if (listed) listedBindings.set(variable, { source: listed, cwd: state.cwd });
+        else listedBindings.delete(variable);
         try {
           for (const child of node.children) if (child) await visit(child);
         } finally {
           if (outer) loopBindings.set(variable, outer);
           else loopBindings.delete(variable);
+          if (outerListed) listedBindings.set(variable, outerListed);
+          else listedBindings.delete(variable);
+        }
+        return;
+      }
+      // `lister | while read f` and `while read f; do ...; done < <(lister)` take one listed name a line.
+      const readsInto = node.type === 'while_statement' ? readVariable(node.childForFieldName('condition')) : null;
+      if (readsInto !== null) {
+        const body = node.childForFieldName('body');
+        const listed =
+          !state.lost && bodyKeeps(readsInto, body ? withoutSingleQuoted(body) : '', functions)
+            ? whileLister(node, gateText)
+            : null;
+        const outer = loopBindings.get(readsInto);
+        const outerListed = listedBindings.get(readsInto);
+        loopBindings.delete(readsInto);
+        const condition = node.childForFieldName('condition') ?? undefined;
+        if (listed) listedBindings.set(readsInto, { source: listed, cwd: state.cwd, reader: condition });
+        else listedBindings.delete(readsInto);
+        try {
+          for (const child of node.children) if (child) await visit(child);
+        } finally {
+          if (outer) loopBindings.set(readsInto, outer);
+          if (outerListed) listedBindings.set(readsInto, outerListed);
+          else listedBindings.delete(readsInto);
         }
         return;
       }

@@ -219,6 +219,9 @@ function AgentAnswer({
       <Box
         data-testid={`${testId}-actions`}
         data-plan={plan.kind}
+        // An agent driving this app with app_click / app_press asks its own user before answering
+        // this (main/chat/app/appPageScripts.ts INSPECT_REF); this is the request it quotes.
+        data-agent-approval={plan.kind === 'open' ? undefined : `${name}: ${prompt ?? ''}`.slice(0, 600)}
         sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '0.3em' }}
       >
         {plan.kind === 'approve' && (

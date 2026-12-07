@@ -10,6 +10,7 @@ import {
   withTransaction,
 } from '@bike4mind/database';
 import {
+  ANALYTICS_PAGE_READ,
   ApiKeyScope,
   DISCOVERY_PRICE_NOTE_PREFIX,
   MODEL_PRICE_UNITS,
@@ -241,7 +242,7 @@ function assertFirstPriceAllowed(modelId: string, unit: ModelPriceUnit, type: st
 }
 
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read', POST: 'settings:manage' },
+  adminPermissions: { GET: ANALYTICS_PAGE_READ, POST: 'settings:manage' },
   requiredScopes: [ApiKeyScope.ADMIN],
 })
   .get(async (req, res) => {

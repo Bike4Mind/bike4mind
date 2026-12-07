@@ -45,6 +45,8 @@ export interface AttachmentDraft {
   remove: (attachmentId: string) => void;
   /** Called once the turn is sent - the attachments now belong to the message, not the draft. */
   clear: () => void;
+  /** Put back attachments a refused send took, whose files are still on this session's host. */
+  restore: (attachments: readonly ChatAttachment[]) => void;
 }
 
 const GONE_IMAGE = 'That image is no longer available.';
@@ -230,6 +232,17 @@ export function useAttachmentDraft(sessionId: string | null, hostId: string): At
     setBusy(false);
   }, [scope]);
 
+  const restore = useCallback(
+    (restored: readonly ChatAttachment[]) => {
+      if (activeScope.current !== scope || restored.length === 0) return;
+      setAttachments(current => [
+        ...current,
+        ...restored.filter(attachment => !current.some(existing => existing.id === attachment.id)),
+      ]);
+    },
+    [scope]
+  );
+
   const dismissRejected = useCallback(() => setRejected([]), []);
 
   const visibleFailed = useMemo(() => failed.map(({ key, name, reason }) => ({ key, name, reason })), [failed]);
@@ -250,6 +263,7 @@ export function useAttachmentDraft(sessionId: string | null, hostId: string): At
     attachFilePath,
     remove,
     clear,
+    restore,
   };
 }
 

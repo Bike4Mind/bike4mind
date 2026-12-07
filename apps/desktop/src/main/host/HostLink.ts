@@ -199,13 +199,14 @@ export class HostLink {
    * Opens a further connection for a window and checks its protocol; rejects with HostConnectError,
    * or HostNeedsUserError when the connector finds the host needs an install or update first.
    */
-  async openClient(windowId: number): Promise<HostTransport> {
+  async openClient(windowId: number, { offerClientRequests = true } = {}): Promise<HostTransport> {
     const transport = await this.openTransport(windowId);
     const handshake = await initializeHost(
       transport,
       this.options.client,
       this.options.tuning.requestTimeoutMs,
-      this.options.clientRequests?.capabilities() ?? null
+      offerClientRequests ? (this.options.clientRequests?.capabilities() ?? null) : null,
+      this.desktopEnvironmentUrl()
     );
     if (handshake.ok) return transport;
     transport.close();
@@ -292,13 +293,25 @@ export class HostLink {
     transport: HostTransport
   ): Promise<{ ok: true; info: HostInfo; latencyMs: number } | { ok: false; outcome: ConnectOutcome }> {
     const { requestTimeoutMs } = this.options.tuning;
-    const handshake = await initializeHost(transport, this.options.client, requestTimeoutMs);
+    const handshake = await initializeHost(
+      transport,
+      this.options.client,
+      requestTimeoutMs,
+      null,
+      this.desktopEnvironmentUrl()
+    );
     if (!handshake.ok) return handshake;
     try {
       return { ok: true, ...(await measureHost(transport, requestTimeoutMs, this.options.now)) };
     } catch (error) {
       return { ok: false, outcome: outcomeForError(error) };
     }
+  }
+
+  /** The server a remote host must sign in to so its account can match Desktop's; null for the local host. */
+  private desktopEnvironmentUrl(): string | null {
+    if (this.options.kind !== 'remote') return null;
+    return this.options.desktopAccount()?.environmentUrl ?? null;
   }
 
   private adopt(transport: HostTransport): void {

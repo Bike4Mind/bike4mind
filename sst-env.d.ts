@@ -260,22 +260,6 @@ declare module "sst" {
       "type": "sst.sst.Secret"
       "value": string
     }
-    "OPTIHASHI_API_TOKEN": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
-    "OPTIHASHI_API_URL": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
-    "OPTIHASHI_WEBHOOK_SECRET": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
-    "OPTIHASHI_WEBHOOK_SECRET_PREVIOUS": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
     "ChatCompletion": {
       "type": "sst.aws.Service"
       "url": string
@@ -308,10 +292,6 @@ declare module "sst" {
       "type": "sst.sst.Secret"
       "value": string
     }
-    "SECOPS_PROWLER_WORKFLOW_TOKEN": {
-      "type": "sst.sst.Secret"
-      "value": string
-    }
     "SECOPS_ZAP_DISPATCH_TOKEN": {
       "type": "sst.sst.Secret"
       "value": string
@@ -333,6 +313,10 @@ declare module "sst" {
       "value": string
     }
     "SECRET_ENCRYPTION_KEY_PREVIOUS": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
+    "SECRET_DATA_KEY_WRAPPED": {
       "type": "sst.sst.Secret"
       "value": string
     }
@@ -684,6 +668,10 @@ declare module "sst" {
       "type": "sst.aws.Queue"
       "url": string
     }
+    "previewSleepTargets": {
+      "list": string
+      "type": "sst.sst.Linkable"
+    }
     "publishedArtifactsBucket": {
       "name": string
       "type": "sst.aws.Bucket"
@@ -775,6 +763,10 @@ declare module "sst" {
     "sreJobQueueDLQ": {
       "type": "sst.aws.Queue"
       "url": string
+    }
+    "statusEcsServices": {
+      "list": string
+      "type": "sst.sst.Linkable"
     }
     "subscriberFanoutV2": {
       "type": "sst.aws.Service"

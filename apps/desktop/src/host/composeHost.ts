@@ -5,6 +5,7 @@ import { AttachmentStore } from '../main/chat/AttachmentStore';
 import type { ShrinkImage } from '../main/chat/attachments';
 import type { ChatServiceLogger } from '../main/chat/ChatService';
 import { ModelCatalog, type ModelCatalogDeps } from '../main/chat/ModelCatalog';
+import { clientScreenCapturer } from './clientScreenCapturer';
 import { HostRuntime } from './HostRuntime';
 import { detectNativePieces, type NativePieces } from './nativePieces';
 import { createHostPermissionStack, type HostPermissionStack } from './permissionStack';
@@ -18,6 +19,7 @@ import type {
   HostProtection,
 } from './ports';
 import { hostProtectedLocations } from './protection';
+import { ClientRequestRouter } from './server/ClientRequestRouter';
 import { createHostControl, HostEventRelay, HostServer, type HostControlOptions } from './server';
 
 /**
@@ -38,16 +40,24 @@ export type AppCollaborators = Pick<
   | 'local'
   | 'artifacts'
   | 'spareWorktrees'
+  | 'discardUnsentWebNotebook'
   | 'pullRequests'
+  | 'modelServerNames'
 >;
 
-/** The machine tools that need a desktop session; the simulator goes through `optional`. */
-export type AppMachineTools = Omit<HostMachineTools, 'simulator'>;
+/**
+ * The machine tools that need a desktop session. The simulator goes through `optional`, and the
+ * screen is not passed at all: composeHost reaches it through a connected app window.
+ */
+export type AppMachineTools = Omit<HostMachineTools, 'simulator' | 'screen' | 'clientTools'>;
 
 /** Pieces a host may run without; see nativePieces.ts. */
 export type OptionalHostPieces = {
-  /** A store that fails to open leaves history off rather than failing the host. */
-  history?(): NonNullable<HostCollaborators['history']>;
+  /**
+   * A store that fails to open leaves history off rather than failing the host. `changed` is the
+   * index's change signal; the host fans it out to its clients.
+   */
+  history?(changed: () => void): NonNullable<HostCollaborators['history']>;
   /** Offered only where the simulator toolchain exists. */
   simulator?: NonNullable<HostMachineTools['simulator']>;
   /** True when node-pty can be found; see NativePieceProbes.resolvePty. */
@@ -107,12 +117,12 @@ function availableCapabilities(
   });
 }
 
-function openHistory(options: ComposeHostOptions): HostCollaborators['history'] {
+function openHistory(options: ComposeHostOptions, changed: () => void): HostCollaborators['history'] {
   const create = options.optional?.history;
   if (!create) return undefined;
   // History is an opt-in, rebuildable index: an unopenable file must not take chat down with it.
   try {
-    return create();
+    return create(changed);
   } catch (err) {
     options.logger.warn(`CHAT: local history is unavailable: ${err instanceof Error ? err.message : err}`);
     return undefined;
@@ -143,18 +153,25 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
     },
     options.models.local
   );
-  const history = openHistory(options);
   const simulator = native.simulator ? options.optional?.simulator : undefined;
 
+  // Tools that need an app window ask through this; it is the server's, so they reach its clients.
+  const clientRequests = new ClientRequestRouter();
   const relay = new HostEventRelay(error => logger.warn(`HOST: a protocol listener failed: ${String(error)}`));
   const events = relay.tee(options.events);
+  const history = openHistory(options, () => events.historyChanged?.());
   const runtime = new HostRuntime({
     environment,
     events,
     auth,
     logger,
     protection,
-    ...(options.machine || simulator ? { machine: { ...options.machine, ...(simulator ? { simulator } : {}) } } : {}),
+    machine: {
+      ...options.machine,
+      ...(simulator ? { simulator } : {}),
+      screen: clientScreenCapturer(clientRequests, environment.appName),
+      clientTools: clientRequests,
+    },
     collaborators: {
       ...options.collaborators,
       attachments,
@@ -172,9 +189,12 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
 
   const control = createHostControl({
     ...options.control,
-    capabilities: availableCapabilities(options.control.capabilities, native, logger),
+    // A host whose index could not open withdraws `history`, so a client can tell.
+    capabilities: availableCapabilities(options.control.capabilities, native, logger).filter(
+      capability => capability !== 'history' || history !== undefined
+    ),
   });
-  const server = new HostServer(runtime, relay, logger, control);
+  const server = new HostServer(runtime, relay, logger, control, clientRequests);
 
   return {
     runtime,
@@ -193,6 +213,7 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
       void runtime.uploads?.dispose();
       skills.dispose();
       permissions.dispose();
+      history?.close();
     },
   };
 }

@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
@@ -44,13 +43,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bike4mind.app.AppGraph
 import com.bike4mind.app.R
 import com.bike4mind.app.capture.PickedFile
-import com.bike4mind.kit.approvals.PendingActionDecision
 import com.bike4mind.kit.capture.readyFileIds
 import com.bike4mind.kit.chat.ChatError
-import com.bike4mind.kit.chat.ChatState
-import com.bike4mind.kit.chat.FailedSend
-import com.bike4mind.kit.sessions.PendingAction
-import com.bike4mind.kit.sessions.Quest
 
 class ChatViewModel(graph: AppGraph, sessionId: String?) : ViewModel() {
     val controller = graph.chat(sessionId, viewModelScope).also { it.start() }
@@ -106,7 +100,7 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(if (sessionId == null && state.sessionId == null) R.string.chat_title_new else R.string.chat_title)) },
-                navigationIcon = { TextButton(onClick = onBack) { Text(stringResource(R.string.action_back)) } },
+                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("chat-back-btn")) },
             )
         },
     ) { padding ->
@@ -118,7 +112,7 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
                 verticalArrangement = Arrangement.spacedBy(Spacing.m),
             ) {
                 items(state.turns, key = { it.id }) { turn ->
-                    Turn(turn, state) { action, decision -> model.controller.respond(turn.id, action, decision) }
+                    Turn(turn, state, onRetry = { model.controller.retryTurn(turn.id) }) { action, decision -> model.controller.respond(turn.id, action, decision) }
                 }
                 items(state.failedSends, key = { it.id }) { failed ->
                     FailedSendRow(failed, retryEnabled = !state.sending) { model.controller.retry(failed.id) }
@@ -228,34 +222,3 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
 }
 
 private fun caretAtEnd(text: String) = TextFieldValue(text, TextRange(text.length))
-
-@Composable
-private fun FailedSendRow(failed: FailedSend, retryEnabled: Boolean, onRetry: () -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m).testTag("chat-failed-send")) {
-        Card(modifier = Modifier.testTag("message-failed")) { Text(failed.message, modifier = Modifier.padding(Spacing.m)) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(failed.reason?.let { stringResource(R.string.chat_send_failed_reason, it) } ?: stringResource(R.string.chat_send_failed), color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-            TextButton(onClick = onRetry, enabled = retryEnabled, modifier = Modifier.testTag("chat-failed-send-retry-btn")) {
-                Text(stringResource(R.string.action_try_again))
-            }
-        }
-    }
-}
-
-@Composable
-private fun Turn(turn: Quest, chat: ChatState, onRespond: (PendingAction, PendingActionDecision) -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-        turn.prompt?.let { prompt ->
-            Card(modifier = Modifier.testTag("message-user")) { Text(prompt, modifier = Modifier.padding(Spacing.m)) }
-        }
-        val reply = turn.reply
-        when {
-            turn.failed -> Text(turn.errorCode?.let { stringResource(R.string.chat_reply_failed_code, it) } ?: stringResource(R.string.chat_reply_failed), color = MaterialTheme.colorScheme.error)
-            reply.isNullOrEmpty() && !turn.status.isTerminal -> Text(stringResource(R.string.chat_reply_pending), style = MaterialTheme.typography.bodyLarge)
-            reply != null -> Text(reply, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("message-assistant"))
-        }
-        turn.pendingAction?.let { action ->
-            ApprovalCard(action, chat.approval(turn.id, action)) { decision -> onRespond(action, decision) }
-        }
-    }
-}

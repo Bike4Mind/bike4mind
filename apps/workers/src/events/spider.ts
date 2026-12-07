@@ -25,6 +25,7 @@ import { Logger } from '@bike4mind/observability';
 import crypto from 'crypto';
 import {
   ISessionDocument,
+  isTemporarySession,
   ISpiderProgressUpdateAction,
   ISpiderCompleteAction,
   ISpiderErrorAction,
@@ -270,6 +271,18 @@ export async function processSession(
       operations: { messageCount: false, curation: false, summarize: false, tags: false, embeddings: false },
       skipped: true,
       error: 'Session missing id field',
+    };
+  }
+
+  // The session list above already omits temporary sessions; this keeps a direct caller from
+  // indexing, summarizing or tagging one.
+  if (isTemporarySession(session)) {
+    return {
+      sessionId: session.id,
+      sessionName: session.name || 'Untitled',
+      operations: { messageCount: false, curation: false, summarize: false, tags: false, embeddings: false },
+      skipped: true,
+      error: 'Temporary session',
     };
   }
 

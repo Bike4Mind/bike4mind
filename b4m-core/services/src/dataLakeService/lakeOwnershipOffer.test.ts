@@ -140,6 +140,7 @@ const makeAdapters = (
       db: {
         dataLakes: { findById: findByIdLake, update },
         dataLakeAccessGrants: { upsertGrant, listByLake },
+        grantOffers: { findPendingFor: vi.fn(async () => null), resolve: vi.fn(async () => null) },
         users: { findById: findByIdUser, findByIds },
         organizations: { findById: findByIdOrg },
         ownershipOffers: {

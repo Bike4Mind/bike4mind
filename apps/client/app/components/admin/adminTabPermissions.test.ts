@@ -1,4 +1,16 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import {
+  ANALYTICS_PAGE_READ,
+  CREDITS_ANALYTICS_READ,
+  CREDITS_PAGE_READ,
+  meetsAdminPermissionRequirement,
+  MODERATION_PAGE_READ,
+  SETTINGS_PAGE_READ,
+  STATUS_PAGE_READ,
+  type AdminPermissionRequirement,
+} from '@bike4mind/common';
 import { AdminTab, SIDEBAR_SECTIONS } from './adminSidebarConfig';
 import { canEnterAdminConsole, canOpenAdminTab, DELEGATED_ADMIN_TAB_PERMISSIONS } from './adminTabPermissions';
 
@@ -19,7 +31,8 @@ describe('canOpenAdminTab', () => {
   it('keeps unmapped tabs full-admin only, whatever the delegate holds', () => {
     const everything = delegate('support:read', 'settings:manage', 'users:moderate', 'credits:adjust');
     expect(canOpenAdminTab(everything, AdminTab.Users)).toBe(false);
-    expect(canOpenAdminTab(everything, AdminTab.ModelMetrics)).toBe(false);
+    expect(canOpenAdminTab(everything, AdminTab.Organizations)).toBe(false);
+    expect(canOpenAdminTab(everything, AdminTab.Feedback)).toBe(false);
     expect(canOpenAdminTab(everything, AdminTab.Tutorials)).toBe(false);
   });
 
@@ -64,6 +77,57 @@ describe('canOpenAdminTab', () => {
     expect(DELEGATED_ADMIN_TAB_PERMISSIONS[AdminTab.Models]).toBe('support:read');
   });
 
+  it('opens the settings-managed operations tabs to a settings manager and not to a support reader', () => {
+    for (const tab of [AdminTab.SystemHealth, AdminTab.IdentityProviders, AdminTab.SlackWorkspaces, AdminTab.Team]) {
+      expect(canOpenAdminTab(delegate('settings:manage'), tab)).toBe(true);
+      expect(canOpenAdminTab(delegate('support:read', 'users:moderate', 'credits:adjust'), tab)).toBe(false);
+    }
+  });
+
+  it('opens the reporting tabs to a support reader and not to other delegates', () => {
+    for (const tab of [AdminTab.Analytics, AdminTab.ModelMetrics, AdminTab.SlackMetrics]) {
+      expect(canOpenAdminTab(delegate('support:read'), tab)).toBe(true);
+      expect(canOpenAdminTab(delegate('settings:manage', 'users:moderate', 'credits:adjust'), tab)).toBe(false);
+    }
+  });
+
+  it('opens Dashboard, Revenue and Credits to an analytics reader and not to a support reader or other delegates', () => {
+    for (const tab of [AdminTab.Dashboard, AdminTab.Revenue, AdminTab.CreditAnalytics]) {
+      expect(canOpenAdminTab(delegate('analytics:read'), tab)).toBe(true);
+      expect(
+        canOpenAdminTab(delegate('support:read', 'settings:manage', 'users:moderate', 'credits:adjust'), tab)
+      ).toBe(false);
+    }
+  });
+
+  it('opens Security and Rapid reply to a support reader and not to a settings manager alone', () => {
+    for (const tab of [AdminTab.SecurityDashboard, AdminTab.RapidReply]) {
+      expect(canOpenAdminTab(delegate('support:read'), tab)).toBe(true);
+      expect(canOpenAdminTab(delegate('settings:manage', 'users:moderate', 'credits:adjust'), tab)).toBe(false);
+    }
+  });
+
+  it('opens Status page to a status manager and a support reader, and to no other delegate', () => {
+    expect(canOpenAdminTab(delegate('status:manage'), AdminTab.StatusPage)).toBe(true);
+    expect(canOpenAdminTab(delegate('support:read'), AdminTab.StatusPage)).toBe(true);
+    expect(canOpenAdminTab(delegate('settings:manage', 'users:moderate', 'credits:adjust'), AdminTab.StatusPage)).toBe(
+      false
+    );
+  });
+
+  it('refuses Status page to an org admin with no admin permissions', () => {
+    expect(canOpenAdminTab({ isAdmin: false, adminPermissions: [] }, AdminTab.StatusPage)).toBe(false);
+  });
+
+  it('keeps Moderation review and Spaces full-admin, even for a moderator', () => {
+    for (const tab of [AdminTab.ModerationIncidents, AdminTab.Spaces]) {
+      expect(canOpenAdminTab(admin, tab)).toBe(true);
+      expect(
+        canOpenAdminTab(delegate('users:moderate', 'support:read', 'settings:manage', 'credits:adjust'), tab)
+      ).toBe(false);
+    }
+  });
+
   it('refuses everything to a user with no admin role', () => {
     expect(canOpenAdminTab({ isAdmin: false }, AdminTab.Modals)).toBe(false);
     expect(canOpenAdminTab(null, AdminTab.Modals)).toBe(false);
@@ -79,6 +143,250 @@ it('maps only ungated sidebar tabs', () => {
   for (const tab of Object.keys(DELEGATED_ADMIN_TAB_PERMISSIONS).map(Number)) {
     expect(ungatedSidebarTabs).toContain(tab);
   }
+});
+
+const PAGES_API = path.resolve(__dirname, '../../../pages/api');
+const NAMED_REQUIREMENTS: Record<string, AdminPermissionRequirement> = {
+  SETTINGS_PAGE_READ,
+  MODERATION_PAGE_READ,
+  CREDITS_PAGE_READ,
+  ANALYTICS_PAGE_READ,
+  CREDITS_ANALYTICS_READ,
+  STATUS_PAGE_READ,
+};
+
+const routeSource = (route: string) => readFileSync(path.join(PAGES_API, route), 'utf8');
+
+/** The requirement a route file declares for `method` in its `adminApi({ adminPermissions })`. */
+function declaredRequirement(source: string, method: string): AdminPermissionRequirement | undefined {
+  const block = source.match(/adminPermissions:\s*\{([^}]*)\}/)?.[1] ?? '';
+  const value = block.match(new RegExp(`\\b${method}:\\s*('[^']+'|\\[[^\\]]*\\]|[A-Z_]+)`))?.[1];
+  if (!value) return undefined;
+  if (value.startsWith("'")) return value.slice(1, -1) as AdminPermissionRequirement;
+  if (value.startsWith('[')) {
+    return [...value.matchAll(/'([^']+)'/g)].map(match => match[1]) as AdminPermissionRequirement;
+  }
+  return NAMED_REQUIREMENTS[value];
+}
+
+const fullAdminMethods = (source: string) =>
+  [...(source.match(/fullAdminMethods:\s*\[([^\]]*)\]/)?.[1] ?? '').matchAll(/'([^']+)'/g)].map(match => match[1]);
+
+const HANDLER_START = /\)\s*\.(get|post|put|patch|delete)\(\s*async\b/gi;
+
+/**
+ * The full-admin checks (`isFullAdmin(`, `assertFullAdmin...(`) a route runs on `method`: in that
+ * method's handler or in code outside every handler. Other methods' handlers are skipped, so a
+ * full-admin-only write does not count against a delegated GET in the same file.
+ */
+function fullAdminChecks(source: string, method: string): string[] {
+  const starts = [...source.matchAll(HANDLER_START)];
+  const scanned = starts.length
+    ? [
+        source.slice(0, starts[0].index),
+        ...starts.map((start, i) =>
+          start[1].toUpperCase() === method ? source.slice(start.index, starts[i + 1]?.index) : ''
+        ),
+      ].join('\n')
+    : source;
+  return [...scanned.matchAll(/\b(isFullAdmin|assertFullAdmin\w*)\(/g)].map(match => match[1]);
+}
+
+describe('fullAdminChecks', () => {
+  const route = (body: string) =>
+    `const handler = adminApi({ adminPermissions: { GET: 'users:moderate', PUT: 'users:moderate' } })${body};`;
+
+  it('finds a check in the method handler', () => {
+    const source = route(
+      `.get(async (req, res) => {\n  if (!isFullAdmin(req.user)) throw new ForbiddenError('x');\n})`
+    );
+    expect(fullAdminChecks(source, 'GET')).toEqual(['isFullAdmin']);
+  });
+
+  it('finds a full-admin assert helper', () => {
+    const source = route(`\n  .get(async (req, res) => {\n    assertFullAdminForSpaces(req.user);\n  })`);
+    expect(fullAdminChecks(source, 'GET')).toEqual(['assertFullAdminForSpaces']);
+  });
+
+  it("skips another method's handler", () => {
+    const source = route(
+      `\n  .get(async (req, res) => res.json({}))\n  .put(async (req, res) => {\n    assertFullAdmin(req.user, 'x');\n  })`
+    );
+    expect(fullAdminChecks(source, 'GET')).toEqual([]);
+    expect(fullAdminChecks(source, 'PUT')).toEqual(['assertFullAdmin']);
+  });
+
+  it('finds a check outside every handler', () => {
+    const source = `const load = (user: User) => { assertFullAdmin(user, 'x'); };\n${route('.get(async (req, res) => load(req.user))')}`;
+    expect(fullAdminChecks(source, 'GET')).toEqual(['assertFullAdmin']);
+  });
+});
+
+// The routes each tab loads, plus a sample of its writes, as `METHOD route-file`. A delegate holding
+// only the tab's mapped permission must pass every one, or the tab would open onto a 403: the declared
+// requirement admits it, the method is not in fullAdminMethods and the handler makes no full-admin check.
+const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
+  [
+    AdminTab.SystemHealth,
+    [
+      'GET admin/system-health.ts',
+      'GET admin/system-health/integration-health.ts',
+      'POST admin/system-health/test-database.ts',
+      'POST admin/system-health/test-email.ts',
+      'POST admin/system-health/test-oauth.ts',
+    ],
+  ],
+  [AdminTab.IdentityProviders, ['GET admin/identity-providers/index.ts', 'GET admin/identity-providers/[id].ts']],
+  [
+    AdminTab.SlackWorkspaces,
+    [
+      'GET admin/slack-workspaces.ts',
+      'PATCH admin/slack-workspaces.ts',
+      'GET admin/slack-app/manifest-status.ts',
+      'GET slack/export/async.ts',
+      'POST slack/export/channel.ts',
+    ],
+  ],
+  [AdminTab.Team, ['GET admin/team-members.ts', 'POST admin/team-members.ts', 'DELETE admin/team-members.ts']],
+  [
+    AdminTab.Analytics,
+    [
+      'GET admin/analytics/overview.ts',
+      'GET admin/analytics/acquisition.ts',
+      'GET admin/analytics/activation.ts',
+      'GET admin/analytics/cohorts.ts',
+      'GET admin/analytics/top-accounts.ts',
+      'GET admin/signup-timeseries.ts',
+      'POST admin/users/signup-verdicts.ts',
+    ],
+  ],
+  [
+    AdminTab.SecurityDashboard,
+    [
+      'GET admin/security-dashboard/overview.ts',
+      'GET admin/security-dashboard/web.ts',
+      'GET admin/security-dashboard/cloud.ts',
+      'GET admin/security-dashboard/cloud-prowler.ts',
+      'GET admin/security-dashboard/waf-traffic.ts',
+      'GET admin/security-dashboard/waf-blocked-requests.ts',
+      'GET admin/security-dashboard/waf-logs-insights.ts',
+      'GET admin/security-dashboard/incident-signals.ts',
+      'GET admin/security-dashboard/incident-state.ts',
+      'GET admin/security-dashboard/attack-simulation.ts',
+      'GET admin/security-scan-schedule/[scanType].ts',
+      'GET admin/security-scan-schedules/index.ts',
+      'GET admin/signup-anomaly.ts',
+      'GET admin/signup-timeseries.ts',
+    ],
+  ],
+  [
+    AdminTab.RapidReply,
+    [
+      'GET admin/rapid-reply/mappings/index.ts',
+      'GET admin/rapid-reply/mappings/[id].ts',
+      'GET admin/rapid-reply/metrics.ts',
+    ],
+  ],
+  [AdminTab.ModelMetrics, ['GET admin/analytics.ts', 'GET admin/model-metrics.ts', 'GET admin/spend.ts']],
+  [AdminTab.SlackMetrics, ['GET admin/event-metrics.ts']],
+  [
+    AdminTab.Dashboard,
+    [
+      'GET admin/analytics/overview.ts',
+      'GET admin/analytics/by-country.ts',
+      'GET admin/action-counts.ts',
+      'GET admin/spend.ts',
+      'GET admin/spend-explorer/features.ts',
+      'GET admin/revenue.ts',
+      'GET admin/signup-timeseries.ts',
+    ],
+  ],
+  [
+    AdminTab.CreditAnalytics,
+    [
+      'GET admin/credit-economy.ts',
+      'GET admin/elevenlabs-usage.ts',
+      'GET admin/model-prices.ts',
+      'GET admin/organizations/picker.ts',
+      'GET admin/platform-usage.ts',
+      'GET admin/platform-usage/endpoints.ts',
+      'GET admin/provider-invoices.ts',
+      'GET admin/side-apps/index.ts',
+      'GET admin/side-apps/[clientId]/users.ts',
+      'GET admin/spend-reconciliation.ts',
+      'GET admin/usage-margin.ts',
+      'GET admin/subscriptions/index.ts',
+      'GET admin/subscriptions/usage.ts',
+    ],
+  ],
+  [
+    AdminTab.StatusPage,
+    [
+      'GET admin/status-page/overview.ts',
+      'GET admin/status-page/incidents/index.ts',
+      'GET admin/status-page/incidents/[id]/index.ts',
+      'GET admin/status-page/components/index.ts',
+      'GET admin/status-page/ops-signals.ts',
+    ],
+  ],
+  [
+    AdminTab.Revenue,
+    [
+      'GET admin/revenue.ts',
+      'GET admin/payments/index.ts',
+      'GET admin/payments/summary.ts',
+      'GET admin/payments/export.ts',
+      'GET admin/payment-fulfillment.ts',
+      'GET admin/subscriptions/index.ts',
+      'GET admin/subscriptions/usage.ts',
+    ],
+  ],
+];
+
+// Routes a tab calls that gate inside their handler (baseApi) rather than declaring adminPermissions, so
+// TAB_ROUTES cannot read their requirement. Each must test the shared requirement that the tab's
+// permission satisfies.
+const HANDLER_GATED_TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
+  [AdminTab.CreditAnalytics, ['usage/index.ts', 'admin/transactions.ts', 'admin/session-usage.ts']],
+];
+
+describe.each(HANDLER_GATED_TAB_ROUTES)('tab %s handler-gated routes', (tab, routes) => {
+  it.each(routes)('checks the shared analytics requirement: %s', route => {
+    expect(DELEGATED_ADMIN_TAB_PERMISSIONS[tab]).toBe('analytics:read');
+    expect(meetsAdminPermissionRequirement(delegate('analytics:read'), ANALYTICS_PAGE_READ)).toBe(true);
+    expect(routeSource(route)).toMatch(/meetsAdminPermissionRequirement\([^)]*ANALYTICS_PAGE_READ[^)]*\)/);
+  });
+});
+
+describe.each(TAB_ROUTES)('tab %s', (tab, routes) => {
+  it.each(routes)('is served to its mapped permission alone: %s', entry => {
+    const requirement = DELEGATED_ADMIN_TAB_PERMISSIONS[tab];
+    expect(requirement).toBeDefined();
+    const [method, route] = entry.split(' ');
+    const source = routeSource(route);
+    const declared = declaredRequirement(source, method);
+    expect(declared).toBeDefined();
+    expect(fullAdminMethods(source)).not.toContain(method);
+    expect(fullAdminChecks(source, method)).toEqual([]);
+    const holders = typeof requirement === 'string' ? [requirement] : (requirement ?? []);
+    for (const permission of holders) {
+      expect(meetsAdminPermissionRequirement(delegate(permission), declared as AdminPermissionRequirement)).toBe(true);
+    }
+  });
+});
+
+// Unmapped on purpose: these routes declare users:moderate, then refuse delegates in the handler. If
+// that check goes, the tab can be mapped.
+it.each([
+  ['Moderation review', 'GET admin/moderation-incidents/[id]/view.ts', AdminTab.ModerationIncidents],
+  ['Spaces', 'GET admin/spaces/index.ts', AdminTab.Spaces],
+  ['Spaces', 'GET admin/spaces/[id]/index.ts', AdminTab.Spaces],
+  ['Spaces', 'DELETE admin/spaces/[id]/index.ts', AdminTab.Spaces],
+  ['Spaces', 'DELETE admin/spaces/[id]/members/[userId].ts', AdminTab.Spaces],
+])('keeps %s unmapped while its handler refuses delegates: %s', (_label, entry, tab) => {
+  const [method, route] = entry.split(' ');
+  expect(fullAdminChecks(routeSource(route), method)).not.toEqual([]);
+  expect(DELEGATED_ADMIN_TAB_PERMISSIONS[tab]).toBeUndefined();
 });
 
 describe('canEnterAdminConsole', () => {

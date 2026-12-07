@@ -52,6 +52,7 @@ import {
   Package,
   Plug,
   Radar,
+  RadioTower,
   Scale,
   ScanSearch,
   ScrollText,
@@ -159,6 +160,7 @@ export enum AdminTab {
   SpendMonitor = 83,
   TextModerationReview = 84,
   Spaces = 85,
+  StatusPage = 86,
 }
 
 /**
@@ -280,6 +282,7 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
         tab: AdminTab.ShadowDetections,
         label: 'Detections',
         testid: 'admin-shadow-detections-btn',
+        badge: 'likelyAbuseDetections',
       },
       {
         Icon: Gavel,
@@ -397,6 +400,7 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
     label: 'Platform',
     items: [
       { Icon: Radar, tab: AdminTab.SreAgent, label: 'SRE agent', testid: 'admin-sre-agent-btn', badge: 'sreAgent' },
+      { Icon: RadioTower, tab: AdminTab.StatusPage, label: 'Status page', testid: 'admin-status-page-btn' },
       { Icon: Plug, tab: AdminTab.IntegrationHealth, label: 'Integrations', testid: 'admin-integration-health-btn' },
       {
         Icon: Database,

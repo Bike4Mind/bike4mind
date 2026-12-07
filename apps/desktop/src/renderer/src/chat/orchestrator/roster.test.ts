@@ -10,6 +10,8 @@ import type { PrSummary } from '@shared/pullRequest';
 import type { ChildOutcome } from '@shared/agentOutcome';
 import { assignPersonas } from '@shared/agentPersona';
 import { needsYouTitle, needsYouCount } from '@shared/needsYou';
+import { personasUnder } from '@shared/stagePersonas';
+import { sceneNamesOf } from '../../../../main/chat/agentNames';
 import { type AgentActivity, activityLabel, agentNowText, foldActivity, toolKind, type ToolKind } from './activity';
 import {
   AGENT_STATE_LABEL,
@@ -22,6 +24,7 @@ import {
   formatRosterCost,
   spawnerName,
   summarizeRoster,
+  withBranchLine,
   type AgentState,
   type AgentView,
 } from './roster';
@@ -444,6 +447,29 @@ describe('needsYouTitle parity', () => {
     for (const id of ['a', 'b', 'c']) {
       expect(needsYouTitle(sessions, id, 'root')).toBe(`${personas.get(id)?.label} needs you`);
     }
+  });
+
+  it("gives main's session tools and notices the names the stage shows", () => {
+    const sessions = [
+      summary('root', undefined),
+      summary('a', 'root', { title: 'Review: auth', createdAt: '2026-01-02T00:00:00.000Z' }),
+      summary('b', 'root', { title: 'Review: docs' }),
+      summary('c', 'a', { title: '  ' }),
+      summary('x', undefined),
+      summary('y', 'x'),
+    ];
+    const roster = buildRoster({
+      sessions,
+      statuses: new Map(),
+      activity: new Map(),
+      prSummaries: new Map(),
+      rootId: 'root',
+    });
+    const personas = assignPersonas(roster);
+    expect(personasUnder(sessions, 'root')).toEqual(personas);
+    const names = sceneNamesOf(sessions, 'root');
+    expect(names.size).toBe(roster.length);
+    for (const agent of roster) expect(names.get(agent.id)).toBe(personas.get(agent.id)?.name);
   });
 });
 
@@ -883,5 +909,14 @@ describe('activity', () => {
         agentNowText({ state: 'needs-you', activity: { kind: 'phase', phase: 'waiting' }, lastSnippet: 'older' })
       ).toBe('older');
     });
+  });
+});
+
+describe('withBranchLine', () => {
+  it('puts the branch on its own line, and leaves text alone without one', () => {
+    expect(withBranchLine('Aldwin: review', { branch: 'agent/review-1' })).toBe(
+      'Aldwin: review\nBranch: agent/review-1'
+    );
+    expect(withBranchLine('Aldwin: review', {})).toBe('Aldwin: review');
   });
 });

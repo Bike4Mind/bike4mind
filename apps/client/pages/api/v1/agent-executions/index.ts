@@ -105,6 +105,7 @@ const handler = nextRouteForContract(startAgentExecutionContract, {
       enableMementos: body.enable_mementos,
       enableLattice: body.enable_lattice,
       enableArtifacts: body.enable_artifacts,
+      publicLakes: body.public_lakes,
       confidenceOverrides: body.confidence_overrides,
       // No `routingSource`: that field records which UI signal routed a send to the
       // agent pipeline, and a REST caller chose the pipeline outright. Its enum has no

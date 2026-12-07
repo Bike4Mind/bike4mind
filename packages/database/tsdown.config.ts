@@ -22,6 +22,8 @@ export default defineConfig({
     '!src/models/**/__tests__/**',
     'src/priceCatalogBootstrap.ts',
     'src/utils/ability.ts',
+    'src/utils/uniqueIndexes.ts',
+    'src/mongoose.ts',
   ],
   format: ['esm'],
   dts: true,

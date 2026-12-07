@@ -1,5 +1,29 @@
 # @bike4mind/cli
 
+## 5.3.0
+
+### Minor Changes
+
+- [#9246](https://github.com/Bike4Mind/bike4mind/pull/9246) [`efcc31d`](https://github.com/Bike4Mind/bike4mind/commit/efcc31d3391b7ac0c5f9d1a8a31731bd7366d850) Thanks [@ken-b4m](https://github.com/ken-b4m)! - follow, discover and site moves on the public API and MCP
+
+- [#9408](https://github.com/Bike4Mind/bike4mind/pull/9408) [`fc25dd5`](https://github.com/Bike4Mind/bike4mind/commit/fc25dd5d4d733e35a5b3491926fdf810fcbe8c34) Thanks [@ken-b4m](https://github.com/ken-b4m)! - public_lakes option keeps API callers on every public lake
+
+### Patch Changes
+
+- [#9392](https://github.com/Bike4Mind/bike4mind/pull/9392) [`5c83101`](https://github.com/Bike4Mind/bike4mind/commit/5c831012725d36e34306aad2c898fa1c3e981e19) Thanks [@onoya](https://github.com/onoya)! - list a remote host's skills in the / picker
+
+- [#9414](https://github.com/Bike4Mind/bike4mind/pull/9414) [`582abab`](https://github.com/Bike4Mind/bike4mind/commit/582ababaeb65eb9698562446da71132b1407f110) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - reject whitespace-only project names on create and rename
+
+## 5.2.0
+
+### Minor Changes
+
+- [#9235](https://github.com/Bike4Mind/bike4mind/pull/9235) [`a9105f0`](https://github.com/Bike4Mind/bike4mind/commit/a9105f055407c3ea042eada90eb22f526c7270d6) Thanks [@ken-b4m](https://github.com/ken-b4m)! - server-advertised tool manifest for overlay MCP tools
+
+### Patch Changes
+
+- [#9243](https://github.com/Bike4Mind/bike4mind/pull/9243) [`24a7a20`](https://github.com/Bike4Mind/bike4mind/commit/24a7a20713dead6d56d63e5c9e8d593f6ea157eb) Thanks [@bike4mind-release-bot](https://github.com/apps/bike4mind-release-bot)! - raise overrides past new high/critical advisories
+
 ## 5.1.0
 
 ### Minor Changes

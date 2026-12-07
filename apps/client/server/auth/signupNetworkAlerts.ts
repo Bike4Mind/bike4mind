@@ -1,17 +1,17 @@
 import { isIP } from 'node:net';
 import { AuthStrategy, escapeSlackText, toAbsoluteUrl, type INetworkMeta } from '@bike4mind/common';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { authEventRepository } from '@bike4mind/database/models/auth/AuthEventModel';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
 import {
-  adminSettingsRepository,
-  authEventRepository,
-  cacheRepository,
   shadowDetectionRepository,
-  signupTraceRepository,
-  usageEventRepository,
-  userRepository,
   type RecordShadowDetectionInput,
-} from '@bike4mind/database';
+} from '@bike4mind/database/models/infra/security/ShadowDetectionModel';
+import { signupTraceRepository } from '@bike4mind/database/models/auth/SignupTraceModel';
+import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { Logger } from '@bike4mind/observability';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import {
   countRecentSignups,
   hashSignupNetwork,

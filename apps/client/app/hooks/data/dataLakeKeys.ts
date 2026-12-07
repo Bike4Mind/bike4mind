@@ -20,6 +20,16 @@ export const dataLakeKeys = {
   /** The lake list (GET /api/data-lakes). */
   list: ['data-lakes'] as const,
   /**
+   * One lake with the caller's rights on it (GET /api/data-lakes/:id), read by the lake page. Under
+   * the `data-lakes` prefix so a follow, update or proposal review refreshes the page header too.
+   */
+  one: (dataLakeId: string) => ['data-lakes', 'one', dataLakeId] as const,
+  /**
+   * One lake's What is new feed (GET /api/data-lakes/:id/feed). Under the `data-lakes` prefix so
+   * whatever refreshes the lake list (a review, a file added) refreshes the feed too.
+   */
+  feed: (dataLakeId: string) => ['data-lakes', 'feed', dataLakeId] as const,
+  /**
    * The lake list with the opt-in `retrievable` label, optionally for one session (GET
    * /api/data-lakes?includeRetrievability=true&sessionId=). Distinct from `list` so an unlabeled
    * response never answers a labeled read; under the `data-lakes` prefix so list invalidations reach it.
@@ -56,6 +66,10 @@ export const dataLakeKeys = {
    * together, and an accept/decline invalidates this key explicitly.
    */
   ownershipOffers: ['data-lakes', 'ownership-offers'] as const,
+  /** The caller's own pending access offers and grant notices (GET /api/data-lakes/grant-offers). */
+  grantOffers: ['data-lakes', 'grant-offers'] as const,
+  /** One lake's access offers awaiting recipients (GET /api/data-lakes/:id/grant-offers). */
+  lakeGrantOffers: (dataLakeId: string) => ['data-lakes', 'lake-grant-offers', dataLakeId] as const,
   /** One page-set of the public-lake discovery catalog, per search term. */
   public: (search: string) => ['data-lakes', 'public', { search }] as const,
   /** Every search's Discover catalog: what a follow or unfollow invalidates. */

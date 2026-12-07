@@ -24,7 +24,6 @@ import { isOrchestratorLabel } from '@shared/chat';
 import type {
   ChatApprovalAnswer,
   ChatArtifactPublishRequest,
-  ChatSessionStatusEvent,
   ChatStreamEvent,
   StartSpawnSuggestionRequest,
   StartSideChatRequest,
@@ -106,7 +105,6 @@ import { VideoJobStore } from './media/VideoJobStore';
 import { registerMediaProtocol } from './media/protocol';
 import type { SessionStore } from './SessionStore';
 import { LocalHistory } from './LocalHistory';
-import { registerHistoryIpc } from './historyIpc';
 import { captureHistoryPage } from './captureHistoryPage';
 import { forgetLocalContexts, forgetLocalContextOf, OllamaLocal } from './OllamaLocal';
 import { registerModelServersIpc } from '../modelServers/ipc';
@@ -119,7 +117,7 @@ import { withEnteredSpecs } from '../models/enteredHardware';
 import { machineView } from '../models/fit';
 import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import { MODEL_SETTINGS_FILE_NAME } from '@shared/modelSettings';
-import { sessionScopeFor, sessionScopeForChat, sessionScopeKey } from './sessionScope';
+import { sessionScopeFor, sessionScopeKey, sessionScopeKeyForChat } from './sessionScope';
 import { readWorkspaceChanges } from './project/workspaceChanges';
 import { formatApprovalSummary, readApprovalLog, summarizeApprovals } from './permissions/approvalSummary';
 import { PermissionRuleStore } from './permissions/PermissionRuleStore';
@@ -131,7 +129,6 @@ import { SpareWorktrees } from './project/workspace';
 import { folderToRemember } from './project/recentFolderToRecord';
 import type { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import type { PreparedImage } from './tools/types';
-import { desktopScreenCapturer } from './screen/desktopScreen';
 import { parsePaneInput, SimulatorLiveView } from './simulator/SimulatorLiveView';
 import { XcodeSimulatorDriver } from './simulator/XcodeSimulatorDriver';
 import { registerPullRequests } from '../pr';
@@ -349,9 +346,6 @@ export function registerChat(
   /** What the local host reports as its version and how it hears of Desktop's sign-in changes. */
   localHost: { version: string; onAuthStateChanged(listener: (state: AuthState) => void): () => void },
   hooks: Pick<ChatServiceDeps, 'sessionClosed' | 'releaseSessionTerminals'> & {
-    observeStream?(event: ChatStreamEvent): void;
-    /** Every session status push, as the renderers get it; main's needs-you watch reads these. */
-    observeSessionStatus?(event: ChatSessionStatusEvent): void;
     /** Revoking a model-pull grant in Settings stops that download; true once it no longer runs. */
     cancelModelPull?(key: string): Promise<boolean>;
     /** The curated list's projector sizes, so chat sizes a vision model the way the Models screen does. */
@@ -457,14 +451,12 @@ export function registerChat(
     }
   };
 
-  const historyScopeKey = () => {
-    const scope = sessionScopeForChat(auth.getState());
-    return scope ? sessionScopeKey(scope) : null;
-  };
+  const historyScopeKey = () => sessionScopeKeyForChat(auth.getState());
 
   // Windows get stream events from the host protocol (HostServer); this is main's own reaction to them.
   const observeStreamEvent = (event: ChatStreamEvent) => {
     logDownstream('session/event', event);
+    if (event.type === 'tool-start') pullRequests.observeToolStart(event.sessionId, event.call);
     if (event.type === 'tool-end') pullRequests.observeToolEnd(event.sessionId, event.call);
     if (event.type === 'tool-end' && event.call.media?.length) {
       void studioIntegration
@@ -563,7 +555,6 @@ export function registerChat(
     sessionSummary: summary => logDownstream('session/summaryChanged', summary),
     sessionStatus: (event, statusChanged) => {
       logDownstream('session/statusChanged', event);
-      hooks.observeSessionStatus?.(event);
       // Only reached once a turn has run, long after pullRequests below exists. A background job
       // starting or ending re-sends 'done' without a new turn, so only a real change settles one.
       if (statusChanged && (event.status === 'done' || event.unreadReply)) pullRequests.turnSettled(event.sessionId);
@@ -591,7 +582,6 @@ export function registerChat(
     events,
     machine: {
       browser,
-      screen: desktopScreenCapturer(environment.appName),
       model: modelViews,
       prepareImage: prepareToolImage,
     },
@@ -617,21 +607,15 @@ export function registerChat(
       pullRequests: () => pullRequests,
       local,
       artifacts,
+      modelServerNames: async () => new Map((await modelServers.views()).map(server => [server.id, server.name])),
+      discardUnsentWebNotebook: notebookId => claudeImport.discardUnsentWebNotebook(notebookId),
     },
     hooks: {
-      observeStream: hooks.observeStream,
       sessionClosed: hooks.sessionClosed,
       releaseSessionTerminals: hooks.releaseSessionTerminals,
     },
     optional: {
-      history: () =>
-        new LocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, () => {
-          try {
-            send(IPC_CHANNELS.chatHistoryChanged, undefined);
-          } catch (error) {
-            logger.warn(`CHAT: could not notify local history change: ${String(error)}`);
-          }
-        }),
+      history: changed => new LocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, changed),
       simulator: { driver: simulatorDriver, view: simulatorView },
       resolvePty: nodePtyResolves,
     },
@@ -676,7 +660,9 @@ export function registerChat(
   // Reaches the service only through `chat`, which is first called long after both exist.
   const pullRequests = registerPullRequests({
     path: join(userData, 'pull-requests.json'),
+    reviewsPath: join(userData, 'review-targets.json'),
     autoFixAttemptsPath: join(userData, 'auto-fix-attempts.json'),
+    automationDefaultsPath: join(userData, 'pr-automation-defaults.json'),
     chat: () => service,
     store,
     logger,
@@ -785,12 +771,14 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.chatSettleLocalModel, (_event, sessionId: string) =>
     service.settleSessionModel(sessionId)
   );
-  registerHistoryIpc(ipcMain, service, history);
   ipcMain.handle(IPC_CHANNELS.chatGetTurnExtensions, () => runtime.turnExtensions.read());
   // Coerced by the preference: anything out of range is saved as the default.
   ipcMain.handle(IPC_CHANNELS.chatSetTurnExtensions, (_event, extensions: unknown) =>
     runtime.turnExtensions.record(extensions)
   );
+  ipcMain.handle(IPC_CHANNELS.chatGetShellSandbox, () => runtime.shellSandbox.setting());
+  // Anything but `true` is saved as off.
+  ipcMain.handle(IPC_CHANNELS.chatSetShellSandbox, (_event, enabled: unknown) => runtime.shellSandbox.record(enabled));
   registerModelSettingsIpc(ipcMain, modelSettings, {
     offer: (modelId, draftTokens) => local.loadOffer(modelId, draftTokens),
     changed: modelSettingsChanged({
@@ -799,14 +787,19 @@ export function registerChat(
       announce: () => send(IPC_CHANNELS.chatModelsChanged, undefined),
     }),
   });
-  ipcMain.handle(IPC_CHANNELS.chatSetSessionPinned, (_event, sessionId: string, pinned: boolean) =>
-    service.setSessionPinned(sessionId, pinned)
-  );
   ipcMain.handle(IPC_CHANNELS.chatSetSessionOrchestratorLabel, (_event, sessionId: string, label: unknown) => {
     if (!isOrchestratorLabel(label)) throw new Error(`Unknown orchestrator label: ${String(label)}`);
     return service.setSessionOrchestratorLabel(sessionId, label);
   });
   registerSessionOrchestrateIpc(ipcMain, service);
+  ipcMain.handle(IPC_CHANNELS.chatContinueAsLocalCopy, (_event, sessionId: unknown, attachmentIds: unknown) => {
+    if (typeof sessionId !== 'string') return { ok: false, error: 'That conversation no longer exists.' };
+    const ids = attachmentIds ?? [];
+    if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string')) {
+      return { ok: false, error: 'Those attachments are no longer available.' };
+    }
+    return service.continueAsLocalCopy(sessionId, ids);
+  });
   registerOrchestrationIpc(ipcMain, service);
   // Decisions asked before a restart badge the dock and notify even before a window asks for them.
   void service.listTaskDecisions();
@@ -903,6 +896,14 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.capabilitiesRevoke, (_event, grantId: unknown) => capabilityIpc.revoke(grantId));
   registerSessionCreateIpc(ipcMain, {
     createSession: mode => runtime.createSession(mode),
+    createWebSession: async request => {
+      try {
+        return (await service.firstSendStaysLocal(request)) ? null : await claudeImport.createWebChat(request);
+      } catch (error) {
+        logger.warn(`CHAT: starting a local chat, as a web chat could not start: ${String(error)}`);
+        return null;
+      }
+    },
     place: (sessionId, sectionId) =>
       placeNewSession(sidebarSections, sessionId, sectionId, error =>
         logger.warn(`CHAT: could not place new session in its sidebar section: ${String(error)}`)
@@ -986,10 +987,6 @@ export function registerChat(
     service.loopCommand(sessionId, args)
   );
   ipcMain.handle(IPC_CHANNELS.chatGetLoop, (_event, sessionId: string) => service.getLoop(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatClearContext, (_event, sessionId: string) => service.clearContext(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatCompactContext, (_event, sessionId: string, focus?: string) =>
-    service.compactContext(sessionId, focus ?? '')
-  );
   ipcMain.handle(IPC_CHANNELS.chatSuggestNextPrompt, (_event, sessionId: string, model: unknown) =>
     service.suggestNextPrompt(sessionId, typeof model === 'string' && model ? model : null)
   );
@@ -1322,6 +1319,7 @@ export function registerChat(
     send,
     logger,
     webApi: () => auth.getApiClient(),
+    notebookApi: () => auth.getApiClient(),
     isReplying: sessionId => service.isReplying(sessionId),
     live: {
       api: () => auth.getApiClient(),

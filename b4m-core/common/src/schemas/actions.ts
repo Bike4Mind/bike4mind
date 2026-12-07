@@ -421,6 +421,7 @@ export const StreamedChatCompletionAction = z.object({
           sources: z.array(
             z.object({
               url: z.string(),
+              type: z.string(),
               title: z.string(),
               description: z.string(),
               status: z.enum(['found', 'analyzing', 'complete', 'error']),
@@ -1584,7 +1585,21 @@ export const OptiHashiRunUpdatedAction = z.object({
 });
 export type IOptiHashiRunUpdatedAction = z.infer<typeof OptiHashiRunUpdatedAction>;
 
+/**
+ * Server -> Client: a short-lived message from another person in a shared session, such as where
+ * they are pointing. Relayed, never stored; `payload` is the sending feature's own shape.
+ */
+export const SessionSignalAction = z.object({
+  action: z.literal('session_signal'),
+  sessionId: z.string(),
+  /** The user id of the person it came from. */
+  from: z.string(),
+  payload: z.record(z.string(), z.unknown()),
+});
+export type ISessionSignalAction = z.infer<typeof SessionSignalAction>;
+
 export const MessageDataToClient = z.discriminatedUnion('action', [
+  SessionSignalAction,
   SessionHandoffAction,
   GenerationJobUpdatedAction,
   StudioJobCompletedAction,

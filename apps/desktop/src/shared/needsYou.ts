@@ -1,8 +1,8 @@
-import { assignPersonas } from './agentPersona';
 import { DEFAULT_NOTIFY_SCOPE, type NotifyScope } from './attention';
 import { deriveTaskAgentState } from './agentState';
 import type { ChatMessage, ChatSessionStatus, ChatSessionSummary, ChatToolCall } from './chat';
 import { descendantsOf } from './spawnTree';
+import { personasUnder } from './stagePersonas';
 import { describeToolInput } from './toolDetail';
 
 /*
@@ -119,14 +119,7 @@ export function needsYouTitle(sessions: readonly ChatSessionSummary[], sessionId
   const session = sessions.find(candidate => candidate.id === sessionId);
   if (!session) return 'A session needs you';
   if (sessionId !== rootId) {
-    // The same subjects the roster hands the Tavern, so the notice and the stage agree on the name.
-    const agents = descendantsOf(sessions, rootId).map(({ session: agent }) => ({
-      id: agent.id,
-      createdAt: agent.createdAt,
-      title: agent.title.trim() || 'Untitled agent',
-      seedPrompt: agent.origin.seedPrompt,
-    }));
-    const persona = assignPersonas(agents).get(sessionId);
+    const persona = personasUnder(sessions, rootId).get(sessionId);
     if (persona) return `${persona.label} needs you`;
   }
   return `${session.title.trim() || 'Untitled session'} needs you`;

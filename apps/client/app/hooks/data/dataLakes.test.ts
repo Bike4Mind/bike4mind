@@ -2377,7 +2377,7 @@ describe('the needs-attention list and its retry', () => {
     expect(keys).toContain(JSON.stringify(['dataLakeHealth', 'lake1']));
   });
 
-  it('publishing a draft refreshes that lake\'s health, so the serving chip leaves "Not serving: draft"', async () => {
+  it('publishing a draft refreshes that lake\'s health, so the serving chip leaves "Draft, not used in answers"', async () => {
     // Serving is derived from lake.status server-side and the health query does not refetch on
     // focus, so this invalidation is the only thing that moves the chip without a reload.
     const { wrapper, invalidate } = mountWith();

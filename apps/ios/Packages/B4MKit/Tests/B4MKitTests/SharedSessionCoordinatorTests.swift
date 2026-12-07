@@ -40,6 +40,7 @@ final class SharedSessionCoordinatorTests: XCTestCase {
     let auth = AuthController(environment: .production, tokenStore: store)
     auth.restore()
     XCTAssertEqual(auth.state, .restoring)
+    XCTAssertNil(auth.restoreIssue, "Transient storage unavailability must remain retryable")
     XCTAssertThrowsError(try auth.captureAdmission()) { error in
       guard case SharedSessionError.unavailable = error else { return XCTFail("Expected unavailable storage") }
     }

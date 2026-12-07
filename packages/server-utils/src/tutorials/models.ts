@@ -1,5 +1,5 @@
 import type { CoreTutorialVisibility } from '@bike4mind/common';
-import { mongoose } from '@bike4mind/database';
+import mongoose from 'mongoose';
 
 export const TUTORIAL_MODULE_STATUSES = ['in_progress', 'finished', 'left'] as const;
 export type TutorialModuleStatus = (typeof TUTORIAL_MODULE_STATUSES)[number];
@@ -17,6 +17,8 @@ export interface ITutorialModuleProgress {
   moduleRevision?: number;
   /** When `turn` last moved; a retry reads it to tell an in-flight insert from an abandoned one. */
   turnClaimedAt: Date;
+  /** Quests a resume found to be the tour's own unanswered prompts; kept so a reload passes over them too. */
+  settledQuestIds?: string[];
   updatedAt: Date;
 }
 
@@ -112,6 +114,7 @@ function buildModels({ prefix, modelPrefix }: TutorialModelNames): TutorialModel
       moduleVersion: { type: Number, required: true },
       moduleRevision: { type: Number, min: 0 },
       turnClaimedAt: { type: Date, required: true },
+      settledQuestIds: { type: [String], default: undefined },
       updatedAt: { type: Date, required: true },
     },
     { _id: false }

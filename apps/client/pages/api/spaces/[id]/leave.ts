@@ -1,5 +1,5 @@
 // POST /api/spaces/:id/leave
-import { spaceRepository, withTransaction } from '@bike4mind/database';
+import { spaceAuditRepository, spaceRepository, withTransaction } from '@bike4mind/database';
 import { spaceService } from '@bike4mind/services';
 import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
@@ -10,7 +10,13 @@ const handler = baseApi({ auth: 'jwtOnly' })
   .post(
     asyncHandler<{}, unknown, unknown, { id?: string }>(async (req, res) => {
       await withTransaction(() =>
-        spaceService.leave(req.user!, { spaceId: req.query.id ?? '' }, { db: { spaces: spaceRepository } })
+        spaceService.leave(
+          req.user!,
+          { spaceId: req.query.id ?? '' },
+          {
+            db: { spaces: spaceRepository, spaceAudit: spaceAuditRepository },
+          }
+        )
       );
       res.status(204).end();
     })

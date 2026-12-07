@@ -416,6 +416,36 @@ describe('TutorialRunner', () => {
     expect(mockToast.info).toHaveBeenCalledWith(LEFT_NOTICE, { position: 'bottom-left' });
   });
 
+  it('passes over the tour prompts a resume named as settled, judging only what comes after', () => {
+    const t = transport();
+    const missed = { id: 'missed', prompt: 'What next?', status: 'done', uiSideEffects: [] };
+    const { rerenderWith } = renderRunner(t, [marked('q0'), missed]);
+    act(() =>
+      useTutorialStore
+        .getState()
+        .begin({ moduleId: 'demo', sessionId: 's1', stepId: 'ask', settledQuestIds: ['missed'] })
+    );
+    expect(useTutorialStore.getState().active?.stepId).toBe('ask');
+    expect(screen.queryByTestId('tutorial-step-failed')).toBeNull();
+    expect(screen.getByTestId('tutorial-step-paste')).toBeTruthy();
+
+    rerenderWith([marked('q0'), missed, { id: 'mine', status: 'done', uiSideEffects: [] }]);
+    expect(useTutorialStore.getState().active).toBeNull();
+    expect(mockToast.info).toHaveBeenCalledWith(LEFT_NOTICE, { position: 'bottom-left' });
+  });
+
+  it('counts a settled copy that lands with its turn marker after the resume as answered', async () => {
+    const t = transport();
+    const inFlight = { id: 'u1', prompt: 'What next?', status: 'running' };
+    const { rerenderWith } = renderRunner(t, [marked('q0'), inFlight]);
+    act(() =>
+      useTutorialStore.getState().begin({ moduleId: 'demo', sessionId: 's1', stepId: 'ask', settledQuestIds: ['u1'] })
+    );
+
+    rerenderWith([marked('q0'), { ...marked('u1', 1), prompt: 'What next?' }]);
+    await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe('wrap'));
+  });
+
   it('ends without recording a position when the saved step no longer exists', () => {
     const t = transport();
     renderRunner(t);
@@ -499,13 +529,24 @@ describe('skipping a step', () => {
     expect(t.advance).not.toHaveBeenCalled();
   });
 
+  it('seeds the turn when the copy the user sent was refused', async () => {
+    const t = transport();
+    // How the client settles a refused send (createOptimisticQuest): an error bubble the server never saw.
+    const refused = { id: 'optimistic-quest-s1', prompt: 'What next?', status: 'done', _optimistic: true };
+    renderRunner(t, [refused], { skippable: true });
+    begin('ask');
+    fireEvent.click(screen.getByTestId('tutorial-coach-skip'));
+    await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe('wrap'));
+    expect(t.advance).toHaveBeenCalledWith({ moduleId: 'demo', sessionId: 's1', turn: 1 });
+  });
+
   it('stays on the step and says so when seeding fails', async () => {
     const t = transport();
     t.advance.mockRejectedValueOnce(new Error('network'));
     renderRunner(t, [], { skippable: true });
     begin('ask');
     fireEvent.click(screen.getByTestId('tutorial-coach-skip'));
-    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(SKIP_FAILED_NOTICE));
+    await waitFor(() => expect(mockToast.info).toHaveBeenCalledWith(SKIP_FAILED_NOTICE, { position: 'bottom-left' }));
     expect(useTutorialStore.getState().active?.stepId).toBe('ask');
   });
 
@@ -514,6 +555,77 @@ describe('skipping a step', () => {
     begin('end');
     expect(screen.getByTestId('tutorial-coach-card')).toHaveTextContent('All done.');
     expect(screen.queryByTestId('tutorial-coach-skip')).toBeNull();
+  });
+
+  const skipTo = async (stepId: string) => {
+    fireEvent.click(screen.getByTestId('tutorial-coach-skip'));
+    await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe(stepId));
+  };
+  const heading = () => screen.getByTestId('tutorial-coach-progress');
+
+  it('counts a skipped step as skipped, not complete, on the closing card', async () => {
+    renderRunner(transport(), [], { using: withBridge, skippable: true });
+    begin('intro');
+    fireEvent.click(screen.getByTestId('tutorial-step-next'));
+    await skipTo('wrap');
+    fireEvent.click(screen.getByTestId('tutorial-step-next'));
+    expect(useTutorialStore.getState().active?.stepId).toBe('end');
+    expect(heading()).toHaveTextContent('All done: 2 steps complete, 1 skipped');
+  });
+
+  it('keeps the plain count when nothing was skipped', () => {
+    renderRunner(transport(), [], { using: withBridge, skippable: true });
+    begin('wrap');
+    fireEvent.click(screen.getByTestId('tutorial-step-next'));
+    expect(heading()).toHaveTextContent(/^All done: 3 steps complete$/);
+  });
+
+  it('counts every step skipped when the whole module was', async () => {
+    renderRunner(transport(), [], { using: withBridge, skippable: true });
+    begin('intro');
+    await skipTo('ask');
+    await skipTo('wrap');
+    await skipTo('end');
+    expect(heading()).toHaveTextContent('All done: 0 steps complete, 3 skipped');
+  });
+
+  it('counts a skipped step complete once the user jumps back and does it', async () => {
+    renderRunner(transport(), [], { using: withBridge, skippable: true });
+    begin('wrap');
+    await skipTo('end');
+    act(() => useTutorialStore.getState().requestJump({ moduleId: 'demo', stepId: 'wrap' }));
+    await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe('wrap'));
+    fireEvent.click(screen.getByTestId('tutorial-step-next'));
+    expect(heading()).toHaveTextContent(/^All done: 3 steps complete$/);
+  });
+
+  it('keeps a skip when the skipped step reports done after the walk moved on', async () => {
+    let late: (() => void) | undefined;
+    const Lingering = ({ complete }: TutorialStepProps) => {
+      React.useEffect(() => {
+        late = complete;
+      });
+      return null;
+    };
+    renderRunner(transport(), [], {
+      using: withBridge,
+      skippable: true,
+      registry: { ...GENERIC_TUTORIAL_STEPS, point: Lingering },
+    });
+    begin('wrap');
+    await skipTo('end');
+    act(() => late?.());
+    expect(useTutorialStore.getState().active?.stepId).toBe('end');
+    expect(heading()).toHaveTextContent('All done: 2 steps complete, 1 skipped');
+  });
+
+  it('forgets the skips of a walk that ended', async () => {
+    renderRunner(transport(), [], { using: withBridge, skippable: true });
+    begin('wrap');
+    await skipTo('end');
+    act(() => useTutorialStore.getState().end());
+    begin('end');
+    expect(heading()).toHaveTextContent(/^All done: 3 steps complete$/);
   });
 });
 
@@ -541,6 +653,7 @@ describe('jumping from the journey panel', () => {
     expect(t.advance.mock.calls.map(([input]) => input.turn)).toEqual([0, 1, 2]);
     expect(t.position).toHaveBeenLastCalledWith({ moduleId: 'demo', stepId: 'wrap', status: 'in_progress' });
     expect(useTutorialStore.getState().pendingJump).toBeNull();
+    expect(mockToast.info).not.toHaveBeenCalled();
     expect(mockToast).not.toHaveBeenCalled();
   });
 
@@ -638,7 +751,17 @@ describe('jumping from the journey panel', () => {
     jumpTo('wrap');
     await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe('answer'));
     expect(landOn).toHaveBeenCalledWith('wrap', 's1');
-    expect(mockToast).toHaveBeenCalledWith(LANDED_EARLIER_NOTICE);
+    expect(mockToast.info).toHaveBeenCalledWith(LANDED_EARLIER_NOTICE, { position: 'top-center' });
+  });
+
+  // On a phone the card docks along the bottom edge, so a notice at the Toaster's bottom default covers its buttons.
+  it('raises the step-back notice at the top, off the buttons of a card docked along the bottom', async () => {
+    renderRunner(transport(), undefined, { using: twoTurns, landOn: () => 'answer' });
+    begin('intro');
+    jumpTo('wrap');
+    await waitFor(() => expect(mockToast.info).toHaveBeenCalledWith(LANDED_EARLIER_NOTICE, expect.anything()));
+    const [, options] = mockToast.info.mock.calls.find(([message]) => message === LANDED_EARLIER_NOTICE) ?? [];
+    expect(options?.position).toMatch(/^top-/);
   });
 
   it('goes back to an earlier step', async () => {
@@ -656,7 +779,7 @@ describe('jumping from the journey panel', () => {
     renderRunner(t, undefined, { using: twoTurns });
     begin('intro');
     jumpTo('wrap');
-    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(JUMP_FAILED_NOTICE));
+    await waitFor(() => expect(mockToast.info).toHaveBeenCalledWith(JUMP_FAILED_NOTICE, { position: 'bottom-left' }));
     expect(useTutorialStore.getState().active?.stepId).toBe('intro');
   });
 
@@ -717,7 +840,7 @@ describe('jumping from the journey panel', () => {
     jumpTo('ask');
     await act(async () => fail(new Error('409')));
     await waitFor(() => expect(useTutorialStore.getState().active?.stepId).toBe('ask'));
-    expect(mockToast).not.toHaveBeenCalledWith(JUMP_FAILED_NOTICE);
+    expect(mockToast.info).not.toHaveBeenCalledWith(JUMP_FAILED_NOTICE, expect.anything());
   });
 
   it('leaves a jump into another module for that module', () => {
@@ -1476,9 +1599,9 @@ describe('a module that moved under a running walk', () => {
     fireEvent.click(screen.getByTestId('tutorial-step-next'));
     await waitFor(() => expect(useTutorialStore.getState().active).toBeNull());
     expect(onChanged).toHaveBeenCalledTimes(1);
-    const [message, options] = mockToast.mock.calls.at(-1)!;
+    const [message, options] = mockToast.info.mock.calls.at(-1)!;
     expect(message).toBe(notice);
-    expect(options).toMatchObject({ testId: 'tutorial-updated-notice' });
+    expect(options).toMatchObject({ position: 'bottom-left', testId: 'tutorial-updated-notice' });
     expect(Boolean(options.action)).toBe(offersStart);
   });
 
@@ -1505,6 +1628,7 @@ describe('a module that moved under a running walk', () => {
     fireEvent.click(screen.getByTestId('tutorial-step-next'));
     await waitFor(() => expect(t.position).toHaveBeenCalled());
     expect(useTutorialStore.getState().active?.stepId).toBe('ask');
+    expect(mockToast.info).not.toHaveBeenCalled();
     expect(mockToast).not.toHaveBeenCalled();
   });
 
@@ -1529,8 +1653,8 @@ describe('a module that moved under a running walk', () => {
     renderRunner(t, undefined, { onChanged });
     beginAt('intro');
     act(() => useTutorialStore.getState().requestJump({ moduleId: 'demo', stepId: 'wrap' }));
-    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(notice, expect.anything()));
-    expect(mockToast).not.toHaveBeenCalledWith(JUMP_FAILED_NOTICE);
+    await waitFor(() => expect(mockToast.info).toHaveBeenCalledWith(notice, expect.anything()));
+    expect(mockToast.info).not.toHaveBeenCalledWith(JUMP_FAILED_NOTICE, expect.anything());
     expect(useTutorialStore.getState().active).toBeNull();
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
@@ -1547,6 +1671,17 @@ describe('bridgeHeading', () => {
 
   it('drops the count when the module has no steps but the bridge', () => {
     expect(bridgeHeading(withSteps(['bridge']))).toBe('All done');
+  });
+
+  it('names the skipped steps apart from the complete ones, singular for one', () => {
+    const three = withSteps(['point', 'point', 'point', 'bridge']);
+    expect(bridgeHeading(three, new Set(['s1']))).toBe('All done: 2 steps complete, 1 skipped');
+    expect(bridgeHeading(three, new Set(['s0', 's1']))).toBe('All done: 1 step complete, 2 skipped');
+    expect(bridgeHeading(three, new Set())).toBe('All done: 3 steps complete');
+  });
+
+  it('ignores a skipped id the module does not count', () => {
+    expect(bridgeHeading(withSteps(['point', 'bridge']), new Set(['s1', 'gone']))).toBe('All done: 1 step complete');
   });
 });
 

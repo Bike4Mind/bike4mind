@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import Box from '@mui/joy/Box';
 import IconButton from '@mui/joy/IconButton';
+import LinearProgress from '@mui/joy/LinearProgress';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
@@ -9,6 +10,10 @@ import { hostChat } from '../host/hostChat';
 import { DocumentIcon } from './icons';
 import { useImageMenu } from './ImageContextMenu';
 import { ImageViewer } from './ImageViewer';
+import { NO_WEB_UPLOADS, uploadChipLabel, type WebUploads } from './webUploadState';
+
+/** A synced send's upload progress, read by the sent tiles in the thread (ChatShell provides it). */
+export const WebUploadsContext = createContext<WebUploads>(NO_WEB_UPLOADS);
 
 /** Side of a thumbnail, in px. Big enough to recognise a screenshot, small enough to sit in a row. */
 const THUMBNAIL = 56;
@@ -106,6 +111,9 @@ export function AttachmentTile({
   attachment: ChatAttachment;
   onRemove?: (attachmentId: string) => void;
 }) {
+  const uploads = useContext(WebUploadsContext);
+  // A removable tile is still in the composer, so nothing of it has been sent yet.
+  const upload = onRemove ? undefined : uploads[attachment.id];
   return (
     <Sheet
       variant="outlined"
@@ -148,6 +156,14 @@ export function AttachmentTile({
           {formatBytes(attachment.sourceBytes)}
           {attachment.truncated ? ' - truncated' : ''}
         </Typography>
+        {upload && (
+          <Stack spacing={0.25} data-testid="attachment-web-upload-state" data-state={upload}>
+            {(upload === 'uploading' || upload === 'scanning') && <LinearProgress size="sm" />}
+            <Typography level="body-xs" textColor="text.tertiary">
+              {uploadChipLabel(upload)}
+            </Typography>
+          </Stack>
+        )}
       </Stack>
 
       {onRemove && (

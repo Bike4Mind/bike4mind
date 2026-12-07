@@ -151,16 +151,17 @@ jobs:
         run: pnpm turbo:core:build
       - name: Check desktop types
         run: pnpm --filter @bike4mind/desktop typecheck
-      # ci.yml's "Run Tests (desktop)" shard owns the desktop suite on PRs (Linux). The
-      # macOS run is kept for main only, as a guard on the build that actually ships. The
-      # local tool layer assumes a POSIX shell and paths, so Windows runs only the
-      # packaging script tests (the local package build and the bundled Node runtime) until that
-      # layer is ported.
+      # ci.yml's "Run Tests (desktop 1/2)" and "Run Tests (desktop 2/2)" legs run the desktop
+      # suite on Linux. The macOS run also runs on PRs, so a test that only fails on macOS shows a red
+      # check on the PR instead of first breaking a main release. That check is not required, so it
+      # does not stop a merge on its own. The local tool layer assumes a POSIX shell and paths, so
+      # Windows runs only the packaging script tests (the local package build and the bundled Node
+      # runtime) until that layer is ported.
       - name: Test desktop
-        if: matrix.platform == 'mac' && github.event_name != 'pull_request'
+        if: matrix.platform == 'mac'
         run: pnpm --filter @bike4mind/desktop test
       - name: Test desktop packaging script
-        if: matrix.platform != 'mac' || github.event_name == 'pull_request'
+        if: matrix.platform != 'mac'
         run: pnpm --filter @bike4mind/desktop exec node --test scripts/test_package_local.cjs scripts/test_node_runtime.cjs
       - name: Check updater transport with temporary profiles
         if: matrix.platform == 'linux'
@@ -222,8 +223,10 @@ jobs:
           APPLE_ID: ${{ secrets.DESKTOP_APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.DESKTOP_APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID }}
+          # The Team ID validate bakes into install.sh's codesign requirement.
+          EXPECTED_TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM_ID }}
         run: |
-          for key in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+          for key in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID EXPECTED_TEAM_ID; do
             if [ -z "${!key}" ]; then echo "Missing signing credential: $key"; exit 1; fi
           done
           pnpm build
@@ -235,6 +238,7 @@ jobs:
           codesign --verify --deep --strict "$app_dir/Bike4Mind.app"
           codesign -d --verbose=4 "$app_dir/Bike4Mind.app" 2>&1 | tee signing.txt
           grep -q '^Authority=Developer ID Application:' signing.txt
+          grep -qx "TeamIdentifier=$EXPECTED_TEAM_ID" signing.txt
           xcrun stapler validate "$app_dir/Bike4Mind.app"
           xcrun stapler validate "release/Bike4Mind-$DESKTOP_VERSION-$ARCH.dmg"
       # One stable certificate gives every build the same designated requirement, which is what lets
@@ -380,8 +384,12 @@ jobs:
           DESKTOP_VERSION: ${{ needs.version.outputs.version }}
           DESKTOP_RELEASE_REPOSITORY: ${{ vars.DESKTOP_RELEASE_REPOSITORY }}
           MAC_RELEASE_MODE: ${{ needs.version.outputs.mac-mode }}
+          DESKTOP_RELEASE_PUBLIC_KEY: ${{ vars.DESKTOP_RELEASE_PUBLIC_KEY }}
+          DESKTOP_APPLE_TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM_ID }}
+          DESKTOP_MAC_SELFSIGNED_CERT_SHA1: ${{ vars.DESKTOP_MAC_SELFSIGNED_CERT_SHA1 }}
         run: |
           cp apps/desktop/install.sh installers/install.sh
+          python3 apps/desktop/scripts/distribution.py bake-install installers/install.sh
           python3 apps/desktop/scripts/distribution.py installers
       - uses: actions/upload-artifact@v6
         with:
@@ -394,10 +402,30 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The signing key lives only in this job's environment. While DESKTOP_UPDATE_PUBLIC_KEYS is unset
-  # this job is skipped and publish releases the manifests without signatures.
+  # Signed provenance for every checksummed asset, made by this workflow's own OIDC identity rather than
+  # any token that can write to the distribution repository. Check with `gh attestation verify`.
+  attest:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: installer-checksums
+          path: installers
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: installers/SHA256SUMS.txt
+
+  # The signing keys live only in this job's environment. While neither DESKTOP_UPDATE_PUBLIC_KEYS nor
+  # DESKTOP_RELEASE_PUBLIC_KEY is set this job is skipped and publish releases without signatures.
   sign:
-    if: vars.DESKTOP_UPDATE_PUBLIC_KEYS != '' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: (vars.DESKTOP_UPDATE_PUBLIC_KEYS != '' || vars.DESKTOP_RELEASE_PUBLIC_KEY != '') && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -417,24 +445,33 @@ jobs:
           name: installer-checksums
           path: manifests
       - name: Sign update manifests
+        if: vars.DESKTOP_UPDATE_PUBLIC_KEYS != ''
         env:
           DESKTOP_UPDATE_SIGNING_KEY: ${{ secrets.DESKTOP_UPDATE_SIGNING_KEY }}
           DESKTOP_UPDATE_PUBLIC_KEYS: ${{ vars.DESKTOP_UPDATE_PUBLIC_KEYS }}
         run: node apps/desktop/scripts/sign-update-manifests.mjs sign manifests
+      - name: Sign release checksums
+        if: vars.DESKTOP_RELEASE_PUBLIC_KEY != ''
+        env:
+          DESKTOP_RELEASE_SIGNING_KEY: ${{ secrets.DESKTOP_RELEASE_SIGNING_KEY }}
+          DESKTOP_RELEASE_PUBLIC_KEY: ${{ vars.DESKTOP_RELEASE_PUBLIC_KEY }}
+        run: bash apps/desktop/scripts/release-checksums.sh sign manifests
       - uses: actions/upload-artifact@v6
         with:
           name: update-manifest-signatures
-          path: manifests/*.yml.sig
+          path: |
+            manifests/*.yml.sig
+            manifests/SHA256SUMS.txt.sig
           if-no-files-found: error
           retention-days: 1
 
   publish:
-    # A skipped sign is accepted only while no update keys are configured; with keys, publish needs its signatures.
+    # A skipped sign is accepted only while no keys are configured; with keys, publish needs its signatures.
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-      && needs.validate.result == 'success'
-      && (needs.sign.result == 'success' || (needs.sign.result == 'skipped' && vars.DESKTOP_UPDATE_PUBLIC_KEYS == '')) }}
-    needs: [version, validate, sign]
+      && needs.validate.result == 'success' && needs.attest.result == 'success'
+      && (needs.sign.result == 'success' || (needs.sign.result == 'skipped' && vars.DESKTOP_UPDATE_PUBLIC_KEYS == '' && vars.DESKTOP_RELEASE_PUBLIC_KEY == '')) }}
+    needs: [version, validate, attest, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -451,7 +488,7 @@ jobs:
           name: installer-checksums
           path: installers
       - uses: actions/download-artifact@v7
-        if: vars.DESKTOP_UPDATE_PUBLIC_KEYS != ''
+        if: vars.DESKTOP_UPDATE_PUBLIC_KEYS != '' || vars.DESKTOP_RELEASE_PUBLIC_KEY != ''
         with:
           name: update-manifest-signatures
           path: installers
@@ -465,6 +502,11 @@ jobs:
         env:
           DESKTOP_UPDATE_PUBLIC_KEYS: ${{ vars.DESKTOP_UPDATE_PUBLIC_KEYS }}
         run: node apps/desktop/scripts/sign-update-manifests.mjs verify installers
+      - name: Verify release checksum signature
+        if: vars.DESKTOP_RELEASE_PUBLIC_KEY != ''
+        env:
+          DESKTOP_RELEASE_PUBLIC_KEY: ${{ vars.DESKTOP_RELEASE_PUBLIC_KEY }}
+        run: bash apps/desktop/scripts/release-checksums.sh verify installers
       - uses: actions/download-artifact@v7
         with:
           name: release-notes

@@ -48,6 +48,53 @@ describe('probeEffectiveState', () => {
   });
 });
 
+describe('a probe listed on a component of another key', () => {
+  const mail = probe('mail.transport', 'public', 300, 'notifications');
+  const input = (componentKey: string, probeKeys?: string[], source = 'core') => ({
+    componentKey,
+    source,
+    probeKeys,
+    monitoring: 'probed' as const,
+    probes: [mail],
+    states: new Map([['mail.transport', stored('partial_outage')]]),
+    now: NOW,
+  });
+
+  it('feeds both its own row and the row that lists it', () => {
+    expect(computeComponentAutomatic(input('notifications'))?.automaticState).toBe('partial_outage');
+    expect(computeComponentAutomatic(input('sign-in-email', ['mail.transport']))?.automaticState).toBe(
+      'partial_outage'
+    );
+  });
+
+  it('does not feed a row that does not list it', () => {
+    expect(computeComponentAutomatic(input('sign-in-email'))).toBeNull();
+  });
+
+  it('a contributed row listing a probe of another component does not mirror it', () => {
+    expect(computeComponentAutomatic(input('widgets', ['mail.transport'], 'contributed'))).toBeNull();
+  });
+
+  it('a parent that lists only its oauth children ignores a failing mail probe and reads the worst oauth', () => {
+    const oauth = probe('oauth.google', 'public', 300, 'sign-in-google');
+    const parent = (oauthState: DisplayState) =>
+      computeComponentAutomatic({
+        componentKey: 'sign-in',
+        source: 'core',
+        probeKeys: ['oauth.google'],
+        monitoring: 'probed',
+        probes: [mail, oauth],
+        states: new Map([
+          ['mail.transport', stored('partial_outage')],
+          ['oauth.google', stored(oauthState)],
+        ]),
+        now: NOW,
+      });
+    expect(parent('operational')?.automaticState).toBe('operational');
+    expect(parent('partial_outage')?.automaticState).toBe('partial_outage');
+  });
+});
+
 describe('computeComponentAutomatic', () => {
   const run = (
     probes: ReturnType<typeof probe>[],
@@ -238,5 +285,23 @@ describe('vendor rows', () => {
   it('a vendor row without a feed probe is manual', () => {
     const input = { ...vendorInput([]), probes: [probe('llm.synthetic.openai', 'admin', 300, 'provider-openai')] };
     expect(computeComponentAutomatic(input)).toBeNull();
+  });
+});
+
+describe('the media row fed by the generation job probe', () => {
+  const jobs = probe('jobs.generation', 'public', 300, 'media');
+  const input = (state: DisplayState, ageSec = 10) => ({
+    componentKey: 'media',
+    source: 'core',
+    monitoring: 'probed' as const,
+    probes: [jobs],
+    states: new Map([['jobs.generation', stored(state, ageSec)]]),
+    now: NOW,
+  });
+
+  it('shows the probe state, and unknown once the probe goes quiet', () => {
+    expect(computeComponentAutomatic(input('partial_outage'))?.automaticState).toBe('partial_outage');
+    expect(computeComponentAutomatic(input('degraded'))?.automaticState).toBe('degraded');
+    expect(computeComponentAutomatic(input('operational', 1_000))?.automaticState).toBe('unknown');
   });
 });

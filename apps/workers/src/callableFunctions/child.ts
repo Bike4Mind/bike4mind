@@ -316,6 +316,8 @@ function parseRequest(line: string): CallableFunctionChildRequest | null {
   if (request.paramsJson !== null && typeof request.paramsJson !== 'string') return null;
   const dataDir = request.dataDir ?? null;
   if (dataDir !== null && typeof dataDir !== 'string') return null;
+  const toolJournalJson = request.toolJournalJson ?? null;
+  if (toolJournalJson !== null && typeof toolJournalJson !== 'string') return null;
   return {
     op: request.op,
     glue: request.glue,
@@ -323,6 +325,7 @@ function parseRequest(line: string): CallableFunctionChildRequest | null {
     paramsJson: request.paramsJson,
     pyodideVersion: request.pyodideVersion,
     dataDir,
+    toolJournalJson,
   };
 }
 
@@ -388,6 +391,7 @@ async function runRequest(
   const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
   pyodide.globals.set('_fn_code', request.code);
   pyodide.globals.set('_fn_params_json', request.op === 'call' ? request.paramsJson : null);
+  pyodide.globals.set('_fn_tool_journal_json', request.op === 'call' ? request.toolJournalJson : null);
   try {
     const result = (await pyodide.runPythonAsync(request.glue)) as PythonResult;
     const fields = result.toJs({ dict_converter: Object.fromEntries }) as Record<string, unknown>;
@@ -401,6 +405,7 @@ async function runRequest(
       printed: (text(fields.stdout) ?? '') + (text(fields.stderr) ?? ''),
       error: text(fields.error),
       errorClass: text(fields.error_class),
+      toolCallJson: text(fields.tool_call_json),
     };
   } catch (error) {
     // Only a failure outside the glue's own handling lands here.
@@ -411,6 +416,7 @@ async function runRequest(
   } finally {
     pyodide.globals.delete('_fn_code');
     pyodide.globals.delete('_fn_params_json');
+    pyodide.globals.delete('_fn_tool_journal_json');
   }
 }
 

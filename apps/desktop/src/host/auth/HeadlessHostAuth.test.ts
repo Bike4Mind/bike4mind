@@ -327,6 +327,28 @@ describe('createHeadlessHostAuth', () => {
     expect(onStateChanged).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'signed-out' }));
   });
 
+  it('switches to the client server, keeping the session stored for the one it leaves', async () => {
+    const other = 'http://localhost:3000';
+    const { auth } = await signedIn(await scratchDirectory());
+
+    await auth.useEnvironment(other);
+    expect(auth.getState().environment.url).toBe(other);
+    expect(auth.status()).toEqual({ account: null });
+
+    await auth.useEnvironment(HOSTED);
+    await vi.waitFor(() => expect(auth.status().account).toMatchObject({ userId: 'user-1', environmentUrl: HOSTED }));
+  });
+
+  it('leaves a host already on the client server untouched', async () => {
+    const { auth, logger } = await signedIn(await scratchDirectory());
+    logger.warn.mockClear();
+
+    await auth.useEnvironment(`${HOSTED}/`);
+
+    expect(auth.status().account).toMatchObject({ environmentUrl: HOSTED });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it('rejects an invalid API URL instead of starting unconfigured', async () => {
     const { auth } = build(await scratchDirectory(), { defaultApiUrl: 'not a url' });
 

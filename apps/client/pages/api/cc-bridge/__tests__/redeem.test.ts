@@ -58,7 +58,7 @@ vi.mock('@bike4mind/database/auth', () => ({
   UserApiKey: { updateOne: refs.apiKeyUpdateOne },
   userApiKeyRepository: {},
 }));
-vi.mock('@bike4mind/services', () => ({ userApiKeyService: { createUserApiKey: refs.createKey } }));
+vi.mock('@bike4mind/services/userApiKeyService', () => ({ createUserApiKey: refs.createKey }));
 
 import { ApiKeyScope } from '@bike4mind/common';
 import '../redeem';

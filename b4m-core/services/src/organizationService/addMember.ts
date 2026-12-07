@@ -4,9 +4,10 @@ import {
   IOrganizationRepository,
   IUserRepository,
   organizationSeatUsage,
+  NotFoundError,
+  secureParameters,
+  UnprocessableEntityError,
 } from '@bike4mind/common';
-import { secureParameters } from '@bike4mind/utils';
-import { NotFoundError, UnprocessableEntityError } from '@bike4mind/utils';
 import { z } from 'zod';
 import { canAdministerOrganization } from './orgAuthority';
 import { notifyOrgEvent } from './orgEventObserver';

@@ -57,6 +57,27 @@ class LineageTest {
     }
 
     @Test
+    fun madeIntoHasOneLinkPerEdgeLikeMadeFrom() {
+        val open = LineageNode("img1", kind = MediaKind.IMAGE)
+        val child = LineageNode("vid1", kind = MediaKind.VIDEO)
+        val bare = LineageNode("vid2", kind = MediaKind.VIDEO)
+        val lineage = FileLineage(
+            fileId = "img1",
+            ancestors = listOf(open),
+            children = listOf(child, bare),
+            edges = listOf(
+                LineageEdge("img1", "vid1", LineageRole.FIRST_FRAME),
+                LineageEdge("img1", "vid1", LineageRole.LAST_FRAME),
+            ),
+        )
+
+        assertEquals(
+            listOf("vid1" to LineageRole.FIRST_FRAME, "vid1" to LineageRole.LAST_FRAME, "vid2" to LineageRole.OTHER),
+            lineage.madeInto.map { it.node.id to it.role },
+        )
+    }
+
+    @Test
     fun anUnknownRoleOrAMissingOneIsOther() {
         assertEquals(LineageRole.OTHER, LineageRole.fromWire("future_role"))
         assertEquals(LineageRole.OTHER, LineageRole.fromWire(null))

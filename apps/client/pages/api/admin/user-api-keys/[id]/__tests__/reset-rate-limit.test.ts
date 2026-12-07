@@ -79,9 +79,9 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async importOrigin
 // Sources the real default from the actual package rather than a hardcoded literal, so a change
 // to API_KEY_RATE_LIMIT_DEFAULTS shows up here instead of this fallback test silently staying
 // green against a stale value.
-vi.mock('@bike4mind/services', async importOriginal => {
-  const actual = await importOriginal<typeof import('@bike4mind/services')>();
-  return { userApiKeyService: { API_KEY_RATE_LIMIT_DEFAULTS: actual.userApiKeyService.API_KEY_RATE_LIMIT_DEFAULTS } };
+vi.mock('@bike4mind/services/userApiKeyService', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/services/userApiKeyService')>();
+  return { API_KEY_RATE_LIMIT_DEFAULTS: actual.API_KEY_RATE_LIMIT_DEFAULTS };
 });
 
 // The real failure path (logEventSafe swallowing a thrown write) is covered by

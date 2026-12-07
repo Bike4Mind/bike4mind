@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  FUNCTION_MCP_LIMITS,
   PYODIDE_VERSION,
   canonicalJson,
   effectiveCallableFunctionStatus,
@@ -34,6 +35,8 @@ import {
   type CallableFunctionDataLink,
 } from './dataPins';
 import { CALLABLE_FUNCTION_SOURCE_TIMEOUT_MS, CallableFunctionSourceError } from './fetchSource';
+import type { FunctionToolAnswer, FunctionToolCallInput } from './functionMcpTools';
+import { runWithFunctionTools } from './functionToolRuns';
 import { resolveCallableFunctionSources, type CallableFunctionSourceDeps } from './sources';
 import type { CallableFunctionRunData } from './runtimeData';
 import {
@@ -77,7 +80,8 @@ export type CallableFunctionDispatchReason =
   | 'budget_exhausted'
   | 'source_unavailable'
   | 'dispatch_failed'
-  | 'queue_failed';
+  | 'queue_failed'
+  | 'tool_call_limit';
 
 export type CallableFunctionCallReason = CallableFunctionReason | CallableFunctionDispatchReason;
 
@@ -151,6 +155,8 @@ export interface CallableFunctionDispatchOptions {
   dataReachable?: boolean;
   /** The fetcher, store, origins, and limits for the function's sources; the environment's by default. */
   sources?: CallableFunctionSourceDeps;
+  /** Makes one `b4m_tools.call_tool` request on the caller's connection; `callFunctionMcpTool` by default. */
+  callFunctionTool?: (input: FunctionToolCallInput) => Promise<FunctionToolAnswer>;
 }
 
 export type { CallableFunctionStamp };
@@ -224,6 +230,12 @@ function describeRunnerError(error: unknown): { name: string; message: string; c
   const fields = { name: error.name, message: error.message };
   if (cause === undefined) return fields;
   return { ...fields, cause: cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause) };
+}
+
+// Loaded on a function's first tool call: the connector client stays out of every other call's import graph.
+async function callFunctionMcpToolLazily(input: FunctionToolCallInput): Promise<FunctionToolAnswer> {
+  const { callFunctionMcpTool } = await import('./functionMcpTools');
+  return callFunctionMcpTool(input);
 }
 
 /** Runs one payload; a runner that throws or does not answer within the wait reads as an outcome, never a hang. */
@@ -600,19 +612,31 @@ export async function dispatchFunctionCall(
         return finish({ outcome: 'error', reason: 'data_unavailable' });
       }
     }
-    const run = await runWithin(
-      runner,
-      {
-        op: 'call',
-        code: fn.pin.source,
-        contract,
-        params,
-        limits: { timeoutMs, outputBytes: outputBytesCap },
-        ...(data ? { data } : {}),
-      },
-      waitMs,
-      { callerUserId: caller.id, codeHash: fn.pin.contentHash }
-    );
+    const runPayload = {
+      op: 'call' as const,
+      code: fn.pin.source,
+      contract,
+      params,
+      limits: { timeoutMs, outputBytes: outputBytesCap },
+      ...(data ? { data } : {}),
+    };
+    const tenant = { callerUserId: caller.id, codeHash: fn.pin.contentHash };
+    const run: RunResult = contract.mcp?.length
+      ? (
+          await runWithFunctionTools<CallableFunctionCallReason>(runPayload, {
+            limit: FUNCTION_MCP_LIMITS.callsPerCall,
+            deadline: Date.now() + waitMs,
+            run: (payload, runWaitMs) => runWithin(runner, payload, runWaitMs, tenant),
+            callTool: request =>
+              (options.callFunctionTool ?? callFunctionMcpToolLazily)({
+                callerUserId: caller.id,
+                functionId: fn.id,
+                contract,
+                request,
+              }),
+          })
+        ).result
+      : await runWithin(runner, runPayload, waitMs, tenant);
     row.runtime = runtimeRow(run);
     if (run.initMs !== undefined) row.initMs = run.initMs;
     const stamp = buildCallableFunctionStamp({

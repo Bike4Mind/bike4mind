@@ -39,6 +39,11 @@ vi.mock('./AutoFixAttemptsSettings', () => ({
   autoFixAttemptsSummary: () => 'Up to 5 attempts per pull request',
   useAutoFixAttempts: () => [null, () => undefined, null],
 }));
+vi.mock('./PrAutomationDefaultsSettings', () => ({
+  PrAutomationDefaultsSettings: () => null,
+  prAutomationDefaultsSummary: () => 'All off for new pull requests',
+  usePrAutomationDefaults: () => [null, () => undefined, null],
+}));
 vi.mock('./ModelServersSettings', () => ({
   ModelServersSettings: () => null,
   modelServersSummary: () => 'Only this computer',
@@ -496,6 +501,8 @@ describe('the reply stats settings', () => {
         setSpawnLocation: async () => 'worktree',
         onSpawnLocation: () => () => undefined,
         getTurnExtensions: async () => 3,
+        getShellSandbox: async () => ({ enabled: false, available: true }),
+        setShellSandbox: async () => ({ enabled: false, available: true }),
         setTurnExtensions: async (extensions: number) => extensions,
       },
     });

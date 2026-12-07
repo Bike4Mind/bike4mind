@@ -4,6 +4,7 @@ import {
   IDataLakeAccessGrantRepository,
   IDataLakeRepository,
   IFabFileDocument,
+  ILakeMembershipChangeEventRepository,
   IUserDocument,
   IOrganizationDocument,
   FabFileSourceType,
@@ -12,20 +13,18 @@ import {
   isStorableFabFileMimeType,
   settingsMap,
   StorageLimitError,
-} from '@bike4mind/common';
-import {
   BadRequestError,
-  checkStorageLimitForOwner,
-  getFileExtension,
-  getSettingsMap,
-  getSettingsValue,
-  resolveSupportedMimeType,
   secureParameters,
-} from '@bike4mind/utils';
-import { GENERATED_AUDIO_OFFLOAD_PREFIX, type GeneratedAssetLineageEntry } from '@bike4mind/common';
+  GENERATED_AUDIO_OFFLOAD_PREFIX,
+  type GeneratedAssetLineageEntry,
+} from '@bike4mind/common';
+import { checkStorageLimitForOwner } from '@bike4mind/utils/user';
+import { getFileExtension, resolveSupportedMimeType } from '@bike4mind/utils/file';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { z } from 'zod';
 import { assertCanWriteDataLakeTags, assertCanWriteStaticRegistryTags } from '../dataLakeService/authorizeLakeWrite';
 import { reconcileDataLakeFallbackTags } from '../dataLakeService/fallbackLakeTags';
+import { recordCreatedFileJoins } from '../dataLakeService/recordCreatedFileJoins';
 import { pickOwnerOrganizationId } from './resolveOwnerOrganization';
 import { signedUrlExpiresAt } from './get';
 import { storageReadOverrides, type StorageReadOverrides } from '@bike4mind/utils/contentDisposition';
@@ -97,6 +96,9 @@ export interface CreateFabFileAdapters {
     // Optional: absent means the admission contract (#1680) resolves its enforcement lever from the
     // platform value only, so a caller that has no scoped store still gets the platform decision.
     scopedSettings?: Pick<IScopedSettingsRepository, 'findOverrides'>;
+    // Optional: absent, a file created inside a lake gets no 'added' membership event, so History
+    // and the lake feed never see it join. Spread `lakeMembershipAuditDb` on every door that can tag a lake.
+    lakeMembershipChangeEvents?: Pick<ILakeMembershipChangeEventRepository, 'record'>;
   };
   storage: {
     /** `ContentLength` binds a PUT to that byte length; the Response* overrides apply to a GET (see S3Storage.getSignedUrl). */
@@ -197,6 +199,12 @@ const DEFAULT_EXPIRE_IN_SECONDS = 3600;
  * omitted - a create has no prior state to retract a stamp against.
  */
 export const prepareFabFile = async (
+  userId: string,
+  parameters: CreateFabFileParameters,
+  adapters: CreateFabFileAdapters
+) => (await prepareFabFileWithLakes(userId, parameters, adapters)).data;
+
+const prepareFabFileWithLakes = async (
   userId: string,
   parameters: CreateFabFileParameters,
   {
@@ -320,7 +328,7 @@ export const prepareFabFile = async (
     buildData.clientUpload = true;
   }
 
-  return buildData;
+  return { data: buildData, actor, targetLakes };
 };
 
 /** Splits the response-only signed URLs off a prepared FabFile so the persisted row never carries them. */
@@ -339,11 +347,13 @@ export const createFabFile = async (
   parameters: CreateFabFileParameters,
   adapters: CreateFabFileAdapters
 ) => {
-  const { persistable, signed } = stripSignedUrls(await prepareFabFile(userId, parameters, adapters));
+  const { data, actor, targetLakes } = await prepareFabFileWithLakes(userId, parameters, adapters);
+  const { persistable, signed } = stripSignedUrls(data);
   const created = await adapters.db.fabFiles.create(persistable);
   const plain =
     typeof (created as { toJSON?: unknown }).toJSON === 'function'
       ? (created as unknown as { toJSON: () => IFabFileDocument }).toJSON()
       : created;
+  await recordCreatedFileJoins(actor, targetLakes, plain, { db: adapters.db, logger: adapters.logger });
   return { ...plain, ...signed };
 };

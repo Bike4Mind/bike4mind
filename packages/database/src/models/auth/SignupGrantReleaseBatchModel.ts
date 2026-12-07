@@ -26,8 +26,10 @@ export type SignupGrantReleaseRestore =
 
 export type SignupGrantReleaseEntry = {
   userId: string;
-  outcome: 'released' | 'not_held' | 'withheld' | 'failed';
+  outcome: 'released' | 'not_held' | 'withheld' | 'failed' | 'refused' | 'capped';
   credits: number;
+  clampedFrom?: number;
+  message?: string;
   reversed?: boolean;
   restore?: SignupGrantReleaseRestore;
 };
@@ -45,8 +47,14 @@ const batchSchema = new Schema<SignupGrantReleaseBatch>(
       {
         _id: false,
         userId: { type: String, required: true },
-        outcome: { type: String, enum: ['released', 'not_held', 'withheld', 'failed'], required: true },
+        outcome: {
+          type: String,
+          enum: ['released', 'not_held', 'withheld', 'failed', 'refused', 'capped'],
+          required: true,
+        },
         credits: { type: Number, default: 0, min: 0 },
+        clampedFrom: { type: Number },
+        message: { type: String },
         reversed: { type: Boolean, default: false },
         restore: { type: Schema.Types.Mixed, default: undefined },
       },

@@ -555,7 +555,7 @@ export interface ModelDiscoveryRunResult {
 
 export interface ModelDiscoveryAdapters {
   db: {
-    catalog: Pick<IModelCatalogRepository, 'append' | 'rowsInForceWithRejects'>;
+    catalog: Pick<IModelCatalogRepository, 'append' | 'rowsInForceWithRejects' | 'historyForModel'>;
     discoveryState: Pick<
       IModelDiscoveryStateRepository,
       'recordSighting' | 'recordMiss' | 'findByModelIds' | 'recordSuggestion' | 'recordProbeAttempt'

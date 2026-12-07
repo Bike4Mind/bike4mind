@@ -1,5 +1,25 @@
 # @bike4mind/infra
 
+## 8.1.0
+
+### Minor Changes
+
+- [#9224](https://github.com/Bike4Mind/bike4mind/pull/9224) [`9942c29`](https://github.com/Bike4Mind/bike4mind/commit/9942c29fcff86017b1e0e625a24adf1d2ebfb239) Thanks [@poysama](https://github.com/poysama)! - status tick, snapshot builder and Mongo publisher
+
+- [#9351](https://github.com/Bike4Mind/bike4mind/pull/9351) [`ec538f5`](https://github.com/Bike4Mind/bike4mind/commit/ec538f57bc728dd9fe7d30d922f503ab9fbabe41) Thanks [@poysama](https://github.com/poysama)! - accept tagged preview stage names
+
+- [#9613](https://github.com/Bike4Mind/bike4mind/pull/9613) [`dc4c8c8`](https://github.com/Bike4Mind/bike4mind/commit/dc4c8c8e7d71dbb03a889a6fd0eadc7abf79d807) Thanks [@poysama](https://github.com/poysama)! - publish the snapshot files to the status bucket
+
+## 8.0.0
+
+### Major Changes
+
+- [#9134](https://github.com/Bike4Mind/bike4mind/pull/9134) [`0665f05`](https://github.com/Bike4Mind/bike4mind/commit/0665f0542a4a90b8263b95d6caa91d03cd7a38cf) Thanks [@vinchi777](https://github.com/vinchi777)! - remove AWS DocumentDB support
+
+### Minor Changes
+
+- [#9264](https://github.com/Bike4Mind/bike4mind/pull/9264) [`0c44ba5`](https://github.com/Bike4Mind/bike4mind/commit/0c44ba55ae238fe8b4771ec00bdbd6b597b75e3c) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - deliver contributed secrets to the chat service through SSM task secrets
+
 ## 7.4.0
 
 ### Minor Changes

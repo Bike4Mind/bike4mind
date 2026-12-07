@@ -1,9 +1,5 @@
 package com.bike4mind.app.ui
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.net.Uri
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -15,7 +11,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,13 +53,16 @@ fun ArtifactDetailScreen(graph: AppGraph, id: String, onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text(loaded?.summary?.title ?: stringResource(R.string.artifacts_title), maxLines = 1) },
-                navigationIcon = { TextButton(onClick = onBack, modifier = Modifier.testTag("artifact-detail-back-btn")) { Text(stringResource(R.string.action_back)) } },
+                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("artifact-detail-back-btn")) },
                 actions = {
                     // The fallback screen carries its own button; every other type still offers the web app.
                     if (loaded != null && loaded.summary.type.presentation != ArtifactPresentation.FULL_VERSION_ONLY) {
-                        TextButton(onClick = openFullVersion, modifier = Modifier.testTag("artifact-detail-open-web-btn")) {
-                            Text(stringResource(R.string.artifacts_open_full_version))
-                        }
+                        TopBarIconButton(
+                            icon = R.drawable.ic_open_in_new,
+                            label = stringResource(R.string.artifacts_open_full_version),
+                            onClick = openFullVersion,
+                            modifier = Modifier.testTag("artifact-detail-open-web-btn"),
+                        )
                     }
                 },
             )
@@ -129,16 +127,5 @@ internal fun ArtifactBody(detail: ArtifactDetail, openFullVersion: () -> Unit, o
             )
         }
         ArtifactPresentation.FULL_VERSION_ONLY -> Unit
-    }
-}
-
-private fun openInCustomTab(context: Context, url: String) {
-    try {
-        val tab = CustomTabsIntent.Builder().build()
-        // By package, as MainActivity does: a link the manifest claims would otherwise resolve back into this app.
-        tab.intent.setPackage(context.browserPackage() ?: return)
-        tab.launchUrl(context, Uri.parse(url))
-    } catch (noBrowser: ActivityNotFoundException) {
-        // A device with no browser has nowhere to send the link; the artifact itself stays on screen.
     }
 }

@@ -44,7 +44,7 @@ export const economyFlowExpression = {
       {
         case: genericReason(
           ['generic_add', 'generic_deduct'],
-          ['admin_adjustment', 'manual', 'adjustment', 'refund_adjustment']
+          ['admin_adjustment', 'manual', 'adjustment', 'refund_adjustment', 'balance_cap_cleanup']
         ),
         then: 'adjustments',
       },

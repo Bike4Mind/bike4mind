@@ -170,6 +170,10 @@ vi.mock('@bike4mind/database', () => ({
 }));
 
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
 
 // parseAdminActionReason and isSameUserId stay real so the 400s are the route's own.
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
@@ -1171,11 +1175,11 @@ describe('PUT /api/users/:id/update - admin audit trail', () => {
     it.each([
       ['creditDelta', { creditDelta: 50 }],
       ['a raised currentCredits', { currentCredits: 150 }],
-    ])('holds a self credit grant sent as %s for another full admin', async (_label, credits) => {
+    ])('holds an impersonated self credit grant sent as %s', async (_label, credits) => {
       mockUserFindById.mockReturnValue(target({ id: ADMIN.id, currentCredits: 100 }));
       mockRequestApproval.mockResolvedValue(PENDING);
       const { res, promise } = run({
-        user: ADMIN,
+        user: { ...ADMIN, impersonatedBy: 'B' },
         userId: ADMIN.id,
         body: { ...credits, creditReason: CREDIT_REASON },
       });
@@ -1212,15 +1216,18 @@ describe('PUT /api/users/:id/update - admin audit trail', () => {
     it('refuses a held self-grant sent with other changes, writing nothing', async () => {
       mockUserFindById.mockReturnValue(target({ id: ADMIN.id }));
       await expect(
-        run({ user: ADMIN, userId: ADMIN.id, body: { name: 'Renamed', creditDelta: 50, creditReason: CREDIT_REASON } })
-          .promise
+        run({
+          user: { ...ADMIN, impersonatedBy: 'B' },
+          userId: ADMIN.id,
+          body: { name: 'Renamed', creditDelta: 50, creditReason: CREDIT_REASON },
+        }).promise
       ).rejects.toMatchObject({ statusCode: 400 });
       expect(mockRequestApproval).not.toHaveBeenCalled();
       expect(mockAdminUpdateUser).not.toHaveBeenCalled();
     });
 
-    it('applies a self credit grant at once for an admin holding credits:self_grant, still flagged', async () => {
-      const exempt = { ...ADMIN, adminPermissions: ['credits:self_grant'] };
+    it('applies a self credit grant at once for a Super Admin, who holds credits:self_grant, still flagged', async () => {
+      const exempt = ADMIN;
       mockUserFindById.mockReturnValue(target({ id: ADMIN.id }));
       mockAdminUpdateUser.mockResolvedValue({ user: target({ id: ADMIN.id }), creditAdjustment: adjustment(50) });
       const { res, promise } = run({

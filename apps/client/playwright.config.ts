@@ -9,8 +9,23 @@ if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 const adminAuthFile = './e2e/.auth/admin.json';
 
+/**
+ * One per-spec project. `after` names projects that must finish before this one starts, for specs that
+ * cannot share a global admin setting. Stated as a type so the accepted keys are in one place; note this
+ * file sits outside every tsconfig (apps/client excludes it, e2e/tsconfig covers only e2e/), so nothing
+ * checks it today and a mistyped key here is still silently ignored.
+ */
+type SpecProject = {
+  name: string;
+  setupMatch: RegExp;
+  testMatch: RegExp;
+  auth: string;
+  skipWarmup?: boolean;
+  after?: string[];
+};
+
 // Per-spec projects: each spec gets its own isolated setup + test user
-const specProjects = [
+const specProjects: readonly SpecProject[] = [
   // notebook first — its credits tests must run before prompts can exhaust the global timeout
   {
     name: 'notebook',
@@ -93,6 +108,16 @@ const specProjects = [
     setupMatch: /(?:^|\/)tutorial-basics\.setup\.ts$/,
     testMatch: /(?:^|\/)tutorial-basics\.spec\.ts$/,
     auth: './e2e/.auth/tutorial-basics-user.json',
+    skipWarmup: true,
+  },
+  // Plays a recorded Deep Research run only, so it makes no model call and starts no job.
+  // Runs after tutorial-basics because both specs flip the global EnableCoreTutorials setting.
+  {
+    name: 'tutorial-deep-research',
+    after: ['tutorial-basics'],
+    setupMatch: /(?:^|\/)tutorial-deep-research\.setup\.ts$/,
+    testMatch: /(?:^|\/)tutorial-deep-research\.spec\.ts$/,
+    auth: './e2e/.auth/tutorial-deep-research-user.json',
     skipWarmup: true,
   },
   // Generates only cheap audio (one short speech clip, one sound effect); video and music stay at
@@ -200,6 +225,12 @@ const config = defineConfig({
       testMatch: [/(?:^|\/)radio-hit-target\.spec\.tsx$/],
       use: { ...devices['Desktop Chrome'] },
     },
+    // Artifact text extraction against a static paged-book fixture, without authentication or a backend.
+    {
+      name: 'artifact-preview-text',
+      testMatch: [/(?:^|\/)artifact-preview-text\.spec\.ts$/],
+      use: { ...devices['Desktop Chrome'] },
+    },
     // Core setup: admin, manager, invite code (runs first)
     {
       name: 'setup-core',
@@ -291,14 +322,14 @@ const config = defineConfig({
         /(?:^|\/)admin-oauth-client-roles\.spec\.ts$/,
       ],
     },
-    // Per-spec test projects (each depends only on its own setup)
-    ...specProjects.map(({ name, testMatch, auth }) => ({
+    // Per-spec test projects (each depends on its own setup, plus any `after` projects)
+    ...specProjects.map(({ name, testMatch, auth, after }) => ({
       name,
       use: {
         ...devices['Desktop Chrome'],
         storageState: auth,
       },
-      dependencies: [`setup-${name}`],
+      dependencies: [`setup-${name}`, ...(after ?? [])],
       testMatch: [testMatch],
     })),
     // Model discovery for the CI full-matrix job (AI_LATENCY_RUN only). Reuses the

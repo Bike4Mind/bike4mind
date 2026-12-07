@@ -134,3 +134,20 @@ describe('package expiry in the admin schemas', () => {
     expect(updateGrantPackageSchema.safeParse({ expiresAt: '' }).success).toBe(false);
   });
 });
+
+describe('grant package landingPath', () => {
+  it('accepts a same-origin path, null, and its absence', () => {
+    expect(createGrantPackageSchema.safeParse({ ...base, landingPath: '/some/route?x=1' }).success).toBe(true);
+    expect(createGrantPackageSchema.safeParse({ ...base, landingPath: null }).success).toBe(true);
+    expect(createGrantPackageSchema.safeParse(base).success).toBe(true);
+  });
+
+  it.each(['//evil.example', 'https://evil.example', '/login', 'relative/path', '/a\\b'])('rejects %j', landingPath => {
+    expect(createGrantPackageSchema.safeParse({ ...base, landingPath }).success).toBe(false);
+    expect(updateGrantPackageSchema.safeParse({ landingPath }).success).toBe(false);
+  });
+
+  it('lets an update clear the landing with null', () => {
+    expect(updateGrantPackageSchema.safeParse({ landingPath: null }).success).toBe(true);
+  });
+});

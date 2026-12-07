@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   ADMIN_PERMISSIONS,
+  ANALYTICS_PAGE_READ,
   AdminPermissionsSchema,
-  EXPLICIT_ONLY_ADMIN_PERMISSIONS,
+  CREDITS_ANALYTICS_READ,
+  HOLDER_GRANTED_ADMIN_PERMISSIONS,
+  STATUS_PAGE_READ,
   assertCanActOnAdminTarget,
-  assertCanChangeExplicitOnlyPermissions,
+  assertCanChangeHolderGrantedPermissions,
   assertCanGrantAdminAccess,
   canAccessAdmin,
   hasAdminPermission,
@@ -15,21 +18,22 @@ import {
 import { ForbiddenError } from './errors';
 
 describe('admin permissions', () => {
-  const IMPLIED_PERMISSIONS = ADMIN_PERMISSIONS.filter(
-    permission => !(EXPLICIT_ONLY_ADMIN_PERMISSIONS as readonly string[]).includes(permission)
+  const ADMIN_ACCESS_PERMISSIONS = ADMIN_PERMISSIONS.filter(
+    permission => !(HOLDER_GRANTED_ADMIN_PERMISSIONS as readonly string[]).includes(permission)
   );
 
-  it.each(IMPLIED_PERMISSIONS)('preserves legacy full-admin access to %s', permission => {
+  it.each(ADMIN_PERMISSIONS)('gives the full-admin flag %s', permission => {
     expect(hasAdminPermission({ isAdmin: true }, permission)).toBe(true);
   });
 
-  it.each(EXPLICIT_ONLY_ADMIN_PERMISSIONS)('does not imply %s from the full-admin flag', permission => {
-    expect(hasAdminPermission({ isAdmin: true }, permission)).toBe(false);
-    expect(hasAdminPermission({ isAdmin: true, adminPermissions: [permission] }, permission)).toBe(true);
-    expect(hasAdminPermission({ isAdmin: true, roleAdminPermissions: [permission] }, permission)).toBe(true);
+  it.each(HOLDER_GRANTED_ADMIN_PERMISSIONS)('does not give a delegated admin %s without a grant', permission => {
+    expect(hasAdminPermission({ isAdmin: false }, permission)).toBe(false);
+    expect(hasAdminPermission({ adminPermissions: ['credits:adjust'] }, permission)).toBe(false);
+    expect(hasAdminPermission({ adminPermissions: [permission] }, permission)).toBe(true);
+    expect(hasAdminPermission({ roleAdminPermissions: [permission] }, permission)).toBe(true);
   });
 
-  it.each(EXPLICIT_ONLY_ADMIN_PERMISSIONS)('grants no admin access from %s alone', permission => {
+  it.each(HOLDER_GRANTED_ADMIN_PERMISSIONS)('grants no admin access from %s alone', permission => {
     expect(canAccessAdmin({ adminPermissions: [permission] })).toBe(false);
   });
 
@@ -41,7 +45,7 @@ describe('admin permissions', () => {
     expect(isFullAdmin(user)).toBe(false);
   });
 
-  it.each(IMPLIED_PERMISSIONS)('opens the admin area with %s', permission => {
+  it.each(ADMIN_ACCESS_PERMISSIONS)('opens the admin area with %s', permission => {
     expect(canAccessAdmin({ adminPermissions: [permission] })).toBe(true);
   });
 
@@ -127,43 +131,99 @@ describe('admin permissions', () => {
     expect(AdminPermissionsSchema.safeParse(['support:read', 'support:read']).success).toBe(false);
   });
 
-  describe('assertCanChangeExplicitOnlyPermissions', () => {
+  describe('assertCanChangeHolderGrantedPermissions', () => {
+    const DELEGATED_ADMIN = { isAdmin: false, adminPermissions: ['credits:adjust'] };
     const FULL_ADMIN = { isAdmin: true };
-    const HOLDER = { isAdmin: true, adminPermissions: ['credits:approve_self_grant'] };
+    const HOLDER = { isAdmin: false, adminPermissions: ['credits:approve_self_grant'] };
 
-    it('refuses a full admin without the permission adding it', () => {
-      expect(() => assertCanChangeExplicitOnlyPermissions(FULL_ADMIN, [], ['credits:approve_self_grant'])).toThrow(
-        ForbiddenError
-      );
+    it('refuses a delegated admin without the permission adding it', () => {
+      expect(() =>
+        assertCanChangeHolderGrantedPermissions(DELEGATED_ADMIN, [], ['credits:approve_self_grant'])
+      ).toThrow(ForbiddenError);
     });
 
-    it('refuses a full admin without the permission removing it', () => {
-      expect(() => assertCanChangeExplicitOnlyPermissions(FULL_ADMIN, ['credits:approve_self_grant'], [])).toThrow(
-        ForbiddenError
-      );
+    it('refuses a delegated admin without the permission removing it', () => {
+      expect(() =>
+        assertCanChangeHolderGrantedPermissions(DELEGATED_ADMIN, ['credits:approve_self_grant'], [])
+      ).toThrow(ForbiddenError);
+    });
+
+    it('lets a full admin add or remove either permission, since they hold both', () => {
+      for (const permission of HOLDER_GRANTED_ADMIN_PERMISSIONS) {
+        expect(() => assertCanChangeHolderGrantedPermissions(FULL_ADMIN, [], [permission])).not.toThrow();
+        expect(() => assertCanChangeHolderGrantedPermissions(FULL_ADMIN, [permission], [])).not.toThrow();
+      }
     });
 
     it('lets a holder add or remove it', () => {
-      expect(() => assertCanChangeExplicitOnlyPermissions(HOLDER, [], ['credits:approve_self_grant'])).not.toThrow();
-      expect(() => assertCanChangeExplicitOnlyPermissions(HOLDER, ['credits:approve_self_grant'], [])).not.toThrow();
+      expect(() => assertCanChangeHolderGrantedPermissions(HOLDER, [], ['credits:approve_self_grant'])).not.toThrow();
+      expect(() => assertCanChangeHolderGrantedPermissions(HOLDER, ['credits:approve_self_grant'], [])).not.toThrow();
     });
 
     it('counts a permission held through a role', () => {
-      const viaRole = { isAdmin: true, roleAdminPermissions: ['credits:approve_self_grant'] };
-      expect(() => assertCanChangeExplicitOnlyPermissions(viaRole, [], ['credits:approve_self_grant'])).not.toThrow();
+      const viaRole = { isAdmin: false, roleAdminPermissions: ['credits:approve_self_grant'] };
+      expect(() => assertCanChangeHolderGrantedPermissions(viaRole, [], ['credits:approve_self_grant'])).not.toThrow();
     });
 
-    it('passes unrelated changes and unchanged explicit-only permissions', () => {
+    it('passes unrelated changes and unchanged holder-granted permissions', () => {
       expect(() =>
-        assertCanChangeExplicitOnlyPermissions(FULL_ADMIN, ['support:read'], ['credits:adjust'])
+        assertCanChangeHolderGrantedPermissions(FULL_ADMIN, ['support:read'], ['credits:adjust'])
       ).not.toThrow();
       expect(() =>
-        assertCanChangeExplicitOnlyPermissions(
-          FULL_ADMIN,
+        assertCanChangeHolderGrantedPermissions(
+          DELEGATED_ADMIN,
           ['credits:self_grant'],
           ['credits:self_grant', 'support:read']
         )
       ).not.toThrow();
     });
+  });
+
+  describe('analytics:read', () => {
+    it('opens the shared analytics reads to either analytics:read or support:read, and to no other delegate', () => {
+      expect(meetsAdminPermissionRequirement({ adminPermissions: ['analytics:read'] }, ANALYTICS_PAGE_READ)).toBe(true);
+      expect(meetsAdminPermissionRequirement({ adminPermissions: ['support:read'] }, ANALYTICS_PAGE_READ)).toBe(true);
+      expect(meetsAdminPermissionRequirement({ adminPermissions: ['credits:adjust'] }, ANALYTICS_PAGE_READ)).toBe(
+        false
+      );
+    });
+
+    it('opens the credit reads to credits:adjust and analytics:read as well as support:read', () => {
+      for (const permission of ['support:read', 'credits:adjust', 'analytics:read'] as const) {
+        expect(meetsAdminPermissionRequirement({ adminPermissions: [permission] }, CREDITS_ANALYTICS_READ)).toBe(true);
+      }
+      expect(meetsAdminPermissionRequirement({ adminPermissions: ['settings:manage'] }, CREDITS_ANALYTICS_READ)).toBe(
+        false
+      );
+    });
+
+    it('is not held by a support reader, so strict analytics routes refuse one', () => {
+      expect(hasAdminPermission({ adminPermissions: ['support:read'] }, 'analytics:read')).toBe(false);
+    });
+  });
+});
+
+describe('status:manage', () => {
+  it('is a delegated permission, never holder-granted', () => {
+    expect(ADMIN_PERMISSIONS).toContain('status:manage');
+    expect(HOLDER_GRANTED_ADMIN_PERMISSIONS as readonly string[]).not.toContain('status:manage');
+    expect(AdminPermissionsSchema.parse(['status:manage'])).toEqual(['status:manage']);
+  });
+
+  it('opens admin access on its own without being a full admin', () => {
+    const delegate = { adminPermissions: ['status:manage'] };
+    expect(canAccessAdmin(delegate)).toBe(true);
+    expect(isFullAdmin(delegate)).toBe(false);
+    expect(hasAdminPermission(delegate, 'support:read')).toBe(false);
+    expect(hasAdminPermission({ roleAdminPermissions: ['status:manage'] }, 'status:manage')).toBe(true);
+  });
+
+  it('lets support:read and status:manage readers into the status page reads, and nobody else', () => {
+    expect(STATUS_PAGE_READ).toEqual(['support:read', 'status:manage']);
+    for (const permission of STATUS_PAGE_READ) {
+      expect(meetsAdminPermissionRequirement({ adminPermissions: [permission] }, STATUS_PAGE_READ)).toBe(true);
+    }
+    expect(meetsAdminPermissionRequirement({ adminPermissions: ['settings:manage'] }, STATUS_PAGE_READ)).toBe(false);
+    expect(meetsAdminPermissionRequirement({ isAdmin: true }, STATUS_PAGE_READ)).toBe(true);
   });
 });

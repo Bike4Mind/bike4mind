@@ -53,6 +53,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bike4mind.app.AppGraph
@@ -62,7 +63,9 @@ import com.bike4mind.app.media.MediaImageLoader
 import com.bike4mind.app.media.copy
 import com.bike4mind.app.media.shareIntent
 import com.bike4mind.kit.media.FileLineage
+import com.bike4mind.kit.media.LineageEdge
 import com.bike4mind.kit.media.LineageLink
+import com.bike4mind.kit.media.LineageNode
 import com.bike4mind.kit.media.LineageRole
 import com.bike4mind.kit.media.LineageState
 import com.bike4mind.kit.media.MediaDestination
@@ -82,7 +85,17 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MediaDetailScreen(graph: AppGraph, session: MediaDetailSession, onBack: () -> Unit, onOpen: (MediaItem) -> Unit) {
+fun MediaDetailScreen(
+    graph: AppGraph,
+    session: MediaDetailSession,
+    onBack: () -> Unit,
+    onOpen: (MediaItem) -> Unit,
+    onEditRegions: ((imageUrl: String) -> Unit)? = null,
+    /** Starts a Scene from the shown video or track; absent elsewhere, which hides it. */
+    onScene: ((MediaItem) -> Unit)? = null,
+    /** Studio's "Turn into..." for the shown item; absent elsewhere, which hides it. */
+    turnInto: (@Composable (MediaItem) -> Unit)? = null,
+) {
     val controller = session.detail
     val state by controller.state.collectAsStateWithLifecycle()
     val export by session.export.state.collectAsStateWithLifecycle()
@@ -96,8 +109,29 @@ fun MediaDetailScreen(graph: AppGraph, session: MediaDetailSession, onBack: () -
         topBar = {
             TopAppBar(
                 title = { Text(shown.displayTitle ?: kindName(shown.kind), maxLines = 1) },
-                navigationIcon = { TextButton(onClick = onBack, modifier = Modifier.testTag("media-detail-back-btn")) { Text(stringResource(R.string.action_back)) } },
+                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("media-detail-back-btn")) },
                 actions = {
+                    turnInto?.invoke(shown)
+                    val editable = state.playableUrl?.takeIf { shown.kind == MediaKind.IMAGE && !state.refreshing && state.error == null }
+                    if (onEditRegions != null && editable != null) {
+                        TopBarIconButton(
+                            icon = R.drawable.ic_edit,
+                            label = stringResource(R.string.region_edit_title),
+                            onClick = { onEditRegions(editable) },
+                            enabled = export !is MediaExportState.Preparing,
+                            modifier = Modifier.testTag("media-detail-edit-btn"),
+                        )
+                    }
+                    if (onScene != null && shown.kind != MediaKind.IMAGE) {
+                        val video = shown.kind == MediaKind.VIDEO
+                        TopBarIconButton(
+                            icon = if (video) R.drawable.ic_music_note else R.drawable.ic_movie,
+                            label = stringResource(if (video) R.string.scene_add_music else R.string.scene_put_on_video),
+                            onClick = { onScene(shown) },
+                            enabled = export !is MediaExportState.Preparing,
+                            modifier = Modifier.testTag("media-detail-scene-btn"),
+                        )
+                    }
                     ExportActions(
                         enabled = export !is MediaExportState.Preparing,
                         galleryAvailable = graph.mediaGallerySaver.isAvailable,
@@ -136,7 +170,15 @@ fun MediaDetailScreen(graph: AppGraph, session: MediaDetailSession, onBack: () -
                     }
                 }
             }
-            (lineage as? LineageState.Loaded)?.lineage?.takeUnless { it.isEmpty }?.let { LineageChips(it, onOpen) }
+            (lineage as? LineageState.Loaded)?.lineage?.takeUnless { it.isEmpty }?.let {
+                // Opening another file while this one exports would leave the export unwatched, so it waits.
+                LineageChips(
+                    lineage = it,
+                    onOpen = onOpen,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.s),
+                    enabled = export !is MediaExportState.Preparing,
+                )
+            }
         }
     }
 }
@@ -144,13 +186,21 @@ fun MediaDetailScreen(graph: AppGraph, session: MediaDetailSession, onBack: () -
 @Composable
 private fun ExportActions(enabled: Boolean, galleryAvailable: Boolean, onStart: (MediaDestination) -> Unit) {
     var saveMenu by remember { mutableStateOf(false) }
-    TextButton(onClick = { onStart(MediaDestination.SHARE) }, enabled = enabled, modifier = Modifier.testTag("media-detail-share-btn")) {
-        Text(stringResource(R.string.media_export_share))
-    }
+    TopBarIconButton(
+        icon = R.drawable.ic_share,
+        label = stringResource(R.string.media_export_share),
+        onClick = { onStart(MediaDestination.SHARE) },
+        enabled = enabled,
+        modifier = Modifier.testTag("media-detail-share-btn"),
+    )
     Box {
-        TextButton(onClick = { saveMenu = true }, enabled = enabled, modifier = Modifier.testTag("media-detail-save-btn")) {
-            Text(stringResource(R.string.media_export_save))
-        }
+        TopBarIconButton(
+            icon = R.drawable.ic_download,
+            label = stringResource(R.string.media_export_save),
+            onClick = { saveMenu = true },
+            enabled = enabled,
+            modifier = Modifier.testTag("media-detail-save-btn"),
+        )
         DropdownMenu(expanded = saveMenu, onDismissRequest = { saveMenu = false }) {
             if (galleryAvailable) {
                 DropdownMenuItem(
@@ -241,26 +291,39 @@ private fun exportErrorMessage(error: MediaExportError): String = when (error) {
 
 /** "Made from" and "Made into" rows; a chip opens that file, except a private or non-media one. */
 @Composable
-private fun LineageChips(lineage: FileLineage, onOpen: (MediaItem) -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.m, vertical = Spacing.s).testTag("lineage"),
-        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-    ) {
-        if (lineage.madeFrom.isNotEmpty()) LineageRow(stringResource(R.string.lineage_made_from), lineage.madeFrom, "lineage-made-from", onOpen)
-        if (lineage.madeInto.isNotEmpty()) LineageRow(stringResource(R.string.lineage_made_into), lineage.madeInto, "lineage-made-into", onOpen)
+private fun LineageChips(
+    lineage: FileLineage,
+    onOpen: (MediaItem) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    Column(modifier = modifier.testTag("lineage"), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        if (lineage.madeFrom.isNotEmpty()) {
+            LineageRow(stringResource(R.string.lineage_made_from), lineage.madeFrom, onOpen, Modifier.testTag("lineage-made-from"), enabled)
+        }
+        if (lineage.madeInto.isNotEmpty()) {
+            LineageRow(stringResource(R.string.lineage_made_into), lineage.madeInto, onOpen, Modifier.testTag("lineage-made-into"), enabled)
+        }
     }
 }
 
 @Composable
-private fun LineageRow(title: String, links: List<LineageLink>, tag: String, onOpen: (MediaItem) -> Unit) {
-    Column(modifier = Modifier.testTag(tag)) {
+private fun LineageRow(
+    title: String,
+    links: List<LineageLink>,
+    onOpen: (MediaItem) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    Column(modifier = modifier) {
         Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-            items(links, key = { "${it.role}:${it.node.id}" }) { link ->
+            // No key: every unknown role reads as OTHER, so role and id together can repeat.
+            items(links) { link ->
                 val item = link.node.mediaItem
                 AssistChip(
                     onClick = { item?.let(onOpen) },
-                    enabled = item != null,
+                    enabled = enabled && item != null,
                     label = { Text(chipLabel(link), maxLines = 1) },
                     modifier = Modifier.testTag("lineage-chip-${link.node.id}"),
                 )
@@ -373,3 +436,28 @@ private const val MIN_ZOOM = 1f
 private const val PLAYBACK_PROOF_MS = 1_000L
 private const val DOUBLE_TAP_ZOOM = 2.5f
 private const val MAX_ZOOM = 5f
+
+// Two edges with roles this build does not know, to the same parent: the case that once repeated a chip key.
+@Preview(showBackground = true)
+@Composable
+private fun LineageChipsPreview() {
+    val parent = LineageNode("img1", kind = MediaKind.IMAGE, fileName = "fox.png")
+    val open = LineageNode("vid1", kind = MediaKind.VIDEO, fileName = "fox.mp4")
+    val child = LineageNode("vid2", kind = MediaKind.VIDEO, fileName = "fox-longer.mp4")
+    B4MTheme {
+        LineageChips(
+            lineage = FileLineage(
+                fileId = "vid1",
+                ancestors = listOf(open, parent, LineageNode("hidden", redacted = true)),
+                children = listOf(child),
+                edges = listOf(
+                    LineageEdge("img1", "vid1", LineageRole.OTHER),
+                    LineageEdge("img1", "vid1", LineageRole.OTHER),
+                    LineageEdge("hidden", "vid1", LineageRole.STYLE),
+                    LineageEdge("vid1", "vid2", LineageRole.EXTEND_OF),
+                ),
+            ),
+            onOpen = {},
+        )
+    }
+}

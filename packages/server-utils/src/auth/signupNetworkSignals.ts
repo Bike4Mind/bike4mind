@@ -1,7 +1,8 @@
 import { createHmac } from 'node:crypto';
 import { isIP } from 'node:net';
 import { type INetworkMeta, type IUserDocument } from '@bike4mind/common';
-import { authEventRepository, signupTraceRepository } from '@bike4mind/database';
+import { authEventRepository } from '@bike4mind/database/models/auth/AuthEventModel';
+import { signupTraceRepository } from '@bike4mind/database/models/auth/SignupTraceModel';
 import type { userService } from '@bike4mind/services';
 import { Config } from '../utils/config';
 

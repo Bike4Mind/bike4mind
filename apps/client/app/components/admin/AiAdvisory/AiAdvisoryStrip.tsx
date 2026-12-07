@@ -9,8 +9,10 @@ import { BlockIpDialog } from '../BlockedIPs/IpBlockDialogs';
 import { AI_ADVISORY_MARK } from '../shared/AiSuggestion';
 import { usersTabLinkSearch } from '../Users/usersTabSearch';
 import { DETECTOR_LABELS } from '../shadowDetectorLabels';
+import { useMissingAdminPermission } from '../shared/MissingPermission';
 import { SectionCard } from '../shared/SectionCard';
 import { WatchAccountsButton } from '../CampaignWatches/WatchAccountsButton';
+import { AdminPermissionAction } from '../shared';
 
 // Enough to point at the worst offenders without turning the strip into a table.
 const MAX_SHOWN_CANDIDATES = 3;
@@ -33,7 +35,8 @@ const networkLabel = (network: AiAdvisoryNetwork) =>
  */
 export function AiAdvisoryStrip() {
   const navigate = useNavigate();
-  const { data } = useAiAdvisory();
+  const canReadAdvisory = useMissingAdminPermission('support:read') === null;
+  const { data } = useAiAdvisory({ enabled: canReadAdvisory });
   const [blockingIp, setBlockingIp] = useState<string | null>(null);
   const advisories = useMemo(() => data?.advisories ?? [], [data]);
   const detector = useMemo(() => topDetector(advisories), [advisories]);
@@ -163,19 +166,23 @@ export function AiAdvisoryStrip() {
               Shared by flagged accounts:
             </Typography>
             {networks.map(network => (
-              <Button
-                key={network.ip}
-                size="sm"
-                variant="outlined"
-                color="neutral"
-                onClick={() => setBlockingIp(network.ip)}
-                title={[network.asnOrg, network.detectorWouldBlock ? 'a detector would block this IP' : null]
-                  .filter(Boolean)
-                  .join('; ')}
-                data-testid={`admin-dashboard-ai-advisory-ip-${network.ip}`}
-              >
-                {`Block IP ${networkLabel(network)}`}
-              </Button>
+              <AdminPermissionAction key={network.ip} requirement="settings:manage">
+                {blocked => (
+                  <Button
+                    disabled={blocked}
+                    size="sm"
+                    variant="outlined"
+                    color="neutral"
+                    onClick={() => setBlockingIp(network.ip)}
+                    title={[network.asnOrg, network.detectorWouldBlock ? 'a detector would block this IP' : null]
+                      .filter(Boolean)
+                      .join('; ')}
+                    data-testid={`admin-dashboard-ai-advisory-ip-${network.ip}`}
+                  >
+                    {`Block IP ${networkLabel(network)}`}
+                  </Button>
+                )}
+              </AdminPermissionAction>
             ))}
             {mailDomains.map(({ domain, accountCount }) => (
               <Button

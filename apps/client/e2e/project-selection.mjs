@@ -1,11 +1,13 @@
 export const CORE = ['unauthenticated', 'notebook', 'prompts'];
 export const EXCLUDED = ['launch-readiness', 'referrals'];
 export const SUITES = [
-  ...CORE, ...EXCLUDED, 'radio-hit-target', 'static-asset', 'websocket-auth', 'admin',
+  ...CORE, ...EXCLUDED, 'radio-hit-target', 'artifact-preview-text', 'static-asset',
+  'websocket-auth', 'admin',
   'notebook-files', 'projects', 'agents', 'image-gen', 'profile', 'tavern', 'search',
   'data-lake', 'skills', 'teams', 'studio', 'credits', 'notebook-export-bytes',
   'ai-latency-short-answers', 'ai-latency-long-answers', 'ai-latency-tool-prompts',
   'ai-latency-intermediate-tools', 'ai-latency-discover', 'tutorial-basics',
+  'tutorial-deep-research',
 ];
 export const STANDALONE = [
   'selfhost-chat-stream.spec.ts', 'selfhost-pod-roll.spec.ts',

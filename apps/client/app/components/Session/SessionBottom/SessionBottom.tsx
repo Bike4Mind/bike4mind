@@ -83,6 +83,7 @@ import {
   getSendBlockedReason,
   type SendBlockedReason,
 } from './sendBlockedReason';
+import { useOthersRunningTurn } from './othersRunningTurn';
 import { sendPromptViaComposer } from './sendPromptViaComposer';
 import { useModerationScanFallback } from './useModerationScanFallback';
 import { useRollDice } from './useRollDice';
@@ -314,6 +315,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   // Get chat history for the current session
   const { data: questsData } = useGetSessionQuests(effectiveSessionId);
   const chatHistory = useMemo(() => (questsData?.pages || []).map(page => page.data).flat(), [questsData?.pages]);
+  const othersTurnBy = useOthersRunningTurn(chatHistory, currentUserId);
 
   // Combine session agents and workBench agents for display
   const displayAgents = pickerAttachedAgents(currentSessionId, sessionAgents, workBenchAgents);
@@ -365,6 +367,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
 
   const sendBlockedReason = getSendBlockedReason({
     isGenerating: shouldShowStopButton,
+    isOthersTurnRunning: othersTurnBy !== null,
     submitting,
     // Until LLMProvider resolves the default there is no model to send with; hold the send rather
     // than let it run on whatever the store held before the account's own default arrived.
@@ -592,6 +595,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
     <Box
       ref={ref}
       className="session-bottom"
+      data-testid="session-bottom"
       sx={{
         pb: isCompactLayout || isMobile || isDockedLayout || isFloatingLayout || isDataLakeSurface ? '0' : '8px',
         // The status line above the box (its own padding) replaces the top padding.
@@ -607,6 +611,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
           appears. Their height is reported for SessionMiddle's scroll-to-bottom button. */}
       <Box
         ref={notesRef}
+        data-testid="session-composer-notes"
         sx={[aboveBoxSx, { display: 'flex', flexDirection: 'column', gap: '8px', '&:not(:empty)': { mb: '8px' } }]}
       >
         {affordableOffer.show && (

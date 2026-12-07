@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/infra",
-  "version": "7.4.0",
+  "version": "8.1.0",
   "publishConfig": {
     "access": "restricted"
   },
@@ -34,7 +34,7 @@
     "incremental": "tsdown",
     "dev": "tsdown --watch",
     "typecheck:tsc": "tsc --noEmit",
-    "typecheck":"tsgo --noEmit --types node",
+    "typecheck": "tsgo --noEmit --types node",
     "test": "vitest run",
     "test:repo": "REPO_TEST_LANE=repo vitest run",
     "test:watch": "vitest"

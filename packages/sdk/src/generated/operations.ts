@@ -241,6 +241,10 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/functions/{id}/recipient',
   },
+  followDataLake: {
+    method: 'POST',
+    path: '/api/v1/data-lakes/{id}/follow',
+  },
   generateAgentAvatar: {
     method: 'POST',
     path: '/api/v1/agents/{id}/generate-avatar',
@@ -577,6 +581,10 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/projects',
   },
+  listPublicDataLakes: {
+    method: 'GET',
+    path: '/api/v1/public-data-lakes',
+  },
   listQuestFiles: {
     method: 'GET',
     path: '/api/v1/quests/{id}/files',
@@ -624,6 +632,10 @@ export const operations = {
   mintPersona: {
     method: 'POST',
     path: '/api/v1/personas',
+  },
+  moveDataLakeResearchSite: {
+    method: 'POST',
+    path: '/api/v1/data-lakes/{id}/research/configs/{config_id}/sites',
   },
   pinFunctionData: {
     method: 'POST',
@@ -780,6 +792,10 @@ export const operations = {
   undoDataLakeConfigChange: {
     method: 'POST',
     path: '/api/v1/data-lakes/{id}/config-history/{event_id}/undo',
+  },
+  unfollowDataLake: {
+    method: 'DELETE',
+    path: '/api/v1/data-lakes/{id}/follow',
   },
   unpinFunctionData: {
     method: 'DELETE',

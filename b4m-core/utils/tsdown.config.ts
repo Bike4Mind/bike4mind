@@ -65,6 +65,19 @@ export default defineConfig({
     'src/embeddingProviders/index.ts',
     // Credential resolution alone, without the embedding adapters and their SDKs.
     'src/embeddingProviders/credentials.ts',
+    // Own entries so the services the hot API routes load sign file URLs without the utils barrel.
+    'src/signedUrlWindow.ts',
+    'src/fileContentToken.ts',
+    'src/signedUrlExpiry.ts',
+    'src/ws/ClientMessageSender.ts',
+    'src/user.ts',
+    'src/file.ts',
+    'src/cachedSignedUrl.ts',
+    // SQSService and the shared tokenizer for the chat routes, without the utils barrel.
+    'src/queue/index.ts',
+    'src/tokenCounting.ts',
+    // The MCP circuit breakers on the MCP routes, without the utils barrel.
+    'src/circuitBreaker.ts',
   ],
   format: ['esm', 'cjs'],
   dts: true,

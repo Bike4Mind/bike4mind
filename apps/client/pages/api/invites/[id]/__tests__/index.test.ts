@@ -38,7 +38,10 @@ vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
 vi.mock('@bike4mind/services', () => ({
   sharingService: { cancelInviteById, authorizeByInviteType, resolveRedeemableInvite, resolveAddressedInvite },
 }));
+const recordSpaceAudit = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('@bike4mind/database', () => ({
+  spaceAuditRepository: { record: recordSpaceAudit },
+  withTransaction: async (fn: () => unknown) => fn(),
   spaceRepository: {},
   adminSettingsRepository: {},
   Invite: { findById: vi.fn() },
@@ -49,11 +52,33 @@ vi.mock('@bike4mind/database', () => ({
   organizationRepository: {},
   Group: {},
 }));
+vi.mock('@bike4mind/services/sharingService', () => ({
+  cancelInviteById,
+  authorizeByInviteType,
+  resolveRedeemableInvite,
+  resolveAddressedInvite,
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
+  FabFile: {},
+  fabFileRepository: {},
+}));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ Group: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: {},
+  organizationRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ Session: {}, sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: {} }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: {} }));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ inviteRepository: {} }));
 const getInviteDetails = vi.hoisted(() => vi.fn());
+const getSpaceInvitePreview = vi.hoisted(() => vi.fn());
+const inviterNameOf = vi.hoisted(() => vi.fn());
 // Keep the real filterInviteRecipientsToSelf; stub only the DB-touching getInviteDetails.
 vi.mock('@server/managers/inviteManager', async importOriginal => {
   const actual = await importOriginal<typeof import('@server/managers/inviteManager')>();
-  return { ...actual, getInviteDetails };
+  return { ...actual, getInviteDetails, getSpaceInvitePreview, inviterNameOf };
 });
 
 import '@pages/api/invites/[id]/index';
@@ -89,6 +114,55 @@ describe('DELETE /api/invites/[id]', () => {
 
     expect(resolveAddressedInvite).not.toHaveBeenCalled();
     expect(cancelInviteById).toHaveBeenCalledOnce();
+  });
+
+  it('audits the revocation of a Space invite against its Space', async () => {
+    cancelInviteById.mockResolvedValue({
+      id: '507f1f77bcf86cd799439021',
+      type: 'Space',
+      documentId: 'space-1',
+      isLinkOnly: true,
+      remaining: 0,
+    });
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: '507f1f77bcf86cd799439021' } });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.deleteHandler!(req, res);
+
+    expect(recordSpaceAudit).toHaveBeenCalledWith({
+      spaceId: 'space-1',
+      actorUserId: 'u1',
+      action: 'invite_link.revoked',
+      targetLinkId: '507f1f77bcf86cd799439021',
+    });
+  });
+
+  it('audits the cancellation of a named Space invite as member.invite_cancelled', async () => {
+    cancelInviteById.mockResolvedValue({
+      id: '507f1f77bcf86cd799439021',
+      type: 'Space',
+      documentId: 'space-1',
+      isLinkOnly: false,
+      recipients: { pending: [], accepted: [], refused: [] },
+      remaining: 0,
+    });
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: '507f1f77bcf86cd799439021' } });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.deleteHandler!(req, res);
+
+    expect(recordSpaceAudit).toHaveBeenCalledWith({
+      spaceId: 'space-1',
+      actorUserId: 'u1',
+      action: 'member.invite_cancelled',
+      targetLinkId: '507f1f77bcf86cd799439021',
+    });
+  });
+
+  it('writes no Space audit row for a non-Space invite', async () => {
+    cancelInviteById.mockResolvedValue({ id: '507f1f77bcf86cd799439021', type: 'Project', documentId: 'p1' });
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: '507f1f77bcf86cd799439021' } });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.deleteHandler!(req, res);
+    expect(recordSpaceAudit).not.toHaveBeenCalled();
   });
 
   it('delegates to cancelInviteById with the invite id and returns the result', async () => {
@@ -141,6 +215,18 @@ describe('GET /api/invites/[id] - recipient email strip', () => {
     expect(body.recipients.pending).toEqual(['me@x.com']);
     expect(JSON.stringify(body)).not.toContain('other@x.com');
     expect(JSON.stringify(body)).not.toContain('third@x.com');
+  });
+
+  it("carries the minter's display name for the invite card", async () => {
+    resolveRedeemableInvite.mockResolvedValue({ id: 'inv-1', type: 'Session', documentId: 'doc-1', inviterId: 'm1' });
+    getInviteDetails.mockResolvedValue({ id: 'inv-1', type: 'Session', name: 'Plan', username: 'anna-x' });
+    inviterNameOf.mockResolvedValue('Anna Owner');
+    const { req, res } = createMocks({ method: 'GET', query: { id: VALID_INVITE_ID } });
+    Object.assign(req, { user: { id: 'u1', email: 'me@x.com' } });
+    await mockRefs.getHandler!(req, res);
+
+    expect(inviterNameOf).toHaveBeenCalledWith(expect.objectContaining({ inviterId: 'm1' }));
+    expect(res._getJSONData().inviterName).toBe('Anna Owner');
   });
 });
 
@@ -279,5 +365,110 @@ describe('GET /api/invites/[id] - authorization gate', () => {
     await expect(mockRefs.getHandler!(req, res)).rejects.toThrow('db down');
 
     expect(res.getHeader('Cache-Control')).toBe('private, no-store');
+  });
+});
+
+describe('GET /api/invites/[id] - Space preview', () => {
+  const preview = { name: 'Guild', description: null, ownerName: 'Olive', memberCount: 3, viewerIsMember: false };
+  const spaceLink = {
+    id: 'inv-1',
+    type: 'Space',
+    documentId: 'space-1',
+    isLinkOnly: true,
+    remaining: 5,
+    recipients: { pending: [], accepted: [], refused: [] },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    flags.spaces = true;
+    getInviteDetails.mockImplementation(async (invite: unknown) => invite);
+    getSpaceInvitePreview.mockResolvedValue(preview);
+  });
+
+  const get = async () => {
+    const { req, res } = createMocks({ method: 'GET', query: { id: INVITE_TOKEN } });
+    Object.assign(req, { user: { id: 'u1', email: 'a@x.com' } });
+    await mockRefs.getHandler!(req, res);
+    return res;
+  };
+
+  it('adds the Space preview for a redeemable link, without the bearer token or any email', async () => {
+    resolveRedeemableInvite.mockResolvedValue({ ...spaceLink, token: INVITE_TOKEN });
+    const res = await get();
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(getSpaceInvitePreview).toHaveBeenCalledWith('space-1', 'u1');
+    const body = res._getJSONData();
+    expect(body.spacePreview).toEqual(preview);
+    expect(JSON.stringify(body)).not.toContain(INVITE_TOKEN);
+    expect(JSON.stringify(body)).not.toContain('@');
+  });
+
+  it.each([
+    ['revoked', { ...spaceLink, revokedAt: new Date().toISOString(), remaining: 0 }, 410],
+    ['expired', { ...spaceLink, expiresAt: new Date(Date.now() - 60_000).toISOString() }, 410],
+    ['exhausted', { ...spaceLink, remaining: 0 }, 404],
+    ['unknown', null, 404],
+  ])('reveals no Space details for a %s link', async (_label, invite, status) => {
+    resolveRedeemableInvite.mockResolvedValue(invite);
+    const res = await get();
+
+    expect(res._getStatusCode()).toBe(status);
+    expect(getSpaceInvitePreview).not.toHaveBeenCalled();
+    expect(getInviteDetails).not.toHaveBeenCalled();
+    expect(res._getData()).not.toContain('Guild');
+  });
+
+  it('adds the preview for a named invite the caller has not yet answered', async () => {
+    resolveRedeemableInvite.mockResolvedValue({
+      ...spaceLink,
+      isLinkOnly: false,
+      recipients: { pending: ['A@x.com'], accepted: [], refused: [] },
+    });
+    const res = await get();
+
+    expect(res._getJSONData().spacePreview).toEqual(preview);
+  });
+
+  it('adds no preview for a recipient who accepted and is no longer a member', async () => {
+    resolveRedeemableInvite.mockResolvedValue({
+      ...spaceLink,
+      isLinkOnly: false,
+      recipients: { pending: [], accepted: ['a@x.com'], refused: [] },
+    });
+    const res = await get();
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData().spacePreview).toBeNull();
+  });
+
+  it('keeps the preview for an accepted recipient who is still a member', async () => {
+    getSpaceInvitePreview.mockResolvedValue({ ...preview, viewerIsMember: true });
+    resolveRedeemableInvite.mockResolvedValue({
+      ...spaceLink,
+      isLinkOnly: false,
+      recipients: { pending: [], accepted: ['a@x.com'], refused: [] },
+    });
+    const res = await get();
+
+    expect(res._getJSONData().spacePreview).toMatchObject({ viewerIsMember: true });
+  });
+
+  it('reveals no Space details while EnableSpaces is off', async () => {
+    flags.spaces = false;
+    resolveRedeemableInvite.mockResolvedValue(spaceLink);
+    const res = await get();
+
+    expect(res._getStatusCode()).toBe(404);
+    expect(getSpaceInvitePreview).not.toHaveBeenCalled();
+  });
+
+  it('adds no preview to a non-Space invite', async () => {
+    resolveRedeemableInvite.mockResolvedValue({ ...spaceLink, type: 'Organization' });
+    const res = await get();
+
+    expect(getSpaceInvitePreview).not.toHaveBeenCalled();
+    expect(res._getJSONData()).not.toHaveProperty('spacePreview');
   });
 });

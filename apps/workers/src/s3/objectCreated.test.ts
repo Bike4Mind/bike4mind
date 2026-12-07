@@ -46,6 +46,13 @@ vi.mock('@bike4mind/database', () => ({
   User: { findById: h.userFindById },
   withTransaction: h.withTransaction,
 }));
+// storageCharge reads these through their model subpaths; it gets the same stand-ins.
+vi.mock('@bike4mind/database/models/content/FabFileModel', async () => ({
+  FabFile: (await import('@bike4mind/database')).FabFile,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async () => ({
+  changeStorageSize: (await import('@bike4mind/database')).changeStorageSize,
+}));
 vi.mock('@bike4mind/services/llm/imageModerationGate', () => ({ moderateImageOrThrow: vi.fn() }));
 vi.mock('@bike4mind/common', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/common')>()),

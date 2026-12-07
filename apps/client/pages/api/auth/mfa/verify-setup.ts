@@ -79,15 +79,17 @@ const handler = baseApi({ auth: 'jwtOnly' })
       }
 
       let setupBody: { success: boolean; accessToken: string };
+      let firstLandingPath: string | null;
       let enrolledUser: Awaited<ReturnType<typeof mfaService.verifyMFASetup>>['user'];
       try {
         // verifyMFASetup clears any failed-attempt/lockout state as part of its single
         // secret-preserving write - a separate clear here (built from the not-+selected
         // `result.user`) would wipe the select:false totpSecret/backupCodes and brick MFA.
         const result = await mfaService.verifyMFASetup(freshUser, cleanToken, userRepository);
-        const tokens = await completeMfaEnrollment(req, res, freshUser);
+        const { firstLandingPath: landing, ...tokens } = await completeMfaEnrollment(req, res, freshUser);
 
         enrolledUser = result.user;
+        firstLandingPath = landing;
         setupBody = { success: result.success, ...tokens };
       } catch (error: unknown) {
         // A code checked by mfaService was counted before it was compared; anything else is counted now.
@@ -116,9 +118,12 @@ const handler = baseApi({ auth: 'jwtOnly' })
       // the post-enrollment user without a second role query.
       return respond(res, verifySetupResponseSchema, {
         ...setupBody,
-        user: redactUserSecretsForSelf(
-          await resolveRoleAdminPermissions(enrolledUser, async () => [{ permissions: roleAdminPermissions }])
-        ),
+        user: {
+          ...redactUserSecretsForSelf(
+            await resolveRoleAdminPermissions(enrolledUser, async () => [{ permissions: roleAdminPermissions }])
+          ),
+          firstLandingPath,
+        },
       });
     })
   );

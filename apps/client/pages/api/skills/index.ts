@@ -2,8 +2,8 @@
 import { Request } from 'express';
 import { ApiKeyScope } from '@bike4mind/common';
 import { baseApi } from '@client/server/middlewares/baseApi';
-import { skillRepository } from '@bike4mind/database';
-import { organizationRepository } from '@bike4mind/database/infra';
+import { skillRepository } from '@bike4mind/database/models/ai/SkillModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { SkillCreateBody, insertSkill, resolveCreateScope, validateNewSkill } from '@server/skills/skillWrite';
 import { ShareableSkill, canManageSkillSharingWith, redactShareRosterForViewer } from '@server/utils/skillAccess';
 import { attachMarketStatus } from '@server/skillMarket/marketStatus';
