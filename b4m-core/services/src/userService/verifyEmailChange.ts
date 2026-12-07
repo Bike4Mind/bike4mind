@@ -30,8 +30,10 @@ export function withPreviousEmail(
   leaving: string | null,
   next: string
 ): string[] {
-  const normalised = [...(previous ?? []), ...(leaving ? [leaving] : [])].map(email => email.trim().toLowerCase());
-  return [...new Set(normalised)].filter(email => email.length > 0 && email !== next);
+  const normalise = (email: string) => email.trim().toLowerCase();
+  const normalised = [...(previous ?? []), ...(leaving ? [leaving] : [])].map(normalise);
+  const current = normalise(next);
+  return [...new Set(normalised)].filter(email => email.length > 0 && email !== current);
 }
 
 export const verifyEmailChange = async (

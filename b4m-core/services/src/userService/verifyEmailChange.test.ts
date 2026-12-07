@@ -220,6 +220,12 @@ describe('withPreviousEmail', () => {
     ]);
   });
 
+  it('compares the new address normalised', () => {
+    expect(withPreviousEmail(['back@example.com'], 'here@example.com', ' Back@Example.com ')).toEqual([
+      'here@example.com',
+    ]);
+  });
+
   it('records nothing for an account that had no address', () => {
     expect(withPreviousEmail(undefined, null, 'new@example.com')).toEqual([]);
   });
