@@ -969,6 +969,9 @@ describe('MultiStepLogin - email step guidance and code-request errors', () => {
     expect(resend).toHaveAttribute('type', 'button');
     expect(resend).toHaveAttribute('aria-disabled', 'true');
 
+    await user.click(resend);
+    expect(mocks.sendOTC).toHaveBeenCalledTimes(1);
+
     back.focus();
     await user.keyboard('{Enter}');
     expect(await screen.findByTestId('login-email-input')).toBeInTheDocument();
