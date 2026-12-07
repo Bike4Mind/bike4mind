@@ -416,7 +416,9 @@ describe('orchestrate mode in the chat shell', () => {
       expect(el('orchestrator-peek-drawer').textContent).toContain(CHILD.title);
       expect(window.localStorage.getItem(`b4m.orchestrator.view.${PARENT.id}`)).toBe('office');
       expect(window.localStorage.getItem(`b4m.orchestrator.layout.${PARENT.id}`)).toBe(layout);
-      await act(async () => el('orchestrator-peek-close-btn').click());
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
       expect(query('orchestrator-peek-drawer')).toBeNull();
       expect(highlightedTitle()).toBe(PARENT.title);
     }
@@ -439,7 +441,9 @@ describe('orchestrate mode in the chat shell', () => {
     await clickSessionRow(CHILD.title);
     expect(highlightedTitle()).toBe(CHILD.title);
     expect(el('orchestrator-peek-drawer').textContent).toContain(CHILD.title);
-    await act(async () => el('orchestrator-peek-close-btn').click());
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
     await act(async () => tableRow.click());
     expect(highlightedTitle()).toBe(CHILD.title);
     expect(el('orchestrator-office')).toBe(office);

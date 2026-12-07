@@ -5,13 +5,21 @@ import Dropdown from '@mui/joy/Dropdown';
 import Menu from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
-import IconButton from '@mui/joy/IconButton';
 import Textarea from '@mui/joy/Textarea';
 import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
 import { isStoppableState } from '@shared/agentState';
 import type { ChatApprovalAnswer, ChatMessage, ChatQueuedMessage, ChatToolCall, SendMessageResult } from '@shared/chat';
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { hostChat } from '../../host/hostChat';
 import { hostClient } from '../../host/HostClient';
 import { sessionEvents } from '../../host/sessionEvents';
@@ -32,6 +40,42 @@ import type { AgentView } from './roster';
 import type { AgentPersona } from '@shared/agentPersona';
 
 const QUEUED_NOTE = 'Queued - it will send when this agent finishes its current step.';
+const PIN_SLACK_PX = 48;
+const THREAD_SELECTOR = '[data-testid="chat-thread"]';
+
+/**
+ * Keeps the drawer's thread on its newest message on open and while the agent streams, until the reader
+ * scrolls up. Moves the thread's own scrollTop, so the scene and the drawer around it never scroll.
+ */
+function usePinnedThread(container: RefObject<HTMLElement | null>, messages: ChatMessage[]) {
+  const stuck = useRef(true);
+  useLayoutEffect(() => {
+    const thread = container.current?.querySelector<HTMLElement>(THREAD_SELECTOR);
+    if (thread && stuck.current) thread.scrollTop = thread.scrollHeight;
+  }, [container, messages]);
+  const hasThread = messages.length > 0;
+  useEffect(() => {
+    const thread = container.current?.querySelector<HTMLElement>(THREAD_SELECTOR);
+    if (!thread) return;
+    const onScroll = () => {
+      stuck.current = thread.scrollHeight - thread.scrollTop - thread.clientHeight < PIN_SLACK_PX;
+    };
+    thread.addEventListener('scroll', onScroll);
+    // Markdown, code and images settle after the commit that brought them in.
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => {
+            if (stuck.current) thread.scrollTop = thread.scrollHeight;
+          });
+    observer?.observe(thread);
+    if (thread.firstElementChild) observer?.observe(thread.firstElementChild);
+    return () => {
+      thread.removeEventListener('scroll', onScroll);
+      observer?.disconnect();
+    };
+  }, [container, hasThread]);
+}
 
 export interface AgentDetailsSkin {
   light: { background: string; border: string };
@@ -331,6 +375,8 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
   const refresh = () => setRevision(value => value + 1);
   const canStop = isStoppableState(agent.state);
   const heldRelays = useHeldRelays(visible ? agent.id : null);
+  const conversationRef = useRef<HTMLDivElement>(null);
+  usePinnedThread(conversationRef, messages);
 
   // Continue and Retry are also on the Needs-you strip; main refuses the second click as `busy`.
   const rerun = (start: (sessionId: string) => Promise<SendMessageResult>) => {
@@ -392,37 +438,30 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
         '& > *': { flexShrink: 0 },
       }}
     >
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography
-            level="title-sm"
-            sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-            title={agent.title}
-          >
-            {agent.title}
-          </Typography>
-        </Box>
-        <AgentPrIndicator
-          agentId={agent.id}
-          pr={agent.pr}
-          onOpen={onOpenPr && (() => onOpenPr(agent.id))}
-          testId="orchestrator-peek-pr"
-        />
-        <AgentStateChip
-          state={agent.state}
-          preparing={agent.preparing !== undefined}
-          deciding={agent.decision !== undefined}
-          backgroundJobs={agent.background?.running}
-        />
-        <IconButton
-          size="sm"
-          variant="plain"
-          aria-label="Close agent details"
-          data-testid="orchestrator-peek-close-btn"
-          onClick={onClose}
+      <Box
+        data-testid="orchestrator-peek-header"
+        sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}
+      >
+        <Typography level="title-sm" noWrap title={agent.title} data-testid="orchestrator-peek-title">
+          {agent.title}
+        </Typography>
+        <Box
+          data-testid="orchestrator-peek-status-row"
+          sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75, minWidth: 0 }}
         >
-          {'\u00D7'}
-        </IconButton>
+          <AgentPrIndicator
+            agentId={agent.id}
+            pr={agent.pr}
+            onOpen={onOpenPr && (() => onOpenPr(agent.id))}
+            testId="orchestrator-peek-pr"
+          />
+          <AgentStateChip
+            state={agent.state}
+            preparing={agent.preparing !== undefined}
+            deciding={agent.decision !== undefined}
+            backgroundJobs={agent.background?.running}
+          />
+        </Box>
       </Box>
 
       {(loadError || actionError) && (
@@ -464,17 +503,23 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
         </Box>
       )}
       <Box
+        ref={conversationRef}
         data-testid="orchestrator-peek-conversation"
         sx={{
           display: 'flex',
           flex: '1 1 0 !important',
           minHeight: 0,
           overflow: 'hidden',
+          // A denser type scale for a 320px panel; the main thread keeps the theme's.
+          '--joy-fontSize-md': '0.875rem',
+          '--joy-fontSize-sm': '0.8125rem',
           '& > *': { minWidth: 0 },
-          '& [data-testid="chat-thread"] > *': { px: 0.5, py: 1 },
+          '& [data-testid="chat-thread"] > *': { px: 0.5, py: 1, rowGap: 1.5 },
+          '& [data-testid="chat-message-user"]': { px: 1.25, py: 0.75, maxWidth: '92%', borderRadius: 'md' },
         }}
       >
         <MessageThread
+          compact
           messages={messages}
           sessionId={agent.id}
           streaming={agent.state === 'working'}

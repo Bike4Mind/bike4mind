@@ -7,6 +7,7 @@ import Menu from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
 import Typography from '@mui/joy/Typography';
+import type { ColorPaletteProp } from '@mui/joy/styles';
 import { keyframes } from '@mui/system';
 import { useCallback, useEffect, useMemo, useRef, type ReactNode, useState } from 'react';
 import { CaretDownIcon } from '../icons';
@@ -370,19 +371,20 @@ export function OrchestratorStage({
   const needsYouPill = needsYou > 0 && (firstNeedsYou !== undefined || onParentFocus !== undefined);
   // Zero counts are noise, and the two that call for action get their own buttons instead. An empty
   // stage says nothing: "0 agents" would only repeat the empty state. An unknown cost is left out.
-  const summary =
+  const rosterCost = formatRosterCost(rosterSummary);
+  const summaryChips: Array<{ id: string; label: string; color: ColorPaletteProp }> =
     total === 0
-      ? ''
+      ? []
       : [
-          `${total} ${total === 1 ? 'agent' : 'agents'}`,
-          counts.working > 0 && `${counts.working} working`,
+          { id: 'total', label: `${total} ${total === 1 ? 'agent' : 'agents'}`, color: 'neutral' as const },
+          counts.working > 0 && { id: 'working', label: `${counts.working} working`, color: 'primary' as const },
           // The ambient line has no pill (its card names only one agent), so it carries the count.
-          needsYou > 0 && (settled || !needsYouPill) && `${needsYou} need you`,
-          counts.done > 0 && `${counts.done} done`,
-          formatRosterCost(rosterSummary),
-        ]
-          .filter(Boolean)
-          .join(' \u00B7 ');
+          needsYou > 0 &&
+            (settled || !needsYouPill) && { id: 'needs-you', label: `${needsYou} need you`, color: 'warning' as const },
+          counts.done > 0 && { id: 'done', label: `${counts.done} done`, color: 'success' as const },
+          rosterCost !== undefined && { id: 'cost', label: rosterCost, color: 'neutral' as const },
+        ].filter(chip => chip !== false);
+  const summary = summaryChips.map(chip => chip.label).join(' \u00B7 ');
 
   const quest = useMemo(() => questAgents(agents, report), [agents, report]);
   const finale = useFinale(rootId, quest, parent, report);
@@ -611,16 +613,52 @@ export function OrchestratorStage({
               paneSessions={paneSessions && { activeId: rootId, sessions: paneSessions.sessions, presenting }}
             />
           )}
+          {composer && !filling && (
+            // The title sits on a wrapper because a disabled Joy button takes no pointer events, so its own
+            // title would never show the reason it is disabled.
+            <Box
+              component="span"
+              title={
+                !composer.tucked && !composer.canTuck
+                  ? 'The composer stays shown while it has something to show'
+                  : `${composer.tucked ? 'Show' : 'Hide'} composer (${COMPOSER_SHORTCUT})`
+              }
+              sx={{ display: 'inline-flex', flexShrink: 0 }}
+            >
+              <IconButton
+                size="sm"
+                variant="outlined"
+                color="neutral"
+                disabled={!composer.tucked && !composer.canTuck}
+                aria-label={`${composer.tucked ? 'Show' : 'Hide'} composer`}
+                aria-keyshortcuts={isMac ? 'Meta+Shift+M' : 'Control+Shift+M'}
+                data-testid="orchestrator-composer-toggle-btn"
+                data-composer={composer.tucked ? 'hidden' : 'shown'}
+                onClick={composer.onToggleShown}
+              >
+                <PanelBottomIcon shown={!composer.tucked} />
+              </IconButton>
+            </Box>
+          )}
           {presenting && <PresentingBadge />}
-          <Typography
-            level="body-sm"
-            noWrap
+          <Box
             title={summary}
             data-testid="orchestrator-summary-strip"
-            sx={{ flex: '0 1 auto', minWidth: 0 }}
+            sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flex: '0 1 auto', minWidth: 0, overflow: 'hidden' }}
           >
-            {summary}
-          </Typography>
+            {summaryChips.map(chip => (
+              <Chip
+                key={chip.id}
+                size="sm"
+                variant="soft"
+                color={chip.color}
+                data-testid={`orchestrator-summary-${chip.id}`}
+                sx={{ flexShrink: 0 }}
+              >
+                {chip.label}
+              </Chip>
+            ))}
+          </Box>
           {agents.length > 0 && archivedAgents.length > 0 && (
             <ArchivedAgentList archived={archivedAgents} presenting={presenting} onOpen={actions.open} compact />
           )}
@@ -657,33 +695,6 @@ export function OrchestratorStage({
             </Button>
           )}
           <Box sx={{ flex: 1 }} />
-          {composer && !filling && (
-            // The title sits on a wrapper because a disabled Joy button takes no pointer events, so its own
-            // title would never show the reason it is disabled.
-            <Box
-              component="span"
-              title={
-                !composer.tucked && !composer.canTuck
-                  ? 'The composer stays shown while it has something to show'
-                  : `${composer.tucked ? 'Show' : 'Hide'} composer (${COMPOSER_SHORTCUT})`
-              }
-              sx={{ display: 'inline-flex', flexShrink: 0 }}
-            >
-              <IconButton
-                size="sm"
-                variant="outlined"
-                color="neutral"
-                disabled={!composer.tucked && !composer.canTuck}
-                aria-label={`${composer.tucked ? 'Show' : 'Hide'} composer`}
-                aria-keyshortcuts={isMac ? 'Meta+Shift+M' : 'Control+Shift+M'}
-                data-testid="orchestrator-composer-toggle-btn"
-                data-composer={composer.tucked ? 'hidden' : 'shown'}
-                onClick={composer.onToggleShown}
-              >
-                <PanelBottomIcon shown={!composer.tucked} />
-              </IconButton>
-            </Box>
-          )}
           {fillWindow &&
             (filling ? (
               <Button
@@ -700,20 +711,20 @@ export function OrchestratorStage({
                 Exit {'\u00b7'} Esc
               </Button>
             ) : (
-              <Button
+              <IconButton
                 size="sm"
                 variant="outlined"
-                color="primary"
+                color="neutral"
                 title="Fill window (F)"
+                aria-label="Fill window"
                 aria-keyshortcuts="F"
-                startDecorator={<ExpandIcon expanded={false} />}
                 data-testid="orchestrator-fill-window-btn"
                 data-fill-window-toggle
                 onClick={() => fillWindow.setOn(true)}
                 sx={{ flexShrink: 0 }}
               >
-                Fill window
-              </Button>
+                <ExpandIcon expanded={false} />
+              </IconButton>
             ))}
           {!filling && dockControl}
         </Box>
