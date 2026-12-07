@@ -1,5 +1,5 @@
 import { StatusRunState, StatusSnapshot, STATUS_RUN_STATE_ID } from '@bike4mind/database';
-import type { PublicFile } from './publish/types';
+import { isFeedKind, type PublicFile } from './publish/types';
 import { buildSnapshot, loadSnapshotInputs, projectionInputFor, type PublishRuntime } from './snapshot';
 
 export type PreviewChange = 'new' | 'changed' | 'unchanged';
@@ -48,11 +48,12 @@ export async function previewPublicSnapshot(runtime: PublishRuntime): Promise<St
     inputs.retractedIds,
     runtime.page
   );
-  const stored = await StatusSnapshot.find({ key: { $in: built.batch.files.map(file => file.key) } })
+  const shown = built.batch.files.filter(file => !isFeedKind(file.kind));
+  const stored = await StatusSnapshot.find({ key: { $in: shown.map(file => file.key) } })
     .select('key body')
     .lean<{ key: string; body: string }[]>();
   const storedByKey = new Map(stored.map(doc => [doc.key, doc.body]));
-  const files = built.batch.files.map<PreviewFile>(file => {
+  const files = shown.map<PreviewFile>(file => {
     const body = JSON.stringify(file.data);
     const previous = storedByKey.get(file.key);
     const change: PreviewChange =

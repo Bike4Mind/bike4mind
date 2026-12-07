@@ -2,7 +2,7 @@
 // Set or clear the org's default monthly per-member credit budget. Billing owner, appointed org
 // admin, or platform admin (canManageMemberCreditBudgets in @bike4mind/common).
 
-import { ApiKeyScope, toSafeOrganization } from '@bike4mind/common';
+import { ApiKeyScope, orgViewerOf, toSafeOrganization } from '@bike4mind/common';
 import { organizationService } from '@bike4mind/services';
 import { organizationRepository } from '@bike4mind/database/infra';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
@@ -38,7 +38,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.ADMIN] }).put(
       changes: [{ field: 'maxCreditsPerMember', before: change.previous, after: change.current }],
     });
 
-    return res.json(toSafeOrganization(change.organization, { userId: req.user!.id, isAdmin: req.user!.isAdmin }));
+    return res.json(toSafeOrganization(change.organization, orgViewerOf(req.user!)));
   })
 );
 

@@ -50,6 +50,8 @@ export interface StatusProductDoc {
   /** Where probe traffic for this product may go; only a full admin sets it. */
   egress?: StatusProductEgressDoc;
   ownerIds: string[];
+  /** OAuth client id of the connected app this product signs in through; its health alerts show in the admin tab. */
+  linkedClientId?: string;
   contactEmail?: string;
   internalNotes?: string;
   publishedAt?: Date;

@@ -2,8 +2,10 @@ import type {
   ActiveContextNotice,
   AddAttachmentsResult,
   ChatApprovalAnswer,
+  BackgroundProcessInfo,
   ChatImageRef,
   ChatModelCatalog,
+  ChatMoveToBackgroundResult,
   ChatQueuedMessage,
   ChatSession,
   ChatSessionSummary,
@@ -265,6 +267,29 @@ export function createHostChat(client: HostClient, local: () => LocalDesktop) {
     /** A file a reply named, resolved on the session's host inside its shared folders. */
     attachFilePath(sessionId: string, path: string): Promise<AddAttachmentsResult> {
       return client.request(hostForSession(sessionId), 'attachment/fromPath', { sessionId, path });
+    },
+
+    /**
+     * Background commands of a session, running and recently finished, on the host it lives on. A
+     * window reload loses the live tail but not the processes, so the panel asks on mount.
+     */
+    async listBackgroundProcesses(sessionId: string): Promise<BackgroundProcessInfo[]> {
+      const { processes } = await client.request(hostForSession(sessionId), 'background/list', { sessionId });
+      return processes;
+    },
+
+    /** The newest output of one background process, for the panel after a reload. */
+    async readBackgroundOutput(sessionId: string, processId: string): Promise<string> {
+      const { text } = await client.request(hostForSession(sessionId), 'background/read', { sessionId, processId });
+      return text;
+    },
+
+    /**
+     * Moves a command still running in the foreground to the background, by the tool call waiting
+     * on it. A refusal is a result rather than a rejection; see ChatMoveToBackgroundResult.
+     */
+    moveCommandToBackground(sessionId: string, callId: string): Promise<ChatMoveToBackgroundResult> {
+      return client.request(hostForSession(sessionId), 'background/moveToBackground', { sessionId, callId });
     },
 
     async stopBackgroundProcess(sessionId: string, processId: string): Promise<void> {
