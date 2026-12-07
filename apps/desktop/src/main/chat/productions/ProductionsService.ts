@@ -220,7 +220,10 @@ export class ProductionsService {
       // Re-read first: PATCH replaces the whole timeline, so it must be built from the newest one.
       const current = await productions.get(request.id);
       const timeline = reorderTrackClips(current.timeline, request.trackId, request.clipIds);
-      return toDetail(await productions.update(request.id, { timeline }, 'Saving the clip order'));
+      const saved = toDetail(await productions.update(request.id, { timeline }, 'Saving the clip order'));
+      // The poster follows the first clip, which the new order may have changed.
+      this.posters.delete(request.id);
+      return saved;
     });
   }
 

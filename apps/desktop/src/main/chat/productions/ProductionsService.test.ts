@@ -346,6 +346,15 @@ describe('ProductionsService', () => {
     expect(files.getFile).toHaveBeenCalledWith(FILE);
   });
 
+  it('reads the poster again after a reorder', async () => {
+    const { service, api } = setup();
+    await service.poster({ id: ID });
+    await service.reorder({ id: ID, trackId: 'v1', clipIds: ['b', 'a'] });
+    api.get.mockClear();
+    await service.poster({ id: ID });
+    expect(api.get).toHaveBeenCalledWith(`/api/studio/compositions/${ID}`, expect.anything());
+  });
+
   it('answers a null poster when the take is not an image', async () => {
     const { service, media } = setup();
     expect(await service.poster({ id: ID })).toEqual({ ok: true, value: null });
