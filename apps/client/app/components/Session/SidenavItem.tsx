@@ -16,6 +16,7 @@ import {
 } from '@client/app/hooks/data/sessions';
 import type { Theme } from '@mui/joy/styles';
 import { conversationRowSx } from '@client/app/components/layouts/Notebook/Sidenav/kit';
+import { menuItemListSx, menuSurfaceSx } from '@client/app/components/layouts/Notebook/Sidenav/menuSurfaceSx';
 import { useJobStatus } from '@client/app/hooks/useJobStatus';
 import { useStreamingState } from '@client/app/hooks/useStreamingState';
 import { useAdminSettingsCache } from '@client/app/hooks/useAdminSettingsCache';
@@ -23,22 +24,24 @@ import { ISessionDocument, ISessionFavoriteItem, InviteType, type WorkspaceSurfa
 import { AUTO_TITLE_PENDING_WINDOW_MS, formatSessionTitle, getPendingTitleLabel } from '@client/app/utils/sessionTitle';
 import CloseIcon from '@mui/icons-material/Close';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
-import ContentCopyIcon from '@mui/icons-material/ContentCopy';
-import DownloadIcon from '@mui/icons-material/Download';
-import EditIcon from '@mui/icons-material/Edit';
-import GridOnIcon from '@mui/icons-material/GridOn';
-import ArticleIcon from '@mui/icons-material/Article';
-import HtmlIcon from '@mui/icons-material/Html';
+import ContentCopyIcon from '@mui/icons-material/ContentCopyOutlined';
+import TextSnippetIcon from '@mui/icons-material/TextSnippetOutlined';
+import EditIcon from '@mui/icons-material/EditOutlined';
+import GridOnIcon from '@mui/icons-material/GridOnOutlined';
+import ArticleIcon from '@mui/icons-material/ArticleOutlined';
+import WebAssetIcon from '@mui/icons-material/WebAssetOutlined';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
-import FolderCopyIcon from '@mui/icons-material/FolderCopy';
+import FolderCopyIcon from '@mui/icons-material/FolderCopyOutlined';
+import DriveFileMoveOutlinedIcon from '@mui/icons-material/DriveFileMoveOutlined';
+import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import CompareArrowsIcon from '@mui/icons-material/CompareArrows';
-import MagnifyingGlassIcon from '@mui/icons-material/ManageSearch';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
-import GearIcon from '@mui/icons-material/Settings';
-import TagIcon from '@mui/icons-material/Style';
-import SendIcon from '@mui/icons-material/Send';
+import GearIcon from '@mui/icons-material/SettingsOutlined';
+import TagIcon from '@mui/icons-material/StyleOutlined';
+import NotificationsActiveIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import { DataLakeIcon, DATA_LAKE } from '@client/app/components/datalake/dataLakeBranding';
 import {
   Badge,
@@ -47,7 +50,6 @@ import {
   Checkbox,
   Chip,
   CircularProgress,
-  Divider,
   Dropdown,
   IconButton,
   Menu,
@@ -66,24 +68,25 @@ import { useNavigate } from '@tanstack/react-router';
 import { useSessions } from '@client/app/contexts/SessionsContext';
 import ConfirmActionModal from '@client/app/components/ConfirmActionModal';
 import { useProjectAddToModal } from '@client/app/components/Project/ProjectAddToModal';
-import FolderPlusIcon from '@mui/icons-material/CreateNewFolder';
+import FolderPlusIcon from '@mui/icons-material/CreateNewFolderOutlined';
 import { useTranslation } from 'react-i18next';
 import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
 import useToggle from '@client/app/hooks/useToggle';
 import NotebookCurationModal from '@client/app/components/ProfileModal/NotebookCurationModal';
-import MenuBookIcon from '@mui/icons-material/MenuBook';
+import HistoryEduIcon from '@mui/icons-material/HistoryEduOutlined';
 import { useTriggerProactiveMessages } from '@client/app/hooks/data/agentProactiveMessaging';
 import { useSessionUnreadCount } from '@client/app/hooks/useUnreadProactiveMessages';
 import { green, greenAlpha } from '@client/app/utils/themes/colors';
 import { useWorkspaceTargets } from '@client/app/hooks/useWorkspaceTargets';
 import WorkspaceTargetMenuItems from '@client/app/components/Session/WorkspaceTargetMenuItems';
+import MenuSubmenu, { keepMenuOpenForSubmenu } from '@client/app/components/common/MenuSubmenu';
 import MoveSessionConfirmModal from '@client/app/components/Session/MoveSessionConfirmModal';
 
 const MENU_VIEWPORT_PADDING_PX = 8;
 
-// Shared by the sidebar (right-start) and header (bottom-start) actions menus, which can
-// be taller than the viewport. preventOverflow on both axes slides the menu back on screen
-// (the vertical axis is the main axis for right-start, the alt axis for bottom-start);
+// Shared by the sidebar (right, centred on its button) and header (bottom-start) actions menus,
+// which can be taller than the viewport. preventOverflow on both axes slides the menu back on
+// screen (the vertical axis is the main axis for right, the alt axis for bottom-start);
 // tether: false lets it cover its button, and MENU_SX scrolls whatever still doesn't fit.
 const MENU_MODIFIERS = [
   {
@@ -92,12 +95,29 @@ const MENU_MODIFIERS = [
   },
 ];
 
-const MENU_SX = {
+const MENU_RADIUS = '12px';
+
+// The chat menu's look, on the app's shared menu recipe: inset rows with their own rounded corners
+// on a flat surface. Its submenu panels take the same (panelSx), so both levels match.
+const menuPanelSx = (theme: Theme) => ({
+  ...menuSurfaceSx(theme, MENU_RADIUS),
+  // Joy spaces rows with a top margin on every row, the first included, so the menu would get an
+  // extra 2px above its first row; a flex gap spaces only between rows.
+  ...menuItemListSx(theme, { gap: '0px', radius: MENU_RADIUS }),
+  gap: '2px',
+  boxShadow: 'none',
+  '--Icon-fontSize': '18px',
+  '--ListItem-minHeight': '32px',
+  '--ListItem-paddingX': '8px',
+  fontSize: '14px',
+});
+
+const MENU_SX = (theme: Theme) => ({
+  ...menuPanelSx(theme),
   zIndex: 1400,
-  borderRadius: '10px',
   maxHeight: `calc(100vh - ${2 * MENU_VIEWPORT_PADDING_PX}px)`,
   overflowY: 'auto',
-} as const;
+});
 
 /**
  * Classify message count into two tiers:
@@ -159,6 +179,10 @@ const SessionSidenavItem: FC<{
   const moveSession = useMoveSession();
   const { current: currentWorkspace, copyTargets, moveTargets } = useWorkspaceTargets(session);
   const [pendingMove, setPendingMove] = useState<WorkspaceSurface | null>(null);
+  // Controlled so a submenu (MenuSubmenu) can close the whole menu once one of its items is picked.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const handleMenuOpenChange = useCallback((_event: unknown, isOpen: boolean) => setMenuOpen(isOpen), []);
   const copySessionAsMarkdown = useCopySessionAsMarkdown();
   const downloadSession = useDownloadSession();
   const exportToExcel = useExportSessionToExcel();
@@ -373,18 +397,26 @@ const SessionSidenavItem: FC<{
     setOpenSessionModal(false);
   }, []);
 
-  // Rendered in both menu variants (header dropdown and row menu).
+  // Rendered in both menu variants (header dropdown and row menu). With one place to clone to there
+  // is nothing to choose, so Clone stays a plain item; Move to is a submenu even with one target.
   const workspaceMenuItems = (
     <>
       {copyTargets.length > 1 ? (
-        <WorkspaceTargetMenuItems
-          label="Clone into"
-          targets={copyTargets}
-          currentId={currentWorkspace?.id}
-          testIdPrefix="session-menu-clone-into"
-          onSelect={handleCloneInto}
+        <MenuSubmenu
+          panelSx={menuPanelSx}
+          label={t('notebooks.clone_to')}
+          icon={<FolderCopyIcon />}
+          testId="session-menu-clone-into"
+          onCloseMenu={closeMenu}
           disabled={cloneSession.isPending}
-        />
+        >
+          <WorkspaceTargetMenuItems
+            targets={copyTargets}
+            testIdPrefix="session-menu-clone-into"
+            onSelect={handleCloneInto}
+            disabled={cloneSession.isPending}
+          />
+        </MenuSubmenu>
       ) : (
         <MenuItem
           onClick={handleCloneSession}
@@ -395,13 +427,189 @@ const SessionSidenavItem: FC<{
         </MenuItem>
       )}
       {moveTargets.length > 0 && (
-        <WorkspaceTargetMenuItems
-          label="Move to"
-          targets={moveTargets}
-          testIdPrefix="session-menu-move-to"
-          onSelect={setPendingMove}
+        <MenuSubmenu
+          panelSx={menuPanelSx}
+          label={t('notebooks.move_to')}
+          icon={<DriveFileMoveOutlinedIcon />}
+          testId="session-menu-move-to"
+          onCloseMenu={closeMenu}
           disabled={moveSession.isPending}
-        />
+        >
+          <WorkspaceTargetMenuItems
+            targets={moveTargets}
+            testIdPrefix="session-menu-move-to"
+            onSelect={setPendingMove}
+            disabled={moveSession.isPending}
+          />
+        </MenuSubmenu>
+      )}
+    </>
+  );
+
+  // Rendered in both menu variants, like workspaceMenuItems.
+  const exportMenuItems = (
+    <MenuSubmenu
+      panelSx={menuPanelSx}
+      label={t('notebooks.export')}
+      icon={<FileDownloadOutlinedIcon />}
+      testId="sidenav-item-menuitem-export"
+      onCloseMenu={closeMenu}
+    >
+      <MenuItem
+        onClick={handleExportToWord}
+        className="sidenav-item-menuitem-export-word"
+        data-testid="sidenav-item-menuitem-export-word"
+        disabled={exportToWord.isPending}
+      >
+        <ArticleIcon /> Word (.docx)
+      </MenuItem>
+      <MenuItem
+        onClick={handleExportToExcel}
+        className="sidenav-item-menuitem-export-excel"
+        data-testid="sidenav-item-menuitem-export-excel"
+        disabled={exportToExcel.isPending}
+      >
+        <GridOnIcon /> Excel (.xlsx)
+      </MenuItem>
+      <MenuItem
+        onClick={handleDownloadSession}
+        className="sidenav-item-menuitem-download"
+        data-testid="sidenav-item-menuitem-download"
+      >
+        <TextSnippetIcon /> {t('notebooks.export_plain_text')}
+      </MenuItem>
+      <MenuItem
+        onClick={handleExportToHtml}
+        className="sidenav-item-menuitem-export-html"
+        data-testid="sidenav-item-menuitem-export-html"
+        disabled={exportToHtml.isPending}
+      >
+        <WebAssetIcon /> HTML (.html)
+      </MenuItem>
+    </MenuSubmenu>
+  );
+
+  // The whole three-dot menu, shared by the header dropdown and the row menu.
+  const menuItems = (
+    <>
+      {canUpdate && (
+        <MenuItem onClick={handleToggleFavoriteSession} className="sidenav-item-menuitem-favorite">
+          {isFavorite ? (
+            <>
+              <FavoriteIcon color="primary" /> {t('llm.unfavorite')}
+            </>
+          ) : (
+            <>
+              <FavoriteBorderIcon /> {t('llm.favorite')}
+            </>
+          )}
+        </MenuItem>
+      )}
+      {canUpdate && (
+        <MenuSubmenu
+          panelSx={menuPanelSx}
+          label={t('rename')}
+          icon={<EditIcon />}
+          testId="sidenav-item-menuitem-rename"
+          onCloseMenu={closeMenu}
+        >
+          <MenuItem
+            onClick={handleRename}
+            className="sidenav-item-menuitem-rename"
+            data-testid="sidenav-item-menuitem-rename"
+          >
+            {isEditing ? <CloseIcon /> : <EditIcon />} {t('notebooks.edit_name')}
+          </MenuItem>
+          <MenuItem
+            onClick={() => autoRename.mutate(session.id)}
+            className="sidenav-item-menuitem-autorename"
+            data-testid="sidenav-item-menuitem-autorename"
+          >
+            <AutoAwesomeOutlinedIcon /> {t('notebooks.auto_rename')}
+          </MenuItem>
+        </MenuSubmenu>
+      )}
+      {exportMenuItems}
+      {isFeatureEnabled('EnableDataLakes') && (
+        <MenuItem
+          onClick={handleSendToDataLake}
+          className="sidenav-item-menuitem-send-datalake"
+          data-testid="sidenav-item-menuitem-send-datalake"
+          disabled={sendToDataLake.isPending}
+        >
+          <DataLakeIcon /> Send to {DATA_LAKE}
+        </MenuItem>
+      )}
+      <MenuItem id="add-project" onClick={handleAddProjectModalOpen} className="sidenav-item-menuitem-addproject">
+        <FolderPlusIcon /> {t('projects.add_to_project')}
+      </MenuItem>
+      {canShare && (
+        <MenuItem onClick={handleShareClick} className="sidenav-item-menuitem-share">
+          <CompareArrowsIcon /> {t('share')}
+        </MenuItem>
+      )}
+      <MenuItem onClick={handleCopyAsMarkdown} className="sidenav-item-menuitem-copy-markdown">
+        <ContentCopyIcon /> Copy as Markdown
+      </MenuItem>
+      {workspaceMenuItems}
+      {canUpdate && (
+        <MenuSubmenu
+          panelSx={menuPanelSx}
+          label={t('notebooks.ai_tools')}
+          icon={<AutoAwesomeOutlinedIcon />}
+          testId="sidenav-item-menuitem-ai-tools"
+          onCloseMenu={closeMenu}
+        >
+          <MenuItem
+            onClick={handleSummarizeSession}
+            className="sidenav-item-menuitem-summarize"
+            data-testid="sidenav-item-menuitem-summarize"
+          >
+            <GearIcon /> {t('notebooks.summarize')}
+          </MenuItem>
+          <MenuItem
+            onClick={handleUpdateSessionTags}
+            className="sidenav-item-menuitem-tags"
+            data-testid="sidenav-item-menuitem-tags"
+          >
+            <TagIcon /> {t('sidenav.sessions.item.genTags')}
+          </MenuItem>
+          <MenuItem
+            onClick={handleOpenCurateModal}
+            className="sidenav-item-menuitem-curate"
+            data-testid="sidenav-item-menuitem-curate"
+          >
+            <HistoryEduIcon /> Curate
+          </MenuItem>
+          {isAdmin && (
+            <MenuItem
+              onClick={handleTriggerProactiveMessages}
+              className="sidenav-item-menuitem-trigger-proactive"
+              data-testid="sidenav-item-menuitem-trigger-proactive"
+              disabled={triggerProactiveMessages.isPending}
+            >
+              <NotificationsActiveIcon /> Test proactive messages
+            </MenuItem>
+          )}
+        </MenuSubmenu>
+      )}
+      <MenuItem
+        onClick={handleOpenSessionModal}
+        className="sidenav-item-menuitem-viewinfo"
+        data-testid="sidenav-item-menuitem-viewinfo"
+      >
+        <InfoOutlinedIcon /> {t('notebooks.view_info')}
+      </MenuItem>
+      {canDelete && (
+        <MenuItem
+          onClick={handleOpenDeleteModal}
+          color="danger"
+          className="sidenav-item-menuitem-delete"
+          data-testid="sidenav-item-menuitem-delete"
+        >
+          <DeleteOutline />
+          {t('notebooks.delete')}
+        </MenuItem>
       )}
     </>
   );
@@ -477,7 +685,7 @@ const SessionSidenavItem: FC<{
           />
         ) : location === 'header' && !readOnly ? (
           /* Header mode: name, chip, and dropdown arrow all in one unified container */
-          <Dropdown>
+          <Dropdown open={menuOpen} onOpenChange={handleMenuOpenChange}>
             <Badge
               color="danger"
               size="sm"
@@ -565,141 +773,14 @@ const SessionSidenavItem: FC<{
               </Tooltip>
             </Badge>
             <Menu
-              className="menuSurface"
+              onBlur={keepMenuOpenForSubmenu}
               sx={MENU_SX}
               variant={'outlined'}
               placement="bottom-start"
               direction="ltr"
               modifiers={MENU_MODIFIERS}
             >
-              {canUpdate && (
-                <MenuItem onClick={handleToggleFavoriteSession} className="sidenav-item-menuitem-favorite">
-                  {isFavorite ? (
-                    <>
-                      <FavoriteIcon color="primary" /> {t('llm.unfavorite')}
-                    </>
-                  ) : (
-                    <>
-                      <FavoriteBorderIcon /> {t('llm.favorite')}
-                    </>
-                  )}
-                </MenuItem>
-              )}
-              <MenuItem
-                id="add-project"
-                onClick={handleAddProjectModalOpen}
-                className="sidenav-item-menuitem-addproject"
-              >
-                <FolderPlusIcon /> {t('projects.add_to_project')}
-              </MenuItem>
-              {canShare && (
-                <MenuItem onClick={handleShareClick} className="sidenav-item-menuitem-share">
-                  <CompareArrowsIcon /> {t('share')}
-                </MenuItem>
-              )}
-              <Divider sx={{ my: 1 }} />
-              {canUpdate && (
-                <>
-                  <MenuItem
-                    onClick={handleRename}
-                    className="sidenav-item-menuitem-rename"
-                    data-testid="sidenav-item-menuitem-rename"
-                  >
-                    {isEditing ? <CloseIcon /> : <EditIcon />} {t('rename')}
-                  </MenuItem>
-                  <MenuItem onClick={() => autoRename.mutate(session.id)} className="sidenav-item-menuitem-autorename">
-                    <AutoAwesomeOutlinedIcon /> {t('notebooks.auto_rename')}
-                  </MenuItem>
-                </>
-              )}
-              {workspaceMenuItems}
-              <MenuItem onClick={handleDownloadSession} className="sidenav-item-menuitem-download">
-                <DownloadIcon /> {t('notebooks.download')}
-              </MenuItem>
-              <MenuItem onClick={handleCopyAsMarkdown} className="sidenav-item-menuitem-copy-markdown">
-                <ContentCopyIcon /> Copy as Markdown
-              </MenuItem>
-              <Divider sx={{ my: 1 }} />
-              <MenuItem
-                onClick={handleExportToExcel}
-                className="sidenav-item-menuitem-export-excel"
-                data-testid="sidenav-item-menuitem-export-excel"
-                disabled={exportToExcel.isPending}
-              >
-                <GridOnIcon /> Export to Excel
-              </MenuItem>
-              <MenuItem
-                onClick={handleExportToWord}
-                className="sidenav-item-menuitem-export-word"
-                data-testid="sidenav-item-menuitem-export-word"
-                disabled={exportToWord.isPending}
-              >
-                <ArticleIcon /> Export to Word
-              </MenuItem>
-              <MenuItem
-                onClick={handleExportToHtml}
-                className="sidenav-item-menuitem-export-html"
-                data-testid="sidenav-item-menuitem-export-html"
-                disabled={exportToHtml.isPending}
-              >
-                <HtmlIcon /> Export to HTML
-              </MenuItem>
-              {isFeatureEnabled('EnableDataLakes') && (
-                <MenuItem
-                  onClick={handleSendToDataLake}
-                  className="sidenav-item-menuitem-send-datalake"
-                  data-testid="sidenav-item-menuitem-send-datalake"
-                  disabled={sendToDataLake.isPending}
-                >
-                  <DataLakeIcon /> Send to {DATA_LAKE}
-                </MenuItem>
-              )}
-              {canUpdate && (
-                <>
-                  <MenuItem onClick={handleSummarizeSession} className="sidenav-item-menuitem-summarize">
-                    <GearIcon /> {t('notebooks.summarize')}
-                  </MenuItem>
-                  <MenuItem onClick={handleUpdateSessionTags} className="sidenav-item-menuitem-tags">
-                    <TagIcon /> {t('sidenav.sessions.item.genTags')}
-                  </MenuItem>
-                  <MenuItem
-                    onClick={handleOpenCurateModal}
-                    className="sidenav-item-menuitem-curate"
-                    data-testid="sidenav-item-menuitem-curate"
-                  >
-                    <MenuBookIcon /> Curate
-                  </MenuItem>
-                  {isAdmin && (
-                    <MenuItem
-                      onClick={handleTriggerProactiveMessages}
-                      className="sidenav-item-menuitem-trigger-proactive"
-                      data-testid="sidenav-item-menuitem-trigger-proactive"
-                      disabled={triggerProactiveMessages.isPending}
-                    >
-                      <SendIcon /> Test Proactive Messages
-                    </MenuItem>
-                  )}
-                </>
-              )}
-              <MenuItem
-                onClick={handleOpenSessionModal}
-                className="sidenav-item-menuitem-viewinfo"
-                data-testid="sidenav-item-menuitem-viewinfo"
-              >
-                <MagnifyingGlassIcon /> {t('notebooks.view_info')}
-              </MenuItem>
-              <Divider sx={{ my: 1 }} />
-              {canDelete && (
-                <MenuItem
-                  onClick={handleOpenDeleteModal}
-                  color="danger"
-                  className="sidenav-item-menuitem-delete"
-                  data-testid="sidenav-item-menuitem-delete"
-                >
-                  <DeleteOutline />
-                  {t('notebooks.delete')}
-                </MenuItem>
-              )}
+              {menuItems}
             </Menu>
             {openSessionModal && <SessionMetadataModal session={session} onClose={handleCloseSessionModal} />}
             {ShareModal}
@@ -862,7 +943,7 @@ const SessionSidenavItem: FC<{
               fontSize: '12px',
             }}
           >
-            <Dropdown>
+            <Dropdown open={menuOpen} onOpenChange={handleMenuOpenChange}>
               <MenuButton
                 data-testid="sidenav-item-menu-btn"
                 aria-label="Chat options"
@@ -901,144 +982,14 @@ const SessionSidenavItem: FC<{
               </MenuButton>
 
               <Menu
-                className="menuSurface"
+                onBlur={keepMenuOpenForSubmenu}
                 sx={MENU_SX}
                 variant={'outlined'}
-                placement="right-start"
+                placement="right"
                 direction="ltr"
                 modifiers={MENU_MODIFIERS}
               >
-                {canUpdate && (
-                  <MenuItem onClick={handleToggleFavoriteSession} className="sidenav-item-menuitem-favorite">
-                    {isFavorite ? (
-                      <>
-                        <FavoriteIcon color="primary" /> {t('llm.unfavorite')}
-                      </>
-                    ) : (
-                      <>
-                        <FavoriteBorderIcon /> {t('llm.favorite')}
-                      </>
-                    )}
-                  </MenuItem>
-                )}
-                <MenuItem
-                  id="add-project"
-                  onClick={handleAddProjectModalOpen}
-                  className="sidenav-item-menuitem-addproject"
-                >
-                  <FolderPlusIcon /> {t('projects.add_to_project')}
-                </MenuItem>
-                {canShare && (
-                  <MenuItem onClick={handleShareClick} className="sidenav-item-menuitem-share">
-                    <CompareArrowsIcon /> {t('share')}
-                  </MenuItem>
-                )}
-                <Divider sx={{ my: 1 }} />
-                {canUpdate && (
-                  <>
-                    <MenuItem
-                      onClick={handleRename}
-                      className="sidenav-item-menuitem-rename"
-                      data-testid="sidenav-item-menuitem-rename"
-                    >
-                      {isEditing ? <CloseIcon /> : <EditIcon />} {t('rename')}
-                    </MenuItem>
-                    <MenuItem
-                      onClick={() => autoRename.mutate(session.id)}
-                      className="sidenav-item-menuitem-autorename"
-                    >
-                      <AutoAwesomeOutlinedIcon /> {t('notebooks.auto_rename')}
-                    </MenuItem>
-                  </>
-                )}
-                {workspaceMenuItems}
-                <MenuItem onClick={handleDownloadSession} className="sidenav-item-menuitem-download">
-                  <DownloadIcon /> {t('notebooks.download')}
-                </MenuItem>
-                <MenuItem onClick={handleCopyAsMarkdown} className="sidenav-item-menuitem-copy-markdown">
-                  <ContentCopyIcon /> Copy as Markdown
-                </MenuItem>
-                <Divider sx={{ my: 1 }} />
-                <MenuItem
-                  onClick={handleExportToExcel}
-                  className="sidenav-item-menuitem-export-excel"
-                  data-testid="sidenav-item-menuitem-export-excel"
-                  disabled={exportToExcel.isPending}
-                >
-                  <GridOnIcon /> Export to Excel
-                </MenuItem>
-                <MenuItem
-                  onClick={handleExportToWord}
-                  className="sidenav-item-menuitem-export-word"
-                  data-testid="sidenav-item-menuitem-export-word"
-                  disabled={exportToWord.isPending}
-                >
-                  <ArticleIcon /> Export to Word
-                </MenuItem>
-                <MenuItem
-                  onClick={handleExportToHtml}
-                  className="sidenav-item-menuitem-export-html"
-                  data-testid="sidenav-item-menuitem-export-html"
-                  disabled={exportToHtml.isPending}
-                >
-                  <HtmlIcon /> Export to HTML
-                </MenuItem>
-                {isFeatureEnabled('EnableDataLakes') && (
-                  <MenuItem
-                    onClick={handleSendToDataLake}
-                    className="sidenav-item-menuitem-send-datalake"
-                    data-testid="sidenav-item-menuitem-send-datalake"
-                    disabled={sendToDataLake.isPending}
-                  >
-                    <DataLakeIcon /> Send to {DATA_LAKE}
-                  </MenuItem>
-                )}
-                {canUpdate && (
-                  <>
-                    <MenuItem onClick={handleSummarizeSession} className="sidenav-item-menuitem-summarize">
-                      <GearIcon /> {t('notebooks.summarize')}
-                    </MenuItem>
-                    <MenuItem onClick={handleUpdateSessionTags} className="sidenav-item-menuitem-tags">
-                      <TagIcon /> {t('sidenav.sessions.item.genTags')}
-                    </MenuItem>
-                    <MenuItem
-                      onClick={handleOpenCurateModal}
-                      className="sidenav-item-menuitem-curate"
-                      data-testid="sidenav-item-menuitem-curate"
-                    >
-                      <MenuBookIcon /> Curate
-                    </MenuItem>
-                    {isAdmin && (
-                      <MenuItem
-                        onClick={handleTriggerProactiveMessages}
-                        className="sidenav-item-menuitem-trigger-proactive"
-                        data-testid="sidenav-item-menuitem-trigger-proactive"
-                        disabled={triggerProactiveMessages.isPending}
-                      >
-                        <SendIcon /> Test Proactive Messages
-                      </MenuItem>
-                    )}
-                  </>
-                )}
-                <MenuItem
-                  onClick={handleOpenSessionModal}
-                  className="sidenav-item-menuitem-viewinfo"
-                  data-testid="sidenav-item-menuitem-viewinfo"
-                >
-                  <MagnifyingGlassIcon /> {t('notebooks.view_info')}
-                </MenuItem>
-                <Divider sx={{ my: 1 }} />
-                {canDelete && (
-                  <MenuItem
-                    onClick={handleOpenDeleteModal}
-                    color="danger"
-                    className="sidenav-item-menuitem-delete"
-                    data-testid="sidenav-item-menuitem-delete"
-                  >
-                    <DeleteOutline />
-                    {t('notebooks.delete')}
-                  </MenuItem>
-                )}
+                {menuItems}
               </Menu>
             </Dropdown>
 

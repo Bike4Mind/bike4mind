@@ -447,9 +447,14 @@
     "pending": "Väntande"
   },
   "notebooks": {
-    "view_info": "Visa anteckningsboksinformation",
+    "view_info": "Info",
     "clone": "Klona anteckningsbok",
-    "download": "Ladda ner anteckningsbok",
+    "edit_name": "Redigera namn",
+    "export": "Exportera",
+    "export_plain_text": "Oformaterad text (.txt)",
+    "clone_to": "Klona till",
+    "move_to": "Flytta till",
+    "ai_tools": "AI-verktyg",
     "summarize": "Sammanfatta anteckningsbok",
     "delete": "Ta bort anteckningsbok",
     "delete_confirm": "Är du säker på att du vill permanent ta bort \"{{ name }}\"? Denna åtgärd kan inte ångras.",
