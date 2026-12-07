@@ -47,11 +47,12 @@ export enum InboxTabList {
 // The inbox panel is only ~260-300px wide, so the icon sits above the label and the three tabs share
 // the row equally. A tab never shrinks below its longest word (min-content), so a label wraps between
 // words but is never split or pushed over a neighbour; the row only scrolls if even that cannot fit.
+// Content is top-aligned so the icons line up whether or not a neighbour's label wraps.
 const tabSx = (selectedUsesBodyBg: boolean): SxProps => ({
   flex: '1 1 0%',
   minWidth: 'min-content',
   minHeight: '48px',
-  padding: '4px',
+  padding: '8px 4px 4px',
   borderTopLeftRadius: '12px',
   borderTopRightRadius: '12px',
   borderBottomLeftRadius: 0,
@@ -71,10 +72,10 @@ const tabSx = (selectedUsesBodyBg: boolean): SxProps => ({
   display: 'flex',
   flexDirection: 'column',
   alignItems: 'center',
-  justifyContent: 'center',
+  justifyContent: 'flex-start',
   gap: 0.5,
   fontWeight: '400',
-  fontSize: '16px',
+  fontSize: 'sm',
   lineHeight: 1.2,
   textAlign: 'center',
 });

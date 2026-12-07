@@ -72,6 +72,7 @@ describe('InboxTabs', () => {
       renderTabs();
       const style = getComputedStyle(screen.getByTestId(testId));
       expect(style.flexDirection).toBe('column');
+      expect(style.justifyContent).toBe('flex-start');
       expect(style.flexGrow).toBe('1');
       expect(style.flexShrink).toBe('1');
       expect(style.flexBasis).toBe('0%');
