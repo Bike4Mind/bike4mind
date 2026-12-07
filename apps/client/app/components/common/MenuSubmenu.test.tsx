@@ -18,6 +18,9 @@ function Harness({ onPick }: { onPick: (format: string) => void }) {
       <MenuButton data-testid="menu-btn">Options</MenuButton>
       <Menu data-testid="menu" onBlur={keepMenuOpenForSubmenu}>
         <MenuItem data-testid="rename">Rename</MenuItem>
+        <MenuSubmenu label="Move to" testId="move" onCloseMenu={() => setOpen(false)}>
+          <MenuItem data-testid="move-opti">Opti</MenuItem>
+        </MenuSubmenu>
         <MenuSubmenu label="Export" testId="export" onCloseMenu={() => setOpen(false)}>
           <MenuItem data-testid="export-word" onClick={() => onPick('word')}>
             Word
@@ -61,6 +64,17 @@ describe('MenuSubmenu', () => {
     fireEvent.mouseLeave(screen.getByTestId('export-trigger'));
     await waitFor(() => expect(screen.queryByTestId('export-panel')).not.toBeInTheDocument());
     expect(screen.getByTestId('menu')).toBeInTheDocument();
+  });
+
+  it('keeps one panel open while the pointer slides from row to row', () => {
+    renderOpenMenu();
+
+    fireEvent.mouseEnter(screen.getByTestId('move-trigger'));
+    fireEvent.mouseLeave(screen.getByTestId('move-trigger'));
+    fireEvent.mouseEnter(screen.getByTestId('export-trigger'));
+
+    expect(screen.queryByTestId('move-panel')).not.toBeInTheDocument();
+    expect(screen.getByTestId('export-panel')).toBeInTheDocument();
   });
 
   it('opens on click without closing the parent menu', () => {

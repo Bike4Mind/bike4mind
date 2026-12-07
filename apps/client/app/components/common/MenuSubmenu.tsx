@@ -25,6 +25,10 @@ const HOVER_CLOSE_DELAY_MS = 150;
 // Joy menus read this flag to skip their default handling (closing on blur, on Escape, on a click).
 type MuiPreventable = { defaultMuiPrevented?: boolean };
 
+// Closes the submenu that is open now, if any. Only one is open at a time: sliding the pointer
+// down the rows would otherwise leave the last row's panel up (for its hover delay) over the new one.
+let closeOpenSubmenu: (() => void) | null = null;
+
 const isInSubmenuPanel = (node: EventTarget | null): boolean =>
   node instanceof Element && node.closest(`[${PANEL_ATTR}]`) !== null;
 
@@ -69,8 +73,25 @@ const MenuSubmenu: FC<{
   }, [cancelClose]);
   useEffect(() => cancelClose, [cancelClose]);
 
+  const closeNow = useCallback(() => {
+    cancelClose();
+    setOpen(false);
+  }, [cancelClose]);
+  useEffect(() => {
+    if (open) return;
+    if (closeOpenSubmenu === closeNow) closeOpenSubmenu = null;
+  }, [open, closeNow]);
+  useEffect(
+    () => () => {
+      if (closeOpenSubmenu === closeNow) closeOpenSubmenu = null;
+    },
+    [closeNow]
+  );
+
   const openPanel = (withFocus: boolean) => {
     if (disabled) return;
+    if (closeOpenSubmenu !== closeNow) closeOpenSubmenu?.();
+    closeOpenSubmenu = closeNow;
     cancelClose();
     setFocusFirstOnOpen(withFocus);
     setOpen(true);
