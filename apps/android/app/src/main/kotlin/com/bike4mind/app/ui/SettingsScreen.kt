@@ -263,9 +263,17 @@ private fun CreditsRow(state: CreditsState, onRetry: () -> Unit) {
     val balance = state.balance
     val error = state.error.takeIf { balance == null }
     ListItem(
-        headlineContent = { Text(stringResource(R.string.settings_credits)) },
-        supportingContent = {
-            LiveRegionText(error?.let { accountErrorText(it) }, LiveRegionMode.Assertive, color = MaterialTheme.colorScheme.error)
+        // The live region sits under the headline, not in supportingContent, so a loaded balance keeps a one-line row.
+        headlineContent = {
+            Column {
+                Text(stringResource(R.string.settings_credits))
+                LiveRegionText(
+                    error?.let { accountErrorText(it) },
+                    LiveRegionMode.Assertive,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         },
         trailingContent = {
             when {
