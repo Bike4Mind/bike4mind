@@ -9,7 +9,7 @@ import { User, mongoose, userRepository } from '@bike4mind/database';
 import { findOwnedOrganizations } from '@server/users/accountDeletion';
 import { SubjectErasurePlan } from '@bike4mind/server-utils/dataSubject/subjectErasurePlan';
 import { resolveAccountDataSubject } from '@bike4mind/server-utils/dataSubject/accountSubject';
-import { assertEveryModelClassified, type DataSubject } from '@bike4mind/server-utils/dataSubject/subjectMatcher';
+import { assertEveryModelClassified } from '@bike4mind/server-utils/dataSubject/subjectMatcher';
 
 type AdminActor = Parameters<typeof assertCanActOnAdminTarget>[0];
 
@@ -47,12 +47,7 @@ export async function previewAdminErasure(user: {
   email?: string | null;
   previousEmails?: readonly string[];
 }): Promise<AdminErasurePreview> {
-  return previewSubjectErasure(await resolveAccountDataSubject(user));
-}
-
-/** The dry run for any subject, including a requester without an account (`emailOnlyDataSubject`). */
-export async function previewSubjectErasure(subject: DataSubject): Promise<AdminErasurePreview> {
   assertEveryModelClassified(mongoose.modelNames());
-  const collections = await new SubjectErasurePlan(subject).collections();
+  const collections = await new SubjectErasurePlan(await resolveAccountDataSubject(user)).collections();
   return { generatedAt: new Date().toISOString(), collections };
 }
