@@ -3,6 +3,7 @@ import { Conversation } from '@elevenlabs/client';
 import type { Mode } from '@elevenlabs/client';
 import { api } from '@client/app/contexts/ApiContext';
 import axios from 'axios';
+import { createInstantInterrupt } from './instantInterrupt';
 import { createVoiceLatencyTracker, type VoiceLatencyTracker } from './voiceLatency';
 
 export interface ConversationalClientBootstrap {
@@ -410,6 +411,7 @@ async function establishConnection(
   const agentOverride = systemPromptOverride ? { agent: { prompt: { prompt: systemPromptOverride } } } : undefined;
   const overrides = ttsOverride || agentOverride ? { ...ttsOverride, ...agentOverride } : undefined;
 
+  const instantInterrupt = createInstantInterrupt();
   try {
     const conv = await Conversation.startSession({
       signedUrl: bootstrap.clientBootstrap.signedUrl,
@@ -456,6 +458,10 @@ async function establishConnection(
         if (isStale()) return;
         set({ errorMessage: message });
       },
+      onAudio: audio => {
+        if (isStale()) return;
+        instantInterrupt.onAudio(audio);
+      },
       onModeChange: ({ mode: m }) => {
         if (isStale()) return;
         latency?.modeChanged(m);
@@ -473,6 +479,7 @@ async function establishConnection(
       return;
     }
     conversation = conv;
+    instantInterrupt.install(conv);
     latency?.connected(conv.getId?.());
     if (get().isMuted) conv.setMicMuted(true);
   } catch (err) {
