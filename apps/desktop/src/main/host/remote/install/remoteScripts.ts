@@ -340,11 +340,13 @@ ${activation(input)}phase installed
 
 /**
  * Prunes every version but V and any running daemon's, for after an update has activated V and
- * stopped the old daemon (activation kept that daemon's version while it ran). Prunes nothing when V is
- * not installed, so a wrong `version` cannot leave the launcher without a build.
+ * stopped the old daemon (activation kept that daemon's version while it ran). Prunes only while
+ * the current launcher still successfully reports V: a delayed cleanup must not remove a newer build.
  */
 export function pruneScript(input: PruneScriptInput): string {
-  return `${lockedHead(input, { recreate: false })}if [ -d "$H/versions/$V" ]; then
+  return `${lockedHead(input, { recreate: false })}if [ -d "$H/versions/$V" ] &&
+  active=$("$H/bin/b4m-host" version </dev/null 2>/dev/null) &&
+  [ "$active" = "$V" ]; then
 ${pruneFragment()}fi
 phase installed
 `;

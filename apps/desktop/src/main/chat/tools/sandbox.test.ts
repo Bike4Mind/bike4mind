@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { sandboxedHome } from '../../../../vitest.tempRoot';
+import { redirectTmpdir, sandboxedHome } from '../../../../vitest.tempRoot';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildProfile, gitDirectories, protectionFor, sandboxAvailable, sandboxCommand, secretPaths } from './sandbox';
 
@@ -306,6 +306,23 @@ describe('gitDirectories', () => {
   });
 
   describe.skipIf(!sandboxAvailable())('under sandbox-exec', () => {
+    async function withShortSocketTempRoot(action: () => Promise<void>): Promise<void> {
+      const previous = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP };
+      const directory = mkdtempSync('/private/tmp/b4m-ipc-');
+      try {
+        // Profile construction and both subprocesses must see the same isolated temp root.
+        redirectTmpdir(directory);
+        await action();
+      } finally {
+        for (const name of ['TMPDIR', 'TEMP', 'TMP'] as const) {
+          const value = previous[name];
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+
     async function run(command: string, roots: string[], cwd: string): Promise<{ ok: boolean; output: string }> {
       const sandboxed = await sandboxCommand(command, roots, []);
       try {
@@ -441,20 +458,22 @@ describe('gitDirectories', () => {
     });
 
     it('runs a tsx-style IPC pipe in the shared temp folder: listen, then connect from a child', async () => {
-      // A file rather than `node -e`, so bash does not expand the template literal.
-      writeFileSync(
-        join(worktree, 'pipe.js'),
-        [
-          "const net = require('net'), os = require('os'), path = require('path'), fs = require('fs');",
-          "const dir = path.join(os.tmpdir(), 'tsx-' + os.userInfo().uid);",
-          'fs.mkdirSync(dir, { recursive: true });',
-          "const pipe = path.join(dir, process.pid + '.pipe');",
-          'fs.rmSync(pipe, { force: true });',
-          'const server = net.createServer(c => c.on("data", d => { console.log(String(d)); server.close(); fs.rmSync(pipe, { force: true }); }));',
-          "server.listen(pipe, () => require('child_process').spawn(process.execPath, ['-e', `require('net').connect(${JSON.stringify(pipe)}).end('relayed')`], { stdio: 'inherit' }));",
-        ].join('\n')
-      );
-      expect(await run('node pipe.js', [worktree], worktree)).toMatchObject({ ok: true, output: 'relayed\n' });
+      await withShortSocketTempRoot(async () => {
+        // A file rather than `node -e`, so bash does not expand the template literal.
+        writeFileSync(
+          join(worktree, 'pipe.js'),
+          [
+            "const net = require('net'), os = require('os'), path = require('path'), fs = require('fs');",
+            "const dir = path.join(os.tmpdir(), 'tsx-' + os.userInfo().uid);",
+            'fs.mkdirSync(dir, { recursive: true });',
+            "const pipe = path.join(dir, process.pid + '.pipe');",
+            'fs.rmSync(pipe, { force: true });',
+            'const server = net.createServer(c => c.on("data", d => { console.log(String(d)); server.close(); fs.rmSync(pipe, { force: true }); }));',
+            "server.listen(pipe, () => require('child_process').spawn(process.execPath, ['-e', `require('net').connect(${JSON.stringify(pipe)}).end('relayed')`], { stdio: 'inherit' }));",
+          ].join('\n')
+        );
+        expect(await run('node pipe.js', [worktree], worktree)).toMatchObject({ ok: true, output: 'relayed\n' });
+      });
     });
 
     it("binds mongod's default socket in /tmp but cannot connect to one it did not make", async () => {
@@ -484,12 +503,28 @@ describe('gitDirectories', () => {
     });
 
     it('still cannot bind other sockets in the shared temp folders', async () => {
-      const result = await run(
-        `node -e "require('net').createServer().listen(require('path').join(require('os').tmpdir(),'other-${process.pid}.sock')).on('error',e=>{console.log(e.code);process.exit(1)})"`,
-        [worktree],
-        worktree
-      );
-      expect(result).toMatchObject({ ok: false, output: 'EPERM\n' });
+      await withShortSocketTempRoot(async () => {
+        const path = join(tmpdir(), `other-${process.pid}.sock`);
+        // Prove this exact address is valid without the sandbox before asserting a policy denial.
+        const control = createServer();
+        await new Promise<void>((resolve, reject) => {
+          control.once('error', reject);
+          control.listen(path, () => {
+            control.close(error => {
+              control.removeListener('error', reject);
+              if (error) reject(error);
+              else resolve();
+            });
+          });
+        });
+        rmSync(path, { force: true });
+        const result = await run(
+          `node -e "require('net').createServer().listen(require('path').join(require('os').tmpdir(),'other-${process.pid}.sock')).on('error',e=>{console.log(e.code);process.exit(1)})"`,
+          [worktree],
+          worktree
+        );
+        expect(result).toMatchObject({ ok: false, output: 'EPERM\n' });
+      });
     });
 
     it('cannot open an app', async () => {

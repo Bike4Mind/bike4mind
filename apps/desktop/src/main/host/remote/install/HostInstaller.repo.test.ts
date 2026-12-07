@@ -358,6 +358,58 @@ describe('HostInstaller.install', () => {
     expect(installedVersions()).toEqual(['1.0.0', '2.0.0']);
   });
 
+  it('keeps a newer active build when an older cleanup resumes after the old daemon stopped', async () => {
+    const delayedPruner = installer();
+    const newerInstaller = installer();
+    await installFresh(delayedPruner, artifact('1.0.0'));
+    const hostLock = join(hostDirectory(), 'host.lock');
+    writeFileSync(hostLock, JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 }));
+    const olderProbe = await delayedPruner.probe('test-host');
+
+    await newerInstaller.install('test-host', artifact('2.0.0'), olderProbe, undefined, { activate: false });
+    await newerInstaller.activate('test-host', '2.0.0', olderProbe);
+    expect(installedVersions()).toEqual(['1.0.0', '2.0.0']);
+    expect(runLauncher('version')).toMatchObject({ status: 0, stdout: '2.0.0\n' });
+    // The daemon stop has completed; the newer reconnect has not started its replacement yet.
+    rmSync(hostLock, { force: true });
+
+    await delayedPruner.pruneVersions('test-host', '1.0.0', olderProbe);
+
+    expect(installedVersions()).toEqual(['1.0.0', '2.0.0']);
+    expect(runLauncher('version')).toMatchObject({ status: 0, stdout: '2.0.0\n' });
+    expect(lockHeld()).toBe(false);
+    // The same current-version cleanup still removes the old build once it is safe.
+    await newerInstaller.pruneVersions('test-host', '2.0.0', olderProbe);
+    expect(installedVersions()).toEqual(['2.0.0']);
+    expect(runLauncher('version')).toMatchObject({ status: 0, stdout: '2.0.0\n' });
+  });
+
+  it.each(['missing', 'failed-with-matching-output', 'unexpected-version'] as const)(
+    'prunes nothing when the current launcher is %s',
+    async mode => {
+      const target = installer();
+      await installFresh(target, artifact('1.0.0'));
+      const hostLock = join(hostDirectory(), 'host.lock');
+      writeFileSync(hostLock, JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 }));
+      const probe = await target.probe('test-host');
+      await target.install('test-host', artifact('2.0.0'), probe);
+      rmSync(hostLock, { force: true });
+      if (mode === 'missing') rmSync(launcher());
+      else
+        writeExecutable(
+          launcher(),
+          mode === 'failed-with-matching-output'
+            ? '#!/bin/sh\nprintf "2.0.0\\n"\nexit 1\n'
+            : '#!/bin/sh\nprintf "unknown\\n"\n'
+        );
+
+      await target.pruneVersions('test-host', '2.0.0', probe);
+
+      expect(installedVersions()).toEqual(['1.0.0', '2.0.0']);
+      expect(lockHeld()).toBe(false);
+    }
+  );
+
   it('pruneVersions removes nothing when the version to keep is not installed', async () => {
     const target = installer();
     await installFresh(target, artifact('1.0.0'));
