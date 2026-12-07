@@ -181,6 +181,11 @@ describe('createS3Publisher', () => {
     ['an empty segment', { kind: 'incident', key: 'incidents//abcdefghij.json', data: {} }],
     ['a key of the wrong kind', { kind: 'summary', key: 'uptime.json', data: {} }],
     ['an unpublished prefix', { kind: 'archive', key: 'pages/incidents/abcdefghij.html', data: {} }],
+    ['a product feed traversal', { kind: 'ecosystemFeedAtom', key: 'ecosystem/products/../x.atom', data: '<feed/>' }],
+    [
+      'a product feed of the wrong format',
+      { kind: 'ecosystemFeedRss', key: 'ecosystem/products/x.atom', data: '<rss/>' },
+    ],
   ])('refuses %s before writing anything', async (_label, file) => {
     const files = batch();
     await expect(
@@ -189,15 +194,37 @@ describe('createS3Publisher', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it.each(['../summary.json', '/summary.json', 'incidents//abcdefghij.json', 'breakglass.json', ''])(
-    'refuses to delete %j',
-    async key => {
-      await expect(publisher().publish({ files: [], deleteKeys: [key] }, ctxOf())).rejects.toThrow(
-        'outside the published set'
-      );
-      expect(send).not.toHaveBeenCalled();
-    }
-  );
+  it.each([
+    '../summary.json',
+    '/summary.json',
+    'incidents//abcdefghij.json',
+    'breakglass.json',
+    'ecosystem/products/../x.atom',
+    'ecosystem/products/x.xml',
+    '',
+  ])('refuses to delete %j', async key => {
+    await expect(publisher().publish({ files: [], deleteKeys: [key] }, ctxOf())).rejects.toThrow(
+      'outside the published set'
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('writes and deletes product feeds with their feed content type', async () => {
+    await publisher().publish(
+      {
+        files: [{ kind: 'ecosystemFeedAtom', key: 'ecosystem/products/example-app.atom', data: '<feed/>' }],
+        deleteKeys: ['ecosystem/products/old-app.rss'],
+      },
+      ctxOf()
+    );
+    const put = sent.find(item => item.name === 'PutObjectCommand');
+    expect(put?.input).toMatchObject({
+      Key: `${PREFIX}ecosystem/products/example-app.atom`,
+      ContentType: 'application/atom+xml; charset=utf-8',
+      CacheControl: expect.stringMatching(/^public, max-age=60/),
+    });
+    expect(keys('DeleteObjectCommand')).toEqual([`${PREFIX}ecosystem/products/old-app.rss`]);
+  });
 
   it('logs the key and the error class only, then rethrows', async () => {
     class SlowDown extends Error {

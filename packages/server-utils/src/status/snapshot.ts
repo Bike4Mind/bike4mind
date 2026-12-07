@@ -35,12 +35,21 @@ import type { StatusProbe } from './registry';
 import { toUptimeComponentInput } from './rollup';
 import { shiftDay, utcDayKey } from './uptime';
 import { buildStatusJson } from './statusJson';
-import { buildAtomFeed, buildFeedInput, buildRssFeed, feedIncidentIds } from './feeds';
+import {
+  buildAtomFeed,
+  buildFeedInput,
+  buildProductFeedInput,
+  buildRssFeed,
+  feedIncidentIds,
+  feedIncidentIdsFor,
+} from './feeds';
 import {
   archiveFileKey,
   incidentFileKey,
   isEcosystemKind,
-  isFeedKind,
+  isS3OnlyKind,
+  productFeedKey,
+  type ProductFeedFormat,
   type PublicFile,
   type PublishBatch,
   type StatusPublisher,
@@ -309,6 +318,38 @@ function feedFiles(projected: ProjectedSnapshot, page: StatusPageConfig): Public
   ];
 }
 
+/**
+ * Each written product's feeds, built only on a full run, which loads every incident in the index; a product
+ * published between full runs gets its feeds at the next one (FULL_PUBLISH_INTERVAL_MS at most).
+ */
+export function productFeedFiles(
+  ecosystemFiles: readonly PublicFile[],
+  projected: ProjectedSnapshot,
+  page: StatusPageConfig
+): PublicFile[] {
+  const siteUrl = page.statusPageUrl.replace(/\/+$/, '');
+  return ecosystemFiles.flatMap<PublicFile>(file => {
+    if (file.kind !== 'ecosystemProduct') return [];
+    const { slug, dependsOn } = file.data.product;
+    const details = feedIncidentIdsFor(projected.incidentsIndex, dependsOn).flatMap(
+      id => projected.incidentFiles[id] ?? []
+    );
+    const input = (format: ProductFeedFormat) =>
+      buildProductFeedInput(
+        file.data,
+        projected.summary,
+        projected.incidentsIndex,
+        details,
+        siteUrl,
+        `${siteUrl}/data/v1/${productFeedKey(slug, format)}`
+      );
+    return [
+      { kind: 'ecosystemFeedAtom', key: productFeedKey(slug, 'atom'), data: buildAtomFeed(input('atom')) },
+      { kind: 'ecosystemFeedRss', key: productFeedKey(slug, 'rss'), data: buildRssFeed(input('rss')) },
+    ];
+  });
+}
+
 /** Files in write order: per-incident objects, archives, index, feeds, uptime, then the summary and status last. */
 export function buildSnapshot(
   input: ProjectionInput,
@@ -347,7 +388,7 @@ export function buildSnapshot(
     ...dropped.map(drop => `dropped_${drop.file}:${drop.ref}:${drop.reason}`),
   ];
   for (const file of files) {
-    if (file.kind === 'summary' || isEcosystemKind(file.kind) || isFeedKind(file.kind)) continue;
+    if (file.kind === 'summary' || isEcosystemKind(file.kind) || isS3OnlyKind(file.kind)) continue;
     if (!checkFileSize(SIZE_KEY[file.kind], JSON.stringify(file.data)).withinCap)
       warnings.push(`${file.kind}_over_cap`);
   }
@@ -533,8 +574,10 @@ export async function publishSnapshotInLease(
     );
     if (staged.matchedCount !== 1) throw new Error('The status publish sequence changed before deletion staging');
   }
+  const productFeeds =
+    full && ecosystem.kind === 'ready' ? productFeedFiles(ecosystem.files, built.projected, runtime.page) : [];
   const batch: PublishBatch = {
-    files: [...ecosystem.files, ...built.batch.files],
+    files: [...ecosystem.files, ...productFeeds, ...built.batch.files],
     deleteKeys: [...new Set([...ecosystemDeletes, ...built.batch.deleteKeys])],
   };
   const warnings = [...built.warnings, ...ecosystem.warnings];

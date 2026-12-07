@@ -23,15 +23,32 @@ export type PublicFile =
   | { kind: 'ecosystemIndex'; key: string; data: PublicEcosystemIndex }
   | { kind: 'ecosystemProduct'; key: string; data: PublicEcosystemProduct }
   | { kind: 'feedAtom'; key: 'feed.atom'; data: string }
-  | { kind: 'feedRss'; key: 'feed.rss'; data: string };
+  | { kind: 'feedRss'; key: 'feed.rss'; data: string }
+  | { kind: 'ecosystemFeedAtom'; key: string; data: string }
+  | { kind: 'ecosystemFeedRss'; key: string; data: string };
 
 export type PublishFileKind = PublicFile['kind'];
-export type FeedFileKind = Extract<PublishFileKind, 'feedAtom' | 'feedRss'>;
+export type FeedFileKind = Extract<PublishFileKind, 'feedAtom' | 'feedRss' | 'ecosystemFeedAtom' | 'ecosystemFeedRss'>;
 
-/** Feed files are XML built from the other files; only a status site serves them from the bucket. */
+/** Feed files are XML built from the other files. */
 export function isFeedKind(kind: PublishFileKind): kind is FeedFileKind {
-  return kind === 'feedAtom' || kind === 'feedRss';
+  return kind === 'feedAtom' || kind === 'feedRss' || kind === 'ecosystemFeedAtom' || kind === 'ecosystemFeedRss';
 }
+
+/**
+ * Kinds only a status site serves, from the bucket: the Mongo store and the preview never hold them,
+ * and the in-app routes build their own copies on read.
+ */
+export type S3OnlyFileKind = FeedFileKind;
+
+export function isS3OnlyKind(kind: PublishFileKind): kind is S3OnlyFileKind {
+  return isFeedKind(kind);
+}
+
+export type ProductFeedFormat = 'atom' | 'rss';
+
+export const productFeedKey = (slug: string, format: ProductFeedFormat): string =>
+  `ecosystem/products/${slug}.${format}`;
 
 export type EcosystemFileKind = Extract<PublishFileKind, 'ecosystemIndex' | 'ecosystemProduct'>;
 
@@ -96,7 +113,14 @@ export interface SerializedPublicFile {
 }
 
 /** Content-addressed kinds hash without `generatedAt`, so an unchanged file keeps its etag. */
-const CONTENT_ADDRESSED: ReadonlySet<PublishFileKind> = new Set(['incident', 'archive', 'feedAtom', 'feedRss']);
+const CONTENT_ADDRESSED: ReadonlySet<PublishFileKind> = new Set([
+  'incident',
+  'archive',
+  'feedAtom',
+  'feedRss',
+  'ecosystemFeedAtom',
+  'ecosystemFeedRss',
+]);
 
 export function isContentAddressed(kind: PublishFileKind): boolean {
   return CONTENT_ADDRESSED.has(kind);

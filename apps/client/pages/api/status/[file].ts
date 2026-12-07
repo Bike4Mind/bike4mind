@@ -18,6 +18,7 @@ import {
   ecosystemProductFile,
   parsePublicFile,
   type PublicFileKind,
+  type PublicEcosystemProduct,
   type PublicIncidentDetail,
   type PublicIncidentsIndex,
   type PublicSummary,
@@ -26,7 +27,14 @@ import { StatusSnapshot, adminSettingsRepository } from '@bike4mind/database';
 import { connectDB } from '@bike4mind/database/connect';
 import { Logger } from '@bike4mind/observability';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
-import { buildAtomFeed, buildFeedInput, buildRssFeed, feedIncidentIds } from '@bike4mind/server-utils/status/feeds';
+import {
+  buildAtomFeed,
+  buildFeedInput,
+  buildProductFeedInput,
+  buildRssFeed,
+  feedIncidentIds,
+  feedIncidentIdsFor,
+} from '@bike4mind/server-utils/status/feeds';
 import { statusSiteConfigured } from '@bike4mind/server-utils/status/config';
 import { Config } from '@bike4mind/server-utils/utils/config';
 
@@ -41,8 +49,11 @@ const MISS_TTL_MS = 5_000;
 const MAX_COPY_AGE_MS = STATUS_HARD_STALE_AFTER_SECONDS * 1000;
 
 type StoredKind = Exclude<PublicFileKind, 'breakglass' | 'external'> | 'ecosystemIndex' | 'ecosystemProduct';
+type FeedFormat = 'atom' | 'rss';
 export type Target =
-  { type: 'stored'; kind: StoredKind; key: string; fixed: boolean } | { type: 'feed'; format: 'atom' | 'rss' };
+  | { type: 'stored'; kind: StoredKind; key: string; fixed: boolean }
+  | { type: 'feed'; format: FeedFormat }
+  | { type: 'productFeed'; slug: string; format: FeedFormat };
 
 const SHORT = 'public, max-age=15, stale-if-error=86400';
 const MEDIUM = 'public, max-age=60, stale-if-error=86400';
@@ -81,7 +92,7 @@ function resolveTarget(name: string): Target | null {
   return null;
 }
 
-/** `index.json` or `products/<slug>.json` under /api/status/ecosystem/. */
+/** `index.json`, `products/<slug>.json` or a product feed, `products/<slug>.atom|rss`, under /api/status/ecosystem/. */
 export function resolveEcosystemTarget(segments: readonly string[]): Target | null {
   if (segments.length === 1 && segments[0] === 'index.json') {
     return { type: 'stored', kind: 'ecosystemIndex', key: ECOSYSTEM_INDEX_FILE, fixed: true };
@@ -89,6 +100,10 @@ export function resolveEcosystemTarget(segments: readonly string[]): Target | nu
   const product = segments.length === 2 && segments[0] === 'products' ? /^(.+)\.json$/.exec(segments[1]) : null;
   if (product && PUBLIC_SLUG_PATTERN.test(product[1])) {
     return { type: 'stored', kind: 'ecosystemProduct', key: ecosystemProductFile(product[1]), fixed: false };
+  }
+  const feed = segments.length === 2 && segments[0] === 'products' ? /^(.+)\.(atom|rss)$/.exec(segments[1]) : null;
+  if (feed && PUBLIC_SLUG_PATTERN.test(feed[1])) {
+    return { type: 'productFeed', slug: feed[1], format: feed[2] as FeedFormat };
   }
   return null;
 }
@@ -249,38 +264,58 @@ async function load(key: string, kind: StoredKind, fixed: boolean): Promise<Cach
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 
-async function loadFeed(format: 'atom' | 'rss'): Promise<{ body: string; type: string } | null> {
-  const type = format === 'atom' ? 'application/atom+xml; charset=utf-8' : 'application/rss+xml; charset=utf-8';
-  const memo = feedMemo.get(format);
+const FEED_TYPE: Record<FeedFormat, string> = {
+  atom: 'application/atom+xml; charset=utf-8',
+  rss: 'application/rss+xml; charset=utf-8',
+};
+
+/** The hub feed, or one product's feed when `slug` is set; null when an input file (or the product) is missing. */
+async function loadFeed(format: FeedFormat, slug?: string): Promise<{ body: string; type: string } | null> {
+  const memoKey = slug === undefined ? format : `${slug}:${format}`;
+  const memo = feedMemo.get(memoKey);
   if (memo && Date.now() - memo.builtAt < REFRESH_MS) return memo;
 
-  const [summaryFile, incidentsFile] = await Promise.all([
+  const [summaryFile, incidentsFile, productFile] = await Promise.all([
     load('summary.json', 'summary', true),
     load('incidents.json', 'incidents', true),
+    slug === undefined ? null : load(ecosystemProductFile(slug), 'ecosystemProduct', false),
   ]);
   if (!summaryFile?.body || !incidentsFile?.body) return null;
+  if (slug !== undefined && !productFile?.body) return null;
   const summary = JSON.parse(summaryFile.body) as PublicSummary;
   const index = JSON.parse(incidentsFile.body) as PublicIncidentsIndex;
-  const loaded = await Promise.all(
-    feedIncidentIds(index).map(id => load(`incidents/${id}.json`, 'incident', false).catch(() => null))
-  );
+  const product = productFile?.body ? (JSON.parse(productFile.body) as PublicEcosystemProduct) : null;
+  const ids = product ? feedIncidentIdsFor(index, product.product.dependsOn) : feedIncidentIds(index);
+  const loaded = await Promise.all(ids.map(id => load(`incidents/${id}.json`, 'incident', false).catch(() => null)));
   const present = loaded.filter((file): file is Cached => file?.body != null);
 
-  const sig = [summaryFile.etag, incidentsFile.etag, ...present.map(file => file.etag)].join('|');
+  const sig = [summaryFile.etag, incidentsFile.etag, productFile?.etag ?? '', ...present.map(file => file.etag)].join(
+    '|'
+  );
   if (memo?.sig === sig) {
     memo.builtAt = Date.now();
     return memo;
   }
   const appUrl = summary.page.appUrl.replace(/\/+$/, '');
   const details = present.map(file => JSON.parse(file.body as string) as PublicIncidentDetail);
-  const input = buildFeedInput(summary, index, details, `${appUrl}/status`, `${appUrl}/api/status/feed.${format}`);
+  const siteUrl = `${appUrl}/status`;
+  const input = product
+    ? buildProductFeedInput(
+        product,
+        summary,
+        index,
+        details,
+        siteUrl,
+        `${appUrl}/api/status/ecosystem/products/${product.product.slug}.${format}`
+      )
+    : buildFeedInput(summary, index, details, siteUrl, `${appUrl}/api/status/feed.${format}`);
   const built = {
     builtAt: Date.now(),
     sig,
-    type,
+    type: FEED_TYPE[format],
     body: format === 'atom' ? buildAtomFeed(input) : buildRssFeed(input),
   };
-  feedMemo.set(format, built);
+  feedMemo.set(memoKey, built);
   return built;
 }
 
@@ -325,7 +360,7 @@ export async function serveStatusTarget(req: NextApiRequest, res: NextApiRespons
               cache: CACHE_CONTROL[target.kind],
             };
     } else {
-      const feed = await loadFeed(target.format);
+      const feed = await loadFeed(target.format, target.type === 'productFeed' ? target.slug : undefined);
       served = feed && { body: feed.body, type: feed.type, etag: `"${sha(feed.body)}"`, cache: CACHE_CONTROL.feed };
     }
   } catch {

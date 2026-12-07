@@ -133,12 +133,19 @@ export async function staleProductKeys(written: readonly PublicFile[]): Promise<
   const stored = await StatusSnapshot.find({ key: { $regex: `^${PRODUCT_FILE_PREFIX}` } })
     .select('key')
     .lean<{ key: string }[]>();
-  return stored.map(doc => doc.key).filter(key => !keep.has(key));
+  // Feeds live only in the bucket, so they are found through the product file they were built beside.
+  return stored
+    .map(doc => doc.key)
+    .filter(key => !keep.has(key))
+    .flatMap(key => [key, ...PRODUCT_FEED_EXTENSIONS.map(extension => key.replace(/\.json$/, `.${extension}`))]);
 }
 
-const EcosystemDeleteKeys = z.array(
-  z.string().regex(new RegExp(`^ecosystem/products/${PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '')}\\.json$`))
+const PRODUCT_FEED_EXTENSIONS = ['atom', 'rss'] as const;
+const PRODUCT_KEY = new RegExp(
+  `^(ecosystem/products/${PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '')})\\.(json|atom|rss)$`
 );
+
+const EcosystemDeleteKeys = z.array(z.string().regex(PRODUCT_KEY));
 
 /** Current product writes cancel old deletion intent before any publisher receives the batch. */
 export function planEcosystemDeletes(input: {
@@ -146,7 +153,9 @@ export function planEcosystemDeletes(input: {
   staleKeys: readonly string[];
   files: readonly PublicFile[];
 }): string[] {
-  const active = new Set(input.files.filter(file => file.kind === 'ecosystemProduct').map(file => file.key));
+  // A written product file cancels pending deletes of its feeds too, whether or not this run rebuilt them.
+  const stem = (key: string) => PRODUCT_KEY.exec(key)?.[1];
+  const active = new Set(input.files.filter(file => file.kind === 'ecosystemProduct').map(file => stem(file.key)));
   const keys = EcosystemDeleteKeys.parse([...input.pendingKeys, ...input.staleKeys]);
-  return [...new Set(keys)].filter(key => !active.has(key)).sort();
+  return [...new Set(keys)].filter(key => !active.has(stem(key))).sort();
 }

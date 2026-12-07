@@ -145,6 +145,15 @@ describe('planEcosystemDeletes', () => {
     expect(staleKeys).toEqual([key('renamed-app'), key('old-app')]);
   });
 
+  it('plans feed deletes beside product deletes and cancels them for a product still written', () => {
+    const feed = (slug: string, extension: string) => `ecosystem/products/${slug}.${extension}`;
+    const pendingKeys = [feed('old-app', 'atom'), feed('active-app', 'atom'), feed('active-app', 'rss')];
+    expect(planEcosystemDeletes({ pendingKeys, staleKeys: [feed('old-app', 'rss')], files: activeFiles() })).toEqual([
+      feed('old-app', 'atom'),
+      feed('old-app', 'rss'),
+    ]);
+  });
+
   it('accepts empty legacy intent and an empty valid active set', () => {
     expect(planEcosystemDeletes({ pendingKeys: [], staleKeys: [], files: [] })).toEqual([]);
     expect(planEcosystemDeletes({ pendingKeys: [key('old-app')], staleKeys: [], files: [] })).toEqual([key('old-app')]);
@@ -156,6 +165,8 @@ describe('planEcosystemDeletes', () => {
     'ecosystem/index.json',
     'ecosystem/products/../old-app.json',
     'ecosystem/products/old-app.json?query=1',
+    'ecosystem/products/old-app.xml',
+    'ecosystem/products/../old-app.atom',
     '',
   ])('refuses out-of-contract pending or stale key %j', invalid => {
     expect(() => planEcosystemDeletes({ pendingKeys: [invalid], staleKeys: [], files: activeFiles() })).toThrow();

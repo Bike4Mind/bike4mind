@@ -1,5 +1,6 @@
 /**
- * GET /api/status/ecosystem/index.json and /api/status/ecosystem/products/<slug>.json - the public
+ * GET /api/status/ecosystem/index.json, /api/status/ecosystem/products/<slug>.json and the product feeds
+ * (products/<slug>.atom, products/<slug>.rss) - the public
  * ecosystem files for a deployment with no status site. Same caching, gating and read-only rules as
  * /api/status/<file>; the hub's own files never read these.
  */

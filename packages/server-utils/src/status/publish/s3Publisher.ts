@@ -30,6 +30,8 @@ export const CONTENT_TYPE: Record<PublicFileKind, string> = {
   ecosystemProduct: JSON_CONTENT_TYPE,
   feedAtom: 'application/atom+xml; charset=utf-8',
   feedRss: 'application/rss+xml; charset=utf-8',
+  ecosystemFeedAtom: 'application/atom+xml; charset=utf-8',
+  ecosystemFeedRss: 'application/rss+xml; charset=utf-8',
 };
 
 export const CACHE_CONTROL: Record<PublicFileKind, string> = {
@@ -43,6 +45,8 @@ export const CACHE_CONTROL: Record<PublicFileKind, string> = {
   ecosystemProduct: `public, max-age=60, ${STALE_IF_ERROR}`,
   feedAtom: `public, max-age=60, ${STALE_IF_ERROR}`,
   feedRss: `public, max-age=60, ${STALE_IF_ERROR}`,
+  ecosystemFeedAtom: `public, max-age=60, ${STALE_IF_ERROR}`,
+  ecosystemFeedRss: `public, max-age=60, ${STALE_IF_ERROR}`,
 };
 
 /** Lower writes first, so the summary and status files never point at objects not yet written. */
@@ -56,10 +60,15 @@ const WRITE_RANK: Record<PublicFileKind, number> = {
   // Feed entries link to incident pages, which read the per-incident files written above.
   feedAtom: 3,
   feedRss: 3,
+  ecosystemFeedAtom: 3,
+  ecosystemFeedRss: 3,
   uptime: 4,
   summary: 5,
   statusJson: 6,
 };
+
+const productKeyPattern = (extension: string) =>
+  new RegExp(`^ecosystem/products/${PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '')}\\.${extension}$`);
 
 const KEY_PATTERN: Record<PublicFileKind, RegExp> = {
   summary: /^summary\.json$/,
@@ -69,9 +78,11 @@ const KEY_PATTERN: Record<PublicFileKind, RegExp> = {
   archive: /^archive\/\d{4}\.json$/,
   uptime: /^uptime\.json$/,
   ecosystemIndex: /^ecosystem\/index\.json$/,
-  ecosystemProduct: new RegExp(`^ecosystem/products/${PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '')}\\.json$`),
+  ecosystemProduct: productKeyPattern('json'),
   feedAtom: /^feed\.atom$/,
   feedRss: /^feed\.rss$/,
+  ecosystemFeedAtom: productKeyPattern('atom'),
+  ecosystemFeedRss: productKeyPattern('rss'),
 };
 
 export class PublishKeyRefusedError extends Error {
@@ -84,7 +95,13 @@ export class PublishKeyRefusedError extends Error {
 const isSafeKey = (key: string): boolean =>
   key.length > 0 && !key.startsWith('/') && key.split('/').every(part => part !== '' && part !== '.' && part !== '..');
 
-const DELETABLE: readonly PublicFileKind[] = ['incident', 'archive', 'ecosystemProduct'];
+const DELETABLE: readonly PublicFileKind[] = [
+  'incident',
+  'archive',
+  'ecosystemProduct',
+  'ecosystemFeedAtom',
+  'ecosystemFeedRss',
+];
 
 function assertKnownKey(kind: PublicFileKind | undefined, key: string): PublicFileKind {
   const kinds = kind ? [kind] : DELETABLE;
