@@ -14,6 +14,7 @@ import {
   fetchProfilePhoto,
   ProfilePhotoCache,
   profilePhotoCacheKey,
+  profilePhotoMimeType,
   resolveProfilePhotoUrl,
   type PhotoRecordFile,
 } from './profilePhoto';
@@ -778,6 +779,39 @@ describe('profilePhoto', () => {
 
     it('gives up on a key when the deployment advertises no CDN base', () => {
       expect(resolveProfilePhotoUrl(KEY, '')).toBeNull();
+    });
+  });
+
+  describe('profilePhotoMimeType', () => {
+    const JPEG = Buffer.from('ffd8ffe000104a464946', 'hex');
+    const NOT_AN_IMAGE = Buffer.from('<html>sign in</html>', 'utf8');
+
+    it('takes a declared image type the media protocol can serve', () => {
+      expect(profilePhotoMimeType('image/png', PNG)).toBe('image/png');
+    });
+
+    it('ignores parameters and case on a declared type', () => {
+      expect(profilePhotoMimeType('Image/PNG; charset=binary', PNG)).toBe('image/png');
+    });
+
+    it('refuses a declared type that is not an image, whatever the bytes are', () => {
+      expect(profilePhotoMimeType('text/html', PNG)).toBeNull();
+    });
+
+    it('refuses a declared image type the media protocol cannot serve', () => {
+      expect(profilePhotoMimeType('image/tiff', PNG)).toBeNull();
+    });
+
+    // A response with no content-type header at all reaches here as '', not as a missing value.
+    it.each(['', 'binary/octet-stream', 'application/octet-stream'])(
+      'types an untyped %s response by its image signature',
+      declared => {
+        expect(profilePhotoMimeType(declared, JPEG)).toBe('image/jpeg');
+      }
+    );
+
+    it('refuses an untyped response whose bytes carry no image signature', () => {
+      expect(profilePhotoMimeType('', NOT_AN_IMAGE)).toBeNull();
     });
   });
 

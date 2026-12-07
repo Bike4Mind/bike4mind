@@ -210,7 +210,12 @@ export async function fetchProfilePhoto(request: ProfilePhotoRequest): Promise<s
   try {
     const { bytes, contentType } = await new MediaApiClient(api).fetchGenerated(url);
     const mimeType = profilePhotoMimeType(contentType, bytes);
-    if (!mimeType) return null;
+    if (!mimeType) {
+      // Worth a line even though the user sees only initials: a silently refused type is what
+      // hid the untyped-legacy-upload case until someone probed the CDN by hand.
+      logger.warn(`AUTH: profile photo refused: ${contentType || 'no content type'}`);
+      return null;
+    }
     if (isCurrent && !isCurrent()) return null;
     return await cache.store(key, bytes, mimeType, isCurrent);
   } catch (err) {
