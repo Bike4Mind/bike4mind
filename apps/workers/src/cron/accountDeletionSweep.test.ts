@@ -28,7 +28,7 @@ vi.mock('@bike4mind/server-utils/users/accountDeletionNotice', () => ({
 vi.mock('sst', () => ({ Resource: { App: { stage: 'test' } } }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 'mongodb://host/%STAGE%' } }));
 
-import { handler, runAccountDeletionSweep } from './accountDeletionSweep';
+import { assertAccountDeletionSweepSucceeded, handler, runAccountDeletionSweep } from './accountDeletionSweep';
 
 const NOW = new Date('2026-11-04T05:00:00.000Z');
 const NO_NOTICES = { sent: 0, failed: 0, abandoned: 0 };
@@ -60,6 +60,7 @@ describe('runAccountDeletionSweep', () => {
       not_due: 0,
       not_found: 0,
       busy: 0,
+      awaiting_moderation: 0,
       failed: 0,
       overdue: 0,
       notices: NO_NOTICES,
@@ -81,6 +82,7 @@ describe('runAccountDeletionSweep', () => {
       not_due: 1,
       not_found: 1,
       busy: 0,
+      awaiting_moderation: 0,
       failed: 0,
       overdue: 0,
       notices: NO_NOTICES,
@@ -95,10 +97,20 @@ describe('runAccountDeletionSweep', () => {
       not_due: 0,
       not_found: 0,
       busy: 1,
+      awaiting_moderation: 0,
       failed: 0,
       overdue: 0,
       notices: NO_NOTICES,
     });
+  });
+
+  it('counts an account still owning a file awaiting moderation as deferred, not failed', async () => {
+    h.completeAccountDeletion.mockResolvedValueOnce({ deleted: false, reason: 'awaiting_moderation' });
+
+    const result = await sweep();
+
+    expect(result).toMatchObject({ deleted: 2, awaiting_moderation: 1, failed: 0 });
+    expect(() => assertAccountDeletionSweepSucceeded(result)).not.toThrow();
   });
 
   it('keeps going past a failed account and reports it', async () => {
@@ -112,6 +124,7 @@ describe('runAccountDeletionSweep', () => {
       not_due: 0,
       not_found: 0,
       busy: 0,
+      awaiting_moderation: 0,
       failed: 1,
       overdue: 0,
       notices: NO_NOTICES,

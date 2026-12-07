@@ -19,11 +19,15 @@ import { systemAuditActor } from '../utils/adminAudit';
 import { sendPendingDeletionNotice } from './accountDeletionNotice';
 import { classifyOwnedOrganizations, deleteSoleOwnedOrganizations } from './ownedOrganizations';
 import { purgeAccountContent } from './purgeAccountContent';
-import { purgeAccountFiles } from './purgeAccountFiles';
+import { AccountPurgeAwaitingModerationError, purgeAccountFiles } from './purgeAccountFiles';
 
 type DeletionLogger = Pick<Logger, 'info' | 'warn' | 'error'>;
-/** `busy`: due, but another purge or a data export holds the account's lease; retry later. */
-export type AccountDeletionSkipReason = 'not_due' | 'not_found' | 'busy';
+/**
+ * `busy`: due, but another purge or a data export holds the account's lease; retry later.
+ * `awaiting_moderation`: the account still owns a file whose moderation verdict is due; a later run
+ * retries, and the overdue-request alarm (infra/alarms.ts accountDeletionDeadline) catches one stuck too long.
+ */
+export type AccountDeletionSkipReason = 'not_due' | 'not_found' | 'busy' | 'awaiting_moderation';
 export type AccountDeletionCompletion = { deleted: true } | { deleted: false; reason: AccountDeletionSkipReason };
 
 export type ErasureSubject = DataSubject;
@@ -232,6 +236,10 @@ export async function completeAccountDeletion(
       );
     } catch (releaseError) {
       logger.error(`Failed to release account deletion lease for user ${userId}: ${String(releaseError)}`);
+    }
+    if (error instanceof AccountPurgeAwaitingModerationError) {
+      logger.warn(`[AccountDeletion] Deferred user ${userId}: ${error.message}`);
+      return { deleted: false, reason: 'awaiting_moderation' };
     }
     throw error;
   }

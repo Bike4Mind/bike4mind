@@ -41,6 +41,42 @@ type PurgeOptions = { logger: Pick<Logger, 'info' | 'warn' | 'error'>; assertLea
 const BATCH_SIZE = 50;
 
 /**
+ * The account owns files whose moderation verdict is still due, so it must keep them (a verdict of
+ * 'blocked' retains the file) and the purge is retried by a later run. Every other file is already gone.
+ */
+export class AccountPurgeAwaitingModerationError extends Error {
+  constructor(readonly fileIds: readonly string[]) {
+    super(`Account purge is waiting for moderation of file(s) ${fileIds.join(', ')}`);
+    this.name = 'AccountPurgeAwaitingModerationError';
+  }
+}
+
+// SigV4 caps a presigned URL at 7 days, so a row older than that whose object is missing will
+// never receive its bytes, whatever lifetime its upload URL was signed with.
+const ABANDONED_UPLOAD_AGE_MS = 7 * 24 * 60 * 60_000;
+
+const isMissingObject = (error: unknown) =>
+  error instanceof Error && (error.name === 'NotFound' || error.name === 'NoSuchKey');
+
+/**
+ * A presigned upload whose bytes never arrived stays 'pending' forever: the moderation rescue sweep
+ * never selects it (apps/workers/src/s3/moderationRescueSweep.ts), so waiting on it would block the
+ * account's deletion for good. With no bytes there is nothing to moderate or retain.
+ */
+async function hasNothingToModerate(file: IFabFileDocument, now: number): Promise<boolean> {
+  if (!file.createdAt || now - new Date(file.createdAt).getTime() < ABANDONED_UPLOAD_AGE_MS) return false;
+  if ((file.versions ?? []).some(version => version.filePath && version.filePath !== file.filePath)) return false;
+  if (!file.filePath) return true;
+  try {
+    await getFilesStorage().getMetadata(file.filePath);
+    return false;
+  } catch (error) {
+    if (isMissingObject(error)) return true;
+    throw error;
+  }
+}
+
+/**
  * Preserve legacy org uploads which predate the organizationId ownership stamp. Also decides what
  * the data subject walks treat as a personal file (`dataSubject/subjectMatcher.ts`).
  */
@@ -195,6 +231,7 @@ async function purgeKnowledgeFiles(userId: string, options: PurgeOptions, cdn: C
     .setOptions({ includeDeleted: true })
     .select('_id');
   const personalWorkspaceIds = personalWorkspaces.map(workspace => String(workspace._id));
+  const awaitingModeration: string[] = [];
   let afterId: string | undefined;
   while (true) {
     await options.assertLease();
@@ -205,19 +242,24 @@ async function purgeKnowledgeFiles(userId: string, options: PurgeOptions, cdn: C
       .setOptions({ includeDeleted: true })
       .sort({ _id: 1 })
       .limit(BATCH_SIZE);
-    if (batch.length === 0) return;
+    if (batch.length === 0) break;
     for (const file of batch) {
       if (file.moderationStatus === 'blocked' || (await isOrganizationFile(file, userId))) {
         options.logger.info('Account purge retained organization or moderation-held file', { fileId: file.id });
         continue;
       }
       if (file.moderationStatus === 'pending') {
-        throw new Error(`Account purge is waiting for moderation of file ${file.id}`);
+        if (!(await hasNothingToModerate(file, Date.now()))) {
+          awaitingModeration.push(file.id);
+          continue;
+        }
+        options.logger.info('Account purge removing an upload whose bytes never arrived', { fileId: file.id });
       }
       await purgeFile(file, options, cdn);
     }
     afterId = batch[batch.length - 1].id;
   }
+  if (awaitingModeration.length > 0) throw new AccountPurgeAwaitingModerationError(awaitingModeration);
 }
 
 const storedFileSchema = z.object({ path: z.string().min(1) });
