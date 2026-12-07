@@ -8,9 +8,6 @@ import { CreditHolderType } from '@bike4mind/common';
 
 export const MCP_KEY_HELP = 'Create an MCP key under Profile > API Keys and send it as "Authorization: Bearer <key>".';
 
-/** Where the keyless tool-call guidance points; repoint once the MCP docs page exists. */
-export const MCP_KEY_DOCS_URL = 'https://docs.bike4mind.com/api/auth';
-
 export const CREDENTIAL_MESSAGES = {
   missing: `This endpoint needs an MCP key. ${MCP_KEY_HELP}`,
   inUrl: `Send the key in the Authorization header, never in the URL. ${MCP_KEY_HELP}`,
@@ -21,8 +18,7 @@ export const CREDENTIAL_MESSAGES = {
   refused: `This MCP key was refused. Check that the key and the account that owns it are active. ${MCP_KEY_HELP}`,
   keylessToolCall: (baseUrl: string) =>
     'This tool needs a Bike4Mind MCP key. Create one under Profile > API Keys, then add the server with it, ' +
-    `e.g. for Claude Code: claude mcp add --transport http bike4mind ${baseUrl}/mcp --header "Authorization: Bearer <your key>". ` +
-    `See ${MCP_KEY_DOCS_URL}`,
+    `e.g. for Claude Code: claude mcp add --transport http bike4mind ${baseUrl}/mcp --header "Authorization: Bearer <your key>".`,
 } as const;
 
 // Query names a client might put a key under. Refused rather than ignored, so a key in a URL is never accepted.

@@ -4,7 +4,6 @@ import {
   isKeylessMethod,
   isKeylessRequest,
   KEYLESS_INITIALIZE_REFUSED_CLIENTS,
-  MCP_KEY_DOCS_URL,
   refusesKeylessInitialize,
 } from './credential';
 
@@ -88,11 +87,10 @@ describe('refusesKeylessInitialize', () => {
 });
 
 describe('keyless tool-call guidance', () => {
-  it('gives the install line for the origin and the docs URL', () => {
+  it('gives the install line for the origin', () => {
     const text = CREDENTIAL_MESSAGES.keylessToolCall('https://app.example.com');
     expect(text).toContain(
       'claude mcp add --transport http bike4mind https://app.example.com/mcp --header "Authorization: Bearer <your key>"'
     );
-    expect(text).toContain(MCP_KEY_DOCS_URL);
   });
 });

@@ -57,7 +57,7 @@ const SERVER_INFO = { name: 'bike4mind', version: '1.0.0' };
 const FORWARDED_HEADERS = ['accept', 'content-type', 'mcp-protocol-version'];
 
 const TOOL_NAMES = new Set(ALL_TOOLS.map(t => t.name));
-const KEYLESS_TOOL_NAMES = new Set(ALL_TOOLS.filter(t => t.toolset === 'about').map(t => t.name));
+const KEYLESS_TOOL_NAMES = new Set(ALL_TOOLS.filter(t => t.toolset === 'about' && t.scope === null).map(t => t.name));
 
 type RpcMessage = { method?: unknown; id?: unknown; params?: { name?: unknown } };
 

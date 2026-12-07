@@ -35,10 +35,18 @@ const {
 }));
 
 vi.mock('@server/middlewares/checkBlockedIP', () => ({
-  checkBlockedIP: (options: unknown) => (_req: unknown, _res: unknown, next: () => void) => {
-    mockBlockedIP(options);
-    next();
-  },
+  checkBlockedIP:
+    (options: unknown) =>
+    (
+      req: { headers: Record<string, string> },
+      res: { status: (n: number) => { json: (b: unknown) => void } },
+      next: () => void
+    ) => {
+      mockBlockedIP(options);
+      if (req.headers['cloudfront-viewer-address']?.startsWith(BLOCKED_IP))
+        return res.status(403).json({ error: 'blocked' });
+      next();
+    },
 }));
 
 vi.mock('@server/middlewares/apiKeyAnomalyDetection', () => ({
@@ -132,17 +140,15 @@ vi.mock('@bike4mind/database', async orig => {
 });
 
 import { API_KEY_RATE_LIMIT_HEADER_NAMES, ApiKeyScope, CreditHolderType, MCP_API_KEY_SCOPES } from '@bike4mind/common';
-import {
-  CREDENTIAL_MESSAGES,
-  KEYLESS_INITIALIZE_REFUSED_CLIENTS,
-  MCP_KEY_DOCS_URL,
-} from '@server/mcp/hosted/credential';
+import { CREDENTIAL_MESSAGES, KEYLESS_INITIALIZE_REFUSED_CLIENTS } from '@server/mcp/hosted/credential';
+import { ALL_TOOLS } from '@bike4mind/mcp-server';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { routeBodyLimit } from '@server/mcp/hosted/operationHandlers';
 import route, { config, MCP_KEYLESS_REQUESTS_PER_MINUTE, MCP_ROUTE_SCOPES } from '../index';
 
 const USER_ID = '65a000000000000000000001';
+const BLOCKED_IP = '6.6.6.6';
 const KEY = 'Bearer b4m_live_test';
 
 function withKey(overrides: Record<string, unknown> = {}) {
@@ -438,7 +444,6 @@ describe('keyless', () => {
       expect(res.json).toMatchObject({ jsonrpc: '2.0', id: 1, result: { isError: true } });
       const text = res.json.result.content[0].text as string;
       expect(text).toContain('claude mcp add --transport http bike4mind https://localhost:3000/mcp --header');
-      expect(text).toContain(MCP_KEY_DOCS_URL);
       expect(mockRegister).not.toHaveBeenCalled();
     },
     60_000
@@ -446,7 +451,8 @@ describe('keyless', () => {
 
   it('counts every keyless request against a per-IP limit, and returns its 429', async () => {
     for (const ip of ['8.8.8.8', '9.9.9.9']) {
-      await keyless(rpc('tools/list'), {}, { 'x-forwarded-for': ip });
+      // x-forwarded-for is the spoofable fallback; the deployed key is the CloudFront viewer address.
+      await keyless(rpc('tools/list'), {}, { 'cloudfront-viewer-address': `${ip}:4711`, 'x-forwarded-for': '1.2.3.4' });
       expect(mockHandshakeWindow).toHaveBeenLastCalledWith(
         `rate-limit:${ip}:POST /api/mcp keyless`,
         MCP_KEYLESS_REQUESTS_PER_MINUTE,
@@ -462,6 +468,24 @@ describe('keyless', () => {
     expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
     expect(mockRegister).not.toHaveBeenCalled();
   }, 60_000);
+
+  it('refuses a blocked IP on the keyless path before any tool is served', async () => {
+    const res = await keyless(toolCall('about_bike4mind'), {}, { 'cloudfront-viewer-address': `${BLOCKED_IP}:4711` });
+    expect(res.status).toBe(403);
+    expect(mockRegister).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('refuses a keyless batch with a 401 and serves nothing', async () => {
+    const res = await keyless([rpc('tools/list'), toolCall('about_bike4mind', {})] as unknown as Rpc);
+    expect(res.status).toBe(401);
+    expect(mockRegister).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('only serves about tools that need no scope without a key', () => {
+    const about = ALL_TOOLS.filter(t => t.toolset === 'about');
+    expect(about.length).toBeGreaterThan(0);
+    expect(about.every(t => t.scope === null)).toBe(true);
+  });
 
   it('does not run the keyless limiter or IP check on a keyed request', async () => {
     await post(toolCall('about_bike4mind'));
