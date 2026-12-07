@@ -149,6 +149,9 @@ const ecsSecretNames = [
   'OVERWATCH_PRODUCT_INGEST_KEYS',
   'OVERWATCH_PSEUDONYM_SALT',
   'QA_ALARM_SLACK_WEBHOOKS',
+  'STATUS_ATLAS_CLIENT_ID',
+  'STATUS_ATLAS_CLIENT_SECRET',
+  'STATUS_ATLAS_PROJECT_ID',
 ] as const;
 const ecsSecretResources: sst.Secret[] = [
   ...ecsSecretNames.map(n => secrets[n]),

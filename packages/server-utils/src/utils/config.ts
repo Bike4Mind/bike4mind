@@ -139,6 +139,14 @@ const Config = {
   ),
   // JSON map of product slug -> Slack webhook for the QA status alarm (server/qa/evaluateAlarm.ts).
   QA_ALARM_SLACK_WEBHOOKS: readOptionalSecret('QA_ALARM_SLACK_WEBHOOKS', () => Resource.QA_ALARM_SLACK_WEBHOOKS.value),
+  // Optional Atlas Administration API service account for the status page database view
+  // (apps/client/server/admin/statusPage/atlasReader.ts). All three unset or placeholder disables it.
+  STATUS_ATLAS_CLIENT_ID: readOptionalSecret('STATUS_ATLAS_CLIENT_ID', () => Resource.STATUS_ATLAS_CLIENT_ID.value),
+  STATUS_ATLAS_CLIENT_SECRET: readOptionalSecret(
+    'STATUS_ATLAS_CLIENT_SECRET',
+    () => Resource.STATUS_ATLAS_CLIENT_SECRET.value
+  ),
+  STATUS_ATLAS_PROJECT_ID: readOptionalSecret('STATUS_ATLAS_PROJECT_ID', () => Resource.STATUS_ATLAS_PROJECT_ID.value),
   STAGE: Resource.App.stage,
 } as const;
 

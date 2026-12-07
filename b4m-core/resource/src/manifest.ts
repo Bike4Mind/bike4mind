@@ -78,6 +78,10 @@ export const DEFAULT_MANIFEST = {
   SLACK_ERROR_REPORTING_WEBHOOK_URL: { kind: 'secret', optional: true },
   SLACK_WEBHOOK_URL: { kind: 'secret', optional: true },
   SLACK_FEEDBACK_DESTINATIONS: { kind: 'secret', optional: true },
+  // Atlas service account for the status page database view; unset hides the Atlas section.
+  STATUS_ATLAS_CLIENT_ID: { kind: 'secret', optional: true },
+  STATUS_ATLAS_CLIENT_SECRET: { kind: 'secret', optional: true },
+  STATUS_ATLAS_PROJECT_ID: { kind: 'secret', optional: true },
   STRIPE_PUBLISHABLE_KEY: { kind: 'secret', optional: true },
   STRIPE_SECRET_KEY: { kind: 'secret', optional: true },
   STRIPE_WEBHOOK_SECRET: { kind: 'secret', optional: true },
