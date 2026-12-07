@@ -67,7 +67,7 @@ describe('classifyUploadError', () => {
   it('re-derives a 422 culprit from the snapshot in create mode - short name', () => {
     const res = classifyUploadError(axiosError(422), { config: { name: '!', tagPrefix: 'legal:' }, isAppend: false });
     expect(res.kind).toBe('validation');
-    expect(res.message).toContain('name is too short');
+    expect(res.message).toContain('Latin letters (a-z) or digits');
   });
 
   it('re-derives a 422 culprit - short prefix', () => {

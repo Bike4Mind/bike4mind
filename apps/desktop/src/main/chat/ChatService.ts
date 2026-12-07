@@ -9550,7 +9550,7 @@ export class ChatService {
     if (parts && parts.uncovered.length === 0 && parts.directories.length === 0) {
       return {
         input: applyOption(call.input, runnable[0]),
-        approval: approvalRecord('allowed', parts.decidedBy),
+        approval: { ...approvalRecord('allowed', parts.decidedBy), coveredParts: parts.coveredParts },
         mode,
         patterns,
         reasonCodes,
@@ -11915,6 +11915,8 @@ interface PartDecision {
   directories: string[];
   /** What covered the call, once nothing is left uncovered. */
   decidedBy: ChatApprovalDecidedBy;
+  /** Which parts each kind of cover settled, by index into the prompt's parts; see ChatToolApproval.coveredParts. */
+  coveredParts: NonNullable<ChatToolApproval['coveredParts']>;
 }
 
 /** The folders outside the shared ones a mode asks about: 'auto' only the ones the command may write in. */
@@ -11930,7 +11932,8 @@ function modeCovers(mode: ChatApprovalMode, part: ApprovalPart): boolean {
 
 /**
  * Each part of a `byPart` shell prompt, decided on its own: by an allow rule, an "Allow in this chat" given here
- * or in a session that spawned this one, or the mode. Null for any other prompt, which is decided whole.
+ * or in a session that spawned this one, or the mode. A `byPartWithRules` prompt the same, except that a part
+ * marked `needsRule` is covered by an allow rule alone. Null for any other prompt, which is decided whole.
  */
 function decideParts(
   prompt: ApprovalPrompt,
@@ -11943,17 +11946,32 @@ function decideParts(
   withoutModeCover = false
 ): PartDecision | null {
   const always = prompt.always;
-  if (!prompt.byPart || !always || always.commands.length === 0 || always.ungranted?.length) return null;
+  if (
+    !(prompt.byPart || prompt.byPartWithRules) ||
+    !always ||
+    always.commands.length === 0 ||
+    always.ungranted?.length
+  ) {
+    return null;
+  }
+  // Null when any part is one the rule set never covers (unreadable, a protected path): see shellParts.
   const byRule = rules?.size ? rules.shellParts(subject) : null;
   const allowed = gate.allowedPatterns(sessionId, always.namespace);
   let rule: CompiledRule | null = null;
   let allowance = false;
   const uncovered: ApprovalPart[] = [];
+  const coveredParts: PartDecision['coveredParts'] = { rule: [], chat: [], mode: [] };
   always.commands.forEach((part, index) => {
     const covering = byRule?.[index] ?? null;
-    if (covering) rule ??= covering;
-    else if (partAllowed(allowed, part)) allowance = true;
-    else if (withoutModeCover || !modeCovers(mode, part)) uncovered.push(part);
+    if (covering) {
+      rule ??= covering;
+      coveredParts.rule.push(index);
+    } else if (part.needsRule) uncovered.push(part);
+    else if (partAllowed(allowed, part)) {
+      allowance = true;
+      coveredParts.chat.push(index);
+    } else if (withoutModeCover || !modeCovers(mode, part)) uncovered.push(part);
+    else coveredParts.mode.push(index);
   });
   // A Read or Edit rule clears a folder only for a call that rules allow whole, as PermissionRuleSet.allowing does.
   const allByRule = always.commands.every((_, index) => byRule?.[index]);
@@ -11965,7 +11983,7 @@ function decideParts(
     : rule
       ? ruleDecider(rule)
       : { kind: 'mode', mode };
-  return { uncovered, directories, decidedBy };
+  return { uncovered, directories, decidedBy, coveredParts };
 }
 
 interface AskedCard {

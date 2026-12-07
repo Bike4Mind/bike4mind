@@ -6,9 +6,24 @@ import { getThemeConfig } from '@client/app/utils/themes';
 import type { MergedIncident, MergedStatus } from '@bike4mind/common/status';
 import { IncidentBanner } from './IncidentBanner';
 
-const status = vi.hoisted(() => ({ merged: null as unknown, signedIn: true }));
+const status = vi.hoisted(() => ({
+  merged: null as unknown,
+  signedIn: true,
+  pageServed: true,
+  externalOrigin: null as string | null,
+  polls: 0,
+}));
 vi.mock('@bike4mind/status-ui/data', () => ({
-  useStatusData: () => ({ merged: status.merged }),
+  useStatusData: () => {
+    status.polls++;
+    return { merged: status.merged };
+  },
+}));
+vi.mock('@client/app/contexts/AdminSettingsContext', () => ({
+  useAdminSettingFlag: (key: string) => key === 'statusPagePublicEnabled' && status.pageServed,
+}));
+vi.mock('@client/app/routes/status/statusSite', () => ({
+  externalStatusOrigin: () => status.externalOrigin,
 }));
 vi.mock('./statusData', () => ({
   statusDataSource: () => ({}),
@@ -56,6 +71,9 @@ describe('IncidentBanner', () => {
   beforeEach(() => {
     sessionStorage.clear();
     status.signedIn = true;
+    status.pageServed = true;
+    status.externalOrigin = null;
+    status.polls = 0;
     setIncidents([]);
   });
 
@@ -128,5 +146,21 @@ describe('IncidentBanner', () => {
     status.signedIn = true;
     renderBanner('/status/incidents/k3v9q2m7xa');
     expect(screen.queryByTestId('status-incident-banner')).toBeNull();
+  });
+
+  it('does not poll the status files while the status page is off', () => {
+    setIncidents([incident()]);
+    status.pageServed = false;
+    renderBanner();
+    expect(screen.queryByTestId('status-incident-banner')).toBeNull();
+    expect(status.polls).toBe(0);
+  });
+
+  it('polls an external status site whatever the in-app page setting', () => {
+    setIncidents([incident()]);
+    status.pageServed = false;
+    status.externalOrigin = 'https://status.example.com';
+    renderBanner();
+    expect(screen.getByTestId('status-incident-banner')).toBeInTheDocument();
   });
 });

@@ -144,7 +144,7 @@ const FeedbackRollupView: FC<FeedbackRollupViewProps> = ({ from, to, showHeading
         <Card variant="soft" sx={{ mt: 3 }} data-testid="rollup-empty-state">
           <Typography level="title-md">No feedback in this window</Typography>
           <Typography level="body-sm" textColor="text.secondary">
-            Nothing you filed falls between these dates. Try a wider range.
+            Nothing you filed falls between these dates.
           </Typography>
         </Card>
       ) : (

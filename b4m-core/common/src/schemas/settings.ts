@@ -5398,6 +5398,8 @@ export const settingsMap = {
     category: 'Admin',
     group: API_SERVICE_GROUPS.ADMIN.id,
     order: 5,
+    // The in-app incident banner polls /api/status only while this is on: the files 404 while it is off.
+    userReadable: true,
   }),
   statusPageVendorFeedsEnabled: makeBooleanSetting({
     key: 'statusPageVendorFeedsEnabled',

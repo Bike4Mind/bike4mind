@@ -22,7 +22,8 @@ export const statusPageUrl = (): string => statusPermalinkBase(window.location.o
 
 /**
  * The status page URL, or null while this app's own page is not known to be serving (it is off by
- * default). Reads the shared store without starting it: the banner keeps it polling for signed-in users.
+ * default). Reads the shared store without starting it: the banner keeps it polling for signed-in users
+ * while the status page is served or an external site is configured.
  */
 export function useStatusPageHref(): string | null {
   const { store } = useMemo(() => sharedStatusStore(statusDataSource()), []);

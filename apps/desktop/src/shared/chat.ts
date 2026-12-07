@@ -386,6 +386,12 @@ export interface ChatToolApproval {
   requestedAt?: string;
   /** ISO. */
   decidedAt: string;
+  /**
+   * For a shell script allowed part by part, which parts each cover settled: indices into its parts, in the
+   * order the approval log's `patterns` lists them. A part an allow rule covered is in `rule`, one "Allow in
+   * this chat" covered in `chat`, one the approval mode covered in `mode`.
+   */
+  coveredParts?: { rule: number[]; chat: number[]; mode: number[] };
 }
 
 /** Sum over a sub-loop's rounds: how many requests it made and where its time went. */
