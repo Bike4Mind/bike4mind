@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { buildDriverChecks, describeTopology, detectHosting, type DatabaseDriver } from './databaseView';
+import type mongoose from 'mongoose';
+import {
+  buildDriverChecks,
+  describeTopology,
+  detectHosting,
+  getDatabaseView,
+  type DatabaseDriver,
+} from './databaseView';
 
 const driver = (overrides: Partial<DatabaseDriver> = {}): DatabaseDriver => ({
   name: 'nodejs|Mongoose',
@@ -32,6 +39,23 @@ describe('detectHosting', () => {
     expect(detectHosting(['mongo', 'localhost'])).toBe('self_managed');
     expect(detectHosting(['db.mongodb.net.example.com'])).toBe('self_managed');
     expect(detectHosting([])).toBe('self_managed');
+  });
+});
+
+describe('getDatabaseView while disconnected', () => {
+  const disconnected = (client: unknown) =>
+    ({ readyState: 0, db: undefined, getClient: () => client }) as unknown as mongoose.Connection;
+
+  it('still names MongoDB Cloud from the configured hosts', async () => {
+    const view = await getDatabaseView(
+      disconnected({ options: { hosts: ['cluster0-shard-00-00.abc12.mongodb.net:27017'] } })
+    );
+    expect(view).toMatchObject({ connected: false, hosting: 'mongodb_cloud', driver: null });
+    expect(view.checks).toEqual([expect.objectContaining({ key: 'connection', state: 'fail' })]);
+  });
+
+  it('answers self-managed before the first connect has made a client', async () => {
+    expect((await getDatabaseView(disconnected(undefined))).hosting).toBe('self_managed');
   });
 });
 

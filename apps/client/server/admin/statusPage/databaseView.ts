@@ -272,6 +272,14 @@ function readDriver(client: MongoClient): Omit<DatabaseDriver, 'serverVersion'> 
 
 const NOT_CONNECTED = { value: null, error: 'Not connected' } as const;
 
+/** The configured hosts, with the SRV name standing in when the driver has not resolved it yet. */
+function seedHosts(client: MongoClient | undefined): { seeds: string[]; srvHost: string | undefined } {
+  const srvHost = client?.options?.srvHost;
+  const seeds = (client?.options?.hosts ?? []).map(String);
+  if (seeds.length === 0 && srvHost) seeds.push(srvHost);
+  return { seeds, srvHost };
+}
+
 /**
  * Database health for the status page tab: ping latency, topology, this database's size and the driver's
  * connection settings. Reads only, and never returns the connection string or credentials.
@@ -282,10 +290,12 @@ export async function getDatabaseView(
 ): Promise<DatabaseView> {
   const db = connection.readyState === 1 ? connection.db : undefined;
   if (!db) {
+    // getClient() has no client before the first connect; the configured hosts still say where it points.
+    const { seeds } = seedHosts(connection.getClient?.() as MongoClient | undefined);
     return {
       generatedAt: now,
       connected: false,
-      hosting: 'self_managed',
+      hosting: detectHosting(seeds.map(hostName)),
       ping: NOT_CONNECTED,
       topology: NOT_CONNECTED,
       size: NOT_CONNECTED,
@@ -295,9 +305,7 @@ export async function getDatabaseView(
   }
 
   const client = connection.getClient();
-  const srvHost = client.options.srvHost;
-  const seeds = (client.options.hosts ?? []).map(String);
-  if (seeds.length === 0 && srvHost) seeds.push(srvHost);
+  const { seeds, srvHost } = seedHosts(client);
 
   // Ping alone first, so the other reads do not inflate its latency.
   const ping = await settle('Ping', () => samplePing(db));
