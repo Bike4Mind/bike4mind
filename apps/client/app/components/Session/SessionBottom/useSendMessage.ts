@@ -100,6 +100,7 @@ import { consumeQuestLaunchIntent } from '../../../utils/questLaunchIntent';
 import { LexicalChatInputRef } from '../LexicalChatInput';
 import { shouldBlurComposerAfterSend } from './composerFocus';
 import { isRecordedTutorialTurn } from '../../tutorial/core/walkActive';
+import { isOwnCreditGateWaived, useAdminAssistantPlatformPays } from '../AISettings/modelLock';
 
 interface UseSendMessageParams {
   lexicalInputRef: React.RefObject<LexicalChatInputRef | null>;
@@ -189,7 +190,10 @@ export function useSendMessage({
   const { projectId: routerProjectId } = useSearch({ strict: false }) as { projectId?: string };
   const { data: modelInfo } = useModelInfo();
   const { accessibleModels, userTags } = useAccessibleModels();
-  const enforceCredits = !!useGetSettingsValue('enforceCredits');
+  const adminAssistantPlatformPays = useAdminAssistantPlatformPays();
+  // A platform-paid admin assistant turn never spends this user's credits; the server still refuses one it won't fund.
+  const enforceCredits =
+    !!useGetSettingsValue('enforceCredits') && !isOwnCreditGateWaived(currentSession, adminAssistantPlatformPays);
   // Layer-1 admin gate via `useFeatureEnabled('agentMode')`. Mirrors the check in
   // `SessionToolbar`, and must go through the same gate so the EnableAgentMode
   // org-wide kill switch and EnableAgentModeDefault admin default actually reach
