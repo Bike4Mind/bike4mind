@@ -649,6 +649,61 @@ describe('ModelSelection duplicate and unavailable rows', () => {
     });
   });
 
+  describe('search whitespace', () => {
+    const searchFor = (term: string) =>
+      fireEvent.change(screen.getByTestId('model-search-input').querySelector('input') as HTMLInputElement, {
+        target: { value: term },
+      });
+
+    beforeEach(() => {
+      extraTextModels.push(
+        { ...textModel, id: 'ws-sonnet', name: 'Claude Sonnet Test', description: '', backend: ModelBackend.OpenAI },
+        { ...textModel, id: 'ws-haiku', name: 'Claude Haiku Test', description: '', backend: ModelBackend.OpenAI }
+      );
+    });
+
+    it('treats a spaces-only query as no search', async () => {
+      renderSelection({});
+
+      searchFor('   ');
+
+      // Let the 500ms debounce settle before asserting nothing changed.
+      await new Promise(resolve => setTimeout(resolve, 600));
+      expect(screen.queryByTestId('model-selection-no-results')).not.toBeInTheDocument();
+      expect(screen.getByTestId('model-card-ws-sonnet')).toBeInTheDocument();
+      expect(screen.getByTestId('model-card-ws-haiku')).toBeInTheDocument();
+    });
+
+    it('matches a padded query like the trimmed one', async () => {
+      renderSelection({});
+
+      searchFor('  haiku  ');
+
+      await waitFor(() => expect(screen.queryByTestId('model-card-ws-sonnet')).not.toBeInTheDocument());
+      expect(screen.getByTestId('model-card-ws-haiku')).toBeInTheDocument();
+      expect(screen.queryByTestId('model-selection-no-results')).not.toBeInTheDocument();
+    });
+
+    it('collapses repeated inner spaces', async () => {
+      renderSelection({});
+
+      searchFor('claude  sonnet');
+
+      await waitFor(() => expect(screen.queryByTestId('model-card-ws-haiku')).not.toBeInTheDocument());
+      expect(screen.getByTestId('model-card-ws-sonnet')).toBeInTheDocument();
+    });
+
+    it('echoes the normalized query in the no-results message', async () => {
+      renderSelection({});
+
+      searchFor('  zzqq   nomatch ');
+
+      expect(await screen.findByTestId('model-selection-no-results')).toHaveTextContent(
+        'No models found for "zzqq nomatch"'
+      );
+    });
+  });
+
   it('keeps the unavailable active model unselectable by click and by keyboard target', () => {
     const activeId = 'anthropic.claude-opus-5-5';
     extraTextModels.push({ ...textModel, id: activeId, backend: ModelBackend.Bedrock, disabled: true });
