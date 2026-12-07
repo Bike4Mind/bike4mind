@@ -12,8 +12,8 @@ export function assertExternalWatchRegion(watchRegion: string, appRegion: string
 /**
  * Off-app reachability check for the status page: no VPC, database or secrets, in its own region.
  * Its DLQ lives in that region too, so it is not in infra/dlqAlarms.ts (alarm actions need a
- * same-region topic); statusPageExternalCheckStale in infra/statusPageAlarms.ts covers a failing run,
- * which writes nothing.
+ * same-region topic); statusPageExternalCheckStale in infra/statusPageAlarms.ts covers failing runs instead: the
+ * tick reports a stale age whenever the file is old, missing or unreadable.
  */
 function createStatusExternalWatch(bucket: string, snapshotRegion: string, watchRegion: string) {
   const provider = new aws.Provider('statusExternalWatch', { region: watchRegion as aws.Region });
@@ -36,12 +36,18 @@ function createStatusExternalWatch(bucket: string, snapshotRegion: string, watch
       function: {
         handler: 'apps/workers/src/cron/statusExternalWatch.handler',
         runtime: 'nodejs24.x',
-        timeout: '30 seconds',
+        timeout: '45 seconds',
         memory: '128 MB',
         retries: 0,
         permissions: [
           { actions: ['sqs:SendMessage'], resources: [queue.arn] },
           { actions: ['s3:GetObject', 's3:PutObject'], resources: [externalFile] },
+          // Lets S3 answer a missing file with 404, so the watcher can tell it apart from a broken grant (403).
+          {
+            actions: ['s3:ListBucket'],
+            resources: [$interpolate`arn:${partition}:s3:::${bucket}`],
+            conditions: [{ test: 'StringEquals', variable: 's3:prefix', values: ['data/v1/external.json'] }],
+          },
         ],
         environment: {
           ...DEFAULT_LAMBDA_ENVIRONMENT,
@@ -65,7 +71,7 @@ function createStatusExternalWatch(bucket: string, snapshotRegion: string, watch
 const { STATUS_SNAPSHOT_BUCKET: snapshotBucket, STATUS_SNAPSHOT_REGION: snapshotRegion } =
   statusSnapshotAccess.environment;
 
-/** Only where statusSnapshotAccess has validated a full status site setup, which includes the watch region. */
+/** Only where statusSnapshotAccess has validated a full status site setup and a watch region is set. */
 export const statusExternalWatch =
   snapshotBucket && snapshotRegion && statusExternalWatchRegion
     ? createStatusExternalWatch(snapshotBucket, snapshotRegion, statusExternalWatchRegion)

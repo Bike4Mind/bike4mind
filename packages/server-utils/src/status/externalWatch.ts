@@ -4,8 +4,10 @@ import { SNAPSHOT_KEY_PREFIX } from './publish/s3Publisher';
 // Read back by the tick (environment.ts) and the public page (merge.ts); both treat it as stale after 180 s.
 export const EXTERNAL_KEY = `${SNAPSHOT_KEY_PREFIX}external.json`;
 export const EXTERNAL_HEALTH_PATH = '/api/health';
-const ATTEMPT_TIMEOUT_MS = 10_000;
-const RETRY_DELAY_MS = 5_000;
+// Worst case two attempts plus the delay is 18 s, leaving room for cold start and two S3 calls in the Lambda's
+// timeout (infra/statusExternalWatch.ts): a run that times out writes nothing, so an outage would read stale.
+const ATTEMPT_TIMEOUT_MS = 8_000;
+const RETRY_DELAY_MS = 2_000;
 
 export interface ExternalWatchStore {
   /** The previous file's raw body, or null when there is none. */
@@ -32,7 +34,12 @@ export function externalWatchTarget(appUrl: string): string {
 
 async function attempt(target: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<boolean> {
   try {
-    const response = await fetchImpl(target, { signal: AbortSignal.timeout(timeoutMs), cache: 'no-store' });
+    // A redirect is not the health route answering, so a 3xx reads as down rather than following it.
+    const response = await fetchImpl(target, {
+      signal: AbortSignal.timeout(timeoutMs),
+      cache: 'no-store',
+      redirect: 'manual',
+    });
     await response.body?.cancel().catch(() => undefined);
     return response.ok;
   } catch {
@@ -85,15 +92,16 @@ interface S3Like {
   send(command: unknown): Promise<unknown>;
 }
 
-const isMissing = (error: unknown) => {
-  const name = (error as { name?: string } | null)?.name;
-  // No s3:ListBucket is granted, so S3 answers a missing key with 403 rather than 404.
-  return name === 'NoSuchKey' || name === 'NotFound' || name === 'AccessDenied';
-};
+const errorName = (error: unknown) => (error as { name?: string } | null)?.name;
+const isMissing = (error: unknown) => errorName(error) === 'NoSuchKey' || errorName(error) === 'NotFound';
 
-/** Reads and writes only EXTERNAL_KEY; the watcher's IAM grant is scoped to that one key. */
+/**
+ * Reads and writes only EXTERNAL_KEY; the watcher's IAM grant is scoped to that one key. The watcher holds
+ * s3:ListBucket on it, so a missing file is a 404 and a 403 (broken grant) fails the run instead of restarting seq
+ * at 1. `unlisted` is for a reader without ListBucket (the tick), to which S3 answers a missing key with 403.
+ */
 export function createS3ExternalStore(
-  options: { bucket: string; region: string },
+  options: { bucket: string; region: string; unlisted?: boolean },
   client?: S3Like
 ): ExternalWatchStore {
   let clientPromise: Promise<S3Like> | undefined;
@@ -113,7 +121,7 @@ export function createS3ExternalStore(
         };
         return out.Body ? await out.Body.transformToString() : null;
       } catch (error) {
-        if (isMissing(error)) return null;
+        if (isMissing(error) || (options.unlisted && errorName(error) === 'AccessDenied')) return null;
         throw error;
       }
     },

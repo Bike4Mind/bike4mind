@@ -31,6 +31,9 @@ export function publishSucceededMetric(): StatusMetricDatum {
   return { name: STATUS_PAGE_METRICS.PublishSucceeded, value: 1 };
 }
 
+/** Reported when the watcher is deployed but its file is missing or unreadable, so the stale alarm still fires. */
+export const EXTERNAL_CHECK_MISSING_AGE_SECONDS = 86_400;
+
 /** Seconds since the off-app watcher last wrote external.json; the stale alarm reads its minimum. */
 export function externalCheckAgeMetric(seconds: number): StatusMetricDatum {
   return { name: STATUS_PAGE_METRICS.ExternalCheckAgeSeconds, value: seconds };

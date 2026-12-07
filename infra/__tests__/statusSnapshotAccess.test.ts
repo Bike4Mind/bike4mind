@@ -13,7 +13,6 @@ const SITE_ENV = {
   STATUS_SNAPSHOT_REGION: 'us-east-2',
   STATUS_EXTERNAL_WATCH_REGION: 'us-west-2',
 };
-const { STATUS_EXTERNAL_WATCH_REGION: _watchRegion, ...TICK_ENV } = SITE_ENV;
 
 const PARTITION = 'aws';
 
@@ -87,7 +86,7 @@ describe('status snapshot access', () => {
 
   it('passes the status site env through on production', async () => {
     const access = await load('production', SITE_ENV);
-    expect(access.statusSnapshotAccess.environment).toEqual(TICK_ENV);
+    expect(access.statusSnapshotAccess.environment).toEqual(SITE_ENV);
     expect(access.statusExternalWatchRegion).toBe('us-west-2');
     expect(access.statusSiteWebEnvironment).toEqual({
       STATUS_PAGE_URL: SITE_ENV.STATUS_PAGE_URL,
@@ -104,11 +103,15 @@ describe('status snapshot access', () => {
 
   it('fails the deploy when the URL is set without the bucket and region env', async () => {
     await expect(load('production', { STATUS_PAGE_URL: SITE_ENV.STATUS_PAGE_URL })).rejects.toThrow(
-      'STATUS_PAGE_URL requires STATUS_SNAPSHOT_BUCKET, STATUS_PRIVATE_BUCKET, STATUS_SNAPSHOT_REGION, STATUS_EXTERNAL_WATCH_REGION'
+      'STATUS_PAGE_URL requires STATUS_SNAPSHOT_BUCKET, STATUS_PRIVATE_BUCKET, STATUS_SNAPSHOT_REGION'
     );
-    await expect(load('production', { ...SITE_ENV, STATUS_EXTERNAL_WATCH_REGION: ' ' })).rejects.toThrow(
-      'STATUS_PAGE_URL requires STATUS_EXTERNAL_WATCH_REGION'
-    );
+  });
+
+  it('deploys a status site without a watch region, with no watcher and no watch region for the tick', async () => {
+    const { STATUS_EXTERNAL_WATCH_REGION: _watchRegion, ...withoutWatch } = SITE_ENV;
+    const access = await load('production', { ...SITE_ENV, STATUS_EXTERNAL_WATCH_REGION: ' ' });
+    expect(access.statusExternalWatchRegion).toBeUndefined();
+    expect(access.statusSnapshotAccess.environment).toEqual(withoutWatch);
   });
 
   it('fails the deploy when the watch region is set without the URL', async () => {

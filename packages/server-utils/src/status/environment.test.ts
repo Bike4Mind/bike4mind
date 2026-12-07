@@ -263,12 +263,18 @@ describe('externalCheckReader', () => {
     STATUS_PAGE_URL: 'https://status.example.com',
     STATUS_SNAPSHOT_BUCKET: 'sentinel-bucket',
     STATUS_SNAPSHOT_REGION: 'test-region-1',
+    STATUS_EXTERNAL_WATCH_REGION: 'test-region-2',
   };
   const body = (text: string) => ({ Body: { transformToString: async () => text } });
 
   it('exists only where the status site is configured, and the deployed environment carries it', () => {
     expect(externalCheckReader(all)).not.toBeNull();
-    for (const missing of ['STATUS_SNAPSHOT_BUCKET', 'STATUS_SNAPSHOT_REGION', 'STATUS_PAGE_URL']) {
+    for (const missing of [
+      'STATUS_SNAPSHOT_BUCKET',
+      'STATUS_SNAPSHOT_REGION',
+      'STATUS_PAGE_URL',
+      'STATUS_EXTERNAL_WATCH_REGION',
+    ]) {
       expect(externalCheckReader({ ...all, [missing]: undefined })).toBeNull();
     }
     expect(createStatusEnvironment().readExternal).toBeUndefined();
@@ -282,6 +288,9 @@ describe('externalCheckReader', () => {
     send.mockResolvedValueOnce(body('{"schemaVersion":1,"seq":4,"state":"up"}'));
     await expect(read()).resolves.toEqual({ schemaVersion: 1, seq: 4, state: 'up' });
     send.mockRejectedValueOnce(Object.assign(new Error('missing'), { name: 'NoSuchKey' }));
+    await expect(read()).resolves.toBeNull();
+    // The tick holds no s3:ListBucket on the snapshot bucket, so S3 answers its read of a missing key with 403.
+    send.mockRejectedValueOnce(Object.assign(new Error('missing'), { name: 'AccessDenied' }));
     await expect(read()).resolves.toBeNull();
     send.mockResolvedValueOnce(body('[]'));
     await expect(read()).resolves.toBeNull();

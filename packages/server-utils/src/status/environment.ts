@@ -244,15 +244,16 @@ export function breakGlassSource(env: NodeJS.ProcessEnv = process.env): BreakGla
 
 const EXTERNAL_READ_TIMEOUT_MS = 2_000;
 
-/** Same gate as breakGlassSource: the watcher only runs where the status site is configured. */
+/** Same gate as s3Publishers plus STATUS_EXTERNAL_WATCH_REGION, which is set only where the watcher is deployed. */
 export function externalCheckReader(
   env: NodeJS.ProcessEnv = process.env,
   client?: Parameters<typeof createS3ExternalStore>[1]
 ): (() => Promise<ExternalCheckFile | null>) | null {
   const bucket = env.STATUS_SNAPSHOT_BUCKET?.trim();
   const region = env.STATUS_SNAPSHOT_REGION?.trim();
-  if (!bucket || !region || !statusSiteConfigured(env)) return null;
-  const store = createS3ExternalStore({ bucket, region }, client);
+  const watchRegion = env.STATUS_EXTERNAL_WATCH_REGION?.trim();
+  if (!bucket || !region || !watchRegion || !statusSiteConfigured(env)) return null;
+  const store = createS3ExternalStore({ bucket, region, unlisted: true }, client);
   return async () => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {

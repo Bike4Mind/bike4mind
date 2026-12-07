@@ -31,6 +31,7 @@ const SITE_ENV = {
   STATUS_SNAPSHOT_BUCKET: 'snapshots',
   STATUS_PRIVATE_BUCKET: 'private',
   STATUS_SNAPSHOT_REGION: 'us-east-2',
+  STATUS_EXTERNAL_WATCH_REGION: 'us-west-2',
 };
 
 async function load(stage: string, env: Record<string, string | undefined>) {
@@ -116,7 +117,7 @@ describe('status page alarms', () => {
       period: 60,
       evaluationPeriods: 5,
       comparisonOperator: 'GreaterThanThreshold',
-      threshold: 600,
+      threshold: 300,
       treatMissingData: 'notBreaching',
       alarmActions: ['slack-topic'],
     });
@@ -129,6 +130,11 @@ describe('status page alarms', () => {
       'statusPageUnacknowledgedImpairment',
       'statusPageExternalCheckStale',
     ]);
+  });
+
+  it('creates no external check alarm on a status site with no watch region', async () => {
+    await load('production', { ...SITE_ENV, STATUS_EXTERNAL_WATCH_REGION: undefined });
+    expect(names()).toEqual(['statusPagePublishStalledEmail', 'statusPageUnacknowledgedImpairment']);
   });
 
   it('creates no email target and no impairment alarm on production without the URL', async () => {

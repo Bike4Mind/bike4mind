@@ -2,12 +2,9 @@ import { STATUS_PAGE_NAMESPACE, STATUS_SITE_STAGES } from '@bike4mind/infra';
 
 type DeployEnv = Record<string, string | undefined>;
 
-const BUCKET_AND_REGION_KEYS = [
-  'STATUS_SNAPSHOT_BUCKET',
-  'STATUS_PRIVATE_BUCKET',
-  'STATUS_SNAPSHOT_REGION',
-  'STATUS_EXTERNAL_WATCH_REGION',
-] as const;
+const BUCKET_AND_REGION_KEYS = ['STATUS_SNAPSHOT_BUCKET', 'STATUS_PRIVATE_BUCKET', 'STATUS_SNAPSHOT_REGION'] as const;
+// Optional: unset leaves the off-app watcher and its stale alarm off, so a site deploys before the region is chosen.
+const SITE_ONLY_KEYS = [...BUCKET_AND_REGION_KEYS, 'STATUS_EXTERNAL_WATCH_REGION'] as const;
 
 // Read one by one so the deploy contract check sees each name.
 const deployEnv: DeployEnv = {
@@ -32,7 +29,7 @@ function isBareHttpsOrigin(value: string): boolean {
 /** Fails the deploy on a status-site setup that would point a stage at another stage's site or buckets. */
 export function assertStatusSiteEnv(env: DeployEnv = deployEnv, stage: string = $app.stage): void {
   const url = env.STATUS_PAGE_URL?.trim();
-  const set = BUCKET_AND_REGION_KEYS.filter(key => env[key]?.trim());
+  const set = SITE_ONLY_KEYS.filter(key => env[key]?.trim());
   if (!url) {
     if (set.length > 0) {
       throw new Error(
@@ -55,14 +52,17 @@ export function assertStatusSiteEnv(env: DeployEnv = deployEnv, stage: string = 
 
 assertStatusSiteEnv();
 
-/** Empty when no status site is configured, so the tick then runs with its database publisher only. */
+/**
+ * Empty when no status site is configured, so the tick then runs with its database publisher only. The tick reads
+ * STATUS_EXTERNAL_WATCH_REGION only as "a watcher is deployed" (externalCheckReader in server-utils environment.ts).
+ */
 const environment: Record<string, string> = {};
 for (const [key, raw] of Object.entries(deployEnv)) {
   const value = raw?.trim();
-  if (value && key !== 'STATUS_EXTERNAL_WATCH_REGION') environment[key] = value;
+  if (value) environment[key] = value;
 }
 
-/** Where infra/statusExternalWatch.ts runs the off-app check; set exactly when a status site is. */
+/** Where infra/statusExternalWatch.ts runs the off-app check; unset means no watcher. */
 export const statusExternalWatchRegion = deployEnv.STATUS_EXTERNAL_WATCH_REGION?.trim() || undefined;
 
 /** The API and browser must agree with the tick about which status site owns this stage. */

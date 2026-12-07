@@ -3,7 +3,7 @@ import { createS3ExternalStore, runExternalWatch } from '@bike4mind/server-utils
 
 /**
  * Off-app reachability check, scheduled at rate(1 minute) in infra/statusExternalWatch.ts. It runs in its own
- * region with no VPC, database or secrets, so an app outage cannot take the watcher down with it.
+ * region with no VPC, database or secrets; its one dependency on the app's side is the snapshot bucket it writes.
  */
 export async function handler() {
   const appUrl = process.env.APP_URL?.trim();

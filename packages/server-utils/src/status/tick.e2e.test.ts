@@ -2520,22 +2520,31 @@ describe('external check ingest', () => {
     expect((await runState())?.externalReading).toMatchObject({ state: 'down', seq: 1 });
   });
 
-  it('reports a failed read to admins and records nothing', async () => {
+  it('reports a missing file as a stale age so the alarm fires before the watcher ever writes', async () => {
+    const { emitted, sink } = metricSink();
+    await run({}, { environment: environment({ readExternal: async () => null }), metrics: sink });
+    expect(ageMetrics(emitted)).toEqual([{ name: 'ExternalCheckAgeSeconds', value: 86_400 }]);
+    expect(await StatusExternalTransition.countDocuments()).toBe(0);
+  });
+
+  it('reports a failed read to admins, records nothing and reports a stale age', async () => {
     const { emitted, sink } = metricSink();
     const readExternal = async () => {
       throw new Error('denied');
     };
     await run({}, { environment: environment({ readExternal }), metrics: sink });
 
-    expect(ageMetrics(emitted)).toEqual([]);
+    expect(ageMetrics(emitted)).toEqual([{ name: 'ExternalCheckAgeSeconds', value: 86_400 }]);
     expect(await StatusExternalTransition.countDocuments()).toBe(0);
     expect((await runState())?.probeWarnings).toContain('external_read_failed:Error');
   });
 
   it('ignores a file from another schema version and does nothing where no watcher runs', async () => {
     const readExternal = async () => ({ ...downFile(T0), schemaVersion: STATUS_SCHEMA_VERSION + 1 });
-    await run({}, { environment: environment({ readExternal }) });
+    const mismatch = metricSink();
+    await run({}, { environment: environment({ readExternal }), metrics: mismatch.sink });
     expect((await runState())?.probeWarnings).toContain('external_schema_mismatch');
+    expect(ageMetrics(mismatch.emitted)).toEqual([{ name: 'ExternalCheckAgeSeconds', value: 86_400 }]);
     expect(await StatusExternalTransition.countDocuments()).toBe(0);
 
     await StatusRunState.deleteMany({});

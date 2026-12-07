@@ -81,6 +81,12 @@ describe('status external watch infra', () => {
     expect(sst.provider).not.toHaveBeenCalled();
   });
 
+  it('creates nothing on a status site with no watch region', async () => {
+    const { statusExternalWatch } = await load('production', { ...SITE_ENV, STATUS_EXTERNAL_WATCH_REGION: undefined });
+    expect(statusExternalWatch).toBeUndefined();
+    expect(sst.cron).not.toHaveBeenCalled();
+  });
+
   it('puts the cron, its function and its DLQ on a provider in the watch region', async () => {
     await load('production', { ...SITE_ENV, STATUS_PAGE_ENABLED: 'true' });
     expect(sst.provider).toHaveBeenCalledWith('statusExternalWatch', { region: 'us-west-2' });
@@ -98,6 +104,7 @@ describe('status external watch infra', () => {
     expect(args.function).toMatchObject({
       handler: 'apps/workers/src/cron/statusExternalWatch.handler',
       retries: 0,
+      timeout: '45 seconds',
       transform: {
         function: { deadLetterConfig: { targetArn: 'statusExternalWatchDLQ-arn' } },
         eventInvokeConfig: { maximumEventAgeInSeconds: 60 },
@@ -116,6 +123,11 @@ describe('status external watch infra', () => {
     expect(permissions).toEqual([
       { actions: ['sqs:SendMessage'], resources: ['statusExternalWatchDLQ-arn'] },
       { actions: ['s3:GetObject', 's3:PutObject'], resources: [`${SNAPSHOTS_ARN}/data/v1/external.json`] },
+      {
+        actions: ['s3:ListBucket'],
+        resources: [SNAPSHOTS_ARN],
+        conditions: [{ test: 'StringEquals', variable: 's3:prefix', values: ['data/v1/external.json'] }],
+      },
     ]);
     expect(environment).toEqual({
       SEED_STAGE_NAME: 'production',

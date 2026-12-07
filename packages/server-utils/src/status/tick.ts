@@ -29,7 +29,7 @@ import {
   type StatusProbe,
 } from './registry';
 import type { StatusEnvironment } from './environment';
-import { ingestExternalReading } from './externalIngest';
+import { externalCheckAgeSeconds, ingestExternalReading } from './externalIngest';
 import { resolveThresholds, stepProbeState, VENDOR_FEED_HYSTERESIS, type ProbeStateRecord } from './hysteresis';
 import { recordComponentIntervals } from './intervals';
 import {
@@ -42,6 +42,7 @@ import {
 } from './leases';
 import { runMaintenanceMessages } from './maintenanceMessages';
 import {
+  EXTERNAL_CHECK_MISSING_AGE_SECONDS,
   externalCheckAgeMetric,
   impairmentMetric,
   noopMetricSink,
@@ -345,16 +346,10 @@ async function readExternalFile(
   }
 }
 
-async function ingestExternal(
-  file: ExternalCheckFile | null,
-  now: Date,
-  warnings: string[],
-  metrics: StatusMetricSink | undefined
-): Promise<void> {
+async function ingestExternal(file: ExternalCheckFile | null, now: Date, warnings: string[]): Promise<void> {
   try {
     const result = await ingestExternalReading(file, now);
     warnings.push(...result.warnings);
-    if (result.ageSeconds !== null) await emit(metrics, [externalCheckAgeMetric(result.ageSeconds)]);
   } catch (error) {
     Logger.warn('[status] external ingest failed', { errorClass: errorClass(error) });
     warnings.push(`external_ingest_failed:${errorClass(error)}`);
@@ -515,7 +510,11 @@ async function runProbePhase(args: {
   });
   if (stored.length > 0) await StatusProbeState.bulkWrite(stored, { ordered: false });
   if (resultRows.length > 0) await StatusProbeResult.insertMany(resultRows, { ordered: false });
-  if (external.ingest) await ingestExternal(external.file, finishedAt, warnings, deps.metrics);
+  if (environment.readExternal) {
+    const ageSeconds = externalCheckAgeSeconds(external.file, finishedAt) ?? EXTERNAL_CHECK_MISSING_AGE_SECONDS;
+    await emit(deps.metrics, [externalCheckAgeMetric(ageSeconds)]);
+  }
+  if (external.ingest) await ingestExternal(external.file, finishedAt, warnings);
 
   const now = finishedAt;
   const overrides = await overridesInForce(now);

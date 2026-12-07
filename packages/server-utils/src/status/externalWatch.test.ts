@@ -21,7 +21,7 @@ beforeAll(async () => {
     paths.push(req.url ?? '');
     const status = replies.shift() ?? 200;
     if (status === 0) return; // hang until the client gives up
-    res.writeHead(status).end('{}');
+    res.writeHead(status, status >= 300 && status < 400 ? { Location: '/elsewhere' } : {}).end('{}');
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -81,6 +81,13 @@ describe('runExternalWatch', () => {
     ['a hang past the timeout twice', [0, 0]],
   ])('writes down on %s', async (_name, statuses) => {
     const file = await check(memoryStore(), statuses, T0);
+    expect(file.state).toBe('down');
+  });
+
+  it('does not follow a redirect, so a 3xx reads as down even when its target answers 2xx', async () => {
+    paths.length = 0;
+    const file = await check(memoryStore(), [302, 302, 200, 200], T0);
+    expect(paths).toEqual(['/api/health', '/api/health']);
     expect(file.state).toBe('down');
   });
 
@@ -151,7 +158,7 @@ describe('createS3ExternalStore', () => {
     const client = {
       send: async (command: unknown) => {
         sent.push(command as (typeof sent)[number]);
-        if (sent.length === 1) throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+        if (sent.length === 1) throw Object.assign(new Error('missing'), { name: 'NoSuchKey' });
         return {};
       },
     };
@@ -163,8 +170,13 @@ describe('createS3ExternalStore', () => {
     expect(sent[1].input).toMatchObject({ CacheControl: 'public, max-age=15', ContentType: 'application/json' });
   });
 
-  it('rethrows a read error that is not a missing key', async () => {
-    const client = { send: async () => Promise.reject(Object.assign(new Error('slow down'), { name: 'SlowDown' })) };
-    await expect(createS3ExternalStore({ bucket: 'b', region: 'r' }, client).read()).rejects.toThrow('slow down');
+  it.each(['SlowDown', 'AccessDenied'])('rethrows %s rather than reading it as no previous file', async name => {
+    const client = { send: async () => Promise.reject(Object.assign(new Error(name), { name })) };
+    await expect(createS3ExternalStore({ bucket: 'b', region: 'r' }, client).read()).rejects.toThrow(name);
+  });
+
+  it('reads AccessDenied as no file for an unlisted reader such as the tick', async () => {
+    const client = { send: async () => Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDenied' })) };
+    expect(await createS3ExternalStore({ bucket: 'b', region: 'r', unlisted: true }, client).read()).toBeNull();
   });
 });

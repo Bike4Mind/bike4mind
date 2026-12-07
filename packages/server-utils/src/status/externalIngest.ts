@@ -32,6 +32,12 @@ function transitionAt(file: ExternalCheckFile | null, reading: ExternalReachabil
   return parseDate(file?.since) ?? checkedAt ?? now;
 }
 
+/** Seconds since the watcher last wrote; null when there is no file or it carries no valid checkedAt. */
+export function externalCheckAgeSeconds(file: ExternalCheckFile | null, now: Date): number | null {
+  const checkedAt = parseDate(file?.checkedAt);
+  return checkedAt ? Math.max(0, Math.round((now.getTime() - checkedAt.getTime()) / 1000)) : null;
+}
+
 /**
  * Records the watcher's reading as a StatusExternalTransition when it differs from the latest one, and
  * marks the days it changes for rollup. Idempotent per (state, at), so concurrent ticks insert one row.
@@ -40,7 +46,7 @@ export async function ingestExternalReading(file: ExternalCheckFile | null, now:
   const warnings: string[] = [];
   const reading = readExternalReachability(file, now.getTime());
   const checkedAt = parseDate(file?.checkedAt);
-  const ageSeconds = checkedAt ? Math.max(0, Math.round((now.getTime() - checkedAt.getTime()) / 1000)) : null;
+  const ageSeconds = externalCheckAgeSeconds(file, now);
 
   const [latest, runState] = await Promise.all([
     StatusExternalTransition.findOne({}).sort({ at: -1 }).lean(),
