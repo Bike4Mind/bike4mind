@@ -1,5 +1,6 @@
 import contextlib
 import importlib.util
+import inspect
 import io
 import json
 import os
@@ -16,6 +17,8 @@ backup = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(backup)
 
 IMAGES = {key: 'example/' + key.lower() + ':tested' for key in ['app', 'chatcompletion', 'ws', 'subscriberFanout', 'minio', 'mc']}
+SERVER_7 = {'version': '7.0.48', 'fcv': '7.0', 'fcvTarget': None, 'uptimeSeconds': 3600}
+SERVER_8 = {'version': '8.0.38', 'fcv': '7.0', 'fcvTarget': None, 'uptimeSeconds': 48 * 3600}
 
 
 def render(extra=None):
@@ -39,8 +42,9 @@ class FakeKube:
     """Records kubectl calls; answers the few queries restore makes."""
 
     def __init__(self, databases=('admin', 'config', 'local'), counts=0, fail_restore=False, fail_scale_at=None,
-                 replicas=None, late_databases=None):
+                 replicas=None, late_databases=None, servers=(SERVER_7,)):
         self.base = ['kubectl', '-n', 'ns']
+        self.servers = list(servers)  # answered in order; the last repeats
         self.restored_counts, self.late_databases, self.db_reads = None, late_databases, 0
         self.calls, self.databases, self.counts, self.fail_restore = [], list(databases), counts, fail_restore
         self.fail_scale_at, self.replicas, self.scale_calls = fail_scale_at, replicas or {}, 0
@@ -50,7 +54,9 @@ class FakeKube:
         self.calls.append(list(args))
         joined = ' '.join(args)
         out = ''
-        if 'listDatabases' in joined:
+        if 'buildInfo' in joined:
+            out = json.dumps(self.servers.pop(0) if len(self.servers) > 1 else self.servers[0])
+        elif 'listDatabases' in joined:
             self.db_reads += 1
             late = self.late_databases is not None and ['scale', 'deployment', 'rel-app', '--replicas', '0'] in self.calls
             out = json.dumps(self.late_databases if late else self.databases)
@@ -81,7 +87,7 @@ class FakeKube:
         return {'metadata': {'name': 'rel-' + name}, 'spec': {'replicas': replicas, 'template': {'metadata': {'labels': labels}}}}
 
     def writes(self):
-        words = ('mongorestore', 'dropDatabase', 'scale', 'mc mirror', 'mc mb')
+        words = ('mongorestore', 'dropDatabase', 'scale', 'mc mirror', 'mc mb', 'setFeatureCompatibilityVersion')
         return [c for c in self.calls if any(w in ' '.join(c) for w in words)]
 
 
@@ -246,6 +252,18 @@ class CommandTests(unittest.TestCase):
                      'MEMORY_KEY_SECRET_PREVIOUS'):
             self.assertIn(name, out)
 
+    def test_backup_records_mongo_server(self):
+        kube = FakeKube()
+        manifests = []
+        real = backup.build_manifest
+        backup.build_manifest = lambda *a: manifests.append(real(*a)) or manifests[-1]
+        try:
+            self.run_backup(kube)
+        finally:
+            backup.build_manifest = real
+        self.assertEqual(manifests[0]['mongo_server'], {'version': '7.0.48', 'fcv': '7.0'})
+        self.assertEqual(manifests[0]['images']['mongo'], 'img:1')
+
     def test_backup_drains_before_dump_and_resumes_after_copy(self):
         kube = FakeKube()
         self.run_backup(kube)
@@ -299,7 +317,7 @@ class ManifestTests(unittest.TestCase):
     def make(self, directory):
         for name in backup.ARTIFACTS:
             (pathlib.Path(directory) / name).write_bytes(name.encode())
-        return backup.build_manifest('rel', 'ns', 't0', 't1', {}, ['a', 'b'], {'a': 1, 'b': 0}, directory)
+        return backup.build_manifest('rel', 'ns', 't0', 't1', {}, ['a', 'b'], {'a': 1, 'b': 0}, directory, SERVER_7)
 
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as d:
@@ -319,7 +337,7 @@ class ManifestTests(unittest.TestCase):
 
 
 class RestoreSafetyTests(unittest.TestCase):
-    def run_restore(self, kube, yes=False, tamper=False, buckets_mismatch=False):
+    def run_restore(self, kube, yes=False, tamper=False, buckets_mismatch=False, backup_server=SERVER_7, allow_newer=False):
         class FakeHelper:
             def __init__(self, *a):
                 pass
@@ -344,13 +362,16 @@ class RestoreSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             for name in backup.ARTIFACTS:
                 (pathlib.Path(d) / name).write_bytes(b'x')
-            manifest = backup.build_manifest('rel', 'ns', 't0', 't1', {}, ['a', 'b'], {'a': 1, 'b': 0}, d)
+            manifest = backup.build_manifest('rel', 'ns', 't0', 't1', {}, ['a', 'b'], {'a': 1, 'b': 0}, d, backup_server or SERVER_7)
+            if backup_server is None:
+                del manifest['mongo_server']
             if tamper:
                 (pathlib.Path(d) / 'objects.tar').write_bytes(b'tampered')
             if buckets_mismatch:
                 manifest['buckets'] = ['a', 'zzz']
             (pathlib.Path(d) / 'manifest.json').write_text(json.dumps(manifest))
-            args = type('A', (), {'namespace': 'ns', 'release': 'rel', 'context': None, 'mc_image': None, 'src': d, 'yes': yes})
+            args = type('A', (), {'namespace': 'ns', 'release': 'rel', 'context': None, 'mc_image': None, 'src': d, 'yes': yes,
+                                  'allow_newer_backup': allow_newer})
             saved = backup.Kube, backup.Helper
             backup.Kube, backup.Helper = lambda *a: kube, FakeHelper
             try:
@@ -375,6 +396,33 @@ class RestoreSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(backup.BackupError, 'checksum'):
             self.run_restore(kube, tamper=True)
         self.assertEqual(kube.writes(), [])
+
+    def test_newer_backup_refused_before_any_write(self):
+        kube = FakeKube()
+        with self.assertRaisesRegex(backup.BackupError, 'newer than the target 7.0.48'):
+            self.run_restore(kube, backup_server={'version': '8.0.38', 'fcv': '8.0'})
+        self.assertEqual(kube.writes(), [])
+
+    def test_newer_backup_allowed_with_flag(self):
+        kube = FakeKube()
+        kube.restored_counts = {'a': 1, 'b': 0}
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.run_restore(kube, backup_server={'version': '8.0.38', 'fcv': '8.0'}, allow_newer=True)
+        self.assertIn('newer than the target', err.getvalue())
+        self.assertTrue(any('mongorestore' in ' '.join(c) for c in kube.calls))
+
+    def test_older_backup_restores_into_8_0(self):
+        kube = FakeKube(servers=[SERVER_8])
+        kube.restored_counts = {'a': 1, 'b': 0}
+        self.run_restore(kube)
+        self.assertTrue(any('mongorestore' in ' '.join(c) for c in kube.calls))
+
+    def test_unversioned_backup_warns_and_restores(self):
+        kube = FakeKube()
+        kube.restored_counts = {'a': 1, 'b': 0}
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.run_restore(kube, backup_server=None)
+        self.assertIn('assumed to be 7.0', err.getvalue())
 
     def test_bucket_mismatch_rejected_before_any_write(self):
         kube = FakeKube()
@@ -614,6 +662,115 @@ class RefusalTests(unittest.TestCase):
         helper.text = lambda script: 'https://s3.example.com'
         with self.assertRaisesRegex(backup.BackupError, 'external S3'):
             helper.buckets()
+
+
+NOW = backup.datetime.datetime(2026, 12, 7, 12, 0, tzinfo=backup.datetime.timezone.utc)
+
+
+class UpgradeGuardTests(unittest.TestCase):
+    """Pure rules; scripts/test_selfhost_backup.py covers the same rules for Compose."""
+
+    def test_preflight_passes_for_ready_server(self):
+        self.assertEqual(backup.preflight_problems(SERVER_7, {'version': '7.0.48', 'fcv': '7.0'}, '2026-12-07T11:00:00Z',
+                                                   '8.0', NOW, 24), [])
+
+    def test_preflight_lists_each_problem(self):
+        problems = backup.preflight_problems({**SERVER_7, 'fcv': '6.0'}, None, '2026-12-01T00:00:00Z', '8.0', NOW, 24)
+        text = ' '.join(problems)
+        self.assertEqual(len(problems), 3)
+        self.assertIn('must be 7.0 before the image swap', text)
+        self.assertIn('does not record the MongoDB server version', text)
+        self.assertIn('older than 24h', text)
+
+    def test_preflight_refuses_skipping_a_major(self):
+        problems = backup.preflight_problems({'version': '6.0.20', 'fcv': '6.0'}, {'version': '6.0.20', 'fcv': '6.0'},
+                                             '2026-12-07T11:00:00Z', '8.0', NOW, 24)
+        self.assertIn('one major at a time', ' '.join(problems))
+
+    def test_set_fcv_rules(self):
+        self.assertEqual(backup.set_fcv_problems(SERVER_8, '8.0', 24), [])
+        self.assertIn('burn-in', backup.set_fcv_problems({**SERVER_8, 'uptimeSeconds': 60}, '8.0', 24)[0])
+        self.assertIn('running major 7.0', backup.set_fcv_problems(SERVER_7, '8.0', 24)[0])
+        self.assertIn('already 8.0', backup.set_fcv_problems({**SERVER_8, 'fcv': '8.0'}, '8.0', 24)[0])
+
+    def test_rules_match_compose_tool(self):
+        compose_spec = importlib.util.spec_from_file_location('selfhost_backup', CHART.parents[1] / 'scripts' / 'selfhost_backup.py')
+        compose = importlib.util.module_from_spec(compose_spec)
+        compose_spec.loader.exec_module(compose)
+        self.assertEqual(compose.UPGRADE_FROM, backup.UPGRADE_FROM)
+        for name in ('major', 'major_key', 'parse_server_info', 'parse_utc', 'preflight_problems', 'set_fcv_problems',
+                     'restore_version_problem'):
+            self.assertEqual(inspect.getsource(getattr(compose, name)), inspect.getsource(getattr(backup, name)), name)
+
+
+class UpgradeCommandTests(unittest.TestCase):
+    def call(self, kube, argv, backup_dir=None, finished=None):
+        saved = backup.Kube
+        backup.Kube = lambda *a: kube
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = backup.main(argv + ['--namespace', 'ns', '--release', 'rel'])
+        finally:
+            backup.Kube = saved
+        return code, out.getvalue(), err.getvalue()
+
+    def backup_dir(self, finished=None, release='rel'):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        for name in backup.ARTIFACTS:
+            (pathlib.Path(d.name) / name).write_bytes(b'x')
+        finished = finished or backup.now()
+        manifest = backup.build_manifest(release, 'ns', finished, finished, {}, ['a'], {'a': 0}, d.name, SERVER_7)
+        (pathlib.Path(d.name) / 'manifest.json').write_text(json.dumps(manifest))
+        return d.name
+
+    def test_preflight_passes_read_only(self):
+        kube = FakeKube()
+        code, out, err = self.call(kube, ['upgrade-preflight', '--from', self.backup_dir()])
+        self.assertEqual(code, 0, err)
+        self.assertIn('upgrade preflight passed', out)
+        self.assertEqual(kube.writes(), [])
+
+    def test_preflight_fails_on_stale_backup(self):
+        code, _, err = self.call(FakeKube(), ['upgrade-preflight', '--from', self.backup_dir('2020-01-01T00:00:00Z')])
+        self.assertEqual(code, 1)
+        self.assertIn('older than 24', err)
+
+    def test_preflight_refuses_backup_of_another_release(self):
+        kube = FakeKube()
+        code, _, err = self.call(kube, ['upgrade-preflight', '--from', self.backup_dir(release='other')])
+        self.assertEqual(code, 1)
+        self.assertIn('release other', err)
+        self.assertEqual(kube.calls, [])
+
+    def test_set_fcv_requires_yes(self):
+        kube = FakeKube(servers=[SERVER_8])
+        code, _, err = self.call(kube, ['set-fcv', '--target', '8.0'])
+        self.assertEqual(code, 1)
+        self.assertIn('point of no return', err)
+        self.assertEqual(kube.writes(), [])
+
+    def test_set_fcv_refused_on_7_0(self):
+        kube = FakeKube()
+        code, _, err = self.call(kube, ['set-fcv', '--target', '8.0', '--yes'])
+        self.assertEqual(code, 1)
+        self.assertEqual(kube.writes(), [])
+
+    def test_set_fcv_runs_and_verifies(self):
+        kube = FakeKube(servers=[SERVER_8, {**SERVER_8, 'fcv': '8.0'}])
+        code, out, err = self.call(kube, ['set-fcv', '--target', '8.0', '--yes'])
+        self.assertEqual(code, 0, err)
+        writes = kube.writes()
+        self.assertEqual(len(writes), 1)
+        self.assertIn('setFeatureCompatibilityVersion: "8.0", confirm: true', ' '.join(writes[0]))
+        self.assertIn('now 8.0', out)
+
+    def test_set_fcv_reports_unchanged_value(self):
+        kube = FakeKube(servers=[SERVER_8, SERVER_8])
+        code, _, err = self.call(kube, ['set-fcv', '--target', '8.0', '--yes'])
+        self.assertEqual(code, 1)
+        self.assertIn('is 7.0 after the command', err)
 
 
 if __name__ == '__main__':

@@ -126,7 +126,7 @@ A public `/status` page, served by the app itself and readable without signing i
 
 ## Updates and source builds
 
-Back up first. Record the checkout revision and deployed image digests or immutable tags, then update the checkout and compare `.env.selfhost` with the new template. For the published-app path, pull the image and rebuild the source-built services from the matching checkout.
+If your MongoDB is still on 7.0 (installs from before the 8.0 pin), pin `MONGO_IMAGE` to 7.0 before this update and follow [Upgrading MongoDB](#upgrading-mongodb) afterwards. Back up first. Record the checkout revision and deployed image digests or immutable tags, then update the checkout and compare `.env.selfhost` with the new template. For the published-app path, pull the image and rebuild the source-built services from the matching checkout.
 
 ```bash
 docker compose -f compose.selfhost.yaml --env-file .env.selfhost pull app validate-secrets subscriber-fanout
@@ -142,6 +142,48 @@ docker compose -f compose.selfhost.yaml --env-file .env.selfhost up -d
 ```
 
 Keep your Compose project, override files, profiles, and env file consistent for all lifecycle commands. Use `up -d` after editing environment values so Compose can recreate the affected containers. For a rollback, restore the prior checkout and image references, then rebuild the matching supporting services. Check MongoDB and MinIO data compatibility before downgrading. See the [MinIO build notes](selfhost/minio/README.md) for storage image pins.
+
+## Upgrading MongoDB
+
+The bundled MongoDB is pinned to 8.0 (`mongo:8.0.38`); installs from earlier releases run 7.0. A MongoDB major upgrade rewrites on-disk data, moves one major at a time, and MongoDB Community does not support a binary downgrade, so the only way back is a backup taken before the upgrade. `scripts/selfhost_backup.py` guards each step; nothing upgrades automatically.
+
+Before you start, check the host: MongoDB 8.0 recommends transparent huge pages enabled (the reverse of 7.0). Containers share the host's setting and kernel, so change it on the host. Hosts on Linux kernel 6.19 through 7.0.13 need MongoDB 8.0.37 or later, which the pinned 8.0.38 satisfies. See the MongoDB [production notes](https://www.mongodb.com/docs/manual/administration/production-notes/).
+
+1. **Stay on 7.0 while updating.** Add `MONGO_IMAGE=mongo:7.0.48@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1` to `.env.selfhost`, then follow [Updates and source builds](#updates-and-source-builds).
+2. **Back up** with the command in [Backup and restore](#backup-and-restore). The manifest now records the MongoDB version and `featureCompatibilityVersion`.
+3. **Run the preflight.** It is read-only. It verifies the backup's checksums and object counts, and fails unless the running server is 7.0 with `featureCompatibilityVersion` "7.0" and the backup was taken on it less than 24 hours ago (`--max-backup-age-hours` changes the limit).
+
+   ```bash
+   python3 scripts/selfhost_backup.py -f compose.selfhost.yaml --env-file .env.selfhost \
+     upgrade-preflight --backup /srv/backups/b4m-20260101T000000Z
+   ```
+
+4. **Swap the image.** Stop the stack so nothing is written after the backup, remove `MONGO_IMAGE` from `.env.selfhost`, and start the new binary on the same volume (add your usual override files and profiles to each command):
+
+   ```bash
+   docker compose -f compose.selfhost.yaml --env-file .env.selfhost stop
+   docker compose -f compose.selfhost.yaml --env-file .env.selfhost up -d --wait mongo
+   docker compose -f compose.selfhost.yaml --env-file .env.selfhost up -d
+   ```
+
+   Data stays at `featureCompatibilityVersion` "7.0", so 8.0 features that change the data format stay off. Sign in and check your data.
+5. **Burn in.** Run on 8.0 for at least 24 hours; a few days of normal use is better. Until the next step, the backup from step 2 is your rollback.
+6. **Raise `featureCompatibilityVersion`.** This is the point of no return: afterwards a 7.0 binary cannot start on this data. The command refuses until `mongod` has run for 24 hours (`--burn-in-hours`), and asks for `--yes`:
+
+   ```bash
+   python3 scripts/selfhost_backup.py -f compose.selfhost.yaml --env-file .env.selfhost set-fcv --target 8.0 --yes
+   ```
+
+Take a new backup after the upgrade: the earlier one stays your 7.0 rollback point.
+
+**Rolling back** means restoring the step 2 backup into a fresh 7.0 project. Data written since that backup is lost. Keep the broken project's volumes until the restored one checks out.
+
+```bash
+MONGO_IMAGE=mongo:7.0.48@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1 python3 scripts/selfhost_backup.py -f compose.selfhost.yaml --env-file .env.selfhost \
+  -p b4m-rollback restore --from /srv/backups/b4m-20260101T000000Z
+```
+
+Then keep `MONGO_IMAGE` pinned to 7.0 in that project's `.env.selfhost` and start it with `-p b4m-rollback up -d`. `restore` refuses a backup from a newer MongoDB major than the target (for example an 8.0 backup into 7.0), since the older binary cannot read it. A 7.0 backup restores into 8.0 normally. Backups from before version tracking carry no version, are assumed to be 7.0, and restore with a warning.
 
 ## Backup and restore
 
