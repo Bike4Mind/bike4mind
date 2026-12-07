@@ -37,6 +37,13 @@
   "cookie_settings": "Cookie settings",
   "api_docs": "API Docs",
   "system_status": "System status",
+  "status_incident": {
+    "label": "Service incident",
+    "dismiss": "Dismiss",
+    "more_one": "and {{count}} more incident",
+    "more_other": "and {{count}} more incidents",
+    "view": "View status"
+  },
   "login": "Login",
   "file": "Knowledge",
   "signup": "Sign Up",
