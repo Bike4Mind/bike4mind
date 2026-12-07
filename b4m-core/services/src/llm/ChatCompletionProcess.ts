@@ -46,7 +46,6 @@ import {
   stripNarratedToolCallsFromReplies,
   REPLY_CHOICES_GUIDANCE,
   stripChoicesFromReplies,
-  ReasoningEffort,
   ICacheStrategy,
   generateAnonymousSessionId,
   CreditHolderType,
@@ -177,6 +176,7 @@ import {
   convertOpenAIToolHistoryToCanonical,
   openAIEffortIncompatibleWithTools,
 } from '@bike4mind/llm-adapters';
+import { turnReasoningEffort } from './turnReasoningEffort';
 import { Logger } from '@bike4mind/observability';
 import { refusedUsageOf, timedOutAttemptUsageFields } from './timedOutAttemptUsage';
 import { ToolCacheManager } from './tools/ToolCacheManager';
@@ -3595,9 +3595,11 @@ export class ChatCompletionProcess {
         thinking,
       } = params;
 
-      const userReasoningEffort = this.user.preferredReasoningEffort;
-      const explicitReasoningEffort: ReasoningEffort | undefined =
-        userReasoningEffort && userReasoningEffort !== 'auto' ? (userReasoningEffort as ReasoningEffort) : undefined;
+      const explicitReasoningEffort = turnReasoningEffort({
+        inputMode: quest.promptMeta?.session?.inputMode,
+        userPreference: this.user.preferredReasoningEffort,
+        modelInfo,
+      });
       const chatThinking =
         thinking && modelInfo.can_think
           ? { enabled: thinking.enabled, budget_tokens: thinking.budget_tokens ?? 16000 }
