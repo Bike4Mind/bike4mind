@@ -177,6 +177,11 @@ export class LocalInstaller implements HostInstallDriver<LocalHostProbe> {
     }
   }
 
+  /** This computer's launcher always runs on the runtime shipped with the app. */
+  launcherUsesMachineNode(): boolean {
+    return false;
+  }
+
   installBlocker(probe: LocalHostProbe, target: string): HostInstallFailure | null {
     if (!LOCAL_DAEMON_PLATFORMS.has(this.platform)) {
       return {

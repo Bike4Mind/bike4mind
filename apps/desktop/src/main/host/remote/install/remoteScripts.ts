@@ -10,7 +10,8 @@ import { isHostVersion } from './hostArtifact';
  *
  * Layout under ~/.b4m/host (the daemon's data directory too, see host/headless/cli.ts):
  *   runtime/<nodeVersion>/   the pinned Node runtime every script and the launcher run on; see
- *                            runtimeInstallScript.ts, which puts it there
+ *                            runtimeInstallScript.ts, which puts it there; an install's activation
+ *                            removes the other versions once no daemon runs
  *   versions/<version>/      one complete, verified build each
  *   versions/<version>.tmp/  an install in progress; removed by the next install
  *   bin/b4m-host             the launcher REMOTE_CONNECT_COMMAND (sshCommand.ts) runs
@@ -69,6 +70,23 @@ const RUNNING_DAEMON_JS = [
   '  let alive = true;',
   '  try { process.kill(lock.pid, 0); } catch (error) { alive = error.code === "EPERM"; }',
   '  if (alive && typeof lock.version === "string") process.stdout.write(lock.version);',
+  '} catch {}',
+].join(' ');
+
+/**
+ * Prints `dead` when the lock file named by its argument is readable and the process it names is
+ * gone; prints nothing for any other case, an unreadable lock included. Pruning a runtime needs
+ * this stricter answer than RUNNING_DAEMON_JS gives: a runtime pruned from under a daemon that
+ * still runs on it breaks that daemon. No single quote inside.
+ */
+const DEAD_DAEMON_JS = [
+  'try {',
+  '  const lock = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));',
+  '  if (Number.isInteger(lock.pid) && lock.pid > 0) {',
+  '    let alive = true;',
+  '    try { process.kill(lock.pid, 0); } catch (error) { alive = error.code === "EPERM"; }',
+  '    if (!alive) process.stdout.write("dead");',
+  '  }',
   '} catch {}',
 ].join(' ');
 
@@ -241,6 +259,7 @@ function lockedHead(input: LockedScriptInput): string {
 umask 077
 H="$HOME/.b4m/host"
 V=${quoted(input.version, isHostVersion, 'the version')}
+NV=${quoted(input.nodeVersion, isNodeRuntimeVersion, 'the Node runtime version')}
 ${runtimeNodeLine(input.nodeVersion).replace('node=', 'NODE=')}
 TOKEN=${quoted(input.token, isToken, 'the lock token')}
 LOCK="$H/install.lock"
@@ -350,7 +369,13 @@ ${activation(input)}phase installed
 `;
 }
 
-/** Replaces the launcher, then prunes every version but V and the running daemon's. */
+/**
+ * Replaces the launcher, then prunes every version but V and the running daemon's, and every Node
+ * runtime but the pinned one NV (named by digits and dots only, so another install's temporary
+ * files in runtime/ are never touched). Runtimes go only when no daemon runs, as DEAD_DAEMON_JS
+ * confirms or no lock exists: one that runs may still be on an older runtime. They then wait for
+ * the next install.
+ */
 function activation(input: LockedScriptInput): string {
   return `phase activating
 cat > "$H/bin/b4m-host.$TOKEN.tmp" <<'${LAUNCHER_END}'
@@ -364,5 +389,12 @@ for d in "$H/versions"/*; do
   if [ "$name" = "$V" ] || [ "$name" = "$running" ]; then continue; fi
   rm -rf "$d"
 done
+if [ ! -e "$H/host.lock" ] || [ "$("$NODE" -e '${DEAD_DAEMON_JS}' "$H/host.lock" </dev/null 2>/dev/null || true)" = dead ]; then
+  for d in "$H/runtime"/*; do
+    name=\${d##*/}
+    case $name in ''|*[!0-9.]*) continue ;; esac
+    if [ -d "$d" ] && [ "$name" != "$NV" ]; then rm -rf "$d"; fi
+  done
+fi
 `;
 }

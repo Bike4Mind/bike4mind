@@ -937,6 +937,36 @@ In Code conversations, how the session panel opens depends on the width of the c
 In the orchestrator view there is no free margin beside the stage, so a wide pane reserves space
 instead. Layout transitions respect the system's reduced-motion preference.
 
+## Remote machines and their Node runtime
+
+A remote machine added over SSH needs no Node.js of its own. Installing the host program on it
+first puts the pinned Node runtime (`node-runtime.json`, the same pin as the local host's) at
+`~/.b4m/host/runtime/<node version>`: Desktop downloads the official archive, checks its SHA-256
+and caches it on this computer, streams the raw bytes over ssh, and the machine checks the hash
+again (with `sha256sum`, `shasum` or `openssl`), unpacks it with `tar` and `gzip` and requires
+`bin/node --version` to match before the rename that activates it. The launcher
+(`~/.b4m/host/bin/b4m-host`) and every install script run on that runtime and never on the
+machine's own Node.js. Linux machines need glibc (Debian, Ubuntu, Fedora and the like; not Alpine)
+and about 400 MB free in the home directory while the runtime is installed.
+
+- **Hosts an older Desktop installed** have a launcher on the machine's own Node.js. It keeps
+  working. When no daemon runs and the user agreed to installs on that host, the next connection
+  moves it to the pinned runtime quietly; without consent the host shows "Update available" and the
+  Update button does the same. A running daemon is never stopped for this: it keeps running where
+  it is, and the launcher moves with the next install after it has ended. If that machine's Node.js
+  is gone the launcher fails and the update is required. A failed quiet move (this computer cannot
+  download the runtime, say) connects to the working launcher and tries again on the next run.
+  A machine that cannot take an install, such as an Alpine one, keeps its launcher and is not
+  offered an update.
+- **Pruning.** Activating a version removes every runtime directory but the pinned one, and only
+  when no daemon runs (or its lock names a process that is gone); otherwise they stay for the next
+  install. Another install's temporary files in `runtime/` are never touched.
+- **Pin bumps.** A new release with a new pin installs the new runtime with its host update and
+  prunes the old one under the rule above.
+- The scripts are in `src/main/host/remote/install/` (`remoteScripts.ts`, `runtimeInstallScript.ts`);
+  `HostInstaller.repo.test.ts` runs them for real in a temporary `HOME` whose `PATH` has no
+  `node` (`pnpm --filter @bike4mind/desktop test:repo`).
+
 ## Orchestration worker models and task evidence
 
 Settings -> General -> Orchestration worker models configures implementation, exploration,

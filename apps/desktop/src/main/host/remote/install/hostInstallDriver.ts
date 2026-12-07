@@ -21,6 +21,9 @@ export type InstallStepProgress = Extract<
  * - activate: makes a version `install` left in place the active one.
  * - stopDaemon: stops the machine's daemon, if one runs, and waits for it to exit.
  * - installBlocker: why `probe` shows the machine cannot take an install, or null.
+ * - launcherUsesMachineNode: whether the active launcher runs on the machine's own Node.js, as an
+ *   older Desktop wrote it, rather than on the runtime Desktop installs; such a launcher works but
+ *   an install moves it.
  */
 export type HostInstallDriver<Probe extends HostProbe = HostProbe> = {
   probe(target: string): Promise<Probe>;
@@ -39,4 +42,5 @@ export type HostInstallDriver<Probe extends HostProbe = HostProbe> = {
   ): Promise<void>;
   stopDaemon(target: string): Promise<void>;
   installBlocker(probe: Probe, target: string): HostInstallFailure | null;
+  launcherUsesMachineNode(probe: Probe): boolean;
 };

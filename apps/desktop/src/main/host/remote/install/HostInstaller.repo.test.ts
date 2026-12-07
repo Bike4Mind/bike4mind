@@ -599,6 +599,69 @@ describe('HostInstaller.install', () => {
     expect(installedVersions()).toEqual(['2.0.0']);
   });
 
+  describe('pruning Node runtimes other than the pinned one', () => {
+    const OLD = '22.0.0';
+    const deadPid = (): number =>
+      Number(spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' }).stdout.trim());
+
+    /** An older runtime directory, and another install's temporary file beside it, as a pin bump leaves them. */
+    async function withOldRuntime(): Promise<void> {
+      await installFresh(installer(), artifact('1.0.0'));
+      mkdirSync(join(runtimeDirectory(), OLD, 'bin'), { recursive: true });
+      writeFileSync(
+        join(runtimeDirectory(), `${PINNED}.${'a'.repeat(16)}-${Math.floor(Date.now() / 1000)}.upload`),
+        ''
+      );
+    }
+
+    const entries = () => runtimeEntries().filter(name => !name.endsWith('.upload'));
+
+    it('removes them once the active version is switched and no daemon runs', async () => {
+      await withOldRuntime();
+      await installFresh(installer(), artifact('2.0.0'));
+      expect(entries()).toEqual([PINNED]);
+      expect(runtimeEntries()).toHaveLength(2);
+      expect(runLauncher('version').stdout.trim()).toBe('2.0.0');
+    });
+
+    it('removes them when the last daemon has exited', async () => {
+      await withOldRuntime();
+      writeFileSync(
+        join(hostDirectory(), 'host.lock'),
+        JSON.stringify({ pid: deadPid(), version: '1.0.0', startedAt: 0 })
+      );
+      await installFresh(installer(), artifact('2.0.0'));
+      expect(entries()).toEqual([PINNED]);
+    });
+
+    it('leaves them while a daemon runs', async () => {
+      await withOldRuntime();
+      writeFileSync(
+        join(hostDirectory(), 'host.lock'),
+        JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 })
+      );
+      await installFresh(installer(), artifact('2.0.0'));
+      expect(entries()).toEqual([OLD, PINNED]);
+    });
+
+    it('leaves them when the daemon lock cannot be read', async () => {
+      await withOldRuntime();
+      writeFileSync(join(hostDirectory(), 'host.lock'), 'not json');
+      await installFresh(installer(), artifact('2.0.0'));
+      expect(entries()).toEqual([OLD, PINNED]);
+    });
+
+    it('prunes after activate as well, when the install staged the version first', async () => {
+      await withOldRuntime();
+      const target = installer();
+      const probe = await target.probe('test-host');
+      await target.install('test-host', artifact('2.0.0'), probe, undefined, { activate: false });
+      expect(entries()).toEqual([OLD, PINNED]);
+      await target.activate('test-host', '2.0.0', probe);
+      expect(entries()).toEqual([PINNED]);
+    });
+  });
+
   it('serializes concurrent installs to one machine through the remote lock', async () => {
     const first = installer();
     const second = installer();
@@ -726,6 +789,76 @@ describe('HostProvisioner over the real scripts, on a different build of this re
     expect(probe.launcher.state === 'works' && relateHostBuild(probe.launcher.version, CANARY)).toEqual({
       kind: 'same',
     });
+  });
+});
+
+describe('HostProvisioner over the real scripts, on a host an older Desktop installed', () => {
+  /** An older Desktop's install: this build, its launcher on the machine's own Node.js, its daemon running. */
+  function olderDesktopInstall(version: string): string {
+    const build = artifact(version);
+    mkdirSync(join(hostDirectory(), 'bin'), { recursive: true });
+    mkdirSync(join(hostDirectory(), 'versions', version), { recursive: true });
+    execFileSync('tar', ['-xzf', build.tarballPath, '-C', join(hostDirectory(), 'versions', version)]);
+    const systemNode = join(root, 'system-node');
+    writeExecutable(systemNode, `#!/bin/sh\nexec '${process.execPath}' "$@"\n`);
+    writeExecutable(
+      launcher(),
+      `#!/bin/sh\nnode='${systemNode}'\nexec "$node" "$HOME/.b4m/host/versions/${version}/b4m-host.cjs" "$@"\n`
+    );
+    return systemNode;
+  }
+
+  function desktop(version: string, consent: boolean) {
+    const build = artifact(version);
+    const reconnect = vi.fn();
+    const provisioner = new HostProvisioner({
+      installer: installer(),
+      artifact: async () => build,
+      version,
+      hosts: {
+        installTarget: () => ({ alias: 'test-host', installConsent: consent }),
+        setInstallConsent: async () => undefined,
+      },
+      reconnect,
+      runningWork: async () => ({
+        kind: 'sessions',
+        sessions: [{ sessionId: 's', status: 'processing', backgroundJobs: 0 }],
+      }),
+      onProgress: () => undefined,
+      log: () => undefined,
+    });
+    return { provisioner, reconnect };
+  }
+
+  it('moves its launcher onto the pinned runtime quietly when no daemon runs', async () => {
+    olderDesktopInstall('1.0.0');
+    const { provisioner } = desktop('1.0.0', true);
+    await provisioner.beforeConnect('h1', 'test-host');
+    const probe = await installer().probe('test-host');
+    expect(probe.launcherNode).toEqual({ kind: 'pinned', nodeVersion: PINNED });
+    expect(probe.runtimes).toEqual([PINNED]);
+    expect(runLauncher('version').stdout.trim()).toBe('1.0.0');
+  });
+
+  it('interrupts nothing while a daemon with work runs, even when the user asks for the update', async () => {
+    olderDesktopInstall('1.0.0');
+    writeFileSync(
+      join(hostDirectory(), 'host.lock'),
+      JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 })
+    );
+    const { provisioner } = desktop('1.0.0', true);
+    await provisioner.beforeConnect('h1', 'test-host');
+    expect((await installer().probe('test-host')).launcherNode).toEqual({ kind: 'system' });
+
+    await expect(provisioner.update('h1', { force: false })).resolves.toEqual({
+      status: 'installed',
+      version: '1.0.0',
+      restarted: false,
+    });
+    const probe = await installer().probe('test-host');
+    expect(probe.launcherNode).toEqual({ kind: 'pinned', nodeVersion: PINNED });
+    expect(probe.daemon).toEqual({ state: 'running', version: '1.0.0' });
+    expect(existsSync(join(home, 'stopped'))).toBe(false);
   });
 });
 
