@@ -59,7 +59,7 @@ vi.mock('./subjectErasurePlan', () => ({
 
 import { erasureRegistry } from './erasureRegistry';
 
-const subject = { userId: 'user-1', email: 'person@example.com' };
+const subject = { userId: 'user-1', emails: ['person@example.com'] };
 const assertLease = async () => {};
 
 afterEach(() => {

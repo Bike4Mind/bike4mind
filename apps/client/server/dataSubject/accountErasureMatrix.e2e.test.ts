@@ -350,7 +350,8 @@ type Source = 'self' | 'admin' | 'delete';
 async function seedSubject(source: Source, inputCase: 'canonical' | 'uppercase' = 'canonical') {
   const userId = inputCase === 'uppercase' ? new ObjectId('abcdef0123456789abcdef01') : new ObjectId();
   const adminId = new ObjectId();
-  const subject = { userId: String(userId), email: 'subject@example.test' };
+  // `email` seeds the email-keyed rows; `emails` is the DataSubject the walks read.
+  const subject = { userId: String(userId), email: 'subject@example.test', emails: ['subject@example.test'] };
   await raw('User').insertOne({
     _id: userId,
     email: subject.email,

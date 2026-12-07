@@ -1,11 +1,12 @@
 import { useMemo } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useTheme } from '@mui/joy/styles';
-import { StatusPage, createFetchDataSource, type StatusNavigation, type StatusRoute } from '@bike4mind/status-ui';
+import { StatusPage, type StatusNavigation, type StatusRoute } from '@bike4mind/status-ui';
 import '@bike4mind/status-ui/styles.css';
+import { statusDataSource } from '@client/app/components/status/statusData';
 import { statusPermalinkBase } from './statusSite';
 
-const dataSource = createFetchDataSource({ baseUrl: '/api/status', flatNames: true, hosted: false });
+const dataSource = statusDataSource();
 
 const hrefFor = (route: StatusRoute): string =>
   route.name === 'history'

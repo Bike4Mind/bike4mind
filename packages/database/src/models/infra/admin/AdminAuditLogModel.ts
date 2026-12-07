@@ -100,6 +100,7 @@ const TargetSchema = new Schema(
         'space',
         'statusIncident',
         'statusComponent',
+        'statusProduct',
       ],
       required: true,
     },

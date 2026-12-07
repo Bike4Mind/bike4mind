@@ -691,6 +691,25 @@ describe('adminUpdateUser - email changes', () => {
     expect(update.mock.calls[0][0].email).toBe('new@x.com');
   });
 
+  it('records the address being left as a previous email', async () => {
+    const { adapters, update, target } = makeAdapters(100);
+    target.email = 'Old@X.com';
+    target.previousEmails = ['first@x.com'];
+
+    await adminUpdateUser(ADMIN_ID, { id: TARGET_ID, email: 'new@x.com' }, adapters);
+
+    expect(update.mock.calls[0][0].previousEmails).toEqual(['first@x.com', 'old@x.com']);
+  });
+
+  it('leaves previous emails alone when the address does not change', async () => {
+    const { adapters, update, target } = makeAdapters(100);
+    target.email = 'same@x.com';
+
+    await adminUpdateUser(ADMIN_ID, { id: TARGET_ID, name: 'Renamed' }, adapters);
+
+    expect(update.mock.calls[0][0]).not.toHaveProperty('previousEmails');
+  });
+
   it('rejects an address another account holds with a 409', async () => {
     const { adapters, update, target } = makeAdapters(100);
     target.email = 'old@x.com';
