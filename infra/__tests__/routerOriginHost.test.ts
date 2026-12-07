@@ -1,9 +1,10 @@
 /** @vitest-environment node */
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { transformSync } from 'esbuild';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
-import { minifyRouterFunction, pinUrlOriginHost, prepareRouterRequestFunction } from '../routerFunctionCode';
+import { pinUrlOriginHost, prepareRouterRequestFunction } from '../routerFunctionCode';
 
 const helpers = `
 function setForwardedHost() {
@@ -90,7 +91,11 @@ describe('router origin Host forwarding', () => {
     };
     visit(parsed);
     expect(matches).toHaveLength(1);
-    expect(prepareRouterRequestFunction(matches[0])).toContain('hostHeader:urlHost');
-    expect(prepareRouterRequestFunction(minifyRouterFunction(matches[0]))).toContain('hostHeader:urlHost');
+    // Local names are minified, so match the pinned Host by back-reference to the origin's domainName.
+    const pinned = /domainName:([\w$]+),hostHeader:\1[,}]/;
+    expect(prepareRouterRequestFunction(matches[0])).toMatch(pinned);
+    // SST's own `minify` tag strips whitespace before our transform sees the code.
+    const sstMinified = transformSync(matches[0], { minifyWhitespace: true, target: 'es2018' }).code;
+    expect(prepareRouterRequestFunction(sstMinified)).toMatch(pinned);
   });
 });

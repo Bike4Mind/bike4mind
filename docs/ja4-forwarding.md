@@ -33,9 +33,9 @@ clustering gains `asn` keys. Check that setting in each environment before
 deploying.
 
 The router request function must stay under CloudFront's 10,240-byte limit
-(`CLOUDFRONT_FUNCTION_MAX_BYTES` in `infra/routerFunctionCode.ts`). With the JA4
-injection it is about 9.4 KB, so measure the minified size before adding more
-injected code.
+(`CLOUDFRONT_FUNCTION_MAX_BYTES` in `infra/routerFunctionCode.ts`). Its local
+names are minified, and with the JA4 and status redirect injections it is about
+8.3 KB, so measure the minified size before adding more injected code.
 
 ## Sharing the origin request policy
 

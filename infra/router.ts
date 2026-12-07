@@ -9,11 +9,13 @@ import {
   USER_FILE_MARKER_HEADER,
   noindexResponseInjection,
   prepareRouterRequestFunction,
+  statusRedirectInjection,
   userFileCdnPrefixes as bareUserFileCdnPrefixes,
   userFileCspInjection as userFileCspInjectionFor,
 } from './routerFunctionCode';
 import { AUTH_NETWORK_HEADERS, authNetworkCacheBehaviors, authNetworkJa4Injection } from './authNetworkForwarding';
 import { deleteRouterKvDataWithRouter } from './routerKvData';
+import { statusSiteWebEnvironment } from './statusSnapshotAccess';
 
 // const isPermanentStage = ['production', 'dev'].includes($app.stage);
 
@@ -152,6 +154,12 @@ const usercontentGateInjection = `
   }
 `;
 
+// Retired in-app /status URLs, answered at the edge on the app host before SST routing.
+const statusRedirectEdgeInjection = statusRedirectInjection(
+  statusSiteWebEnvironment.STATUS_PAGE_URL,
+  domain ? `app.${domain}` : ''
+);
+
 // Applied ONLY to user-file responses so the SPA (default behavior) and the ALB API routes
 // (/api/ai/v1/completions, ...) are left untouched.
 const userFileCspInjection = userFileCspInjectionFor(userFileCdnPrefixes);
@@ -242,7 +250,7 @@ const routerInstance = shouldUseSharedRouter
       // Previews on the shared response function get it attached in transform.cdn below.
       edge: {
         viewerRequest: {
-          injection: $interpolate`${usercontentGateInjection}${originVerifyInjection}${userFileMarkerInjection}`,
+          injection: $interpolate`${usercontentGateInjection}${statusRedirectEdgeInjection}${originVerifyInjection}${userFileMarkerInjection}`,
         },
         ...(sharedResponseFunctionArn
           ? {}

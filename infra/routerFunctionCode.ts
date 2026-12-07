@@ -1,4 +1,10 @@
 import { transformSync } from 'esbuild';
+import {
+  INCIDENT_ID_RE,
+  QA_SEGMENT_RE,
+  QA_STATUS_SEARCH_KEYS,
+  statusPathTarget,
+} from '../b4m-core/common/src/status/statusPaths';
 
 // The minified router request function is close to this limit; see docs/ja4-forwarding.md.
 const CLOUDFRONT_FUNCTION_MAX_BYTES = 10_240;
@@ -17,21 +23,82 @@ export function prepareRouterRequestFunction(code: string): string {
   return minifyRouterFunction(pinUrlOriginHost(code));
 }
 
+const CLOUDFRONT_IMPORT = /^\s*import cf from ["']cloudfront["'];?\s*/;
+
 export function minifyRouterFunction(code: string): string {
-  // Preserve CloudFront's handler name and SST's identifiers; remove formatting and comments.
-  const minified = transformSync(code, {
-    minifyWhitespace: true,
-    minifySyntax: true,
-    minifyIdentifiers: false,
-    legalComments: 'none',
-    // Match SST's compiler target so minification cannot introduce unsupported edge syntax.
-    target: 'es2018',
-  }).code;
+  // As a module, esbuild could rename the top-level `handler` CloudFront calls by name. Minify the body
+  // as a script instead (top-level names and the free global `cf` are kept), then put the import back.
+  const imports = code.match(/\bimport\s[^;]*["']cloudfront["']/g) ?? [];
+  const leading = code.match(CLOUDFRONT_IMPORT);
+  if (imports.length > 1 || (imports.length === 1 && !leading)) {
+    throw new Error('Router CloudFront function must have one leading cloudfront import and no other imports');
+  }
+  const body = leading ? code.slice(leading[0].length) : code;
+  const minified =
+    (leading ? 'import cf from"cloudfront";' : '') +
+    transformSync(body, {
+      minifyWhitespace: true,
+      minifySyntax: true,
+      minifyIdentifiers: true,
+      legalComments: 'none',
+      // Match SST's compiler target so minification cannot introduce unsupported edge syntax.
+      target: 'es2018',
+    }).code;
+  if (/\bfunction handler\(/.test(body) && !/\bfunction handler\(/.test(minified)) {
+    throw new Error('Router CloudFront function lost its handler entry point during minification');
+  }
   const size = Buffer.byteLength(minified, 'utf8');
   if (size > CLOUDFRONT_FUNCTION_MAX_BYTES) {
     throw new Error(`Router CloudFront function is ${size} bytes; maximum is ${CLOUDFRONT_FUNCTION_MAX_BYTES}`);
   }
   return minified;
+}
+
+// The free names statusPathTarget reads; the edge copy declares them before the function source.
+const STATUS_PATH_FREE_NAMES = ['QA_KEYS', 'INCIDENT_ID_RE', 'QA_SEGMENT_RE'];
+
+/**
+ * Viewer-request redirect for retired in-app status URLs, on the app host only: QA deep links go to
+ * /admin/qa with their query (301), status page paths to the hosted status site (302). With no
+ * status site URL only the QA redirects are emitted. Rules come from statusPathTarget, serialized.
+ */
+export function statusRedirectInjection(statusPageUrl: string, appHost: string): string {
+  if (!appHost) return '';
+  const host = appHost.toLowerCase();
+  const origin = statusPageUrl ? new URL(statusPageUrl).origin : '';
+  if (origin && new URL(origin).host === host) {
+    throw new Error('STATUS_PAGE_URL must not be the app host; the status redirect would loop');
+  }
+  const source = statusPathTarget.toString();
+  for (const name of STATUS_PATH_FREE_NAMES) {
+    if (!new RegExp(`(^|[^\\w$])${name}($|[^\\w$])`).test(source)) {
+      throw new Error(`statusPathTarget no longer reads ${name}; the edge status redirect cannot be serialized`);
+    }
+  }
+  const statusBranch = origin
+    ? `if (__st.kind === "status") return { statusCode: 302, statusDescription: "Found", headers: { location: { value: ${JSON.stringify(origin)} + __st.path }, "cache-control": { value: "no-store" } } };`
+    : '';
+  // Keys and values may arrive encoded or decoded; encode only what is unsafe in a query and leave
+  // '%' alone so both shapes round-trip. A lone surrogate throws and the request falls through.
+  return `
+  var __sr = event.request, __su = __sr.uri;
+  if ((__sr.method === "GET" || __sr.method === "HEAD") && __sr.headers.host && __sr.headers.host.value.toLowerCase() === ${JSON.stringify(host)} && (__su === "/status" || __su.indexOf("/status/") === 0)) {
+    var QA_KEYS = ${JSON.stringify(QA_STATUS_SEARCH_KEYS)}, INCIDENT_ID_RE = ${INCIDENT_ID_RE.toString()}, QA_SEGMENT_RE = ${QA_SEGMENT_RE.toString()};
+    var __sq = __sr.querystring || {}, __st = (${source})(__su, Object.keys(__sq));
+    if (__st.kind === "qa") {
+      try {
+        var __enc = function (s) { return s.replace(/[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[^A-Za-z0-9\\-._~!$'()*+,;:@\\/?%]/g, encodeURIComponent); };
+        var __qs = [];
+        Object.keys(__sq).forEach(function (k) {
+          var e = __sq[k], vs = e.multiValue ? e.multiValue : [e];
+          vs.forEach(function (v) { __qs.push(__enc(k) + (v.value ? "=" + __enc(v.value) : "")); });
+        });
+        return { statusCode: 301, statusDescription: "Moved Permanently", headers: { location: { value: __st.path + (__qs.length ? "?" + __qs.join("&") : "") } } };
+      } catch (e) {}
+    }
+    ${statusBranch}
+  }
+`;
 }
 
 export const NOINDEX_HEADER_VALUE = 'noindex, nofollow';
