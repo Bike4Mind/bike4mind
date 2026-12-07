@@ -20,6 +20,7 @@ const mutate = (patch: Record<string, unknown>): Tool => ({ ...good, ...patch })
 
 describe('checkToolDesign', () => {
   it('accepts a conforming tool', () => expect(checkToolDesign(good)).toEqual([]));
+  it('exempts whoami from verb_noun', () => expect(checkToolDesign(mutate({ name: 'whoami' }))).toEqual([]));
 
   it.each([
     ['name', { name: 'getThing' }, /verb_noun/],

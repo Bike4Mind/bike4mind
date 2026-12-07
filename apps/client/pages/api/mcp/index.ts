@@ -152,8 +152,8 @@ const handler = baseApi({
         }),
         kind: 'http',
         scopes: req.apiKeyInfo!.scopes,
-        // Narrowest audience until the publishing tools carry the key's own ceiling.
-        exposureCeiling: 'private',
+        exposureCeiling: req.apiKeyInfo!.exposureCeiling ?? 'private',
+        credentialExpiresAt: req.apiKeyInfo!.expiresAt ? new Date(req.apiKeyInfo!.expiresAt).toISOString() : null,
         toolsets,
         waitBudgetSeconds: WAIT_BUDGET_SECONDS.http,
         baseUrl: resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto']),

@@ -4,9 +4,10 @@ import { jobTools } from './jobs/tools';
 import { fail } from './results';
 import type { Tool } from './tool';
 import { aboutTools } from './toolsets/about';
+import { accountTools } from './toolsets/account';
 
 /** Every tool the package ships. Add a toolset's tools here. */
-export const ALL_TOOLS: readonly Tool[] = [...aboutTools, ...jobTools];
+export const ALL_TOOLS: readonly Tool[] = [...aboutTools, ...accountTools, ...jobTools];
 
 /** Tools `ctx` may see: toolset first, then scope. Pure, so listing is deterministic and needs no network. */
 export function selectTools(ctx: Pick<ToolContext, 'toolsets' | 'scopes'>, tools: readonly Tool[] = ALL_TOOLS): Tool[] {
@@ -15,6 +16,12 @@ export function selectTools(ctx: Pick<ToolContext, 'toolsets' | 'scopes'>, tools
     .filter(t => ctx.toolsets.has(t.toolset))
     .filter(t => t.scope === null || scopes === 'all' || scopes.includes(t.scope))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/** Tools in `ctx`'s toolsets that its scopes keep it from seeing, sorted; whoami reports them with the scope each needs. */
+export function hiddenTools(ctx: Pick<ToolContext, 'toolsets' | 'scopes'>, tools: readonly Tool[] = ALL_TOOLS): Tool[] {
+  const visible = new Set(selectTools(ctx, tools));
+  return selectTools({ toolsets: ctx.toolsets, scopes: 'all' }, tools).filter(t => !visible.has(t));
 }
 
 /** Registers the tools `ctx` allows on `server` and returns their names. */

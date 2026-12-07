@@ -11,13 +11,14 @@ registerBike4MindTools(server, {
   kind: 'stdio', // or 'http'
   scopes: 'all', // the key's scopes, or 'all' when unknown / keyless
   exposureCeiling: 'private',
+  credentialExpiresAt: null, // ISO 8601, null = never expires; omit when unknown
   toolsets: parseToolsets(process.env.TOOLSETS), // `?toolsets=` / `--toolsets`
   waitBudgetSeconds: 900,
   baseUrl,
 });
 ```
 
-Tools are filtered by toolset and scope **before** registration, so listing is deterministic and needs no network.
+Tools are filtered by toolset and scope **before** registration, so listing is deterministic and needs no network. A key cannot see what it is missing from the listing; `whoami` (the `account` toolset) reports the tools hidden from it and the scope each needs.
 
 ## Adding a tool
 
