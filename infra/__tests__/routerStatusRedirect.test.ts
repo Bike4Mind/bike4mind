@@ -85,7 +85,7 @@ const QUERIES: [label: string, query: Query][] = [
 
 const QA_KEYS: readonly string[] = QA_STATUS_SEARCH_KEYS;
 
-// As apps/client/app/router.tsx does: deep links keep the whole query, the /admin/qa fallback only QA keys.
+// Deep links keep the whole query, the /admin/qa fallback only QA keys (close to apps/client/app/router.tsx).
 const expected = (uri: string, query: Query, url: string): Outcome => {
   const target = statusPathTarget(uri, Object.keys(query));
   if (target.kind === 'qa') {
@@ -252,7 +252,7 @@ describe('router function minification', () => {
 
   it('keeps the status redirect within its share of the CloudFront size limit', () => {
     // Identifier minification freed about 2.5 KB of the 10,240-byte limit; the redirect may use this much of it
-    // (about 1.6 KB measured with this 60-character status URL).
+    // (about 1.7 KB measured with this 60-character status URL).
     const STATUS_REDIRECT_BUDGET_BYTES = 1700;
     const base = Buffer.byteLength(requestFunction(''), 'utf8');
     const size = Buffer.byteLength(requestFunction(statusRedirectInjection(STATUS_URL, APP_HOST)), 'utf8') - base;

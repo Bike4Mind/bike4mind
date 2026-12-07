@@ -112,10 +112,11 @@ export function statusRedirectInjection(statusPageUrl: string, appHost: string):
   const statusBranch = origin
     ? `if (__st.kind === "status") return { statusCode: 302, statusDescription: "Found", headers: { location: { value: ${JSON.stringify(origin)} + __st.path }, "cache-control": { value: "no-store" } } };`
     : '';
-  // Matches apps/client/app/router.tsx: a run or test deep link keeps its whole query, the /admin/qa
-  // fallback keeps only the QA keys. Keys and values may arrive encoded or decoded; encode only what is
-  // unsafe in a query and leave '%' alone so both shapes round-trip. Any throw (a lone surrogate)
-  // falls through to the app. no-store keeps browsers from pinning the 301 if these rules change.
+  // As in apps/client/app/router.tsx, a run or test deep link keeps its whole query and the /admin/qa
+  // fallback keeps only the QA keys (the app's bare /status/runs and /status/tests drop even those).
+  // Keys and values may arrive encoded or decoded; encode only what is unsafe in a query and leave '%'
+  // alone so both shapes round-trip. Any throw (a lone surrogate) falls through to the app. no-store
+  // keeps browsers from pinning the 301 if these rules change.
   return `
   var __sr = event.request, __su = __sr.uri;
   if ((__sr.method === "GET" || __sr.method === "HEAD") && __sr.headers.host && __sr.headers.host.value.toLowerCase() === ${JSON.stringify(host)} && (__su === "/status" || __su.indexOf("/status/") === 0)) {

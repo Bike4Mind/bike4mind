@@ -35,7 +35,7 @@ deploying.
 The router request function must stay under CloudFront's 10,240-byte limit
 (`CLOUDFRONT_FUNCTION_MAX_BYTES` in `infra/routerFunctionCode.ts`). Its local
 names are minified, and with the JA4 and status redirect injections it is about
-8.3 KB, so measure the minified size before adding more injected code.
+8.4 KB (8.6 KB with a status site URL), so measure the minified size before adding more injected code.
 
 ## Sharing the origin request policy
 
