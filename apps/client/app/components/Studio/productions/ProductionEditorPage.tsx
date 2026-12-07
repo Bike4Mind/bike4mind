@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Button, CircularProgress, Typography } from '@mui/joy';
 import { useIsMutating } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
@@ -12,7 +12,9 @@ import {
 import { StudioPanel } from '../design/StudioPanel';
 import StudioV2Frame from '../v2/StudioV2Frame';
 import ProductionEditor from './ProductionEditor';
+import { ProductionActionsContext } from './productionActionsContext';
 import { useDirectedProductionRun } from './useDirectedProductionRun';
+import { useProductionActions } from './useProductionActions';
 
 /** /studio/productions/$compositionId: one production in the timeline editor. */
 const ProductionEditorPage = ({ compositionId }: { compositionId: string }) => {
@@ -21,7 +23,14 @@ const ProductionEditorPage = ({ compositionId }: { compositionId: string }) => {
   // waits for that save to land in the cache. Latched, so the editor's own saves never unmount it.
   const savesInFlight = useIsMutating({ mutationKey: studioCompositionKeys.update(compositionId) });
   const [isReady, setIsReady] = useState(false);
-  const { isLocked } = useDirectedProductionRun(compositionId);
+  const { isLocked: isDirecting } = useDirectedProductionRun(compositionId);
+  const actions = useProductionActions(compositionId, composition.data);
+  // A one-click action writes to the production like Direct does, so it holds the same lock while it runs.
+  const isLocked = isDirecting || actions.running !== null;
+  const actionsValue = useMemo(
+    () => ({ ...actions, ...(isDirecting && { blockedReason: 'Direct is editing this production' }) }),
+    [actions, isDirecting]
+  );
   if (!isReady && savesInFlight === 0 && composition.data) setIsReady(true);
   // The editor's drafts read their data once, so it remounts on each server version that lands while locked (the
   // agent's writes). Only once it has rendered locked: an editor unmounting before then would send its draft on the
@@ -60,12 +69,14 @@ const ProductionEditorPage = ({ compositionId }: { compositionId: string }) => {
           </Typography>
         </StudioPanel>
       ) : (
-        // Keyed so opening another production starts a fresh draft instead of carrying this one's state over.
-        <ProductionEditor
-          key={`${composition.data.id}:${editorMount}`}
-          composition={composition.data}
-          locked={isLocked}
-        />
+        <ProductionActionsContext.Provider value={actionsValue}>
+          {/* Keyed so opening another production starts a fresh draft instead of carrying this one's state over. */}
+          <ProductionEditor
+            key={`${composition.data.id}:${editorMount}`}
+            composition={composition.data}
+            locked={isLocked}
+          />
+        </ProductionActionsContext.Provider>
       )}
     </StudioV2Frame>
   );
