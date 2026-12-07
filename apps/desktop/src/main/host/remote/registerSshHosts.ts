@@ -54,6 +54,14 @@ const hostIdInput = z.string().min(1);
 const fingerprintInput = z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/);
 const updateOptionsInput = z.object({ force: z.boolean() }).strict();
 
+/** Validates a `host:uninstall` request; the local host is part of Desktop and never uninstalled. */
+export function uninstallRequest(hostId: unknown, uninstallOptions: unknown): { hostId: string; force: boolean } {
+  const valid = hostIdInput.parse(hostId);
+  const { force } = updateOptionsInput.parse(uninstallOptions);
+  if (valid === LOCAL_HOST_ID) throw new Error('The local host is part of Desktop and cannot be uninstalled');
+  return { hostId: valid, force };
+}
+
 /**
  * Each host's latest install or update step until it finishes. An install main starts on its own
  * can fail before any window listens, so a new listener is sent these first (installProgressReplay).
@@ -265,11 +273,9 @@ export function registerSshHosts(manager: ConnectionManager, options: SshHostsOp
   ipcMain.handle(
     IPC_CHANNELS.hostUninstall,
     async (_event, hostId: unknown, uninstallOptions: unknown): Promise<HostUninstallResult> => {
-      const valid = hostIdInput.parse(hostId);
-      const parsed = updateOptionsInput.parse(uninstallOptions);
-      if (valid === LOCAL_HOST_ID) throw new Error('The local host is part of Desktop and cannot be uninstalled');
+      const { hostId: valid, force } = uninstallRequest(hostId, uninstallOptions);
       await loaded;
-      return provisioner.uninstall(valid, parsed);
+      return provisioner.uninstall(valid, { force });
     }
   );
   return directory;
