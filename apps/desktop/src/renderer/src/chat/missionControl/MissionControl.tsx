@@ -8,7 +8,7 @@ import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { useMemo, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import type { AgentState } from '@shared/agentState';
-import type { ChatSessionStatus, ChatSessionSummary } from '@shared/chat';
+import type { ChatSessionStatus, ChatSessionSummary, SessionBackgroundJobs } from '@shared/chat';
 import { CloseIcon, PanesIcon, SearchIcon } from '../icons';
 import { columnStackSx, contentColumnSx, scrollingColumnHostSx } from '../layout';
 import { timeAgo } from '../prBarModel';
@@ -28,6 +28,8 @@ const COUNT_STATES: readonly { key: keyof Omit<MissionControlCounts, 'total'>; s
 interface MissionControlProps {
   sessions: readonly ChatSessionSummary[];
   statuses: ReadonlyMap<string, ChatSessionStatus>;
+  /** Running wake-on-exit jobs per session: an agent waiting on its own job counts as working, not done. */
+  background?: ReadonlyMap<string, SessionBackgroundJobs>;
   /** Presenter mode: titles become "Session N" and project names are hidden, as on the stage. */
   presenting: boolean;
   /** Opens a session on its Orchestrate stage. */
@@ -41,11 +43,19 @@ interface MissionControlProps {
  * Every orchestration at a glance: one tile per session running agents, what needs the user first. A tile
  * opens its session's stage; Open beside (or Shift/Cmd/Ctrl+click) adds it as a pane to the active one.
  */
-export function MissionControl({ sessions, statuses, presenting, onOpen, onOpenBeside, onClose }: MissionControlProps) {
+export function MissionControl({
+  sessions,
+  statuses,
+  background,
+  presenting,
+  onOpen,
+  onOpenBeside,
+  onClose,
+}: MissionControlProps) {
   const [query, setQuery] = useState('');
   const tiles = useMemo(
-    () => missionControlTiles(sessions, statuses, { presenting, query }),
-    [sessions, statuses, presenting, query]
+    () => missionControlTiles(sessions, statuses, { presenting, query, background }),
+    [sessions, statuses, presenting, query, background]
   );
   const filtering = query.trim().length > 0;
   const now = Date.now();

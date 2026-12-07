@@ -2360,6 +2360,7 @@ export function ChatShell({
         <MissionControl
           sessions={sessions}
           statuses={statuses}
+          background={backgroundJobs}
           presenting={orchestratorPrefs.presenter}
           onOpen={missionControl.open}
           onOpenBeside={missionControl.openBeside}

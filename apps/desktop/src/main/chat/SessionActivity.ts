@@ -60,9 +60,15 @@ export class SessionActivity {
    */
   constructor(private readonly onChange: (event: ChatSessionStatusEvent, statusChanged: boolean) => void) {}
 
+  /**
+   * An unread reply asks for the user only once the session has nothing of its own left to run: a
+   * turn that ended on a job it will be woken by is waiting, not asking.
+   * Approvals, held messages and decisions outrank the jobs.
+   */
   statusOf(sessionId: string): ChatSessionStatus {
     const runtime = this.runtimeStatusOf(sessionId);
-    return runtime === 'done' && this.unread.has(sessionId) ? 'needs-action' : runtime;
+    const unreadAsks = this.unread.has(sessionId) && !this.background.has(sessionId);
+    return runtime === 'done' && unreadAsks ? 'needs-action' : runtime;
   }
 
   runtimeStatusOf(sessionId: string): ChatSessionStatus {

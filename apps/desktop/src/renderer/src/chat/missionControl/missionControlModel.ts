@@ -1,5 +1,5 @@
 import { countAgentStates, deriveTaskAgentState } from '@shared/agentState';
-import type { ChatSessionStatus, ChatSessionSummary } from '@shared/chat';
+import type { ChatSessionStatus, ChatSessionSummary, SessionBackgroundJobs } from '@shared/chat';
 import { orchestrationTest } from '../orchestrator/panePins';
 import { agentStates, descendantIds } from '../orchestrator/roster';
 
@@ -38,10 +38,16 @@ type TileSession = Pick<
 function buildTile(
   root: TileSession,
   sessions: readonly ChatSessionSummary[],
-  statuses: ReadonlyMap<string, ChatSessionStatus>
+  statuses: ReadonlyMap<string, ChatSessionStatus>,
+  background?: ReadonlyMap<string, SessionBackgroundJobs>
 ): MissionControlTile {
-  const rootState = deriveTaskAgentState(root, statuses.get(root.id));
-  const counts = countAgentStates(agentStates(sessions, statuses, root.id), rootState === 'needs-you' ? 1 : 0);
+  const rootState = deriveTaskAgentState(root, statuses.get(root.id), background?.get(root.id));
+  const counts = countAgentStates(
+    agentStates(sessions, statuses, root.id, background),
+    rootState === 'needs-you' ? 1 : 0
+  );
+  // An agent waiting on its own background job is still busy: the tile has no waiting column.
+  const busy = counts.working + counts.waiting;
   const agentIds = descendantIds(sessions, root.id);
   const lastActivity = sessions
     .filter(session => agentIds.has(session.id))
@@ -52,26 +58,27 @@ function buildTile(
     title: root.title,
     ...(project ? { project } : {}),
     counts: {
-      working: counts.working,
+      working: busy,
       needsYou: counts['needs-you'],
       done: counts.done,
       failed: counts.failed,
       total: counts.total,
     },
     needsYou: counts['needs-you'] > 0,
-    working: counts.working > 0 || rootState === 'working',
+    working: busy > 0 || rootState === 'working' || rootState === 'waiting',
     lastActivity,
   };
 }
 
 export function buildTiles(
   sessions: readonly ChatSessionSummary[],
-  statuses: ReadonlyMap<string, ChatSessionStatus>
+  statuses: ReadonlyMap<string, ChatSessionStatus>,
+  background?: ReadonlyMap<string, SessionBackgroundJobs>
 ): MissionControlTile[] {
   const orchestrates = orchestrationTest(sessions);
   return sessions
     .filter(session => !session.archived && orchestrates(session))
-    .map(root => buildTile(root, sessions, statuses));
+    .map(root => buildTile(root, sessions, statuses, background));
 }
 
 /** What wants the user first, then what is running, then the most recently active. */
@@ -104,7 +111,11 @@ export function filterTiles(tiles: readonly MissionControlTile[], query: string)
 export function missionControlTiles(
   sessions: readonly ChatSessionSummary[],
   statuses: ReadonlyMap<string, ChatSessionStatus>,
-  { presenting, query }: { presenting: boolean; query: string }
+  {
+    presenting,
+    query,
+    background,
+  }: { presenting: boolean; query: string; background?: ReadonlyMap<string, SessionBackgroundJobs> }
 ): MissionControlTile[] {
-  return filterTiles(presentTiles(sortTiles(buildTiles(sessions, statuses)), presenting), query);
+  return filterTiles(presentTiles(sortTiles(buildTiles(sessions, statuses, background)), presenting), query);
 }

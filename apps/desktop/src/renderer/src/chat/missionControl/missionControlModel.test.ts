@@ -52,6 +52,13 @@ describe('buildTiles', () => {
     expect(agentAsks.find(tile => tile.id === 'busy')?.needsYou).toBe(true);
   });
 
+  it('counts an agent waiting on its own background job as working, not done or needs-you', () => {
+    const background = new Map([['calm-a', { running: 1, label: 'pnpm verify' }]]);
+    const calm = buildTiles(SESSIONS, STATUSES, background).find(tile => tile.id === 'calm');
+    expect(calm?.counts).toEqual({ working: 1, needsYou: 0, done: 0, failed: 0, total: 1 });
+    expect(calm).toMatchObject({ working: true, needsYou: false });
+  });
+
   it('takes the project name and the latest activity across the tree', () => {
     expect(byId('calm')).toMatchObject({ project: 'alpha', lastActivity: at(40) });
     expect(byId('busy')?.project).toBeUndefined();
