@@ -180,6 +180,12 @@ export const incidentIdOf = (query: unknown): string => {
   return id;
 };
 
+export const productKeyOf = (query: unknown): string => {
+  const key = typeof query === 'object' && query !== null ? (query as { key?: unknown }).key : undefined;
+  if (typeof key !== 'string' || !PUBLIC_SLUG_PATTERN.test(key)) throw new NotFoundError('Product not found');
+  return key;
+};
+
 export const slugOf = (query: unknown): string => {
   const slug = typeof query === 'object' && query !== null ? (query as { slug?: unknown }).slug : undefined;
   if (typeof slug !== 'string' || !PUBLIC_SLUG_PATTERN.test(slug)) throw new NotFoundError('Component not found');
