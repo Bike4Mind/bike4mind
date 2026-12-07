@@ -7,6 +7,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -14,6 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -173,6 +175,16 @@ class HostRequestTableTest {
             val thrown = runCatching { table.send("x", write = wire::write) }.exceptionOrNull()
             assertEquals("x", assertIs<HostRequestException.Closed>(thrown).method)
             assertTrue(wire.sent.isEmpty())
+            assertEquals(0, table.pendingCount)
+        }
+
+    @Test
+    fun aCallersOwnTimeoutStaysACancellation() =
+        runTest {
+            val table = HostRequestTable()
+            val wire = Wire()
+            val result = withTimeoutOrNull(100) { table.send("x", timeoutMs = 1_000, write = wire::write) }
+            assertNull(result)
             assertEquals(0, table.pendingCount)
         }
 }

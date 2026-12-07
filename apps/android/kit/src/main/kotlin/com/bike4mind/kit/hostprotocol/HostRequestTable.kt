@@ -2,8 +2,7 @@ package com.bike4mind.kit.hostprotocol
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
 
 /** Why a request to a host did not produce a result. */
@@ -68,8 +67,9 @@ class HostRequestTable {
                 id to entry
             }
         try {
-            return if (timeoutMs == null) entry.result.await() else withTimeout(timeoutMs) { entry.result.await() }
-        } catch (error: TimeoutCancellationException) {
+            if (timeoutMs == null) return entry.result.await()
+            // Null only when our own timer fires; a caller's outer timeout passes through as a cancellation.
+            withTimeoutOrNull(timeoutMs) { entry.result.await() }?.let { return it }
             // A response that landed as the timeout fired already took the entry and completed the result: honor it.
             if (take(id) == null && entry.result.isCompleted) return entry.result.await()
             throw HostRequestException.TimedOut(method)
