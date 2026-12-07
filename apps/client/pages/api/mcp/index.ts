@@ -118,7 +118,14 @@ function requestToolsets(req: Request, res: Response): ToolContext['toolsets'] |
 async function serve(
   req: Request,
   res: Response,
-  { scopes, toolsets, release }: Pick<ToolContext, 'scopes' | 'toolsets'> & { release?: () => Promise<void> }
+  {
+    scopes,
+    exposureCeiling = 'private',
+    credentialExpiresAt,
+    toolsets,
+    release,
+  }: Pick<ToolContext, 'scopes' | 'toolsets' | 'credentialExpiresAt'> &
+    Partial<Pick<ToolContext, 'exposureCeiling'>> & { release?: () => Promise<void> }
 ) {
   let server: McpServer | undefined;
   try {
@@ -132,8 +139,8 @@ async function serve(
       }),
       kind: 'http',
       scopes,
-      // Narrowest audience until the publishing tools carry the key's own ceiling.
-      exposureCeiling: 'private',
+      exposureCeiling,
+      credentialExpiresAt,
       toolsets,
       waitBudgetSeconds: WAIT_BUDGET_SECONDS.http,
       baseUrl: baseUrl(req),
@@ -221,7 +228,13 @@ const handler = baseApi({
       req.mcpTool = typeof name === 'string' && TOOL_NAMES.has(name) ? name : 'unknown';
     }
 
-    return serve(req, res, { scopes: req.apiKeyInfo!.scopes, toolsets, release });
+    return serve(req, res, {
+      scopes: req.apiKeyInfo!.scopes,
+      exposureCeiling: req.apiKeyInfo!.exposureCeiling ?? 'private',
+      credentialExpiresAt: req.apiKeyInfo!.expiresAt ? new Date(req.apiKeyInfo!.expiresAt).toISOString() : null,
+      toolsets,
+      release,
+    });
   });
 
 /**

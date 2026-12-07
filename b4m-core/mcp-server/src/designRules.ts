@@ -5,6 +5,8 @@ import type { Tool } from './tool';
 export const MAX_DESCRIPTION_LENGTH = 600;
 export const DEFAULT_PAGE_SIZE = 20;
 const NAME_RE = /^[a-z]+(_[a-z0-9]+)+$/;
+/** Names kept off verb_noun because clients and users already type them that way. */
+const NAME_EXCEPTIONS = new Set(['whoami']);
 
 /**
  * Every property name reachable in a zod schema: objects, arrays, tuples, unions, records, intersections, and
@@ -33,7 +35,7 @@ export function checkToolDesign(tool: Tool): string[] {
   const v: string[] = [];
   const at = (msg: string) => v.push(`${tool.name}: ${msg}`);
 
-  if (!NAME_RE.test(tool.name)) at('name must be snake_case verb_noun');
+  if (!NAME_RE.test(tool.name) && !NAME_EXCEPTIONS.has(tool.name)) at('name must be snake_case verb_noun');
   if (!tool.title?.trim()) at('title is required');
   for (const hint of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'] as const) {
     if (typeof tool.annotations?.[hint] !== 'boolean') at(`annotations.${hint} must be an explicit boolean`);
