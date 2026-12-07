@@ -143,7 +143,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   hostedOnly(
     'schedule:infra/statusExternalWatch.ts:statusExternalWatch',
-    '8ff54fbdb2e23316f0e487e2a88b9284664c062384724a7e89ac8396c5ef8c23',
+    '9870a4e65a0cb2e6493ca48a594756c51c92654cfee5412cc671f023cfa1853f',
     'Checks the hosted app from another AWS region for the hosted status site; a portable deployment has no status site.'
   ),
   broker('queue:infra/statusPage.ts:statusTickDLQ', 'c74a0dcd0be7dfe4a366a2e86e577b0b9befb3f32abbb673372252414f5fd379'),

@@ -42,6 +42,7 @@ import {
 } from './publish/types';
 import type { CollectedStatusDefinitions, ProbeResult, StatusComponentDefinition, StatusProbe } from './registry';
 import { externalReachabilityProbe } from './probes/externalInput';
+import { APP_HEALTH_PROBE_KEY } from './hysteresis';
 import { needsFullRun } from './snapshot';
 import { runStatusTick, type TickDeps, type TickInput } from './tick';
 
@@ -2554,7 +2555,7 @@ describe('external check ingest', () => {
     expect((await runState())?.externalReading).toBeUndefined();
   });
 
-  it('leaves the public summary, status and uptime unchanged when the external check says down', async () => {
+  it('leaves public state unchanged when only the external check says down', async () => {
     const publicFiles = async (external: boolean) => {
       await mongoose.connection.dropDatabase();
       now = T0;
@@ -2584,5 +2585,35 @@ describe('external check ingest', () => {
     expect(await StatusExternalTransition.countDocuments({ state: 'down' })).toBe(1);
     expect(withoutExternal.files.every(file => file !== undefined)).toBe(true);
     expect(withExternalDown).toEqual(withoutExternal);
+  });
+
+  it('flips app.health on its first failure while the external check says down', async () => {
+    const appHealthCatalog: CollectedStatusDefinitions = {
+      components: [
+        definition('web-app', {
+          externallyMonitored: true,
+          probeKeys: [APP_HEALTH_PROBE_KEY, externalReachabilityProbe.key],
+        }),
+      ],
+      probes: [
+        { ...probeFor('web-app', { fail: 3, recover: 5 }), key: APP_HEALTH_PROBE_KEY },
+        externalReachabilityProbe,
+      ],
+      rejected: [],
+    };
+    const afterOneFailure = async (external: boolean) => {
+      await mongoose.connection.dropDatabase();
+      now = T0;
+      outcomes['web-app'] = 'fail';
+      const readExternal = async () => (external ? downFile(T0) : null);
+      await run({}, { catalog: appHealthCatalog, environment: environment({ readExternal }) });
+      const probe = await StatusProbeState.findOne({ probeKey: APP_HEALTH_PROBE_KEY }).lean();
+      return { probeState: probe?.state, indicator: (await storedFile('status.json'))?.status.indicator };
+    };
+
+    expect(await afterOneFailure(false)).toEqual({ probeState: 'operational', indicator: 'none' });
+    const withExternalDown = await afterOneFailure(true);
+    expect(withExternalDown.probeState).toBe('major_outage');
+    expect(withExternalDown.indicator).not.toBe('none');
   });
 });
