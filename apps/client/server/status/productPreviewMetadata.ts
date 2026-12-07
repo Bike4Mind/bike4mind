@@ -10,8 +10,9 @@ export interface ProductPreviewSource {
 }
 
 /**
- * Link-preview tags for one product page, the same title and description as the hosted status site's
- * unfurl stub (packages/server-utils/src/status/productUnfurl.ts). Next escapes every value it writes.
+ * Link-preview tags for one product page. Rendered per request, so unlike the hosted status site's cached
+ * unfurl stub (packages/server-utils/src/status/productUnfurl.ts) it names the live state. Next escapes every
+ * value it writes.
  */
 export function productPreviewMetadata({ file, page, componentNames }: ProductPreviewSource, nowMs: number): Metadata {
   const title = productUnfurlTitle(file);

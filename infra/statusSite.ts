@@ -60,7 +60,7 @@ const productUnfurlTarget = ${productUnfurlTarget.toString()};
 const unfurlAgent = event.request.headers['user-agent'];
 const unfurlHost = event.request.headers['host'];
 const unfurlUri = productUnfurlTarget(event.request.uri, unfurlAgent ? unfurlAgent.value : '');
-if (unfurlUri && unfurlHost && unfurlHost.value === '${siteHost}') {
+if (unfurlUri && unfurlHost && unfurlHost.value.toLowerCase() === '${siteHost}') {
   event.request.uri = unfurlUri;
   event.request.querystring = {};
   event.request.cookies = {};

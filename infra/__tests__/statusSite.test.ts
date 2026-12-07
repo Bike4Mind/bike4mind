@@ -68,7 +68,7 @@ describe('status site infra', () => {
   });
 
   it('rewrites only on the site host, so the raw cloudfront.net host still reaches SST block', () => {
-    expect(SOURCE).toContain("if (unfurlUri && unfurlHost && unfurlHost.value === '${siteHost}') {");
+    expect(SOURCE).toContain("if (unfurlUri && unfurlHost && unfurlHost.value.toLowerCase() === '${siteHost}') {");
     expect(SOURCE).toContain('domain: siteHost,');
   });
 
