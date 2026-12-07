@@ -11,7 +11,7 @@ import { spaceService } from '@bike4mind/services';
 import { adminApi } from '@server/middlewares/adminApi';
 import { withdrawSpaceListings } from '@bike4mind/server-utils/skillMarket/market';
 import { parseAdminActionReason, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
-import { assertFullAdminForSpaces, notifyOwnerSpaceDeletedByAdmin } from '@server/spaces/adminSpaces';
+import { notifyOwnerSpaceDeletedByAdmin } from '@server/spaces/adminSpaces';
 import { toAdminSpaceView } from '@server/spaces/spaceAccess';
 
 const readSpaceId = (req: Request): string => {
@@ -24,10 +24,9 @@ const readSpaceId = (req: Request): string => {
 const handler = adminApi({
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
-  adminPermissions: { GET: 'users:moderate', DELETE: 'users:moderate' },
+  adminPermissions: { GET: 'orgs:manage', DELETE: 'orgs:manage' },
 })
   .get(async (req, res) => {
-    assertFullAdminForSpaces(req.user);
     const space = await spaceRepository.findLiveById(readSpaceId(req));
     if (!space) throw new NotFoundError('Space not found');
 
@@ -53,7 +52,6 @@ const handler = adminApi({
     });
   })
   .delete(async (req, res) => {
-    assertFullAdminForSpaces(req.user);
     const spaceId = readSpaceId(req);
     const reason = parseAdminActionReason((req.body as { reason?: unknown } | undefined)?.reason);
 

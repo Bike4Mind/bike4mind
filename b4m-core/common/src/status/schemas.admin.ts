@@ -157,6 +157,7 @@ export const StatusProductAdminSchema = describes<StatusProductDoc>()(
       .object({ checkUrl: z.string(), allowedHosts: z.array(z.string()), credentialRef: z.string().optional() })
       .optional(),
     ownerIds: z.array(z.string()),
+    linkedClientId: z.string().optional(),
     contactEmail: z.string().optional(),
     internalNotes: z.string().optional(),
     publishedAt: date.optional(),

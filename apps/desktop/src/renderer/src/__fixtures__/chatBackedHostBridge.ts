@@ -273,6 +273,29 @@ const routeFor = (
         p => [p.sessionId, p.path],
         r => r
       );
+    case 'background/list':
+      return route(
+        'listBackgroundProcesses',
+        p => [p.sessionId],
+        r => ({ processes: Array.isArray(r) ? r : [] })
+      );
+    case 'background/read':
+      return route(
+        'readBackgroundOutput',
+        p => [p.sessionId, p.processId],
+        (r, p) => ({
+          process: { id: p.processId, sessionId: p.sessionId, status: 'running' },
+          text: typeof r === 'string' ? r : '',
+          cursor: 0,
+          missed: 0,
+        })
+      );
+    case 'background/moveToBackground':
+      return route(
+        'moveCommandToBackground',
+        p => [p.sessionId, p.callId],
+        r => r
+      );
     case 'background/stop':
       return route(
         'stopBackgroundProcess',

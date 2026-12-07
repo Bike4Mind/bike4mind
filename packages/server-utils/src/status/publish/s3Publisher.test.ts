@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Logger } from '@bike4mind/observability';
 import { incidentDoc, PAGE, projectionInput } from '../__fixtures__/projectionInput';
 import { buildSnapshot } from '../snapshot';
-import { CACHE_CONTROL, createS3Publisher } from './s3Publisher';
+import { CACHE_CONTROL, CONTENT_TYPE, createS3Publisher } from './s3Publisher';
 import { EMPTY_SYNC_STATE, type S3SyncState, type S3SyncStateStore } from './s3SyncState';
 import { PublishDeadlineError, type PublicFile, type PublishBatch, type PublishContext } from './types';
 
@@ -87,7 +87,7 @@ describe('createS3Publisher', () => {
     const kindOf = new Map(files.files.map(file => [`${PREFIX}${file.key}`, file.kind]));
     for (const { input } of sent) {
       expect(input.Bucket).toBe(BUCKET);
-      expect(input.ContentType).toBe('application/json; charset=utf-8');
+      expect(input.ContentType).toBe(CONTENT_TYPE[kindOf.get(String(input.Key))!]);
       expect(input.CacheControl).toBe(CACHE_CONTROL[kindOf.get(String(input.Key))!]);
       expect(input).not.toHaveProperty('ACL');
     }
@@ -98,7 +98,25 @@ describe('createS3Publisher', () => {
       incident: 'public, max-age=60, stale-if-error=86400',
       archive: 'public, max-age=300',
       uptime: 'public, max-age=60, stale-if-error=86400',
+      feedAtom: 'public, max-age=60, stale-if-error=86400',
+      feedRss: 'public, max-age=60, stale-if-error=86400',
     });
+    expect(CONTENT_TYPE).toMatchObject({
+      summary: 'application/json; charset=utf-8',
+      feedAtom: 'application/atom+xml; charset=utf-8',
+      feedRss: 'application/rss+xml; charset=utf-8',
+    });
+    const atom = sent.find(item => item.input.Key === `${PREFIX}feed.atom`);
+    expect(String(atom?.input.Body)).toMatch(/^<\?xml/);
+  });
+
+  it('skips an unchanged feed on the next publish', async () => {
+    const instance = publisher();
+    await instance.publish(batch(), ctxOf());
+    sent.length = 0;
+    await instance.publish(batch(), ctxOf({ seq: 6 }));
+    expect(keys('PutObjectCommand')).not.toContain(`${PREFIX}feed.atom`);
+    expect(keys('PutObjectCommand')).not.toContain(`${PREFIX}feed.rss`);
   });
 
   it('builds its client once from createS3Client with the snapshot region', async () => {
@@ -109,7 +127,7 @@ describe('createS3Publisher', () => {
     expect(createS3Client).toHaveBeenCalledWith({ region: REGION });
   });
 
-  it('writes incidents, archive, index and uptime before the summary and status files, whatever the input order', async () => {
+  it('writes incidents, archive, index, feeds and uptime before the summary and status files, whatever the input order', async () => {
     const shuffled: PublishBatch = { files: [...batch().files].reverse(), deleteKeys: [] };
     await publisher().publish(shuffled, ctxOf());
     expect(keys().map(key => key.slice(PREFIX.length))).toEqual([
@@ -117,6 +135,8 @@ describe('createS3Publisher', () => {
       'incidents/bcdefghijk.json',
       expect.stringMatching(/^archive\/\d{4}\.json$/),
       'incidents.json',
+      'feed.atom',
+      'feed.rss',
       'uptime.json',
       'summary.json',
       'status.json',
@@ -207,13 +227,14 @@ describe('createS3Publisher', () => {
     vi.spyOn(Logger, 'error').mockImplementation(() => undefined);
     await expect(instance.publish(full, ctxOf())).rejects.toThrow('down');
     expect(await instance.lastSyncedAt?.()).toBeNull();
-    expect(state.saved.etags.size).toBe(3);
+    // Two incidents, the archive and both feeds were written before the summary failed.
+    expect(state.saved.etags.size).toBe(5);
 
     failOn = undefined;
     const now = new Date('2026-03-10T12:05:00Z');
     const result = await instance.publish(full, ctxOf({ now }));
     expect(await instance.lastSyncedAt?.()).toEqual(now);
-    expect(result).toMatchObject({ written: 4, skipped: 3 });
+    expect(result).toMatchObject({ written: 4, skipped: 5 });
   });
 
   it('finishes the set across publishes that each have time for only a few writes, and advances the time last', async () => {
@@ -245,7 +266,7 @@ describe('createS3Publisher', () => {
       }
     }
     expect(done).toBe(true);
-    expect(attempts).toBe(3);
+    expect(attempts).toBe(4);
     expect(await instance.lastSyncedAt?.()).not.toBeNull();
     expect(keys('PutObjectCommand').filter(key => key.includes('incidents/'))).toHaveLength(6);
     expect(keys().slice(-2)).toEqual([`${PREFIX}summary.json`, `${PREFIX}status.json`]);
@@ -255,7 +276,7 @@ describe('createS3Publisher', () => {
     const state = memoryState();
     state.failSave = true;
     const logged = vi.spyOn(Logger, 'error').mockImplementation(() => undefined);
-    await expect(publisher(state).publish(batch(), ctxOf())).resolves.toMatchObject({ written: 7 });
+    await expect(publisher(state).publish(batch(), ctxOf())).resolves.toMatchObject({ written: 9 });
     expect(logged).toHaveBeenCalledWith('[status] s3 sync state was not saved', { errorClass: 'Error' });
     expect(await publisher(state).lastSyncedAt?.()).toBeNull();
   });
@@ -277,7 +298,7 @@ describe('createS3Publisher', () => {
     expect(await other.lastSyncedAt?.()).toBeNull();
     const result = await other.publish(batch(), ctxOf());
     expect(result.skipped).toBe(0);
-    expect(keys('PutObjectCommand')).toHaveLength(7);
+    expect(keys('PutObjectCommand')).toHaveLength(9);
   });
 
   it('aborts a request still running at the deadline and reports it as a deadline error', async () => {
