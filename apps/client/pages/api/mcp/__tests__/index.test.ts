@@ -376,14 +376,14 @@ describe('tools/call', () => {
 
   it("passes the key's exposure ceiling and expiry to the tools, and whoami reports them", async () => {
     withKey({
-      exposureCeiling: 'org',
+      exposureCeiling: 'organization',
       expiresAt: new Date('2027-01-01T00:00:00.000Z'),
       scopes: [ApiKeyScope.READ_FILES],
     });
     const res = await post(toolCall('whoami'));
     expect(mockRegister).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ exposureCeiling: 'org', credentialExpiresAt: '2027-01-01T00:00:00.000Z' })
+      expect.objectContaining({ exposureCeiling: 'organization', credentialExpiresAt: '2027-01-01T00:00:00.000Z' })
     );
     expect(res.json.result.structuredContent).toMatchObject({
       status: 'done',
@@ -391,7 +391,7 @@ describe('tools/call', () => {
         credential: {
           kind: 'http',
           scopes: [ApiKeyScope.READ_FILES],
-          exposure_ceiling: 'org',
+          exposure_ceiling: 'organization',
           expires_at: '2027-01-01T00:00:00.000Z',
         },
         account: null,
