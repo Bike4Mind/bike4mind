@@ -24,6 +24,7 @@ const EMPTY: DeriveContext = {
   agentQueueProbed: false,
   realtimeAlarmsProbed: false,
   probedSites: [],
+  signInProviderProbed: false,
 };
 
 const def = (overrides: Partial<ContributedComponentDefinition> = {}): ContributedComponentDefinition => ({

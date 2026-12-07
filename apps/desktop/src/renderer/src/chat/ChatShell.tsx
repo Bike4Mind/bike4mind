@@ -1219,6 +1219,10 @@ export function ChatShell({
     () => ({ on: orchestratorPrefs.presenter, onToggle: orchestratorPrefs.setPresenter }),
     [orchestratorPrefs.presenter, orchestratorPrefs.setPresenter]
   );
+  const stageHideDoneBubbles = useMemo(
+    () => ({ on: orchestratorPrefs.hideDoneBubbles, onToggle: orchestratorPrefs.setHideDoneBubbles }),
+    [orchestratorPrefs.hideDoneBubbles, orchestratorPrefs.setHideDoneBubbles]
+  );
 
   const parentReply = useMemo(() => {
     if (conversation.session?.id !== activeId) return undefined;
@@ -2087,7 +2091,6 @@ export function ChatShell({
                           {...{ [EMPTY_STATE_ATTRIBUTE]: true }}
                           data-testid="chat-code-workspace-setup"
                         >
-
                           <Typography level="title-sm" sx={{ mb: 1.5 }}>
                             Set up this workspace
                           </Typography>
@@ -2643,6 +2646,7 @@ export function ChatShell({
                     composer={stageComposer}
                     conversationRequest={conversationRequest}
                     presenter={stagePresenter}
+                    hideDoneBubbles={stageHideDoneBubbles}
                     paneSessions={paneSessions}
                     fillWindow={fillWindow}
                     dockControl={

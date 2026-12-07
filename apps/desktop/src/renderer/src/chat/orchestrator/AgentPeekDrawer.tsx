@@ -2,22 +2,32 @@ import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import ButtonGroup from '@mui/joy/ButtonGroup';
 import Dropdown from '@mui/joy/Dropdown';
+import IconButton from '@mui/joy/IconButton';
 import Menu from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
-import IconButton from '@mui/joy/IconButton';
+import Sheet from '@mui/joy/Sheet';
 import Textarea from '@mui/joy/Textarea';
 import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
 import { isStoppableState } from '@shared/agentState';
 import type { ChatApprovalAnswer, ChatMessage, ChatQueuedMessage, ChatToolCall, SendMessageResult } from '@shared/chat';
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { hostChat } from '../../host/hostChat';
 import { hostClient } from '../../host/HostClient';
 import { sessionEvents } from '../../host/sessionEvents';
 import { useSessionCapabilities } from '../../host/sessionCapabilities';
 import { hostForSession } from '../../host/sessionHost';
-import { CaretDownIcon } from '../icons';
+import { CaretDownIcon, DisclosureIcon } from '../icons';
 import { ToolCallList } from '../ToolCallList';
 import { MessageThread } from '../MessageThread';
 import { HeldRelayRow } from '../HeldRelayCard';
@@ -32,6 +42,42 @@ import type { AgentView } from './roster';
 import type { AgentPersona } from '@shared/agentPersona';
 
 const QUEUED_NOTE = 'Queued - it will send when this agent finishes its current step.';
+const PIN_SLACK_PX = 48;
+const THREAD_SELECTOR = '[data-testid="chat-thread"]';
+
+/**
+ * Keeps the drawer's thread on its newest message on open and while the agent streams, until the reader
+ * scrolls up. Moves the thread's own scrollTop, so the scene and the drawer around it never scroll.
+ */
+function usePinnedThread(container: RefObject<HTMLElement | null>, messages: ChatMessage[]) {
+  const stuck = useRef(true);
+  useLayoutEffect(() => {
+    const thread = container.current?.querySelector<HTMLElement>(THREAD_SELECTOR);
+    if (thread && stuck.current) thread.scrollTop = thread.scrollHeight;
+  }, [container, messages]);
+  const hasThread = messages.length > 0;
+  useEffect(() => {
+    const thread = container.current?.querySelector<HTMLElement>(THREAD_SELECTOR);
+    if (!thread) return;
+    const onScroll = () => {
+      stuck.current = thread.scrollHeight - thread.scrollTop - thread.clientHeight < PIN_SLACK_PX;
+    };
+    thread.addEventListener('scroll', onScroll);
+    // Markdown, code and images settle after the commit that brought them in.
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => {
+            if (stuck.current) thread.scrollTop = thread.scrollHeight;
+          });
+    observer?.observe(thread);
+    if (thread.firstElementChild) observer?.observe(thread.firstElementChild);
+    return () => {
+      thread.removeEventListener('scroll', onScroll);
+      observer?.disconnect();
+    };
+  }, [container, hasThread]);
+}
 
 export interface AgentDetailsSkin {
   light: { background: string; border: string };
@@ -331,6 +377,8 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
   const refresh = () => setRevision(value => value + 1);
   const canStop = isStoppableState(agent.state);
   const heldRelays = useHeldRelays(visible ? agent.id : null);
+  const conversationRef = useRef<HTMLDivElement>(null);
+  usePinnedThread(conversationRef, messages);
 
   // Continue and Retry are also on the Needs-you strip; main refuses the second click as `busy`.
   const rerun = (start: (sessionId: string) => Promise<SendMessageResult>) => {
@@ -357,6 +405,8 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
         opener.focus();
     };
   }, []);
+
+  const taskOpen = taskControlsState === 'open';
 
   return (
     <Box
@@ -392,37 +442,55 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
         '& > *': { flexShrink: 0 },
       }}
     >
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography
-            level="title-sm"
-            sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-            title={agent.title}
-          >
-            {agent.title}
-          </Typography>
-        </Box>
-        <AgentPrIndicator
-          agentId={agent.id}
-          pr={agent.pr}
-          onOpen={onOpenPr && (() => onOpenPr(agent.id))}
-          testId="orchestrator-peek-pr"
-        />
-        <AgentStateChip
-          state={agent.state}
-          preparing={agent.preparing !== undefined}
-          deciding={agent.decision !== undefined}
-          backgroundJobs={agent.background?.running}
-        />
-        <IconButton
-          size="sm"
-          variant="plain"
-          aria-label="Close agent details"
-          data-testid="orchestrator-peek-close-btn"
-          onClick={onClose}
+      <Box
+        data-testid="orchestrator-peek-header"
+        sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}
+      >
+        <Typography level="title-sm" noWrap title={agent.title} data-testid="orchestrator-peek-title">
+          {agent.title}
+        </Typography>
+        <Box
+          data-testid="orchestrator-peek-status-row"
+          sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75, minWidth: 0 }}
         >
-          {'\u00D7'}
-        </IconButton>
+          <AgentPrIndicator
+            agentId={agent.id}
+            pr={agent.pr}
+            onOpen={onOpenPr && (() => onOpenPr(agent.id))}
+            testId="orchestrator-peek-pr"
+          />
+          <AgentStateChip
+            state={agent.state}
+            preparing={agent.preparing !== undefined}
+            deciding={agent.decision !== undefined}
+            backgroundJobs={agent.background?.running}
+          />
+          {agent.workerTask && capabilities.sessionActions && (
+            <Button
+              size="sm"
+              variant={taskOpen ? 'soft' : 'outlined'}
+              color={taskOpen ? 'primary' : 'neutral'}
+              aria-expanded={taskOpen}
+              aria-controls={taskControlsId}
+              data-testid="orchestrator-peek-task-toggle"
+              data-open={taskOpen ? 'true' : 'false'}
+              endDecorator={<DisclosureIcon open={taskOpen} />}
+              onClick={() => setTaskControlsState(current => (current === 'open' ? 'closed' : 'open'))}
+              sx={{
+                minHeight: 0,
+                py: 0.25,
+                px: 1,
+                fontSize: 'xs',
+                borderRadius: 'sm',
+                flexShrink: 0,
+                '--Button-gap': '4px',
+                '&:focus:not(:focus-visible)': { outline: 'none' },
+              }}
+            >
+              Review task
+            </Button>
+          )}
+        </Box>
       </Box>
 
       {(loadError || actionError) && (
@@ -431,27 +499,55 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
         </Typography>
       )}
       {agent.workerTask && capabilities.sessionActions && (
-        <Box sx={{ flex: '0 1 auto !important', minHeight: 0, maxHeight: '40%', overflowY: 'auto' }}>
-          <Button
-            size="sm"
-            variant="plain"
-            color="neutral"
-            aria-expanded={taskControlsState === 'open'}
-            aria-controls={taskControlsId}
-            data-testid="orchestrator-peek-task-toggle"
-            onClick={() => setTaskControlsState(current => (current === 'open' ? 'closed' : 'open'))}
-          >
-            Review task
-          </Button>
+        // display:none while closed so the drawer's flex gap leaves no empty slot.
+        <Sheet
+          id={taskControlsId}
+          hidden={!taskOpen}
+          variant="soft"
+          data-testid="orchestrator-peek-task-controls"
+          sx={{
+            display: taskOpen ? 'flex' : 'none',
+            flexDirection: 'column',
+            flex: '0 1 auto !important',
+            minHeight: 0,
+            maxHeight: '40%',
+            border: '1px solid',
+            borderColor: 'divider',
+            borderRadius: 'sm',
+            overflow: 'hidden',
+          }}
+        >
           <Box
-            id={taskControlsId}
-            hidden={taskControlsState !== 'open'}
-            sx={{ display: taskControlsState === 'open' ? 'block' : 'none' }}
-            data-testid="orchestrator-peek-task-controls"
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1,
+              pl: 1,
+              pr: 0.5,
+              py: 0.25,
+              borderBottom: '1px solid',
+              borderColor: 'divider',
+              flexShrink: 0,
+            }}
           >
+            <Typography level="title-sm" sx={{ flex: 1, minWidth: 0 }}>
+              Task review
+            </Typography>
+            <IconButton
+              size="sm"
+              variant="plain"
+              color="neutral"
+              aria-label="Collapse task review"
+              data-testid="orchestrator-peek-task-collapse"
+              onClick={() => setTaskControlsState('closed')}
+            >
+              <DisclosureIcon open />
+            </IconButton>
+          </Box>
+          <Box sx={{ minHeight: 0, overflowY: 'auto', p: 1 }}>
             {taskControlsState !== 'unopened' && <TaskDecisionPanel key={agent.id} agent={agent} compact />}
           </Box>
-        </Box>
+        </Sheet>
       )}
       {heldRelays.held.length > 0 && (
         <Box
@@ -464,17 +560,23 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
         </Box>
       )}
       <Box
+        ref={conversationRef}
         data-testid="orchestrator-peek-conversation"
         sx={{
           display: 'flex',
           flex: '1 1 0 !important',
           minHeight: 0,
           overflow: 'hidden',
+          // A denser type scale for a 320px panel; the main thread keeps the theme's.
+          '--joy-fontSize-md': '0.875rem',
+          '--joy-fontSize-sm': '0.8125rem',
           '& > *': { minWidth: 0 },
-          '& [data-testid="chat-thread"] > *': { px: 0.5, py: 1 },
+          '& [data-testid="chat-thread"] > *': { px: 0.5, py: 1, rowGap: 1.5 },
+          '& [data-testid="chat-message-user"]': { px: 1.25, py: 0.75, maxWidth: '92%', borderRadius: 'md' },
         }}
       >
         <MessageThread
+          compact
           messages={messages}
           sessionId={agent.id}
           streaming={agent.state === 'working'}

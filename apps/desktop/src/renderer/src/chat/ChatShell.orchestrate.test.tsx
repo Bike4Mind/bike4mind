@@ -416,7 +416,9 @@ describe('orchestrate mode in the chat shell', () => {
       expect(el('orchestrator-peek-drawer').textContent).toContain(CHILD.title);
       expect(window.localStorage.getItem(`b4m.orchestrator.view.${PARENT.id}`)).toBe('office');
       expect(window.localStorage.getItem(`b4m.orchestrator.layout.${PARENT.id}`)).toBe(layout);
-      await act(async () => el('orchestrator-peek-close-btn').click());
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
       expect(query('orchestrator-peek-drawer')).toBeNull();
       expect(highlightedTitle()).toBe(PARENT.title);
     }
@@ -439,7 +441,9 @@ describe('orchestrate mode in the chat shell', () => {
     await clickSessionRow(CHILD.title);
     expect(highlightedTitle()).toBe(CHILD.title);
     expect(el('orchestrator-peek-drawer').textContent).toContain(CHILD.title);
-    await act(async () => el('orchestrator-peek-close-btn').click());
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
     await act(async () => tableRow.click());
     expect(highlightedTitle()).toBe(CHILD.title);
     expect(el('orchestrator-office')).toBe(office);
@@ -608,8 +612,10 @@ describe('orchestrate mode in the chat shell', () => {
     expect(el('orchestrator-dock-hidden').querySelector('[data-testid="chat-thread-empty-host"]')).not.toBeNull();
 
     act(() => el('orchestrator-dock-toggle-btn').click());
-    // The dock's own close button hands focus to the header's dock toggle.
-    act(() => el('orchestrator-dock-close-btn').click());
+    // Escape closes the dock and hands focus to the header's dock toggle.
+    act(() =>
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    );
     expect(query('orchestrator-dock')).toBeNull();
     expect(document.activeElement).toBe(el('orchestrator-dock-toggle-btn'));
 
