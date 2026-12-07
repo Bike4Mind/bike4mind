@@ -19,6 +19,7 @@ import { runMaintenanceMessages } from './maintenanceMessages';
 import type { AutoDraftNotification } from './autoDraft';
 import type { StatusEnvironment } from './environment';
 import type { BreakGlassSource } from './breakglass/reconcile';
+import { breakGlassEntryHash, journalKey } from './breakglass/entryHash';
 import { publishNow } from './incidents';
 import { acquireProbeLease, acquirePublishLease, ensureRunState, releaseLease } from './leases';
 import type { StatusMetricDatum, StatusMetricSink } from './metrics';
@@ -617,6 +618,46 @@ describe('break-glass reconcile', () => {
       { reason: 'no_journal', writtenSeq: 1 },
     ]);
     expect((await runState())?.publishWarnings).not.toContain('breakglass_reconcile_failed');
+  });
+
+  it('ships an applied incident in the same publish when its journal is authentic', async () => {
+    const journaled = { ...unjournaled, journalNonce: 'nonce-journaled-entry-0001' };
+    const record = {
+      entry: journaled,
+      entryHash: breakGlassEntryHash(journaled),
+      actorId: `${['arn', 'aws'].join(':')}:iam::${'0'.repeat(12)}:user/alice`,
+      writtenAt: journaled.updatedAt,
+    };
+    const authentic: BreakGlassSource = {
+      ...source(async () => ({
+        status: 200,
+        body: JSON.stringify({
+          schemaVersion: 1,
+          seq: 1,
+          updatedAt: iso(T0),
+          entries: [journaled],
+          externalOverride: null,
+        }),
+      })),
+      findJournal: async () => [
+        {
+          key: journalKey('alice', new Date(journaled.updatedAt), journaled.journalNonce),
+          body: JSON.stringify(record),
+        },
+      ],
+    };
+    await run({}, { breakGlassSource: authentic });
+    expect(await StatusIncident.findOne({ publicId: 'bgincide01' }).lean()).toMatchObject({
+      published: true,
+      source: 'break_glass',
+    });
+    const summary = (await storedFile('summary.json')) as unknown as {
+      activeIncidents: { id: string }[];
+      breakglassAppliedSeq: number;
+    };
+    expect(summary.breakglassAppliedSeq).toBe(1);
+    expect(summary.activeIncidents.map(incident => incident.id)).toContain('bgincide01');
+    expect(await StatusBreakGlassQuarantine.countDocuments()).toBe(0);
   });
 
   it('skips reconcile when the environment has no break-glass source', async () => {

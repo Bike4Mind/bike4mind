@@ -35,6 +35,41 @@ describe('createS3BreakGlassSource', () => {
     await expect(bucket.findJournal('n1')).rejects.toThrow('Access Denied');
   });
 
+  it('reads a missing journal object as absent', async () => {
+    const missing = Object.assign(new Error('gone'), { name: 'NoSuchKey' });
+    const bucket = source(input => (input.Bucket === 'priv' && input.Key ? missing : null));
+    expect(await bucket.findJournal('n1')).toEqual([]);
+  });
+
+  it('reads a missing summary.json as null', async () => {
+    const missing = Object.assign(new Error('gone'), { name: 'NotFound' });
+    expect(await source(input => (input.Key?.endsWith('summary.json') ? missing : null)).readSummary()).toBeNull();
+  });
+
+  it('lists every page of the journal prefix', async () => {
+    const pages: Record<string, { Contents: { Key: string }[]; NextContinuationToken?: string }> = {
+      first: {
+        Contents: [{ Key: 'breakglass/journal/alice/20260310T115500Z-n1.json' }],
+        NextContinuationToken: 'second',
+      },
+      second: { Contents: [{ Key: 'breakglass/journal/bob/20260310T115600Z-n2.json' }] },
+    };
+    const client = {
+      async send(command: unknown) {
+        const input = (command as { input: { Key?: string; ContinuationToken?: string } }).input;
+        if (input.Key === undefined) return pages[input.ContinuationToken ?? 'first'];
+        return { Body: { transformToString: async () => '{}' } };
+      },
+    };
+    const bucket = createS3BreakGlassSource(
+      { snapshotBucket: 'snap', privateBucket: 'priv', region: 'us-east-1', accountId: 'acct' },
+      client
+    );
+    expect((await bucket.findJournal('n2')).map(found => found.key)).toEqual([
+      'breakglass/journal/bob/20260310T115600Z-n2.json',
+    ]);
+  });
+
   it('uses the configured account without calling STS', async () => {
     expect(await source(() => null).accountId()).toBe('acct');
   });

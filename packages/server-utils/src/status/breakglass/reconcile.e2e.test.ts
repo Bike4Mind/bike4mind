@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
-import { projectPublicSnapshot, type PublicBreakglassEntry } from '@bike4mind/common/status';
+import { MAX_INCIDENT_UPDATES, projectPublicSnapshot, type PublicBreakglassEntry } from '@bike4mind/common/status';
 import {
   StatusBreakGlassQuarantine,
   StatusComponent,
@@ -330,5 +330,162 @@ describe('reconcileBreakGlass', () => {
     const result = await run();
     expect(result.quarantined).toEqual([]);
     expect(result.applied).toEqual(['bgincide01']);
+  });
+
+  it('quarantines a journal body that is not a journal record without failing the pass', async () => {
+    const first = entry(1);
+    const second = entry(2, { id: 'bgnoentr01' });
+    fake.entries = [first, second];
+    fake.journal.set(journalKey('alice', new Date(AT), first.journalNonce), 'null');
+    fake.journal.set(
+      journalKey('alice', new Date(AT), second.journalNonce),
+      JSON.stringify({ entryHash: breakGlassEntryHash(second), actorId: arn('alice') })
+    );
+    const result = await run();
+    expect(result.quarantined.map(q => q.reason)).toEqual(['hash_mismatch', 'hash_mismatch']);
+    expect(result.appliedSeq).toBe(2);
+  });
+
+  it('quarantines an entry naming a component that does not exist', async () => {
+    const first = entry(1, { components: [{ slug: 'no-such-component', impact: 'degraded' }] });
+    fake.entries = [first];
+    journal(first);
+    const result = await run();
+    expect(result.quarantined.map(q => q.reason)).toEqual(['schema']);
+    expect(await StatusIncident.countDocuments()).toBe(0);
+  });
+
+  it('refuses to touch a retracted break-glass incident', async () => {
+    const first = entry(1);
+    fake.entries = [first];
+    journal(first);
+    await run();
+    await StatusIncident.updateOne(
+      { publicId: 'bgincide01' },
+      { $set: { retracted: { at: NOW, by: 'admin', reason: 'posted in error' } } }
+    );
+    const second = entry(2, { status: 'resolved', resolvedAt: '2026-03-10T11:58:00Z' });
+    fake.entries = [first, second];
+    journal(second, 'bob');
+    const result = await run();
+    expect(result.quarantined.map(q => q.reason)).toEqual(['protected_target']);
+    expect((await StatusIncident.findOne({ publicId: 'bgincide01' }).lean())?.status).toBe('investigating');
+  });
+
+  it('quarantines an update that would pass the per-incident update cap', async () => {
+    const first = entry(1);
+    fake.entries = [first];
+    journal(first);
+    await run();
+    await StatusIncident.updateOne(
+      { publicId: 'bgincide01' },
+      {
+        $set: {
+          updates: Array.from({ length: MAX_INCIDENT_UPDATES }, (_, index) => ({
+            updateId: `u_old${index}`,
+            at: NOW,
+            status: 'investigating',
+            body: 'Looking into it.',
+            authorId: 'breakglass:old',
+            editHistory: [],
+          })),
+        },
+      }
+    );
+    const second = entry(2);
+    fake.entries = [first, second];
+    journal(second, 'bob');
+    const result = await run();
+    expect(result.quarantined.map(q => q.reason)).toEqual(['schema']);
+    expect((await StatusIncident.findOne({ publicId: 'bgincide01' }).lean())?.updates).toHaveLength(
+      MAX_INCIDENT_UPDATES
+    );
+  });
+
+  describe('when an admin write lands during the apply', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it('throws and leaves the applied seq where it was', async () => {
+      const first = entry(1);
+      fake.entries = [first];
+      journal(first);
+      await run();
+      const second = entry(2, { status: 'resolved', resolvedAt: '2026-03-10T11:58:00Z' });
+      fake.entries = [first, second];
+      journal(second, 'bob');
+      vi.spyOn(StatusIncident, 'findOneAndUpdate').mockReturnValueOnce({ lean: async () => null } as never);
+      await expect(run()).rejects.toThrow('Break-glass incident changed during reconcile');
+      expect(await appliedSeq()).toBe(1);
+    });
+  });
+
+  it('marks the incident days dirty again when a re-run finds the entry already applied', async () => {
+    const first = entry(1);
+    fake.entries = [first];
+    journal(first);
+    await run();
+    await StatusRunState.updateOne({ _id: STATUS_RUN_STATE_ID }, { $set: { breakglassAppliedSeq: 0, dirtyDays: [] } });
+    await run();
+    const state = await StatusRunState.findById(STATUS_RUN_STATE_ID).lean<{ dirtyDays: string[] }>();
+    expect(state?.dirtyDays).toContain('2026-03-10');
+  });
+
+  describe('maintenance', () => {
+    const window = { scheduledStartAt: '2026-03-10T14:00:00Z', scheduledEndAt: '2026-03-10T15:00:00Z' };
+    const scheduled = (seq = 1, overrides: Partial<PublicBreakglassEntry> = {}) =>
+      entry(seq, {
+        id: 'bgmainte01',
+        kind: 'maintenance',
+        status: 'scheduled',
+        impact: 'none',
+        ...window,
+        ...overrides,
+      });
+
+    it('applies a scheduled window, then completes it early on a follow-up', async () => {
+      const first = scheduled();
+      fake.entries = [first];
+      journal(first);
+      await run();
+      const created = await StatusIncident.findOne({ publicId: 'bgmainte01' }).lean();
+      expect(created).toMatchObject({ kind: 'maintenance', status: 'scheduled', source: 'break_glass' });
+      expect(created?.scheduledStartAt?.toISOString()).toBe('2026-03-10T14:00:00.000Z');
+      expect(created?.scheduledEndAt?.toISOString()).toBe('2026-03-10T15:00:00.000Z');
+      expect(created?.completedEarlyAt ?? null).toBeNull();
+
+      const second = scheduled(2, {
+        status: 'completed',
+        completedEarlyAt: '2026-03-10T11:55:30Z',
+        updateCount: 2,
+      });
+      fake.entries = [first, second];
+      journal(second, 'bob');
+      expect((await run()).applied).toEqual(['bgmainte01']);
+      const done = await StatusIncident.findOne({ publicId: 'bgmainte01' }).lean();
+      expect(done).toMatchObject({ status: 'completed', version: 2 });
+      expect(done?.completedEarlyAt?.toISOString()).toBe('2026-03-10T11:55:30.000Z');
+      expect(done?.scheduledEndAt?.toISOString()).toBe('2026-03-10T15:00:00.000Z');
+    });
+
+    it('unsets the window and early completion when a follow-up clears them', async () => {
+      const first = scheduled();
+      fake.entries = [first];
+      journal(first);
+      await run();
+      const second = scheduled(2, {
+        status: 'cancelled',
+        scheduledStartAt: null,
+        scheduledEndAt: null,
+        completedEarlyAt: null,
+        updateCount: 2,
+      });
+      fake.entries = [first, second];
+      journal(second, 'bob');
+      await run();
+      const doc = await StatusIncident.findOne({ publicId: 'bgmainte01' }).lean();
+      expect(doc?.status).toBe('cancelled');
+      expect(doc?.scheduledStartAt ?? null).toBeNull();
+      expect(doc?.scheduledEndAt ?? null).toBeNull();
+    });
   });
 });

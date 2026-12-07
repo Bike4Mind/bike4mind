@@ -79,22 +79,25 @@ type JournalCheck = { ok: true; key: string; actorId: string } | { ok: false; ke
 
 /** A journal object is authentic when it holds this exact entry and names its own writer: the user of its key prefix, in our account. */
 function checkRecord(key: string, body: string, hash: string, accountId: string): JournalCheck {
-  let record: Partial<BreakGlassJournalRecord>;
+  let actorId: string | undefined;
   try {
-    record = JSON.parse(body) as Partial<BreakGlassJournalRecord>;
+    const record = JSON.parse(body) as Partial<BreakGlassJournalRecord> | null;
+    // A body this file did not write (null, a scalar, no entry) must read as inauthentic, not throw: a throw here
+    // would fail every tick and pin the applied seq.
+    if (record === null || typeof record !== 'object' || record.entry === undefined) return { ok: false, key };
+    actorId = typeof record.actorId === 'string' ? record.actorId : undefined;
+    const actor = actorId === undefined ? null : parseIamUserArn(actorId);
+    const keyUser = key.slice(JOURNAL_PREFIX.length).split('/')[0];
+    const authentic =
+      record.entryHash === hash &&
+      breakGlassEntryHash(record.entry) === hash &&
+      actor !== null &&
+      actor.accountId === accountId &&
+      actor.userName === keyUser;
+    return authentic ? { ok: true, key, actorId: actorId! } : { ok: false, key, actorId };
   } catch {
-    return { ok: false, key };
+    return { ok: false, key, actorId };
   }
-  const actorId = typeof record.actorId === 'string' ? record.actorId : undefined;
-  const actor = actorId === undefined ? null : parseIamUserArn(actorId);
-  const keyUser = key.slice(JOURNAL_PREFIX.length).split('/')[0];
-  const authentic =
-    record.entryHash === hash &&
-    breakGlassEntryHash(record.entry) === hash &&
-    actor !== null &&
-    actor.accountId === accountId &&
-    actor.userName === keyUser;
-  return authentic ? { ok: true, key, actorId: actorId! } : { ok: false, key, actorId };
 }
 
 async function checkJournal(
@@ -198,7 +201,11 @@ async function applyEntry(
 
   if (!existing.breakGlass || existing.retracted) return 'protected_target';
   // A re-run after a crash before the applied seq advanced: this entry is already in.
-  if (existing.breakGlass.journalKeys.includes(journalKey)) return null;
+  if (existing.breakGlass.journalKeys.includes(journalKey)) {
+    // The first run may have died before marking the days dirty, so mark them again (a set add, harmless twice).
+    await markIncidentDaysDirty({ before: { ...existing, published: false }, after: existing }, now);
+    return null;
+  }
   const knownUpdates = new Set(existing.updates.map(u => u.updateId));
   const newUpdates = toUpdates(entry, actorId).filter(u => !knownUpdates.has(u.updateId));
   if (existing.updates.length + newUpdates.length > MAX_INCIDENT_UPDATES) return 'schema';
