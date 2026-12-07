@@ -409,6 +409,18 @@ describe('published-pages routes', () => {
     expect(JSON.stringify(body)).not.toMatch(/s1|f1|session|fab_?file/i);
   });
 
+  it('reports the artifact type of a doc built through the real model', async () => {
+    const { PublishedArtifact } = await import('@bike4mind/database');
+    const doc = new PublishedArtifact({
+      ...PAGE_DOC,
+      source: { kind: 'bundle', artifactId: 'art1', artifactType: 'react' },
+    }).toObject();
+    mockGetPage.mockResolvedValueOnce({ artifact: { ...PAGE_DOC, source: doc.source }, isManager: true });
+    expect((await getPage())._getJSONData()).toMatchObject({
+      source: { kind: 'bundle', artifact_id: 'art1', artifact_type: 'react' },
+    });
+  });
+
   it('keeps the version, files and source off the list and PATCH responses', async () => {
     for (const res of [await listPages(), await patchPage()]) {
       expect(JSON.stringify(res._getJSONData())).not.toMatch(/sha256_index|"files"|"source"/);

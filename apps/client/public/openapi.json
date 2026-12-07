@@ -33459,6 +33459,7 @@
                 },
                 "sha256": {
                   "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
                   "description": "Send it with the path in `keep` to carry the file over unchanged."
                 }
               },

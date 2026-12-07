@@ -188,7 +188,7 @@ export const PublishedPageDetailSchema = PublishedPageResourceSchema.extend({
         path: z.string(),
         size: z.int().nonnegative(),
         mime_type: z.string(),
-        sha256: z.string().describe('Send it with the path in `keep` to carry the file over unchanged.'),
+        sha256: Sha256Schema.describe('Send it with the path in `keep` to carry the file over unchanged.'),
       })
     )
     .describe('The files of the current version.'),

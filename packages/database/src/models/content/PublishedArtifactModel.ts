@@ -153,6 +153,8 @@ const SourceSubSchema = new Schema(
     sessionId: { type: String },
     messageId: { type: String },
     fabFileId: { type: String },
+    // The chat artifact's type when finalize rendered index.html from it; the single-page GET reports it.
+    artifactType: { type: String },
     // Multi-file React publishes only; see PublishSourceSchema in @bike4mind/common.
     reactSiblings: { type: [String], default: undefined },
   },
