@@ -152,6 +152,10 @@ export class RelayClientHandshake {
   constructor(options: RelayClientOptions) {
     this.options = options;
     this.versions = options.versions ?? SUPPORTED_CHANNEL_VERSIONS;
+    // Checked here because the host refuses a bad message 3 only with a generic handshakeFailed.
+    if (!clientIdentitySchema.safeParse({ deviceId: options.deviceId, deviceName: options.deviceName }).success) {
+      throw new TypeError('deviceId must be 1..128 characters and deviceName at most 256');
+    }
     if (options.pinnedHost) {
       if (options.pinnedHost.publicKey.byteLength !== KEY_BYTES) throw new TypeError('pinnedHost key must be 32 bytes');
       if (!isKeyEpoch(options.pinnedHost.keyEpoch)) throw new TypeError('pinnedHost keyEpoch must be in 1..2^64-1');
@@ -274,6 +278,7 @@ export class RelayHostHandshake {
   private identity: ClientIdentity | null = null;
 
   constructor(options: RelayHostOptions) {
+    if (!nameSchema.safeParse(options.hostName).success) throw new TypeError('hostName must be at most 256 characters');
     this.options = options;
     this.versions = options.versions ?? SUPPORTED_CHANNEL_VERSIONS;
     this.handshake = new HandshakeState({

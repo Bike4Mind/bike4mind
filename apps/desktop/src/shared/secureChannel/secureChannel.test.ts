@@ -116,6 +116,14 @@ describe('relay handshake', () => {
     }
   });
 
+  it('refuses device and host names the peer would reject', () => {
+    const { newClient, newHost } = parties();
+    expect(() => newClient({ deviceId: '' })).toThrow(TypeError);
+    expect(() => newClient({ deviceId: 'd'.repeat(129) })).toThrow(TypeError);
+    expect(() => newClient({ deviceName: 'x'.repeat(257) })).toThrow(TypeError);
+    expect(() => newHost({ hostName: 'x'.repeat(257) })).toThrow(TypeError);
+  });
+
   it.each([
     ['an intro without keyEpoch', { intro: 'A'.repeat(43) }],
     ['a keyEpoch without intro', { keyEpoch: '1' }],

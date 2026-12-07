@@ -94,7 +94,8 @@ export type OpenSealedOptions = {
 
 /**
  * Throws `decryptFailed` for any `sealed` bytes not sealed by that host to this recipient,
- * unaltered. Caller errors (a malformed `hostId` or key) throw as themselves.
+ * unaltered, and for a malformed `hostPublicKey`. A malformed `hostId` throws a TypeError and a
+ * malformed `recipientPrivateKey` throws `invalidPublicKey`.
  */
 export function openSealedMessage(options: OpenSealedOptions): Uint8Array {
   if (options.sealed.byteLength < SEALED_OVERHEAD_BYTES) throw new SecureChannelError('decryptFailed');
