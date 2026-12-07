@@ -21,13 +21,14 @@ const ANNOTATIONS: Record<string, typeof READ_ONLY> = {
   list_public_models: READ_ONLY,
   whats_new: READ_ONLY,
   wait_for_job: READ_ONLY,
+  whoami: READ_ONLY,
   stop_job: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
 };
 
 const text = (r: { content: unknown }) => (r.content as { type: string; text: string }[])[0].text;
 
 describe('about toolset over an in-memory MCP client', () => {
-  it('lists the keyless tools and the job tools', async () => {
+  it('lists the keyless tools, whoami and the job tools', async () => {
     const client = await connect(makeCtx({ scopes: [] }));
     const { tools } = await client.listTools();
     expect(tools.map(t => t.name)).toEqual([
@@ -36,6 +37,7 @@ describe('about toolset over an in-memory MCP client', () => {
       'stop_job',
       'wait_for_job',
       'whats_new',
+      'whoami',
     ]);
     for (const t of tools) {
       expect(t.title, t.name).toBeTruthy();

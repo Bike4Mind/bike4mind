@@ -10,8 +10,10 @@ export interface ToolContext {
   kind: 'stdio' | 'http';
   /** Scopes the caller's key holds; `'all'` when unknown or keyless (nothing is filtered out). */
   scopes: readonly string[] | 'all';
-  /** Widest audience a tool may publish to. Carried for tools that publish; unused by the about toolset. */
+  /** Widest audience a tool may publish to: the key's own ceiling. Reported by whoami. */
   exposureCeiling: ExposureCeiling;
+  /** ISO 8601 expiry of the caller's key; `null` when it never expires, unset when unknown (stdio). */
+  credentialExpiresAt?: string | null;
   toolsets: ReadonlySet<ToolsetId>;
   /** Longest a single tool call may block, in seconds. Clamped again to WAIT_BUDGET_SECONDS[kind]. */
   waitBudgetSeconds: number;
