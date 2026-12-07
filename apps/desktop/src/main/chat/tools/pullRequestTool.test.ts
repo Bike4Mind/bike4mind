@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PrRole, PrSummaryEvent } from '@shared/pullRequest';
+import type { ReviewTracker } from '../../pr/ReviewTracker';
 import { REF, TrackedMonitor, collector, fakeGithub, quietLogger, tempStore } from '../../pr/prTestSupport';
 import { setSessionPullRequest } from './pullRequestTool';
 import { findTool, toolsForRequest } from './registry';
@@ -8,7 +9,7 @@ import type { ToolContext } from './types';
 const SESSION = 'session-1';
 const OTHER_URL = 'https://github.com/example-org/widgets/pull/700';
 
-function setup(code = true) {
+function setup(code = true, reviews?: ReviewTracker) {
   const store = tempStore();
   const fake = fakeGithub();
   const out = collector();
@@ -27,6 +28,7 @@ function setup(code = true) {
     emitSummary: event => pushed.push(event),
     logger: quietLogger,
     batchWindowMs: 0,
+    reviews,
   });
   const labels: string[] = [];
   // Scoped the way ChatService scopes it: the session comes from the call, never the arguments.
@@ -75,6 +77,20 @@ describe('set_session_pull_request', () => {
     expect((await store.get(SESSION))?.autoFix).toBeUndefined();
     expect(out.last()?.binding?.role).toBe('reviewer');
     expect(pushed.at(-1)?.summary).toMatchObject({ reviewing: true });
+    monitor.dispose();
+  });
+
+  it('marks the session as the author in the review tracker only for an author binding', async () => {
+    const observeBinding = vi.fn();
+    const { monitor, run } = setup(true, { observeBinding, dispose: () => undefined } as unknown as ReviewTracker);
+
+    await run({ pull_request: REF.url, role: 'reviewer' });
+    await monitor.idle();
+    expect(observeBinding).not.toHaveBeenCalled();
+
+    await run({ pull_request: OTHER_URL, role: 'author' });
+    await monitor.idle();
+    expect(observeBinding).toHaveBeenCalledWith(SESSION, expect.objectContaining({ number: 700 }));
     monitor.dispose();
   });
 
