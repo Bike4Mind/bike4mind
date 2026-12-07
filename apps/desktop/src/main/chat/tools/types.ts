@@ -848,6 +848,12 @@ export interface ApprovalPrompt {
    */
   byPart?: true;
   /**
+   * Like `byPart`, for a script whose only reasons to stop auto belong to single parts (shellEffects.ts):
+   * a part marked `needsRule` runs unasked only under an allow rule, and the mode covers only the parts
+   * that are not. Never set with `byPart`, `askInFull` or `allowOnce`.
+   */
+  byPartWithRules?: true;
+  /**
    * For a shell command: what "always allow" remembers. Each sub-command of the script is
    * covered by a prefix pattern, and each directory outside the project by the directory.
    */
@@ -876,6 +882,11 @@ export interface ApprovalPart {
    * 'auto' there and in "Approve for me". Only set with `byPart`.
    */
   ask?: { mode: 'ask' | 'auto'; reason: string; kinds: readonly PartAskKind[] };
+  /**
+   * Only with `byPartWithRules`: this part is covered by an allow rule or not at all, never by the mode or
+   * "Allow in this chat". `codes` are the reasons to stop auto it carries, empty for a part that only writes locally.
+   */
+  needsRule?: { codes: readonly ApprovalReasonCode[] };
 }
 
 /** What makes a part ask: an "Allow in this chat" covers it only when given over every one of these. */
