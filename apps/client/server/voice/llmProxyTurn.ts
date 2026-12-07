@@ -12,6 +12,7 @@ import {
 } from '@bike4mind/services/llm';
 import { getSettingsMap, getSettingsValue, type IQueueService } from '@bike4mind/utils';
 import { stripToolOutputMarker } from '@bike4mind/utils/artifactParser';
+import { sessionService } from '@bike4mind/services';
 import { type Logger, describeErrorCause } from '@bike4mind/observability';
 import {
   buildClientToolPassthrough,
@@ -41,6 +42,7 @@ import { getVoiceVideoToolConfigResolver } from '@server/videoGenerations/voiceV
 import { verifyVoiceSessionToken, type VoiceSessionContext } from '@server/voice/voiceSessionToken';
 import { voiceSessionTokenExpiresAtMs } from '@bike4mind/server-utils/voice/voiceSessionLimits';
 import { createTurnTimer, type TurnStage } from '@server/voice/turnTimings';
+import { supersededTurnIds } from '@server/voice/supersededTurns';
 
 // Built-in tools enabled for voice turns. Curated to ones that execute INLINE
 // (no SQS/Lambda dispatch): web search, knowledge-base RAG, datetime,
@@ -90,9 +92,9 @@ type DuplicateTurn = 'in-flight' | 'video-started';
  * during the tool call still sees it. A normally `done` turn does not: a user may repeat the sentence to
  * ask for another clip.
  */
-async function findDuplicateTurn(sessionId: string, message: string): Promise<DuplicateTurn | null> {
-  const cutoff = new Date(Date.now() - DUPLICATE_LOOKBACK_MS);
-  const recent = await questRepository.findAllBySessionIdAndGreaterThanOrEqualToTimestamp(sessionId, cutoff);
+type RecentQuests = Awaited<ReturnType<typeof questRepository.findAllBySessionIdAndGreaterThanOrEqualToTimestamp>>;
+
+function findDuplicateTurn(recent: RecentQuests, message: string): DuplicateTurn | null {
   const sameTurn = recent.filter(q => q.prompt === message);
   if (sameTurn.some(q => q.status === 'running')) return 'in-flight';
   if (
@@ -105,6 +107,21 @@ async function findDuplicateTurn(sessionId: string, message: string): Promise<Du
     return 'video-started';
   }
   return null;
+}
+
+async function removeSupersededTurns(sessionCtx: VoiceSessionContext, questIds: string[], logger: Logger) {
+  for (const messageId of questIds) {
+    await sessionService
+      .deleteSessionMessage(
+        sessionCtx.userId,
+        { sessionId: sessionCtx.sessionId, messageId },
+        { db: { sessions: sessionRepository, chatHistories: questRepository } }
+      )
+      .catch((err: unknown) =>
+        logger.warn({ err, messageId }, '[voice-v2/llm-proxy] failed to remove a superseded turn')
+      );
+  }
+  logger.info({ sessionId: sessionCtx.sessionId, questIds }, '[voice-v2/llm-proxy] removed superseded turns');
 }
 
 /**
@@ -361,7 +378,11 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   // Close the stream with no spoken content; the original turn's stream speaks.
   // If that turn already started a video job the original stream may be gone, so
   // say so instead of staying silent - and never start a second billed job.
-  const duplicate = await findDuplicateTurn(sessionCtx.sessionId, message);
+  const recent = await questRepository.findAllBySessionIdAndGreaterThanOrEqualToTimestamp(
+    sessionCtx.sessionId,
+    new Date(Date.now() - DUPLICATE_LOOKBACK_MS)
+  );
+  const duplicate = findDuplicateTurn(recent, message);
   timer.mark('dedupChecked');
   if (duplicate) {
     logger.info({ sessionId: sessionCtx.sessionId, duplicate }, '[voice-v2/llm-proxy] duplicate turn - skipping');
@@ -372,6 +393,11 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
     );
     return;
   }
+
+  // Stop the replaced turns now so they stop spending tokens; they leave the chat once this turn ends,
+  // by which time their own pipelines have wound down and cannot write them back.
+  const superseded = supersededTurnIds(recent, message, body.messages);
+  for (const id of superseded) void questRepository.markStopped(id).catch(() => {});
 
   const systemPrompt = extractSystemPrompt(body.messages);
 
@@ -520,6 +546,9 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
     settled = true;
     cancelInitialBuffer();
     timer.mark('done');
+    if (superseded.length > 0) {
+      await removeSupersededTurns(sessionCtx, superseded, logger);
+    }
     // Read after the reply has ended, so the lookup never holds up the caller.
     const usage = questId ? await readTokenUsage(questId) : undefined;
     // One line per turn: the source for per-stage p50/p95 in log queries.
