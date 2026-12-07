@@ -16,6 +16,7 @@ const {
   mockRelease,
   mockHandshakeWindow,
   mockRegister,
+  mockTransportOptions,
   innerRoute,
 } = vi.hoisted(() => ({
   mockValidate: vi.fn(),
@@ -26,6 +27,7 @@ const {
   mockRelease: vi.fn(),
   mockHandshakeWindow: vi.fn(),
   mockRegister: vi.fn(),
+  mockTransportOptions: vi.fn(),
   innerRoute: vi.fn(),
 }));
 
@@ -84,6 +86,16 @@ vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => ({
     tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockHandshakeWindow(...a),
   },
 }));
+vi.mock('@server/mcp/hosted/inProcessTransport', async orig => {
+  const actual = await orig<typeof import('@server/mcp/hosted/inProcessTransport')>();
+  return {
+    ...actual,
+    createInProcessTransport: (options: Parameters<typeof actual.createInProcessTransport>[0]) => {
+      mockTransportOptions(options);
+      return actual.createInProcessTransport(options);
+    },
+  };
+});
 vi.mock('@bike4mind/mcp-server', async orig => {
   const actual = await orig<typeof import('@bike4mind/mcp-server')>();
   mockRegister.mockImplementation(actual.registerBike4MindTools);
@@ -409,7 +421,9 @@ describe('tool context', () => {
     expect(ctx().exposureCeiling).toBeUndefined();
   }, 60_000);
 
-  it('allows blob transfers to the configured origin, never one the Host header names', async () => {
+  it('allows blob transfers to the configured origin, never one the Host header names, on self-host too', async () => {
+    // Self-host is where the Host header could otherwise pick the origin, so this is the case that discriminates.
+    vi.stubEnv('B4M_SELF_HOST', 'true');
     vi.stubEnv('APP_URL', 'https://app.configured.example');
     try {
       await post(rpc('tools/list'), { headers: { host: '10.0.0.5:8080', 'x-forwarded-proto': 'http' } });
@@ -425,7 +439,9 @@ describe('tool context', () => {
 
   it('hands tools the budget signal the transport runs under', async () => {
     await post(rpc('tools/list'));
-    expect((ctx() as { signal?: unknown }).signal).toBeInstanceOf(AbortSignal);
+    const signal = (ctx() as { signal?: unknown }).signal;
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal).toBe(mockTransportOptions.mock.calls[0][0].signal);
   }, 60_000);
 });
 
