@@ -81,7 +81,12 @@ describe('DirectButton', () => {
     expect(dispatch.promptContent).toContain('file789');
     expect(dispatch.promptContent).toContain('Production id: comp123');
     expect(mockGenerateNewSession).toHaveBeenCalledWith('Direct: A running shoe ad');
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/notebooks/$id', params: { id: 'session1' } });
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: '/studio/productions/$compositionId',
+      params: { compositionId: 'comp123' },
+      search: { direct: 'session1' },
+    });
+    await waitFor(() => expect(screen.queryByTestId('production-direct-dialog')).toBeNull());
   });
 
   it('omits the product line when none is picked and clears a picked one', async () => {
@@ -275,6 +280,8 @@ describe('DirectButton', () => {
     await waitFor(() => expect(mockToastError).toHaveBeenCalledWith('boom'));
     expect(setProgrammaticLaunch).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('production-direct-dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('production-direct-submit-btn')).not.toBeDisabled();
   });
 
   it('is offered and launches with personal Agent Mode off', async () => {
