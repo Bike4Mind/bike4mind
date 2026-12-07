@@ -487,7 +487,7 @@ export function ChatShell({
     },
     [startSuggestion, markSessionStart]
   );
-  const background = useBackgroundProcesses(ipcSessionId);
+  const background = useBackgroundProcesses(capabilities.background ? persistedId : null);
   const loop = useLoop(capabilities.loops ? persistedId : null);
   const videoJobs = useVideoJobs(ipcSessionId);
   const draftSession = draftActive ? sessionDraft.session : null;
@@ -2128,8 +2128,8 @@ export function ChatShell({
                       onEditMessage: conversation.editMessage,
                       onRegenerate: () => void conversation.regenerate(),
                     })}
+                    {...(capabilities.background && { onMove: background.moveToBackground })}
                     {...(capabilities.desktopChat && {
-                      onMove: background.moveToBackground,
                       onReplyToSelection,
                       onSideChatFromSelection: (text: string) => void onSideChatFromSelection(text),
                     })}

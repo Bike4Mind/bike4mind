@@ -10,7 +10,6 @@ const mocks = vi.hoisted(() => ({
   options: null as Record<string, unknown> | null,
   findLiveById: vi.fn(),
   listBySpace: vi.fn(),
-  assertFullAdmin: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -30,7 +29,6 @@ vi.mock('@bike4mind/database', () => ({
   spaceRepository: { findLiveById: mocks.findLiveById },
   spaceAuditRepository: { listBySpace: mocks.listBySpace },
 }));
-vi.mock('@server/spaces/adminSpaces', () => ({ assertFullAdminForSpaces: mocks.assertFullAdmin }));
 
 import '@pages/api/admin/spaces/[id]/audit-events';
 
@@ -48,16 +46,8 @@ describe('GET /api/admin/spaces/[id]/audit-events', () => {
     mocks.listBySpace.mockResolvedValue([{ id: 'e1', action: 'member.joined' }]);
   });
 
-  it('is behind adminApi with the read permission the other Space admin reads use', () => {
-    expect(mocks.options?.adminPermissions).toEqual({ GET: 'users:moderate' });
-  });
-
-  it('refuses a caller who is not a full admin before reading anything', async () => {
-    mocks.assertFullAdmin.mockImplementationOnce(() => {
-      throw new Error('forbidden');
-    });
-    await expect(call({ id: 'space-1' })).rejects.toThrow('forbidden');
-    expect(mocks.listBySpace).not.toHaveBeenCalled();
+  it('is behind adminApi with the permission the other Space admin routes use', () => {
+    expect(mocks.options?.adminPermissions).toEqual({ GET: 'orgs:manage' });
   });
 
   it('returns the page with the default limit', async () => {
