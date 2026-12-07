@@ -1,7 +1,7 @@
 import { Button, IconButton } from '@mui/joy';
 import type { Theme } from '@mui/joy/styles';
 import HelpCenterOutlinedIcon from '@mui/icons-material/HelpCenterOutlined';
-import { openHelpPanel } from '@client/app/hooks/useHelpPanel';
+import { openHelpCenter } from '@client/app/hooks/useHelpPanel';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 
 // Matches the sidebar's profile card (profile-menu-card): body bg in light,
@@ -32,7 +32,7 @@ const HelpCenterButton = ({ testId }: { testId: string }) => {
         variant="outlined"
         color="neutral"
         size="sm"
-        onClick={() => openHelpPanel()}
+        onClick={openHelpCenter}
         aria-label="Help Center"
         data-testid={testId}
         sx={{ '--IconButton-size': '32px', borderRadius: '6px' }}
@@ -48,7 +48,7 @@ const HelpCenterButton = ({ testId }: { testId: string }) => {
       color="neutral"
       size="sm"
       startDecorator={<HelpCenterOutlinedIcon />}
-      onClick={() => openHelpPanel()}
+      onClick={openHelpCenter}
       data-testid={testId}
       sx={theme => ({
         ...surfaceSx(theme),
