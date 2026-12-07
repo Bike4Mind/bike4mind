@@ -104,9 +104,9 @@ const MenuSubmenu: FC<{
   };
 
   // Beside the parent menu with its first item level with the row, on the right, else the left;
-  // on a screen too narrow for either (a phone), just under the row, right-aligned with the menu.
-  // Nudged up when it would leave the bottom. A measurement of what just rendered, so it is set on
-  // the element rather than kept in state.
+  // on a screen too narrow for either (a phone), just under the row, right-aligned with the menu,
+  // or just over it when the bottom has no room. Nudged up when it would leave the bottom. A
+  // measurement of what just rendered, so it is set on the element rather than kept in state.
   useLayoutEffect(() => {
     const panel = panelRef.current;
     const trigger = triggerRef.current;
@@ -117,6 +117,7 @@ const MenuSubmenu: FC<{
     const firstItem = panel.firstElementChild?.getBoundingClientRect();
     const itemInset = firstItem ? firstItem.top - box.top : 0;
     const maxLeft = window.innerWidth - VIEWPORT_PADDING_PX - box.width;
+    const maxTop = window.innerHeight - VIEWPORT_PADDING_PX - box.height;
     let left: number;
     let top = row.top - itemInset;
     if (menu.right + GAP_PX <= maxLeft) left = menu.right + GAP_PX;
@@ -124,8 +125,11 @@ const MenuSubmenu: FC<{
     else {
       left = Math.max(VIEWPORT_PADDING_PX, Math.min(menu.right - box.width, maxLeft));
       top = row.bottom + GAP_PX;
+      // Nudged up, the panel would cover its own row, and the tap that opened it on hover
+      // would land on the panel's first item.
+      const above = row.top - GAP_PX - box.height;
+      if (top > maxTop && above >= VIEWPORT_PADDING_PX) top = above;
     }
-    const maxTop = window.innerHeight - VIEWPORT_PADDING_PX - box.height;
     panel.style.left = `${left}px`;
     panel.style.top = `${Math.max(VIEWPORT_PADDING_PX, Math.min(top, maxTop))}px`;
     panel.style.visibility = 'visible';

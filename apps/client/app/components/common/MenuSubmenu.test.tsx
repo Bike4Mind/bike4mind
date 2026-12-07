@@ -112,6 +112,32 @@ describe('MenuSubmenu', () => {
     expect(screen.getByTestId('rename')).toBeInTheDocument();
   });
 
+  it('opens over its row on a narrow screen with no room below, never on top of it', () => {
+    const rect = (left: number, top: number, width: number, height: number) =>
+      ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top }) as DOMRect;
+    const { innerWidth, innerHeight } = window;
+    Object.assign(window, { innerWidth: 375, innerHeight: 760 });
+    const spy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.getAttribute('data-testid') === 'export-panel') return rect(0, 0, 200, 150);
+      if (this.parentElement?.getAttribute('data-testid') === 'export-panel') return rect(0, 8, 200, 32);
+      if (this.getAttribute('data-testid') === 'export-trigger') return rect(48, 700, 282, 32);
+      if (this.getAttribute('role') === 'menu') return rect(40, 300, 290, 450);
+      return rect(0, 0, 0, 0);
+    });
+    try {
+      renderOpenMenu();
+      fireEvent.mouseEnter(screen.getByTestId('export-trigger'));
+
+      const panel = screen.getByTestId('export-panel');
+      // The row spans 700-732: the 150px panel ends 4px above it, right-aligned with the menu.
+      expect(panel.style.top).toBe('546px');
+      expect(panel.style.left).toBe('130px');
+    } finally {
+      spy.mockRestore();
+      Object.assign(window, { innerWidth, innerHeight });
+    }
+  });
+
   it('steps back with ArrowLeft too', () => {
     renderOpenMenu();
     fireEvent.keyDown(screen.getByTestId('export-trigger'), { key: 'ArrowRight' });
