@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
+import { ANALYTICS_PAGE_READ } from '@bike4mind/common';
 
 const mocks = vi.hoisted(() => ({ byCountry: vi.fn(), adminOptions: vi.fn(), used: vi.fn() }));
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -36,7 +37,7 @@ describe('analytics by-country route', () => {
   });
 
   it('gates GET like the overview and rate limits in its own bucket', () => {
-    expect(declaredOptions).toMatchObject({ auth: 'jwtOnly', adminPermissions: { GET: 'support:read' } });
+    expect(declaredOptions).toMatchObject({ auth: 'jwtOnly', adminPermissions: { GET: ANALYTICS_PAGE_READ } });
     expect(mocks.used).toHaveBeenCalledWith({
       rateLimit: { limit: 30, windowMs: 60_000, bucket: 'admin-analytics-by-country' },
     });

@@ -41,10 +41,11 @@ export const stripWww = (hostname: string): string => {
 };
 
 /**
- * Dot-separated LDH labels; an IDN has already been punycoded to `xn--` by the URL parser. An inner
- * underscore is allowed because real source hosts use it and the URL parser accepts it.
+ * Two or more dot-separated LDH labels; an IDN has already been punycoded to `xn--` by the URL parser.
+ * An inner underscore is allowed because real source hosts use it and the URL parser accepts it. A
+ * single label is refused: a bare word like `reuters` can never match a public result's host.
  */
-const HOSTNAME_PATTERN = /^[a-z0-9]([a-z0-9_-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9_-]*[a-z0-9])?)*$/;
+const HOSTNAME_PATTERN = /^[a-z0-9]([a-z0-9_-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9_-]*[a-z0-9])?)+$/;
 
 /**
  * Reduce one free-text list entry to the hostname the source filter compares against, or '' when it

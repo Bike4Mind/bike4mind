@@ -59,7 +59,7 @@ function optionalText(input: Record<string, unknown>, key: string): string | und
 
 /** One row of the listing, as the model reads it. */
 function formatSession(view: HostSessionView, callerId: string | undefined): string {
-  const parts = [`${view.id}  ${view.title}`];
+  const parts = [`${view.id}  ${view.sceneName ? `${view.sceneName} - ` : ''}${view.title}`];
   parts.push(`project=${view.project ?? '(none)'}`);
   parts.push(`status=${view.status}`);
   if (view.waitingOn) parts.push(`waiting-on-user=${view.waitingOn}`);
@@ -86,7 +86,7 @@ export const sessionList: ToolDefinition = {
       'the user, idle or archived. Use it to find a session id before reading, messaging or ' +
       'changing one. With children: true it lists only the sessions this conversation started, ' +
       'in any project, with what each is waiting on, its branch and an excerpt of its last reply: ' +
-      'the overview to check on your agents without reading their transcripts.',
+      'the overview to check on your agents without reading their transcripts, each as "<scene name> - <title>".',
     parameters: {
       type: 'object',
       properties: {
@@ -137,7 +137,8 @@ export const sessionRead: ToolDefinition = {
       properties: {
         session_id: {
           type: 'string',
-          description: 'The conversation: its id, a unique id prefix of at least 6 characters, or its exact title.',
+          description:
+            'The conversation: its id, a unique id prefix of at least 6 characters, its exact title, or your agent scene name.',
         },
       },
       required: ['session_id'],
@@ -294,8 +295,10 @@ export const sessionSpawn: ToolDefinition = {
       const auto = suggestion.status === 'started' ? suggestion.started : undefined;
       if (auto && auto.placement !== 'here') {
         context.report?.label(`Started a session: ${auto.title}`);
+        const autoName = auto.sessionId ? await host.sceneName?.(auto.sessionId) : undefined;
         return [
           `Started session ${auto.sessionId} ("${auto.title}") from suggestion ${suggestion.id}; the user's`,
+          ...(autoName ? [`Scene name: ${autoName}.`] : []),
           'Settings start suggested sessions without asking.',
           auto.placement === 'worktree'
             ? `It has its own worktree on ${auto.branch ?? ''}, cut from ${suggestion.base}, so it is NOT editing the files here and its dependencies are installing there now.`
@@ -333,8 +336,9 @@ export const sessionSpawn: ToolDefinition = {
     if (!outcome.ok) throw new Error(outcome.message);
     context.report?.label(`Started a session: ${outcome.session.title}`);
     const who = host.delegates ? 'It has' : 'The user gave it';
+    const name = await host.sceneName?.(outcome.session.id);
     return [
-      `Started session ${outcome.session.id} ("${outcome.session.title}").`,
+      `Started session ${outcome.session.id} ("${outcome.session.title}").` + (name ? ` Scene name: ${name}.` : ''),
       placement.kind === 'worktree'
         ? `${who} its own worktree on ${placement.branch}, cut from ${placement.base}, so it is NOT editing the files here and its dependencies are installing there now.`
         : host.delegates
@@ -509,7 +513,7 @@ export const sessionSend: ToolDefinition = {
         session_id: {
           type: 'string',
           description:
-            'The existing conversation: its id, a unique id prefix of at least 6 characters, or its exact title.',
+            'The existing conversation: its id, a unique id prefix of at least 6 characters, its exact title, or your agent scene name.',
         },
         notify_when_done: {
           type: 'boolean',

@@ -17,6 +17,11 @@ export interface ClaudeCodeFile {
   /** What a rule's leading `/` is relative to: the project for a project file, home for the user's. */
   root: string | null;
   status: 'loaded' | 'missing' | 'unreadable';
+  /**
+   * Set when a worktree borrows this file from its main checkout. Such a file never blocks a
+   * session: unreadable, it is skipped, as the worktree has no copy that could be repaired.
+   */
+  mainCheckout?: string;
   lists: PermissionRuleLists;
   additionalDirectories: string[];
 }
@@ -28,7 +33,11 @@ export interface ClaudeCodeSettingsOptions {
   /** Called after a watched file changed and was read again. */
   onChange(): void;
   debounceMs?: number;
+  /** The main checkout of a linked git worktree, or null for any other folder; see shellTools. */
+  mainCheckoutOf?: (directory: string) => Promise<string | null>;
 }
+
+type FileSpec = Omit<ClaudeCodeFile, 'status' | 'lists' | 'additionalDirectories'>;
 
 const SETTINGS_NAMES = new Set(['settings.json', 'settings.local.json']);
 
@@ -54,6 +63,8 @@ const settingsSchema = z.looseObject({
 export class ClaudeCodeSettings {
   private readonly files = new Map<string, ClaudeCodeFile>();
   private readonly projects = new Map<string, Promise<void>>();
+  /** Each loaded worktree's main checkout, resolved once when the worktree is first loaded. */
+  private readonly mainCheckouts = new Map<string, string>();
   private readonly watchers = new Map<string, FSWatcher>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly polling = new Map<string, () => void>();
@@ -66,7 +77,7 @@ export class ClaudeCodeSettings {
     return this.options.managedPath ?? MANAGED_SETTINGS_PATH;
   }
 
-  private userFiles(): Omit<ClaudeCodeFile, 'status' | 'lists' | 'additionalDirectories'>[] {
+  private userFiles(): FileSpec[] {
     const { home } = this.options;
     const folder = join(home, '.claude');
     return [
@@ -88,7 +99,7 @@ export class ClaudeCodeSettings {
     ];
   }
 
-  private projectFiles(project: string): Omit<ClaudeCodeFile, 'status' | 'lists' | 'additionalDirectories'>[] {
+  private projectFiles(project: string): FileSpec[] {
     const folder = join(project, '.claude');
     return [
       {
@@ -108,6 +119,45 @@ export class ClaudeCodeSettings {
     ];
   }
 
+  /**
+   * A worktree's copies of its main checkout's files. `.claude/settings.local.json` is usually
+   * gitignored, so a fresh worktree lacks it. The root stays the worktree, so a rule's leading `/`
+   * names the worktree's own files, as it would had the file been copied in.
+   */
+  private mainCheckoutFiles(project: string): FileSpec[] {
+    const main = this.mainCheckouts.get(project);
+    if (!main) return [];
+    const folder = join(main, '.claude');
+    return [
+      {
+        id: `cc-project-local-main:${project}`,
+        label: 'Claude Code project (local, main checkout)',
+        path: join(folder, 'settings.local.json'),
+        scope: 'project',
+        root: project,
+        mainCheckout: main,
+      },
+      {
+        id: `cc-project-main:${project}`,
+        label: 'Claude Code project (main checkout)',
+        path: join(folder, 'settings.json'),
+        scope: 'project',
+        root: project,
+        mainCheckout: main,
+      },
+    ];
+  }
+
+  private knownFiles(): FileSpec[] {
+    return [
+      ...this.userFiles(),
+      ...[...this.projects.keys()].flatMap(project => [
+        ...this.projectFiles(project),
+        ...this.mainCheckoutFiles(project),
+      ]),
+    ];
+  }
+
   loadUser(): Promise<void> {
     this.userLoaded ??= (async () => {
       await Promise.all(this.userFiles().map(file => this.read(file)));
@@ -123,31 +173,52 @@ export class ClaudeCodeSettings {
     let loading = this.projects.get(key);
     if (!loading) {
       loading = (async () => {
-        await Promise.all(this.projectFiles(key).map(file => this.read(file)));
+        const main = await this.options.mainCheckoutOf?.(key).catch(() => null);
+        if (main && resolve(main) !== key) this.mainCheckouts.set(key, resolve(main));
+        const files = [...this.projectFiles(key), ...this.mainCheckoutFiles(key)];
+        await Promise.all(files.map(file => this.read(file)));
         this.watchFolder(join(key, '.claude'));
+        const borrowed = this.mainCheckouts.get(key);
+        if (borrowed) this.watchFolder(join(borrowed, '.claude'));
       })();
       this.projects.set(key, loading);
     }
     return loading;
   }
 
-  /** Highest precedence first: managed, the project's local and shared files, then the user's. */
+  /**
+   * Highest precedence first: managed, the project's local and shared files, then the user's. A
+   * worktree that lacks its own local or shared file takes the main checkout's in that slot; one
+   * that has the file keeps its own.
+   */
   filesFor(project: string | null): ClaudeCodeFile[] {
-    const ids = [
-      'cc-managed',
-      ...(project ? [`cc-project-local:${resolve(project)}`, `cc-project:${resolve(project)}`] : []),
-      'cc-user-local',
-      'cc-user',
-    ];
-    return ids
-      .map(id => [...this.files.values()].find(file => file.id === id))
-      .filter((file): file is ClaudeCodeFile => !!file);
+    const pick = (id: string) => this.files.get(id);
+    const own = (id: string, borrowedId: string) => {
+      const file = pick(id);
+      const borrowed = pick(borrowedId);
+      return file?.status === 'missing' && borrowed && borrowed.status !== 'missing' ? borrowed : file;
+    };
+    const key = project ? resolve(project) : null;
+    return [
+      pick('cc-managed'),
+      ...(key
+        ? [
+            own(`cc-project-local:${key}`, `cc-project-local-main:${key}`),
+            own(`cc-project:${key}`, `cc-project-main:${key}`),
+          ]
+        : []),
+      pick('cc-user-local'),
+      pick('cc-user'),
+    ].filter((file): file is ClaudeCodeFile => !!file);
   }
 
-  /** Every file read so far, user ones first, then each opened project's. */
+  /** Every file read so far, user ones first, then each opened project's, without a worktree's shadowed borrowings. */
   allFiles(): ClaudeCodeFile[] {
     const user = this.filesFor(null);
-    return [...user, ...[...this.files.values()].filter(file => file.scope === 'project')];
+    const projects = [...this.projects.keys()].flatMap(project =>
+      this.filesFor(project).filter(file => file.scope === 'project')
+    );
+    return [...user, ...projects];
   }
 
   dispose(): void {
@@ -160,14 +231,14 @@ export class ClaudeCodeSettings {
     this.timers.clear();
   }
 
-  private async read(file: Omit<ClaudeCodeFile, 'status' | 'lists' | 'additionalDirectories'>): Promise<void> {
+  private async read(file: FileSpec): Promise<void> {
     let text: string;
     try {
       text = await readFile(file.path, 'utf8');
     } catch (error) {
       const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
       if (!missing) this.options.logger.warn(`PERMISSIONS: could not read ${file.path}: ${String(error)}`);
-      this.files.set(file.path, {
+      this.files.set(file.id, {
         ...file,
         status: missing ? 'missing' : 'unreadable',
         lists: emptyLists(),
@@ -177,7 +248,7 @@ export class ClaudeCodeSettings {
     }
     try {
       const permissions = settingsSchema.parse(JSON.parse(text)).permissions ?? {};
-      this.files.set(file.path, {
+      this.files.set(file.id, {
         ...file,
         status: 'loaded',
         lists: { allow: permissions.allow ?? [], ask: permissions.ask ?? [], deny: permissions.deny ?? [] },
@@ -187,7 +258,7 @@ export class ClaudeCodeSettings {
       this.options.logger.warn(
         `PERMISSIONS: could not parse ${file.path}; permission rules unavailable until repaired`
       );
-      this.files.set(file.path, { ...file, status: 'unreadable', lists: emptyLists(), additionalDirectories: [] });
+      this.files.set(file.id, { ...file, status: 'unreadable', lists: emptyLists(), additionalDirectories: [] });
     }
   }
 
@@ -261,24 +332,31 @@ export class ClaudeCodeSettings {
   /** Native watches can fail (for example EMFILE); keep rule changes observable with stat polling. */
   private pollKnownFiles(): void {
     if (this.disposed) return;
-    const known = [...this.userFiles(), ...[...this.projects.keys()].flatMap(project => this.projectFiles(project))];
-    for (const file of known) {
-      if (this.polling.has(file.path)) continue;
+    for (const { path } of this.knownFiles()) {
+      if (this.polling.has(path)) continue;
+      // Several worktrees of one repository read the same main checkout file, each under its own id.
       const listener = () => {
         if (this.disposed) return;
-        void this.read(file)
+        void Promise.all(
+          this.knownFiles()
+            .filter(file => file.path === path)
+            .map(file => this.read(file))
+        )
           .then(() => this.options.onChange())
           .catch(error => {
-            this.options.logger.warn(`PERMISSIONS: could not reload ${file.path}: ${String(error)}`);
+            this.options.logger.warn(`PERMISSIONS: could not reload ${path}: ${String(error)}`);
           });
       };
-      watchFile(file.path, { persistent: false, interval: 1000 }, listener);
-      this.polling.set(file.path, listener);
+      watchFile(path, { persistent: false, interval: 1000 }, listener);
+      this.polling.set(path, listener);
     }
   }
 
   private async reloadFolder(folder: string): Promise<void> {
-    const known = [...this.userFiles(), ...[...this.projects.keys()].flatMap(project => this.projectFiles(project))];
-    await Promise.all(known.filter(file => dirname(file.path) === folder).map(file => this.read(file)));
+    await Promise.all(
+      this.knownFiles()
+        .filter(file => dirname(file.path) === folder)
+        .map(file => this.read(file))
+    );
   }
 }

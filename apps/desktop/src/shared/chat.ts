@@ -1191,8 +1191,8 @@ export function orchestratesAgents(session: Pick<ChatSessionMeta, 'orchestrate' 
 
 /**
  * Whether this session is an orchestrator, for surfaces that present it as one (Agent View, the
- * sidebar). Unlike `orchestrate`, which expires with the launch, and the live roster, which empties
- * as agents are archived, `orchestrator` lasts until the user turns Orchestrate off.
+ * sidebar). Unlike the live roster, which empties as agents are archived, `orchestrator` lasts until
+ * the user turns Orchestrate off; a file from before `orchestrate` persisted may carry only this mark.
  */
 export function isOrchestratorSession(session: Pick<ChatSessionMeta, 'orchestrate' | 'orchestrator'>): boolean {
   return session.orchestrate === true || session.orchestrator === true;
@@ -1678,7 +1678,7 @@ interface ChatSessionMeta {
   /**
    * The user turned on Orchestrate: the model is steered to split work across agents, and the
    * agents it asks for start without a card, the switch being the approval. Never inherited by
-   * a session it spawns, and like 'full' approval it lasts one run of the app (SessionStore).
+   * a session it spawns. Unlike 'full' approval it survives relaunches, until the user turns it off.
    */
   orchestrate?: boolean;
   /**

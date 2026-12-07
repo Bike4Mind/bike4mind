@@ -10,6 +10,7 @@ import ReasoningDisclosure from '@client/app/components/Session/AgentExecution/R
 import AutoRouteBadge from '@client/app/components/Session/AgentExecution/AutoRouteBadge';
 import FallbackModelNote from '@client/app/components/Session/FallbackModelNote';
 import UserPrompt from '@client/app/components/Session/UserPrompt';
+import PromptAuthor from './PromptAuthor';
 import ResearchModeResponseDisplay from '@client/app/components/Session/ResearchModeResponseDisplay';
 import { useSessions, useWorkBenchFiles, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -969,14 +970,16 @@ const MessageContent: React.FC<ContentProps> = memo(
           />
         )}
         {messageData.prompt && (
-          <UserPrompt
-            prompt={messageData.prompt}
-            messageFiles={messageFiles}
-            onEdit={readOnly ? undefined : prompt => onSendMessage({ ...messageData, prompt }, { isRetry: true })}
-            onSendMessage={onSendMessage}
-            search={search}
-            messageId={messageData.id}
-          />
+          <PromptAuthor senderId={messageData.promptMeta?.session?.userId}>
+            <UserPrompt
+              prompt={messageData.prompt}
+              messageFiles={messageFiles}
+              onEdit={readOnly ? undefined : prompt => onSendMessage({ ...messageData, prompt }, { isRetry: true })}
+              onSendMessage={onSendMessage}
+              search={search}
+              messageId={messageData.id}
+            />
+          </PromptAuthor>
         )}
         {/* Rapid reply - the instant acknowledgement, above the streaming reply body
             it precedes. Only the streaming message is handed a chatCompletion. */}

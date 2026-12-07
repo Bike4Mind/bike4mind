@@ -176,6 +176,7 @@ export const SELF_VIEW_PASSTHROUGH_FIELDS = {
   currentStorageSize: true,
   tags: true,
   pendingCreditGrant: true,
+  firstLandingPath: true,
   signupGrant: true,
   signupGrantHeldReason: true,
   signupGrantHeldAt: true,
