@@ -155,8 +155,10 @@ export class SubjectRecordExport {
   private async *subjectRecords(model: string, references: readonly UserReference[]): AsyncGenerator<ExportedRecord> {
     // The subject's own references sit on OTHER people's User documents (who invited whom), which
     // are not this person's to take, so only their own document is exported, less the people it
-    // names (their referrer, the admin who throttled them).
-    for await (const document of readDocuments(model, { _id: this.matcher.subject.userId })) {
+    // names (their referrer, the admin who throttled them). A person without an account has none.
+    const { userId } = this.matcher.subject;
+    if (!userId) return;
+    for await (const document of readDocuments(model, { _id: userId })) {
       yield this.withholdOthers(document, references);
     }
   }

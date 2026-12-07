@@ -190,7 +190,7 @@ describe('contributed data holder registry', () => {
       await loadRegistry(registries);
       const { erasureRegistry } = await import('../erasureRegistry');
       const { assertEveryModelClassified } = await import('../subjectMatcher');
-      const subject = { userId: 'u', email: null };
+      const subject = { userId: 'u', emails: [] };
       await expect(erasureRegistry.erase(subject, async () => {}, undefined)).rejects.toThrow(message);
       await expect(erasureRegistry.audit(subject)).rejects.toThrow(message);
       expect(() => assertEveryModelClassified([])).toThrow(message);
