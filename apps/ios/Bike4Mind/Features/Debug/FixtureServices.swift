@@ -21,6 +21,7 @@
       capture: FixtureUploader(), media: media, put: { _, _, _ in }, sleep: { _ in })
     static let realtime = FixtureRealtime()
     static let pushTokenAPI: any PushTokenAPI = NoopPushTokenAPI()
+    static let voiceAPI: any VoiceAPI = FixtureVoiceAPI()
     static let agentRunAPI: any AgentRunAPI = FixtureAgentRunAPI()
     static let account: any AccountAPI = FixtureAccountAPI()
     static let pendingActionAPI: any PendingActionAPI = FixturePendingActionAPI()
@@ -367,6 +368,13 @@
         if let value = patch.agentFailed { stored.agentFailed = value }
         return stored
       }
+    }
+
+    /// Premium voices off, so Settings and voice chat stay on-device speech and never reach the network.
+    private struct FixtureVoiceAPI: VoiceAPI {
+      func voiceSessionsEnabled() async throws -> Bool { false }
+      func listVoices() async throws -> [VoiceOption] { [] }
+      func synthesizeSpeech(text: String, voiceID: String) async throws -> Data { throw VoiceWireError.unavailable }
     }
 
     private struct NoopPushTokenAPI: PushTokenAPI {
