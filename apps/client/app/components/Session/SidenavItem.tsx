@@ -84,9 +84,9 @@ import MoveSessionConfirmModal from '@client/app/components/Session/MoveSessionC
 
 const MENU_VIEWPORT_PADDING_PX = 8;
 
-// Shared by the sidebar (right-start) and header (bottom-start) actions menus, which can
-// be taller than the viewport. preventOverflow on both axes slides the menu back on screen
-// (the vertical axis is the main axis for right-start, the alt axis for bottom-start);
+// Shared by the sidebar (right, centred on its button) and header (bottom-start) actions menus,
+// which can be taller than the viewport. preventOverflow on both axes slides the menu back on
+// screen (the vertical axis is the main axis for right, the alt axis for bottom-start);
 // tether: false lets it cover its button, and MENU_SX scrolls whatever still doesn't fit.
 const MENU_MODIFIERS = [
   {
@@ -971,7 +971,7 @@ const SessionSidenavItem: FC<{
                 onBlur={keepMenuOpenForSubmenu}
                 sx={MENU_SX}
                 variant={'outlined'}
-                placement="right-start"
+                placement="right"
                 direction="ltr"
                 modifiers={MENU_MODIFIERS}
               >
