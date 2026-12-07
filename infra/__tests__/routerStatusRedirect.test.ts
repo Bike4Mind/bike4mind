@@ -157,6 +157,10 @@ describe('edge status redirect query handling', () => {
     expect(await withSite('/status/runs', { foo: { value: '1' } })).toMatchObject({ location: '/admin/qa' });
   });
 
+  it('encodes a surrogate pair as one character', async () => {
+    expect(await qaLocation({ q: { value: 'a \ud83d\ude00b' } })).toBe('/admin/qa/runs/r1?q=a%20%F0%9F%98%80b');
+  });
+
   it('falls through to the app on a lone surrogate instead of emitting a header', async () => {
     expect(await withSite('/status/runs/r1', { q: { value: 'a\ud800' } })).toBe('passthrough');
     expect(await withSite('/status/runs/r1', { ['\udc00']: { value: '1' } })).toBe('passthrough');
@@ -248,6 +252,12 @@ describe('router function minification', () => {
     expect(() =>
       minifyRouterFunction('var x = 1;\nimport cf from "cloudfront";\nfunction handler(e) { return e; }')
     ).toThrow(/at most one cloudfront import/);
+  });
+
+  it('refuses a surrogate code point, which the CloudFront runtime cannot compile', () => {
+    for (const literal of ['/[\\uD800-\\uDBFF]/', '/\\u{dc00}/u', '"\\ud800"']) {
+      expect(() => minifyRouterFunction(`function handler(e) { return ${literal}.test(e); }`)).toThrow(/surrogate/);
+    }
   });
 
   it('keeps the status redirect within its share of the CloudFront size limit', () => {

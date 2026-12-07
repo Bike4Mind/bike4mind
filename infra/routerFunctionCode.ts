@@ -8,6 +8,7 @@ import {
 
 // Checked against the minified router request function; see docs/ja4-forwarding.md for its size.
 const CLOUDFRONT_FUNCTION_MAX_BYTES = 10_240;
+const SURROGATE = /\\u\{?0*d[89a-f][0-9a-f]{2}\}?|[\uD800-\uDFFF]/i;
 
 export function pinUrlOriginHost(code: string): string {
   const urlOrigin =
@@ -46,6 +47,11 @@ export function minifyRouterFunction(code: string): string {
     }).code;
   if (/\bfunction handler\(/.test(body) && !/\bfunction handler\(/.test(minified)) {
     throw new Error('Router CloudFront function lost its handler entry point during minification');
+  }
+  // CloudFront's runtime compiles regex literals with PCRE, which refuses surrogate code points, and a
+  // rejected literal fails the whole function on every request. Node accepts them, so tests cannot catch it.
+  if (SURROGATE.test(minified)) {
+    throw new Error('Router CloudFront function contains a UTF-16 surrogate, which the CloudFront runtime rejects');
   }
   const size = Buffer.byteLength(minified, 'utf8');
   if (size > CLOUDFRONT_FUNCTION_MAX_BYTES) {
@@ -124,7 +130,7 @@ export function statusRedirectInjection(statusPageUrl: string, appHost: string):
       ${STATUS_PATH_DECLARATIONS}
       var __sq = __sr.querystring || {}, __st = (${source})(__su, Object.keys(__sq));
       if (__st.kind === "qa") {
-        var __enc = function (s) { return s.replace(/[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[^A-Za-z0-9\\-._~!$'()*+,;:@\\/?%]/g, encodeURIComponent); };
+        var __enc = function (s) { return s.replace(/[^A-Za-z0-9\\-._~!$'()*+,;:@\\/?%]+/g, encodeURIComponent); };
         var __qs = [];
         Object.keys(__sq).forEach(function (k) {
           if (__st.path === "/admin/qa" && QA_KEYS.indexOf(k) === -1) return;
