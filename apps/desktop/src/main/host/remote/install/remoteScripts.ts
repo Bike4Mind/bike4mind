@@ -455,8 +455,11 @@ if [ -d "$H/runtime" ]; then
     if [ -n "$pid" ]; then
       args=$(ps -p "$pid" -o args= 2>/dev/null || tr '\\000' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)
     fi
+    # The daemon's execPath is symlink-resolved, so a symlinked home shows up under its physical path.
+    HP=$(cd "$H" 2>/dev/null && pwd -P || true)
     case $args in
       "$H/runtime/"*) daemon_runtime=\${args#"$H/runtime/"}; daemon_runtime=\${daemon_runtime%%/*} ;;
+      "$HP/runtime/"*) daemon_runtime=\${args#"$HP/runtime/"}; daemon_runtime=\${daemon_runtime%%/*} ;;
       # A system Node.js an older launcher named.
       /*) ;;
       *) daemon_runtime='*' ;;
