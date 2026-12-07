@@ -519,6 +519,13 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'status.component.published': { category: 'status', severity: 'notice', write: 'strict' },
   'status.component.history_corrected': { category: 'status', severity: 'critical', write: 'strict' },
   'status.snapshot.force_published': { category: 'status', severity: 'notice', write: 'strict' },
+  // Product registry. Egress decides where probe traffic may go, so setting it is critical.
+  'status.product.created': { category: 'status', severity: 'info', write: 'strict' },
+  'status.product.edited': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.product.egress_set': { category: 'status', severity: 'critical', write: 'strict' },
+  'status.product.egress_cleared': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.product.published': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.product.retired': { category: 'status', severity: 'notice', write: 'strict' },
 } as const satisfies Record<string, AdminAuditCatalogueEntry>;
 
 export type AdminAuditAction = keyof typeof ADMIN_AUDIT_CATALOGUE;

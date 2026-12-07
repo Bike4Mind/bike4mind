@@ -1,45 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import {
-  activateScript,
-  installScript,
-  isUsableNodePath,
-  launcherScript,
-  type InstallScriptInput,
-} from './remoteScripts';
+import { activateScript, installScript, launcherScript, type InstallScriptInput } from './remoteScripts';
+import { runtimeInstallScript, type RuntimeInstallScriptInput } from './runtimeInstallScript';
 
 const input = (overrides: Partial<InstallScriptInput> = {}): InstallScriptInput => ({
   version: '1.2.3',
   sha256: 'a'.repeat(64),
-  nodePath: '/usr/local/bin/node',
+  nodeVersion: '24.11.1',
   token: '0123456789abcdef',
   payloadLines: ['SGVsbG8='],
   ...overrides,
 });
 
-describe('isUsableNodePath', () => {
-  it.each(['/usr/bin/node', '/Users/me/Library/Application Support/fnm/node-versions/v24.1.0/installation/bin/node'])(
-    'accepts %s',
-    path => expect(isUsableNodePath(path)).toBe(true)
-  );
-
-  it.each(['node', "/opt/it's/node", '/opt/$(id)/node', '/opt/node\nrm', '/opt/`x`', `/${'a'.repeat(1024)}`])(
-    'refuses %j',
-    path => expect(isUsableNodePath(path)).toBe(false)
-  );
-});
-
 describe('installScript', () => {
-  it('places only the checked values, single-quoted', () => {
+  it('places only the checked values, and runs on the pinned runtime', () => {
     const script = installScript(input());
     expect(script).toContain("V='1.2.3'");
-    expect(script).toContain("NODE='/usr/local/bin/node'");
+    expect(script).toContain('NODE="$HOME/.b4m/host/runtime/24.11.1/bin/node"');
     expect(script).toContain(`SHA='${'a'.repeat(64)}'`);
     expect(script).toContain("TOKEN='0123456789abcdef'");
+    expect(script).toContain('fail runtimeMissing');
   });
 
   it.each<[string, Partial<InstallScriptInput>]>([
     ['a version that is not one', { version: "1.0.0'; rm -rf ~; '" }],
-    ['a node path with a quote', { nodePath: "/opt/x'/node" }],
+    ['a runtime version that is not one', { nodeVersion: '24.1.0"; rm -rf ~; "' }],
+    ['a runtime version with a path in it', { nodeVersion: '../24.1.0' }],
     ['a sha256 that is not hex', { sha256: 'z'.repeat(64) }],
     ['a short token', { token: 'abc' }],
     ['a payload line that is not base64', { payloadLines: ['B4M_PAYLOAD_END\nrm -rf ~'] }],
@@ -51,7 +36,7 @@ describe('installScript', () => {
 });
 
 describe('activateScript', () => {
-  const locked = { version: '1.2.3', nodePath: '/usr/local/bin/node', token: '0123456789abcdef' };
+  const locked = { version: '1.2.3', nodeVersion: '24.11.1', token: '0123456789abcdef' };
 
   it('switches the launcher without uploading anything', () => {
     const script = activateScript(locked);
@@ -73,9 +58,43 @@ describe('installScript activate option', () => {
 });
 
 describe('launcherScript', () => {
-  it('runs the named build with the absolute node path', () => {
-    expect(launcherScript('1.2.3', '/usr/bin/node')).toContain(
-      'exec "$node" "$HOME/.b4m/host/versions/"\'1.2.3\'"/b4m-host.cjs" "$@"'
-    );
+  it('runs the named build on the pinned runtime, never a node from PATH', () => {
+    const launcher = launcherScript('1.2.3', '24.11.1');
+    expect(launcher).toContain('\nnode="$HOME/.b4m/host/runtime/24.11.1/bin/node"\n');
+    expect(launcher).toContain('exec "$node" "$HOME/.b4m/host/versions/"\'1.2.3\'"/b4m-host.cjs" "$@"');
+  });
+
+  it('refuses a runtime version that is not one', () => {
+    expect(() => launcherScript('1.2.3', '24.11')).toThrow();
+  });
+});
+
+describe('runtimeInstallScript', () => {
+  const runtime = (overrides: Partial<RuntimeInstallScriptInput> = {}): RuntimeInstallScriptInput => ({
+    nodeVersion: '24.11.1',
+    archiveDirectory: 'node-v24.11.1-linux-x64',
+    sha256: 'b'.repeat(64),
+    token: '0123456789abcdef',
+    ...overrides,
+  });
+
+  it('places only the checked values and ends on the line the payload follows', () => {
+    const script = runtimeInstallScript(runtime());
+    expect(script).toContain("NV='24.11.1'");
+    expect(script).toContain("DIR='node-v24.11.1-linux-x64'");
+    expect(script).toContain(`SHA='${'b'.repeat(64)}'`);
+    expect(script).toContain('NAME="$NV.0123456789abcdef-$(date +%s)"');
+    expect(script.endsWith('\nmain; exit\n')).toBe(true);
+  });
+
+  it.each<[string, Partial<RuntimeInstallScriptInput>]>([
+    ['a runtime version that is not one', { nodeVersion: "24.1.0'; rm -rf ~; '" }],
+    ['another archive', { archiveDirectory: 'node-v24.11.1-linux-x64/../../x' }],
+    ['a musl archive', { archiveDirectory: 'node-v24.11.1-linux-x64-musl' }],
+    ['another version of the archive', { archiveDirectory: 'node-v24.10.0-linux-x64' }],
+    ['a sha256 that is not hex', { sha256: 'z'.repeat(64) }],
+    ['a short token', { token: 'abc' }],
+  ])('refuses %s', (_name, overrides) => {
+    expect(() => runtimeInstallScript(runtime(overrides))).toThrow();
   });
 });

@@ -123,7 +123,8 @@ export type SessionProps = {
  * provider-configuration reasons the HTTP surface reports. The `satisfies` is what keeps it a narrowing rather
  * than a second vocabulary - a code added here that is not in `API_ERROR_CODES`
  * fails the build. `run_budget_exhausted` lands on an image generation quest whose `run` budget
- * could not cover the render's credit hold (ImageGeneration.process).
+ * could not cover the render's credit hold (ImageGeneration.process). `admin_ai_budget_exhausted` lands on a
+ * platform-paid admin assistant turn refused by the admin AI budget (chatPayer.ts).
  */
 export const QUEST_ERROR_CODES = [
   'insufficient_credits',
@@ -131,6 +132,7 @@ export const QUEST_ERROR_CODES = [
   'spend_frozen',
   'free_quest_limit_reached',
   'run_budget_exhausted',
+  'admin_ai_budget_exhausted',
 ] as const satisfies readonly ApiErrorCode[];
 export type QuestErrorCode = (typeof QUEST_ERROR_CODES)[number];
 

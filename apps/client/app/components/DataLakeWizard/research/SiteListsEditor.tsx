@@ -30,6 +30,9 @@ const LIST_HELP: Record<SiteListKey, string> = {
 
 const REJECTED_SITE_MESSAGE = 'Enter a site name like example.com.';
 
+// Joy marks endDecorator aria-hidden, so the same text must also name the input.
+const AUTO_ADMIT_LABEL = 'Add trusted results automatically';
+
 const normalizeSite = (raw: string): string | null => normalizeDomainEntry(raw) || null;
 
 /** Research filters on the host alone, so a pasted page or section URL silently widens to the whole site. */
@@ -84,8 +87,10 @@ export const SiteListsEditor: React.FC<SiteListsEditorProps> = ({
           checked={autoAdmitTrusted && hasTrusted}
           disabled={readOnly || !hasTrusted}
           onChange={e => onAutoAdmitTrustedChange(e.target.checked)}
-          endDecorator="Add trusted results automatically"
-          slotProps={{ input: { 'data-testid': 'datalake-research-auto-admit-toggle' } }}
+          endDecorator={AUTO_ADMIT_LABEL}
+          slotProps={{
+            input: { 'aria-label': AUTO_ADMIT_LABEL, 'data-testid': 'datalake-research-auto-admit-toggle' },
+          }}
         />
         {!hasTrusted && (
           <FormHelperText data-testid="datalake-research-auto-admit-disabled-reason">
