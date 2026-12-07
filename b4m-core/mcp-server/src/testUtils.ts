@@ -1,7 +1,7 @@
 import { vi } from 'vitest';
 import type { ToolContext } from './context';
 import { parseToolsets } from './toolsets';
-import type { BlobClient } from './transport/blobs';
+import { BlobHostError, type BlobClient } from './transport/blobs';
 import type { ApiTransport, TransportResponse } from './transport/types';
 
 export const mockTransport = (impl?: ApiTransport['call']) => {
@@ -23,7 +23,15 @@ export const mockBlobs = (files: Record<string, Uint8Array | string> = {}) => {
     puts.push({ url, headers: init.headers ?? {}, body: init.body });
     return { status: 200 };
   });
-  return { get, put, puts, files };
+  // Mirrors assertBlobHost for the makeCtx base origin and one storage origin.
+  const resolve = vi.fn<BlobClient['resolve']>(async url => {
+    const abs = new URL(url, 'https://app.example.com');
+    if (!['https://app.example.com', 'https://storage.example.com'].includes(abs.origin)) {
+      throw new BlobHostError(`Refused a transfer to ${abs.host}: not this deployment or its storage.`);
+    }
+    return abs.toString();
+  });
+  return { get, put, resolve, puts, files };
 };
 
 export const makeCtx = (over: Partial<ToolContext> = {}): ToolContext => ({

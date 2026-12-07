@@ -364,7 +364,11 @@ describe('tool context', () => {
     withKey({ exposureCeiling: 'organization' });
     await post(rpc('tools/list'));
     expect(ctx()).toMatchObject({ exposureCeiling: 'organization', baseUrl: 'https://localhost:3000' });
-    expect(ctx().blobs).toEqual({ get: expect.any(Function), put: expect.any(Function) });
+    expect(ctx().blobs).toEqual({
+      resolve: expect.any(Function),
+      get: expect.any(Function),
+      put: expect.any(Function),
+    });
   }, 60_000);
 
   it('falls back to private for a key with no ceiling', async () => {

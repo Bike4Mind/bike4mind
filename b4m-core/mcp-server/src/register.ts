@@ -4,9 +4,10 @@ import { jobTools } from './jobs/tools';
 import { fail } from './results';
 import type { Tool } from './tool';
 import { aboutTools } from './toolsets/about';
+import { liveArtifactTools } from './toolsets/liveArtifacts';
 
 /** Every tool the package ships. Add a toolset's tools here. */
-export const ALL_TOOLS: readonly Tool[] = [...aboutTools, ...jobTools];
+export const ALL_TOOLS: readonly Tool[] = [...aboutTools, ...jobTools, ...liveArtifactTools];
 
 /** Tools `ctx` may see: toolset first, then scope. Pure, so listing is deterministic and needs no network. */
 export function selectTools(ctx: Pick<ToolContext, 'toolsets' | 'scopes'>, tools: readonly Tool[] = ALL_TOOLS): Tool[] {

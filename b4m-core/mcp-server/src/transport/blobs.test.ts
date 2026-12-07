@@ -44,6 +44,14 @@ describe('createFetchBlobs', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('resolves an allowed URL to absolute and refuses a foreign one, without a request', async () => {
+    const fetch = ok();
+    const blobs = createFetchBlobs({ baseUrl: BASE, allowedOrigins: [STORAGE], fetch });
+    expect(await blobs.resolve('/api/x?y=1')).toBe(`${BASE}/api/x?y=1`);
+    await expect(blobs.resolve('https://evil.example.org/x')).rejects.toThrow(BlobHostError);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('refuses an oversize body either way', async () => {
     const fetch = ok(new Uint8Array(10));
     const blobs = createFetchBlobs({ baseUrl: BASE, allowedOrigins: [STORAGE], fetch, maxBytes: 4 });

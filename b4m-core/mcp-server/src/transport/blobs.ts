@@ -12,6 +12,8 @@ export interface BlobResponse {
  * Every call checks the host first (assertBlobHost); a relative URL resolves against the deployment origin.
  */
 export interface BlobClient {
+  /** The absolute URL a transfer to `url` would reach, or a BlobHostError; for URLs handed to someone else. */
+  resolve(url: string): Promise<string>;
   get(url: string, signal?: AbortSignal): Promise<BlobResponse>;
   put(
     url: string,
@@ -107,6 +109,9 @@ export function createFetchBlobs({
     (origins ??= typeof allowedOrigins === 'function' ? allowedOrigins() : Promise.resolve(allowedOrigins));
 
   return {
+    async resolve(url) {
+      return assertBlobHost(url, baseUrl, await allowed()).toString();
+    },
     async get(url, signal) {
       const target = assertBlobHost(url, baseUrl, await allowed());
       const response = await doFetch(target, { method: 'GET', redirect: 'error', signal });
