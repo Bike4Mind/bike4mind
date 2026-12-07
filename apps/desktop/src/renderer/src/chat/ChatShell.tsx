@@ -105,6 +105,8 @@ import { ModelsScreen } from '../models/ModelsScreen';
 import { ComposerOllamaNotice } from '../models/OllamaNotRunning';
 import { useModelServers } from '../models/useModelHub';
 import { ConversationIcon, PanelRightIcon, StatsIcon } from './icons';
+import { SessionOverflowMenu } from './SessionOverflowMenu';
+import { useSessionCopy } from './useSessionCopy';
 import { PresenterPendingNotice } from './PresenterPendingNotice';
 import { OpenPaneButtons, PanesMenu, type PaneControl } from './PanesMenu';
 import { SessionArtifactsButton } from './SessionArtifactsButton';
@@ -500,6 +502,7 @@ export function ChatShell({
   );
   const localMode = isLocalMode(auth);
   const catalog = useModelCatalog(localMode);
+  const sessionCopy = useSessionCopy(catalog.models);
   const noLocal = localMode ? noLocalModels(catalog) : null;
   // A remote host is signed in to this environment (HostLink checks it), so it offers the same
   // hosted models; this machine's local engine is not one it can run.
@@ -1218,6 +1221,10 @@ export function ChatShell({
   const stagePresenter = useMemo(
     () => ({ on: orchestratorPrefs.presenter, onToggle: orchestratorPrefs.setPresenter }),
     [orchestratorPrefs.presenter, orchestratorPrefs.setPresenter]
+  );
+  const stageHideDoneBubbles = useMemo(
+    () => ({ on: orchestratorPrefs.hideDoneBubbles, onToggle: orchestratorPrefs.setHideDoneBubbles }),
+    [orchestratorPrefs.hideDoneBubbles, orchestratorPrefs.setHideDoneBubbles]
   );
 
   const parentReply = useMemo(() => {
@@ -2087,7 +2094,6 @@ export function ChatShell({
                           {...{ [EMPTY_STATE_ATTRIBUTE]: true }}
                           data-testid="chat-code-workspace-setup"
                         >
-
                           <Typography level="title-sm" sx={{ mb: 1.5 }}>
                             Set up this workspace
                           </Typography>
@@ -2206,6 +2212,7 @@ export function ChatShell({
       }}
     >
       <SpawnFailureToast />
+      {sessionCopy.toast}
       {conversation.localCopy && conversation.localCopy.sessionId === activeId && (
         <LocalCopyDialog
           key={conversation.localCopy.sessionId}
@@ -2320,6 +2327,7 @@ export function ChatShell({
             onToggleArchived={session => void toggleArchived(session)}
             onRename={(session, title) => void rename(session, title)}
             onDownload={session => void exportSession(session)}
+            onCopySession={(session, kind) => void sessionCopy.copy(session, kind)}
             downloadError={exportError}
             onDismissDownloadError={clearExportError}
             renameError={renameError}
@@ -2580,6 +2588,13 @@ export function ChatShell({
                       </IconButton>
                     </Box>
                   </Tooltip>
+                  {persistedId && conversation.session?.id === persistedId && (
+                    <SessionOverflowMenu
+                      onCopy={kind =>
+                        void sessionCopy.copy({ id: persistedId, model: conversation.session?.model ?? '' }, kind)
+                      }
+                    />
+                  )}
                 </Box>
               </Box>
             </Box>
@@ -2643,6 +2658,7 @@ export function ChatShell({
                     composer={stageComposer}
                     conversationRequest={conversationRequest}
                     presenter={stagePresenter}
+                    hideDoneBubbles={stageHideDoneBubbles}
                     paneSessions={paneSessions}
                     fillWindow={fillWindow}
                     dockControl={

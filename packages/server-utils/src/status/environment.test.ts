@@ -12,6 +12,7 @@ vi.mock('sst', () => ({ Resource: {} }));
 
 import {
   agentQueueTarget,
+  breakGlassSource,
   buildPageConfig,
   createStatusEnvironment,
   filesTarget,
@@ -221,5 +222,34 @@ describe('s3Publishers', () => {
         .publishers()
         .map(publisher => publisher.name)
     ).toEqual(['mongo']);
+  });
+});
+
+describe('breakGlassSource', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const all = {
+    APP_URL: 'https://app.example.com',
+    STATUS_PAGE_URL: 'https://status.example.com',
+    STATUS_SNAPSHOT_BUCKET: 'sentinel-bucket',
+    STATUS_PRIVATE_BUCKET: 'sentinel-private',
+    STATUS_SNAPSHOT_REGION: 'test-region-1',
+  };
+
+  it('exists only with both buckets, the region and a valid status site', () => {
+    expect(breakGlassSource(all)).not.toBeNull();
+    const required = ['STATUS_SNAPSHOT_BUCKET', 'STATUS_PRIVATE_BUCKET', 'STATUS_SNAPSHOT_REGION', 'STATUS_PAGE_URL'];
+    for (const missing of required) {
+      expect(breakGlassSource({ ...all, [missing]: undefined })).toBeNull();
+      expect(breakGlassSource({ ...all, [missing]: '  ' })).toBeNull();
+    }
+    expect(breakGlassSource({ ...all, STATUS_PAGE_URL: 'https://app.example.com' })).toBeNull();
+  });
+
+  it('is wired into the deployed environment and stays null without the private bucket', () => {
+    for (const [key, value] of Object.entries(all)) vi.stubEnv(key, value);
+    expect(createStatusEnvironment().breakGlassSource()).not.toBeNull();
+    vi.stubEnv('STATUS_PRIVATE_BUCKET', '');
+    expect(createStatusEnvironment().breakGlassSource()).toBeNull();
   });
 });

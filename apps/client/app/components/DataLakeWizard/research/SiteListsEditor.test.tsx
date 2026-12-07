@@ -55,6 +55,13 @@ describe('SiteListsEditor', () => {
     ).toBe(toggle);
   });
 
+  it('names the auto-add switch by its visible label', () => {
+    renderEditor();
+    expect(screen.getByRole('switch', { name: 'Add trusted results automatically' })).toBe(
+      screen.getByTestId('datalake-research-auto-admit-toggle')
+    );
+  });
+
   it('rejects a bare word', () => {
     const { onListChange } = renderEditor();
     const input = screen.getByTestId('research-sites-trusted-input');

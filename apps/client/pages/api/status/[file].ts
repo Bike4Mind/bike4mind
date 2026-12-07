@@ -9,8 +9,13 @@
 import { createHash } from 'node:crypto';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import {
+  ECOSYSTEM_INDEX_FILE,
+  LenientPublicEcosystemIndexSchema,
+  LenientPublicEcosystemProductSchema,
   PUBLIC_INCIDENT_ID_PATTERN,
+  PUBLIC_SLUG_PATTERN,
   STATUS_HARD_STALE_AFTER_SECONDS,
+  ecosystemProductFile,
   parsePublicFile,
   type PublicFileKind,
   type PublicIncidentDetail,
@@ -36,8 +41,8 @@ const MISS_TTL_MS = 5_000;
 const MAX_COPY_AGE_MS = STATUS_HARD_STALE_AFTER_SECONDS * 1000;
 const FEED_MAX_INCIDENTS = 20;
 
-type StoredKind = Exclude<PublicFileKind, 'breakglass' | 'external'>;
-type Target =
+type StoredKind = Exclude<PublicFileKind, 'breakglass' | 'external'> | 'ecosystemIndex' | 'ecosystemProduct';
+export type Target =
   { type: 'stored'; kind: StoredKind; key: string; fixed: boolean } | { type: 'feed'; format: 'atom' | 'rss' };
 
 const SHORT = 'public, max-age=15, stale-if-error=86400';
@@ -49,6 +54,8 @@ const CACHE_CONTROL = {
   incident: MEDIUM,
   uptime: MEDIUM,
   archive: 'public, max-age=300',
+  ecosystemIndex: MEDIUM,
+  ecosystemProduct: MEDIUM,
   feed: 'public, max-age=60',
 } as const;
 
@@ -73,6 +80,28 @@ function resolveTarget(name: string): Target | null {
   const archive = /^archive-(\d{4})\.json$/.exec(name);
   if (archive) return { type: 'stored', kind: 'archive', key: `archive/${archive[1]}.json`, fixed: false };
   return null;
+}
+
+/** `index.json` or `products/<slug>.json` under /api/status/ecosystem/. */
+export function resolveEcosystemTarget(segments: readonly string[]): Target | null {
+  if (segments.length === 1 && segments[0] === 'index.json') {
+    return { type: 'stored', kind: 'ecosystemIndex', key: ECOSYSTEM_INDEX_FILE, fixed: true };
+  }
+  const product = segments.length === 2 && segments[0] === 'products' ? /^(.+)\.json$/.exec(segments[1]) : null;
+  if (product && PUBLIC_SLUG_PATTERN.test(product[1])) {
+    return { type: 'stored', kind: 'ecosystemProduct', key: ecosystemProductFile(product[1]), fixed: false };
+  }
+  return null;
+}
+
+function parseStored(kind: StoredKind, input: unknown): { ok: true; data: unknown } | { ok: false } {
+  if (kind === 'ecosystemIndex' || kind === 'ecosystemProduct') {
+    const schema = kind === 'ecosystemIndex' ? LenientPublicEcosystemIndexSchema : LenientPublicEcosystemProductSchema;
+    const parsed = schema.safeParse(input);
+    return parsed.success ? { ok: true, data: parsed.data } : { ok: false };
+  }
+  const parsed = parsePublicFile(kind, input, 'lenient');
+  return parsed.ok ? { ok: true, data: parsed.data } : { ok: false };
 }
 
 interface Cached {
@@ -182,7 +211,7 @@ async function fetchStored(key: string, kind: StoredKind, fixed: boolean): Promi
   const doc = await StatusSnapshot.findOne({ key }).select('body etag').lean<{ body: string; etag: string } | null>();
   const now = Date.now();
   if (!doc) return fixed ? { body: null, etag: null, checkedAt: now, verifiedAt: now } : null;
-  const parsed = parsePublicFile(kind, JSON.parse(doc.body), 'lenient');
+  const parsed = parseStored(kind, JSON.parse(doc.body));
   if (!parsed.ok) throw new Error('stored file failed its schema');
   return { body: JSON.stringify(parsed.data), etag: doc.etag, checkedAt: now, verifiedAt: now };
 }
@@ -284,9 +313,13 @@ function etagMatches(header: string | undefined, etag: string): boolean {
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  if (req.method !== 'GET' && req.method !== 'HEAD') return fixed(res, 405, 'method_not_allowed');
   const name = typeof req.query.file === 'string' ? req.query.file : '';
-  const target = resolveTarget(name);
+  return serveStatusTarget(req, res, resolveTarget(name));
+}
+
+/** Shared with the ecosystem route, which resolves its own nested names. */
+export async function serveStatusTarget(req: NextApiRequest, res: NextApiResponse, target: Target | null) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return fixed(res, 405, 'method_not_allowed');
   if (!target || statusSiteConfigured()) return fixed(res, 404, 'not_found');
 
   const enabled = await readEnabled();

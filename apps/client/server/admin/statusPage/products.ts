@@ -1,0 +1,406 @@
+import type { z } from 'zod';
+import { BadRequestError, ConflictError, NotFoundError, assertFullAdmin, type AuditChange } from '@bike4mind/common';
+import type { ProductMonitoring, StatusProductDoc, StatusProductSiteDoc } from '@bike4mind/common/status';
+import { StatusComponent, StatusProduct, withTransaction } from '@bike4mind/database';
+import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import type {
+  ProductCreateSchema,
+  ProductEgressSchema,
+  ProductPatchSchema,
+  ProductPublishSchema,
+  ProductVersionReasonSchema,
+} from './schemas';
+import {
+  actorId,
+  canManageStatus,
+  checkPublicText,
+  requireFound,
+  requireStatusStepUp,
+  sha256,
+  slugsForKeys,
+  withoutStorageFields,
+  type StatusRequest,
+} from './shared';
+
+type Input<S extends z.ZodType> = z.output<S>;
+type SiteInput = Input<typeof ProductCreateSchema>['sites'][number];
+
+const MONGO_DUPLICATE_KEY = 11000;
+/** Monitoring that sends probe traffic to the product itself, so it cannot run before egress is set. */
+const PROBES_THE_PRODUCT: readonly ProductMonitoring[] = ['contract', 'static'];
+const PATCH_FIELDS = [
+  'publicSlug',
+  'name',
+  'description',
+  'homepageUrl',
+  'order',
+  'hosting',
+  'monitoring',
+  'dependsOn',
+  'sites',
+  'ownerIds',
+  'contactEmail',
+  'internalNotes',
+] as const;
+
+/**
+ * Contact and ownership fields are audited as hashes to keep personal data out of a long-lived
+ * append-only log; `productView` still shows them to any status reader. Egress is hashed for the
+ * stronger reason that `productView` hides it from a reader without `status:manage`.
+ */
+const hashed = (value: unknown) => (value == null ? null : sha256(JSON.stringify(value)));
+const AUDITED_AS_HASH: readonly string[] = ['ownerIds', 'contactEmail', 'internalNotes'];
+
+const productTarget = (doc: Pick<StatusProductDoc, 'key' | 'name'>) => ({
+  kind: 'statusProduct' as const,
+  id: doc.key,
+  displayName: doc.name,
+});
+
+const needsEgress = (doc: Pick<StatusProductDoc, 'hosting' | 'monitoring' | 'egress'>): boolean =>
+  doc.hosting === 'external' && PROBES_THE_PRODUCT.includes(doc.monitoring) && !doc.egress;
+
+/** Egress is shown to those who can manage the status page; a support reader sees the rest. */
+function productView(req: StatusRequest, doc: StatusProductDoc) {
+  const visible = { ...withoutStorageFields(doc), version: doc.version ?? 1 };
+  if (canManageStatus(req)) return visible;
+  const { egress: _egress, ...rest } = visible;
+  return rest;
+}
+
+async function loadByKey(key: string): Promise<StatusProductDoc> {
+  return requireFound(await StatusProduct.findOne({ key }).lean<StatusProductDoc>(), 'Product not found');
+}
+
+const staleProduct = (req: StatusRequest, current: StatusProductDoc) =>
+  new ConflictError('The product changed since it was loaded', { current: productView(req, current) });
+
+async function loadForWrite(req: StatusRequest, key: string, version: number): Promise<StatusProductDoc> {
+  const doc = await loadByKey(key);
+  if ((doc.version ?? 1) !== version) throw staleProduct(req, doc);
+  return doc;
+}
+
+const refuseRetired = (doc: StatusProductDoc) => {
+  if (doc.retiredAt) throw new BadRequestError('A retired product cannot be changed');
+};
+
+/** Bumps the version only if nobody wrote since this caller read; a document stored without one counts as 1. */
+async function bumpVersion(
+  req: StatusRequest,
+  product: StatusProductDoc,
+  update: Record<string, unknown>
+): Promise<StatusProductDoc> {
+  const current = product.version ?? 1;
+  const after = await StatusProduct.findOneAndUpdate(
+    {
+      key: product.key,
+      version: current === 1 ? { $in: [1, null] } : current,
+      retiredAt: { $exists: false },
+    },
+    { ...update, $set: { ...(update.$set as object | undefined), version: current + 1 } },
+    { new: true, runValidators: true }
+  ).lean<StatusProductDoc>();
+  if (after) return after;
+  throw staleProduct(req, await loadByKey(product.key).catch(() => product));
+}
+
+function duplicateAsConflict(error: unknown): unknown {
+  if ((error as { code?: number }).code === MONGO_DUPLICATE_KEY) {
+    return new ConflictError('Another product already uses this key or public slug');
+  }
+  return error;
+}
+
+/** Component public slugs to stored keys; an unknown or retired slug is a 400. */
+async function resolveDependencies(slugs: readonly string[]): Promise<string[]> {
+  if (slugs.length === 0) return [];
+  const unique = [...new Set(slugs)];
+  const rows = await StatusComponent.find({ publicSlug: { $in: unique }, retiredAt: { $exists: false } })
+    .select('key publicSlug')
+    .lean<{ key: string; publicSlug: string }[]>();
+  const keyBySlug = new Map(rows.map(row => [row.publicSlug, row.key]));
+  return unique.map(slug => {
+    const key = keyBySlug.get(slug);
+    if (!key) throw new BadRequestError(`Unknown component: ${slug}`);
+    return key;
+  });
+}
+
+interface ProductText {
+  name?: string;
+  description?: string;
+  sites?: SiteInput[];
+  acknowledged: string[];
+}
+
+/** Name, description and site names reach the public ecosystem files, so they meet the public text policy. */
+function checkProductText(
+  input: { name?: string; description?: string; sites?: SiteInput[] },
+  acknowledged: readonly string[] | undefined
+): ProductText {
+  const options = { classification: 'standard' as const, acknowledged };
+  const codes: string[] = [];
+  const label = (value: string) => {
+    const checked = checkPublicText('label', value, options);
+    codes.push(...checked.acknowledged);
+    return checked.text;
+  };
+  const result: ProductText = { acknowledged: codes };
+  if (input.name !== undefined) result.name = label(input.name);
+  if (input.description) {
+    const checked = checkPublicText('componentDescription', input.description, options);
+    codes.push(...checked.acknowledged);
+    result.description = checked.text;
+  }
+  if (input.sites) result.sites = input.sites.map(site => ({ ...site, name: label(site.name) }));
+  return result;
+}
+
+/** A site keeps the time it was first retired; `retired: false` brings it back. */
+function storedSites(
+  inputs: readonly SiteInput[],
+  existing: readonly StatusProductSiteDoc[],
+  now: Date
+): StatusProductSiteDoc[] {
+  const previous = new Map(existing.map(site => [site.key, site]));
+  return inputs.map(({ retired, ...site }) => {
+    const retiredAt = retired ? (previous.get(site.key)?.retiredAt ?? now) : undefined;
+    return { ...site, ...(retiredAt ? { retiredAt } : {}) };
+  });
+}
+
+const emptyAsUnset = (value: string | undefined) => (value === '' ? undefined : value);
+
+export async function listProducts(req: StatusRequest) {
+  const products = await StatusProduct.find({}).sort({ order: 1, key: 1 }).lean<StatusProductDoc[]>();
+  const slugs = await slugsForKeys(products.flatMap(product => product.dependsOn));
+  return {
+    products: products.map(product => ({
+      ...productView(req, product),
+      dependsOnSlugs: product.dependsOn.map(key => slugs.get(key) ?? null),
+    })),
+  };
+}
+
+export async function getProductDetail(req: StatusRequest, key: string) {
+  const product = await loadByKey(key);
+  const slugs = await slugsForKeys(product.dependsOn);
+  return {
+    product: productView(req, product),
+    dependsOn: product.dependsOn.map(componentKey => ({ componentKey, slug: slugs.get(componentKey) ?? null })),
+  };
+}
+
+/** A new product is always pending: it reaches no public file until it is published. */
+export async function createProduct(req: StatusRequest, input: Input<typeof ProductCreateSchema>) {
+  const text = checkProductText(input, input.acknowledgedWarnings);
+  const dependsOn = await resolveDependencies(input.dependsOn);
+  const now = new Date();
+  try {
+    const created = await withTransaction(async () => {
+      const [doc] = await StatusProduct.create([
+        {
+          key: input.key,
+          publicSlug: input.publicSlug,
+          name: text.name,
+          description: text.description,
+          homepageUrl: input.homepageUrl,
+          order: input.order,
+          lifecycle: 'pending',
+          hosting: input.hosting,
+          monitoring: input.monitoring,
+          dependsOn,
+          sites: storedSites(text.sites ?? [], [], now),
+          ownerIds: [...new Set(input.ownerIds)],
+          contactEmail: emptyAsUnset(input.contactEmail),
+          internalNotes: emptyAsUnset(input.internalNotes),
+          version: 1,
+          createdBy: actorId(req),
+        },
+      ]);
+      const stored = doc.toObject() as unknown as StatusProductDoc;
+      await recordAdminActionFromRequest(req, {
+        action: 'status.product.created',
+        target: productTarget(stored),
+        summary: `Created pending product ${stored.publicSlug}`,
+        details: { hosting: stored.hosting, monitoring: stored.monitoring, acknowledgedWarnings: text.acknowledged },
+      });
+      return stored;
+    });
+    return { product: productView(req, created) };
+  } catch (error) {
+    throw duplicateAsConflict(error);
+  }
+}
+
+export async function patchProduct(req: StatusRequest, key: string, input: Input<typeof ProductPatchSchema>) {
+  const { version, reason, acknowledgedWarnings, ...fields } = input;
+  const before = await loadForWrite(req, key, version);
+  refuseRetired(before);
+  const text = checkProductText(fields, acknowledgedWarnings);
+
+  const next: Partial<Record<(typeof PATCH_FIELDS)[number], unknown>> = {};
+  if (fields.name !== undefined) next.name = text.name;
+  if (fields.description !== undefined) next.description = text.description;
+  if (fields.homepageUrl !== undefined) next.homepageUrl = emptyAsUnset(fields.homepageUrl);
+  if (fields.contactEmail !== undefined) next.contactEmail = emptyAsUnset(fields.contactEmail);
+  if (fields.internalNotes !== undefined) next.internalNotes = emptyAsUnset(fields.internalNotes);
+  if (fields.ownerIds !== undefined) next.ownerIds = [...new Set(fields.ownerIds)];
+  if (fields.dependsOn !== undefined) next.dependsOn = await resolveDependencies(fields.dependsOn);
+  if (text.sites) next.sites = storedSites(text.sites, before.sites, new Date());
+  for (const field of ['publicSlug', 'order', 'hosting', 'monitoring'] as const) {
+    if (fields[field] !== undefined) next[field] = fields[field];
+  }
+
+  const changes: AuditChange[] = [];
+  const set: Record<string, unknown> = {};
+  const unset: Record<string, ''> = {};
+  for (const field of PATCH_FIELDS) {
+    if (!(field in next)) continue;
+    const to = next[field];
+    if (JSON.stringify(before[field] ?? null) === JSON.stringify(to ?? null)) continue;
+    changes.push(
+      AUDITED_AS_HASH.includes(field)
+        ? { field, before: hashed(before[field]), after: hashed(to) }
+        : { field, before: before[field] ?? null, after: to ?? null }
+    );
+    if (to === undefined) unset[field] = '';
+    else set[field] = to;
+  }
+  if (changes.length === 0) return { product: productView(req, before) };
+
+  const published = before.lifecycle === 'published';
+  if (published) {
+    const effective = { ...before, ...(set as Partial<StatusProductDoc>) };
+    if (needsEgress(effective)) {
+      throw new BadRequestError('This monitoring needs egress settings, which only a full administrator sets', {
+        code: 'status_product_egress_required',
+      });
+    }
+    await requireStatusStepUp(req);
+  }
+  try {
+    const after = await withTransaction(async () => {
+      const written = await bumpVersion(req, before, {
+        ...(Object.keys(set).length > 0 ? { $set: set } : {}),
+        ...(Object.keys(unset).length > 0 ? { $unset: unset } : {}),
+      });
+      await recordAdminActionFromRequest(req, {
+        action: 'status.product.edited',
+        target: productTarget(written),
+        summary: `Edited product ${written.publicSlug}`,
+        reason,
+        changes,
+        details: { lifecycle: written.lifecycle, acknowledgedWarnings: text.acknowledged },
+      });
+      return written;
+    });
+    return { product: productView(req, after) };
+  } catch (error) {
+    throw duplicateAsConflict(error);
+  }
+}
+
+/** Where probe traffic for the product may go. Full admin only, on top of the route's own check. */
+export async function setProductEgress(req: StatusRequest, key: string, input: Input<typeof ProductEgressSchema>) {
+  assertFullAdmin(req.user, 'set the egress of a status product');
+  const before = await loadForWrite(req, key, input.version);
+  refuseRetired(before);
+  const egress = {
+    checkUrl: input.checkUrl,
+    allowedHosts: [...new Set(input.allowedHosts)],
+    ...(input.credentialRef ? { credentialRef: input.credentialRef } : {}),
+  };
+  const previous = before.egress
+    ? {
+        checkUrl: before.egress.checkUrl,
+        allowedHosts: before.egress.allowedHosts,
+        ...(before.egress.credentialRef ? { credentialRef: before.egress.credentialRef } : {}),
+      }
+    : null;
+  if (JSON.stringify(previous) === JSON.stringify(egress)) return { product: productView(req, before) };
+
+  await requireStatusStepUp(req);
+  const after = await withTransaction(async () => {
+    const written = await bumpVersion(req, before, { $set: { egress } });
+    await recordAdminActionFromRequest(req, {
+      action: 'status.product.egress_set',
+      target: productTarget(written),
+      summary: `Set the egress of product ${written.publicSlug}`,
+      reason: input.reason,
+      changes: [{ field: 'egress', before: hashed(previous), after: hashed(egress) }],
+    });
+    return written;
+  });
+  return { product: productView(req, after) };
+}
+
+export async function clearProductEgress(
+  req: StatusRequest,
+  key: string,
+  input: Input<typeof ProductVersionReasonSchema>
+) {
+  assertFullAdmin(req.user, 'clear the egress of a status product');
+  const before = await loadForWrite(req, key, input.version);
+  refuseRetired(before);
+  if (!before.egress) throw new NotFoundError('The product has no egress settings');
+  if (before.lifecycle === 'published' && needsEgress({ ...before, egress: undefined })) {
+    throw new BadRequestError('A published product with this monitoring needs its egress settings');
+  }
+  await requireStatusStepUp(req);
+  const after = await withTransaction(async () => {
+    const written = await bumpVersion(req, before, { $unset: { egress: '' } });
+    await recordAdminActionFromRequest(req, {
+      action: 'status.product.egress_cleared',
+      target: productTarget(written),
+      summary: `Cleared the egress of product ${written.publicSlug}`,
+      reason: input.reason,
+      changes: [{ field: 'egress', before: hashed(before.egress), after: null }],
+    });
+    return written;
+  });
+  return { product: productView(req, after) };
+}
+
+export async function publishProduct(req: StatusRequest, key: string, input: Input<typeof ProductPublishSchema>) {
+  const before = await loadForWrite(req, key, input.version);
+  refuseRetired(before);
+  if (before.lifecycle === 'published') throw new BadRequestError('The product is already published');
+  if (needsEgress(before)) {
+    throw new BadRequestError('A full administrator must set the egress settings before this product is published', {
+      code: 'status_product_egress_required',
+    });
+  }
+  await requireStatusStepUp(req);
+  const after = await withTransaction(async () => {
+    const written = await bumpVersion(req, before, { $set: { lifecycle: 'published', publishedAt: new Date() } });
+    await recordAdminActionFromRequest(req, {
+      action: 'status.product.published',
+      target: productTarget(written),
+      summary: `Published product ${written.publicSlug}`,
+      changes: [{ field: 'lifecycle', before: before.lifecycle, after: written.lifecycle }],
+    });
+    return written;
+  });
+  return { product: productView(req, after) };
+}
+
+/** Retirement is final and keeps the record, so its key and slug stay taken. */
+export async function retireProduct(req: StatusRequest, key: string, input: Input<typeof ProductVersionReasonSchema>) {
+  const before = await loadForWrite(req, key, input.version);
+  refuseRetired(before);
+  if (before.lifecycle === 'published') await requireStatusStepUp(req);
+  const after = await withTransaction(async () => {
+    const written = await bumpVersion(req, before, { $set: { retiredAt: new Date() } });
+    await recordAdminActionFromRequest(req, {
+      action: 'status.product.retired',
+      target: productTarget(written),
+      summary: `Retired product ${written.publicSlug}`,
+      reason: input.reason,
+      details: { lifecycle: written.lifecycle },
+    });
+    return written;
+  });
+  return { product: productView(req, after) };
+}

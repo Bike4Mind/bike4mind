@@ -330,6 +330,62 @@ export function usePublishStatusNow() {
   return useStatusMutation(async () => (await api.post<PublishOutcome>(`${BASE}/publish`)).data);
 }
 
+export type RunChecksOutcome = {
+  ran: true;
+  probesRun: number;
+  impairmentCount: number;
+  published: boolean;
+  publishError: 'busy' | 'failed' | 'skipped' | null;
+  seq: number | null;
+  warningCount: number;
+};
+
+/** Runs the probes once and publishes; the route only accepts it where statusTickMode is manual. */
+export function useRunStatusChecks() {
+  return useStatusMutation(async () => (await api.post<RunChecksOutcome>(`${BASE}/run-checks`)).data);
+}
+
+/** The notice a run that finished leaves: whether the public page updated, and why not. */
+export function runChecksNotice(result: Pick<RunChecksOutcome, 'probesRun' | 'published' | 'publishError'>): string {
+  const probes = `${result.probesRun} ${result.probesRun === 1 ? 'probe' : 'probes'}`;
+  if (result.published) return `Checks ran: ${probes}, page published.`;
+  if (result.publishError === 'skipped') {
+    return `Checks ran: ${probes}, but the public page did not update because the app URL is not an http(s) address.`;
+  }
+  const why = result.publishError === 'busy' ? 'another publish was running' : 'the publish failed';
+  return `Checks ran: ${probes}, but the public page did not update (${why}). Use Publish now.`;
+}
+
+/** The admin-facing reason a run-checks request was refused or failed, or null for any other error. */
+export function runChecksRefusal(error: unknown): string | null {
+  if (!isAxiosError(error)) return null;
+  const status = error.response?.status;
+  const data = error.response?.data as { reason?: unknown; retryAfterSeconds?: unknown } | undefined;
+  const header = Number(error.response?.headers?.['retry-after']);
+  const seconds =
+    Number.isFinite(header) && header > 0
+      ? header
+      : typeof data?.retryAfterSeconds === 'number'
+        ? data.retryAfterSeconds
+        : null;
+  const retry = `try again${seconds ? ` in ${seconds}s` : ' shortly'}`;
+  if (status === 429) {
+    // The route's rate limiter answers 429 with no reason; only the tick's own refusals carry busy/cooldown.
+    if (data?.reason === 'busy' || data?.reason === 'cooldown')
+      return `A run is in progress or just finished; ${retry}.`;
+    return `Too many run requests; ${retry}.`;
+  }
+  if (status === 409) {
+    return data?.reason === 'disabled'
+      ? 'The status page is disabled, so no checks ran.'
+      : 'Checks run on a schedule here, so a manual run is not available.';
+  }
+  if (status === 500 && data?.reason === 'run_failed') {
+    return `The check run failed before it finished, so the public page may not have updated; ${retry}.`;
+  }
+  return null;
+}
+
 export type TextWarning = { code: string; message: string };
 
 /** The text-policy warnings a 400 `status_text_warnings` names; acknowledging them lets the write through. */

@@ -39,6 +39,9 @@ import ContentPasteSearchOutlinedIcon from '@mui/icons-material/ContentPasteSear
 
 const CombinedNotebooks = () => {
   const [search, setSearch] = useState('');
+  // Trimmed once here so every consumer (server lists, local filters, empty state) sees the same
+  // term, and a whitespace-only query behaves like an empty box.
+  const handleSearchChange = useCallback((value: string) => setSearch(value.trim()), []);
   const { currentUser } = useUser();
   const { isFeatureEnabled } = useFeatureEnabled();
   const isAgentsEnabled = isFeatureEnabled('enableAgents');
@@ -444,9 +447,8 @@ const CombinedNotebooks = () => {
 
   const isLoadingList =
     isFetchingOwn || isFetchingShared || isFetchingFavorites || isLoadingProjects || isLoadingAgents;
-  const trimmedSearch = search.trim();
   const showSearchEmptyState =
-    trimmedSearch.length > 0 &&
+    search.length > 0 &&
     !isLoadingList &&
     !isOwnError &&
     !isSharedError &&
@@ -498,7 +500,7 @@ const CombinedNotebooks = () => {
             <Box sx={{ flex: 1 }}>
               <SearchBar
                 data-testid="notebook-search-input"
-                handleChange={setSearch}
+                handleChange={handleSearchChange}
                 placeHolder={t('search')}
                 debounceTimeout={300}
               />
@@ -741,7 +743,7 @@ const CombinedNotebooks = () => {
               sx={{ color: 'text.tertiary', textAlign: 'center', py: 2, wordBreak: 'break-word' }}
             >
               {t('notebooks.search_no_results', {
-                query: trimmedSearch,
+                query: search,
                 defaultValue: 'No results for "{{query}}"',
                 interpolation: { escapeValue: false },
               })}

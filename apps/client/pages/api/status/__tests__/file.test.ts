@@ -1,4 +1,5 @@
 import { JSDOM } from 'jsdom';
+import type { NextApiRequest, NextApiResponse } from 'next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ALLOWED_NAMES, INCIDENT_ID, call, snapshotDoc, stored, summaryBody, type Reply } from './harness';
 
@@ -174,6 +175,78 @@ describe('GET /api/status/<file>', () => {
     expect(reply.status).toBe(200);
     expect(reply.text).toBe('');
     expect(reply.headers.etag).toBe('"etag-summary.json"');
+  });
+});
+
+describe('GET /api/status/ecosystem/<path>', () => {
+  const GENERATED = '2026-11-23T19:40:00Z';
+  const indexBody = {
+    schemaVersion: 1,
+    seq: 1,
+    generatedAt: GENERATED,
+    products: [{ slug: 'example-app', name: 'Example App', order: 1, state: 'operational', url: null, siteCount: 0 }],
+  };
+  const productBody = {
+    schemaVersion: 1,
+    seq: 1,
+    generatedAt: GENERATED,
+    product: {
+      slug: 'example-app',
+      name: 'Example App',
+      description: null,
+      url: null,
+      order: 1,
+      state: 'operational',
+      dependsOn: ['chat'],
+      sites: [],
+    },
+  };
+
+  const callEcosystem = async (path: string[]) => {
+    const { createMocks } = await import('node-mocks-http');
+    const { req, res } = createMocks<NextApiRequest, NextApiResponse>({ method: 'GET', query: { path } });
+    const ecosystem = (await import('../ecosystem/[...path]')).default;
+    await ecosystem(req, res);
+    return { status: res._getStatusCode(), text: res._getData() as string, headers: res.getHeaders() };
+  };
+
+  beforeEach(() => {
+    mocks.docs.set('ecosystem/index.json', snapshotDoc('ecosystem/index.json', { ...indexBody, extra: 1 }));
+    mocks.docs.set(
+      'ecosystem/products/example-app.json',
+      snapshotDoc('ecosystem/products/example-app.json', productBody)
+    );
+  });
+
+  it('serves the index, stripping unknown keys', async () => {
+    const reply = await callEcosystem(['index.json']);
+    expect(reply.status).toBe(200);
+    expect(JSON.parse(reply.text)).toEqual(indexBody);
+    expect(reply.headers['cache-control']).toBe('public, max-age=60, stale-if-error=86400');
+  });
+
+  it('serves a product summary', async () => {
+    const reply = await callEcosystem(['products', 'example-app.json']);
+    expect(reply.status).toBe(200);
+    expect(JSON.parse(reply.text)).toEqual(productBody);
+  });
+
+  it.each([
+    [['summary.json']],
+    [['index.json', 'extra']],
+    [['products', 'x.json']],
+    [['products', 'Example-App.json']],
+    [['products', '..', 'summary.json']],
+    [[]],
+  ])('answers 404 for %j without reading the database', async path => {
+    const reply = await callEcosystem(path);
+    expect(reply.status).toBe(404);
+    expect(mocks.findOne).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 before anything is published', async () => {
+    mocks.docs.delete('ecosystem/index.json');
+    expect((await callEcosystem(['index.json'])).status).toBe(404);
   });
 });
 
