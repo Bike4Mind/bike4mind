@@ -4,9 +4,11 @@ import type {
   DisplayState,
   IncidentStatus,
   OverallImpact,
+  ProductHosting,
+  ProductMonitoring,
 } from '@bike4mind/common/status';
 import type { AdminStatusTone } from '@client/app/utils/themes/admin';
-import type { StatusComponentRow, StatusIncident } from '@client/app/hooks/data/statusPage';
+import type { StatusComponentRow, StatusIncident, StatusProduct } from '@client/app/hooks/data/statusPage';
 
 export const INCIDENT_STATUS_LABELS: Record<IncidentStatus, string> = {
   investigating: 'Investigating',
@@ -113,6 +115,43 @@ export const PIN_DURATIONS = [
   { value: '1440', label: '24 hours' },
   { value: '10080', label: '7 days' },
 ] as const;
+
+export const PRODUCT_HOSTING_LABELS: Record<ProductHosting, string> = {
+  hub: 'This deployment',
+  external: 'Hosted elsewhere',
+};
+
+export const PRODUCT_MONITORING_LABELS: Record<ProductMonitoring, string> = {
+  contract: 'Status endpoint',
+  static: 'Page check',
+  alias: 'Alias of another check',
+  derived: 'Derived from components',
+  manual: 'Manual',
+};
+
+/** Mirrors `needsEgress` in server/admin/statusPage/products.ts: such a product cannot publish until a full admin sets egress. */
+export const needsEgress = (product: Pick<StatusProduct, 'hosting' | 'monitoring' | 'egress'>): boolean =>
+  product.hosting === 'external' &&
+  (product.monitoring === 'contract' || product.monitoring === 'static') &&
+  !product.egress;
+
+export function productStateChip(product: Pick<StatusProduct, 'lifecycle' | 'retiredAt'>): {
+  label: string;
+  tone: AdminStatusTone;
+} {
+  if (product.retiredAt) return { label: 'Retired', tone: 'neutral' };
+  return product.lifecycle === 'published' ? { label: 'Published', tone: 'good' } : { label: 'Pending', tone: 'info' };
+}
+
+/** Rules of the connected-app health alerts (server-utils sideApps/health/rules.ts). */
+export const ALERT_RULE_LABELS: Record<string, string> = { failing: 'Failing', silent: 'Silent' };
+
+export const PROBE_OUTCOME_CHIPS: Record<string, { label: string; tone: AdminStatusTone }> = {
+  ok: { label: 'Passed', tone: 'good' },
+  degraded: { label: 'Degraded', tone: 'warn' },
+  fail: { label: 'Failed', tone: 'bad' },
+  skipped: { label: 'Skipped', tone: 'neutral' },
+};
 
 /** A suppression lasts at most 24 hours (MAX_SUPPRESSION_MINUTES on the server). */
 export const SUPPRESS_DURATIONS = PIN_DURATIONS.filter(option => Number(option.value) <= 1440);
