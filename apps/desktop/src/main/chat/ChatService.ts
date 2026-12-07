@@ -366,6 +366,7 @@ import {
   DEFAULT_APPROVAL_JUDGE,
   JudgeCache,
   buildJudgeInput,
+  findRootChat,
   judgeFailed,
   judgeSeesWholeCall,
   onlyTheAppMayAnswer,
@@ -10348,8 +10349,14 @@ export class ChatService {
     try {
       const session = await this.deps.store.get(sessionId);
       if (!session) return undefined;
-      const epoch = latestUserMessageId(session);
-      if (epoch === null) return undefined;
+      const turn = latestUserMessageId(session);
+      if (turn === null) return undefined;
+      // A spawned chat is judged against what the user typed in its root chat, so a new message
+      // there also starts a fresh set of cached allows. A local root's text never goes to a hosted
+      // judge: the child is then judged on its own messages, as a top-level chat is.
+      const found = await findRootChat(session, parentId => this.deps.store.get(parentId));
+      const root = found && isLocalModel(found.model) && !isLocalModel(session.model) ? null : found;
+      const epoch = root ? `${turn}\x00${latestUserMessageId(root) ?? ''}` : turn;
       const key = JudgeCache.key(call, context.workingDirectory ?? null);
       const cached = this.judgeCache.get(sessionId, epoch, key);
       if (cached) return cached;
@@ -10366,7 +10373,7 @@ export class ChatService {
       const api = this.deps.getApiClient();
       const record = await runJudge({
         model,
-        input: buildJudgeInput(session.messages, call, context, prompt.reasonCodes),
+        input: buildJudgeInput(session.messages, call, context, prompt.reasonCodes, root),
         signal,
         complete: async (request, judgeSignal) => {
           let reply = '';
