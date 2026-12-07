@@ -32,6 +32,8 @@ import { toast } from 'sonner';
 import CopyButton from '../shared/CopyButton';
 import { getTagColor } from '../shared/tagColors';
 import GrantPackageSelect, { useSelectedGrantPackage } from '../shared/GrantPackageSelect';
+import { SegmentedControl } from '../../shared/SegmentedControl';
+import DelegatedBulkSend from './DelegatedBulkSend';
 
 // --- Types ---
 
@@ -525,7 +527,7 @@ interface BulkInviteTabProps {
   quickAction: string | null;
 }
 
-const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
+const CreateAccountsPanel = ({ quickAction }: BulkInviteTabProps) => {
   const [rows, setRows] = useState<DraftRow[]>([createEmptyRow()]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [sending, setSending] = useState(false);
@@ -1008,6 +1010,35 @@ const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
         </Box>
       )}
     </Box>
+  );
+};
+
+type BulkInviteMode = 'create' | 'send';
+
+const MODE_OPTIONS = [
+  { value: 'create', label: 'Create accounts' },
+  { value: 'send', label: 'Send invites' },
+] as const;
+
+const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
+  const [mode, setMode] = useState<BulkInviteMode>('create');
+
+  // The quick actions drive the account rows, so they bring that mode back.
+  useEffect(() => {
+    if (quickAction) setMode('create');
+  }, [quickAction]);
+
+  return (
+    <Stack gap={2}>
+      <SegmentedControl
+        options={MODE_OPTIONS}
+        value={mode}
+        onChange={setMode}
+        aria-label="Bulk invite mode"
+        data-testid="bulk-invite-mode"
+      />
+      {mode === 'create' ? <CreateAccountsPanel quickAction={quickAction} /> : <DelegatedBulkSend />}
+    </Stack>
   );
 };
 
