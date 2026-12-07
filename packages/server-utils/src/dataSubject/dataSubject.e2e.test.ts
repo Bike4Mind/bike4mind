@@ -4,8 +4,8 @@ import type { MongoMemoryServer } from 'mongodb-memory-server';
 import { User } from '@bike4mind/database';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
 import { accountDataSubject, emailOnlyDataSubject, type DataSubject } from './dataSubject';
-import { resolveAccountDataSubject } from './accountSubject';
-import { accountlessSubject } from './emailSubjectRequest';
+import { ACCOUNT_EMAIL_COLLATION, accountsHoldingEmailsFilter, resolveAccountDataSubject } from './accountSubject';
+import { accountlessSubject, findAccountsWithEmails } from './emailSubjectRequest';
 import { SubjectErasureExecutor } from './subjectErasureExecutor';
 import { SubjectErasurePlan } from './subjectErasurePlan';
 import { SubjectRecordExport } from './subjectRecordExport';
@@ -146,6 +146,28 @@ describe('accountlessSubject', () => {
       userId: null,
       emails: ['nobody@example.com'],
     });
+  });
+
+  it('matches an address with pattern characters literally', async () => {
+    const plus = await User.collection.insertOne({ username: 'plus', email: 'A+B@x.com' });
+    const dot = await User.collection.insertOne({ username: 'dot', email: 'a.b@x.com', previousEmails: ['c+d@x.com'] });
+
+    await expect(findAccountsWithEmails(['a+b@x.com'])).resolves.toEqual([String(plus.insertedId)]);
+    await expect(findAccountsWithEmails(['c+d@x.com'])).resolves.toEqual([String(dot.insertedId)]);
+    await expect(
+      findAccountsWithEmails(['aXb@x.com', 'axb@x.com', 'ab@x.com', 'aab@x.com', 'cd@x.com'])
+    ).resolves.toEqual([]);
+  });
+
+  it('finds accounts through index seeks, not a collection scan', async () => {
+    await User.createIndexes();
+    const explained = await User.find(accountsHoldingEmailsFilter(['a@x.com']))
+      .collation(ACCOUNT_EMAIL_COLLATION)
+      .explain('queryPlanner');
+    const plan = JSON.stringify(explained);
+    expect(plan).toContain('email_ci');
+    expect(plan).toContain('user_previousEmails_ci');
+    expect(plan).not.toContain('COLLSCAN');
   });
 
   it('refuses a request with no usable address', async () => {
