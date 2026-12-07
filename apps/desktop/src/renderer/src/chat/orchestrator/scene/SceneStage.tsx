@@ -836,6 +836,12 @@ export function SceneStage({
   const answerBubbles =
     answerFromBubble && arrived && !dialogue ? needsYouGroupsByCarrier : new Map<string, string[]>();
   const agentsById = new Map(agents.map(agent => [agent.id, agent]));
+  // The open details drawer shows its agent's requests in its own thread, so the box leaves them to it.
+  const drawerId = settled ? null : selectedId;
+  const dialogueAgents = useMemo(
+    () => (drawerId ? agents.filter(agent => agent.id !== drawerId) : agents),
+    [agents, drawerId]
+  );
   const [dialogueFront, setDialogueFront] = useState<string | undefined>(undefined);
   const [dialogueFocus, setDialogueFocus] = useState(0);
   const { asks: dialogueAsks, outcomes, onAsksChange, onAnswered } = useAskStates(dialogue, agents);
@@ -1065,7 +1071,7 @@ export function SceneStage({
         ))}
         {dialogue && (
           <SceneDialogue
-            agents={agents}
+            agents={dialogueAgents}
             nameOf={id => {
               const agent = agentsById.get(id);
               return agent ? shortName(agent) : id;
