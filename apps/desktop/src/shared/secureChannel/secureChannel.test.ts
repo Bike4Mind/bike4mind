@@ -209,6 +209,63 @@ describe('relay handshake', () => {
     );
   });
 
+  it('reports an untrusted host key, not a version mismatch, when the host also answers an unsupported version', () => {
+    const { newClient } = parties();
+    const client = newClient({ versions: [1] });
+    const rogueHost = new HandshakeState({
+      pattern: 'XX',
+      initiator: false,
+      prologue: relayPrologue(HOST_ID),
+      staticPrivateKey: generateKeyPair().privateKey,
+    });
+    rogueHost.readMessage(client.writeHello());
+    expectError(
+      () => client.readHostHello(rogueHost.writeMessage(encodePayload({ v: 2, hostName: 'x' }))),
+      'hostKeyChanged'
+    );
+  });
+
+  it('refuses an intro whose trailing padding bits are not zero', () => {
+    const { host: hostKeys, newClient } = parties();
+    const client = newClient({ pinnedHost: undefined, intro: { introSecretId: 'i', introSecret: random(32) } });
+    const rogueHost = new HandshakeState({
+      pattern: 'XX',
+      initiator: false,
+      prologue: relayPrologue(HOST_ID),
+      staticPrivateKey: hostKeys.privateKey,
+    });
+    rogueHost.readMessage(client.writeHello());
+    const payload = { v: 1, hostName: 'x', introSecretId: 'i', intro: 'A'.repeat(42) + 'B', keyEpoch: '1' };
+    expectError(() => client.readHostHello(rogueHost.writeMessage(encodePayload(payload))), 'handshakeFailed');
+  });
+
+  it('refuses a host name over 256 characters', () => {
+    const { host: hostKeys, newClient } = parties();
+    const client = newClient();
+    const rogueHost = new HandshakeState({
+      pattern: 'XX',
+      initiator: false,
+      prologue: relayPrologue(HOST_ID),
+      staticPrivateKey: hostKeys.privateKey,
+    });
+    rogueHost.readMessage(client.writeHello());
+    const payload = { v: 1, hostName: 'x'.repeat(257) };
+    expectError(() => client.readHostHello(rogueHost.writeMessage(encodePayload(payload))), 'handshakeFailed');
+  });
+
+  it('has the host refuse a client offering more than 16 versions', () => {
+    const { client: clientKeys, newHost } = parties();
+    const rogueClient = new HandshakeState({
+      pattern: 'XX',
+      initiator: true,
+      prologue: relayPrologue(HOST_ID),
+      staticPrivateKey: clientKeys.privateKey,
+    });
+    const versions = Array.from({ length: 17 }, (_unused, index) => index + 1);
+    const message = rogueClient.writeMessage(encodePayload({ v: versions }));
+    expectError(() => newHost().readClientHello(message), 'handshakeFailed');
+  });
+
   it('refuses an intro answered under an introSecretId the client did not ask for', () => {
     const { host: hostKeys, newClient } = parties();
     const introSecret = random(32);

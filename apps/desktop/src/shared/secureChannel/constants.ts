@@ -19,6 +19,12 @@ export const SEALED_LABEL = 'b4m-sealed/1';
 /** Channel versions this build speaks, highest last. */
 export const SUPPORTED_CHANNEL_VERSIONS: readonly number[] = [1];
 
+/** Handshake payload limits; the same numbers are documented in protocol/README.md. */
+export const MAX_NAME_LENGTH = 256;
+export const MAX_ID_LENGTH = 128;
+export const MAX_CHANNEL_VERSION = 0xffff;
+export const MAX_OFFERED_VERSIONS = 16;
+
 export const KEY_BYTES = 32;
 export const TAG_BYTES = 16;
 export const HASH_BYTES = 32;

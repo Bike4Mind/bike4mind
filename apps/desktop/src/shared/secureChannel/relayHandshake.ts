@@ -17,24 +17,31 @@
  */
 import { z } from 'zod';
 import { SecureChannel } from './channel';
-import { KEY_BYTES, MAX_KEY_EPOCH, RELAY_PROLOGUE_LABEL, SUPPORTED_CHANNEL_VERSIONS } from './constants';
+import {
+  KEY_BYTES,
+  MAX_CHANNEL_VERSION,
+  MAX_ID_LENGTH,
+  MAX_KEY_EPOCH,
+  MAX_NAME_LENGTH,
+  MAX_OFFERED_VERSIONS,
+  RELAY_PROLOGUE_LABEL,
+  SUPPORTED_CHANNEL_VERSIONS,
+} from './constants';
 import { SecureChannelError } from './errors';
 import { hostIdBytes, isKeyEpoch, verifyIntro } from './intro';
 import { HandshakeState } from './noise';
 import { concatBytes, constantTimeEqual, utf8 } from './primitives';
 
-const MAX_NAME_LENGTH = 256;
-const MAX_ID_LENGTH = 128;
 const BASE64URL_32_BYTES = /^[A-Za-z0-9_-]{43}$/;
 /** A canonical decimal of at most 20 digits, no sign or leading zero; the range check is separate. */
 const CANONICAL_EPOCH = /^[1-9][0-9]{0,19}$/;
 
-const versionSchema = z.number().int().min(1).max(0xffff);
+const versionSchema = z.number().int().min(1).max(MAX_CHANNEL_VERSION);
 const idSchema = z.string().min(1).max(MAX_ID_LENGTH);
 const nameSchema = z.string().max(MAX_NAME_LENGTH);
 
 const clientHelloSchema = z.object({
-  v: z.array(versionSchema).min(1).max(16),
+  v: z.array(versionSchema).min(1).max(MAX_OFFERED_VERSIONS),
   introSecretId: idSchema.optional(),
 });
 // One refine, not regex + refine: zod may run a refine after a failed regex, and BigInt() throws.
@@ -181,10 +188,10 @@ export class RelayClientHandshake {
     this.advance('hostHello', 'done');
     return failClosed(this.handshake, () => {
       const hello = decodePayload(hostHelloSchema, this.handshake.readMessage(message));
-      if (!this.versions.includes(hello.v)) throw new SecureChannelError('versionMismatch');
       const hostStaticKey = this.handshake.getRemoteStaticKey();
       if (!hostStaticKey) throw new SecureChannelError('handshakeFailed');
       const { trust, hostKeyEpoch } = this.decideTrust(hostStaticKey, hello);
+      if (!this.versions.includes(hello.v)) throw new SecureChannelError('versionMismatch');
       const identity: ClientIdentityPayload = {
         deviceId: this.options.deviceId,
         deviceName: this.options.deviceName,

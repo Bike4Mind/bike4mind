@@ -21,6 +21,10 @@ vectors for this suite after replaying each one through snow.
   JSON: message 1 (cleartext, hashed) `{v:[versions], introSecretId?}`; message 2
   `{v, hostName, introSecretId?, intro?, keyEpoch?}` (`intro` base64url, no padding); message 3
   `{deviceId, deviceName}`. Unknown fields are ignored.
+- Payload limits (a violation is `handshakeFailed`): `hostName` and `deviceName` at most 256
+  characters; `introSecretId` and `deviceId` 1..128 characters; every version an integer in
+  `1..65535`; message 1 offers 1..16 versions; `intro` exactly 43 base64url characters with the 2
+  trailing padding bits zero.
 - `keyEpoch` is the host key's epoch: an unsigned 64-bit counter, 1 for a host's first key and
   one more for each new key, so `1..2^64-1`. On the wire it is a JSON string holding the canonical
   decimal (no sign, no leading zeros: `"1"` to `"18446744073709551615"`). Message 2 carries
