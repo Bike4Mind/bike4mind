@@ -236,14 +236,12 @@ fun ChatScreen(graph: AppGraph, sessionId: String?, onBack: () -> Unit, composeD
     }
 }
 
-/** Content width (dp at font scale 1) below which the composer's tools leave the field's row; scaled by the font scale. */
-private val ComposerOneRowWidth = 360.dp
+/** Content width (dp at font scale 1, after padding) below which the tools leave the field's row; 360dp phones stay on one row. */
+private val ComposerOneRowWidth = 320.dp
 
 /**
- * The composer: [tools] (attach, agent toggle) beside [input], or on their own row above it when the width is tight
- * for the font size, which at large fonts otherwise squeezes the field to a sliver and wraps Send a letter per line.
- * One Layout places both arrangements so [tools] and [input] keep their composition position, and with it their
- * saved state (AttachMenu's pending photo path) across a rotation that switches the arrangement.
+ * [tools] beside [input], or above it when the width is tight for the font size. One Layout places both arrangements so
+ * the tools keep their saved state (AttachMenu's pending photo path) across a rotation that switches them.
  */
 @Composable
 internal fun ComposerBar(tools: @Composable RowScope.() -> Unit, input: @Composable RowScope.() -> Unit) {

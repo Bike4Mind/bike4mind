@@ -124,6 +124,18 @@ class TopBarFontScaleTest {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h640dp")
+    fun theComposerKeepsOneRowOnA360dpPhoneAtTheDefaultFontSize() {
+        compose.setContent {
+            B4MTheme {
+                ComposerBar(tools = { TextButton(onClick = {}) { Text("Attach") } }) { Text("field") }
+            }
+        }
+        val tools = compose.onNodeWithText("Attach").getUnclippedBoundsInRoot()
+        assertTrue("the field sits beside the tools", compose.onNodeWithText("field").getUnclippedBoundsInRoot().top < tools.bottom)
+    }
+
+    @Test
     @Config(qualifiers = "w600dp-h800dp")
     fun theComposerToolsKeepTheirSavedStateWhenARotationSwitchesTheArrangement() {
         var width by mutableStateOf(300.dp)
