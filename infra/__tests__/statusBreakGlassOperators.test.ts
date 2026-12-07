@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { breakGlassOperatorStatements } from '../statusBreakGlassOperators';
 
 vi.mock('@bike4mind/infra', async () => ({
   ...(await import('../../b4m-core/infra/src/stageGating')),
@@ -17,12 +18,8 @@ const SITE_ENV = {
   STATUS_SNAPSHOT_REGION: 'us-east-2',
 };
 
-type Statement = {
-  effect?: string;
-  actions: string[];
-  resources: string[];
-  conditions?: { test: string; variable: string; values: string[] }[];
-};
+// Resources are typed as Outputs; the stubbed $interpolate below makes them plain strings at runtime.
+type Statement = ReturnType<typeof breakGlassOperatorStatements>[number];
 
 async function load(stage: string, env: Record<string, string | undefined>) {
   const created: { type: string; name: string; args: Record<string, unknown> }[] = [];
@@ -46,7 +43,7 @@ async function load(stage: string, env: Record<string, string | undefined>) {
   );
   for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
   const mod = await import('../statusBreakGlassOperators');
-  return { created, statements: mod.breakGlassOperatorStatements() as Statement[] };
+  return { created, statements: mod.breakGlassOperatorStatements() };
 }
 
 beforeEach(() => {

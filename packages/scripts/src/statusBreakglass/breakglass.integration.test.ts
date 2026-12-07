@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import { CreateBucketCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 import { createS3Client } from '@bike4mind/fab-pipeline';
@@ -11,6 +11,8 @@ import { reconcileBreakGlass } from '@bike4mind/server-utils/status/breakglass/r
 import { createS3BreakGlassSource } from '@bike4mind/server-utils/status/breakglass/s3Source';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../database/src/__test__/createMongoServer';
 import { makeSummary } from './__fixtures__/summary';
+
+vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
 const ACCOUNT_ID = '0'.repeat(12);
 const ARN = ['arn', 'aws'].join(':');
