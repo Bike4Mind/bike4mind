@@ -28,6 +28,8 @@ type StudioGalleryProps<TItem extends { id: string }> = {
   variant?: 'cards' | 'takes';
 };
 
+const MAX_AUTO_PAGES = 5;
+
 const TAKES_LOAD_MORE_SX = {
   alignSelf: 'center',
   borderRadius: studioRadius('md'),
@@ -50,10 +52,12 @@ const StudioGallery = <TItem extends { id: string }>({
 
   // A server can filter out every row of a page (e.g. image jobs whose file was deleted) and still return a cursor;
   // page on by itself until something shows or the list ends, so the user is never told they have nothing.
-  const loadedNothing = !!data && data.pages.every(page => page.data.length === 0);
+  // Capped so a long run of empty pages does not burn the per-user rate limit; past it, "Load more" takes over.
+  const shouldAutoPage =
+    !!data && data.pages.length < MAX_AUTO_PAGES && data.pages.every(page => page.data.length === 0);
   useEffect(() => {
-    if (loadedNothing && hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage();
-  }, [loadedNothing, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
+    if (shouldAutoPage && hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage();
+  }, [shouldAutoPage, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
   if (isPending) {
     return takes ? (

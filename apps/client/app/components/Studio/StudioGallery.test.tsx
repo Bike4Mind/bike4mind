@@ -83,6 +83,14 @@ describe('StudioGallery empty page with more to load', () => {
     expect(screen.getByTestId('gallery-load-more-error')).toBeInTheDocument();
   });
 
+  it('stops paging by itself after 5 empty pages and leaves Load more', () => {
+    const galleryQuery = query({ data: { pages: Array.from({ length: 5 }, () => ({ data: [] })) }, hasNextPage: true });
+    renderGallery('takes', galleryQuery);
+    expect(galleryQuery.fetchNextPage).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('gallery-empty')).not.toBeInTheDocument();
+    expect(screen.getByTestId('gallery-load-more-btn')).toBeInTheDocument();
+  });
+
   it('does not fetch when items are already showing', () => {
     const galleryQuery = query({ data: { pages: [{ data: [{ id: 'a' }] }] }, hasNextPage: true });
     renderGallery('takes', galleryQuery);
