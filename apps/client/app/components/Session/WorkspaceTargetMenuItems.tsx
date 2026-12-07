@@ -14,11 +14,13 @@ const WORKSPACE_ICONS: Record<WorkspaceSurfaceIconKey, ReactNode> = {
 export const workspaceTestIdSuffix = (id: SurfaceId): string => id ?? 'main';
 
 /**
- * A labelled group of menu items, one per workspace, for the "Clone into" / "Fork into" /
- * "Move to" session actions. `currentId`, when given, is checked; the caller orders `targets`.
+ * Menu items, one per workspace, for the "Clone to" / "Fork into" / "Move to" session actions.
+ * With `label` they render as an indented group under that heading; without one, as plain items
+ * (a submenu's panel names them already). `currentId`, when given, is checked; the caller orders
+ * `targets`.
  */
 const WorkspaceTargetMenuItems: FC<{
-  label: string;
+  label?: string;
   targets: WorkspaceSurface[];
   currentId?: SurfaceId;
   /** Prefix of each item's data-testid, completed with `-<surface>` (see workspaceTestIdSuffix). */
@@ -27,20 +29,22 @@ const WorkspaceTargetMenuItems: FC<{
   disabled?: boolean;
 }> = ({ label, targets, currentId, testIdPrefix, onSelect, disabled }) => (
   <>
-    <Typography
-      level="body-xs"
-      data-testid={`${testIdPrefix}-label`}
-      sx={{ px: 1.5, pt: 0.75, pb: 0.25, color: 'text.tertiary', fontWeight: 600 }}
-    >
-      {label}
-    </Typography>
+    {label && (
+      <Typography
+        level="body-xs"
+        data-testid={`${testIdPrefix}-label`}
+        sx={{ px: 1.5, pt: 0.75, pb: 0.25, color: 'text.tertiary', fontWeight: 600 }}
+      >
+        {label}
+      </Typography>
+    )}
     {targets.map(target => (
       <MenuItem
         key={workspaceTestIdSuffix(target.id)}
         data-testid={`${testIdPrefix}-${workspaceTestIdSuffix(target.id)}`}
         onClick={() => onSelect(target)}
         disabled={disabled}
-        sx={{ pl: 2.5 }}
+        sx={label ? { pl: 2.5 } : undefined}
       >
         <ListItemDecorator>{WORKSPACE_ICONS[target.iconKey]}</ListItemDecorator>
         {target.label}

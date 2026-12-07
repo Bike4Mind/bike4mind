@@ -32,6 +32,8 @@ import HtmlIcon from '@mui/icons-material/Html';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
 import FolderCopyIcon from '@mui/icons-material/FolderCopy';
+import DriveFileMoveOutlinedIcon from '@mui/icons-material/DriveFileMoveOutlined';
+import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import CompareArrowsIcon from '@mui/icons-material/CompareArrows';
 import MagnifyingGlassIcon from '@mui/icons-material/ManageSearch';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
@@ -77,6 +79,7 @@ import { useSessionUnreadCount } from '@client/app/hooks/useUnreadProactiveMessa
 import { green, greenAlpha } from '@client/app/utils/themes/colors';
 import { useWorkspaceTargets } from '@client/app/hooks/useWorkspaceTargets';
 import WorkspaceTargetMenuItems from '@client/app/components/Session/WorkspaceTargetMenuItems';
+import MenuSubmenu, { keepMenuOpenForSubmenu } from '@client/app/components/common/MenuSubmenu';
 import MoveSessionConfirmModal from '@client/app/components/Session/MoveSessionConfirmModal';
 
 const MENU_VIEWPORT_PADDING_PX = 8;
@@ -159,6 +162,10 @@ const SessionSidenavItem: FC<{
   const moveSession = useMoveSession();
   const { current: currentWorkspace, copyTargets, moveTargets } = useWorkspaceTargets(session);
   const [pendingMove, setPendingMove] = useState<WorkspaceSurface | null>(null);
+  // Controlled so a submenu (MenuSubmenu) can close the whole menu once one of its items is picked.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const handleMenuOpenChange = useCallback((_event: unknown, isOpen: boolean) => setMenuOpen(isOpen), []);
   const copySessionAsMarkdown = useCopySessionAsMarkdown();
   const downloadSession = useDownloadSession();
   const exportToExcel = useExportSessionToExcel();
@@ -373,18 +380,25 @@ const SessionSidenavItem: FC<{
     setOpenSessionModal(false);
   }, []);
 
-  // Rendered in both menu variants (header dropdown and row menu).
+  // Rendered in both menu variants (header dropdown and row menu). With one place to clone to there
+  // is nothing to choose, so Clone stays a plain item; Move to is a submenu even with one target.
   const workspaceMenuItems = (
     <>
       {copyTargets.length > 1 ? (
-        <WorkspaceTargetMenuItems
-          label="Clone into"
-          targets={copyTargets}
-          currentId={currentWorkspace?.id}
-          testIdPrefix="session-menu-clone-into"
-          onSelect={handleCloneInto}
+        <MenuSubmenu
+          label="Clone to"
+          icon={<FolderCopyIcon />}
+          testId="session-menu-clone-into"
+          onCloseMenu={closeMenu}
           disabled={cloneSession.isPending}
-        />
+        >
+          <WorkspaceTargetMenuItems
+            targets={copyTargets}
+            testIdPrefix="session-menu-clone-into"
+            onSelect={handleCloneInto}
+            disabled={cloneSession.isPending}
+          />
+        </MenuSubmenu>
       ) : (
         <MenuItem
           onClick={handleCloneSession}
@@ -395,15 +409,64 @@ const SessionSidenavItem: FC<{
         </MenuItem>
       )}
       {moveTargets.length > 0 && (
-        <WorkspaceTargetMenuItems
+        <MenuSubmenu
           label="Move to"
-          targets={moveTargets}
-          testIdPrefix="session-menu-move-to"
-          onSelect={setPendingMove}
+          icon={<DriveFileMoveOutlinedIcon />}
+          testId="session-menu-move-to"
+          onCloseMenu={closeMenu}
           disabled={moveSession.isPending}
-        />
+        >
+          <WorkspaceTargetMenuItems
+            targets={moveTargets}
+            testIdPrefix="session-menu-move-to"
+            onSelect={setPendingMove}
+            disabled={moveSession.isPending}
+          />
+        </MenuSubmenu>
       )}
     </>
+  );
+
+  // Rendered in both menu variants, like workspaceMenuItems.
+  const exportMenuItems = (
+    <MenuSubmenu
+      label="Export"
+      icon={<FileDownloadOutlinedIcon />}
+      testId="sidenav-item-menuitem-export"
+      onCloseMenu={closeMenu}
+    >
+      <MenuItem
+        onClick={handleExportToWord}
+        className="sidenav-item-menuitem-export-word"
+        data-testid="sidenav-item-menuitem-export-word"
+        disabled={exportToWord.isPending}
+      >
+        <ArticleIcon /> Word (.docx)
+      </MenuItem>
+      <MenuItem
+        onClick={handleExportToExcel}
+        className="sidenav-item-menuitem-export-excel"
+        data-testid="sidenav-item-menuitem-export-excel"
+        disabled={exportToExcel.isPending}
+      >
+        <GridOnIcon /> Excel (.xlsx)
+      </MenuItem>
+      <MenuItem
+        onClick={handleExportToHtml}
+        className="sidenav-item-menuitem-export-html"
+        data-testid="sidenav-item-menuitem-export-html"
+        disabled={exportToHtml.isPending}
+      >
+        <HtmlIcon /> HTML (.html)
+      </MenuItem>
+      <MenuItem
+        onClick={handleDownloadSession}
+        className="sidenav-item-menuitem-download"
+        data-testid="sidenav-item-menuitem-download"
+      >
+        <DownloadIcon /> Plain text (.txt)
+      </MenuItem>
+    </MenuSubmenu>
   );
 
   const ShareModal = useMemo(
@@ -477,7 +540,7 @@ const SessionSidenavItem: FC<{
           />
         ) : location === 'header' && !readOnly ? (
           /* Header mode: name, chip, and dropdown arrow all in one unified container */
-          <Dropdown>
+          <Dropdown open={menuOpen} onOpenChange={handleMenuOpenChange}>
             <Badge
               color="danger"
               size="sm"
@@ -566,6 +629,7 @@ const SessionSidenavItem: FC<{
             </Badge>
             <Menu
               className="menuSurface"
+              onBlur={keepMenuOpenForSubmenu}
               sx={MENU_SX}
               variant={'outlined'}
               placement="bottom-start"
@@ -613,37 +677,11 @@ const SessionSidenavItem: FC<{
                 </>
               )}
               {workspaceMenuItems}
-              <MenuItem onClick={handleDownloadSession} className="sidenav-item-menuitem-download">
-                <DownloadIcon /> {t('notebooks.download')}
-              </MenuItem>
               <MenuItem onClick={handleCopyAsMarkdown} className="sidenav-item-menuitem-copy-markdown">
                 <ContentCopyIcon /> Copy as Markdown
               </MenuItem>
               <Divider sx={{ my: 1 }} />
-              <MenuItem
-                onClick={handleExportToExcel}
-                className="sidenav-item-menuitem-export-excel"
-                data-testid="sidenav-item-menuitem-export-excel"
-                disabled={exportToExcel.isPending}
-              >
-                <GridOnIcon /> Export to Excel
-              </MenuItem>
-              <MenuItem
-                onClick={handleExportToWord}
-                className="sidenav-item-menuitem-export-word"
-                data-testid="sidenav-item-menuitem-export-word"
-                disabled={exportToWord.isPending}
-              >
-                <ArticleIcon /> Export to Word
-              </MenuItem>
-              <MenuItem
-                onClick={handleExportToHtml}
-                className="sidenav-item-menuitem-export-html"
-                data-testid="sidenav-item-menuitem-export-html"
-                disabled={exportToHtml.isPending}
-              >
-                <HtmlIcon /> Export to HTML
-              </MenuItem>
+              {exportMenuItems}
               {isFeatureEnabled('EnableDataLakes') && (
                 <MenuItem
                   onClick={handleSendToDataLake}
@@ -862,7 +900,7 @@ const SessionSidenavItem: FC<{
               fontSize: '12px',
             }}
           >
-            <Dropdown>
+            <Dropdown open={menuOpen} onOpenChange={handleMenuOpenChange}>
               <MenuButton
                 data-testid="sidenav-item-menu-btn"
                 aria-label="Chat options"
@@ -902,6 +940,7 @@ const SessionSidenavItem: FC<{
 
               <Menu
                 className="menuSurface"
+                onBlur={keepMenuOpenForSubmenu}
                 sx={MENU_SX}
                 variant={'outlined'}
                 placement="right-start"
@@ -952,37 +991,11 @@ const SessionSidenavItem: FC<{
                   </>
                 )}
                 {workspaceMenuItems}
-                <MenuItem onClick={handleDownloadSession} className="sidenav-item-menuitem-download">
-                  <DownloadIcon /> {t('notebooks.download')}
-                </MenuItem>
                 <MenuItem onClick={handleCopyAsMarkdown} className="sidenav-item-menuitem-copy-markdown">
                   <ContentCopyIcon /> Copy as Markdown
                 </MenuItem>
                 <Divider sx={{ my: 1 }} />
-                <MenuItem
-                  onClick={handleExportToExcel}
-                  className="sidenav-item-menuitem-export-excel"
-                  data-testid="sidenav-item-menuitem-export-excel"
-                  disabled={exportToExcel.isPending}
-                >
-                  <GridOnIcon /> Export to Excel
-                </MenuItem>
-                <MenuItem
-                  onClick={handleExportToWord}
-                  className="sidenav-item-menuitem-export-word"
-                  data-testid="sidenav-item-menuitem-export-word"
-                  disabled={exportToWord.isPending}
-                >
-                  <ArticleIcon /> Export to Word
-                </MenuItem>
-                <MenuItem
-                  onClick={handleExportToHtml}
-                  className="sidenav-item-menuitem-export-html"
-                  data-testid="sidenav-item-menuitem-export-html"
-                  disabled={exportToHtml.isPending}
-                >
-                  <HtmlIcon /> Export to HTML
-                </MenuItem>
+                {exportMenuItems}
                 {isFeatureEnabled('EnableDataLakes') && (
                   <MenuItem
                     onClick={handleSendToDataLake}
