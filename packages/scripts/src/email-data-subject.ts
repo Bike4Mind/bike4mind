@@ -48,7 +48,7 @@ async function main() {
 
   if (exportFile) {
     const result = await exportEmailSubject(subject);
-    await writeFile(exportFile, JSON.stringify(result, null, 2));
+    await writeFile(exportFile, JSON.stringify(result, null, 2), { mode: 0o600 });
     const count = Object.values(result.records).reduce((total, records) => total + records.length, 0);
     console.log(`Exported ${count} record(s) to ${exportFile}`);
     if (Object.keys(result.failed).length > 0) {
