@@ -592,6 +592,8 @@ describe('structured task actions in the conversation drawer', () => {
     });
     await renderDrawer(agentFixture('a1', 'done', { workerTask }));
     expect(query('agent-task-panel')).toBeNull();
+    expect(el('orchestrator-peek-status-row').contains(el('orchestrator-peek-task-toggle'))).toBe(true);
+    expect(el('orchestrator-peek-task-controls').hidden).toBe(true);
     expect(el('orchestrator-peek-task-toggle').getAttribute('aria-expanded')).toBe('false');
     await openTaskControls();
     expect(el('orchestrator-peek-task-toggle').getAttribute('aria-controls')).toBe(

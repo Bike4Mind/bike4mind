@@ -461,6 +461,20 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
             deciding={agent.decision !== undefined}
             backgroundJobs={agent.background?.running}
           />
+          {agent.workerTask && capabilities.sessionActions && (
+            <Button
+              size="sm"
+              variant="soft"
+              color="neutral"
+              aria-expanded={taskControlsState === 'open'}
+              aria-controls={taskControlsId}
+              data-testid="orchestrator-peek-task-toggle"
+              onClick={() => setTaskControlsState(current => (current === 'open' ? 'closed' : 'open'))}
+              sx={{ minHeight: 0, py: 0.25, px: 1, fontSize: 'xs', borderRadius: 'xl', flexShrink: 0 }}
+            >
+              Review task
+            </Button>
+          )}
         </Box>
       </Box>
 
@@ -470,26 +484,20 @@ export function AgentPeekDrawer({ agent, onClose, actions, skin, visible = true,
         </Typography>
       )}
       {agent.workerTask && capabilities.sessionActions && (
-        <Box sx={{ flex: '0 1 auto !important', minHeight: 0, maxHeight: '40%', overflowY: 'auto' }}>
-          <Button
-            size="sm"
-            variant="plain"
-            color="neutral"
-            aria-expanded={taskControlsState === 'open'}
-            aria-controls={taskControlsId}
-            data-testid="orchestrator-peek-task-toggle"
-            onClick={() => setTaskControlsState(current => (current === 'open' ? 'closed' : 'open'))}
-          >
-            Review task
-          </Button>
-          <Box
-            id={taskControlsId}
-            hidden={taskControlsState !== 'open'}
-            sx={{ display: taskControlsState === 'open' ? 'block' : 'none' }}
-            data-testid="orchestrator-peek-task-controls"
-          >
-            {taskControlsState !== 'unopened' && <TaskDecisionPanel key={agent.id} agent={agent} compact />}
-          </Box>
+        // display:none while closed so the drawer's flex gap leaves no empty slot.
+        <Box
+          id={taskControlsId}
+          hidden={taskControlsState !== 'open'}
+          data-testid="orchestrator-peek-task-controls"
+          sx={{
+            display: taskControlsState === 'open' ? 'block' : 'none',
+            flex: '0 1 auto !important',
+            minHeight: 0,
+            maxHeight: '40%',
+            overflowY: 'auto',
+          }}
+        >
+          {taskControlsState !== 'unopened' && <TaskDecisionPanel key={agent.id} agent={agent} compact />}
         </Box>
       )}
       {heldRelays.held.length > 0 && (
