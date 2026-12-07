@@ -418,6 +418,25 @@ describe('CoachMark', () => {
       rerender(second(true));
       await waitFor(() => expect(cardEl).not.toHaveStyle({ top: '590px', left: '24px' }));
     });
+
+    it('docks to the phone edge instead of holding a spot from before the window narrowed', async () => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1568 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+      boxes.set('anchor', rect(16, 600, 374, 640));
+      // Saved on the wide screen; it still fits and clears the anchor once narrowed, so only the phone check stops the hold.
+      boxes.set('tutorial-coach-card', rect(24, 300, 364, 450));
+      stubRects();
+      const { rerender } = render(first());
+      const cardEl = screen.getByTestId('tutorial-coach-card');
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '24px' }));
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      rerender(second(true));
+      await waitFor(() => expect(cardEl).toHaveStyle({ left: '16px' }));
+      expect(cardEl).not.toHaveStyle({ top: '300px' });
+    });
   });
 
   it('keeps clear of an avoided element beside its anchor, as a status line over the composer', async () => {
