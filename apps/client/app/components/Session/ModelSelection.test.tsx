@@ -686,6 +686,7 @@ describe('ModelSelection duplicate and unavailable rows', () => {
       searchFor('  haiku  ');
 
       await waitFor(() => expect(screen.queryByTestId('model-card-ws-sonnet')).not.toBeInTheDocument());
+      expect(screen.getByTestId('model-card-ws-haiku')).toBeInTheDocument();
       expect(screen.getByTestId('model-search-input').querySelector('input')).toHaveValue('  haiku  ');
     });
 
