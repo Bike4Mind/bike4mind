@@ -5,9 +5,9 @@ const h = vi.hoisted(() => ({
   handlers: {} as Record<string, Record<string, (req: unknown, res: unknown) => unknown>>,
   current: '',
   assignments: { list: vi.fn(), assign: vi.fn(), findById: vi.fn(), updateLimits: vi.fn(), revoke: vi.fn() },
-  invites: { countPendingDelegated: vi.fn() },
+  invites: { countPendingDelegated: vi.fn(), countRedeemedDelegated: vi.fn() },
   packages: { findById: vi.fn(), reserveRedemption: vi.fn() },
-  users: { findById: vi.fn(), addTagsToUser: vi.fn() },
+  users: { findById: vi.fn(), findByIds: vi.fn(), addTagsToUser: vi.fn() },
   userUpdateOne: vi.fn(),
   addCredits: vi.fn(),
   audit: vi.fn(),
@@ -117,6 +117,27 @@ beforeEach(() => {
 });
 
 describe('assignments', () => {
+  it('lists each assignment with its user, package name and counts', async () => {
+    h.assignments.list.mockResolvedValue([{ id: 'as1', userId: 'u1', grantPackageId: 'pk1', pendingCap: 5 }]);
+    h.users.findByIds.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', name: 'Una One' }]);
+    h.invites.countPendingDelegated.mockResolvedValue(2);
+    h.invites.countRedeemedDelegated.mockResolvedValue(3);
+    const { res, error } = await call('index', 'get');
+    expect(error).toBeNull();
+    expect(res._getJSONData().data).toEqual([
+      {
+        id: 'as1',
+        userId: 'u1',
+        grantPackageId: 'pk1',
+        pendingCap: 5,
+        pendingCount: 2,
+        redeemedCount: 3,
+        packageName: 'Partner prospect',
+        user: { id: 'u1', email: 'u1@example.com', name: 'Una One' },
+      },
+    ]);
+  });
+
   it('assigns with the package default cap and audits it', async () => {
     const { res, error } = await call('index', 'post', { body: { userId: 'u1', grantPackageId: 'pk1' } });
     expect(error).toBeNull();
