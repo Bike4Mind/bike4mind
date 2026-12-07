@@ -43,7 +43,7 @@ const ProjectSection: FC<{
             No projects yet
           </Typography>
           <Typography level="body-sm" sx={{ color: 'text.tertiary', textAlign: 'center', maxWidth: 360 }}>
-            Projects help you organize sessions, files, and collaborators in one place. Create one to get started.
+            Projects help you organize notebooks, files, and collaborators in one place. Create one to get started.
           </Typography>
           <ProjectCreateModal label="Create your first project" testId="projects-empty-create-btn" />
         </Box>

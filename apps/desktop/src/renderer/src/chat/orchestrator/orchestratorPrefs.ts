@@ -23,6 +23,7 @@ const SKIN_KEY = 'b4m.orchestrator.skin';
 const SOUND_PACK_KEY = 'b4m.orchestrator.soundPack';
 const PRESENTER_KEY = 'b4m.orchestrator.presenter';
 const HIDE_COMPOSER_KEY = 'b4m.orchestrator.hideComposer';
+const HIDE_DONE_BUBBLES_KEY = 'b4m.orchestrator.hideDoneBubbles';
 
 /** Storage can be blocked or full; every preference then just falls back to its default. */
 function readItem(key: string): string | null {
@@ -257,4 +258,13 @@ export function readHideComposer(): boolean {
 
 export function writeHideComposer(on: boolean): void {
   writeItem(HIDE_COMPOSER_KEY, on ? '1' : '0');
+}
+
+/** Done agents' last-line bubbles kept off the scene; on unless turned off. */
+export function readHideDoneBubbles(): boolean {
+  return readItem(HIDE_DONE_BUBBLES_KEY) !== '0';
+}
+
+export function writeHideDoneBubbles(on: boolean): void {
+  writeItem(HIDE_DONE_BUBBLES_KEY, on ? '1' : '0');
 }

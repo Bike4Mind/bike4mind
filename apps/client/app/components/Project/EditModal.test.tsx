@@ -44,3 +44,31 @@ describe('ProjectEditModal name validation', () => {
     expect(updateProject.mock.calls[0][0]).toMatchObject({ id: 'proj-1', name: 'Atlas 2' });
   });
 });
+
+describe('ProjectEditModal dialog name', () => {
+  it('exposes the dialog under its visible title', () => {
+    render(
+      <TestWrapper>
+        <ProjectEditModal open setOpen={vi.fn()} project={existing} />
+      </TestWrapper>
+    );
+    expect(screen.getByRole('dialog', { name: 'Edit Project' })).toBeInTheDocument();
+  });
+});
+
+describe('ProjectEditModal long description layout', () => {
+  it('scrolls only the form box, keeping Cancel and Save outside it', () => {
+    render(
+      <TestWrapper>
+        <ProjectEditModal open setOpen={vi.fn()} project={existing} />
+      </TestWrapper>
+    );
+    const form = screen.getByTestId('project-edit-modal-form');
+    expect(getComputedStyle(form).overflowY).toBe('auto');
+    expect(getComputedStyle(form.parentElement!).minHeight).toBe('0px');
+    expect(form).toContainElement(screen.getByTestId('description-textarea'));
+    expect(form).not.toContainElement(screen.getByRole('button', { name: 'Cancel' }));
+    expect(form).not.toContainElement(screen.getByTestId('update-project-btn'));
+    expect(form).not.toContainElement(screen.getByRole('heading', { name: 'Edit Project' }));
+  });
+});

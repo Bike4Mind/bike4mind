@@ -122,7 +122,7 @@ describe('admin/moderation-incidents', () => {
     expect(res.status).toHaveBeenCalledWith(400);
   });
 
-  it.each(['support:read', 'users:moderate'])('admits a %s delegate', async permission => {
+  it.each(['support:read', 'users:moderate', 'logs:read_restricted'])('admits a %s delegate', async permission => {
     const res = makeRes();
     await runHandler({ ...makeReq(), user: { id: 'delegate', adminPermissions: [permission] } }, res);
     expect(res.status).toHaveBeenCalledWith(200);

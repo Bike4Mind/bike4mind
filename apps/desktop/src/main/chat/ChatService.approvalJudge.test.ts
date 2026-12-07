@@ -80,6 +80,9 @@ describe('ChatService approval judge', () => {
   let models: ChatModelOption[];
   let store: SessionStore;
   let shellSandbox: boolean;
+  /** What GET /api/settings/serverConfig returns. */
+  let serverConfig: Record<string, unknown> | Error;
+  let serverConfigLookups: number;
 
   const calls = (id: string, status: ChatToolCall['status']): ChatToolCall[] =>
     events
@@ -97,6 +100,8 @@ describe('ChatService approval judge', () => {
     judgeReply = async () => '{"risk":"low","authorized":"implied","verdict":"allow","reason":"Part of the task"}';
     judgeHangs = false;
     shellSandbox = false;
+    serverConfig = {};
+    serverConfigLookups = 0;
     vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
     const testEvents: ChatStreamEvent[] = [];
     const testTurns: PassThrough[] = [];
@@ -144,7 +149,11 @@ describe('ChatService approval judge', () => {
       logger: { debug: vi.fn(), warn: vi.fn() },
       getApiClient: () =>
         ({
-          get: vi.fn().mockResolvedValue({}),
+          get: vi.fn().mockImplementation(async () => {
+            serverConfigLookups += 1;
+            if (serverConfig instanceof Error) throw serverConfig;
+            return serverConfig;
+          }),
           getAxiosInstance: () => ({ post }),
         }) as unknown as AuthenticatedApiClient,
       getEnvironmentUrl: () => 'http://localhost:3000',
@@ -229,6 +238,34 @@ describe('ChatService approval judge', () => {
     expect(body).toContain('git frobnicate');
     expect(body).toContain('git-unlisted');
     expect(body).not.toContain('README');
+  });
+
+  it("reads a spawned chat's request from its root chat, and shows the seed as delegated context", async () => {
+    const parent = await store.create();
+    await store.appendMessage(parent.id, {
+      id: 'root-typed',
+      role: 'user',
+      content: 'Get PR 12 mergeable again',
+      createdAt: new Date().toISOString(),
+    });
+    const child = await store.create(undefined, {
+      origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'Rebase PR 12 onto main' },
+    });
+    await service.setApprovalMode(child.id, 'auto');
+    await service.send(child.id, 'Rebase PR 12 onto main', [], { spawnSeed: true });
+    await vi.waitUntil(() => turns.length === 1, { timeout: 5000, interval: 5 });
+    turns[0].write(
+      frame({
+        type: 'tool_use',
+        tools: [{ id: 'c1', name: 'bash_execute', arguments: JSON.stringify({ command: UNCHECKED, cwd: root }) }],
+      })
+    );
+    turns[0].write(frame('[DONE]'));
+    const entry = await answer('once');
+    const body = String(judged[0].messages?.[1]?.content);
+    expect(body).toContain('<task>"Get PR 12 mergeable again"</task>');
+    expect(body).toContain('<delegated_task>"Rebase PR 12 onto main"</delegated_task>');
+    expect(entry.judgeShadow).toMatchObject({ rootSessionId: parent.id, seed: true });
   });
 
   const replies: [string, () => Promise<string>, string][] = [
@@ -362,6 +399,42 @@ describe('ChatService approval judge', () => {
       expect(entry.judge).toMatchObject({ model: null, decision: 'ask', failure: 'unavailable' });
     });
 
+    it('runs the judge on the model the server config names, over the auto order', async () => {
+      // auto would take the Bedrock model first, so only the served choice can pick JUDGE here.
+      models = [
+        ...models,
+        { id: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK, name: 'Haiku 5.5 (Bedrock)', supportsTools: true },
+      ];
+      serverConfig = { approvalJudgeModel: JUDGE };
+      await run('auto', UNCHECKED);
+      await awaitCall('c1', 'done');
+      expect(judged).toHaveLength(1);
+      expect(judged[0].model).toBe(JUDGE);
+    });
+
+    it('asks, unchecked, when the server config lookup fails, instead of falling back to auto', async () => {
+      serverConfig = new Error('offline');
+      await run('auto', UNCHECKED);
+      const asked = await awaitCall('c1', 'awaiting-approval');
+      expect(asked.approvalWhy?.by).toBe('unchecked');
+      const entry = await answer('once');
+      expect(judged).toHaveLength(0);
+      expect(entry.judge).toMatchObject({ model: null, decision: 'ask', failure: 'unavailable' });
+    });
+
+    it('never caches a failed server config lookup', async () => {
+      serverConfig = new Error('offline');
+      await run('auto', UNCHECKED);
+      await awaitCall('c1', 'awaiting-approval');
+      await answer('once');
+      const failedLookups = serverConfigLookups;
+      expect(failedLookups).toBeGreaterThan(0);
+
+      serverConfig = { approvalJudgeModel: JUDGE };
+      await expect(service['judgeModel']()).resolves.toBe(JUDGE);
+      expect(serverConfigLookups).toBe(failedLookups + 1);
+    });
+
     it('never judges a hard-floor call, and says the floor asked', async () => {
       await run('auto', 'npm publish');
       const asked = await awaitCall('c1', 'awaiting-approval');
@@ -482,6 +555,62 @@ describe('ChatService approval judge', () => {
       );
       expect(judged).toHaveLength(0);
       expect(record).toMatchObject({ model: null, decision: 'ask', failure: 'unavailable' });
+    });
+
+    describe('in a spawned chat', () => {
+      const judgeCall = (sessionId: string): Promise<unknown> =>
+        (
+          service as unknown as {
+            judgeCall(
+              sessionId: string,
+              call: ChatToolCall,
+              context: { workingDirectory: string; roots: string[] },
+              prompt: { reasonCodes: [] },
+              signal: AbortSignal
+            ): Promise<unknown>;
+          }
+        ).judgeCall(
+          sessionId,
+          { id: 'c1', name: 'bash_execute', input: { command: UNCHECKED }, status: 'running' },
+          { workingDirectory: root, roots: [root] },
+          { reasonCodes: [] },
+          new AbortController().signal
+        );
+
+      const typed = (id: string, content: string) => ({
+        id,
+        role: 'user' as const,
+        content,
+        createdAt: new Date().toISOString(),
+      });
+
+      async function spawn(rootText: string): Promise<{ parentId: string; childId: string }> {
+        const parent = await store.create();
+        await store.appendMessage(parent.id, typed('root-typed', rootText));
+        const child = await store.create(undefined, {
+          origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'Rebase PR 12 onto main' },
+        });
+        await store.appendMessage(child.id, { ...typed('seed', 'Rebase PR 12 onto main'), seed: true });
+        return { parentId: parent.id, childId: child.id };
+      }
+
+      it("never sends a local root chat's words to a hosted judge", async () => {
+        const { parentId, childId } = await spawn('words typed to a local model');
+        await store.setModel(parentId, 'local:test');
+        await judgeCall(childId);
+        expect(judged).toHaveLength(1);
+        expect(String(judged[0].messages?.[1]?.content)).not.toContain('words typed to a local model');
+      });
+
+      it('judges a cached call again after a new message in the root chat', async () => {
+        const { parentId, childId } = await spawn('Get PR 12 mergeable again');
+        await judgeCall(childId);
+        await judgeCall(childId);
+        expect(judged).toHaveLength(1);
+        await store.appendMessage(parentId, typed('root-stop', 'stop, do not push'));
+        await judgeCall(childId);
+        expect(judged).toHaveLength(2);
+      });
     });
 
     it('judges the same call again once the prompt it followed was edited', async () => {

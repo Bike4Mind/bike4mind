@@ -155,4 +155,33 @@ describe('reassignMemberContent', () => {
     );
     expect(adapters.db.fabFiles.updateMany).not.toHaveBeenCalled();
   });
+
+  describe('platform and delegate actors', () => {
+    const delegate = { id: 'delegate', isAdmin: false, adminPermissions: ['orgs:manage'] } as unknown as IUserDocument;
+    const manager = { id: 'mgr', isAdmin: false } as IUserDocument;
+    const fullAdmin = { id: 'root', isAdmin: true } as IUserDocument;
+
+    it('refuses an orgs:manage delegate and moves nothing', async () => {
+      await expect(run('member2', 'member1', delegate)).rejects.toMatchObject({ name: 'ForbiddenError' });
+      const { db } = adapters;
+      expect(db.fabFiles.updateMany).not.toHaveBeenCalled();
+      expect(db.artifacts.reassignMemberContent).not.toHaveBeenCalled();
+      expect(db.projects.updateMany).not.toHaveBeenCalled();
+      expect(db.sessions.updateMany).not.toHaveBeenCalled();
+      expect(db.agents.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('still lets a full administrator transfer content', async () => {
+      await expect(run('member2', 'member1', fullAdmin)).resolves.toMatchObject({ files: 2 });
+    });
+
+    it('still lets an appointed manager transfer content', async () => {
+      adapters.db.organizations.findById.mockResolvedValue({
+        ...org(),
+        adminUserIds: ['mgr'],
+        users: [...org().users, { userId: 'mgr', permissions: ['read'] }],
+      });
+      await expect(run('member2', 'member1', manager)).resolves.toMatchObject({ files: 2 });
+    });
+  });
 });

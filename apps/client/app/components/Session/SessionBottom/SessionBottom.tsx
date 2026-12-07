@@ -83,6 +83,7 @@ import {
   getSendBlockedReason,
   type SendBlockedReason,
 } from './sendBlockedReason';
+import { useOthersRunningTurn } from './othersRunningTurn';
 import { sendPromptViaComposer } from './sendPromptViaComposer';
 import { useModerationScanFallback } from './useModerationScanFallback';
 import { useRollDice } from './useRollDice';
@@ -97,6 +98,7 @@ import { SlashCommandSuggestions } from '@client/app/components/common/CommandSu
 import { useContentTransformDetector } from '@client/app/hooks/useContentTransformDetector';
 import { AffordableModelOffer } from '../AffordableModelOffer';
 import { useAffordableModelOffer } from '../useAffordableModelOffer';
+import { isModelLocked, isOwnCreditGateWaived, useAdminAssistantPlatformPays } from '../AISettings/modelLock';
 import { estimateNextInputTokens } from '@client/app/utils/creditEstimate';
 import { FirstRunEvents } from '@bike4mind/common';
 import { useLogEvent } from '@client/app/hooks/data/analytics';
@@ -224,7 +226,10 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   // `|| 30` alone only catches the empty-string case. Fallback matches the server default of
   // 30MB (`MaxFileSize`'s schema default), not the old unrelated 100MB.
   const maxFileSize = Number(useGetSettingsValue('MaxFileSize')) || 30;
-  const enforceCredits = !!useGetSettingsValue('enforceCredits');
+  const adminAssistantPlatformPays = useAdminAssistantPlatformPays();
+  // A platform-paid admin assistant turn never spends this user's credits.
+  const enforceCredits =
+    !!useGetSettingsValue('enforceCredits') && !isOwnCreditGateWaived(currentSession, adminAssistantPlatformPays);
   const affordableOffer = useAffordableModelOffer({
     enforceCredits: enforceCredits,
     modelsLoaded: !!modelInfo,
@@ -314,6 +319,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   // Get chat history for the current session
   const { data: questsData } = useGetSessionQuests(effectiveSessionId);
   const chatHistory = useMemo(() => (questsData?.pages || []).map(page => page.data).flat(), [questsData?.pages]);
+  const othersTurnBy = useOthersRunningTurn(chatHistory, currentUserId);
 
   // Combine session agents and workBench agents for display
   const displayAgents = pickerAttachedAgents(currentSessionId, sessionAgents, workBenchAgents);
@@ -365,6 +371,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
 
   const sendBlockedReason = getSendBlockedReason({
     isGenerating: shouldShowStopButton,
+    isOthersTurnRunning: othersTurnBy !== null,
     submitting,
     // Until LLMProvider resolves the default there is no model to send with; hold the send rather
     // than let it run on whatever the store held before the account's own default arrived.
@@ -611,7 +618,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
         data-testid="session-composer-notes"
         sx={[aboveBoxSx, { display: 'flex', flexDirection: 'column', gap: '8px', '&:not(:empty)': { mb: '8px' } }]}
       >
-        {affordableOffer.show && (
+        {affordableOffer.show && !isModelLocked(currentSession, adminAssistantPlatformPays) && (
           <AffordableModelOffer
             enabled={!researchModeEnabled && !agentModeEnabled && displayAgents.length === 0}
             models={modelInfo ?? []}

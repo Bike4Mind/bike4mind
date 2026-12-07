@@ -19,7 +19,7 @@ const QuerySchema = z.object({
  * Admin-only; requiredScopes gates the API-key path as on the sibling route.
  */
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: 'analytics:read' },
   requiredScopes: [ApiKeyScope.ADMIN],
 }).get(async (req, res) => {
   const { source } = QuerySchema.parse(req.query);

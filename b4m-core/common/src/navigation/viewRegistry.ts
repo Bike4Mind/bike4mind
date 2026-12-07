@@ -1082,6 +1082,28 @@ export const VIEW_REGISTRY: NavigableView[] = [
     requiresAdmin: true,
   },
   {
+    id: 'admin.status_page',
+    section: 'admin',
+    label: 'Status page',
+    description:
+      'Run incidents on the public status page from draft to resolution, and pin or suppress a component state',
+    navigationType: 'tab',
+    target: '86', // AdminTab.StatusPage
+    keywords: [
+      'status page',
+      'incident',
+      'outage',
+      'maintenance',
+      'publish',
+      'pin',
+      'component status',
+      'ecosystem',
+      'product',
+      'egress',
+    ],
+    requiresAdmin: true,
+  },
+  {
     id: 'admin.ai_operations',
     section: 'admin',
     label: 'AI operations',

@@ -77,6 +77,7 @@ function harness() {
   const attempts = new Map<string, IPlatformAttempt>();
   const facts: unknown[] = [];
   const accounting = {
+    get: vi.fn(async (id: string) => attempts.get(id) ?? null),
     diagnostics: vi.fn(async () => ({
       attempts: [...attempts.values()].filter(a => a.state !== 'recorded'),
       total: attempts.size,

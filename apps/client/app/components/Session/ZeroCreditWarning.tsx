@@ -8,6 +8,7 @@ import { useSelectedAccount } from '@client/app/components/Credits/AccountSelect
 import { useGearsNavSignal } from '@client/app/hooks/useVisibleGears';
 import {
   isAwaitingEmailVerification,
+  isSignupGrantBudgetPaused,
   signupReviewHold,
   resendVerificationErrorMessage,
   type ResendVerificationError,
@@ -57,6 +58,7 @@ function ResendVerificationButton() {
 function PersonalZeroCreditWarning({ hasDraft }: { hasDraft: boolean }) {
   const navigate = useNavigate();
   const awaitingVerification = useUser(s => isAwaitingEmailVerification(s.currentUser));
+  const budgetPaused = useUser(s => isSignupGrantBudgetPaused(s.currentUser));
   const heldForReview = useUser(s => signupReviewHold(s.currentUser));
   const { claimableCount } = useGearsNavSignal();
   const showGears = claimableCount > 0;
@@ -65,7 +67,7 @@ function PersonalZeroCreditWarning({ hasDraft }: { hasDraft: boolean }) {
     <CreditsWarning
       show
       hasDraft={hasDraft}
-      reason={zeroCreditReason({ awaitingVerification, heldForReview, personal: true })}
+      reason={zeroCreditReason({ awaitingVerification, budgetPaused, heldForReview, personal: true })}
       freeRoutes={
         awaitingVerification || showGears ? (
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'flex-start' }}>

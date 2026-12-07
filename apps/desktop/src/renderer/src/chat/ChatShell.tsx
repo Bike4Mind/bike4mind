@@ -105,6 +105,8 @@ import { ModelsScreen } from '../models/ModelsScreen';
 import { ComposerOllamaNotice } from '../models/OllamaNotRunning';
 import { useModelServers } from '../models/useModelHub';
 import { ConversationIcon, PanelRightIcon, StatsIcon } from './icons';
+import { SessionOverflowMenu } from './SessionOverflowMenu';
+import { useSessionCopy } from './useSessionCopy';
 import { PresenterPendingNotice } from './PresenterPendingNotice';
 import { OpenPaneButtons, PanesMenu, type PaneControl } from './PanesMenu';
 import { SessionArtifactsButton } from './SessionArtifactsButton';
@@ -167,7 +169,7 @@ import { canHoldWorktree, worktreeByDefault } from './worktreeDefault';
 import { presentReply } from './codeStream';
 import { seedOnArrival } from './firstRunSeed';
 import { readLastSession, restoreGate, useLastSession } from './lastSession';
-import { launchPlace, resolveLaunch, useFirstLaunchPlace } from './rail/launchPlace';
+import { launchPlace, resolveLaunch, useFirstLaunchPlace, type LaunchRequest } from './rail/launchPlace';
 import { newSessionInProject } from './newSessionInProject';
 import { isSessionDraft, useSessionDraft } from './useSessionDraft';
 import { roundsOf } from './replyRounds';
@@ -329,6 +331,7 @@ export function ChatShell({
   onOpenImportSettings,
   updateNotice,
   studio: suppliedStudio,
+  launch: launchRequest,
 }: {
   auth?: AuthState | null;
   account?: AccountStrip;
@@ -337,11 +340,17 @@ export function ChatShell({
   /** Settings > Import, scrolled to one source; the sidebar's sync hints are shown only with it. */
   onOpenImportSettings?: (focus: ClaudeImportKind) => void;
   studio?: StudioController;
+  /** A place or screen another route asked for (Settings' rail); read once, at mount. */
+  launch?: LaunchRequest;
 }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [placeMemory] = useState(readPlaceMemory);
   const [launch] = useState(() =>
-    resolveLaunch({ preference: launchPlace(), memory: placeMemory, lastSession: readLastSession() })
+    resolveLaunch({
+      preference: launchRequest?.place ?? launchPlace(),
+      memory: placeMemory,
+      lastSession: readLastSession(),
+    })
   );
   const remembered = launch.session;
   // The session to restore and the open one are fetched even when no loaded page holds them.
@@ -478,7 +487,7 @@ export function ChatShell({
     },
     [startSuggestion, markSessionStart]
   );
-  const background = useBackgroundProcesses(ipcSessionId);
+  const background = useBackgroundProcesses(capabilities.background ? persistedId : null);
   const loop = useLoop(capabilities.loops ? persistedId : null);
   const videoJobs = useVideoJobs(ipcSessionId);
   const draftSession = draftActive ? sessionDraft.session : null;
@@ -493,6 +502,7 @@ export function ChatShell({
   );
   const localMode = isLocalMode(auth);
   const catalog = useModelCatalog(localMode);
+  const sessionCopy = useSessionCopy(catalog.models);
   const noLocal = localMode ? noLocalModels(catalog) : null;
   // A remote host is signed in to this environment (HostLink checks it), so it offers the same
   // hosted models; this machine's local engine is not one it can run.
@@ -529,7 +539,7 @@ export function ChatShell({
   const board = useMemo(() => agentsBoard(sessions, statuses, unreadReplies), [sessions, statuses, unreadReplies]);
   const [collapsed, setCollapsed] = useState(false);
   const glow = useAmbientGlow();
-  const [screen, setScreen] = useState<ChatScreen>('conversation');
+  const [screen, setScreen] = useState<ChatScreen>(launchRequest?.screen ?? 'conversation');
   useEffect(() => {
     if (!draftActive || screen !== 'conversation' || sessionDraft.session?.mode !== mode) {
       sessionDraft.discard();
@@ -1212,6 +1222,10 @@ export function ChatShell({
     () => ({ on: orchestratorPrefs.presenter, onToggle: orchestratorPrefs.setPresenter }),
     [orchestratorPrefs.presenter, orchestratorPrefs.setPresenter]
   );
+  const stageHideDoneBubbles = useMemo(
+    () => ({ on: orchestratorPrefs.hideDoneBubbles, onToggle: orchestratorPrefs.setHideDoneBubbles }),
+    [orchestratorPrefs.hideDoneBubbles, orchestratorPrefs.setHideDoneBubbles]
+  );
 
   const parentReply = useMemo(() => {
     if (conversation.session?.id !== activeId) return undefined;
@@ -1385,8 +1399,11 @@ export function ChatShell({
    * flag is remembered; on a narrower region it folds into the header button and opens as an overlay,
    * which is never left open across conversations, launches or a resize.
    */
+  // A draft's first send shows its prompt before the session exists, but the session controls stay in
+  // their setup posture until the real session takes over the pane.
+  const settingUp = initialCodeSetup || sessionDraft.busy;
   const panelProject =
-    !opening && !initialCodeSetup && conversation.session?.mode === 'code' ? conversation.session.project : undefined;
+    !opening && !settingUp && conversation.session?.mode === 'code' ? conversation.session.project : undefined;
   const panelAvailable = !!panelProject || (!opening && !!loop);
   const orchestratorShown = orchestrating && activeId !== null;
   const panelLayout = sessionPanelLayout(threadRegionWidth, { centeredColumn: !orchestratorShown });
@@ -1403,7 +1420,7 @@ export function ChatShell({
   const bindingErrorHidden =
     !!panelProject && !!conversation.project.error && (!panelShown || panelPrefs.collapsed.has('environment'));
   const showSessionChips =
-    conversation.session?.mode === 'code' && !initialCodeSetup && (!conversation.session.project || bindingErrorHidden);
+    conversation.session?.mode === 'code' && !settingUp && (!conversation.session.project || bindingErrorHidden);
 
   // Agent View's opt-in hidden composer. Any composer focus request (Message, /, a talk action) brings it
   // back; Esc in an empty composer or a session switch tucks it again at the current request count.
@@ -1539,7 +1556,7 @@ export function ChatShell({
       ? hostBlock.reason
         ? 'Read-only until its host is connected'
         : 'This conversation could not be opened'
-      : creatingCode
+      : creatingCode || sessionDraft.busy
         ? 'Starting a session...'
         : mode === 'code'
           ? 'Start a Code session to type here'
@@ -2080,7 +2097,6 @@ export function ChatShell({
                           {...{ [EMPTY_STATE_ATTRIBUTE]: true }}
                           data-testid="chat-code-workspace-setup"
                         >
-
                           <Typography level="title-sm" sx={{ mb: 1.5 }}>
                             Set up this workspace
                           </Typography>
@@ -2115,8 +2131,8 @@ export function ChatShell({
                       onEditMessage: conversation.editMessage,
                       onRegenerate: () => void conversation.regenerate(),
                     })}
+                    {...(capabilities.background && { onMove: background.moveToBackground })}
                     {...(capabilities.desktopChat && {
-                      onMove: background.moveToBackground,
                       onReplyToSelection,
                       onSideChatFromSelection: (text: string) => void onSideChatFromSelection(text),
                     })}
@@ -2199,6 +2215,7 @@ export function ChatShell({
       }}
     >
       <SpawnFailureToast />
+      {sessionCopy.toast}
       {conversation.localCopy && conversation.localCopy.sessionId === activeId && (
         <LocalCopyDialog
           key={conversation.localCopy.sessionId}
@@ -2313,6 +2330,7 @@ export function ChatShell({
             onToggleArchived={session => void toggleArchived(session)}
             onRename={(session, title) => void rename(session, title)}
             onDownload={session => void exportSession(session)}
+            onCopySession={(session, kind) => void sessionCopy.copy(session, kind)}
             downloadError={exportError}
             onDismissDownloadError={clearExportError}
             renameError={renameError}
@@ -2573,6 +2591,13 @@ export function ChatShell({
                       </IconButton>
                     </Box>
                   </Tooltip>
+                  {persistedId && conversation.session?.id === persistedId && (
+                    <SessionOverflowMenu
+                      onCopy={kind =>
+                        void sessionCopy.copy({ id: persistedId, model: conversation.session?.model ?? '' }, kind)
+                      }
+                    />
+                  )}
                 </Box>
               </Box>
             </Box>
@@ -2636,6 +2661,7 @@ export function ChatShell({
                     composer={stageComposer}
                     conversationRequest={conversationRequest}
                     presenter={stagePresenter}
+                    hideDoneBubbles={stageHideDoneBubbles}
                     paneSessions={paneSessions}
                     fillWindow={fillWindow}
                     dockControl={

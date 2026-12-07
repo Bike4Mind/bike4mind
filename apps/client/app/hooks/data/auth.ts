@@ -38,6 +38,8 @@ interface LoginError {
   pendingToken?: string;
   /** Set when sign-in was refused because an admin suspended the account; the stored reason category. */
   suspensionCategory?: string;
+  /** The form field a 400 refers to, from the body's `field` (e.g. 'inviteCode' on a refused invite). */
+  field?: string;
 }
 
 // OTC login response: successful login, MFA required, MFA setup required, or, for an
@@ -275,6 +277,7 @@ export function useVerifyOTC() {
             // with it; dropping it here strands the user on a valid code (see LoginError).
             pendingToken: error.response.data.pendingToken,
             retryAfterSeconds: parseRetryAfter(error.response.headers?.['retry-after']),
+            ...(typeof error.response.data.field === 'string' && { field: error.response.data.field }),
             ...(error.response.data.errorCode === ACCOUNT_SUSPENDED_ERROR_CODE && {
               suspensionCategory: error.response.data.suspension?.reason_category ?? '',
             }),

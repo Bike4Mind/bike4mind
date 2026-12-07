@@ -90,6 +90,12 @@ object BrandTokens {
             dark = Color(0xFF61AFEF),
         )
 
+        /** Glyph on the send button fill (web Joy solid white light; dark is background.body, see apps/client/app/components/Session/SessionBottom/composerActionSx.ts). */
+        val sendButtonGlyph = BrandColorPair(
+            light = Color(0xFFFFFFFF),
+            dark = Color(0xFF0E1214),
+        )
+
         /** Code panel fill inside a reply (web reading.surface). */
         val codeSurface = BrandColorPair(
             light = Color(0xFFFFFFFF),

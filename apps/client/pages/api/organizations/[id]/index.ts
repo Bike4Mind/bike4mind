@@ -17,6 +17,7 @@ import { orgDomainClaimRepository } from '@bike4mind/database/models/infra/admin
 import { withTransaction } from '@bike4mind/db-core';
 import { groupRepository } from '@bike4mind/database/models/social/GroupModel';
 import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
+import { dataLakeGrantOfferRepository } from '@bike4mind/database/models/ai/DataLakeGrantOfferModel';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
 import { assertDataLakeShareScope, DATA_LAKE_SHARE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
@@ -35,11 +36,16 @@ import {
   MAX_STORAGE_LIMIT_MB,
   resolveOrganizationStorageLimit,
   toSafeOrganization,
+  orgViewerOf,
   OrganizationSharingPolicySchema,
   orgDomainPathIdSchema,
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { parseAdminActionReason, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import {
+  auditBalanceCapRefusal,
+  parseAdminActionReason,
+  recordAdminActionFromRequest,
+} from '@bike4mind/server-utils/utils/adminAudit';
 import { Request } from 'express';
 import { subscriptionRepository } from '@bike4mind/server-utils/models/Subscription';
 import { recordOrganizationAuditEvent } from '@bike4mind/server-utils/utils/organizationAudit';
@@ -71,6 +77,8 @@ const applyAdminCreditEdit = async (req: Request, orgId: string, requestedBalanc
   const creditAdapters = {
     db: { creditTransactions: creditTransactionRepository, creditLots: creditLotRepository },
     creditHolderMethods: organizationRepository,
+    balanceCap: 'enforce' as const,
+    onBalanceCapExceeded: 'refuse' as const,
   };
 
   // Read the balance inside the transaction so a retry after a write conflict recomputes the delta.
@@ -161,7 +169,7 @@ const handler = baseApi({
       await recordOrganizationRead(req, [organization], { view: 'detail' });
 
       const [safeOrganization] = await attachOrganizationLogos([
-        toSafeOrganization(organization, { userId: req.user!.id, isAdmin: req.user!.isAdmin }),
+        toSafeOrganization(organization, orgViewerOf(req.user!)),
       ]);
       return res.status(200).json(safeOrganization);
     })
@@ -209,6 +217,9 @@ const handler = baseApi({
                 });
               }
               return updated;
+            }).catch(async (error: unknown) => {
+              await auditBalanceCapRefusal(req, error, 'org.credits.adjusted');
+              throw error;
             })
           : await updateProfile();
 
@@ -240,7 +251,7 @@ const handler = baseApi({
       }
 
       const [safeOrganization] = await attachOrganizationLogos([
-        toSafeOrganization(updatedOrganization, { userId: req.user!.id, isAdmin: req.user!.isAdmin }),
+        toSafeOrganization(updatedOrganization, orgViewerOf(req.user!)),
       ]);
       return res.json(safeOrganization);
     })
@@ -273,6 +284,7 @@ const handler = baseApi({
             userApiKeys: userApiKeyRepository,
             dataLakes: dataLakeRepository,
             dataLakeAccessGrants: dataLakeAccessGrantRepository,
+            grantOffers: dataLakeGrantOfferRepository,
             ...lakeConfigAuditDb,
           },
           auditPrincipal: lakeConfigAuditPrincipal(req.user!, req.apiKeyInfo),

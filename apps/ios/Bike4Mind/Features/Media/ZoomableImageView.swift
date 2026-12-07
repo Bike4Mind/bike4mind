@@ -7,6 +7,7 @@ struct ZoomableImageView: View {
   let onLoaded: @MainActor () -> Void
   let onFailure: @MainActor () async -> Void
 
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var scale: CGFloat = 1
   @State private var committedScale: CGFloat = 1
   @State private var offset: CGSize = .zero
@@ -31,7 +32,7 @@ struct ZoomableImageView: View {
           .accessibilityAddTraits(.isImage)
           .accessibilityIdentifier("media-zoomable-image")
           .accessibilityZoomAction { action in
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(ReduceMotion.animation(.easeInOut(duration: 0.2), reduceMotion: reduceMotion)) {
               let step: CGFloat = action.direction == .zoomIn ? 1.5 : 1 / 1.5
               scale = (scale * step).clamped(to: range)
               committedScale = scale
@@ -98,7 +99,7 @@ struct ZoomableImageView: View {
   }
 
   private func toggleZoom() {
-    withAnimation(.easeInOut(duration: 0.2)) {
+    withAnimation(ReduceMotion.animation(.easeInOut(duration: 0.2), reduceMotion: reduceMotion)) {
       if scale > 1 {
         scale = 1
         committedScale = 1

@@ -103,7 +103,7 @@ describe('platform accounting prerequisites', () => {
     ).rejects.toThrow('Conflicting platform');
   });
 
-  it.each(['image_prompt_resolution', 'release_highlights'] as const)(
+  it.each(['image_prompt_resolution', 'release_highlights', 'release_note_generation'] as const)(
     'roundtrips %s attribution and idempotent zero-credit settlement',
     async operation => {
       const image = { ...attribution, operation };

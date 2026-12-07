@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import type { IUserDocument } from '@bike4mind/common';
 import { issueBrowserSession } from '@server/auth/issueSession';
+import { consumeFirstLandingPath } from '@server/auth/firstLandingPath';
 import { grantTrustedDevice, trustedDevicesAllowed } from '@server/auth/trustedDevice';
 import { logAuthAudit } from '@server/utils/authAudit';
 import { logSecondFactorSignIn, readSignInOrigin } from '@server/auth/signInSecondFactor';
@@ -17,7 +18,7 @@ export async function completeMfaLogin(
   res: Response,
   user: IUserDocument,
   { rememberDevice }: { rememberDevice?: boolean }
-): Promise<{ accessToken: string; deviceRemembered: boolean }> {
+): Promise<{ accessToken: string; deviceRemembered: boolean; firstLandingPath: string | null }> {
   const origin = readSignInOrigin(req.user);
   const { accessToken } = await issueBrowserSession(req, res, user.id, {
     // Keep the first-factor origin (oauth, okta, otc, emergency) so the active-sessions UI still
@@ -48,5 +49,6 @@ export async function completeMfaLogin(
     }
   }
 
-  return { accessToken, deviceRemembered };
+  const firstLandingPath = await consumeFirstLandingPath(user.id);
+  return { accessToken, deviceRemembered, firstLandingPath };
 }

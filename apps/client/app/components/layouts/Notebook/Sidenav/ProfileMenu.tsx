@@ -32,7 +32,8 @@ import { VIEWPORT_ABOVE_COOKIE_BANNER } from '@client/app/utils/cookieBannerSpac
 import { useEntitlements } from '@client/app/hooks/data/entitlements';
 import { filterVisiblePremiumNavItems } from '@client/app/utils/premiumNav';
 import { premiumNavItems } from '@client/app/premium-generated/premiumNavItems.generated';
-import { openExternalLinkByKey } from '@client/app/utils/externalLinks';
+import { openExternalLinkByKey, openInNewTab } from '@client/app/utils/externalLinks';
+import { useStatusPageHref } from '@client/app/components/status/statusData';
 import { useCookieSettings } from '@client/app/components/CookieConsentBanner';
 import { greenAlpha } from '@client/app/utils/themes/colors';
 import { formatCreditAmount } from '@client/app/utils/formatCredits';
@@ -72,6 +73,7 @@ import ThumbsUpDownOutlinedIcon from '@mui/icons-material/ThumbsUpDownOutlined';
 import LocalFireDepartmentOutlinedIcon from '@mui/icons-material/LocalFireDepartmentOutlined';
 import LogoDevIcon from '@mui/icons-material/LogoDev';
 import ApiIcon from '@mui/icons-material/Api';
+import MonitorHeartOutlinedIcon from '@mui/icons-material/MonitorHeartOutlined';
 import LogoutIcon from '@mui/icons-material/LogoutOutlined';
 import RefreshIcon from '@mui/icons-material/RefreshOutlined';
 import { useNotebookLayout } from '..';
@@ -327,6 +329,7 @@ const ProfileMenu = () => {
   const focusOnOpenRef = useRef<'first' | 'last'>('first');
   const [open, setOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const statusHref = useStatusPageHref();
   // Re-read on each open, not on select, so the card you just clicked does not jump while the menu is up.
   const orderedAccounts = useMemo(
     () => orderAccountsByRecentTeams(accounts, currentUser ? readTeamPreference(recentTeamsKey(currentUser.id)) : []),
@@ -749,7 +752,7 @@ const ProfileMenu = () => {
                 <MenuRow
                   testId="profile-more-about"
                   icon={<InfoOutlinedIcon sx={{ fontSize: '18px' }} />}
-                  label={t('intro.title', 'About Us')}
+                  label={t('about.title', 'About Us')}
                   onClick={() => {
                     closeToTrigger();
                     openExternalLinkByKey('about');
@@ -836,6 +839,17 @@ const ProfileMenu = () => {
                     openExternalLinkByKey('changelog');
                   }}
                 />
+                {statusHref && (
+                  <MenuRow
+                    testId="profile-more-status"
+                    icon={<MonitorHeartOutlinedIcon sx={{ fontSize: '18px' }} />}
+                    label={t('system_status', 'System status')}
+                    onClick={() => {
+                      closeToTrigger();
+                      openInNewTab(statusHref);
+                    }}
+                  />
+                )}
               </Box>
             )}
           </Box>

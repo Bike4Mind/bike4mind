@@ -64,9 +64,9 @@ describe.each([
     expect(res._getJSONData()).toBeTruthy();
   });
 
-  it('serves a support:read delegate', async () => {
+  it('serves an analytics:read delegate', async () => {
     const { run } = call(handler, {
-      user: { id: 'support-1', isAdmin: false, adminPermissions: ['support:read'] },
+      user: { id: 'analytics-1', isAdmin: false, adminPermissions: ['analytics:read'] },
       query: baseQuery,
     });
     await run();
@@ -74,7 +74,8 @@ describe.each([
   });
 
   it.each([
-    ['a delegate without support:read', { id: 'u', isAdmin: false, adminPermissions: ['billing:read'] }],
+    ['a delegate without analytics:read', { id: 'u', isAdmin: false, adminPermissions: ['billing:read'] }],
+    ['a support:read delegate', { id: 'u', isAdmin: false, adminPermissions: ['support:read'] }],
     ['a plain user', { id: 'u', isAdmin: false }],
     ['an unauthenticated request', null],
   ] as const)('refuses %s', async (_label, user) => {

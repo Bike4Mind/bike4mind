@@ -19,8 +19,8 @@
   "guide": {
     "title": "Guide"
   },
-  "intro": {
-    "title": "Introduction"
+  "about": {
+    "title": "About Us"
   },
   "developers": {
     "title": "Developers",
@@ -36,6 +36,7 @@
   "terms_policies": "Terms & Policies",
   "cookie_settings": "Cookie settings",
   "api_docs": "API Docs",
+  "system_status": "System status",
   "login": "Login",
   "file": "Knowledge",
   "signup": "Sign Up",
@@ -268,6 +269,9 @@
     "projects": "Projects",
     "joined_projects": "Joined Projects",
     "no_joined_projects": "No joined projects yet",
+    "card": {
+      "actions_menu": "Project actions"
+    },
     "add_to_project": "Add to Project",
     "modals": {
       "files": {

@@ -18,6 +18,7 @@ import {
   type ToolSearchServerTool,
   type ProviderBlock,
   type TurnUsage,
+  type IOpenAiNativeUsageObservations,
 } from '@bike4mind/common';
 import type { AnthropicEffort } from './thinkingParams';
 import type { DegenerateStreamGuardOptions } from './degenerateStreamGuard';
@@ -249,7 +250,9 @@ export interface ICompletionOptions {
   /**
    * Use single-attempt SDK requests with abort-aware retries owned by the adapter.
    * Requires abortSignal and stream:false text, without tools, structured output, or evaluation.
-   * 'single-attempt' disables adapter retries too (direct OpenAI and Anthropic only).
+   * 'single-attempt' disables adapter retries too (direct OpenAI, Anthropic and Bedrock text).
+   * OpenAI and Anthropic also reject a response without measured usage; Bedrock does not, and reports
+   * missing usage as zero tokens, so callers that meter on it must check for that themselves.
    * Omit for the backend's default retry behavior.
    */
   retryMode?: 'abort-aware' | 'single-attempt';
@@ -453,6 +456,7 @@ export interface ICompletionResponseChunk {
 
 export type CompletionCallback = (done: boolean, chunk?: ICompletionResponseChunk) => Promise<void>;
 export type CompletionInfo = {
+  openAiUsageObservations?: IOpenAiNativeUsageObservations;
   /**
    * Set when this chunk is NOT the assistant's prose reply - reasoning, or a raw tool
    * artifact streamed for a renderer. Additive: emission is unchanged and first-party

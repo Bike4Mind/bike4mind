@@ -150,6 +150,16 @@ describe('shell approval with the sandbox on', () => {
     expect(prompt.key).not.toBe(sandboxedKey);
   });
 
+  it('decides a run outside the sandbox whole, even when its only other stop belongs to one part', async () => {
+    const command = 'git restore notes.txt && ls';
+    expect((await shellApproval('bash_execute', { command }, sandboxOn)).byPartWithRules).toBe(true);
+    const prompt = await shellApproval('bash_execute', { command, unsandboxed: true }, sandboxOn);
+
+    expect(prompt.reasonCodes).toEqual(expect.arrayContaining(['sandbox-escape', 'discards-changes']));
+    expect(prompt.byPartWithRules).toBeUndefined();
+    expect(prompt.always?.commands.some(part => part.needsRule)).toBe(false);
+  });
+
   it('asks once for a run outside the sandbox when the scan fails, filed apart from the sandboxed run', async () => {
     host.scanFails = true;
     const sandboxedKey = (await shellApproval('bash_execute', { command: 'ls' }, sandboxOn)).key;

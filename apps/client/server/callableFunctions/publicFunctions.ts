@@ -156,6 +156,7 @@ export async function toPublicFunctionDetail(entry: CallerFunction) {
     output_schema: rest.outputs,
     shared_by: ownerName ? { name: ownerName } : null,
     shared_via: entry.access === 'owner' ? null : entry.access,
+    mcp_tools: (entry.fn.contract.mcp ?? []).map(({ server, tools }) => ({ server, tools: [...tools] })),
     review_hash: entry.review?.hash ?? null,
   };
 }

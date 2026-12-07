@@ -62,6 +62,7 @@ export const DEFAULT_MANIFEST = {
   OVERWATCH_PSEUDONYM_SALT: { kind: 'secret', optional: true }, // transient: removed after product extraction
   QA_ALARM_SLACK_WEBHOOKS: { kind: 'secret', optional: true },
   RATE_LIMIT_INGEST_TOKEN: { kind: 'secret', optional: true },
+  RELAY_TICKET_SIGNING_KEY: { kind: 'secret', optional: true },
   SECOPS_ATTACK_SIMULATION_INGEST_TOKEN: { kind: 'secret', optional: true },
   SECOPS_PROWLER_INGEST_TOKEN: { kind: 'secret', optional: true },
   SECOPS_ZAP_DISPATCH_TOKEN: { kind: 'secret', optional: true },
@@ -186,4 +187,7 @@ export const DEFAULT_MANIFEST = {
   websocket: { kind: 'websocket' },
   // --- record ---
   lambdaFunctionNames: { kind: 'record', optional: true },
+  // Hosted-only JSON lists (infra/previewSleep.ts, infra/statusOpsSignals.ts); unset on self-host.
+  previewSleepTargets: { kind: 'record', optional: true },
+  statusEcsServices: { kind: 'record', optional: true },
 } as const satisfies Manifest;

@@ -1,6 +1,6 @@
 import { addMember } from './addMember';
 import { NotFoundError, UnprocessableEntityError } from '@bike4mind/utils';
-import { IUserDocument, Permission } from '@bike4mind/common';
+import { ForbiddenError, IUserDocument, Permission } from '@bike4mind/common';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import cloneDeep from 'lodash/cloneDeep';
 import { setOrgEventObserver, type OrgEvent } from './orgEventObserver';
@@ -204,6 +204,48 @@ describe('addMember', () => {
         )
       ).rejects.toThrow(NotFoundError);
       expect(mockAdapters.db.organizations.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('orgs:manage delegate', () => {
+    const delegate = {
+      id: 'delegate-id',
+      isAdmin: false,
+      adminPermissions: ['orgs:manage'],
+    } as unknown as IUserDocument;
+
+    it('admits another user to any roster', async () => {
+      mockAdapters.db.users.findById.mockResolvedValue(mockUser);
+      mockAdapters.db.organizations.findById.mockResolvedValue(cloneDeep(mockOrganization));
+
+      await addMember(delegate, { userId: 'user-id', organizationId: 'org-id' }, mockAdapters);
+
+      expect(mockAdapters.db.organizations.update).toHaveBeenCalled();
+    });
+
+    it('refuses to enroll itself and writes nothing', async () => {
+      mockAdapters.db.users.findById.mockResolvedValue({ id: 'delegate-id', name: 'Delegate' });
+      mockAdapters.db.organizations.findById.mockResolvedValue(cloneDeep(mockOrganization));
+
+      await expect(
+        addMember(delegate, { userId: 'delegate-id', organizationId: 'org-id' }, mockAdapters)
+      ).rejects.toThrow(ForbiddenError);
+      expect(mockAdapters.db.organizations.update).not.toHaveBeenCalled();
+      expect(mockAdapters.db.organizations.ensureUserDetails).not.toHaveBeenCalled();
+      expect(mockAdapters.db.users.update).not.toHaveBeenCalled();
+    });
+
+    it('lets a delegate who also holds a manager role in the team add itself', async () => {
+      mockAdapters.db.users.findById.mockResolvedValue({ id: 'delegate-id', name: 'Delegate' });
+      mockAdapters.db.organizations.findById.mockResolvedValue({
+        ...cloneDeep(mockOrganization),
+        adminUserIds: ['delegate-id'],
+        users: [{ userId: 'delegate-id', permissions: [Permission.read] }],
+      });
+
+      await addMember(delegate, { userId: 'delegate-id', organizationId: 'org-id' }, mockAdapters);
+
+      expect(mockAdapters.db.organizations.update).toHaveBeenCalled();
     });
   });
 

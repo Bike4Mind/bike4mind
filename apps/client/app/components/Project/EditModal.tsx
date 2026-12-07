@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import {
   Box,
   Button,
+  DialogTitle,
   FormControl,
   FormLabel,
   Input,
@@ -87,12 +88,24 @@ const ProjectEditModal: FC<ProjectEditModalProps> = ({ project, children, onSucc
             className="project-edit-modal-content"
             sx={{
               minWidth: { xs: '100%', sm: '400px' },
+              // Lets only the form box scroll, so a long description keeps the buttons in the dialog.
+              minHeight: 0,
             }}
           >
-            <Box fontSize="20px" lineHeight="20px" className="project-edit-modal-title">
+            <DialogTitle
+              component="h2"
+              className="project-edit-modal-title"
+              sx={{ fontSize: '20px', lineHeight: '20px' }}
+            >
               Edit Project
-            </Box>
-            <Box display="flex" flexDirection="column" gap="30px" data-testid="project-edit-modal-form">
+            </DialogTitle>
+            <Box
+              display="flex"
+              flexDirection="column"
+              gap="30px"
+              data-testid="project-edit-modal-form"
+              sx={{ minHeight: 0, overflowY: 'auto' }}
+            >
               <FormControl className="project-edit-form-control">
                 <FormLabel className="project-edit-form-label">Project Name</FormLabel>
                 <Input

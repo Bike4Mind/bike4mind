@@ -31,7 +31,7 @@ const ProjectSession: FC<ProjectSessionProps> = ({ session, projectId }) => {
 
     confirm({
       type: 'danger',
-      title: 'Remove Session',
+      title: 'Remove Notebook',
       description: `Are you sure you want to remove "${title}" from this project?`,
       okLabel: 'Remove',
       onOk: async () => {

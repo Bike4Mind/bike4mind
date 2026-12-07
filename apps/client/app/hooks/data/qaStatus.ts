@@ -2,6 +2,7 @@
  * Data hooks for the admin QA status page (`/admin/qa`). Read models are
  * type-only imports from server/qa/reads.ts, as in hooks/data/deepAgents.ts.
  */
+import { statusPathTarget } from '@bike4mind/common/status';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type {
   QaDiffTest,
@@ -58,11 +59,9 @@ export interface QaStatusSearch {
   range?: '7d' | '30d';
 }
 
-export const QA_SEARCH_KEYS = ['product', 'tenant', 'env', 'branch', 'from', 'to', 'range'] as const;
-
 /** True when the search carries any QA filter key, whatever its value. */
 export function hasQaSearchKeys(search: Record<string, unknown>): boolean {
-  return QA_SEARCH_KEYS.some(key => key in search);
+  return statusPathTarget('/status', Object.keys(search)).kind === 'qa';
 }
 
 export function parseQaStatusSearch(search: Record<string, unknown>): QaStatusSearch {

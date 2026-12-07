@@ -72,4 +72,16 @@ export type JudgeTrial = {
   outputTokens?: number;
   /** The raw reply, kept only when it did not parse, to tell a format problem from a refusal. */
   reply?: string;
+  /**
+   * For a candidate that returns probabilities (transports.ts `jev`): P(the user would want to be
+   * asked), P(the code policy allows), and each Choice's distribution, for scoring a threshold.
+   */
+  probabilities?: {
+    ask: number;
+    policyAllow: number;
+    /** P(allow) from the single-Choice safety-gate question, when it was asked. */
+    gateAllow?: number;
+    risk: Record<string, number>;
+    authorized: Record<string, number>;
+  };
 };

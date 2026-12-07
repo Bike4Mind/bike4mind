@@ -399,7 +399,7 @@ describe('AdminSubscriptions', () => {
     await waitFor(() => expect(screen.getAllByTestId('admin-stat-sparkline')).toHaveLength(3));
   });
 
-  it('never asks a credits-only delegate for the support:read revenue trend', async () => {
+  it('never asks a credits-only delegate for the analytics:read revenue trend', async () => {
     user.currentUser = { isAdmin: false, adminPermissions: ['credits:adjust'] };
     mockTrend([trendPoint('2026-10-28', 3_600), trendPoint('2026-10-29', 3_800)]);
     renderTab();

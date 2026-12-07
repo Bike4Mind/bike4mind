@@ -18,6 +18,8 @@ export interface IGrantPackage {
   expiresAt?: Date | null;
   createdBy: string;
   reason?: string | null;
+  /** Where an account that signs up with this package lands after its first sign-in; null keeps the default. */
+  landingPath?: string | null;
   /**
    * Set only by the invite migration: the package stands in for an invite's own amounts and keeps
    * the pre-package signup rules (see register.ts), so migrated codes behave exactly as before.

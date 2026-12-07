@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Alert, Box, Button, Card, CircularProgress, Input, Stack, Textarea, Typography } from '@mui/joy';
 import { useNavigate } from '@tanstack/react-router';
 import { SPACE_DESCRIPTION_MAX, SPACE_NAME_MAX } from '@bike4mind/common';
@@ -22,6 +22,8 @@ const SpacesPage: React.FC = () => {
   const create = useCreateSpace();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  // A ref, not create.isPending: isPending only flips after a re-render, so a fast second click would still get through.
+  const createInFlight = useRef(false);
   useDocumentTitle('Spaces');
 
   if (!ready) return <Loader />;
@@ -29,7 +31,8 @@ const SpacesPage: React.FC = () => {
 
   const trimmedName = name.trim();
   const handleCreate = () => {
-    if (!trimmedName) return;
+    if (!trimmedName || createInFlight.current) return;
+    createInFlight.current = true;
     create.mutate(
       { name: trimmedName, ...(description.trim() && { description: description.trim() }) },
       {
@@ -37,6 +40,9 @@ const SpacesPage: React.FC = () => {
           setName('');
           setDescription('');
           void navigate({ to: '/spaces/$id', params: { id: space.id } });
+        },
+        onSettled: () => {
+          createInFlight.current = false;
         },
       }
     );

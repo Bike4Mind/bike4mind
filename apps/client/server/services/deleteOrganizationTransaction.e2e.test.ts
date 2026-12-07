@@ -15,6 +15,7 @@ import {
   Organization,
   User,
   dataLakeAccessGrantRepository,
+  dataLakeGrantOfferRepository,
   dataLakeRepository,
   lakeConfigChangeEventRepository,
   organizationRepository,
@@ -54,6 +55,7 @@ const adapters = {
     userApiKeys: userApiKeyRepository,
     dataLakes: dataLakeRepository,
     dataLakeAccessGrants: dataLakeAccessGrantRepository,
+    grantOffers: dataLakeGrantOfferRepository,
     lakeConfigChangeEvents: lakeConfigChangeEventRepository,
   },
 };

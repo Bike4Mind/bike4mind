@@ -185,6 +185,38 @@ describe('PendingBulkDialog', () => {
     expect(mocks.toast.warning).toHaveBeenCalledWith(expect.stringContaining('already spent the credits'));
   });
 
+  it('reports a release the balance cap refused or clamped, with the refusal message', async () => {
+    const message = 'This account has room for 40 more credits.';
+    routeTo({
+      '/api/admin/held-signup-grants/release': body =>
+        body.dryRun
+          ? preview([
+              { userId: A, outcome: 'would_apply' },
+              { userId: B, outcome: 'would_apply' },
+            ])
+          : {
+              batchId: 'c'.repeat(24),
+              results: [
+                { userId: A, outcome: 'refused', credits: 0, message },
+                { userId: B, outcome: 'capped', credits: 0 },
+              ],
+            },
+    });
+    const onDone = vi.fn();
+    renderDialog('release', onDone);
+    await confirmWithReason('release');
+
+    await waitFor(() => expect(mocks.toast.info).toHaveBeenCalledWith('No accounts were changed.'));
+    expect(mocks.toast.warning).toHaveBeenCalledWith(`1 account not released, still held. ${message}`);
+    expect(mocks.toast.warning).toHaveBeenCalledWith(
+      expect.stringContaining('1 account reached the credit balance cap')
+    );
+    expect(onDone).toHaveBeenCalledWith(
+      expect.objectContaining({ failedIds: [], refused: [{ userId: A, message }], capped: 1, applied: 0 })
+    );
+    expect(mocks.showUndoToast).not.toHaveBeenCalled();
+  });
+
   it('warns when an account received more credits after the release, so undo left it alone', async () => {
     routeTo({
       '/api/admin/held-signup-grants/release': body =>
@@ -270,6 +302,24 @@ describe('bulkOutcome', () => {
     expect(
       bulkOutcome('block', { dryRun: false, results: [{ userId: A, outcome: 'applied' }], undoUserIds: [A] }).undo
     ).toEqual({ kind: 'block', userIds: [A] });
+  });
+
+  it('counts refused and capped release rows apart from failures', () => {
+    const outcome = bulkOutcome('release', {
+      batchId: 'x',
+      results: [
+        { userId: A, outcome: 'refused', credits: 0, message: 'Room for 40.' },
+        { userId: B, outcome: 'capped', credits: 0 },
+        { userId: 'c'.repeat(24), outcome: 'failed', credits: 0 },
+      ],
+    });
+    expect(outcome).toMatchObject({
+      applied: 0,
+      failedIds: ['c'.repeat(24)],
+      refused: [{ userId: A, message: 'Room for 40.' }],
+      capped: 1,
+      undo: null,
+    });
   });
 
   it('has no undo for a release that paid nobody', () => {

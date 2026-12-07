@@ -176,6 +176,10 @@ export function useAcceptDocument({
           queryClient.invalidateQueries({ queryKey: ['users', 'organization', result.documentId] });
           if (result.acceptOutcome !== 'already-member') toast.success('Successfully joined the organization');
           break;
+        case InviteType.Session:
+          queryClient.invalidateQueries({ queryKey: ['sessions', 'shared'] });
+          toast.success('Document share accepted successfully');
+          break;
         case InviteType.Space:
           queryClient.invalidateQueries({ queryKey: ['spaces'] });
           if (toastsSuccess && result.acceptOutcome !== 'already-member') toast.success('Space invite accepted');

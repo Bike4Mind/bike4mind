@@ -8,6 +8,7 @@ import { useConfig } from '@client/app/hooks/data/settings';
 import { useHiddenSurfaceIds } from '@client/app/hooks/useHiddenSurfaces';
 import type { LLMSettings } from '@client/app/components/commands/LLMCommand';
 import { recommendTools, mergeTools } from '@client/app/utils/toolRecommender';
+import { useSmartToolMemory } from '@client/app/components/Session/hooks/smartToolMemory';
 import { isToolDenied, isToolKeyMissing } from '@client/app/utils/toolMapping';
 
 /**
@@ -51,6 +52,12 @@ export interface ResolveToolsParams {
    * payload are untouched on purpose: the server denylist is the gate.
    */
   deniedTools?: readonly string[];
+  /**
+   * Session this send goes to. In Smart mode its earlier recommendations stay offered, so the tool
+   * set (and with it the provider's cached prompt prefix) does not change from turn to turn; see
+   * useSmartToolMemory. Without it only this prompt's recommendations are offered.
+   */
+  sessionId?: string;
 }
 
 export interface ResolveToolsResult {
@@ -109,6 +116,7 @@ export function useLLMSettingsAssembly(): {
       skipAutoOffers,
       activeSurface,
       deniedTools,
+      sessionId,
     }: ResolveToolsParams): ResolveToolsResult => {
       const visible = (tool: string) => !isToolHiddenBySurface(tool, hiddenSurfaces, activeSurface);
       // Briefcase per-message tools override: a one-click prompt declares exactly
@@ -146,16 +154,28 @@ export function useLLMSettingsAssembly(): {
         if (skipAutoOffers) {
           return { effectiveTools: tools, refused: false };
         }
-        const recommendations = recommendTools(prompt).filter(r => visible(r.tool));
+        const offerable = (tool: B4MLLMTools) =>
+          !isToolDenied(tool, deniedTools) && !isToolKeyMissing(tool, toolAvailability);
+        const recommendations = recommendTools(prompt).filter(
+          r => visible(r.tool) && !isToolKeyMissing(r.tool, toolAvailability)
+        );
         const autoSelected = recommendations.filter(r => !tools.includes(r.tool) && !isToolDenied(r.tool, deniedTools));
         if (autoSelected.length > 0) {
           const names = autoSelected.map(r => r.reason).join(', ');
           toast.info(`Smart tools: ${names}`);
         }
-        const webTools = ALWAYS_OFFERED_WEB_TOOLS.filter(
-          t => !isToolDenied(t, deniedTools) && !isToolKeyMissing(t, toolAvailability)
-        );
-        return { effectiveTools: mergeTools(recommendations, [...tools, ...webTools]).filter(visible), refused: false };
+        const remembered = sessionId
+          ? useSmartToolMemory.getState().remember(
+              sessionId,
+              recommendations.map(r => r.tool)
+            )
+          : [];
+        const carried = remembered.filter(offerable);
+        const webTools = ALWAYS_OFFERED_WEB_TOOLS.filter(offerable);
+        return {
+          effectiveTools: mergeTools(recommendations, [...tools, ...carried, ...webTools]).filter(visible),
+          refused: false,
+        };
       }
       if (toolMode === 'fast') {
         return { effectiveTools: [], refused: false };

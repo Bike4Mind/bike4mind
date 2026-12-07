@@ -31,6 +31,8 @@ const USAGE_BOUNDARIES = new Set([
 ]);
 const PLATFORM_BOUNDARIES: Record<string, string> = {
   'packages/server-utils/src/utils/telemetryAnalysis.ts#generateLLMAnalysis': 'new PlatformCompletionMeter',
+  'apps/workers/src/queueHandlers/releaseNotes/accounting.ts#ReleaseNotesRun/completeCall':
+    'new PlatformCompletionMeter',
   'apps/client/server/utils/resolveImagePrompt.ts#resolveImagePrompt': 'new PlatformCompletionMeter',
   'apps/workers/src/queueHandlers/whatsNewHighlights.ts#processHighlightsGeneration': 'new PlatformCompletionMeter',
   'b4m-core/services/src/sreAgentService/index.ts#SreAgentService/diagnose': 'new SreCompletionMeter',
@@ -38,6 +40,8 @@ const PLATFORM_BOUNDARIES: Record<string, string> = {
     'this.context.accounting.settle',
 };
 const OWNED_METER_WRAPPERS: Record<string, string> = {
+  'apps/workers/src/queueHandlers/releaseNotes/accounting.ts#ReleaseNotesRun/completeCall/complete':
+    'apps/workers/src/queueHandlers/releaseNotes/accounting.ts#ReleaseNotesRun/completeCall::new PlatformCompletionMeter',
   'apps/workers/src/queueHandlers/whatsNewHighlights.ts#processHighlightsGeneration/completeForAccounting':
     'apps/workers/src/queueHandlers/whatsNewHighlights.ts#processHighlightsGeneration::new PlatformCompletionMeter',
   'apps/client/server/utils/resolveImagePrompt.ts#resolveImagePrompt/completeWithErrorUsage':

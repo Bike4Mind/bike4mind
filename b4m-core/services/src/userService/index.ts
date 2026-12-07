@@ -4,6 +4,7 @@ export * from './update';
 export * from './adminUpdate';
 export * from './register';
 export * from './registrationInvite';
+export * from './resolveInviteGrant';
 export * from './reservedUsername';
 export * from './freeCredits';
 export * from './signupRisk';

@@ -57,6 +57,10 @@ export type ReleaseNotesJobPr = z.infer<typeof ReleaseNotesJobPrSchema>;
 /** SQS body sent by the release workflow; consumed by the workers whatsNewJob queue handler (kind 'release-notes'). */
 export const ReleaseNotesJobPayloadSchema = z.object({
   kind: z.literal('release-notes'),
+  generationId: z
+    .string()
+    .regex(/^[A-Za-z0-9._:-]{1,128}$/)
+    .optional(),
   schemaVersion: z.number().int(),
   releaseTag: z.string().min(1),
   // Interpolated into a Slack <url|label> link, so no whitespace or link delimiters.

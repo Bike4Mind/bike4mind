@@ -4,7 +4,7 @@ import { Box, Grid, IconButton, LinearProgress, Typography, Select, Option, Butt
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import LocalOfferIcon from '@mui/icons-material/LocalOffer';
-import { FC } from 'react';
+import { FC, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import FileBrowserItem from './Item';
 import { TagType } from '@bike4mind/common';
@@ -16,6 +16,8 @@ export interface FileBrowserListProps {
   viewType?: 'list' | 'grid';
   fileTags?: IFileTag[];
   emptyDescription?: string;
+  /** Rendered under the empty-state text, e.g. a button that clears the filter that emptied the list. */
+  emptyAction?: ReactNode;
   sortField?: 'fileName' | 'fileSize' | 'createdAt';
   sortDirection?: 'asc' | 'desc';
   onSortChange?: (field: 'fileName' | 'fileSize' | 'createdAt', direction: 'asc' | 'desc') => void;
@@ -44,6 +46,7 @@ const FileBrowserList: FC<FileBrowserListProps> = ({
   viewType = 'list',
   fileTags,
   emptyDescription = 'You have no files, go out there and create some!',
+  emptyAction,
   sortField = 'fileName',
   sortDirection = 'asc',
   onSortChange,
@@ -321,13 +324,17 @@ const FileBrowserList: FC<FileBrowserListProps> = ({
           }}
         >
           {showEmptyState ? (
-            <Typography
-              className="file-browser-empty-state"
-              level="body-sm"
-              sx={{ textAlign: 'center', mt: 4, color: 'text.tertiary' }}
-            >
-              {emptyDescription}
-            </Typography>
+            <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.5, mt: 4 }}>
+              <Typography
+                className="file-browser-empty-state"
+                data-testid="file-browser-empty-state"
+                level="body-sm"
+                sx={{ textAlign: 'center', color: 'text.tertiary', overflowWrap: 'anywhere' }}
+              >
+                {emptyDescription}
+              </Typography>
+              {emptyAction}
+            </Box>
           ) : (
             <Grid
               data-testid="file-browser-grid"
@@ -424,9 +431,16 @@ const FileBrowserList: FC<FileBrowserListProps> = ({
         }}
       >
         {showEmptyState ? (
-          <Typography level="body-sm" sx={{ textAlign: 'center', mt: 4, color: 'text.tertiary' }}>
-            {emptyDescription}
-          </Typography>
+          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.5, mt: 4 }}>
+            <Typography
+              data-testid="file-browser-empty-state"
+              level="body-sm"
+              sx={{ textAlign: 'center', color: 'text.tertiary', overflowWrap: 'anywhere' }}
+            >
+              {emptyDescription}
+            </Typography>
+            {emptyAction}
+          </Box>
         ) : (
           files.map(file => <FileBrowserItem key={file.id} file={file} viewType={viewType} tags={getTags(file)} />)
         )}

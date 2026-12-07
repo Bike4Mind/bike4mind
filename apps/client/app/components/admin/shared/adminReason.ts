@@ -191,6 +191,14 @@ export const ADMIN_REASON_PRESETS = {
   modalDelete: ['Outdated announcement', 'Created in error', 'Replaced by a newer modal'],
   spaceMemberRemoval: ['Abuse or policy violation', 'Owner or member request', 'Added in error'],
   spaceDeletion: ['Abuse or policy violation', 'Owner request', 'Created in error'],
+  statusPin: ['Confirmed outage the probes miss', 'Probe reports a false failure', 'Planned work'],
+  statusSuppress: ['Probe is flapping', 'Known false alarm', 'Planned work'],
+  statusOverrideClear: ['Issue resolved', 'Probe fixed', 'Set in error'],
+  statusRetract: ['Posted in error', 'Not a real incident', 'Duplicate incident'],
+  statusProductEdit: ['Correct the product details', 'The product changed', 'Owner request'],
+  statusProductEgress: ['Reviewed the probe target', 'The probe target moved', 'Owner request'],
+  statusProductEgressClear: ['The probe target moved', 'Set in error', 'No longer probed'],
+  statusProductRetire: ['The product was shut down', 'Created in error', 'Replaced by another product'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type AdminReasonPresetKey = keyof typeof ADMIN_REASON_PRESETS;
