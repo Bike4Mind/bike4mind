@@ -44,13 +44,14 @@ export enum InboxTabList {
   Feedback = 2,
 }
 
-// Same narrow-strip approach as components/common/profileTabListSx: tabs never shrink below their
-// content, so a long label can't spill over the neighbouring icon; the row scrolls instead, and on a
-// phone the icon stacks above the label.
+// The inbox panel is only ~260-300px wide, so the icon sits above the label and the three tabs share
+// the row equally. A tab never shrinks below its longest word (min-content), so a label wraps between
+// words but is never split or pushed over a neighbour; the row only scrolls if even that cannot fit.
 const tabSx = (selectedUsesBodyBg: boolean): SxProps => ({
-  flex: '1 0 auto',
+  flex: '1 1 0%',
+  minWidth: 'min-content',
   minHeight: '48px',
-  padding: '4px 12px',
+  padding: '4px',
   borderTopLeftRadius: '12px',
   borderTopRightRadius: '12px',
   borderBottomLeftRadius: 0,
@@ -68,12 +69,13 @@ const tabSx = (selectedUsesBodyBg: boolean): SxProps => ({
     zIndex: 1,
   },
   display: 'flex',
-  flexDirection: { xs: 'column', sm: 'row' },
+  flexDirection: 'column',
   alignItems: 'center',
   justifyContent: 'center',
-  gap: { xs: 0.5, sm: 1.5 },
+  gap: 0.5,
   fontWeight: '400',
   fontSize: '16px',
+  lineHeight: 1.2,
   textAlign: 'center',
 });
 
