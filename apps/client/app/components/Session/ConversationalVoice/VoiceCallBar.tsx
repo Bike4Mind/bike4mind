@@ -210,7 +210,7 @@ export function VoiceCallBar({
             size="sm"
             onClick={onDismiss}
           >
-            <Close />
+            <Close sx={{ fontSize: 18 }} />
           </IconButton>
         </>
       ) : (
@@ -225,7 +225,7 @@ export function VoiceCallBar({
             size="sm"
             onClick={onToggleMute}
           >
-            {isMuted ? <MicOff /> : <Mic sx={toolbarIconSx()} />}
+            {isMuted ? <MicOff sx={{ fontSize: 18 }} /> : <Mic sx={{ ...toolbarIconSx(), fontSize: 18 }} />}
           </IconButton>
           {showSend ? (
             <IconButton
@@ -236,7 +236,7 @@ export function VoiceCallBar({
               size="sm"
               onClick={onSend}
             >
-              <ArrowUpward />
+              <ArrowUpward sx={{ fontSize: 18 }} />
             </IconButton>
           ) : (
             <IconButton
@@ -251,7 +251,7 @@ export function VoiceCallBar({
                 if (!(kind === 'live' && rearming)) onEnd();
               }}
             >
-              <CallEnd />
+              <CallEnd sx={{ fontSize: 18 }} />
             </IconButton>
           )}
         </>
