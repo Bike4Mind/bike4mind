@@ -200,7 +200,9 @@ const recordingPublisher = () => {
   return { batches, contexts, publisher };
 };
 
-const keysOf = (batch: PublishBatch) => batch.files.map(file => file.key);
+// The ecosystem files publish on every tick; the cadence assertions are about the hub files only.
+const isHubKey = (key: string) => !key.startsWith('ecosystem/');
+const keysOf = (batch: PublishBatch) => batch.files.map(file => file.key).filter(isHubKey);
 const settleIncidents = () =>
   StatusIncident.collection.updateMany({}, { $set: { updatedAt: new Date(T0.getTime() - 3_600_000) } });
 
@@ -561,7 +563,8 @@ describe('publishing', () => {
 });
 
 describe('S3 publisher catch-up', () => {
-  const s3Keys = () => s3Send.mock.calls.map(([command]) => String(command.input.Key).replace(/^data\/v1\//, ''));
+  const s3Keys = () =>
+    s3Send.mock.calls.map(([command]) => String(command.input.Key).replace(/^data\/v1\//, '')).filter(isHubKey);
   const publishers = () => [
     createMongoPublisher(),
     createS3Publisher({ bucket: 'sentinel-bucket', region: 'test-region-1', state: createMongoSyncState() }),
@@ -591,7 +594,7 @@ describe('S3 publisher catch-up', () => {
     s3Send.mockClear();
     advance(60_000);
     await run({}, { publishers: publishers() });
-    expect(s3Keys()).toEqual(['ecosystem/index.json', 'summary.json', 'status.json']);
+    expect(s3Keys()).toEqual(['summary.json', 'status.json']);
   });
 
   it('deletes the object of an incident retracted while S3 was failing on a later publish', async () => {
@@ -672,7 +675,7 @@ describe('publish cadence', () => {
     expect(keysOf(batches[0])).toEqual(
       expect.arrayContaining(['incidents/abcdefghij.json', 'incidents.json', 'uptime.json', 'summary.json'])
     );
-    expect(keysOf(batches[1])).toEqual(['ecosystem/index.json', 'summary.json', 'status.json']);
+    expect(keysOf(batches[1])).toEqual(['summary.json', 'status.json']);
     expect((await storedFile('incidents.json'))?.generatedAt).toBe(iso(T0));
     expect((await storedFile('summary.json'))?.generatedAt).toBe(iso(now));
     expect((await storedFile('summary.json'))?.activeIncidents).toHaveLength(1);
@@ -696,7 +699,6 @@ describe('publish cadence', () => {
     await run({}, publishDeps);
 
     expect(keysOf(batches[2])).toEqual([
-      'ecosystem/index.json',
       'incidents/abcdefghij.json',
       'archive/2026.json',
       'incidents.json',
@@ -704,7 +706,7 @@ describe('publish cadence', () => {
       'summary.json',
       'status.json',
     ]);
-    expect(keysOf(batches[3])).toEqual(['ecosystem/index.json', 'summary.json', 'status.json']);
+    expect(keysOf(batches[3])).toEqual(['summary.json', 'status.json']);
   });
 
   it('rebuilds the index and uptime after ten minutes and rewrites only incidents that changed', async () => {
@@ -718,14 +720,8 @@ describe('publish cadence', () => {
     advance(5 * 60_000);
     await run({}, publishDeps);
 
-    expect(keysOf(batches[1])).toEqual(['ecosystem/index.json', 'summary.json', 'status.json']);
-    expect(keysOf(batches[2])).toEqual([
-      'ecosystem/index.json',
-      'incidents.json',
-      'uptime.json',
-      'summary.json',
-      'status.json',
-    ]);
+    expect(keysOf(batches[1])).toEqual(['summary.json', 'status.json']);
+    expect(keysOf(batches[2])).toEqual(['incidents.json', 'uptime.json', 'summary.json', 'status.json']);
     expect((await storedFile('incidents.json'))?.generatedAt).toBe(iso(now));
     expect((await storedFile('incidents.json'))?.incidents).toHaveLength(1);
   });
@@ -792,13 +788,7 @@ describe('publish cadence', () => {
     });
 
     expect(result).toEqual({ published: true });
-    expect(keysOf(batches[0])).toEqual([
-      'ecosystem/index.json',
-      'incidents.json',
-      'uptime.json',
-      'summary.json',
-      'status.json',
-    ]);
+    expect(keysOf(batches[0])).toEqual(['incidents.json', 'uptime.json', 'summary.json', 'status.json']);
   });
 });
 
@@ -894,7 +884,7 @@ describe('publish decision', () => {
 
     advance(60_000);
     await run({}, { publishers: [createMongoPublisher(), publisher] });
-    expect(keysOf(batches[1])).toEqual(['ecosystem/index.json', 'summary.json', 'status.json']);
+    expect(keysOf(batches[1])).toEqual(['summary.json', 'status.json']);
   });
 
   it('writes the object of an unchanged incident that has none stored on a scheduled full run', async () => {
@@ -918,7 +908,7 @@ describe('publish decision', () => {
 
     await run({}, { publishers: [publisher] });
 
-    expect(keysOf(batches[0])).toEqual(['ecosystem/index.json', 'summary.json', 'status.json']);
+    expect(keysOf(batches[0])).toEqual(['summary.json', 'status.json']);
     const warnings = (await runState())?.publishWarnings ?? [];
     expect(warnings).toContain('dropped_incident:abcdefghij:text_policy');
   });
@@ -2048,7 +2038,6 @@ describe('ecosystem rows', () => {
 
     expect(await productState()).toBeNull();
   });
-
   describe('durable ecosystem deletion recovery', () => {
     const productKey = 'ecosystem/products/example-app.json';
     const objectKey = `data/v1/${productKey}`;

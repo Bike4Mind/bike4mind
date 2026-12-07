@@ -14,7 +14,8 @@ import { generateSignedUrl, GetFabFileAdapter } from './get';
 // apps/client/app/components/admin/content/apiReferenceContent.ts - keep both in sync and drop
 // that section once a files contract lands.
 const searchFabFilesSchema = z.object({
-  search: z.string().optional(),
+  // Trimmed so a pasted ' pdf ' matches like 'pdf', and a spaces-only query lists everything.
+  search: z.string().trim().optional(),
   filters: z
     .object({
       tags: z.array(z.string()).optional(),
