@@ -32,7 +32,10 @@ const BUSY: HostRunningWork = {
   sessions: [{ sessionId: 's1', status: 'processing', backgroundJobs: 0 }],
 };
 
-function setup(probe: HostProbe, options: { consent?: boolean; work?: HostRunningWork; version?: string } = {}) {
+function setup(
+  probe: HostProbe,
+  options: { consent?: boolean; work?: HostRunningWork; version?: string; enabled?: boolean } = {}
+) {
   const installer = {
     probe: vi.fn(async () => probe),
     install: vi.fn(async () => undefined),
@@ -52,7 +55,8 @@ function setup(probe: HostProbe, options: { consent?: boolean; work?: HostRunnin
     artifact: async () => ARTIFACT,
     version: options.version ?? VERSION,
     hosts: {
-      installTarget: hostId => (hostId === 'h1' ? { alias: 'box', installConsent: consent.value } : null),
+      installTarget: hostId =>
+        hostId === 'h1' ? { alias: 'box', installConsent: consent.value, enabled: options.enabled ?? true } : null,
       setInstallConsent: async (_hostId, value) => {
         consent.value = value;
       },
@@ -640,6 +644,21 @@ describe('HostProvisioner.uninstall', () => {
     expect(reconnect).toHaveBeenCalledWith('h1');
     expect(forget).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['installBusy', 'An install is still running'],
+    ['installFailed', 'Another host shares this install'],
+  ] as const)(
+    'leaves a disconnected host disconnected when the uninstall refused untouched (%s)',
+    async (kind, detail) => {
+      const { provisioner, installer, reconnect, forget } = setup(running, { enabled: false });
+      const failure = { kind, detail, stderrTail: '' };
+      installer.uninstall.mockRejectedValueOnce(new HostInstallError(failure, true));
+      await expect(provisioner.uninstall('h1', { force: false })).resolves.toEqual({ status: 'failed', failure });
+      expect(reconnect).not.toHaveBeenCalled();
+      expect(forget).not.toHaveBeenCalled();
+    }
+  );
 
   it('leaves the host disconnected when the uninstall may have stopped its daemon', async () => {
     const { provisioner, installer, reconnect } = setup(running);

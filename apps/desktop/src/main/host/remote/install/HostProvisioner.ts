@@ -26,7 +26,13 @@ import { installBlocker, type HostProbe } from './hostProbe';
  * local machine's label), and whether the user agreed to installs. `installWhenAbsent`: a machine
  * with no install gets one without asking, as this computer does; otherwise it waits for the user.
  */
-export type HostInstallTarget = { alias: string; installConsent: boolean; installWhenAbsent?: boolean };
+export type HostInstallTarget = {
+  alias: string;
+  installConsent: boolean;
+  installWhenAbsent?: boolean;
+  /** False for a host the user disconnected; an uninstall refused untouched leaves it that way. */
+  enabled?: boolean;
+};
 
 export type HostProvisionerOptions = {
   installer: HostInstallDriver;
@@ -178,7 +184,7 @@ export class HostProvisioner {
    * before the daemon is stopped, as a live connection would start it again, and forgotten only
    * once the machine is clean, since forgetting drops the host key ssh still needs. Never rejects
    * for a failure on the machine: that is `failed`, and the host stays, disconnected only when the
-   * uninstall may have stopped its daemon (it is reconnected when the script refused untouched).
+   * uninstall may have stopped its daemon (it is reconnected when the script refused untouched and the host was connected).
    */
   uninstall(hostId: string, options: { force: boolean }): Promise<HostUninstallResult> {
     return this.serialized(hostId, () => this.removeInstall(hostId, options.force));
@@ -213,7 +219,7 @@ export class HostProvisioner {
       const failure = failureOf(error);
       emit({ phase: 'failed', failure });
       this.options.log(`HOST ${hostId}: uninstalling from ${alias} failed: ${failure.detail}`);
-      if (disconnected && error instanceof HostInstallError && error.machineUntouched) {
+      if (disconnected && target.enabled !== false && error instanceof HostInstallError && error.machineUntouched) {
         this.options.reconnect(hostId);
       }
       return { status: 'failed', failure };
