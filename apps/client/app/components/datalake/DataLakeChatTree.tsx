@@ -22,6 +22,7 @@ import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import { HEADER_ICON_BUTTON_SX } from '@client/app/components/Session/AISettings/headerIconButtonSx';
 import type { TagNode } from '@client/app/components/Files/Browser/TagView/parseTagNamespace';
+import type { SxProps } from '@mui/joy/styles/types';
 import FileIndexingAlert from './FileIndexingAlert';
 import DataLakeTreeView, { type DataLakeTreeChrome, type DataLakeUncategorized } from './DataLakeTreeView';
 import TreeRowLabel from './TreeRowLabel';
@@ -103,6 +104,8 @@ interface DataLakeChatTreeProps {
    *  which sees only taxonomy-tagged files and, in a single-lake scope (where the rows above each
    *  lake are scoped away), sums its children. Meta-tag-only members sit under Uncategorized. */
   lakeFileCounts?: Record<string, number>;
+  /** Overrides on the card's container, applied last (the phone layout drops the fixed width). */
+  containerSx?: SxProps;
 }
 
 /**
@@ -134,6 +137,7 @@ export default function DataLakeChatTree({
   dropHint,
   lakeForPath,
   lakeFileCounts,
+  containerSx,
 }: DataLakeChatTreeProps) {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
@@ -280,18 +284,21 @@ export default function DataLakeChatTree({
   );
 
   const chrome: DataLakeTreeChrome = {
-    containerSx: {
-      width: 260,
-      minWidth: 260,
-      display: 'flex',
-      flexDirection: 'column',
-      overflow: 'hidden',
-      // Styled to match the main app sidenav (see layouts/Notebook/Sidenav/index.tsx).
-      backgroundColor: 'background.surface2',
-      border: '1px solid',
-      borderColor: isDark ? gray[800] : gray[200],
-      borderRadius: '10px',
-    },
+    containerSx: [
+      {
+        width: 260,
+        minWidth: 260,
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
+        // Styled to match the main app sidenav (see layouts/Notebook/Sidenav/index.tsx).
+        backgroundColor: 'background.surface2',
+        border: '1px solid',
+        borderColor: isDark ? gray[800] : gray[200],
+        borderRadius: '10px',
+      },
+      ...(Array.isArray(containerSx) ? containerSx : [containerSx ?? false]),
+    ],
     toolbarSx: { mt: '12px', mb: '20px', px: '12px', display: 'flex', gap: '10px', alignItems: 'center' },
     searchPlaceholder: 'Search',
     searchSx: { flex: 1, '--Input-minHeight': '32px', color: 'text.primary', boxShadow: 'none' },

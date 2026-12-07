@@ -42,28 +42,62 @@ const failure = {
 describe('hostActions', () => {
   it.each<[string, HostConnectionState, string[]]>([
     ['connecting', { status: 'connecting' }, ['disconnect']],
-    ['reconnecting', { status: 'reconnecting', attempt: 2, nextRetryAt: NOW }, ['reconnect', 'disconnect']],
-    ['connected and current', connected(), ['reconnect', 'disconnect']],
-    ['connected with an older host program', connected('1.0.0'), ['update', 'reconnect', 'disconnect']],
-    ['turned off', { status: 'offline', reason: 'disconnected', lastSeenAt: null }, ['connect', 'remove']],
-    ['unreachable', { status: 'offline', reason: 'unreachable', lastSeenAt: null }, ['reconnect', 'remove']],
-    ['signed out of Bike4Mind', { status: 'offline', reason: 'signedOut', lastSeenAt: null }, ['signInApp', 'remove']],
-    ['connected with a newer host program', connected('3.0.0'), ['reconnect', 'disconnect']],
+    [
+      'reconnecting',
+      { status: 'reconnecting', attempt: 2, nextRetryAt: NOW },
+      ['reconnect', 'disconnect', 'uninstall'],
+    ],
+    ['connected and current', connected(), ['reconnect', 'disconnect', 'uninstall']],
+    ['connected with an older host program', connected('1.0.0'), ['update', 'reconnect', 'disconnect', 'uninstall']],
+    ['turned off', { status: 'offline', reason: 'disconnected', lastSeenAt: null }, ['connect', 'uninstall', 'remove']],
+    [
+      'unreachable',
+      { status: 'offline', reason: 'unreachable', lastSeenAt: null },
+      ['reconnect', 'uninstall', 'remove'],
+    ],
+    [
+      'signed out of Bike4Mind',
+      { status: 'offline', reason: 'signedOut', lastSeenAt: null },
+      ['signInApp', 'uninstall', 'remove'],
+    ],
+    ['connected with a newer host program', connected('3.0.0'), ['reconnect', 'disconnect', 'uninstall']],
     [
       'connected with a different build of this release',
       connected(DEV),
-      ['installDesktopBuild', 'reconnect', 'disconnect'],
+      ['installDesktopBuild', 'reconnect', 'disconnect', 'uninstall'],
     ],
     ['not installed', { status: 'needsInstall' }, ['install', 'remove']],
-    ['update required', { status: 'needsUpdate', required: true }, ['update', 'remove']],
-    ['needs sign-in', { status: 'needsSignIn' }, ['signIn', 'disconnect', 'remove']],
-    ['failed', { status: 'failed', failure }, ['reconnect', 'remove']],
+    ['update required', { status: 'needsUpdate', required: true }, ['update', 'uninstall', 'remove']],
+    ['needs sign-in', { status: 'needsSignIn' }, ['signIn', 'disconnect', 'uninstall', 'remove']],
+    [
+      'signed in to another account',
+      { status: 'accountMismatch' } as HostConnectionState,
+      ['disconnect', 'uninstall', 'remove'],
+    ],
+    ['failed', { status: 'failed', failure }, ['reconnect', 'uninstall', 'remove']],
+    [
+      'stopped at an unknown host key',
+      {
+        status: 'failed',
+        failure: {
+          kind: 'sshFailed',
+          detail: 'Connection failed',
+          stderrTail:
+            'No ED25519 host key is known for devbox and you have requested strict checking.\nHost key verification failed.\n',
+        },
+      },
+      ['reviewHostKey', 'remove'],
+    ],
   ])('%s', (_name, state, expected) => {
     expect(hostActions(remote(state), '2.0.0')).toEqual(expected);
   });
 
   it('offers no install over a host whose core is higher, whatever its channel', () => {
-    expect(hostActions(remote(connected('3.0.0-dev.g1a2b3c4.dirty')), CANARY)).toEqual(['reconnect', 'disconnect']);
+    expect(hostActions(remote(connected('3.0.0-dev.g1a2b3c4.dirty')), CANARY)).toEqual([
+      'reconnect',
+      'disconnect',
+      'uninstall',
+    ]);
   });
 
   it('offers nothing for the local host', () => {
@@ -244,9 +278,40 @@ describe('failure text', () => {
   it('titles installer failures too', () => {
     expect(failureTitle({ kind: 'installFailed', detail: '', stderrTail: '' })).toMatch(/Installing/);
     expect(failureTitle({ kind: 'nodeTooOld', detail: '', stderrTail: '' })).toMatch(/too old/);
-    expect(failureTitle({ kind: 'runtimeMissing', detail: '', stderrTail: '' })).toMatch(/no Node runtime/);
-    expect(failureTitle({ kind: 'hashMismatch', detail: '', stderrTail: '' })).toMatch(/did not match/);
-    expect(failureTitle({ kind: 'diskFull', detail: '', stderrTail: '' })).toMatch(/disk is full/);
+    expect(failureTitle({ kind: 'runtimeMissing', detail: '', stderrTail: '' }, 'local')).toMatch(/no Node runtime/);
+    expect(failureTitle({ kind: 'hashMismatch', detail: '', stderrTail: '' }, 'local')).toMatch(/host program did not/);
+    expect(failureTitle({ kind: 'diskFull', detail: '', stderrTail: '' }, 'local')).toMatch(/disk is full/);
+  });
+
+  it("titles the remote runtime's failures, each with the step that helps", () => {
+    const download = (reason: 'offline' | 'http' | 'tooLarge' | 'localDiskFull') =>
+      ({ kind: 'runtimeDownloadFailed', reason, detail: '', stderrTail: '' }) as const;
+    expect(failureTitle(download('offline'))).toBe('Could not download the Node runtime');
+    expect(failureNextStep(download('offline'))).toMatch(/internet connection, then try again/);
+    expect(failureTitle(download('http'))).toBe('nodejs.org did not serve the Node runtime');
+    expect(failureNextStep(download('http'))).toMatch(/Try again in a few minutes/);
+    expect(failureTitle(download('tooLarge'))).toBe('The Node runtime download was larger than expected');
+    expect(failureNextStep(download('tooLarge'))).toMatch(/proxy or firewall/);
+    expect(failureTitle(download('localDiskFull'))).toBe('Not enough disk space on this computer for the Node runtime');
+    expect(failureNextStep(download('localDiskFull'))).toBe('Free up space on this computer, then try again.');
+
+    const kind = (value: 'runtimeMissing' | 'nodeMissing' | 'hashMismatch' | 'diskFull' | 'unsupportedLibc') =>
+      ({ kind: value, detail: '', stderrTail: '' }) as const;
+    expect(failureTitle(kind('runtimeMissing'))).toBe('The Node runtime does not run on this machine');
+    expect(failureNextStep(kind('runtimeMissing'))).toMatch(/noexec/);
+    // A remote launcher's nodeMissing means the pinned runtime, never Node.js for the user to install.
+    expect(failureTitle(kind('nodeMissing'))).toBe('The Node runtime does not run on this machine');
+    expect(failureNextStep(kind('nodeMissing'))).toMatch(/noexec/);
+    expect(failureTitle(kind('hashMismatch'))).toBe('The Node runtime did not match its checksum');
+    expect(failureNextStep(kind('hashMismatch'))).toMatch(/^Nothing was installed\. Try again/);
+    expect(failureTitle(kind('diskFull'))).toBe('Not enough disk space on this machine');
+    expect(failureNextStep(kind('diskFull'))).toMatch(/Free up space/);
+    expect(failureTitle(kind('unsupportedLibc'))).toBe("This machine's Linux is not supported");
+    expect(failureNextStep(kind('unsupportedLibc'))).toMatch(/glibc-based Linux/);
+
+    // This computer's host keeps its own words for the kinds it shares.
+    expect(failureNextStep(kind('diskFull'), 'local')).toBeNull();
+    expect(failureNextStep(kind('hashMismatch'), 'local')).toBeNull();
   });
 
   it('names an old ssh on this computer, with an update or a terminal as the next step', () => {
@@ -255,10 +320,10 @@ describe('failure text', () => {
     expect(failureNextStep(tooOld)).toMatch(/^Update OpenSSH on this computer to 7\.6 or newer.*ssh in a terminal/);
   });
 
-  it('says the shipped runtime is missing for the local host, and keeps the Node.js text for SSH hosts', () => {
+  it('says the shipped runtime is missing for the local host, and the pinned runtime for SSH hosts', () => {
     const nodeMissing = { kind: 'nodeMissing', detail: 'spawn failed', stderrTail: '' } as const;
-    expect(failureTitle(nodeMissing)).toBe('Node.js is not installed on this machine');
-    expect(failureTitle(nodeMissing, 'remote')).toBe('Node.js is not installed on this machine');
+    expect(failureTitle(nodeMissing)).toBe('The Node runtime does not run on this machine');
+    expect(failureTitle(nodeMissing, 'remote')).toBe('The Node runtime does not run on this machine');
     expect(failureMessage(nodeMissing)).toBe('spawn failed');
 
     expect(failureTitle(nodeMissing, 'local')).toMatch(/ships with this app is missing/);
@@ -269,7 +334,7 @@ describe('failure text', () => {
     expect(localMessage).toMatch(/spawn failed$/);
 
     const failed: HostConnectionState = { status: 'failed', failure: nodeMissing };
-    expect(hostStatusView(failed, '2.0.0', NOW).detail).toBe('Node.js is not installed on this machine');
+    expect(hostStatusView(failed, '2.0.0', NOW).detail).toBe('The Node runtime does not run on this machine');
     expect(hostStatusView(failed, '2.0.0', NOW, 'local').detail).toMatch(/ships with this app is missing/);
   });
 

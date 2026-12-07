@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 import { desktopTheme } from '../theme';
 import { LocalHistorySettings } from './LocalHistorySettings';
 import { LOCAL_HISTORY_CHANGED } from './localHistory';
@@ -23,7 +24,7 @@ let root: Root;
 let host: HTMLElement;
 beforeEach(async () => {
   clearHistory.mockReset();
-  Object.assign(window, { b4m: { chat: { clearHistory } } });
+  Object.assign(window, { b4m: { host: chatBackedHostBridge(), chat: { clearHistory } } });
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);

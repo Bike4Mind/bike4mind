@@ -16,6 +16,8 @@ import {
   ReplyCompleteContext,
 } from './PromptReplies';
 import PromptReplies from './PromptReplies';
+import useSessionLayout from '../../hooks/useSessionLayout';
+import { InlineChessBoard } from './artifacts/handlers/chess';
 
 // jsdom has no Element.scrollTo, and the reply's auto-scroll timer can fire after a test ends.
 Element.prototype.scrollTo = vi.fn();
@@ -1003,5 +1005,71 @@ describe('legacy QuestMaster plan replies', () => {
 
     expect(screen.queryByTestId('legacy-questmaster-note')).toBeNull();
     expect(screen.getByText('A plain answer.')).toBeInTheDocument();
+  });
+});
+
+describe('reply blocks that open the side viewer', () => {
+  const appTheme = extendTheme({ ...getThemeConfig() });
+  const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  const mermaidReply = '```mermaid\ngraph TD\n  A --> B\n```';
+  const chessReply = `\`\`\`chess\n{"fen":"${START_FEN}","turn":"w"}\n\`\`\``;
+
+  const renderReply = (reply: string, viewerAvailable?: boolean) =>
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={{ code: createCodeComponent(viewerAvailable === undefined ? undefined : { viewerAvailable }) }}
+        >
+          {reply}
+        </ReactMarkdown>
+      </CssVarsProvider>
+    );
+
+  beforeEach(() => useSessionLayout.setState({ artifactData: undefined }));
+
+  it('opens a Mermaid block in the viewer where the page has one', () => {
+    renderReply(mermaidReply);
+    expect(screen.getByText('Click to view Mermaid diagram')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('code-mermaid-block'));
+    expect(useSessionLayout.getState().artifactData?.type).toBe('mermaid');
+  });
+
+  it('shows a Mermaid block as source only where the page has no viewer', () => {
+    renderReply(mermaidReply, false);
+    expect(screen.queryByText('Click to view Mermaid diagram')).toBeNull();
+    fireEvent.click(screen.getByTestId('code-mermaid-block'));
+    expect(useSessionLayout.getState().artifactData).toBeUndefined();
+  });
+
+  it('opens a chess block in the viewer where the page has one', () => {
+    renderReply(chessReply);
+    expect(screen.getByText('Click to open interactive board')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('code-chess-board'));
+    expect(useSessionLayout.getState().artifactData?.type).toBe('chess');
+  });
+
+  it('shows a chess block as display-only where the page has no viewer', () => {
+    renderReply(chessReply, false);
+    expect(screen.queryByText('Click to open interactive board')).toBeNull();
+    fireEvent.click(screen.getByTestId('code-chess-board'));
+    expect(useSessionLayout.getState().artifactData).toBeUndefined();
+  });
+
+  it('drops the open hint from an inline chess board given no open handler', () => {
+    const chessData = { fen: START_FEN, turn: 'w' };
+    const { rerender } = render(
+      <CssVarsProvider theme={appTheme}>
+        <InlineChessBoard fen={START_FEN} chessData={chessData} fenResult={{ fen: START_FEN }} onOpenPanel={vi.fn()} />
+      </CssVarsProvider>
+    );
+    expect(screen.getByText('Click to open interactive board')).toBeTruthy();
+
+    rerender(
+      <CssVarsProvider theme={appTheme}>
+        <InlineChessBoard fen={START_FEN} chessData={chessData} fenResult={{ fen: START_FEN }} />
+      </CssVarsProvider>
+    );
+    expect(screen.queryByText('Click to open interactive board')).toBeNull();
   });
 });

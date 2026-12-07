@@ -27,6 +27,7 @@
     "electron.vite.config.ts",
     "vite.host.config.ts",
     "buildShared.ts",
+    "scripts/exportHostProtocolSchema.ts",
     "vitest.config.ts"
   ]
 }

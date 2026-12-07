@@ -49,6 +49,8 @@ public final class BriefViewModel {
   /// Drafts belong to the displayed brief, just like its local decision states.
   public private(set) var replyDrafts: [String: String] = [:]
   public private(set) var followUpStates: [String: FollowUpState] = [:]
+  /// Changes when an approval answered from this screen lands or is refused, for `sensoryFeedback`.
+  public private(set) var hapticTrigger: HapticTrigger?
 
   public func setReplyDraft(_ text: String, decisionID: String, briefID: String?) {
     guard let briefID, brief?.id == briefID else { return }
@@ -65,6 +67,7 @@ public final class BriefViewModel {
   @ObservationIgnored private var composeTask: Task<Void, Never>?
   /// One poll at a time: a second loop would clear `isComposing` out from under the first.
   @ObservationIgnored private var isPolling = false
+  @ObservationIgnored private var hapticSequence = 0
 
   public init(
     api: any BriefAPI, briefID: String? = nil, pendingActions: (any PendingActionAPI)? = nil,
@@ -130,22 +133,30 @@ public final class BriefViewModel {
       let approval = decision.approval, approval.state == .pending,
       answer == .deny ? local?.offersDeny ?? true : local?.offersDecision ?? true
     else { return }
-    approvalStates[decision.id] = .submitting(answer)
+    setApprovalState(.submitting(answer), for: decision.id)
     do {
       let result = try await pendingActions.respond(to: approval.target, decision: answer)
       guard self.brief?.id == brief.id else { return }
-      approvalStates[decision.id] = .answered(result)
+      setApprovalState(.answered(result), for: decision.id)
     } catch let failure as PendingActionFailure {
       guard self.brief?.id == brief.id else { return }
       switch failure {
-      case .replaced, .expired, .alreadyResolved: approvalStates[decision.id] = nil
-      default: approvalStates[decision.id] = .failed(failure)
+      case .replaced, .expired, .alreadyResolved: setApprovalState(nil, for: decision.id)
+      default: setApprovalState(.failed(failure), for: decision.id)
       }
     } catch {
       guard self.brief?.id == brief.id else { return }
-      approvalStates[decision.id] = .failed(.api(Self.apiError(from: error)))
+      setApprovalState(.failed(.api(Self.apiError(from: error))), for: decision.id)
     }
     await reload(briefID: brief.id)
+  }
+
+  private func setApprovalState(_ state: ApprovalCardState?, for decisionID: String) {
+    let old = approvalStates[decisionID]
+    approvalStates[decisionID] = state
+    guard let haptic = Haptic.approval(from: old, to: state) else { return }
+    hapticSequence += 1
+    hapticTrigger = HapticTrigger(haptic: haptic, sequence: hapticSequence)
   }
 
   /// Replies to a question decision, then re-fetches the brief so its live state shows the outcome.

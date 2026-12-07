@@ -180,3 +180,29 @@ describe('sessionRepository.searchByUserId paging', () => {
     expect(data[0].systemPromptText).toBeUndefined();
   });
 });
+
+describe('sessionRepository.searchByUserId search term', () => {
+  const order: Order = { field: 'lastUpdated', direction: 'desc' };
+
+  it('treats a whitespace-only term as no search', async () => {
+    await Session.insertMany([
+      { name: 'Chain rule', userId: OWNER, lastUpdated: new Date(), firstCreated: new Date() },
+      { name: 'Two  spaces', userId: OWNER, lastUpdated: new Date(), firstCreated: new Date() },
+    ]);
+
+    for (const search of [' ', '  ', '   ']) {
+      const result = await page(order, { search, limit: 10 });
+      expect(result.data.map(s => s.name).sort()).toEqual(['Chain rule', 'Two  spaces']);
+    }
+  });
+
+  it('matches a padded term as if it were typed without the padding', async () => {
+    await Session.insertMany([
+      { name: 'Chain rule', userId: OWNER, lastUpdated: new Date(), firstCreated: new Date() },
+      { name: 'Other', userId: OWNER, lastUpdated: new Date(), firstCreated: new Date() },
+    ]);
+
+    const result = await page(order, { search: '  Chain  ', limit: 10 });
+    expect(result.data.map(s => s.name)).toEqual(['Chain rule']);
+  });
+});

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { hashEmailToken } from '@bike4mind/utils';
-import { verifyEmailChange, VerifyEmailChangeParameters } from './verifyEmailChange';
+import { verifyEmailChange, VerifyEmailChangeParameters, withPreviousEmail } from './verifyEmailChange';
 import { BadRequestError } from '@bike4mind/utils';
 
 const baseParams: VerifyEmailChangeParameters = {
@@ -48,6 +48,7 @@ describe('verifyEmailChange', () => {
       id: 'userId123',
       pendingEmailUsed: true,
       email: 'newemail@example.com',
+      previousEmails: ['oldemail@example.com'],
       pendingEmail: null,
       pendingEmailToken: null,
       pendingEmailSentAt: null,
@@ -205,5 +206,27 @@ describe('verifyEmailChange', () => {
       await expect(verifyEmailChange(baseParams, mockAdapters)).rejects.toBe(error);
       expect(mockAdapters.db.users.update).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe('withPreviousEmail', () => {
+  it('keeps every earlier address, normalised and once, without the new one', () => {
+    expect(withPreviousEmail(['first@example.com'], ' Second@Example.com ', 'third@example.com')).toEqual([
+      'first@example.com',
+      'second@example.com',
+    ]);
+    expect(withPreviousEmail(['back@example.com'], 'Here@example.com', 'back@example.com')).toEqual([
+      'here@example.com',
+    ]);
+  });
+
+  it('compares the new address normalised', () => {
+    expect(withPreviousEmail(['back@example.com'], 'here@example.com', ' Back@Example.com ')).toEqual([
+      'here@example.com',
+    ]);
+  });
+
+  it('records nothing for an account that had no address', () => {
+    expect(withPreviousEmail(undefined, null, 'new@example.com')).toEqual([]);
   });
 });

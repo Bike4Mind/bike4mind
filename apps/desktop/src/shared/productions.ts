@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import type { GenerationJobState, StudioCompositionTemplate, StudioOutputAspectRatio } from '@bike4mind/common';
+import {
+  STUDIO_COMPOSITION_TEMPLATES,
+  type GenerationJobState,
+  type StudioCompositionTemplate,
+  type StudioOutputAspectRatio,
+} from '@bike4mind/common';
 
 /**
  * The Studio place's Productions tab: the account's Studio compositions, read and edited over
@@ -23,6 +28,11 @@ export type ProductionsListRequest = z.infer<typeof productionsListRequestSchema
 
 export const productionRefSchema = z.object({ id: productionIdSchema }).strict();
 export type ProductionRef = z.infer<typeof productionRefSchema>;
+
+export const productionCreateSchema = z
+  .object({ title: z.string().trim().min(1).max(200), template: z.enum(STUDIO_COMPOSITION_TEMPLATES) })
+  .strict();
+export type ProductionCreate = z.infer<typeof productionCreateSchema>;
 
 export const productionRenameSchema = z
   .object({ id: productionIdSchema, title: z.string().trim().min(1).max(200) })
@@ -63,7 +73,7 @@ export interface ProductionsPage {
 
 export interface ProductionClip {
   id: string;
-  /** The shot this clip was cut from, else "Clip N" by position. */
+  /** The shot this clip was cut from, else "Clip N" numbered by clip id, so it stays with the clip when moved. */
   label: string;
   startMs: number;
   durationMs: number;
@@ -126,12 +136,18 @@ export type ProductionsResult<T> =
 export interface ProductionsApi {
   list(request: ProductionsListRequest): Promise<ProductionsResult<ProductionsPage>>;
   get(ref: ProductionRef): Promise<ProductionsResult<ProductionDetail>>;
+  /** Starts a production from the template's defaults. */
+  create(request: ProductionCreate): Promise<ProductionsResult<ProductionDetail>>;
+  /** Deletes the production; the Library files it uses are kept. */
+  remove(ref: ProductionRef): Promise<ProductionsResult<ProductionRef>>;
+  /** A still image for the list row, or null when the production has none. Cached for the app run. */
+  poster(ref: ProductionRef): Promise<ProductionsResult<ProductionMedia | null>>;
   rename(request: ProductionRename): Promise<ProductionsResult<ProductionDetail>>;
   /** Re-reads the production, puts the track's clips in this order back to back, and saves the timeline. */
   reorder(request: ProductionReorder): Promise<ProductionsResult<ProductionDetail>>;
   /** The production's recent render jobs, newest first. */
   renders(ref: ProductionRef): Promise<ProductionsResult<ProductionRenderJob[]>>;
-  /** Start one render job per output. Billed to the account's active organization, as on the web. */
+  /** Start one render job per output, billed to the payer picked in the account switcher. */
   render(request: ProductionRenderRequest): Promise<ProductionsResult<ProductionRenderJob[]>>;
   /** Download a finished render into the media folder (cached for the app run). */
   media(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia>>;

@@ -84,6 +84,10 @@ const MONITORED_SERVICES: (EcsServiceHealthAlarmDescriptor & { service: sst.aws.
   },
 ];
 
+/** The no-tasks alarms that mean realtime updates are down; the status tick reads them (infra/statusProbeAccess.ts). */
+const REALTIME_SERVICE_LABELS: readonly string[] = ['subscriber-fanout'];
+export const realtimeHealthAlarms: aws.cloudwatch.MetricAlarm[] = [];
+
 if (isMonitoredStage) {
   // Mirrors the DLQ alarm topic wiring: a redrive target so a Slack outage parks the
   // notification for forensics instead of dropping it.
@@ -197,7 +201,7 @@ if (isMonitoredStage) {
 
   for (const monitored of MONITORED_SERVICES) {
     const spec = buildEcsServiceHealthAlarmSpec(monitored, { appName: $app.name, stage: $app.stage });
-    new aws.cloudwatch.MetricAlarm(spec.resourceName, {
+    const alarm = new aws.cloudwatch.MetricAlarm(spec.resourceName, {
       ...spec.args,
       dimensions: {
         ClusterName: cluster.nodes.cluster.name,
@@ -206,5 +210,6 @@ if (isMonitoredStage) {
       alarmActions: [serviceHealthAlarmTopic!.arn],
       okActions: [serviceHealthAlarmTopic!.arn],
     });
+    if (REALTIME_SERVICE_LABELS.includes(monitored.label)) realtimeHealthAlarms.push(alarm);
   }
 }

@@ -46,7 +46,10 @@ export type DlqStaleWhen = (typeof DLQ_STALE_WHEN)[number];
 /** Limits staleWhen to bodies whose EventBridge detail-type is listed, for a queue shared by several jobs. */
 export type DlqStaleScope = { staleWhen?: DlqStaleWhen; staleDetailTypes?: readonly string[] };
 
-/** restrictedBody: message bodies carry user content (e.g. full emails); only full admins see them in listings. */
+/**
+ * restrictedBody: message bodies carry user content (e.g. full emails); listings show them to full admins and,
+ * per message, to logs:read_restricted delegates (readableRestrictedDlqBodies in apps/client/server/utils).
+ */
 export type DlqBodyAccess = { restrictedBody?: true };
 
 export type CoreDlqDescriptor = InspectableDlqDescriptor &
@@ -777,6 +780,18 @@ const DLQ_REGISTRY = [
     description: 'Retains failed organization retention sweep invocations for inspection.',
     replayNote: 'No SQS replay destination; inspect the failed invocation before manual recovery.',
     owner: 'Organizations',
+    describe: noEntity,
+    staleWhen: 'superseded-schedule',
+  },
+  {
+    label: 'data-retention-enforcement',
+    displayName: 'Data Retention Enforcement',
+    application: 'Users',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed data-subject retention enforcement invocations for inspection.',
+    replayNote: 'No SQS replay destination; the next daily run re-derives the same work.',
+    owner: 'Accounts',
     describe: noEntity,
     staleWhen: 'superseded-schedule',
   },

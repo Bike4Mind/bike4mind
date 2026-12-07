@@ -339,10 +339,17 @@ describe('sideChat', () => {
     let service: ChatService;
     let post: ReturnType<typeof vi.fn>;
     let project: string;
+    let sessionsDir: string;
+    let recordMode: ReturnType<typeof vi.fn<(mode: ChatSession['approvalMode']) => Promise<void>>>;
 
     beforeEach(async () => {
       project = await realpath(await mkdtemp(join(tmpdir(), 'b4m-side-chat-')));
-      store = new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-side-chat-sessions-')), 'test-model');
+      sessionsDir = await mkdtemp(join(tmpdir(), 'b4m-side-chat-sessions-'));
+      recordMode = vi.fn<(mode: ChatSession['approvalMode']) => Promise<void>>(async () => {});
+      store = new SessionStore(sessionsDir, 'test-model', 'this-launch', undefined, {
+        read: async () => 'auto',
+        record: recordMode,
+      });
       post = vi.fn();
       const modelMemory: ModelMemory = { read: async () => null, record: async () => {} };
       service = new ChatService({
@@ -411,7 +418,7 @@ describe('sideChat', () => {
     });
 
     it.each([
-      ['full', 'auto'],
+      ['full', 'full'],
       ['auto', 'auto'],
       ['ask', 'ask'],
     ] as const)('gives a parent with %s approval a side chat with %s approval', async (approvalMode, expected) => {
@@ -420,6 +427,15 @@ describe('sideChat', () => {
       if (!result.ok) throw new Error(result.error);
       expect(result.session.approvalMode).toBe(expected);
       expect((await store.get(result.session.id))?.approvalMode).toBe(expected);
+      expect(recordMode).not.toHaveBeenCalled();
+    });
+
+    it("reads a side chat's full access back as ask after a relaunch", async () => {
+      const parent = await chatParent('full');
+      const result = await service.startSideChat({ sessionId: parent.id, selection: 'monoid' });
+      if (!result.ok) throw new Error(result.error);
+      const relaunched = new SessionStore(sessionsDir, 'test-model', 'next-launch');
+      expect((await relaunched.get(result.session.id))?.approvalMode).toBe('ask');
     });
 
     it("shares a Code parent's checkout rather than cutting a worktree", async () => {

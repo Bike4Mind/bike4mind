@@ -76,6 +76,16 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     }
   ),
   broker(
+    'queue:infra/dataRetentionEnforcement.ts:dataRetentionEnforcementDlq',
+    'c7620000ae0dad42c9d853aa7f1cedb4f481a34159d152daf09ba9d0e77fdb1c'
+  ),
+  gapBecause(
+    'schedule:infra/dataRetentionEnforcement.ts:dataRetentionEnforcement',
+    '0403536db9935a752b5bda678197ebaf98cc3078f5d69f1f96a67f6a65550c39',
+    'Data-subject retention enforcement is not scheduled on self-host yet; its run metrics use hosted CloudWatch.',
+    ['cloudwatch:PutMetricData']
+  ),
+  broker(
     'queue:infra/adminMorningBrief.ts:adminMorningBriefDlq',
     '924cc3b4b957815197b48d2b07e01f4f3e0232a7abb28c84013680c7c0790a3e'
   ),
@@ -129,7 +139,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   broker('queue:infra/statusPage.ts:statusTickDLQ', 'c74a0dcd0be7dfe4a366a2e86e577b0b9befb3f32abbb673372252414f5fd379'),
   wired(
     'schedule:infra/statusPage.ts:statusTick',
-    '624fce40caea3867fe8ab356ec20abfa531836d5217963ece4c0414a28452947',
+    '678963ed4815174dbad20532dcc1496891aee2da11e066b4c0802e59efb08974',
     {
       source: 'apps/workers/src/selfhost/statusTick.ts',
       symbol: 'registerStatusTick',
@@ -137,6 +147,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     },
     [
       'bedrock:*',
+      'cloudwatch:DescribeAlarms',
       'cloudwatch:PutMetricData',
       'cloudwatch:namespace',
       'events:PutEvents',
@@ -525,12 +536,13 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   wired(
     'queue:infra/queues.ts:dataLakeResearchQueue',
-    '4e84877452a06b0b9cafb657703e0a791e8930eed20357ccd8b2ba687d36cab3',
+    'b3b12dbd5aec0465f546564f8e9328a07576dc4c506f99d49084793c5ce828f7',
     {
       source: 'apps/workers/src/selfhost/main.ts',
       symbol: 'queue:dataLakeResearchQueue',
       fingerprint: 'e833d6e63e00c1407bcfce79a2f228d7a863ee9b079ede33d2cf59fc0765469c',
-    }
+    },
+    ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream']
   ),
   broker(
     'queue:infra/queues.ts:dataLakeResearchQueueDLQ',
@@ -1269,7 +1281,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   hostedOnly(
     'schedule:infra/apiProbeDetector.ts:apiProbeDetector',
-    '313ebc0b97eb2448f682fe4f3442727faccc53f80482f2a5ec433722b1171b71',
+    '73b143a8ecd2c4e9e46ccd92d4402e7cd3d4bc2da61c6268223ca49b75fc6095',
     'Queries the hosted server function CloudWatch log group; a portable deployment has none.',
     [
       'bedrock:*',
@@ -1377,7 +1389,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'service:infra/chatCompletion.ts:ChatCompletion',
-    'd7852053645c496d3b6b63289c713452885aa2c96cde560346650df99bd55097',
+    'fe4b9f6253c229df7f698ee6ede181b1e19f16f2987902812a9890e031b1bab2',
     [
       'bedrock:*',
       'cloudwatch:PutMetricData',

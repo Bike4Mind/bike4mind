@@ -1,4 +1,6 @@
 import {
+  ForbiddenError,
+  hasTeamOrgPermission,
   Permission,
   IUserDocument,
   IOrganizationRepository,
@@ -56,6 +58,11 @@ export async function addMember(user: IUserDocument, parameters: AddMemberParame
   if (!canAdministerOrganization(user, organization)) {
     logger?.info(`User ${user.id} may not administer organization ${organizationId}`);
     throw new NotFoundError('Organization not found');
+  }
+
+  // An orgs:manage delegate administers every roster, so it must not enroll itself and gain membership.
+  if (String(userToAdd.id) === String(user.id) && !hasTeamOrgPermission(user, organization, 'manageMembers')) {
+    throw new ForbiddenError('Delegated admins cannot add themselves to an organization');
   }
 
   // Owner-inclusive team size: the owner is not a `users[]` row (see organizationService/create.ts)

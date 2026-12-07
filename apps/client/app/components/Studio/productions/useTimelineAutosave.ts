@@ -50,13 +50,14 @@ export const timelineIssues = (
  * A save still pending when the editor unmounts is sent on the way out, retrying a draft whose save failed for any
  * reason but a 422 once. `blocksNavigation` is true while unsaved edits could not go out that way (an invalid or
  * rejected draft); the editor guards in-app navigation on it. `stored` is the timeline as loaded, so an untouched
- * draft never saves.
+ * draft never saves. While `paused` (a Direct run is editing the production) nothing is sent, not even on unmount.
  */
 export function useTimelineAutosave(
   compositionId: string,
   draft: StudioTimeline,
   stored: StudioTimeline,
-  context: StudioTimelineReferenceContext
+  context: StudioTimelineReferenceContext,
+  paused = false
 ) {
   const [savedJson, setSavedJson] = useState(() => JSON.stringify(stored));
   // The draft whose save last failed: not retried while mounted until it changes, so a 422 or an outage cannot loop.
@@ -66,9 +67,9 @@ export function useTimelineAutosave(
   const issues = useMemo(() => timelineIssues(draft, context), [draft, context]);
   const isDirty = draftJson !== savedJson;
   const isFailedDraft = draftJson === failed?.json;
-  const canSave = isDirty && issues.length === 0 && !isFailedDraft;
+  const canSave = !paused && isDirty && issues.length === 0 && !isFailedDraft;
   // On the way out a failed draft gets one more try, unless the server rejected its content.
-  const canSaveOnExit = isDirty && issues.length === 0 && !(isFailedDraft && failed?.isRejected);
+  const canSaveOnExit = !paused && isDirty && issues.length === 0 && !(isFailedDraft && failed?.isRejected);
 
   const queueRef = useRef<Promise<unknown>>(Promise.resolve());
   const enqueueSave = useCallback(
@@ -113,5 +114,5 @@ export function useTimelineAutosave(
     return isDirty ? { kind: 'pending' } : { kind: 'saved' };
   })();
 
-  return { issues, status, isDirty, blocksNavigation: isDirty && !canSaveOnExit };
+  return { issues, status, isDirty, blocksNavigation: !paused && isDirty && !canSaveOnExit };
 }

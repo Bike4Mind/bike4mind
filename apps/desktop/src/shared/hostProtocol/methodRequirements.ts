@@ -28,11 +28,19 @@ export const hostMethodRequirements = {
   'session/compact': { capability: 'sessionActions', sinceMinor: 6 },
   'session/setPinned': { capability: 'sessionActions', sinceMinor: 6 },
   'task/action': { capability: 'sessionActions', sinceMinor: 6 },
+  'history/state': { capability: 'history', sinceMinor: 6 },
+  'history/setForSession': { capability: 'history', sinceMinor: 6 },
+  'history/search': { capability: 'history', sinceMinor: 6 },
+  'history/clear': { capability: 'history', sinceMinor: 6 },
+  'background/list': { capability: 'backgroundControl', sinceMinor: 6 },
+  'background/read': { capability: 'backgroundControl', sinceMinor: 6 },
+  'background/moveToBackground': { capability: 'backgroundControl', sinceMinor: 6 },
   'client/focus': { capability: 'clientRequests', sinceMinor: 6 },
   'session/turnCursor': { capability: 'turnCursor', sinceMinor: 6 },
   'usage/local': { capability: 'localUsage', sinceMinor: 6 },
   'skills/list': { capability: 'skills', sinceMinor: 6 },
   'skills/setProjectTrusted': { capability: 'skills', sinceMinor: 6 },
+  'fs/createDirectory': { capability: 'folderCreate', sinceMinor: 6 },
 } as const satisfies Partial<Record<HostMethod, MethodRequirement>>;
 
 export type GatedHostMethod = keyof typeof hostMethodRequirements;
