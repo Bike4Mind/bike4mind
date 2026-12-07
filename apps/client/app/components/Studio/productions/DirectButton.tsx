@@ -57,7 +57,7 @@ type DirectedShot = NonNullable<StudioCompositionResponse['shots']>[number];
 
 // A template's starter shots have only a title and intent; a shot is part of an earlier ad once it has a prompt, a
 // voice line or takes.
-const isAuthoredShot = (shot: DirectedShot): boolean =>
+export const isAuthoredShot = (shot: DirectedShot): boolean =>
   Boolean(shot.prompt?.trim() || shot.voiceLine?.trim() || (shot.fileIds?.length ?? 0) > 0);
 
 // A Direct launch on a production that already has shots is the user asking for a new ad; without saying so the
