@@ -357,13 +357,19 @@ describe('HostProvisioner.install and update', () => {
     expect(phases()).toEqual(['preparing', 'probing', 'restarting', 'done']);
   });
 
-  it("prunes the old daemon's version once the restart has stopped it, before reconnecting", async () => {
-    const { provisioner, installer, reconnect } = setup(machine({ daemon: { state: 'running', version: '1.0.0' } }));
-    await provisioner.update('h1', { force: false });
+  it("prunes the old daemon's version after the restart, without holding up reconnect or done", async () => {
+    const { provisioner, installer, reconnect, phases } = setup(
+      machine({ daemon: { state: 'running', version: '1.0.0' } })
+    );
+    let release: (value?: undefined) => void = () => undefined;
+    installer.pruneVersions.mockReturnValueOnce(new Promise<undefined>(resolve => (release = resolve)));
+    await expect(provisioner.update('h1', { force: false })).resolves.toMatchObject({ status: 'installed' });
+    expect(phases()).toEqual(['preparing', 'probing', 'restarting', 'done']);
     expect(installer.pruneVersions).toHaveBeenCalledWith('box', VERSION, expect.anything());
     const order = (mock: { mock: { invocationCallOrder: number[] } }) => mock.mock.invocationCallOrder[0];
-    expect(order(installer.stopDaemon)).toBeLessThan(order(installer.pruneVersions));
-    expect(order(installer.pruneVersions)).toBeLessThan(order(reconnect));
+    expect(order(installer.stopDaemon)).toBeLessThan(order(reconnect));
+    expect(order(reconnect)).toBeLessThan(order(installer.pruneVersions));
+    release();
   });
 
   it('still reports the update installed when pruning fails', async () => {
@@ -627,7 +633,7 @@ describe('HostProvisioner.uninstall', () => {
 
   it('runs after a connection check in flight for the same host', async () => {
     const { provisioner, installer } = setup(machine({ launcher: { state: 'works', version: VERSION } }));
-    let release: () => void = () => undefined;
+    let release: (value?: undefined) => void = () => undefined;
     installer.probe.mockImplementationOnce(
       () => new Promise<HostProbe>(resolve => (release = () => resolve(machine())))
     );

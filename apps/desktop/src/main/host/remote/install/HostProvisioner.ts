@@ -348,12 +348,13 @@ export class HostProvisioner {
         if (!launcherOk) await installer.activate(alias, version, probe, emit);
         emit({ phase: 'restarting' });
         await installer.stopDaemon(alias);
-        await this.pruneQuietly(hostId, alias, kept, probe);
       }
       this.ready.add(hostId);
       emit({ phase: 'done', version: kept });
       this.options.log(`HOST ${hostId}: installed the host program ${kept} on ${alias}`);
       this.options.reconnect(hostId);
+      // Not awaited: the prune waits on the install lock, which another install may hold.
+      if (restart) void this.pruneQuietly(hostId, alias, kept, probe);
       return { status: 'installed', version: kept, restarted: restart };
     } catch (error) {
       const failure = failureOf(error);

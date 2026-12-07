@@ -228,6 +228,20 @@ describe('Connections page', () => {
       expect(byTestId('host-uninstall-confirm')).toBeNull();
     });
 
+    it('does not lock the dialog for an unrelated running operation, and disables confirm', async () => {
+      const bridge = await mountWith(current);
+      await click('connections-action-uninstall-btn');
+      let finish: (result: HostInstallResult) => void = () => {};
+      bridge.update = () => new Promise(resolve => (finish = resolve));
+      await act(async () => void hostOperations.update(HOST_ID, false));
+      expect(byTestId('host-uninstall-confirm-btn')?.hasAttribute('disabled')).toBe(true);
+      expect(byTestId('host-uninstall-cancel-btn')?.hasAttribute('disabled')).toBe(false);
+      await click('host-uninstall-cancel-btn');
+      expect(byTestId('host-uninstall-confirm')).toBeNull();
+      await act(async () => finish({ status: 'installed', version: 'test', restarted: true }));
+      await act(async () => hostOperations.dismiss(HOST_ID));
+    });
+
     it('uninstalls on yes and closes the dialog', async () => {
       const bridge = await mountWith(current);
       await click('connections-action-uninstall-btn');

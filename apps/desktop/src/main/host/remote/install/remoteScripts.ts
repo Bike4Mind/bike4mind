@@ -187,6 +187,8 @@ type LockHeadParts = {
   vars: string;
   /** Runs before the lock is taken, with phase and fail defined. */
   setup: string;
+  /** Runs once the lock is held. */
+  held?: string;
   /** Runs on exit while this run still holds the lock, before releasing it. */
   cleanup: string;
 };
@@ -249,7 +251,7 @@ ${parts.setup}    chmod 700 "$H"
   sleep 1
   waited=$((waited + 1))
 done
-for aside in "$LOCK".*; do
+${parts.held ?? ''}for aside in "$LOCK".*; do
   if [ -L "$aside" ]; then
     since=$(readlink "$aside" 2>/dev/null || true)
     since=\${since##*-}
@@ -274,6 +276,8 @@ NODE=${quoted(input.nodePath, isUsableNodePath, 'the Node.js path')}
 T="$H/versions/$V.tmp"
 `,
     setup: 'mkdir -p "$H/versions" "$H/bin"\n',
+    // An uninstall can empty $H between this run taking the lock and its predecessor releasing it.
+    held: 'mkdir -p "$H/versions" "$H/bin"\n',
     cleanup: '    rm -rf "$T" "$T.tar" "$H/bin/b4m-host.$TOKEN.tmp"\n',
   })}for leftover in "$H/versions"/*.tmp "$H/versions"/*.tmp.tar "$H/bin"/b4m-host.*.tmp; do
   if [ -e "$leftover" ]; then rm -rf "$leftover"; fi

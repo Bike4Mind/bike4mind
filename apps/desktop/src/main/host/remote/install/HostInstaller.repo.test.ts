@@ -546,6 +546,26 @@ describe('lock wait', () => {
   });
 });
 
+describe('lock wait after a partial uninstall', () => {
+  it('recreates versions and bin when the lock is released with them already removed', async () => {
+    const target = installer(scriptSpec(), 20);
+    const probe = await target.probe('test-host');
+    mkdirSync(hostDirectory(), { recursive: true });
+    const lock = join(hostDirectory(), 'install.lock');
+    symlinkSync(`${'ab'.repeat(16)}-${Math.floor(Date.now() / 1000)}`, lock);
+
+    const install = target.install('test-host', artifact('1.0.0'), probe);
+    while (!existsSync(join(hostDirectory(), 'versions'))) await new Promise(resolve => setTimeout(resolve, 50));
+    rmSync(join(hostDirectory(), 'versions'), { recursive: true, force: true });
+    rmSync(join(hostDirectory(), 'bin'), { recursive: true, force: true });
+    rmSync(lock);
+    await install;
+
+    expect(installedVersions()).toEqual(['1.0.0']);
+    expect(lockHeld()).toBe(false);
+  });
+});
+
 describe('HostInstaller.stopDaemon', () => {
   it('stops through the active launcher', async () => {
     await installFresh(installer(), artifact('1.0.0'));

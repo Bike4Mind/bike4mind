@@ -171,12 +171,16 @@ function UninstallConfirmDialog({
   label,
   work,
   busy,
+  blocked,
   onConfirm,
   onCancel,
 }: {
   label: string;
   work: HostRunningWork | null;
+  /** This dialog's own uninstall is running. */
   busy: boolean;
+  /** Another operation on the host is running, so a confirm would do nothing. */
+  blocked: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -197,7 +201,13 @@ function UninstallConfirmDialog({
           )}
         </DialogContent>
         <DialogActions>
-          <Button color="danger" loading={busy} onClick={onConfirm} data-testid="host-uninstall-confirm-btn">
+          <Button
+            color="danger"
+            loading={busy}
+            disabled={blocked}
+            onClick={onConfirm}
+            data-testid="host-uninstall-confirm-btn"
+          >
             {work ? 'Uninstall and interrupt' : 'Uninstall'}
           </Button>
           <Button
@@ -319,7 +329,8 @@ export function useHostActions(entry: HostEntry, allowed?: readonly HostAction[]
         <UninstallConfirmDialog
           label={entry.label}
           work={uninstallPending ? operation.work : null}
-          busy={operation.status === 'running'}
+          busy={operation.status === 'running' && operation.kind === 'uninstall'}
+          blocked={operation.status === 'running' && operation.kind !== 'uninstall'}
           onConfirm={() => void uninstall(uninstallPending)}
           onCancel={() => {
             if (uninstallPending) hostOperations.dismiss(entry.hostId);
