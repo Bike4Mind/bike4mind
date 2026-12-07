@@ -14,7 +14,7 @@ import { useSessionHost } from './sessionHost';
 export type SessionCapabilities = {
   /**
    * Calls Desktop's own main process serves over IPC (`window.b4m.chat.*`): side chats, slash commands,
-   * pinning, export, held relays, spawn suggestions, background processes, workspace changes
+   * pinning, export, held relays, spawn suggestions, workspace changes
    * and prompt suggestions. They act on the local machine, so they serve local sessions only.
    */
   desktopChat: boolean;
@@ -44,6 +44,11 @@ export type SessionCapabilities = {
    * reads them over IPC; a remote one from a host that advertises `skills`.
    */
   skills: boolean;
+  /**
+   * The Background tasks list, its output and Move to background (`background/list|read|moveToBackground`),
+   * from a host that advertises `backgroundControl`.
+   */
+  background: boolean;
 };
 
 const LOCAL_CAPABILITIES: SessionCapabilities = {
@@ -58,6 +63,7 @@ const LOCAL_CAPABILITIES: SessionCapabilities = {
   turnRevision: true,
   sessionActions: true,
   skills: true,
+  background: true,
 };
 
 /**
@@ -89,6 +95,7 @@ function capabilitiesOn(hostId: string, advertised: readonly string[], agreedMin
     turnRevision: hostServesMethod('turn/regenerate', host),
     skills: hostServesMethod('skills/list', host),
     sessionActions: hostServesMethod('session/clearContext', host),
+    background: hostServesMethod('background/list', host),
   };
 }
 

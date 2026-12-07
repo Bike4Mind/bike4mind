@@ -210,20 +210,9 @@ const OWNER_OR_ADMIN = new Map<string, string>([
   ],
   ['organizations/[id]/invoices.ts', 'manageBilling holder manages the org; verifyOrgPermission lets an admin through'],
   [
-    'organizations/[id]/member-credit-budget.ts',
-    'isAdmin only passed to toSafeOrganization; org authority checked in service',
-  ],
-  [
-    'organizations/[id]/members/[userId]/credit-budget.ts',
-    'isAdmin only passed to toSafeOrganization; org authority checked in service',
-  ],
-  ['organizations/[id]/members/[userId]/index.ts', 'isAdmin only passed to toSafeOrganization for response shaping'],
-  [
     'organizations/[id]/model-policy.ts',
     'managePolicies holder manages the org; verifyOrgPermission lets an admin through',
   ],
-  ['organizations/[id]/members/[userId]/role.ts', 'isAdmin only passed to toSafeOrganization for response shaping'],
-  ['organizations/[id]/mfa-policy.ts', 'isAdmin only passed to toSafeOrganization for response shaping'],
   ['organizations/[id]/pendingUsers.ts', 'isAdmin only widens projection of returned users'],
   [
     'organizations/[id]/storage-usage.ts',
@@ -307,7 +296,6 @@ const OWNER_OR_ADMIN = new Map<string, string>([
   ['users/[id]/ingested-emails.ts', 'self-or-admin: users act on own data, admin override'],
   ['users/[id]/moderation-appeal.ts', 'self-or-admin: users appeal their own account, admin override'],
   ['users/[id]/organization.ts', 'self-or-admin: users act on own data, admin override'],
-  ['users/[id]/organizations/index.ts', 'isAdmin only passed to toSafeOrganizations for response shaping'],
   ['users/[id]/projects.ts', 'self-or-admin: users act on own data, admin override'],
   ['users/[id]/slack-settings.ts', 'self-or-admin: users act on own data, admin override'],
   ['users/[id]/upload-photo.ts', 'self-or-admin: users act on own data, admin override'],
@@ -337,9 +325,6 @@ const FULL_ADMIN_ONLY = new Map<string, string>([
   ['business-links/category/index.ts', 'POST creates a business-link category; GET serves every user'],
   ['business-links/index.ts', 'POST adds a catalog business link; GET serves every user'],
   ['business-links/import.ts', 'POST bulk-imports the business-link catalog'],
-  ['organizations/index.ts', 'POST creates an organization; GET lists the caller own orgs'],
-  ['organizations/[id]/addUser.ts', 'adds any user to any org, which grants that org data; no permission covers it'],
-  ['organizations/[id]/members/index.ts', 'POST adds a member directly, as addUser; GET and DELETE serve org managers'],
   ['organizations/[id]/index.ts', 'PUT ignores a currentCredits edit unless full admin; the rest serves the org owner'],
   ['users/index.ts', 'signup review and downloadAll export modes; the user picker serves every user'],
   ['skills/[id]/share.ts', 'only a full admin may set isGlobalRead or isGlobalWrite; owners share otherwise'],
@@ -367,7 +352,7 @@ const FULL_ADMIN_ONLY = new Map<string, string>([
 // Helpers that gate on the raw flag internally, so a route calling them is raw-gated even
 // though its own source never names isAdmin. Add any new helper that wraps isAdmin here.
 const RAW_GATE_HELPER =
-  /\b(?:verifyOrgPermission|verifyOrgAdminRead|verifyOrgMemberOrManager|verifyOrgMembership|isFullAdmin|assertFullAdmin|assertFullAdminForMembership|requireFullAdmin|isCoreAdmin)\s*\(/;
+  /\b(?:verifyOrgPermission|verifyOrgAdminRead|verifyOrgMemberOrManager|verifyOrgMembership|isFullAdmin|assertFullAdmin|requireFullAdmin|isCoreAdmin)\s*\(/;
 // A user-like binding (`req.user`, `user`, `currentUser`) that is not followed by a further member access.
 const USER_BINDING = String.raw`(?:req\.)?\w*[uU]ser\b(?!\s*[?!]*\s*\.)`;
 const RAW_GATE = new RegExp(

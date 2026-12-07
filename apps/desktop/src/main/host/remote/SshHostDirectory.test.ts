@@ -272,7 +272,11 @@ describe('SshHostDirectory', () => {
         expect.objectContaining({ id: 'new-1', routes: [manual], reportedHostId: 'machine-a' }),
       ]);
       expect(directory.routeEntries()).toEqual([{ hostId: 'new-1', route: manual }]);
-      expect(directory.installTarget('new-1')).toEqual({ alias: 'ssh://dev@example-host:2222', installConsent: false });
+      expect(directory.installTarget('new-1')).toEqual({
+        alias: 'ssh://dev@example-host:2222',
+        installConsent: false,
+        enabled: true,
+      });
     });
 
     it('runs `prepare` with the new id before the host is saved or connects, and saves nothing if it throws', async () => {
@@ -388,7 +392,7 @@ describe('SshHostDirectory', () => {
       ],
     });
     await directory.load();
-    expect(directory.installTarget('h1')).toEqual({ alias: 'devbox', installConsent: true });
+    expect(directory.installTarget('h1')).toEqual({ alias: 'devbox', installConsent: true, enabled: false });
     expect(directory.installTarget('h2')).toBeNull();
     expect(directory.installTarget('missing')).toBeNull();
   });

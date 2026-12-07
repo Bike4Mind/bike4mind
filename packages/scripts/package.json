@@ -16,6 +16,7 @@
   "scripts": {
     "feedback-notes:scrub": "tsx src/scrubLegacyFeedbackNotes.ts",
     "db:state": "tsx src/db-state.ts",
+    "status:breakglass": "tsx src/status-breakglass.ts",
     "test": "vitest run",
     "test:repo": "REPO_TEST_LANE=repo vitest run",
     "test:coverage": "vitest run --coverage",
@@ -132,6 +133,7 @@
     "@aws-sdk/client-sqs": "^3.1150.0",
     "@aws-sdk/client-ssm": "^3.1150.0",
     "@aws-sdk/client-sts": "^3.1150.0",
+    "@aws-sdk/credential-provider-node": "^3.972.86",
     "@aws-sdk/s3-request-presigner": "^3.1150.0",
     "@bike4mind/common": "workspace:*",
     "@bike4mind/database": "workspace:*",

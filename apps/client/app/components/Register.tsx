@@ -844,6 +844,7 @@ const Register: React.FC = () => {
                         capped={rateLimit.capped}
                         testId="register-rate-limit-alert"
                       />
+                      <ErrorAlert error={createError} onClose={() => setCreateError(null)} />
                     </FormControl>
 
                     <Box
@@ -988,25 +989,6 @@ const Register: React.FC = () => {
             </form>
           )}
         </Container>
-
-        <ErrorAlert
-          className="register-global-error"
-          error={createError}
-          onClose={() => setCreateError(null)}
-          sx={{
-            position: 'fixed',
-            bottom: '16px',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            width: 'calc(100% - 32px)',
-            maxWidth: '420px',
-            zIndex: 1300,
-            my: 0,
-            p: '8px 4px 8px 12px',
-            alignItems: 'center',
-            boxShadow: 'md',
-          }}
-        />
       </Box>
 
       {/* MFA Modal — only reachable when the verify call resolved to a login of an
