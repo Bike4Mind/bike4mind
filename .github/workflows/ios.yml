@@ -6,12 +6,16 @@ on:
   pull_request:
     paths:
       - 'apps/ios/**'
+      - 'apps/desktop/protocol/host-protocol.schema.json'
+      - 'scripts/host-protocol/**'
       - '.github/workflows/ios.yml'
       - 'scripts/check-no-overlay-literals.sh'
   push:
     branches: [main]
     paths:
       - 'apps/ios/**'
+      - 'apps/desktop/protocol/host-protocol.schema.json'
+      - 'scripts/host-protocol/**'
       - '.github/workflows/ios.yml'
       - 'scripts/check-no-overlay-literals.sh'
 
@@ -98,6 +102,18 @@ jobs:
           changes=$(git status --porcelain -- .)
           if [ -n "$changes" ]; then
             echo "Regenerating changed the tree (modified or untracked files):" >&2
+            echo "$changes" >&2
+            exit 1
+          fi
+
+      # The host protocol types are generated from the desktop app's checked-in schema; regenerating must be a no-op,
+      # so a protocol change that is not carried into this app fails here.
+      - name: Host protocol types are reproducible
+        run: |
+          make generate-host-protocol
+          changes=$(git status --porcelain -- .)
+          if [ -n "$changes" ]; then
+            echo "Regenerating the host protocol changed the tree (modified or untracked files):" >&2
             echo "$changes" >&2
             exit 1
           fi
