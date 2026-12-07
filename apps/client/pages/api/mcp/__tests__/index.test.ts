@@ -356,11 +356,12 @@ describe('keyless', () => {
     expect(names(jobsOnly).length).toBeGreaterThan(0);
   }, 60_000);
 
-  it('answers prompts/list and resources/list without refusing for a credential', async () => {
+  it('passes prompts/list and resources/list to the server, which has none to list, as with a key', async () => {
     for (const method of ['prompts/list', 'resources/list']) {
       const res = await keyless(rpc(method));
       expect(res.status, method).toBe(200);
-      expect(res.json, method).not.toMatchObject({ result: { isError: true } });
+      expect(res.json, method).toMatchObject({ id: 1, error: { code: -32601 } });
+      expect(mockRegister, method).toHaveBeenCalled();
     }
   }, 60_000);
 
