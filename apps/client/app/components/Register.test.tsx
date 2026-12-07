@@ -408,6 +408,8 @@ describe('Register - second-factor handoff', () => {
     expect(resend.tagName).toBe('BUTTON');
     expect(resend).toHaveAttribute('type', 'button');
     expect(resend).toHaveAttribute('aria-disabled', 'true');
+    await user.click(resend);
+    expect(mocks.sendOTC).toHaveBeenCalledTimes(1);
     expect(back.tagName).toBe('BUTTON');
     expect(back).toHaveAttribute('type', 'button');
 
