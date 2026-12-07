@@ -36,6 +36,7 @@ import { useAccountSelection } from '../credits/useAccountSelection';
 import { useCreditsGlance } from '../credits/useCreditsGlance';
 import { AccountSwitcher } from './AccountSwitcher';
 import { SendFeedbackDialog } from './SendFeedbackDialog';
+import { UpdateRailButton } from './UpdateRailButton';
 
 /** What a click on the update chip does, or undefined in a state with no next step to take. */
 export function updateNextStep(update: AppUpdateController): (() => void) | undefined {
@@ -219,6 +220,7 @@ export function SignedInRailAccount({
 
   return (
     <>
+      <UpdateRailButton controller={update} />
       <CreditsOrb glance={credits} onOpenChange={setOrbOpen} onTopUp={() => void navigate({ to: '/billing' })} />
       <RailAccountButton
         dot={dot}
@@ -360,21 +362,32 @@ export function SignedInRailAccount({
  * The account slot while chatting with local models and no account. Customize and Models stay:
  * local models are configured there, and the sidebar no longer carries those rows.
  */
-export function LocalRailAccount({ context, onSignIn }: { context: RailAccountContext; onSignIn: () => void }) {
+export function LocalRailAccount({
+  context,
+  onSignIn,
+  update,
+}: {
+  context: RailAccountContext;
+  onSignIn: () => void;
+  update?: AppUpdateController;
+}) {
   const openSettings = useOpenSettings();
   return (
-    <RailAccountButton
-      dot={context.customizeAttention ? 'warning' : null}
-      face={
-        <Avatar variant="outlined" color="neutral" sx={{ '--Avatar-size': '26px' }}>
-          <UserIcon />
-        </Avatar>
-      }
-    >
-      <Row icon={<GearIcon />} label="Settings" onClick={openSettings} testId="local-chat-settings-btn" />
-      <ConfigRows context={context} />
-      <ListDivider />
-      <Row icon={<UserIcon />} label="Sign in" onClick={onSignIn} testId="local-chat-signin-btn" />
-    </RailAccountButton>
+    <>
+      {update && <UpdateRailButton controller={update} />}
+      <RailAccountButton
+        dot={context.customizeAttention ? 'warning' : null}
+        face={
+          <Avatar variant="outlined" color="neutral" sx={{ '--Avatar-size': '26px' }}>
+            <UserIcon />
+          </Avatar>
+        }
+      >
+        <Row icon={<GearIcon />} label="Settings" onClick={openSettings} testId="local-chat-settings-btn" />
+        <ConfigRows context={context} />
+        <ListDivider />
+        <Row icon={<UserIcon />} label="Sign in" onClick={onSignIn} testId="local-chat-signin-btn" />
+      </RailAccountButton>
+    </>
   );
 }

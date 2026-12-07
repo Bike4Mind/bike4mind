@@ -33,8 +33,18 @@ vi.mock('../auth/RailAccount', async importOriginal => ({
   ...(await importOriginal<typeof import('../auth/RailAccount')>()),
   SignedInRailAccount: () => null,
 }));
-vi.mock('../chat/UpdateNotice', () => ({ AppUpdateNotice: () => null }));
-vi.mock('../chat/useAppUpdate', () => ({ useAppUpdate: () => ({}) }));
+vi.mock('../chat/useAppUpdate', () => ({
+  useAppUpdate: () => ({
+    state: { status: 'idle', version: null, currentVersion: '0.1.0', dismissedVersion: null, percent: 0 },
+    blockedBy: null,
+    downloadFailed: false,
+    check: () => {},
+    download: () => {},
+    install: async () => false,
+    dismissBlock: () => {},
+    dismiss: () => {},
+  }),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

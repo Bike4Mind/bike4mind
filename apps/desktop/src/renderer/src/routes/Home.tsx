@@ -11,7 +11,6 @@ import { SignInCard } from '../auth/SignInCard';
 import { LocalRailAccount, SignedInRailAccount } from '../auth/RailAccount';
 import { useAuthState } from '../auth/useAuthState';
 import { ChatShell } from '../chat/ChatShell';
-import { AppUpdateNotice } from '../chat/UpdateNotice';
 import { useAppUpdate } from '../chat/useAppUpdate';
 import { isLocalChatActive, setLocalChatActive, showsShell } from './localChatMode';
 import type { LaunchRequest } from '../chat/rail/launchPlace';
@@ -22,8 +21,8 @@ export function Home({ launch = {} }: { launch?: LaunchRequest } = {}) {
   const state = useAuthState();
   const glow = useAmbientGlow();
   const navigate = useNavigate();
-  // One controller for the update card and the account label, so a restart the label asks for and
-  // finds work running is confirmed in the card.
+  // One controller for the rail's update button and the account label, so a restart either asks for
+  // and finds work running is confirmed at the button.
   const update = useAppUpdate();
   const [localChat, setLocalChatState] = useState(isLocalChatActive);
   const setLocalChat = (next: boolean) => {
@@ -66,7 +65,6 @@ export function Home({ launch = {} }: { launch?: LaunchRequest } = {}) {
           key={chatScope.current}
           auth={state}
           launch={launchScope.current === null || launchScope.current === chatScope.current ? launchRequest : undefined}
-          updateNotice={<AppUpdateNotice controller={update} contained />}
           onOpenModelServers={() =>
             void navigate({ to: '/settings', search: { section: 'models', setting: 'model-servers' } })
           }
@@ -77,7 +75,7 @@ export function Home({ launch = {} }: { launch?: LaunchRequest } = {}) {
             state?.status === 'signed-in' || state?.reauthRequired ? (
               <SignedInRailAccount state={state} update={update} context={context} />
             ) : (
-              <LocalRailAccount context={context} onSignIn={() => setLocalChat(false)} />
+              <LocalRailAccount context={context} onSignIn={() => setLocalChat(false)} update={update} />
             )
           }
         />
@@ -120,7 +118,6 @@ export function Home({ launch = {} }: { launch?: LaunchRequest } = {}) {
           </Button>
         )}
       </Card>
-      <AppUpdateNotice controller={update} />
     </Box>
   );
 }
