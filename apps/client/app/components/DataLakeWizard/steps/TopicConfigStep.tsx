@@ -117,7 +117,7 @@ export default function TopicConfigStep({ onRetry, onDone }: TopicConfigStepProp
                     >
                       {blocked ? (
                         <Tooltip title={SEARCH_CADENCE_FLOOR_NOTE} placement="right">
-                          <Box component="span" sx={{ display: 'block', width: '100%' }}>
+                          <Box component="span" sx={{ display: 'block', width: '100%', pointerEvents: 'auto' }}>
                             {TOPIC_CADENCE_LABEL[cadence]}
                           </Box>
                         </Tooltip>

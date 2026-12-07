@@ -1471,6 +1471,20 @@ describe('DataLakeResearchPanel', () => {
       expect(screen.getByTestId('datalake-research-schedule-outcome').textContent).toBe('Could not start.');
     });
 
+    it.each([
+      ['run_in_progress', 'another run was in progress. It will be retried in about 15 minutes.'],
+      ['lake_inactive', 'the data lake is not active. It will run again at its next scheduled time.'],
+      ['daily_cap', 'the lake reached its daily run limit. It will be retried in about an hour.'],
+    ] as const)('words the retry for a %s skip', (reason, expected) => {
+      const at = new Date('2026-03-02T00:00:00Z');
+      renderPanel({
+        configs: [config({ cadence: 'daily', lastScheduledOutcome: { outcome: 'skipped', at, reason } })],
+      });
+      expect(screen.getByTestId('datalake-research-schedule-outcome').textContent).toBe(
+        `Last scheduled run was skipped: ${expected}`
+      );
+    });
+
     it('adds no outcome line for a backlog skip or a started run', () => {
       const at = new Date('2026-03-02T00:00:00Z');
       renderPanel({
@@ -2492,6 +2506,16 @@ describe('DataLakeResearchPanel usability copy', () => {
       ).not.toBe('true');
       fireEvent.mouseOver(within(screen.getByTestId('datalake-research-cadence-option-hourly')).getByText('Hourly'));
       expect(await screen.findByText(FLOOR_NOTE)).toBeTruthy();
+    });
+
+    it('lets the floor note receive hover and leaves the schedule unchanged when a disabled label is clicked', () => {
+      openNew();
+      const before = screen.getByTestId('datalake-research-cadence-select').textContent;
+      fireEvent.click(screen.getByTestId('datalake-research-cadence-select'));
+      const label = within(screen.getByTestId('datalake-research-cadence-option-hourly')).getByText('Hourly');
+      expect(getComputedStyle(label).pointerEvents).toBe('auto');
+      fireEvent.click(label);
+      expect(screen.getByTestId('datalake-research-cadence-select').textContent).toBe(before);
     });
 
     it('offers hourly for a feed config', () => {

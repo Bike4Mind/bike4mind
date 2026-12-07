@@ -695,6 +695,13 @@ const configCadence = (config: IDataLakeResearchConfigResponse): ResearchSchedul
 const configReviewBacklogLimit = (config: IDataLakeResearchConfigResponse): number =>
   config.reviewBacklogLimit ?? RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT;
 
+/** Mirrors the retry timing in `nextRunAtFor`; reasons not listed retry in about an hour. */
+const SCHEDULE_SKIP_RETRY: Partial<Record<ResearchScheduleSkipReason, string>> = {
+  run_in_progress: 'It will be retried in about 15 minutes.',
+  lake_inactive: 'It will run again at its next scheduled time.',
+};
+const SCHEDULE_SKIP_RETRY_DEFAULT = 'It will be retried in about an hour.';
+
 /** Why the scheduler skipped a tick, in the manager's terms. No entry for `review_backlog` - the
  *  held line above already covers that reason, and repeating it here would say the same thing twice. */
 const SCHEDULE_SKIP_LABEL: Partial<Record<ResearchScheduleSkipReason, string>> = {
@@ -718,7 +725,7 @@ const scheduleOutcomeMessage = (
   if (outcome.outcome === 'failed') return { text: outcome.error, color: 'danger' };
   if (outcome.outcome === 'skipped' && outcome.reason !== 'review_backlog' && outcome.reason !== 'schedule_paused') {
     return {
-      text: `Last scheduled run was skipped: ${SCHEDULE_SKIP_LABEL[outcome.reason]}. It will be retried in about an hour.`,
+      text: `Last scheduled run was skipped: ${SCHEDULE_SKIP_LABEL[outcome.reason]}. ${SCHEDULE_SKIP_RETRY[outcome.reason] ?? SCHEDULE_SKIP_RETRY_DEFAULT}`,
       color: 'neutral',
     };
   }
@@ -1486,7 +1493,7 @@ export function DataLakeResearchPanel({
                     >
                       {blocked ? (
                         <Tooltip title={SEARCH_CADENCE_FLOOR_NOTE} placement="right">
-                          <Box component="span" sx={{ display: 'block', width: '100%' }}>
+                          <Box component="span" sx={{ display: 'block', width: '100%', pointerEvents: 'auto' }}>
                             {CADENCE_OPTION_LABEL[cadence]}
                           </Box>
                         </Tooltip>

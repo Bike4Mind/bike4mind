@@ -74,6 +74,16 @@ describe('TopicConfigStep', () => {
     expect(screen.getByTestId('topic-cadence-option-every_8_hours').textContent).toBe('Every 8 hours');
   });
 
+  it('lets the floor note receive hover and keeps the schedule when a disabled label is clicked', () => {
+    renderStep();
+    const before = screen.getByTestId('topic-cadence-select').textContent;
+    fireEvent.click(screen.getByTestId('topic-cadence-select'));
+    const label = screen.getByTestId('topic-cadence-option-hourly').querySelector('span') as HTMLElement;
+    expect(getComputedStyle(label).pointerEvents).toBe('auto');
+    fireEvent.click(label);
+    expect(screen.getByTestId('topic-cadence-select').textContent).toBe(before);
+  });
+
   it('keeps the tag prefix under More options', () => {
     renderStep();
     expect(screen.queryByTestId('config-tag-prefix-input')).toBeNull();
