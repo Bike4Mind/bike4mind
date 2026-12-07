@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import {
   parsePublicFile,
+  STRICT_ECOSYSTEM_SCHEMAS,
   type PublicArchive,
+  type PublicEcosystemIndex,
+  type PublicEcosystemProduct,
   type PublicFileKind,
   type PublicIncidentDetail,
   type PublicIncidentsIndex,
@@ -16,7 +19,16 @@ export type PublicFile =
   | { kind: 'incidents'; key: 'incidents.json'; data: PublicIncidentsIndex }
   | { kind: 'incident'; key: string; data: PublicIncidentDetail }
   | { kind: 'archive'; key: string; data: PublicArchive }
-  | { kind: 'uptime'; key: 'uptime.json'; data: PublicUptime };
+  | { kind: 'uptime'; key: 'uptime.json'; data: PublicUptime }
+  | { kind: 'ecosystemIndex'; key: string; data: PublicEcosystemIndex }
+  | { kind: 'ecosystemProduct'; key: string; data: PublicEcosystemProduct };
+
+export type PublishFileKind = PublicFile['kind'];
+export type EcosystemFileKind = Extract<PublishFileKind, 'ecosystemIndex' | 'ecosystemProduct'>;
+
+export function isEcosystemKind(kind: PublishFileKind): kind is EcosystemFileKind {
+  return kind === 'ecosystemIndex' || kind === 'ecosystemProduct';
+}
 
 export const incidentFileKey = (publicId: string): string => `incidents/${publicId}.json`;
 export const archiveFileKey = (year: string | number): string => `archive/${year}.json`;
@@ -56,7 +68,7 @@ export interface StatusPublisher {
 }
 
 export class PublishValidationError extends Error {
-  constructor(readonly kind: PublicFileKind) {
+  constructor(readonly kind: PublishFileKind) {
     super(`public file failed the strict parse: ${kind}`);
     this.name = 'PublishValidationError';
   }
@@ -75,15 +87,25 @@ export interface SerializedPublicFile {
 }
 
 /** Content-addressed kinds hash without `generatedAt`, so an unchanged file keeps its etag. */
-const CONTENT_ADDRESSED: ReadonlySet<PublicFileKind> = new Set(['incident', 'archive']);
+const CONTENT_ADDRESSED: ReadonlySet<PublishFileKind> = new Set(['incident', 'archive']);
 
-export function isContentAddressed(kind: PublicFileKind): boolean {
+export function isContentAddressed(kind: PublishFileKind): boolean {
   return CONTENT_ADDRESSED.has(kind);
+}
+
+function strictParse(file: PublicFile): { ok: true; data: unknown } | { ok: false } {
+  if (isEcosystemKind(file.kind)) {
+    const schema = file.kind === 'ecosystemIndex' ? STRICT_ECOSYSTEM_SCHEMAS.index : STRICT_ECOSYSTEM_SCHEMAS.product;
+    const parsed = schema.safeParse(file.data);
+    return parsed.success ? { ok: true, data: parsed.data } : { ok: false };
+  }
+  const parsed = parsePublicFile(file.kind as PublicFileKind, file.data, 'strict');
+  return parsed.ok ? { ok: true, data: parsed.data } : { ok: false };
 }
 
 /** Re-parses with the strict schema, so a field the projection never meant to emit cannot be written. */
 export function serializePublicFile(file: PublicFile): SerializedPublicFile {
-  const parsed = parsePublicFile(file.kind, file.data, 'strict');
+  const parsed = strictParse(file);
   if (!parsed.ok) throw new PublishValidationError(file.kind);
   const body = JSON.stringify(parsed.data);
   const hashed = isContentAddressed(file.kind)

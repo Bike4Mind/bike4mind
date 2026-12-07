@@ -28,6 +28,7 @@ export const AuditTargetSchema = z.object({
     'space',
     'statusIncident',
     'statusComponent',
+    'statusProduct',
   ]),
   id: z.string(),
   displayName: z.string(),
