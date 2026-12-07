@@ -516,6 +516,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'status.component.published': { category: 'status', severity: 'notice', write: 'strict' },
   'status.component.history_corrected': { category: 'status', severity: 'critical', write: 'strict' },
   'status.snapshot.force_published': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.probes.manual_run': { category: 'status', severity: 'notice', write: 'strict' },
 } as const satisfies Record<string, AdminAuditCatalogueEntry>;
 
 export type AdminAuditAction = keyof typeof ADMIN_AUDIT_CATALOGUE;

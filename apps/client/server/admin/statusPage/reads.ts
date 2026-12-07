@@ -1,4 +1,4 @@
-import { NotFoundError } from '@bike4mind/common';
+import { ConflictError, NotFoundError, TooManyRequestsError } from '@bike4mind/common';
 import {
   StatusComponent,
   StatusIncident,
@@ -12,6 +12,8 @@ import {
 } from '@bike4mind/database';
 import { statusTickMode } from '@bike4mind/server-utils/status/config';
 import { createStatusEnvironment } from '@bike4mind/server-utils/status/environment';
+import { PROBE_LEASE_TTL_MS } from '@bike4mind/server-utils/status/leases';
+import { noopMetricSink } from '@bike4mind/server-utils/status/metrics';
 import { previewPublicSnapshot } from '@bike4mind/server-utils/status/preview';
 import { overridesInForce } from '@bike4mind/server-utils/status/snapshot';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
@@ -106,4 +108,74 @@ export async function publishSnapshotNow(req: StatusRequest) {
     details: { published: result.published, ...(result.published ? {} : { error: result.error }) },
   });
   return result;
+}
+
+const STATUS_PAGE_TARGET = { kind: 'system', id: 'status-page', displayName: 'Status page' } as const;
+// Probes plus the publish wait (up to 10s) and capped rollups must finish inside the 60s web Lambda and origin timeouts.
+const MANUAL_PROBE_BUDGET_MS = 20_000;
+const MANUAL_MAX_ROLLUP_DAYS = 3;
+const BUSY_RETRY_AFTER_SECONDS = Math.ceil(PROBE_LEASE_TTL_MS / 1000);
+
+/**
+ * Runs one manual status tick and waits for it. Only where no cron or worker ticks (statusTickMode manual).
+ * Refusals throw: 409 when the mode or settings rule it out, 429 with `retryAfterSeconds` while a run holds the lease or cools down.
+ */
+export async function runChecksNow(req: StatusRequest) {
+  const refuse = async (reason: string) =>
+    recordAdminActionFromRequest(req, {
+      action: 'status.probes.manual_run',
+      target: STATUS_PAGE_TARGET,
+      summary: 'Tried to run the status checks now',
+      details: { ran: false, reason },
+    });
+
+  if (statusTickMode() === 'scheduled') {
+    await refuse('manual_unavailable');
+    throw new ConflictError('Checks run on a schedule here; a manual run is not available', {
+      reason: 'manual_unavailable',
+    });
+  }
+
+  const { runStatusTick } = await import('@bike4mind/server-utils/status/tick');
+  const result = await runStatusTick(
+    {
+      trigger: 'manual',
+      actorId: String(req.user.id),
+      now: new Date(),
+      probeBudgetMs: MANUAL_PROBE_BUDGET_MS,
+      maxRollupDays: MANUAL_MAX_ROLLUP_DAYS,
+    },
+    { metrics: noopMetricSink, notify: null }
+  );
+
+  if (!result.ran) {
+    await refuse(result.reason);
+    if (result.reason === 'disabled') throw new ConflictError('The status page is disabled', { reason: 'disabled' });
+    if (result.reason === 'manual_unavailable') {
+      throw new ConflictError('Checks run on a schedule here; a manual run is not available', {
+        reason: 'manual_unavailable',
+      });
+    }
+    const retryAfterSeconds = result.retryAfterSeconds ?? BUSY_RETRY_AFTER_SECONDS;
+    throw new TooManyRequestsError(
+      result.reason === 'busy' ? 'A status check run is already in progress' : 'Status checks just ran',
+      { reason: result.reason, retryAfterSeconds }
+    );
+  }
+
+  await recordAdminActionFromRequest(req, {
+    action: 'status.probes.manual_run',
+    target: STATUS_PAGE_TARGET,
+    summary: result.published ? 'Ran the status checks and published the page' : 'Ran the status checks',
+    details: { ran: true, probesRun: result.probesRun, published: result.published },
+  });
+  return {
+    ran: true as const,
+    probesRun: result.probesRun,
+    impairmentCount: result.impairmentCount,
+    published: result.published,
+    publishError: result.publishError ?? null,
+    seq: result.seq,
+    warningCount: result.warnings.length,
+  };
 }
