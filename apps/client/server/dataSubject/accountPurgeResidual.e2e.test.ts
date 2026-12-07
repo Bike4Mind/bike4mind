@@ -207,7 +207,8 @@ async function seedAccount(source: 'self' | 'admin' = 'admin') {
   // Soft-deleted rows still name the person and must go too.
   await insert('Project', { name: 'Trashed project', userId, deletedAt: new Date() });
   await insert('DeepAgentEpisode', { agentId, deletedAt: new Date() });
-  return { userId, email: `erase-${userId}@example.test`, sharedNotebook, teamRows, other: String(other), shared };
+  const email = `erase-${userId}@example.test`;
+  return { userId, email, emails: [email], sharedNotebook, teamRows, other: String(other), shared };
 }
 
 describe('admin erasure against the real data holder registry', () => {
@@ -314,7 +315,7 @@ describe('admin erasure against the real data holder registry', () => {
 });
 
 /** What the registry finds naming a subject once their account is gone, per collection. */
-async function leftNaming(subject: { userId: string; email: string }) {
+async function leftNaming(subject: { userId: string; emails: string[] }) {
   const collections = await new SubjectErasurePlan(subject).collections();
   return collections.map(({ model, deleted, anonymized, retained }) => ({ model, deleted, anonymized, retained }));
 }
