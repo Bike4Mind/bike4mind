@@ -93,6 +93,7 @@ vi.mock('sst', () => ({
     APPLE_TEAM_ID: { value: 'not-configured' },
     APPLE_KEY_ID: { value: 'not-configured' },
     APPLE_PRIVATE_KEY: { value: 'not-configured' },
+    RELAY_TICKET_SIGNING_KEY: { value: 'not-configured' },
     GITHUB_CLIENT_ID: { value: 'test-github-client-id' },
     GITHUB_CLIENT_SECRET: { value: 'test-github-client-secret' },
     GITHUB_LAKE_APP_CLIENT_ID: { value: 'test-github-lake-app-client-id' },
