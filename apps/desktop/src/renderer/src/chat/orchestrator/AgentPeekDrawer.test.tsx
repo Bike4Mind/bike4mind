@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
 import { chatBackedHostBridge } from '../../__fixtures__/chatBackedHostBridge';
 import { act } from 'react';
-import type { ChatModelOption, ChatMessage, ChatQueueEvent, ChatQueuedMessage, ChatToolCall } from '@shared/chat';
+import { LOCAL_HOST_ID } from '@shared/hostBridge';
+import type {
+  AttachmentUploadResult,
+  ChatAttachment,
+  ChatModelOption,
+  ChatMessage,
+  ChatQueueEvent,
+  ChatQueuedMessage,
+  ChatToolCall,
+} from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentPeekDrawer, useSessionMessages } from './AgentPeekDrawer';
 import type { AgentView } from './roster';
@@ -24,6 +33,9 @@ const chat = {
   }),
   getSession: vi.fn(),
   getHeldRelays: vi.fn(),
+  onAttachmentUploadProgress: vi.fn(() => () => undefined),
+  pickAttachments: vi.fn<() => Promise<AttachmentUploadResult>>(),
+  cancelAttachmentUpload: vi.fn(),
   resolveHeldRelay: vi.fn(),
   regenerateReply: vi.fn(),
   sendMessage: vi.fn(),
@@ -65,6 +77,15 @@ const sessionWithMessages = (...messages: Array<Partial<ChatMessage>>) => ({
 });
 
 const input = () => el('orchestrator-peek-reply-input') as HTMLTextAreaElement;
+const attachment: ChatAttachment = {
+  id: 'attachment-1',
+  kind: 'text',
+  name: 'notes.txt',
+  mediaType: 'text/plain',
+  byteSize: 10,
+  sourceBytes: 10,
+};
+const pickFile = () => act(async () => el('orchestrator-peek-attach-btn').click());
 
 const longTask = (): WorkerTask => ({
   version: 1,
@@ -133,6 +154,8 @@ beforeEach(() => {
   chat.respondToApproval.mockResolvedValue(undefined);
   chat.listModels.mockResolvedValue({ models: [] });
   chat.getHeldRelays.mockResolvedValue([]);
+  chat.pickAttachments.mockReset().mockResolvedValue({ attachments: [attachment], rejected: [], failed: [] });
+  chat.cancelAttachmentUpload.mockResolvedValue(undefined);
   chat.resolveHeldRelay.mockResolvedValue(undefined);
   (window as unknown as { b4m: unknown }).b4m = { host: chatBackedHostBridge(), chat };
 });
@@ -352,6 +375,37 @@ describe('AgentPeekDrawer', () => {
     expect(chat.sendMessage).toHaveBeenCalledTimes(1);
   });
 
+  it('uploads a file to the selected agent and sends it without text', async () => {
+    let finishUpload!: (result: AttachmentUploadResult) => void;
+    chat.pickAttachments.mockReturnValueOnce(new Promise(resolve => (finishUpload = resolve)));
+    await renderDrawer(agentFixture('worker-1'));
+    await pickFile();
+    expect(chat.pickAttachments).toHaveBeenCalledWith(LOCAL_HOST_ID, 'worker-1', expect.any(String));
+    expect((el('orchestrator-peek-send-btn') as HTMLButtonElement).disabled).toBe(true);
+    expect((el('orchestrator-peek-attach-btn') as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => finishUpload({ attachments: [attachment], rejected: [], failed: [] }));
+    expect(el('attachment-row').textContent).toContain('notes.txt');
+    await pressEnter();
+    expect(chat.sendMessage).toHaveBeenCalledWith({ sessionId: 'worker-1', text: '', attachments: [attachment] });
+    expect(query('attachment-row')).toBeNull();
+  });
+
+  it('keeps a refused attachment available for retry and scopes it to the selected agent', async () => {
+    chat.sendMessage.mockResolvedValueOnce({ ok: false, error: 'Could not send the attachment' });
+    await renderDrawer(agentFixture('worker-1'));
+    await pickFile();
+    await typeAndSend('Look at these notes');
+    expect(el('orchestrator-peek-error').textContent).toBe('Could not send the attachment');
+    expect(el('attachment-row').textContent).toContain('notes.txt');
+    expect(input().value).toBe('Look at these notes');
+
+    await renderDrawer(agentFixture('worker-2'));
+    expect(query('attachment-row')).toBeNull();
+    await typeAndSend('hello');
+    expect(chat.sendMessage).toHaveBeenLastCalledWith({ sessionId: 'worker-2', text: 'hello' });
+  });
+
   it('shows the queued note, cancels, and sends now with the queued id', async () => {
     chat.sendMessage.mockResolvedValue({
       ok: true,
@@ -411,6 +465,30 @@ describe('AgentPeekDrawer', () => {
     await renderDrawer(agentFixture('a1'));
     await typeAndSend('hello');
     expect(query('orchestrator-peek-queued-note')).toBeNull();
+  });
+
+  it.each([false, true])('restores a returned queued attachment (early return: %s)', async early => {
+    const message = { id: 'q1', sessionId: 'a1', text: 'hello', attachments: [attachment] } as ChatQueuedMessage;
+    const returned = {
+      sessionId: 'a1',
+      queued: [],
+      returned: { messages: [message], reason: 'refused', detail: 'This model could not read the file.' },
+    } satisfies ChatQueueEvent;
+    chat.sendMessage.mockImplementationOnce(async () => {
+      if (early) queueListener?.(returned);
+      return { ok: true, queued: true, message };
+    });
+    await renderDrawer(agentFixture('a1'));
+    await pickFile();
+    await typeAndSend('hello');
+    if (!early) {
+      expect(query('attachment-row')).toBeNull();
+      await act(async () => queueListener?.(returned));
+    }
+    expect(query('orchestrator-peek-queued-note')).toBeNull();
+    expect(el('orchestrator-peek-error').textContent).toBe(returned.returned.detail);
+    expect(el('attachment-row').textContent).toContain('notes.txt');
+    expect(input().value).toBe('hello');
   });
 
   it('shows the error when the send is refused or throws', async () => {

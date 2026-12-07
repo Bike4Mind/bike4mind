@@ -46,7 +46,8 @@ describe('whatsNewJob dispatch', () => {
     expect(h.runReleaseNotesJob).toHaveBeenCalledTimes(1);
     expect(h.runReleaseNotesJob).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'release-notes', releaseTag: 'v1.2.3.4' }),
-      logger
+      logger,
+      expect.objectContaining({ stage: 'test', deadlineAt: expect.any(Number) })
     );
     expect(h.runReleaseNotesJob.mock.calls[0][1]).toBe(logger);
     expect(h.runHighlightsJob).not.toHaveBeenCalled();

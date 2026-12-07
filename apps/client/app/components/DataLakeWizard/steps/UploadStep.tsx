@@ -443,8 +443,8 @@ export default function UploadStep() {
           {progress.errorKind === 'validation' && !isAppendMode && (
             <Alert color="warning" variant="soft" sx={{ maxWidth: 400, textAlign: 'left' }}>
               <Typography level="body-xs">
-                <strong>Common fixes:</strong> The {DATA_LAKE} Name needs at least {MIN_DATA_LAKE_SLUG_LENGTH} letters
-                or numbers, and the Tag Prefix must end with &quot;:&quot; (e.g. &quot;legal:&quot;).
+                <strong>Common fixes:</strong> The {DATA_LAKE} Name needs at least {MIN_DATA_LAKE_SLUG_LENGTH} Latin
+                letters (a-z) or digits, and the Tag Prefix must end with &quot;:&quot; (e.g. &quot;legal:&quot;).
               </Typography>
             </Alert>
           )}

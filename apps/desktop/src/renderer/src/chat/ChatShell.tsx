@@ -1399,8 +1399,11 @@ export function ChatShell({
    * flag is remembered; on a narrower region it folds into the header button and opens as an overlay,
    * which is never left open across conversations, launches or a resize.
    */
+  // A draft's first send shows its prompt before the session exists, but the session controls stay in
+  // their setup posture until the real session takes over the pane.
+  const settingUp = initialCodeSetup || sessionDraft.busy;
   const panelProject =
-    !opening && !initialCodeSetup && conversation.session?.mode === 'code' ? conversation.session.project : undefined;
+    !opening && !settingUp && conversation.session?.mode === 'code' ? conversation.session.project : undefined;
   const panelAvailable = !!panelProject || (!opening && !!loop);
   const orchestratorShown = orchestrating && activeId !== null;
   const panelLayout = sessionPanelLayout(threadRegionWidth, { centeredColumn: !orchestratorShown });
@@ -1417,7 +1420,7 @@ export function ChatShell({
   const bindingErrorHidden =
     !!panelProject && !!conversation.project.error && (!panelShown || panelPrefs.collapsed.has('environment'));
   const showSessionChips =
-    conversation.session?.mode === 'code' && !initialCodeSetup && (!conversation.session.project || bindingErrorHidden);
+    conversation.session?.mode === 'code' && !settingUp && (!conversation.session.project || bindingErrorHidden);
 
   // Agent View's opt-in hidden composer. Any composer focus request (Message, /, a talk action) brings it
   // back; Esc in an empty composer or a session switch tucks it again at the current request count.
@@ -1553,7 +1556,7 @@ export function ChatShell({
       ? hostBlock.reason
         ? 'Read-only until its host is connected'
         : 'This conversation could not be opened'
-      : creatingCode
+      : creatingCode || sessionDraft.busy
         ? 'Starting a session...'
         : mode === 'code'
           ? 'Start a Code session to type here'

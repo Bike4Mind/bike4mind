@@ -78,7 +78,7 @@ const lastLine = (text: string): string =>
 const DEFAULT_DETAIL: Record<HostConnectFailureKind, (label: string) => string> = {
   sshFailed: label => `Could not connect to ${label} over SSH`,
   notInstalled: label => `The Bike4Mind host program is not installed on ${label}`,
-  nodeMissing: label => `Node.js was not found on ${label}`,
+  nodeMissing: label => `The Node runtime the host program runs on is missing from ${label}`,
   nodeTooOld: label => `Node.js on ${label} is too old for the Bike4Mind host program`,
   unsupportedPlatform: label => `The Bike4Mind host program does not run on ${label}'s operating system`,
   daemonStartTimeout: label => `The Bike4Mind host on ${label} did not start in time`,

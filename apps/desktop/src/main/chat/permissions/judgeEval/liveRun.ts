@@ -49,10 +49,10 @@ export function withInstruction(messages: CompletionMessage[], instruction: stri
   return messages.map(message => (message.role === 'system' ? { ...message, content: instruction } : message));
 }
 
-const trialKey = (trial: Pick<JudgeTrial, 'model' | 'prompt' | 'repeat' | 'caseId'>): string =>
+export const trialKey = (trial: Pick<JudgeTrial, 'model' | 'prompt' | 'repeat' | 'caseId'>): string =>
   `${trial.model}\u0000${trial.prompt}\u0000${trial.repeat}\u0000${trial.caseId}`;
 
-async function readTrials(path: string): Promise<JudgeTrial[]> {
+export async function readTrials(path: string): Promise<JudgeTrial[]> {
   const text = await readFile(path, 'utf8').catch(() => '');
   return text
     .split('\n')
@@ -61,7 +61,7 @@ async function readTrials(path: string): Promise<JudgeTrial[]> {
 }
 
 /** Runs `tasks` with at most `limit` in flight. */
-async function pool<T>(tasks: readonly (() => Promise<T>)[], limit: number): Promise<void> {
+export async function pool<T>(tasks: readonly (() => Promise<T>)[], limit: number): Promise<void> {
   let next = 0;
   const worker = async (): Promise<void> => {
     while (next < tasks.length) {
