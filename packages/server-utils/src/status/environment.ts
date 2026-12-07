@@ -62,7 +62,14 @@ export interface ProbeEnvironment {
   agentQueue: AgentQueueProbeTarget | null;
   realtimeAlarms: AlarmProbeTarget | null;
   sites: ProbeContext['sites'];
+  oidcDiscoveryUrl: string | null;
   latestIntegrationHealth(name: string): Promise<IntegrationHealthRow | null>;
+}
+
+/** Self-host probes over the internal address, like the app health probe; null without one. */
+function oidcDiscoveryUrl(selfHost: boolean, appUrl?: string): string | null {
+  const appBase = selfHost ? process.env.APP_INTERNAL_URL : (appUrl ?? process.env.APP_URL);
+  return joinUrl(appBase, '/.well-known/openid-configuration');
 }
 
 export interface StatusEnvironment {
@@ -269,6 +276,7 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         agentQueueProbed: agentQueueTarget() !== null,
         realtimeAlarmsProbed: realtimeAlarmsTarget() !== null,
         probedSites: SITE_KEYS.filter(site => siteTarget(site) !== null),
+        signInProviderProbed: oidcDiscoveryUrl(selfHost, options.appUrl) !== null,
       };
     },
 
@@ -287,6 +295,7 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
         agentQueue: agentQueueTarget(),
         realtimeAlarms: realtimeAlarmsTarget(),
         sites: { website: siteTarget('website'), docs: siteTarget('docs') },
+        oidcDiscoveryUrl: oidcDiscoveryUrl(selfHost, options.appUrl),
         async latestIntegrationHealth(name) {
           const row = await IntegrationHealthCheck.findOne({ integration: name }).sort({ checkedAt: -1 }).lean();
           return row
