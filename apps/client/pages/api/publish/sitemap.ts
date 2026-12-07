@@ -1,6 +1,6 @@
 // GET /api/publish/sitemap, served at /sitemap-published.xml: canonical /p/ URLs of search-listed published artifacts.
 import { listSearchListedPublishedArtifacts } from '@bike4mind/database/models/content/listSearchListedPublishedArtifacts';
-import { buildPublishUrlPath } from '@bike4mind/server-utils/services/publish/paths';
+import { canonicalPublishPath } from '@bike4mind/server-utils/services/publish/paths';
 import { buildPublishedSitemapXml, isCrawlableStage, normalizeOrigin } from '@client/app/seo/crawlPolicy';
 import { CANONICAL_ORIGIN } from '@client/config/general';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -11,8 +11,8 @@ const handler = baseApi({ auth: false }).get(async (_req, res) => {
   const origin = normalizeOrigin(CANONICAL_ORIGIN);
   const entries = origin
     ? (await listSearchListedPublishedArtifacts()).map(a => ({
-        path: buildPublishUrlPath(a.tier, a.scopeId, a.slug),
-        lastmod: a.updatedAt,
+        path: canonicalPublishPath({ ...a, sourceKind: a.source.kind }),
+        lastmod: a.publishedAt,
       }))
     : [];
 

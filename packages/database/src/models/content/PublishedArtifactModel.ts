@@ -328,7 +328,7 @@ PublishedArtifactSchema.index(
 );
 PublishedArtifactSchema.index({ publishedAt: -1 }); // recency
 PublishedArtifactSchema.index(
-  { updatedAt: -1 },
+  { publishedAt: -1, publicId: 1 },
   { partialFilterExpression: { visibility: 'public', discoverable: true, deletedAt: null } }
 ); // search sitemap
 PublishedArtifactSchema.index({ moderationStatus: 1, reportCount: -1 }); // admin moderation queue

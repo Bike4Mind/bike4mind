@@ -50,7 +50,30 @@ describe('GET /api/publish/sitemap', () => {
 
   it('lists canonical /p/ urls with lastmod and cache headers', async () => {
     refs.list.mockResolvedValue([
-      { tier: 'user', scopeId: 'u1', slug: 'hello', updatedAt: new Date('2026-01-02T00:00:00.000Z') },
+      {
+        publicId: 'b1',
+        tier: 'user',
+        scopeId: 'u1',
+        slug: 'hello',
+        source: { kind: 'bundle' },
+        publishedAt: new Date('2026-01-02T00:00:00.000Z'),
+      },
+      {
+        publicId: 'r1',
+        tier: 'user',
+        scopeId: 'u1',
+        slug: 'a-reply',
+        source: { kind: 'reply' },
+        publishedAt: new Date('2026-01-03T00:00:00.000Z'),
+      },
+      {
+        publicId: 'f1',
+        tier: 'user',
+        scopeId: 'u1',
+        slug: 'a-file',
+        source: { kind: 'fabfile' },
+        publishedAt: new Date('2026-01-04T00:00:00.000Z'),
+      },
     ]);
 
     const { status, body, headers } = await get();
@@ -59,6 +82,10 @@ describe('GET /api/publish/sitemap', () => {
     expect(body).toContain(
       '<loc>https://app.example.test/p/u/u1/hello</loc><lastmod>2026-01-02T00:00:00.000Z</lastmod>'
     );
+    expect(body).toContain('<loc>https://app.example.test/p/r/r1</loc><lastmod>2026-01-03T00:00:00.000Z</lastmod>');
+    expect(body).toContain('<loc>https://app.example.test/p/f/f1</loc><lastmod>2026-01-04T00:00:00.000Z</lastmod>');
+    expect(body).not.toContain('/p/u/u1/a-reply');
+    expect(body).not.toContain('/p/u/u1/a-file');
     expect(headers['Content-Type']).toBe('application/xml; charset=utf-8');
     expect(headers['Cache-Control']).toBe('public, max-age=0, s-maxage=900, stale-while-revalidate=300');
   });

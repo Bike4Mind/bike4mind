@@ -44,8 +44,19 @@ describe('listSearchListedPublishedArtifacts', () => {
     const rows = await listSearchListedPublishedArtifacts();
 
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ tier: 'user', scopeId: 'owner1', slug: 'ok' });
-    expect(rows[0].updatedAt).toBeInstanceOf(Date);
+    expect(rows[0]).toMatchObject({ tier: 'user', scopeId: 'owner1', slug: 'ok', source: { kind: 'bundle' } });
+    expect(rows[0].publicId).toMatch(/^pub-/);
+    expect(rows[0].publishedAt).toBeInstanceOf(Date);
+  });
+
+  it('lists replies and files with their publicId and source kind', async () => {
+    await make('reply', { source: { kind: 'reply', sessionId: 's1' } });
+    await make('file', { source: { kind: 'fabfile', fabFileId: 'f1' } });
+
+    const rows = await listSearchListedPublishedArtifacts();
+
+    expect(rows.map(r => r.source.kind).sort()).toEqual(['fabfile', 'reply']);
+    expect(rows.every(r => r.publicId.startsWith('pub-'))).toBe(true);
   });
 
   it('excludes everything that is not search-indexable', async () => {
@@ -62,13 +73,11 @@ describe('listSearchListedPublishedArtifacts', () => {
     expect(await slugs()).toEqual(['ok']);
   });
 
-  it('respects the limit and returns the newest first', async () => {
-    const old = await make('old');
-    const mid = await make('mid');
-    const recent = await make('recent');
-    await PublishedArtifact.collection.updateOne({ _id: old._id }, { $set: { updatedAt: new Date('2026-01-01') } });
-    await PublishedArtifact.collection.updateOne({ _id: mid._id }, { $set: { updatedAt: new Date('2026-02-01') } });
-    await PublishedArtifact.collection.updateOne({ _id: recent._id }, { $set: { updatedAt: new Date('2026-03-01') } });
+  it('respects the limit and returns the newest publish first, ignoring view-driven updatedAt', async () => {
+    await make('old', { publishedAt: new Date('2026-01-01') });
+    await make('mid', { publishedAt: new Date('2026-02-01') });
+    await make('recent', { publishedAt: new Date('2026-03-01') });
+    await PublishedArtifact.updateOne({ slug: 'old' }, { $inc: { viewCount: 1 } });
 
     expect(await slugs()).toEqual(['recent', 'mid', 'old']);
     expect(await slugs(2)).toEqual(['recent', 'mid']);
