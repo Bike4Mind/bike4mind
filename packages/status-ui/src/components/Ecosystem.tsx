@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import {
   ECOSYSTEM_INDEX_FILE,
+  FUTURE_TOLERANCE_MS,
   LenientPublicEcosystemIndexSchema,
   LenientPublicEcosystemProductSchema,
   STATUS_HARD_STALE_AFTER_SECONDS,
@@ -75,7 +76,7 @@ type Freshness = 'fresh' | 'stale' | 'hard_stale';
 function freshnessOf(generatedAt: string, now: number): Freshness {
   const age = now - Date.parse(generatedAt);
   if (!Number.isFinite(age) || age > STATUS_HARD_STALE_AFTER_SECONDS * 1000) return 'hard_stale';
-  return age > STATUS_STALE_AFTER_SECONDS * 1000 ? 'stale' : 'fresh';
+  return age < -FUTURE_TOLERANCE_MS || age > STATUS_STALE_AFTER_SECONDS * 1000 ? 'stale' : 'fresh';
 }
 
 const shownState = (state: DisplayState, freshness: Freshness): DisplayState =>

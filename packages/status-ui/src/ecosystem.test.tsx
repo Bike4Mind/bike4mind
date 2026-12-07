@@ -181,6 +181,34 @@ describe('ecosystem section', () => {
     expect(web.textContent).not.toContain('Operational');
   });
 
+  it.each(
+    (['index', 'product'] as const).flatMap(kind =>
+      [
+        { ageMs: -60_001, stale: true },
+        { ageMs: -60_000, stale: false },
+        { ageMs: 240_000, stale: false },
+        { ageMs: 900_000, stale: true },
+      ].map(boundary => ({ kind, ...boundary }))
+    )
+  )('uses the hub freshness boundaries for the $kind file at age $ageMs ms', async ({ kind, ageMs, stale }) => {
+    const generatedAt = new Date(NOW.getTime() - ageMs).toISOString();
+    await page(
+      withProduct(
+        kind === 'index'
+          ? { 'ecosystem/index.json': { ...ecosystemIndex([ecosystemRow()]), generatedAt } }
+          : { 'ecosystem/products/example-app.json': { ...ecosystemProduct(), generatedAt } }
+      )
+    );
+    if (kind === 'product') await expand();
+    const row = await screen.findByTestId(
+      kind === 'index' ? 'status-ecosystem-product-example-app' : 'status-ecosystem-site-example-app-web'
+    );
+    expect(row.textContent).toContain('Operational');
+    const note = screen.queryByText(/Last known state, as of /);
+    if (stale) expect(note).toBeInTheDocument();
+    else expect(note).toBeNull();
+  });
+
   it('is not shown off the overview route', async () => {
     const fake = fakeSource({ ...withProduct() });
     render(
