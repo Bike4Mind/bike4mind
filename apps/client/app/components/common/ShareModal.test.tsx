@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -27,6 +27,10 @@ const mocks = vi.hoisted(() => ({
   shareData: undefined as { link: string } | undefined,
   cancelInvite: vi.fn(),
   setMemberPermissions: vi.fn(),
+  memberRolePending: false,
+  revokeSharing: vi.fn(),
+  revokeSharingPending: false,
+  revokeSharingOptions: null as { onError?: () => void } | null,
   getSession: vi.fn(),
   confirm: vi.fn(),
   apiPost: vi.fn(),
@@ -48,8 +52,11 @@ vi.mock('@client/app/hooks/data/invites', () => ({
   useBatchShare: () => ({ mutateAsync: mocks.batchShare }),
 }));
 vi.mock('@client/app/hooks/data/user', () => ({
-  useUserRevokeSharing: () => ({ mutate: vi.fn() }),
-  useSetSessionMemberPermissions: () => ({ mutate: mocks.setMemberPermissions, isPending: false }),
+  useUserRevokeSharing: (options: { onError?: () => void }) => {
+    mocks.revokeSharingOptions = options;
+    return { mutate: mocks.revokeSharing, isPending: mocks.revokeSharingPending };
+  },
+  useSetSessionMemberPermissions: () => ({ mutate: mocks.setMemberPermissions, isPending: mocks.memberRolePending }),
   useGetUser: (id: string) => ({ data: mocks.getUser(id), isFetching: false }),
   userQueryKey: (id: string) => ['users', id],
 }));
@@ -111,6 +118,12 @@ const rejectWith = (error: unknown) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.setMemberPermissions.mockReset();
+  mocks.revokeSharing.mockReset();
+  mocks.getSession.mockReset();
+  mocks.memberRolePending = false;
+  mocks.revokeSharingPending = false;
+  mocks.revokeSharingOptions = null;
   mocks.mutateAsync.mockResolvedValue({});
   mocks.apiGet.mockResolvedValue({ data: { policy: null } });
   mocks.getSession.mockRejectedValue(new Error('not stubbed'));
@@ -639,6 +652,24 @@ describe('ShareModal - Email tab', () => {
 
 describe('ShareModal - member roles', () => {
   const linkJoiner = { userId: 'u2', permissions: [Permission.read, Permission.share] };
+  type MemberSnapshot = Pick<ISessionDocument, 'users'>;
+  type RoleCallbacks = { onSuccess: (session: MemberSnapshot) => void };
+
+  const deferMembers = () => {
+    let resolve!: (session: MemberSnapshot) => void;
+    const promise = new Promise<MemberSnapshot>(complete => {
+      resolve = complete;
+    });
+    return { promise, resolve };
+  };
+
+  const chooseEdit = async () => {
+    const user = setupUser();
+    await user.click(screen.getByTestId('share-modal-member-role-select'));
+    await user.click(await screen.findByTestId('share-modal-member-role-edit'));
+  };
+
+  const editedMembers = { users: [{ ...linkJoiner, permissions: [...linkJoiner.permissions, Permission.update] }] };
 
   const renderNotebook = (ownerId = 'u1') =>
     render(
@@ -667,7 +698,9 @@ describe('ShareModal - member roles', () => {
   });
 
   it("grants edit by adding update to the member's permissions", async () => {
-    mocks.setMemberPermissions.mockImplementation((_vars, options) => options.onSuccess());
+    mocks.setMemberPermissions.mockImplementation((_variables: unknown, options: RoleCallbacks) => {
+      options.onSuccess(editedMembers);
+    });
     renderNotebook();
     const user = setupUser();
 
@@ -706,4 +739,179 @@ describe('ShareModal - member roles', () => {
 
     expect(screen.queryByTestId('share-modal-member-role-select')).not.toBeInTheDocument();
   });
+
+  it('keeps the successful role change when the open-time member read arrives later', async () => {
+    const initialRead = deferMembers();
+    mocks.getSession.mockReturnValueOnce(initialRead.promise);
+    mocks.setMemberPermissions.mockImplementation((_variables: unknown, options: RoleCallbacks) => {
+      options.onSuccess(editedMembers);
+    });
+    renderNotebook();
+    await chooseEdit();
+    expect(screen.getByTestId('share-modal-member-role-select')).toHaveTextContent('Can edit');
+
+    await act(async () => initialRead.resolve({ users: [{ ...linkJoiner }] }));
+
+    expect(screen.getByTestId('share-modal-member-role-select')).toHaveTextContent('Can edit');
+  });
+
+  it('applies the role response when a member read replaced the original row while the write was pending', async () => {
+    const initialRead = deferMembers();
+    mocks.getSession.mockReturnValueOnce(initialRead.promise);
+    let finishRole!: RoleCallbacks['onSuccess'];
+    mocks.setMemberPermissions.mockImplementation((_variables: unknown, options: RoleCallbacks) => {
+      finishRole = options.onSuccess;
+    });
+    renderNotebook();
+    await chooseEdit();
+    await act(async () => initialRead.resolve({ users: [{ ...linkJoiner }] }));
+    await act(async () => finishRole(editedMembers));
+
+    expect(screen.getByTestId('share-modal-member-role-select')).toHaveTextContent('Can edit');
+  });
+
+  it('uses the authoritative membership list returned by the role write', async () => {
+    mocks.setMemberPermissions.mockImplementation((_variables: unknown, options: RoleCallbacks) => {
+      options.onSuccess({ users: [...editedMembers.users, { userId: 'u3', permissions: [Permission.read] }] });
+    });
+    renderNotebook();
+    await chooseEdit();
+
+    expect(screen.getAllByTestId('share-modal-member-role-select')).toHaveLength(2);
+    expect(screen.getAllByTestId('share-modal-member-role-select')[0]).toHaveTextContent('Can edit');
+  });
+
+  it('does not apply an old notebook role response to a different open notebook', async () => {
+    const firstRead = deferMembers();
+    const nextRead = deferMembers();
+    mocks.getSession.mockReturnValueOnce(firstRead.promise).mockReturnValueOnce(nextRead.promise);
+    let finishRole!: RoleCallbacks['onSuccess'];
+    mocks.setMemberPermissions.mockImplementation((_variables: unknown, options: RoleCallbacks) => {
+      finishRole = options.onSuccess;
+    });
+    const modal = renderNotebook();
+    await chooseEdit();
+    modal.rerender(
+      <TestWrapper>
+        <ShareDocumentModal
+          id="notebook-2"
+          name="Other notebook"
+          type={InviteType.Session}
+          ownerId="u1"
+          users={[linkJoiner]}
+          open
+          onClose={vi.fn()}
+        />
+      </TestWrapper>
+    );
+    await act(async () => nextRead.resolve({ users: [{ ...linkJoiner }] }));
+    await act(async () => finishRole(editedMembers));
+
+    expect(screen.getByTestId('share-modal-member-role-select')).toHaveTextContent('Can view');
+  });
+
+  it('waits for a successful revocation and does not restore that member from a late open-time read', async () => {
+    const initialRead = deferMembers();
+    mocks.getSession.mockReturnValueOnce(initialRead.promise);
+    renderNotebook();
+    await setupUser().click(screen.getByTestId('share-modal-recipient-revoke-btn'));
+    const confirmation = mocks.confirm.mock.calls.at(-1)?.[0] as { onOk: () => void | Promise<void> };
+    await act(async () => {
+      await confirmation.onOk();
+    });
+    expect(screen.getByTestId('share-modal-recipient-chip')).toBeInTheDocument();
+
+    const completion = mocks.revokeSharing.mock.calls.at(-1)?.[1] as { onSuccess: () => void };
+    await act(async () => completion.onSuccess());
+    expect(screen.queryByTestId('share-modal-recipient-chip')).not.toBeInTheDocument();
+    await act(async () => initialRead.resolve({ users: [{ ...linkJoiner }] }));
+
+    expect(screen.queryByTestId('share-modal-recipient-chip')).not.toBeInTheDocument();
+  });
+
+  it('retains the member and reports the error when revocation fails', async () => {
+    mocks.revokeSharing.mockImplementation(() => {
+      mocks.revokeSharingOptions?.onError?.();
+    });
+    renderNotebook();
+    await setupUser().click(screen.getByTestId('share-modal-recipient-revoke-btn'));
+    const confirmation = mocks.confirm.mock.calls.at(-1)?.[0] as { onOk: () => void | Promise<void> };
+    await act(async () => {
+      await confirmation.onOk();
+    });
+
+    expect(mocks.toast.error).toHaveBeenCalledWith('Failed to revoke user sharing permission');
+    expect(screen.getByTestId('share-modal-recipient-chip')).toBeInTheDocument();
+  });
+
+  it.each(['before', 'after'])('ignores a revocation confirmed %s switching notebooks', async timing => {
+    const firstRead = deferMembers();
+    const nextRead = deferMembers();
+    mocks.getSession.mockReturnValueOnce(firstRead.promise).mockReturnValueOnce(nextRead.promise);
+    const modal = renderNotebook();
+    await setupUser().click(screen.getByTestId('share-modal-recipient-revoke-btn'));
+    const confirmation = mocks.confirm.mock.calls.at(-1)?.[0] as { onOk: () => void };
+    if (timing === 'before') act(() => confirmation.onOk());
+
+    modal.rerender(
+      <TestWrapper>
+        <ShareDocumentModal
+          id="notebook-2"
+          name="Other notebook"
+          type={InviteType.Session}
+          ownerId="u1"
+          users={[linkJoiner]}
+          open
+          onClose={vi.fn()}
+        />
+      </TestWrapper>
+    );
+    await act(async () => nextRead.resolve({ users: [{ ...linkJoiner }] }));
+    if (timing === 'after') act(() => confirmation.onOk());
+    const completion = mocks.revokeSharing.mock.calls.at(-1)?.[1] as { onSuccess: () => void };
+    act(() => completion.onSuccess());
+
+    expect(mocks.revokeSharing).toHaveBeenCalledWith(
+      { type: InviteType.Session, id: 'notebook-1', userId: 'u2' },
+      expect.any(Object)
+    );
+    expect(screen.getByTestId('share-modal-recipient-chip')).toBeInTheDocument();
+  });
+
+  it.each(['role', 'revoke'])('disables both membership controls while a %s change is pending', async pending => {
+    mocks.memberRolePending = pending === 'role';
+    mocks.revokeSharingPending = pending === 'revoke';
+    renderNotebook();
+
+    expect(within(screen.getByTestId('share-modal-member-role-select')).getByRole('combobox')).toBeDisabled();
+    expect(screen.getByTestId('share-modal-recipient-revoke-btn')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('share-modal-recipient-revoke-btn'));
+    expect(mocks.confirm).not.toHaveBeenCalled();
+  });
+
+  it.each([InviteType.Session, InviteType.FabFile])(
+    'serializes %s revocations outside notebook-owner role controls',
+    async type => {
+      mocks.revokeSharingPending = true;
+      render(
+        <TestWrapper>
+          <ShareDocumentModal
+            id="shared-resource"
+            name="Shared resource"
+            type={type}
+            ownerId={type === InviteType.FabFile ? 'u1' : 'someone-else'}
+            users={[linkJoiner]}
+            open
+            onClose={vi.fn()}
+          />
+        </TestWrapper>
+      );
+
+      await setupUser().click(screen.getByText('By Users'));
+      const removeMember = screen.getByTestId('share-modal-recipient-revoke-btn');
+      expect(removeMember).toBeDisabled();
+      fireEvent.click(removeMember);
+      expect(mocks.confirm).not.toHaveBeenCalled();
+    }
+  );
 });

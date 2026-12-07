@@ -55,7 +55,7 @@ import ShareIcon from '@mui/icons-material/Share';
 import EmailIcon from '@mui/icons-material/Email';
 
 import UsernameText, { getUserDisplayLabel, type UserIdentityFields } from './UsernameText';
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import cloneDeep from 'lodash/cloneDeep';
 import { toast } from 'sonner';
 import { brandAlpha } from '../../utils/themes/colors';
@@ -172,6 +172,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
   const [generatedLink, setGeneratedLink] = useState('');
   const [completedShares, setCompletedShares] = useState<number>(0);
   const [sharedUsers, setSharedUsers] = useState<IUserShare[]>(users || []);
+  const sharedUsersVersion = useRef(0);
   const [emailMessage, setEmailMessage] = useState<string>('');
   const { copied, handleCopyToClipboard } = useCopyToClipboard();
   const { currentUser } = useUser();
@@ -208,23 +209,37 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
   // The owner sets each member of a notebook to view or edit; a link join starts at view.
   const canSetMemberRole = !isBulkSharing && !!id && type === InviteType.Session && ownerId === currentUser?.id;
   const setMemberPermissions = useSetSessionMemberPermissions();
+  const revokeUserSharing = useUserRevokeSharing({
+    onSuccess: () => toast.success("Successfully revoked user's sharing permission"),
+    onError: () => toast.error('Failed to revoke user sharing permission'),
+  });
+  const memberMutationPending = setMemberPermissions.isPending || revokeUserSharing.isPending;
   // The users prop comes from the cached notebook list, which misses anyone who joined by link
   // since it loaded; re-read the members so the owner can see and set them.
   useEffect(() => {
-    if (!open || !canSetMemberRole) return;
+    const version = ++sharedUsersVersion.current;
+    // A response belongs to this resource and this open lifetime, even for non-owner sharing.
+    const invalidate = () => {
+      sharedUsersVersion.current++;
+    };
+    if (!open || !canSetMemberRole) return invalidate;
     let active = true;
     getSessionByIdFromServer(id!)
       .then(session => {
-        if (active) setSharedUsers(session.users ?? []);
+        if (active && sharedUsersVersion.current === version) setSharedUsers(session.users ?? []);
       })
       .catch(() => {
         /* Keep the list the notebook arrived with. */
       });
     return () => {
       active = false;
+      invalidate();
     };
-  }, [open, canSetMemberRole, id]);
+  }, [open, canSetMemberRole, id, type]);
   const handleMemberRoleChange = (member: IUserShare, canEdit: boolean) => {
+    if (!canSetMemberRole || memberMutationPending) return;
+    // The open-time read predates this write and must never replace its result.
+    const version = ++sharedUsersVersion.current;
     const held = member.permissions ?? [];
     const permissions = canEdit
       ? [...new Set([...held, Permission.update])]
@@ -232,7 +247,9 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
     setMemberPermissions.mutate(
       { sessionId: id!, userId: String(member.userId), permissions },
       {
-        onSuccess: () => setSharedUsers(prev => prev.map(u => (u === member ? { ...u, permissions } : u))),
+        onSuccess: session => {
+          if (sharedUsersVersion.current === version) setSharedUsers(session.users ?? []);
+        },
         onError: error => toast.error(getErrorMessage(error)),
       }
     );
@@ -263,11 +280,6 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
       onCancel: () => {},
     });
   };
-
-  const revokeUserSharing = useUserRevokeSharing({
-    onSuccess: () => toast.success("Successfully revoked user's sharing permission"),
-    onError: () => toast.error('Failed to revoke user sharing permission'),
-  }).mutate;
 
   // Keep this in-case we revisit permission updating on sharing
   const [permissions] = useState<{ value: Permission[]; error?: string | null }>({
@@ -567,6 +579,8 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
   });
 
   const handleUserDelete = async (userId: string) => {
+    if (memberMutationPending) return;
+    const confirmationVersion = sharedUsersVersion.current;
     // The chip's UsernameText has already fetched this user into the cache.
     const recipientLabel = getUserDisplayLabel(
       queryClient.getQueryData<UserIdentityFields>(userQueryKey(userId)),
@@ -577,13 +591,23 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
       description: recipientLabel
         ? `Are you sure you want to revoke sharing for ${recipientLabel}?`
         : 'Are you sure you want to revoke sharing for this user?',
-      onOk: async () => {
-        await revokeUserSharing({
-          type: type as InviteType.FabFile | InviteType.Session,
-          id: id!,
-          userId,
-        });
-        setSharedUsers((prevUsers: IUserShare[]) => prevUsers.filter((u: IUserShare) => u.userId !== userId));
+      onOk: () => {
+        // Only notebook-owner writes compete with the open-time membership read.
+        // Ignore responses after a resource switch.
+        const version =
+          canSetMemberRole && sharedUsersVersion.current === confirmationVersion
+            ? ++sharedUsersVersion.current
+            : confirmationVersion;
+        revokeUserSharing.mutate(
+          { type: type as InviteType.FabFile | InviteType.Session, id: id!, userId },
+          {
+            onSuccess: () => {
+              if (sharedUsersVersion.current === version) {
+                setSharedUsers(previous => previous.filter(user => String(user.userId) !== userId));
+              }
+            },
+          }
+        );
       },
       onCancel: () => {},
     });
@@ -951,6 +975,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
                         endDecorator={
                           <ChipDelete
                             data-testid="share-modal-recipient-revoke-btn"
+                            disabled={memberMutationPending}
                             onClick={() => handleUserDelete(user.userId as string)}
                           />
                         }
@@ -973,7 +998,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
                         variant="outlined"
                         data-testid="share-modal-member-role-select"
                         value={user.permissions?.includes(Permission.update) ? 'edit' : 'view'}
-                        disabled={setMemberPermissions.isPending}
+                        disabled={memberMutationPending}
                         onChange={(_, value) => value && handleMemberRoleChange(user, value === 'edit')}
                         sx={{ minWidth: 112 }}
                         // Joy's default popup layer sits under the modal.
