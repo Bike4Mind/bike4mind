@@ -1,8 +1,18 @@
-import { AuthStrategy, IAuthProviders, type INetworkMeta } from '@bike4mind/common';
+import {
+  AuthStrategy,
+  IAuthProviders,
+  type INetworkMeta,
+  newSignupGrant,
+  PENDING_FREE_CREDITS_TAG,
+  resolveUserStorageLimit,
+  sanitizeLandingPath,
+} from '@bike4mind/common';
 import {
   User,
   adminSettingsRepository,
   authSessionRepository,
+  grantPackageRepository,
+  subscriberRepository,
   realtimeConnectionRepository,
   registrationInviteRepository,
   type IUserObject,
@@ -50,27 +60,60 @@ export type OAuthUser = IUserObject & {
   signupCreditsGranted?: number;
 };
 
-type ResolvedReferral = NonNullable<Awaited<ReturnType<typeof userService.resolveRegistrationInvite>>>;
-type PreparedOAuthReferral = {
-  resolved: ResolvedReferral;
+type ResolvedOAuthInvite = NonNullable<Awaited<ReturnType<typeof userService.resolveRegistrationInvite>>>;
+type PreparedOAuthInvite = {
+  resolved: ResolvedOAuthInvite;
   claim: NonNullable<Awaited<ReturnType<typeof userService.claimRegistrationInvite>>>;
+  /** Null for a referral invite, whose invitee takes the default signup grant. */
+  grant: userService.ResolvedInviteGrant | null;
 };
 
+/** An invite redeemable by this OAuth signup: a referral, or any invite bound to the verified email. */
+const isRedeemableOnOAuth = (resolved: ResolvedOAuthInvite) => resolved.isReferral || Boolean(resolved.invite.email);
+
 /**
- * The refer-flow invite an OAuth signup carried, checked with the same expiry, single-use and
- * email-binding rules as registerUser. Any other outcome (bad code, admin or unlimited code, read
- * error) signs up uninvited: a code typed alongside a social login must never fail the login.
+ * The invite an OAuth signup carried, checked with the same expiry, single-use and email-binding
+ * rules as registerUser. Any other outcome (bad code, read error) is no invite: a code typed alongside
+ * a social login must never fail the login.
  */
-async function prepareOAuthReferral(code: string, verifiedEmail: string): Promise<PreparedOAuthReferral | null> {
+async function resolveOAuthInvite(code: string, verifiedEmail: string): Promise<ResolvedOAuthInvite | null> {
   try {
-    const resolved = await userService.resolveRegistrationInvite(
+    return await userService.resolveRegistrationInvite(
       code,
       verifiedEmail.toLowerCase().trim(),
       registrationInviteRepository
     );
-    if (!resolved) return null;
-    if (!resolved.isReferral) {
-      Logger.globalInstance.info('[oauth signup] invite code ignored: not a referral invite');
+  } catch (e) {
+    // BadRequestError messages are fixed strings with no user data.
+    const reason = e instanceof BadRequestError ? e.message : 'preparation failed';
+    Logger.globalInstance.info(`[oauth signup] invite code ignored: ${reason}`);
+    return null;
+  }
+}
+
+/**
+ * Sizes the grant (an email-bound invite) and claims the code, in that order, so a refused invite
+ * is never left claimed. Null signs up uninvited.
+ */
+async function prepareOAuthInvite(
+  resolved: ResolvedOAuthInvite,
+  inviteCode: string,
+  verifiedEmail: string
+): Promise<PreparedOAuthInvite | null> {
+  try {
+    if (!isRedeemableOnOAuth(resolved)) {
+      Logger.globalInstance.info('[oauth signup] invite code ignored: not a referral or email-bound invite');
+      return null;
+    }
+    const grant = resolved.isReferral
+      ? null
+      : await userService.resolveInviteGrant(resolved, inviteCode.trim(), verifiedEmail, {
+          grantPackages: grantPackageRepository,
+          subscribers: subscriberRepository,
+          logger: Logger.globalInstance,
+        });
+    if (grant?.refusal) {
+      Logger.globalInstance.info(`[oauth signup] invite code ignored: ${grant.refusal}`);
       return null;
     }
     // No transaction: a crash before the account is created strands the claim (code used, no usedbyId).
@@ -80,12 +123,86 @@ async function prepareOAuthReferral(code: string, verifiedEmail: string): Promis
       Logger.globalInstance.warn('[oauth signup] invite already redeemed; signing up uninvited');
       return null;
     }
-    return { resolved, claim };
+    return { resolved, claim, grant };
   } catch (e) {
-    // BadRequestError messages are fixed strings with no user data.
-    const reason = e instanceof BadRequestError ? e.message : 'preparation failed';
-    Logger.globalInstance.info(`[oauth signup] invite code ignored: ${reason}`);
+    Logger.globalInstance.error('[oauth signup] invite preparation failed; signing up uninvited', { error: e });
     return null;
+  }
+}
+
+/** Gives a package invitee whose package refused the redemption the default signup grant, as a no-code signup gets. */
+async function fallBackToDefaultSignupGrant(
+  user: { _id: unknown; tags?: string[] | null },
+  { grant, resolved }: PreparedOAuthInvite
+): Promise<void> {
+  const inviteTags = new Set(resolved.invite.tags ?? []);
+  const packageOnlyTags = new Set((grant?.packageTags ?? []).filter(tag => !inviteTags.has(tag)));
+  const tags = [...new Set([...(user.tags ?? []).filter(tag => !packageOnlyTags.has(tag)), PENDING_FREE_CREDITS_TAG])];
+  const signupGrant = await newSignupGrant(adminSettingsRepository);
+  const storageLimit = resolveUserStorageLimit({ storageLimitOverride: null }).limitMb;
+  // A landing that came only from the package is dropped with the package; the invite's own survives.
+  const firstLandingPath = sanitizeLandingPath(resolved.invite.landingPath);
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        signupGrant,
+        tags,
+        storageLimitOverride: null,
+        storageLimit,
+        ...(firstLandingPath ? { firstLandingPath } : {}),
+      },
+      $unset: { grantPackageId: 1, pendingCreditGrant: 1, ...(firstLandingPath ? {} : { firstLandingPath: 1 }) },
+    },
+    { runValidators: true }
+  );
+  // The credit release below reads these from the in-memory user, not the row.
+  Object.assign(user, {
+    signupGrant,
+    tags,
+    storageLimitOverride: null,
+    storageLimit,
+    pendingCreditGrant: null,
+    grantPackageId: undefined,
+    firstLandingPath: firstLandingPath ?? undefined,
+  });
+}
+
+/**
+ * Counts the package redemption and closes the invite once the account exists. Runs before the credit
+ * release, which pays from the user's pending grant. A package that refuses (cap reached) leaves the
+ * account on the default grant; a failure to count it does the same and still closes the code.
+ */
+async function settleOAuthInvite(
+  user: Parameters<typeof fallBackToDefaultSignupGrant>[0],
+  newUserId: string,
+  invite: PreparedOAuthInvite
+): Promise<void> {
+  const { resolved, grant } = invite;
+  if (grant?.grantPackage) {
+    let refused = false;
+    try {
+      const reservation = await grantPackageRepository.reserveRedemption(grant.grantPackage.id, newUserId);
+      if (reservation.outcome === 'refused') {
+        // A cap refusal limits the grant, not entry: the invitee keeps the account even on an invite-only instance.
+        Logger.globalInstance.info(
+          `[oauth signup] grant package refused the redemption (${reservation.reason}); default signup grant applies`
+        );
+        refused = true;
+      }
+    } catch (e) {
+      Logger.globalInstance.error('[oauth signup] grant package redemption failed; default signup grant applies', {
+        error: e,
+      });
+      refused = true;
+    }
+    if (refused) await fallBackToDefaultSignupGrant(user, invite);
+  }
+  try {
+    await userService.redeemRegistrationInvite(resolved, newUserId, registrationInviteRepository);
+  } catch (e) {
+    // The code is already closed by the claim; this only loses its usedbyId/history entry.
+    Logger.globalInstance.error('[oauth signup] invite redeem failed', { error: e });
   }
 }
 
@@ -271,13 +388,27 @@ const authenticateUser = async (
       //
       // A provider-verified email on an enabled partner-domain rule may still register
       // (the same bypass the OTC path applies, via the shared helper).
+      //
+      // An invite bound to the provider-verified email also opens the gate: the binding is the
+      // proof the code was issued to this inbox. A bare code, a referral and a mismatch do not.
+      const emailForNewAccount = isProviderEmailVerified(profile) ? email : null;
+      const pendingFreeCredits = SELF_SERVE_STRATEGIES.has(strategy);
+      const resolvedInvite =
+        inviteCode && pendingFreeCredits && emailForNewAccount
+          ? await resolveOAuthInvite(inviteCode, emailForNewAccount)
+          : null;
+      const inviteOpensGate = Boolean(resolvedInvite && !resolvedInvite.isReferral && resolvedInvite.invite.email);
+      let gateNeedsInvite = false;
       if (
         SELF_SERVE_STRATEGIES.has(strategy) &&
         !(await isOpenRegistrationAllowed()) &&
         !(await isPartnerDomainSignupAllowed(email, isProviderEmailVerified(profile)))
       ) {
-        done(null, undefined, { code: 'registration_closed' });
-        return;
+        if (!inviteOpensGate) {
+          done(null, undefined, { code: 'registration_closed' });
+          return;
+        }
+        gateNeedsInvite = true;
       }
       // The same email rules registerUser applies to an email sign-up. A failed list read throws to
       // the catch below, so the gate fails closed as it does there.
@@ -316,22 +447,38 @@ const authenticateUser = async (
       // decideAutoLink), handing this account to whoever created it. SAML's
       // wrapper synthesizes verified:true, so IdP-attested logins still persist
       // their email; sibling OAuth create paths must apply the same gate.
-      const emailForNewAccount = isProviderEmailVerified(profile) ? email : null;
       const baseUsername = deriveOAuthUsername(username, name, emailForNewAccount);
       // The provider-verified email is the proof of ownership registerViaOTC gets from the code,
       // so a self-serve account is created tagged and the flat grant released right away; a
       // failed release leaves the tag for the backfill script. Okta/SAML get no flat grant.
-      const pendingFreeCredits = SELF_SERVE_STRATEGIES.has(strategy);
-      // An invite never opens a closed instance: the gate above ran first. Self-serve only, where
-      // the email was just required to be provider-verified, so the email binding holds.
-      const referral =
-        inviteCode && pendingFreeCredits && emailForNewAccount
-          ? await prepareOAuthReferral(inviteCode, emailForNewAccount)
+      // Self-serve only, where the email was just required to be provider-verified, so the binding holds.
+      const preparedInvite =
+        resolvedInvite && emailForNewAccount && inviteCode
+          ? await prepareOAuthInvite(resolvedInvite, inviteCode, emailForNewAccount)
           : null;
-      const referralInvite = referral
+      if (gateNeedsInvite && !preparedInvite) {
+        // The invite was the only thing admitting this signup, so losing it must not admit it uninvited.
+        done(null, undefined, { code: 'registration_closed' });
+        return;
+      }
+      const referralInvite =
+        preparedInvite && !preparedInvite.grant
+          ? {
+              inviteId: preparedInvite.resolved.invite.id,
+              inviterId: preparedInvite.resolved.invite.userId ?? null,
+            }
+          : undefined;
+      const inviteGrant = preparedInvite?.grant
         ? {
-            inviteId: referral.resolved.invite.id,
-            inviterId: referral.resolved.invite.userId ?? null,
+            tags: preparedInvite.grant.tags,
+            storageLimitOverride: preparedInvite.grant.storageLimitOverride,
+            pendingCreditGrant: preparedInvite.grant.pendingCreditGrant,
+            grantPackageId: preparedInvite.grant.packageGrantsCredits
+              ? (preparedInvite.grant.grantPackage?.id ?? null)
+              : null,
+            takesDefaultGrant: preparedInvite.grant.takesDefaultGrant,
+            pendingFreeCredits: preparedInvite.grant.pendingFreeCredits,
+            landingPath: preparedInvite.grant.landingPath,
           }
         : undefined;
       const signupClientId = await resolveSignupClientId(signupRedirectTo);
@@ -344,23 +491,17 @@ const authenticateUser = async (
           pendingFreeCredits,
           ...(signupNetwork ? { signupMeta: { ...signupNetwork, capturedAt: new Date(), challengeVerified } } : {}),
           ...(referralInvite ? { referralInvite } : {}),
+          ...(inviteGrant ? { inviteGrant } : {}),
           signupClientId,
         });
       } catch (e) {
-        await referral?.claim.release().catch(() => {
+        await preparedInvite?.claim.release().catch(() => {
           Logger.globalInstance.warn('[oauth signup] invite claim release failed; the code may remain claimed');
         });
         throw e;
       }
       const newUserId = String(user._id);
-      if (referral) {
-        try {
-          await userService.redeemRegistrationInvite(referral.resolved, newUserId, registrationInviteRepository);
-        } catch (e) {
-          // The code is already closed by the claim; this only loses its usedbyId/history entry.
-          Logger.globalInstance.error('[oauth signup] invite redeem failed', { error: e });
-        }
-      }
+      if (preparedInvite) await settleOAuthInvite(user, newUserId, preparedInvite);
       let creditsGranted = 0;
       if (pendingFreeCredits) {
         const release = await releaseVerifiedPendingFreeCredits(

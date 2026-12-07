@@ -83,6 +83,55 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('activity insights provider boundary', () => {
+  it('settles an OpenAI dated alias response at the requested frozen price and identity', async () => {
+    const { context, usage, repository } = insightsHarness(ModelBackend.OpenAI, 'gpt-4o-mini');
+    h.openai.mockResolvedValue({
+      model: 'gpt-4o-mini-2024-07-18',
+      choices: [{ message: { content: 'insight' } }],
+      usage: { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 10 } },
+    });
+    expect(
+      await completeActivityInsights('system', 'user', 'test-key', ModelBackend.OpenAI, 'gpt-4o-mini', context)
+    ).toBe('insight');
+    expect(h.openai).toHaveBeenCalledOnce();
+    expect(usage.recordPlatform).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: 'gpt-4o-mini',
+        costUsd: expect.closeTo(0.000131, 10),
+        status: 'ok',
+      })
+    );
+    expect(repository.markUnresolved).not.toHaveBeenCalled();
+    expect(context.onGenerated).toHaveBeenCalledWith('insight');
+  });
+  it.each([
+    ['gpt-4o-mini', 'gpt-4o-2024-07-18'],
+    ['gpt-4o-mini-2024-07-18', 'gpt-4o-mini-2024-07-19'],
+    ['gpt-4o-mini', 'gpt-4o-mini-2024-02-30'],
+    ['gpt-4o-mini', 'gpt-4o-mini-9999-01-01'],
+  ])('keeps contradictory OpenAI identity %s / %s unresolved', async (requested, returned) => {
+    const { context, usage, repository } = insightsHarness(ModelBackend.OpenAI, requested);
+    h.openai.mockResolvedValue({
+      model: returned,
+      choices: [{ message: { content: 'insight' } }],
+      usage: { prompt_tokens: 10, completion_tokens: 2 },
+    });
+    await expect(
+      completeActivityInsights('system', 'user', 'test-key', ModelBackend.OpenAI, requested, context)
+    ).rejects.toMatchObject({ reason: 'provider_usage_unresolved' });
+    expect(repository.markUnresolved).toHaveBeenCalledOnce();
+    expect(usage.recordPlatform).not.toHaveBeenCalled();
+    expect(context.onGenerated).not.toHaveBeenCalled();
+  });
+  it('does not broaden Anthropic response identity to the OpenAI alias contract', () => {
+    expect(() =>
+      activityInsightsUsage(
+        ModelBackend.Anthropic,
+        { model: 'gpt-4o-mini-2024-07-18', usage: { input_tokens: 1, output_tokens: 1 } },
+        'gpt-4o-mini'
+      )
+    ).toThrow('Unexpected provider model');
+  });
   it.each([ModelBackend.OpenAI, ModelBackend.Anthropic, ModelBackend.Bedrock, ModelBackend.Gemini])(
     'settles actual %s usage without credits',
     async provider => {

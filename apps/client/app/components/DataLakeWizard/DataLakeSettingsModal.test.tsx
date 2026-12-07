@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 // The link needs a router context these tests do not mount; lakePage/OpenLakePageLink.test.tsx covers it.
+vi.mock('@client/app/contexts/AdminSettingsContext', () => ({
+  useAdminSettings: () => ({ getSetting: (_key: string, fallback = '') => fallback }),
+}));
 vi.mock('@client/app/components/DataLakeWizard/lakePage/OpenLakePageLink', () => ({
   default: ({ testId }: { testId: string }) => <a data-testid={testId}>Open page</a>,
 }));

@@ -8,11 +8,8 @@ import {
   STATUS_UPTIME_WINDOW_DAYS,
   UPCOMING_MAINTENANCE_DAYS,
   type DisplayState,
-  type OverallImpact,
   type ProjectedSnapshot,
   type ProjectionInput,
-  type PublicStatusJson,
-  type PublicSummary,
   type StatusComponentDoc,
   type StatusComponentRuntime,
   type StatusIncidentDoc,
@@ -36,6 +33,7 @@ import { DUE_TOLERANCE_MS, PROBE_STALE_INTERVALS } from './schedule';
 import type { StatusProbe } from './registry';
 import { toUptimeComponentInput } from './rollup';
 import { shiftDay, utcDayKey } from './uptime';
+import { buildStatusJson } from './statusJson';
 import {
   archiveFileKey,
   incidentFileKey,
@@ -43,6 +41,8 @@ import {
   type PublishBatch,
   type StatusPublisher,
 } from './publish/types';
+
+export { buildStatusJson };
 
 export const PUBLISH_WRITE_DEADLINE_MS = 15_000;
 export const FULL_PUBLISH_INTERVAL_MS = 10 * 60_000;
@@ -272,22 +272,6 @@ export async function loadSnapshotInputs(args: {
   };
 }
 
-const STATUS_JSON_INDICATOR: Record<DisplayState, { indicator: OverallImpact; description: string }> = {
-  operational: { indicator: 'none', description: 'All systems operational' },
-  degraded: { indicator: 'minor', description: 'Degraded performance' },
-  partial_outage: { indicator: 'major', description: 'Partial system outage' },
-  major_outage: { indicator: 'critical', description: 'Major system outage' },
-  unknown: { indicator: 'minor', description: 'Status unknown' },
-};
-
-/** Never reads as none while the overall state is unknown. */
-export function buildStatusJson(summary: PublicSummary, statusPageUrl: string): PublicStatusJson {
-  return {
-    page: { name: summary.page.title, url: statusPageUrl, updated_at: summary.generatedAt },
-    status: { ...STATUS_JSON_INDICATOR[summary.overall.state] },
-  };
-}
-
 const SIZE_KEY = {
   incidents: 'incidents',
   incident: 'incident',
@@ -443,6 +427,18 @@ export function projectionInputFor(
   };
 }
 
+/** The change window opens at the oldest point any publisher still lacks; null when one has never synced. */
+async function oldestSync(storeSince: Date | null, publishers: readonly StatusPublisher[]): Promise<Date | null> {
+  let since = storeSince;
+  for (const publisher of publishers) {
+    if (!publisher.lastSyncedAt || since === null) continue;
+    const synced = await publisher.lastSyncedAt();
+    if (synced === null) return null;
+    if (synced < since) since = synced;
+  }
+  return since;
+}
+
 /**
  * Runs inside the publish lease. Every publisher is attempted in order and the first failure is
  * rethrown after all ran; probesAsOf is read from the run state, never written here.
@@ -463,7 +459,7 @@ export async function publishSnapshotInLease(
   const stored = await StatusSnapshot.findOne({ key: 'incidents.json' })
     .select('generatedAt')
     .lean<{ generatedAt: Date }>();
-  const since = stored?.generatedAt ?? null;
+  const since = await oldestSync(stored?.generatedAt ?? null, runtime.publishers);
   const summaryIncidents = options.full || since === null ? [] : await loadSummaryIncidents(now);
   const build = async (fullRun: boolean, rewriteIds: readonly string[] = []) => {
     const inputs = await loadSnapshotInputs({

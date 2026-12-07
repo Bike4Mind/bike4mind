@@ -115,7 +115,12 @@
     // mcpRegistryEntry.test.ts checks the published registry entry at the repo root.
     "@bike4mind/cli#test": {
       "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", ".turbo/test-context", "$TURBO_ROOT$/mcp-registry/**", "$TURBO_ROOT$/b4m-core/*/src/**"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        ".turbo/test-context",
+        "$TURBO_ROOT$/mcp-registry/**",
+        "$TURBO_ROOT$/b4m-core/*/src/**"
+      ]
     },
     // The hook tests run the CLI's bin/hearth-hook.mjs, which is outside cli's build inputs.
     "@bike4mind/hearth#test": {
@@ -156,9 +161,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         ".turbo/test-context",
-        "$TURBO_ROOT$/b4m-core/services/src/billing/platformAccounting.ts",
-        "$TURBO_ROOT$/b4m-core/services/src/billing/priceCompletionUsage.ts",
-        "$TURBO_ROOT$/packages/server-utils/src/auth/ability.ts",
+        "$TURBO_ROOT$/b4m-core/services/src/**",
+        "$TURBO_ROOT$/packages/server-utils/src/**",
         "$TURBO_ROOT$/packages/scripts/migrate/migrations/20260921241039_ensure-admin-ai-attempt-retention.ts"
       ]
     },
@@ -279,9 +283,9 @@
         "!../../packages/server-utils/.turbo/**"
       ]
     },
-    // @bike4mind/server-utils is source-only (no build script), so ^build is not relied on to hash
-    // its source: an edit there must not replay a cached client result. The package is listed as an
-    // input explicitly instead - the workers entries above carry the same glob. Package-specific
+    // @bike4mind/server-utils and @bike4mind/status-ui are source-only (no build script), so ^build is
+    // not relied on to hash their source: an edit there must not replay a cached client result. The
+    // packages are listed as inputs explicitly instead - the workers entries above carry the same glob. Package-specific
     // config REPLACES the generic entry, so dependsOn is repeated here.
     "@bike4mind/client#typecheck:tsc": {
       "dependsOn": ["codegen", "^build"],
@@ -289,7 +293,10 @@
         "$TURBO_DEFAULT$",
         "../../packages/server-utils/**",
         "!../../packages/server-utils/node_modules/**",
-        "!../../packages/server-utils/.turbo/**"
+        "!../../packages/server-utils/.turbo/**",
+        "../../packages/status-ui/**",
+        "!../../packages/status-ui/node_modules/**",
+        "!../../packages/status-ui/.turbo/**"
       ]
     },
     "@bike4mind/client#typecheck": {
@@ -298,7 +305,10 @@
         "$TURBO_DEFAULT$",
         "../../packages/server-utils/**",
         "!../../packages/server-utils/node_modules/**",
-        "!../../packages/server-utils/.turbo/**"
+        "!../../packages/server-utils/.turbo/**",
+        "../../packages/status-ui/**",
+        "!../../packages/status-ui/node_modules/**",
+        "!../../packages/status-ui/.turbo/**"
       ]
     },
     // Keyed on its own files plus the outside files its unit and integration suites read. Tests
@@ -314,6 +324,9 @@
         "../../packages/server-utils/**",
         "!../../packages/server-utils/node_modules/**",
         "!../../packages/server-utils/.turbo/**",
+        "../../packages/status-ui/**",
+        "!../../packages/status-ui/node_modules/**",
+        "!../../packages/status-ui/.turbo/**",
         "$TURBO_ROOT$/sst.config.ts",
         "$TURBO_ROOT$/infra/**",
         "$TURBO_ROOT$/packages/premium/*/package.json",
@@ -330,6 +343,7 @@
         "$TURBO_ROOT$/b4m-core/services/src/**",
         "$TURBO_ROOT$/scripts/unmetered-provider-call-allowlist.txt",
         "$TURBO_ROOT$/scripts/unmetered-llm-route-allowlist.txt",
+        "$TURBO_ROOT$/patches/next@*.patch",
         "$TURBO_ROOT$/catalog/model-hub/**"
       ]
     },
@@ -344,6 +358,9 @@
         "../../packages/server-utils/**",
         "!../../packages/server-utils/node_modules/**",
         "!../../packages/server-utils/.turbo/**",
+        "../../packages/status-ui/**",
+        "!../../packages/status-ui/node_modules/**",
+        "!../../packages/status-ui/.turbo/**",
         "$TURBO_ROOT$/sst.config.ts",
         "$TURBO_ROOT$/infra/**",
         "$TURBO_ROOT$/packages/premium/*/package.json",
@@ -360,6 +377,7 @@
         "$TURBO_ROOT$/b4m-core/services/src/**",
         "$TURBO_ROOT$/scripts/unmetered-provider-call-allowlist.txt",
         "$TURBO_ROOT$/scripts/unmetered-llm-route-allowlist.txt",
+        "$TURBO_ROOT$/patches/next@*.patch",
         "$TURBO_ROOT$/catalog/model-hub/**"
       ]
     },

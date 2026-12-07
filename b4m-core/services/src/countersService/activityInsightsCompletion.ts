@@ -13,6 +13,7 @@ import {
 } from '@bike4mind/common';
 import {
   decodeOpenAiUsageObservation,
+  matchesOpenAIResponseModel,
   splitCacheInclusiveInput,
   type ICompletionBackend,
 } from '@bike4mind/llm-adapters';
@@ -46,8 +47,9 @@ function optionalCount(value: unknown): number {
 
 export function activityInsightsUsage(provider: ModelBackend, envelope: unknown, model: string): CompletionInfo {
   const response = record(envelope);
-  const requiresModel = provider === ModelBackend.OpenAI || provider === ModelBackend.Anthropic;
-  if ((requiresModel || response.model !== undefined) && response.model !== model)
+  if (provider === ModelBackend.OpenAI) {
+    if (!matchesOpenAIResponseModel(model, response.model)) throw new Error('Unexpected provider model');
+  } else if ((provider === ModelBackend.Anthropic || response.model !== undefined) && response.model !== model)
     throw new Error('Unexpected provider model');
   if (provider === ModelBackend.Gemini && response.modelVersion !== undefined && response.modelVersion !== model)
     throw new Error('Unexpected provider model version');

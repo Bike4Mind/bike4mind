@@ -21,6 +21,13 @@ import * as sharingService from '@bike4mind/services/sharingService';
 import { isFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 
+/** The minter's display name for "<name> invited you"; null when the invite predates `inviterId`. */
+export async function inviterNameOf(invite: Pick<IInviteDocument, 'inviterId'>): Promise<string | null> {
+  if (!invite.inviterId || !isValidObjectId(invite.inviterId)) return null;
+  const user = await User.findById(invite.inviterId, { name: 1, username: 1 }).lean();
+  return user?.name || user?.username || null;
+}
+
 export const getInviteDetails = async (invite: IInviteDocument, includeUser?: boolean) => {
   const inviteWithDetails = invite;
   let name: string | undefined = '';

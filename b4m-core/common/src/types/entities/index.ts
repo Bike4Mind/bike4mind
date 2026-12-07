@@ -115,6 +115,7 @@ export * from './SystemPromptTypes';
 export * from './DataLakeTypes';
 export * from './DataLakeAccessGrantTypes';
 export * from './DataLakeOwnershipOfferTypes';
+export * from './DataLakeGrantOfferTypes';
 export * from './LakeAccessEventTypes';
 export * from './LakeConfigChangeEventTypes';
 export * from './LakeConfigSnapshotTypes';

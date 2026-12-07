@@ -33,6 +33,8 @@ const SUPPORT_READ_CONSTANTS = new Set([
   'SETTINGS_PAGE_READ',
   'CREDITS_PAGE_READ',
   'MODERATION_PAGE_READ',
+  'ANALYTICS_PAGE_READ',
+  'CREDITS_ANALYTICS_READ',
   'STATUS_PAGE_READ',
 ]);
 // ADMIN_USERS_BULK_ROUTE_PERMISSIONS is the union of the bulk action permissions and holds no support:read.

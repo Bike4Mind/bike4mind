@@ -12,7 +12,9 @@ import {
   UsageEvent,
   usageEventRepository,
 } from '@bike4mind/database';
-import { ChatModels, ModelBackend } from '@bike4mind/common';
+import { ChatModels, ModelBackend, ACTIVITY_INSIGHTS_DELETED_SUBJECT_ID } from '@bike4mind/common';
+import { DELETED_USER_ID } from '@bike4mind/server-utils/dataSubject/placeholder';
+import { generateDailyReport } from '../../../../b4m-core/services/src/countersService/generateReport';
 import { createPlatformProviderCallId } from '@bike4mind/services';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
 
@@ -1009,5 +1011,183 @@ describe('subject-aware activity report retention', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+function counterReportRow(userId: string, counterName: string, datetime: string) {
+  return {
+    userId,
+    userName: userId,
+    userLevel: 'free',
+    counterName,
+    counterValue: 1,
+    datetime: new Date(datetime),
+  };
+}
+
+async function actualCounterReport() {
+  const people = await personalReport();
+  // personalReport installs fake metrics; these regressions must use the real repository/facet/union.
+  h.report.mockImplementation(generateDailyReport);
+  h.provider.mockResolvedValue({
+    model: model.id,
+    choices: [{ message: { content: 'counter insights' } }],
+    usage: { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 10 } },
+  });
+  return people;
+}
+
+describe('real counter provenance and OpenAI response identity', () => {
+  it('reports daily service counters without admitting service principals or the deleted placeholder', async () => {
+    const { alice } = await actualCounterReport();
+    await CounterLog.insertMany([
+      counterReportRow(alice, 'Person activity', '2026-12-02T12:00:00Z'),
+      counterReportRow('fleet-usage-export', 'Fleet export', '2026-12-02T12:00:00Z'),
+      counterReportRow(DELETED_USER_ID, 'Deleted activity', '2026-12-02T12:00:00Z'),
+    ]);
+    expect(ACTIVITY_INSIGHTS_DELETED_SUBJECT_ID).toBe(DELETED_USER_ID);
+
+    await run();
+    await run();
+
+    expect(h.report).toHaveBeenCalledOnce();
+    expect(h.report).toHaveBeenCalledWith(
+      { date: '2026-12-02' },
+      expect.objectContaining({ db: { counterLogs: counterLogRepository } })
+    );
+    expect(h.formatDaily).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        metrics: expect.objectContaining({
+          'Fleet export': expect.objectContaining({ weeklyTotal: 1 }),
+          'Deleted activity': expect.objectContaining({ weeklyTotal: 1 }),
+        }),
+        logs: expect.arrayContaining([
+          expect.objectContaining({ userId: 'fleet-usage-export', totalValue: 1 }),
+          expect.objectContaining({ userId: DELETED_USER_ID, totalValue: 1 }),
+        ]),
+      })
+    );
+    expect(await activityInsightsReportRepository.read(key())).toMatchObject({
+      state: 'completed',
+      subjectsBound: true,
+      subjectIds: [alice],
+    });
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.slack).toHaveBeenCalledOnce();
+    expect(await UsageEvent.countDocuments()).toBe(1);
+  });
+
+  it('binds real weekly comparison subjects while preserving non-person comparison metrics', async () => {
+    const { alice, bob } = await actualCounterReport();
+    await CounterLog.insertMany([
+      counterReportRow(alice, 'Person activity', '2026-12-02T12:00:00Z'),
+      counterReportRow(bob, 'Comparison person', '2026-11-24T12:00:00Z'),
+      counterReportRow('fleet-usage-export', 'Fleet comparison', '2026-11-24T12:00:00Z'),
+    ]);
+    const weeklyEvent = {
+      reportType: 'weekly' as const,
+      eventId: 'real-weekly-counter-provenance',
+      scheduledAt: '2026-12-07T05:00:00Z',
+    };
+    const weeklyAccounting = createActivityInsightsAccounting(
+      {
+        executionId: weeklyEvent.eventId,
+        reportType: 'weekly',
+        startDate: '2026-11-30',
+        endDate: '2026-12-06',
+      },
+      runtime()
+    );
+    const weeklyKey = `activity-insights-run:${weeklyAccounting.attribution.executionId}`;
+
+    await handler(weeklyEvent, context);
+    await handler(weeklyEvent, context);
+
+    expect(h.report).toHaveBeenCalledOnce();
+    expect(h.report).toHaveBeenCalledWith(
+      { date: '2026-11-30', startDate: '2026-11-30', endDate: '2026-12-06' },
+      expect.objectContaining({ db: { counterLogs: counterLogRepository } })
+    );
+    expect(h.formatWeekly).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        weekStart: '2026-11-30',
+        weekEnd: '2026-12-06',
+        metrics: expect.objectContaining({
+          'Fleet comparison': expect.objectContaining({ weeklyTotal: 0, lastWeekTotal: 1, monthlyTotal: 1 }),
+          'Comparison person': expect.objectContaining({ weeklyTotal: 0, lastWeekTotal: 1 }),
+        }),
+      })
+    );
+    expect(await activityInsightsReportRepository.read(weeklyKey)).toMatchObject({
+      state: 'completed',
+      subjectsBound: true,
+      subjectIds: [alice, bob].sort(),
+    });
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.slack).toHaveBeenCalledOnce();
+    expect(await UsageEvent.countDocuments()).toBe(1);
+  });
+
+  it.each(['2026-12-02T12:00:00Z', '2026-11-25T12:00:00Z'])(
+    'keeps a missing real person from %s subject to fail-closed admission',
+    async datetime => {
+      await actualCounterReport();
+      const missingPerson = new mongoose.Types.ObjectId().toString();
+      await CounterLog.create(counterReportRow(missingPerson, 'Missing person activity', datetime));
+      expect(await User.findById(missingPerson).lean()).toBeNull();
+
+      await expect(run()).rejects.toMatchObject({ reason: 'report_subject_unavailable' });
+
+      expect(h.report).toHaveBeenCalledOnce();
+      expect(h.model).not.toHaveBeenCalled();
+      expect(h.provider).not.toHaveBeenCalled();
+      expect(h.slack).not.toHaveBeenCalled();
+      expect(await UsageEvent.countDocuments()).toBe(0);
+      expect(await PlatformAttempt.countDocuments()).toBe(0);
+    }
+  );
+
+  it('settles an alias response at the frozen requested identity and never repurchases on replay', async () => {
+    const { alice } = await actualCounterReport();
+    await CounterLog.create(counterReportRow(alice, 'Person activity', '2026-12-02T12:00:00Z'));
+    h.model.mockResolvedValue({ modelInfo: { ...structuredClone(model), id: 'gpt-4o-mini' } });
+    h.provider.mockResolvedValue({
+      model: 'gpt-4o-mini-2024-07-18',
+      choices: [{ message: { content: 'alias counter insights' } }],
+      usage: { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 10 } },
+    });
+
+    await run();
+    expect(h.provider).toHaveBeenCalledWith(
+      expect.objectContaining({ model: 'gpt-4o-mini' }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+    expect(await UsageEvent.findOne().lean()).toMatchObject({
+      model: 'gpt-4o-mini',
+      provider: ModelBackend.OpenAI,
+      status: 'ok',
+      providerInputTokens: 90,
+      providerOutputTokens: 20,
+      cachedInputTokens: 10,
+      costUsd: expect.closeTo(0.000131, 10),
+      creditsCharged: 0,
+    });
+    expect(await PlatformAttempt.findOne().lean()).toMatchObject({ state: 'recorded' });
+    expect(await activityInsightsReportRepository.read(key())).toMatchObject({
+      state: 'completed',
+      subjectsBound: true,
+      subjectIds: [alice],
+      result: { hasInsights: true, hadProviderCall: true },
+    });
+    h.model.mockRejectedValue(new Error('completed redelivery must not read changed model configuration'));
+    await run();
+    expect(h.model).toHaveBeenCalledOnce();
+    expect(h.report).toHaveBeenCalledOnce();
+    expect(h.provider).toHaveBeenCalledOnce();
+    expect(h.slack).toHaveBeenCalledOnce();
+    expect(await UsageEvent.countDocuments()).toBe(1);
+    expect(await PlatformAttempt.countDocuments()).toBe(1);
   });
 });

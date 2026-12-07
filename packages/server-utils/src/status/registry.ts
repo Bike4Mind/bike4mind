@@ -59,6 +59,47 @@ export type MailProbeTarget =
   | { kind: 'smtp'; verify: (signal?: AbortSignal) => Promise<void> }
   | { kind: 'ses'; account: (signal?: AbortSignal) => Promise<SesAccountState> };
 
+/** Finished generation jobs in a window; failures are the platform's, never the requester's. */
+export interface GenerationJobCounts {
+  succeeded: number;
+  failed: number;
+  /** How many different requesters the failures came from; never who. */
+  failedUsers: number;
+}
+
+/** Lists one prefix of the files bucket; reads no object. */
+export interface FilesProbeTarget {
+  list: (signal?: AbortSignal) => Promise<void>;
+}
+
+export interface AgentQueueDepth {
+  /** Messages waiting for a consumer; null when the queue did not report it. */
+  waiting: number | null;
+}
+
+export interface AgentQueueProbeTarget {
+  depth: (signal?: AbortSignal) => Promise<AgentQueueDepth>;
+}
+
+export interface AlarmStateRow {
+  /** OK, ALARM or INSUFFICIENT_DATA. */
+  state: string;
+}
+
+export interface AlarmProbeTarget {
+  /** One row per configured alarm that exists. */
+  states: (signal?: AbortSignal) => Promise<AlarmStateRow[]>;
+}
+
+export const SITE_KEYS = ['website', 'docs'] as const;
+export type SiteKey = (typeof SITE_KEYS)[number];
+
+/** A public site page and the text it must contain. */
+export interface SiteProbeTarget {
+  url: string;
+  marker: string;
+}
+
 /** Everything a probe needs from its environment; the tick fills it. */
 export interface ProbeContext {
   /** Aborts a hung probe; every fetch receives it. */
@@ -79,6 +120,11 @@ export interface ProbeContext {
   };
   external: ExternalCheckFile | null;
   mail: MailProbeTarget | null;
+  generationJobs: { counts: (windowMs: number, nowMs: number) => Promise<GenerationJobCounts> } | null;
+  files: FilesProbeTarget | null;
+  agentQueue: AgentQueueProbeTarget | null;
+  realtimeAlarms: AlarmProbeTarget | null;
+  sites: Readonly<Record<SiteKey, SiteProbeTarget | null>>;
 }
 
 export interface StatusProbe<R extends ProbeResult = ProbeResult> {
@@ -105,6 +151,14 @@ export interface DeriveContext {
   notificationsConfigured: boolean;
   /** The mail probe will run, so the rows it feeds are probed. */
   mailProbed: boolean;
+  /** The stage handed the tick a files bucket to list. */
+  filesProbed: boolean;
+  /** The stage handed the tick the agent continuation queue. */
+  agentQueueProbed: boolean;
+  /** The stage handed the tick realtime alarms to read. */
+  realtimeAlarmsProbed: boolean;
+  /** Sites with both an address and a marker configured; each gets a probed row. */
+  probedSites: readonly SiteKey[];
 }
 
 export type StatusComponentDefinition = Omit<StatusComponentDoc, 'createdAt' | 'updatedAt' | 'retiredAt'>;
@@ -265,6 +319,11 @@ const CORE_PROBE_NAMESPACES = [
   'external.',
   'mail.',
   'oauth.',
+  'jobs.',
+  'storage.',
+  'queue.',
+  'alarm.',
+  'site.',
 ];
 
 export function validateContributedProbe(probe: StatusProbe, ownComponentKeys: ReadonlySet<string>): string | null {

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { ActivityInsightsReceipt, ACTIVITY_INSIGHTS_MAX_SUBJECTS } from '../types/entities/ActivityInsightsReportTypes';
+import {
+  ActivityInsightsReceipt,
+  ACTIVITY_INSIGHTS_MAX_SUBJECTS,
+  isActivityInsightsPersonId,
+} from '../types/entities/ActivityInsightsReportTypes';
 const base = {
   reportId: 'a'.repeat(24),
   ownerToken: 'owner',
@@ -32,5 +36,27 @@ describe('protected activity report receipt contract', () => {
     expect(() =>
       ActivityInsightsReceipt.parse({ ...base, subjectIds: Array(ACTIVITY_INSIGHTS_MAX_SUBJECTS + 1).fill('subject') })
     ).toThrow();
+  });
+});
+
+describe('activity report person identity boundary', () => {
+  it.each(['a'.repeat(24), 'A'.repeat(24), '0123456789abcdefABCDEF12'])('accepts real-form person ID %s', id => {
+    expect(isActivityInsightsPersonId(id)).toBe(true);
+  });
+  it.each([
+    undefined,
+    null,
+    42,
+    {},
+    [],
+    '',
+    'fleet-usage-export',
+    'SYSTEM',
+    '0'.repeat(24),
+    'a'.repeat(23),
+    'g'.repeat(24),
+    ' ' + 'a'.repeat(24),
+  ])('rejects non-person/placeholder %#', id => {
+    expect(isActivityInsightsPersonId(id)).toBe(false);
   });
 });

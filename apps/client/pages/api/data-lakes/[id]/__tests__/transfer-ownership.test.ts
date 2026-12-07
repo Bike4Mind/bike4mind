@@ -67,6 +67,7 @@ vi.mock('@bike4mind/database', () => ({
     findAll: vi.fn().mockResolvedValue([]),
   },
   dataLakeAccessGrantRepository: { listByLake: vi.fn().mockResolvedValue([]), upsertGrant: vi.fn() },
+  dataLakeGrantOfferRepository: {},
   dataLakeOwnershipOfferRepository: {},
   // The notifier looks the addressee + lake name up here.
   userRepository: { findById: vi.fn().mockResolvedValue({ id: 'recipient', email: 'recipient@example.com' }) },

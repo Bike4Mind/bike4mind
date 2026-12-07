@@ -10,7 +10,7 @@ import {
   parseProviderCredentialMode,
 } from '@bike4mind/llm-adapters';
 import { adminSettingsRepository, apiKeyRepository } from '@bike4mind/database';
-import { apiKeyService, PlatformCompletionMeter } from '@bike4mind/services';
+import { apiKeyService, PlatformCompletionMeter, isAuditedProviderRoute } from '@bike4mind/services';
 import { Logger } from '@bike4mind/observability';
 import { z } from 'zod';
 import { IChatHistoryItemDocument, PromptIntent } from '@bike4mind/common';
@@ -212,15 +212,8 @@ export const resolveImagePrompt = async (args: {
       },
       logger,
     });
-    const directProvider = operationsModelInfo.backend === 'openai' || operationsModelInfo.backend === 'anthropic';
-    const supportedFamily =
-      !operationsModelInfo.adapterFamily ||
-      (operationsModelInfo.backend === 'openai' &&
-        ['openai-chat', 'openai-responses'].includes(operationsModelInfo.adapterFamily)) ||
-      (operationsModelInfo.backend === 'anthropic' && operationsModelInfo.adapterFamily === 'anthropic-messages');
     if (
-      !directProvider ||
-      !supportedFamily ||
+      !isAuditedProviderRoute(operationsModelInfo) ||
       federatedSharedKeyProviders(apiKeyTable)?.[operationsModelInfo.backend as 'openai' | 'anthropic']
     ) {
       logger.warn(

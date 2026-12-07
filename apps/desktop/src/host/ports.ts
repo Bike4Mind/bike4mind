@@ -28,6 +28,8 @@ export type HostEventSink = {
   queueChanged(event: ChatQueueEvent): void;
   taskDecisions(decisions: PendingTaskDecision[]): void;
   loopChanged(sessionId: string, state: LoopState | null): void;
+  /** The local history index changed; a sink that has no window to tell leaves it out. */
+  historyChanged?(): void;
 };
 
 /**

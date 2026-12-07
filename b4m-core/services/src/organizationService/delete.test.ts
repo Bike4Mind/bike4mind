@@ -51,6 +51,7 @@ describe('organizationService - delete', () => {
       update: vi.fn(async (input: { id: string }) => ({ id: input.id })),
       touchIfStable: vi.fn().mockResolvedValue(true),
     },
+    grantOffers: { findPendingFor: vi.fn().mockResolvedValue(null), resolve: vi.fn().mockResolvedValue(undefined) },
     dataLakeAccessGrants: {
       listByPrincipal: vi.fn(),
       listActiveByLakes: vi.fn(async (ids: string[], opts?: { activeAsOf?: Date }) =>

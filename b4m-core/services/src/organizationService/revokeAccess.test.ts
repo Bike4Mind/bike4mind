@@ -94,6 +94,7 @@ describe('organizationService - revokeAccess', () => {
           upsertGrant: vi.fn().mockResolvedValue(undefined),
         },
         lakeConfigChangeEvents: { record: vi.fn().mockResolvedValue(undefined) },
+        grantOffers: { findPendingFor: vi.fn().mockResolvedValue(null), resolve: vi.fn().mockResolvedValue(undefined) },
       },
     };
   });

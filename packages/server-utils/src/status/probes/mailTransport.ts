@@ -1,7 +1,7 @@
 import { GetAccountCommand, SESv2Client } from '@aws-sdk/client-sesv2';
 import { SmtpTransport, type SmtpTransportOptions } from '../../utils/mailer/smtpTransport';
 import type { MailProbeTarget, ProbeResult, SesAccountState, StatusProbe } from '../registry';
-import { networkErrorClass } from './shared';
+import { isAccessDenied, networkErrorClass } from './shared';
 
 export const MAIL_DEGRADED_LATENCY_MS = 5_000;
 /** Under the tick's own per-probe timeout, so no socket outlives the probe. */
@@ -55,11 +55,6 @@ function smtpFailure(error: unknown, aborted: boolean): Failure {
   if (code === 'EAUTH') return { errorClass: 'smtp_auth', errorDetail: 'The mail server rejected the credentials' };
   if (code === 'ETLS') return { errorClass: 'smtp_tls', errorDetail: 'The mail server did not complete TLS' };
   return { errorClass: 'smtp_connection', errorDetail: 'The mail server could not be reached' };
-}
-
-function isAccessDenied(error: unknown): boolean {
-  const { name, $metadata } = (error ?? {}) as { name?: unknown; $metadata?: { httpStatusCode?: number } };
-  return name === 'AccessDeniedException' || $metadata?.httpStatusCode === 403;
 }
 
 function sesOutcome(account: SesAccountState): Pick<ProbeResult, 'outcome' | 'errorClass' | 'errorDetail'> {

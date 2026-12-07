@@ -5,6 +5,7 @@ import {
   MODERATION_PAGE_READ,
   SETTINGS_PAGE_READ,
   CREDITS_PAGE_READ,
+  STATUS_PAGE_READ,
   type AdminPermissionRequirement,
 } from '@bike4mind/common';
 import { AdminTab } from './adminSidebarConfig';
@@ -57,12 +58,17 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   [AdminTab.Approvals]: 'support:read',
   [AdminTab.StripeDisputes]: 'support:read',
   [AdminTab.ShadowDetections]: 'support:read',
-  // Reporting with no writes: the analytics, model-metrics, spend, event-metrics, revenue, payments
-  // and subscription GETs all accept support:read.
+  // Reporting with no writes: the analytics, model-metrics, spend, event-metrics and subscription GETs
+  // all accept support:read.
   [AdminTab.Analytics]: 'support:read',
   [AdminTab.ModelMetrics]: 'support:read',
   [AdminTab.SlackMetrics]: 'support:read',
-  [AdminTab.Revenue]: 'support:read',
+  [AdminTab.Revenue]: 'analytics:read',
+
+  // The Dashboard, Revenue and Credits tabs need analytics:read only; the routes only they call declare it,
+  // and the reads they share with other pages also accept support:read.
+  [AdminTab.Dashboard]: 'analytics:read',
+  [AdminTab.CreditAnalytics]: 'analytics:read',
 
   // Every read declares support:read; the scan, schedule and mapping writes need settings:manage
   // and gate themselves inside the tab (AdminPermissionAction).
@@ -79,6 +85,10 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
 
   // View-only for support:read; replay actions gate on settings:manage inside the tab.
   [AdminTab.DlqReplay]: 'support:read',
+
+  // Every status page GET declares STATUS_PAGE_READ; incident and component writes need status:manage and gate
+  // themselves inside the tab, and retract stays full-admin only.
+  [AdminTab.StatusPage]: STATUS_PAGE_READ,
 
   // Pages whose writes need settings:manage; their GET routes declare the same SETTINGS_PAGE_READ.
   [AdminTab.ToolDefinitions]: SETTINGS_PAGE_READ,

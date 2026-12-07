@@ -3,7 +3,7 @@ import { getCounterTotalsForLast24Hours } from './getAllCounterFrom24Hours';
 import { CounterMetricsResponse } from './types';
 import { Logger } from '@bike4mind/observability';
 import { secureParameters } from '@bike4mind/utils';
-import { dayjs } from '@bike4mind/common';
+import { dayjs, isActivityInsightsPersonId } from '@bike4mind/common';
 import { ICounterLog, ICounterLogRepository, IUserDocument } from '@bike4mind/common';
 
 const generateDailyReportSchema = z.object({
@@ -66,17 +66,21 @@ export async function generateDailyReport(
     adapters.privacySubjectLimit === undefined
       ? undefined
       : [
-          ...new Set([
-            ...(data.privacySubjectIds ?? []),
-            ...logs.map(log => log.userId),
-            ...data.userActivity.topUsers.map(user => user._id),
-          ]),
+          ...new Set(
+            [
+              ...(data.privacySubjectIds ?? []),
+              ...logs.map(log => log.userId),
+              ...data.userActivity.topUsers.map(user => user._id),
+            ]
+              .filter(isActivityInsightsPersonId)
+              .map(id => id.toLowerCase())
+          ),
         ];
   if (
     privacySubjectIds &&
-    (privacySubjectIds.some(id => typeof id !== 'string' || !id) ||
-      privacySubjectIds.length > adapters.privacySubjectLimit!)
+    adapters.privacySubjectLimit !== undefined &&
+    privacySubjectIds.length > adapters.privacySubjectLimit
   )
     throw new Error('Activity report subject provenance is incomplete or exceeds its limit');
-  return { ...data, logs, ...(privacySubjectIds && { privacySubjectIds: privacySubjectIds as string[] }) };
+  return { ...data, logs, ...(privacySubjectIds && { privacySubjectIds }) };
 }

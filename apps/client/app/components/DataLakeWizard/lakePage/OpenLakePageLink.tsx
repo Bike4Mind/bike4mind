@@ -1,7 +1,7 @@
 import type { MouseEvent } from 'react';
 import type { SxProps } from '@mui/joy/styles/types';
 import { Button } from '@mui/joy';
-import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { Link as RouterLink } from '@tanstack/react-router';
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 
@@ -14,7 +14,7 @@ export default function OpenLakePageLink({ lakeId, testId, sx }: { lakeId: strin
       size="sm"
       variant="plain"
       color="primary"
-      startDecorator={<OpenInNewIcon sx={{ fontSize: 16 }} />}
+      endDecorator={<ArrowForwardIcon sx={{ fontSize: 16 }} />}
       data-testid={testId}
       // Every caller sits inside the manager modal, which would otherwise stay open over the page.
       // stopPropagation keeps a Discover card's own click (its inline viewer) from firing too.

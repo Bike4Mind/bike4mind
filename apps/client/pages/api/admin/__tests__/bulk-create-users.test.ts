@@ -283,6 +283,51 @@ describe('POST /api/admin/bulk-create-users', () => {
     expect(body).not.toContain('<b>x</b>');
   });
 
+  describe('landing path', () => {
+    const res = () => ({ status: vi.fn().mockReturnThis(), json: vi.fn() });
+    const pkg = { id: 'pkg-1', credits: 250, storageMb: 400, active: true };
+    const emailBody = () => (h.publish.mock.calls[0][0] as { body: string }).body;
+    beforeEach(() => {
+      h.claim.mockResolvedValue(true);
+      h.reserve.mockResolvedValue({ outcome: 'reserved', release: vi.fn() });
+    });
+
+    it('stamps a row landing and links the welcome email to it through redirectTo', async () => {
+      await h.handler!(makeReq([{ email: 'a@b.test', landingPath: '/some/route?x=1' }]), res());
+      expect(h.update).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'new-1', firstLandingPath: '/some/route?x=1' })
+      );
+      expect(emailBody()).toContain(`/login?redirectTo=${encodeURIComponent('/some/route?x=1')}`);
+    });
+
+    it('falls back to the package landing when the row has none', async () => {
+      h.requirePackage.mockResolvedValue({ ...pkg, landingPath: '/pkg/route' });
+      await h.handler!(makeReq([{ email: 'a@b.test' }], { grantPackageId: 'pkg-1' }), res());
+      expect(h.update).toHaveBeenCalledWith(expect.objectContaining({ firstLandingPath: '/pkg/route' }));
+      expect(emailBody()).toContain(`/login?redirectTo=${encodeURIComponent('/pkg/route')}`);
+    });
+
+    it('lets the row landing win over the package landing', async () => {
+      h.requirePackage.mockResolvedValue({ ...pkg, landingPath: '/pkg/route' });
+      await h.handler!(makeReq([{ email: 'a@b.test', landingPath: '/row/route' }], { grantPackageId: 'pkg-1' }), res());
+      expect(h.update).toHaveBeenCalledWith(expect.objectContaining({ firstLandingPath: '/row/route' }));
+      expect(emailBody()).not.toContain(encodeURIComponent('/pkg/route'));
+    });
+
+    it('stamps nothing and links the plain login when no landing applies', async () => {
+      await h.handler!(makeReq([{ email: 'a@b.test' }]), res());
+      expect(h.update).not.toHaveBeenCalledWith(expect.objectContaining({ firstLandingPath: expect.anything() }));
+      expect(emailBody()).not.toContain('redirectTo');
+    });
+
+    it('fails a row whose landing is not a same-origin path, without failing the batch', async () => {
+      const r = res();
+      await h.handler!(makeReq([{ email: 'a@b.test', landingPath: '//evil.example' }, { email: 'c@b.test' }]), r);
+      expect(h.createUser).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(r.json.mock.calls)).toContain('landingPath');
+    });
+  });
+
   it('derives a username that satisfies the username rules from the address', async () => {
     await h.handler!(makeReq([{ email: 'first.last+tag@b.test' }]), {
       status: vi.fn().mockReturnThis(),

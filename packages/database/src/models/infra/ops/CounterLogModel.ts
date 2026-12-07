@@ -3,6 +3,8 @@ import mongoose from 'mongoose';
 import {
   AI_USAGE_TRANSACTION_TYPES,
   ACTIVITY_INSIGHTS_MAX_SUBJECTS,
+  ACTIVITY_INSIGHTS_PERSON_ID_PATTERN,
+  ACTIVITY_INSIGHTS_DELETED_SUBJECT_ID,
   AiEvents,
   ICounterLog,
   ICounterLogDocument,
@@ -1165,8 +1167,16 @@ class CounterLogRepository extends BaseRepository<ICounterLogDocument> implement
       } else
         ranges.push({ datetime: { $gte: dayjs.utc(weekEndDate).subtract(7, 'days').toDate(), $lte: weekEndDate } });
       facetStages.privacySubjects = [
-        { $match: { $or: ranges } },
-        { $group: { _id: '$userId' } },
+        {
+          $match: {
+            $or: ranges,
+            userId: {
+              $regex: ACTIVITY_INSIGHTS_PERSON_ID_PATTERN,
+              $ne: ACTIVITY_INSIGHTS_DELETED_SUBJECT_ID,
+            },
+          },
+        },
+        { $group: { _id: { $toLower: '$userId' } } },
         { $limit: privacySubjectLimit + 1 },
       ];
     }

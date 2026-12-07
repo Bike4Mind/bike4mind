@@ -1,6 +1,17 @@
 import { z } from 'zod';
 
 export const ACTIVITY_INSIGHTS_MAX_SUBJECTS = 5000;
+
+// Counter logs also contain service principals; only person IDs participate in retention admission.
+export const ACTIVITY_INSIGHTS_PERSON_ID_PATTERN = /^[a-f\d]{24}$/i;
+export const ACTIVITY_INSIGHTS_DELETED_SUBJECT_ID = '0'.repeat(24);
+export function isActivityInsightsPersonId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    ACTIVITY_INSIGHTS_PERSON_ID_PATTERN.test(value) &&
+    value !== ACTIVITY_INSIGHTS_DELETED_SUBJECT_ID
+  );
+}
 export const ActivityInsightsResult = z
   .object({
     message: z.string().min(1).max(100_000),

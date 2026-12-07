@@ -10,6 +10,15 @@ export interface PlatformCompletionAccountingContext {
   persistenceReserveMs?: number;
 }
 
+export const DEFAULT_PLATFORM_PERSISTENCE_RESERVE_MS = 15_000;
+
+/** The time a caller keeps back before its deadline for durable accounting writes; shared by the meter and recovery. */
+export function platformPersistenceReserveMs(
+  context: Pick<PlatformCompletionAccountingContext, 'persistenceReserveMs'>
+): number {
+  return context.persistenceReserveMs ?? DEFAULT_PLATFORM_PERSISTENCE_RESERVE_MS;
+}
+
 const accountingFailure = Symbol.for('bike4mind.platform.accounting.failure');
 
 export class PlatformCompletionAccountingError extends Error {
@@ -68,7 +77,7 @@ export class PlatformCompletionMeter {
   ): Promise<void> {
     const context = this.context;
     if (!context) throw this.createError('missing_context');
-    const reserve = context.persistenceReserveMs ?? 15_000;
+    const reserve = platformPersistenceReserveMs(context);
     if (!Number.isFinite(context.deadlineAt) || !Number.isFinite(reserve) || reserve < 1)
       throw this.createError('invalid_deadline');
     let cutoff = context.deadlineAt - reserve;
@@ -85,9 +94,7 @@ export class PlatformCompletionMeter {
     let attempt;
     let dispatchedAt: Date;
     try {
-      const pending = await context.accounting.diagnostics({ limit: 1000, executionId: attribution.executionId });
-      if (pending.nextCursor) throw new Error('Platform accounting execution exceeds its attempt limit');
-      const existing = pending.attempts.find(item => item.providerCallId === providerCallId);
+      const existing = await context.accounting.get(providerCallId);
       if (existing && existing.state !== 'registered') throw this.createError('admission_refused', providerCallId);
       const leaseExpiresAt = existing?.leaseExpiresAt ?? new Date(context.deadlineAt);
       cutoff = Math.min(cutoff, leaseExpiresAt.getTime() - reserve);

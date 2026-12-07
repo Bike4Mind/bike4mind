@@ -128,7 +128,7 @@ export class ProjectsPage extends BasePage {
 
     await modal.getByTestId('generic-add-items-submit-btn').click();
 
-    await this.waitForToast('Sessions added to project successfully');
+    await this.waitForToast('Notebooks added to project successfully');
   }
 
   async createNotebookInProject() {
