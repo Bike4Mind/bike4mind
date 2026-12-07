@@ -15,6 +15,7 @@ import {
 import type { FileResponse, StatusDataSource } from '../dataSource';
 import { formatWithUtc } from '../format';
 import { StatePill } from './StatePill';
+import { StatusLink } from './Link';
 
 export const ECOSYSTEM_POLL_MS = 60_000;
 export const SITES_UNAVAILABLE_TEXT = 'Site details are unavailable right now.';
@@ -41,7 +42,7 @@ function parseResponse<T>(response: FileResponse | null, schema: Parser<T>): T |
 const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
 /** Loads and polls one ecosystem file. These files are read apart from the hub store, so they never touch the headline. */
-function useEcosystemFile<T>(source: StatusDataSource, path: string, schema: Parser<T>): Loaded<T> {
+export function useEcosystemFile<T>(source: StatusDataSource, path: string, schema: Parser<T>): Loaded<T> {
   const [state, setState] = useState<Loaded<T>>({ status: 'loading' });
 
   useEffect(() => {
@@ -70,7 +71,7 @@ function useEcosystemFile<T>(source: StatusDataSource, path: string, schema: Par
   return state;
 }
 
-type Freshness = 'fresh' | 'stale' | 'hard_stale';
+export type Freshness = 'fresh' | 'stale' | 'hard_stale';
 
 interface FreshnessThresholds {
   staleAfterSeconds?: number;
@@ -81,7 +82,7 @@ interface FreshnessThresholds {
  * Reads the thresholds the file carries, falling back to the hub constants for a file published
  * before it carried them: a file the publisher stopped refreshing never stays green.
  */
-function freshnessOf(generatedAt: string, now: number, thresholds: FreshnessThresholds): Freshness {
+export function freshnessOf(generatedAt: string, now: number, thresholds: FreshnessThresholds): Freshness {
   const staleAfter =
     thresholds.staleAfterSeconds !== undefined ? thresholds.staleAfterSeconds : STATUS_STALE_AFTER_SECONDS;
   const hardStaleAfter =
@@ -91,7 +92,7 @@ function freshnessOf(generatedAt: string, now: number, thresholds: FreshnessThre
   return age < -FUTURE_TOLERANCE_MS || age > staleAfter * 1000 ? 'stale' : 'fresh';
 }
 
-const shownState = (state: DisplayState, freshness: Freshness): DisplayState =>
+export const shownState = (state: DisplayState, freshness: Freshness): DisplayState =>
   freshness === 'hard_stale' ? 'unknown' : state;
 
 function StaleNote({ freshness, generatedAt }: { freshness: Freshness; generatedAt: string }) {
@@ -99,7 +100,7 @@ function StaleNote({ freshness, generatedAt }: { freshness: Freshness; generated
   return <p className="su-muted">Last known state, as of {formatWithUtc(generatedAt)}</p>;
 }
 
-const bySortOrder = (a: { order: number; slug: string }, b: { order: number; slug: string }) =>
+export const bySortOrder = (a: { order: number; slug: string }, b: { order: number; slug: string }) =>
   a.order - b.order || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0);
 
 function hostOf(url: string): string | null {
@@ -110,7 +111,7 @@ function hostOf(url: string): string | null {
   }
 }
 
-function PolicyLink({ url, label, linkHosts }: { url: string; label: string; linkHosts: readonly string[] }) {
+export function PolicyLink({ url, label, linkHosts }: { url: string; label: string; linkHosts: readonly string[] }) {
   const decision = classifyLink(url, { linkHosts });
   if (decision.allowed) {
     return (
@@ -233,6 +234,9 @@ function ProductRow({
         <StatePill state={state} />
       </div>
       <StaleNote freshness={freshness} generatedAt={generatedAt} />
+      <p className="su-muted">
+        <StatusLink route={{ name: 'product', slug: row.slug }}>{row.name} status page</StatusLink>
+      </p>
       <div id={panelId} hidden={!open} data-testid={`status-ecosystem-panel-${row.slug}`}>
         {open && <ProductDetail source={source} slug={row.slug} names={names} linkHosts={linkHosts} now={now} />}
       </div>

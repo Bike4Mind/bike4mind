@@ -58,6 +58,10 @@ describe('ecosystem section', () => {
     expect(screen.getByTestId('status-ecosystem-toggle-example-app')).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByTestId('status-ecosystem-panel-example-app')).not.toBeVisible();
     expect(calls).not.toContain('ecosystem/products/example-app.json');
+    expect(screen.getByRole('link', { name: 'Example App status page' })).toHaveAttribute(
+      'href',
+      '/products/example-app'
+    );
   });
 
   it('expands to the product sites with their states', async () => {
