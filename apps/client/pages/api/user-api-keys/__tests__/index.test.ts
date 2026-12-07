@@ -70,6 +70,34 @@ vi.mock('@bike4mind/services/userApiKeyService', () => ({
   listUserApiKeys,
   listOrganizationApiKeys,
 }));
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', async importOriginal => {
+  const root = await import('@bike4mind/database/auth');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userApiKeyRepository: root.userApiKeyRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/AgentModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    agentRepository: root.agentRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    organizationRepository: root.organizationRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userRepository: root.userRepository,
+  };
+});
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
 const legacyWindow = vi.hoisted(() => ({ cutoff: null as Date | null, endsAt: null as Date | null }));
 vi.mock('@bike4mind/server-utils/middlewares/apiKeyScopeGate', async importOriginal => ({

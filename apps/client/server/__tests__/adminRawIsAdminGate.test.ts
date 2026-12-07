@@ -12,7 +12,7 @@ import { blankStringLiterals } from './scopeCoverageHelpers';
  *
  * Invariants, over every route under `pages/api`:
  * - No route gates on the raw flag unless it checks a permission (`adminApi(`, or
- *   `requireAdminPermission(` / `hasAdminPermission(` on the admin branch of a route that also serves
+ *   `requireAdminPermission(` / `hasAdminPermission(` / `meetsAdminPermissionRequirement(` on the admin branch of a route that also serves
  *   non-admins), or is listed in OWNER_OR_ADMIN, FULL_ADMIN_ONLY or OUTSIDE_ADMIN_GATE with its reason.
  * - No route built with `adminApi()` also reads the caller's raw flag, which would silently refuse
  *   the delegates its declared permission admits, unless it is listed the same way.
@@ -48,10 +48,17 @@ const OUTSIDE_ADMIN_GATE = new Map<string, string>([
  * than the method. Each one still checks a permission (or a full admin) in its handler.
  */
 const PERMISSION_CHECKED_IN_HANDLER = new Map<string, string>([
-  ['admin/session-usage.ts', 'org owner reads own org; otherwise requireAdminPermission support:read'],
+  [
+    'admin/assistant/session.ts',
+    'isAdminAssistantGateOpen: full admin owning the session, the gate the assistant tools and session create use',
+  ],
+  [
+    'admin/session-usage.ts',
+    'org owner reads own org; otherwise requireAdminPermission support:read or analytics:read',
+  ],
   [
     'admin/transactions.ts',
-    'viewUsage holder reads own ledger; verifyOrgPermission takes hasAdminPermission support:read',
+    'viewUsage holder reads own ledger; verifyOrgPermission takes meetsAdminPermissionRequirement ANALYTICS_PAGE_READ',
   ],
   ['admin/modal-tool.ts', 'CASL manage Modal, which settings:manage grants'],
   ['admin/llm-models/configurations.ts', 'GET serves every signed-in picker; PUT is assertFullAdmin on purpose'],
@@ -282,7 +289,7 @@ const OWNER_OR_ADMIN = new Map<string, string>([
     'subscriptions/[ownerType]/[ownerId]/index.ts',
     'org member or manager reads the plan; verifyOrgMemberOrManager lets an admin through',
   ],
-  ['usage/index.ts', 'org owner, self, or admin (support:read delegate) reads usage'],
+  ['usage/index.ts', 'org owner, self, or admin (support:read or analytics:read delegate) reads usage'],
   ['user-api-keys/index.ts', 'user mints own keys; org-billed minting allows org admin or platform admin'],
   ['users/[id]/agents.ts', 'self-or-admin: users act on own data, admin override'],
   ['users/[id]/collections/index.ts', 'self-or-admin: users act on own data, admin override'],
@@ -390,7 +397,8 @@ const readsFlagThrough = (code: string, alias: string): boolean =>
     String.raw`\b${alias}\s*[?!]*\s*\.\s*isAdmin\b|\{[^}]*\bisAdmin\b[^}]*\}\s*=\s*${alias}\b(?!\s*[?!]*\s*\.)`
   ).test(code);
 const ADMIN_API_CALL = /\badminApi\s*(?:<[^>]*>)?\s*\(/;
-const PERMISSION_GATE_CALL = /\b(?:adminApi\s*(?:<[^>]*>)?|requireAdminPermission|hasAdminPermission)\s*\(/;
+const PERMISSION_GATE_CALL =
+  /\b(?:adminApi\s*(?:<[^>]*>)?|requireAdminPermission|hasAdminPermission|meetsAdminPermissionRequirement)\s*\(/;
 // `adminPermissions:` followed by anything but an empty object literal.
 const DECLARED_PERMISSIONS = /\badminPermissions\s*:\s*(?!\{\s*\})\S/;
 
@@ -477,6 +485,10 @@ describe('usesRawIsAdminGate', () => {
   it.each([
     ['requireAdminPermission(', "requireAdminPermission(req, 'support:read');"],
     ['hasAdminPermission(', "const admin = hasAdminPermission(req.user, 'support:read');"],
+    [
+      'meetsAdminPermissionRequirement(',
+      'const admin = meetsAdminPermissionRequirement(req.user, ANALYTICS_PAGE_READ);',
+    ],
   ])('does not flag a route whose admin branch checks %s', (_label, check) => {
     const code = `baseApi().get(async (req) => { ${check} await verifyOrgPermission(req.user, orgId); });`;
     expect(usesRawIsAdminGate(code)).toBe(false);
@@ -485,6 +497,10 @@ describe('usesRawIsAdminGate', () => {
   it.each([
     ['requireAdminPermission(', "requireAdminPermission(req, 'support:read');"],
     ['hasAdminPermission(', "const admin = hasAdminPermission(req.user, 'support:read');"],
+    [
+      'meetsAdminPermissionRequirement(',
+      'const admin = meetsAdminPermissionRequirement(req.user, ANALYTICS_PAGE_READ);',
+    ],
   ])('still flags a raw isAdmin gate beside %s', (_label, check) => {
     const code = `baseApi().get(async (req) => { ${check} if (!req.user.isAdmin) throw new Error(); });`;
     expect(usesRawIsAdminGate(code)).toBe(true);
@@ -604,7 +620,7 @@ describe('no route gates on the raw isAdmin flag', () => {
   it('keeps the organization ledger permission-aware for its mixed audience', () => {
     const source = sourceOf('admin/transactions.ts');
     expect(source).toMatch(
-      /verifyOrgPermission\(\s*\{\s*id:\s*req\.user\.id,\s*isAdmin:\s*hasAdminPermission\(req\.user,\s*'support:read'\)\s*\},\s*organizationId,\s*'viewUsage'\s*\)/
+      /verifyOrgPermission\(\s*\{\s*id:\s*req\.user\.id,\s*isAdmin:\s*meetsAdminPermissionRequirement\(req\.user,\s*ANALYTICS_PAGE_READ\),?\s*\},\s*organizationId,\s*'viewUsage'\s*\)/
     );
     expect(usesRawIsAdminGate(source)).toBe(false);
   });

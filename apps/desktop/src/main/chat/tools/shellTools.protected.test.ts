@@ -831,13 +831,19 @@ describe('shell commands that reach a protected location', () => {
       ['git rebase', 'repo2'],
       ['git rebase', 'repo'],
       ['git merge', 'repo'],
-      ['git reset --hard clean2', 'repo2'],
       ['git checkout clean', 'repo'],
-      ['git reset --hard clean', 'repo'],
     ])('leaves %s in %s to the mode', async (command, repo) => {
       const verdict = await judge(command, 'P', join(proj, repo));
       expect(verdict).toMatchObject({ full: true, allowed: true });
       expect(verdict.auto).toBe((await judge('git status', 'P', join(proj, repo))).auto);
+    });
+
+    it.each([
+      ['git reset --hard clean2', 'repo2'],
+      ['git reset --hard clean', 'repo'],
+    ])('holds %s in %s only for discarding changes, which auto leaves to the judge', async (command, repo) => {
+      const verdict = await judge(command, 'P', join(proj, repo));
+      expect(verdict).toMatchObject({ full: true, allowed: true, auto: false });
     });
   });
 

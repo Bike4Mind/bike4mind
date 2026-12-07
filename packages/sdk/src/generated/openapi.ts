@@ -18079,7 +18079,12 @@ export interface components {
          * @enum {string|null}
          */
         shared_via: 'person' | 'project' | 'organization' | 'signed_in' | null;
-        /** @description The hash of the interface shown here (name, description, and schemas). Send it back to allow the function, so an interface that changed since is never allowed unseen. Null on the key owner's own. */
+        /** @description The MCP tools the function may call on the key owner's connections, by server host; empty when it declares none. Covered by review_hash. */
+        mcp_tools: {
+          server: string;
+          tools: string[];
+        }[];
+        /** @description The hash of the interface shown here (name, description, schemas, and MCP tools). Send it back to allow the function, so an interface that changed since is never allowed unseen. Null on the key owner's own. */
         review_hash: string | null;
       };
     };
@@ -18126,7 +18131,12 @@ export interface components {
          * @enum {string|null}
          */
         shared_via: 'person' | 'project' | 'organization' | 'signed_in' | null;
-        /** @description The hash of the interface shown here (name, description, and schemas). Send it back to allow the function, so an interface that changed since is never allowed unseen. Null on the key owner's own. */
+        /** @description The MCP tools the function may call on the key owner's connections, by server host; empty when it declares none. Covered by review_hash. */
+        mcp_tools: {
+          server: string;
+          tools: string[];
+        }[];
+        /** @description The hash of the interface shown here (name, description, schemas, and MCP tools). Send it back to allow the function, so an interface that changed since is never allowed unseen. Null on the key owner's own. */
         review_hash: string | null;
       };
     };

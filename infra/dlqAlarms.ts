@@ -65,6 +65,7 @@ import {
   sreFixQueueDLQ,
   sreJobQueueDLQ,
   overwatchAnalyticsQueueDLQ,
+  overwatchAnalyticsEmitDLQ,
   agentContinuationQueueDLQ,
   optihashiRunCompletionQueueDLQ,
   bobRunQueueDLQ,
@@ -97,6 +98,7 @@ import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
+import { dataRetentionEnforcementDeadLetter } from './dataRetentionEnforcement';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSweepDeadLetter';
@@ -596,6 +598,13 @@ const DLQ_DESCRIPTORS: InfraDlqDescriptor[] = [
     sourceQueue: 'overwatchAnalyticsQueue',
     queue: overwatchAnalyticsQueueDLQ,
   },
+  {
+    label: 'overwatch-analytics-emit',
+    displayName: 'Overwatch Analytics Emit',
+    application: 'OverwatchAnalytics',
+    sourceQueue: 'overwatchAnalyticsQueue',
+    queue: overwatchAnalyticsEmitDLQ,
+  },
   // queues.ts - agent executor
   {
     label: 'agent-continuation',
@@ -764,6 +773,15 @@ if (isMonitoredStage) {
       displayName: 'Organization Retention',
       application: 'Organization',
       queue: organizationRetentionDeadLetter.queue,
+    });
+  }
+
+  if (dataRetentionEnforcementDeadLetter) {
+    createDlqAlarms({
+      label: 'data-retention-enforcement',
+      displayName: 'Data Retention Enforcement',
+      application: 'Users',
+      queue: dataRetentionEnforcementDeadLetter.queue,
     });
   }
 

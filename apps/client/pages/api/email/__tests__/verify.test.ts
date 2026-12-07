@@ -79,13 +79,18 @@ vi.mock('@bike4mind/database', () => ({
 
 const mockVerifyEmailToken = vi.fn();
 const mockAddCredits = vi.fn();
+/** A credit write that lands in full, answering as addCreditsWithLedgerRow does. */
+const landed =
+  (creditHolder: Record<string, unknown> = {}) =>
+  async ({ credits }: { credits: number }) => ({ creditHolder, creditsAdded: credits });
+
 const mockReleasePending = vi.fn();
 vi.mock('@bike4mind/services', () => ({
   userService: {
     verifyEmailToken: (...a: unknown[]) => mockVerifyEmailToken(...a),
     releasePendingFreeCredits: (...a: unknown[]) => mockReleasePending(...a),
   },
-  creditService: { addCredits: (...a: any[]) => mockAddCredits(...a) },
+  creditService: { addCreditsWithLedgerRow: (...a: any[]) => mockAddCredits(...a) },
 }));
 
 import handler from '@pages/api/email/verify';
@@ -147,7 +152,7 @@ describe('/api/email/verify — domain-grant signup credits', () => {
     mockVerifyEmailToken.mockResolvedValue(undefined);
     mockUpdate.mockResolvedValue(undefined);
     mockClearPending.mockImplementation(async (id: string) => ({ id, tags: [] }));
-    mockAddCredits.mockResolvedValue({});
+    mockAddCredits.mockImplementation(landed({}));
     mockReleasePending.mockImplementation(async user => fakeReleasePending(user));
     mockFindBySettingName.mockResolvedValue({ settingValue: 1000 });
     mockPartnerGrant.mockResolvedValue({ matched: false, entitlements: new Set(), signupCredits: 0 });
@@ -297,7 +302,7 @@ describe('/api/email/verify - funnel events', () => {
     mockVerifyEmailToken.mockResolvedValue(undefined);
     mockUpdate.mockResolvedValue(undefined);
     mockClearPending.mockImplementation(async (id: string) => ({ id, tags: [] }));
-    mockAddCredits.mockResolvedValue({});
+    mockAddCredits.mockImplementation(landed({}));
     mockReleasePending.mockImplementation(async user => fakeReleasePending(user));
     mockFindBySettingName.mockResolvedValue({ settingValue: 1000 });
     mockPartnerGrant.mockResolvedValue({ matched: false, entitlements: new Set(), signupCredits: 0 });

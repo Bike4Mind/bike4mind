@@ -41,6 +41,15 @@ vi.mock('@bike4mind/database', () => ({
   liveShareTokenMatch: () => ({ revokedAt: null }),
 }));
 vi.mock('./publishRateLimit', () => ({ consumePublishAction: mocks.consume }));
+// listPublishedPages (re-exported from ./listPublishedPages) imports these per file.
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
+  PublishedArtifact: { aggregate: mocks.aggregate },
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ Project: { find: mocks.projectFind } }));
+vi.mock('./loadLiveOwner', () => ({
+  excludeNonLiveOwners: mocks.excludeNonLiveOwners,
+  loadLiveOwner: mocks.loadLiveOwner,
+}));
 vi.mock('./organizationPolicy', () => ({ assertPublicationPublicLink: mocks.assertPublicationPublicLink }));
 vi.mock('./thumbnailUrl', () => ({ signOwnerThumbnailUrl: vi.fn(async () => 'https://thumb.test/x') }));
 vi.mock('@server/services/publish', async () => {

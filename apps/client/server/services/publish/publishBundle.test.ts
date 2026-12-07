@@ -22,8 +22,12 @@ const m = vi.hoisted(() => ({
   liveTokens: vi.fn(),
   createConfirmation: vi.fn(),
   deleteFile: vi.fn(),
+  anyTemporarySession: vi.fn(),
 }));
 
+vi.mock('@bike4mind/server-utils/sessions/temporarySessionGuard', () => ({
+  anyTemporarySession: m.anyTemporarySession,
+}));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getPublishedArtifactsStorage: () => ({
     download: m.download,
@@ -113,6 +117,7 @@ beforeEach(() => {
   m.policy.mockReset().mockResolvedValue(undefined);
   m.liveTokens.mockReset().mockReturnValue([]);
   m.deleteFile.mockReset().mockResolvedValue(undefined);
+  m.anyTemporarySession.mockReset().mockResolvedValue(false);
 });
 
 const credential = { billingOrganizationId: 'key-org' };
@@ -531,6 +536,16 @@ describe('finalizeBundle', () => {
     const err = await failure(run());
     expect(err?.statusCode).toBe(403);
     expect(codeOf(err)).toBe('draft_not_owned');
+  });
+
+  it('rejects a draft taken from a temporary session (403) and publishes nothing', async () => {
+    setDraft(manifest({ source: { kind: 'bundle', sessionId: 'sess-temp' } }));
+    m.anyTemporarySession.mockResolvedValue(true);
+    const err = await failure(run());
+    expect(err?.statusCode).toBe(403);
+    expect(codeOf(err)).toBe('draft_from_temporary_session');
+    expect(m.anyTemporarySession).toHaveBeenCalledWith(['sess-temp']);
+    expect(m.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('rejects a visibility the scope no longer allows (400)', async () => {

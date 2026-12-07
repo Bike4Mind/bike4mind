@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
-import { countTagPaths } from '@bike4mind/common';
+import { DATA_LAKES, countTagPaths } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 import ManagerNav from './ManagerNav';
 import type { ManagerLake } from './shared';
@@ -59,6 +59,9 @@ const useDataLakeFiles = vi.hoisted(() =>
     return { data: state.firstPage ? { data: state.firstPage } : undefined, isLoading: false, isError: false };
   })
 );
+
+const navigateMock = vi.hoisted(() => vi.fn());
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigateMock }));
 
 const followEnabled = vi.hoisted(() => vi.fn(() => false));
 vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
@@ -558,5 +561,87 @@ describe('ManagerNav access groups', () => {
       </TestWrapper>
     );
     expect(screen.queryByTestId(/^datalake-manager-group-/)).toBeNull();
+  });
+});
+
+describe('ManagerNav row click: lake page or in-panel tree', () => {
+  beforeEach(() => {
+    navigateMock.mockClear();
+    baseProps.onSelectLake.mockClear();
+  });
+  afterEach(() => followEnabled.mockReturnValue(false));
+
+  const toPage = (lakeId: string) => ({ to: '/lakes/$lakeId', params: { lakeId } });
+
+  it('opens the page for a followed or public row in the grouped nav', async () => {
+    followEnabled.mockReturnValue(true);
+    render(
+      <TestWrapper>
+        <ManagerNav
+          {...baseProps}
+          lakes={[
+            makeLake({ id: 'own', accessReason: 'owner' }),
+            makeLake({ id: 'org', accessReason: 'organization' }),
+            makeLake({ id: 'followed', accessReason: 'followed' }),
+            makeLake({ id: 'pub', accessReason: 'public', isPublic: true }),
+          ]}
+        />
+      </TestWrapper>
+    );
+    expect(screen.getByTestId('datalake-manager-group-following')).toBeInTheDocument();
+    const user = userEvent.setup({ delay: null });
+
+    await user.click(screen.getByTestId('datalake-manager-lake-followed'));
+    await user.click(screen.getByTestId('datalake-manager-lake-pub'));
+    expect(navigateMock).toHaveBeenNthCalledWith(1, toPage('followed'));
+    expect(navigateMock).toHaveBeenNthCalledWith(2, toPage('pub'));
+
+    await user.click(screen.getByTestId('datalake-manager-lake-org'));
+    expect(baseProps.onSelectLake).toHaveBeenCalledWith(expect.objectContaining({ id: 'org' }));
+    expect(navigateMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens the page for a followed row in the flat nav, and keeps the panel for an org-shared row', async () => {
+    render(
+      <TestWrapper>
+        <ManagerNav
+          {...baseProps}
+          lakes={[
+            makeLake({ id: 'followed', accessReason: 'followed' }),
+            makeLake({ id: 'org', accessReason: 'organization' }),
+          ]}
+        />
+      </TestWrapper>
+    );
+    expect(screen.queryByTestId(/^datalake-manager-group-/)).toBeNull();
+    const user = userEvent.setup({ delay: null });
+
+    await user.click(screen.getByTestId('datalake-manager-lake-followed'));
+    expect(navigateMock).toHaveBeenCalledWith(toPage('followed'));
+
+    await user.click(screen.getByTestId('datalake-manager-lake-org'));
+    expect(baseProps.onSelectLake).toHaveBeenCalledWith(expect.objectContaining({ id: 'org' }));
+  });
+
+  it('keeps the panel for a built-in lake, labelled public for a non-admin and unlabelled for an admin', async () => {
+    const builtInId = DATA_LAKES[0].id;
+    const { unmount } = render(
+      <TestWrapper>
+        <ManagerNav {...baseProps} lakes={[makeLake({ id: builtInId, accessReason: 'public' })]} />
+      </TestWrapper>
+    );
+    const user = userEvent.setup({ delay: null });
+    await user.click(screen.getByTestId(`datalake-manager-lake-${builtInId}`));
+    unmount();
+
+    render(
+      <TestWrapper>
+        <ManagerNav {...baseProps} lakes={[makeLake({ id: builtInId })]} />
+      </TestWrapper>
+    );
+    await user.click(screen.getByTestId(`datalake-manager-lake-${builtInId}`));
+
+    expect(navigateMock).not.toHaveBeenCalled();
+    expect(baseProps.onSelectLake).toHaveBeenCalledTimes(2);
   });
 });

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { newSessionDefaultsSchema, type NewSessionDefaults } from '@shared/sessionDefaults';
 import type { ChatAttachment, ChatSession, ChatSessionMode, CreateCodeSessionRequest } from '@shared/chat';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
+import { draftCanStartOnWeb } from '@shared/webLinkedChat';
 import { hostChat, type SessionSettingsChange } from '../host/hostChat';
 import { hostRegistry, hostServes } from '../host/hostRegistry';
 import { sessionDirectory } from '../host/sessionDirectory';
@@ -247,7 +248,12 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
                     }
                   : {}),
               })
-            : await window.b4m.chat.createSession(section);
+            : await window.b4m.chat.createSession({
+                ...section,
+                ...(hostId === LOCAL_HOST_ID && draftCanStartOnWeb(draft)
+                  ? { web: { model: draft.model, prompt: text, attachments: attachments.length } }
+                  : {}),
+              });
         if (!('session' in created)) throw new Error(created.error);
         id = created.session.id;
         if (hostId !== LOCAL_HOST_ID) sessionDirectory.record(hostId, [id]);
@@ -267,14 +273,13 @@ export function useSessionDraft(onCreated: (id: string) => void, onListChanged: 
             attachments.map(attachment => attachment.id)
           );
         }
-        // History, delegation and shared folders are still Desktop's own, so only a local draft
-        // carries them.
+        // History, delegation and shared folders are applied to a local draft only.
         if (hostId === LOCAL_HOST_ID) {
           const requireSaved = (value: unknown) => {
             if (!value) throw new Error('Could not apply the draft settings.');
           };
           if (draft.historyEnabled !== undefined)
-            requireSaved(await window.b4m.chat.setSessionHistory(id, draft.historyEnabled));
+            requireSaved(await hostChat.setSessionHistory(id, draft.historyEnabled));
           if (draft.orchestrate) {
             const budget = orchestrateBudget.current;
             requireSaved(

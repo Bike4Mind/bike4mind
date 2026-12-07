@@ -209,6 +209,22 @@ describe('network and launching in the profile', () => {
     expect(profile).not.toContain(`unix-socket (subpath "${realpathSync(tmpdir())}")`);
   });
 
+  it("allows only the sockets test tools make in the shared temp folders: tsx's pipe and mongod's", () => {
+    const profile = buildProfile(['/Users/someone/code'], []);
+    const temp = realpathSync(tmpdir()).replace(/[.]/g, '[.]');
+
+    expect(profile).toContain(
+      `(allow network-bind network-inbound network-outbound (local unix-socket (regex #"^${temp}/tsx-[0-9]+/[0-9]+[.]pipe$")))`
+    );
+    expect(profile).toContain(
+      `(allow network-outbound (remote unix-socket (regex #"^${temp}/tsx-[0-9]+/[0-9]+[.]pipe$")))`
+    );
+    expect(profile).toContain(
+      '(allow network-bind network-inbound (local unix-socket (regex #"^/private/tmp/mongodb-[0-9]+[.]sock$")))'
+    );
+    expect(profile).not.toMatch(/remote unix-socket \(regex #"\^\/private\/tmp\/mongodb/);
+  });
+
   it('allows the git folders a worktree writes but never their hooks or config', () => {
     const profile = buildProfile(['/Users/someone/wt'], [], {
       writable: ['/Users/someone/main/.git'],
@@ -422,6 +438,58 @@ describe('gitDirectories', () => {
         server.close();
         rmSync(path, { force: true });
       }
+    });
+
+    it('runs a tsx-style IPC pipe in the shared temp folder: listen, then connect from a child', async () => {
+      // A file rather than `node -e`, so bash does not expand the template literal.
+      writeFileSync(
+        join(worktree, 'pipe.js'),
+        [
+          "const net = require('net'), os = require('os'), path = require('path'), fs = require('fs');",
+          "const dir = path.join(os.tmpdir(), 'tsx-' + os.userInfo().uid);",
+          'fs.mkdirSync(dir, { recursive: true });',
+          "const pipe = path.join(dir, process.pid + '.pipe');",
+          'fs.rmSync(pipe, { force: true });',
+          'const server = net.createServer(c => c.on("data", d => { console.log(String(d)); server.close(); fs.rmSync(pipe, { force: true }); }));',
+          "server.listen(pipe, () => require('child_process').spawn(process.execPath, ['-e', `require('net').connect(${JSON.stringify(pipe)}).end('relayed')`], { stdio: 'inherit' }));",
+        ].join('\n')
+      );
+      expect(await run('node pipe.js', [worktree], worktree)).toMatchObject({ ok: true, output: 'relayed\n' });
+    });
+
+    it("binds mongod's default socket in /tmp but cannot connect to one it did not make", async () => {
+      const port = 40000 + (process.pid % 20000);
+      const path = `/tmp/mongodb-${port}.sock`;
+      rmSync(path, { force: true });
+      const bound = await run(
+        `node -e "require('net').createServer().listen('${path}',function(){console.log('bound');this.close()})"`,
+        [worktree],
+        worktree
+      );
+      expect(bound).toMatchObject({ ok: true, output: 'bound\n' });
+
+      const server = createServer(socket => socket.end('reached')).listen(path);
+      await new Promise(resolve => server.once('listening', resolve));
+      try {
+        const reached = await run(
+          `node -e "require('net').connect('${path}').on('data',d=>{console.log(String(d))}).on('error',e=>{console.log(e.code);process.exit(1)})"`,
+          [worktree],
+          worktree
+        );
+        expect(reached.output).not.toContain('reached');
+      } finally {
+        server.close();
+        rmSync(path, { force: true });
+      }
+    });
+
+    it('still cannot bind other sockets in the shared temp folders', async () => {
+      const result = await run(
+        `node -e "require('net').createServer().listen(require('path').join(require('os').tmpdir(),'other-${process.pid}.sock')).on('error',e=>{console.log(e.code);process.exit(1)})"`,
+        [worktree],
+        worktree
+      );
+      expect(result).toMatchObject({ ok: false, output: 'EPERM\n' });
     });
 
     it('cannot open an app', async () => {

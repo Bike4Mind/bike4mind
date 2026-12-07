@@ -57,12 +57,6 @@ export const GROUP_TYPE_CATALOG: readonly GroupTypeDefinition[] = Object.freeze(
     description: 'Research team members.',
     priority: 20,
   },
-  {
-    key: 'customer',
-    label: 'Customer',
-    description: 'Customer-facing members.',
-    priority: 30,
-  },
 ]);
 
 /** The set of valid group-type keys - the single source the grant route and UI validate against. */

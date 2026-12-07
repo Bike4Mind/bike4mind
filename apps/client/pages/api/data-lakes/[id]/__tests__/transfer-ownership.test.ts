@@ -67,12 +67,26 @@ vi.mock('@bike4mind/database', () => ({
     findAll: vi.fn().mockResolvedValue([]),
   },
   dataLakeAccessGrantRepository: { listByLake: vi.fn().mockResolvedValue([]), upsertGrant: vi.fn() },
+  dataLakeGrantOfferRepository: {},
   dataLakeOwnershipOfferRepository: {},
   // The notifier looks the addressee + lake name up here.
   userRepository: { findById: vi.fn().mockResolvedValue({ id: 'recipient', email: 'recipient@example.com' }) },
   organizationRepository: {},
   // NotifierTest: the real notifier is exercised below, so its mailer is stubbed at the queued mailer.
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    lakeConfigChangeEventRepository: root.lakeConfigChangeEventRepository,
+  };
+});
 vi.mock('@bike4mind/server-utils/utils/mailer/queuedMailer', () => ({ queuedMailer: { sendEmail: h.sendEmail } }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: h.toAccessContext }));
 

@@ -29,17 +29,16 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/ai/McpServerModel', () => ({
   mcpServerRepository: {
     find: (...a: unknown[]) => mockFind(...a),
     findOne: (...a: unknown[]) => mockFindOne(...a),
     update: (...a: unknown[]) => mockUpdate(...a),
     create: (...a: unknown[]) => mockCreate(...a),
   },
-  adminSettingsRepository: {},
 }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 
-vi.mock('@bike4mind/mcp', () => ({}));
 // The EnableMCPServer gate itself is pinned by mcpServerFlagGate.test.ts.
 vi.mock('@server/utils/mcpServerFlag', () => ({ assertMcpServerEnabled: vi.fn() }));
 vi.mock('@bike4mind/server-utils/utils/invokeMcpHandler', () => ({
@@ -49,7 +48,7 @@ vi.mock('@bike4mind/server-utils/utils/errors', () => ({
   BadRequestError: class extends Error {},
   NotFoundError: class extends Error {},
 }));
-vi.mock('@bike4mind/utils', () => ({
+vi.mock('@bike4mind/utils/settings', () => ({
   getSettingsMap: vi.fn(async () => ({ EnableMCPServer: true })),
   getSettingsValue: (key: string, map: Record<string, unknown>) => map[key],
 }));

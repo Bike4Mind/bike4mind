@@ -35,6 +35,7 @@ const agentRepositoryMock = vi.hoisted(() => ({
   claimCredits: vi.fn(),
 }));
 vi.mock('@bike4mind/database', () => ({
+  withTransaction: async <T>(write: () => Promise<T>) => write(),
   agentRepository: agentRepositoryMock,
   User: { updateMany: vi.fn() },
   userRepository: {},
@@ -55,6 +56,15 @@ import { ApiKeyScope, Permission } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/utils';
 
 const AGENT = { id: 'a1', userId: 'owner', users: [{ userId: 'u1' }] };
+const pendingMessage = (length: number) => ({
+  id: 'p1',
+  fromAgentId: 'a2',
+  fromAgentName: 'Bob',
+  text: 'a'.repeat(length),
+  threadId: 't1',
+  exchangeNumber: 1,
+  createdAt: new Date().toISOString(),
+});
 const OWNER_ONLY_FIELDS = {
   systemPrompt: 'secret prompt',
   currentCredits: 500,
@@ -212,9 +222,21 @@ describe('/api/agents/[id] access levels', () => {
       expect(res._getStatusCode()).toBe(200);
     });
 
+    it('accepts a 2000-character pending message', async () => {
+      agentRepositoryMock.update.mockResolvedValue({ id: 'a1' });
+      const { res, run } = invoke('PUT', 'owner', { body: { pendingMessages: [pendingMessage(2000)] } });
+      await run();
+      expect(agentRepositoryMock.update).toHaveBeenCalledWith(
+        expect.objectContaining({ pendingMessages: [expect.objectContaining({ text: 'a'.repeat(2000) })] }),
+        { new: true }
+      );
+      expect(res._getStatusCode()).toBe(200);
+    });
+
     it.each<[string, Record<string, unknown>, RegExp]>([
       ['temperature', { temperature: 3 }, /Temperature/],
       ['allowedTools', { allowedTools: Array.from({ length: 101 }, (_, i) => `t${i}`) }, /^allowedTools /],
+      ['pendingMessages', { pendingMessages: [pendingMessage(2001)] }, /Invalid request body/],
     ])('rejects an invalid %s with a 400 and does not update', async (_, body, message) => {
       const { run } = invoke('PUT', 'owner', { body });
       await expect(run()).rejects.toSatisfy(

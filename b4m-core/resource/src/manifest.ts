@@ -64,7 +64,6 @@ export const DEFAULT_MANIFEST = {
   RATE_LIMIT_INGEST_TOKEN: { kind: 'secret', optional: true },
   SECOPS_ATTACK_SIMULATION_INGEST_TOKEN: { kind: 'secret', optional: true },
   SECOPS_PROWLER_INGEST_TOKEN: { kind: 'secret', optional: true },
-  SECOPS_PROWLER_WORKFLOW_TOKEN: { kind: 'secret', optional: true },
   SECOPS_ZAP_DISPATCH_TOKEN: { kind: 'secret', optional: true },
   SECOPS_ZAP_INGEST_TOKEN: { kind: 'secret', optional: true },
   SECRET_ENCRYPTION_KEY: { kind: 'secret' },
@@ -187,4 +186,7 @@ export const DEFAULT_MANIFEST = {
   websocket: { kind: 'websocket' },
   // --- record ---
   lambdaFunctionNames: { kind: 'record', optional: true },
+  // Hosted-only JSON lists (infra/previewSleep.ts, infra/statusOpsSignals.ts); unset on self-host.
+  previewSleepTargets: { kind: 'record', optional: true },
+  statusEcsServices: { kind: 'record', optional: true },
 } as const satisfies Manifest;

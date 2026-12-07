@@ -11,6 +11,7 @@ import { AdminPageHeader, LoadingState, SectionCard, SegmentedControl } from './
 import { MorningBriefCard } from './MorningBriefCard';
 import { ActiveUsersSection } from './Analytics/ActiveUsersSection';
 import { useAnalyticsOverview } from './Analytics/useAnalyticsOverview';
+import { useAnalyticsByCountry } from './Analytics/useAnalyticsByCountry';
 import { ANALYTICS_DEFAULTS } from '@client/app/utils/analyticsOverview';
 import { useSpend } from './ModelMetrics/hooks/useSpend';
 import { useSpendFeatures } from './SpendExplorer/useFeatureCost';
@@ -22,6 +23,7 @@ import { JumpBackIn } from './Dashboard/JumpBackIn';
 import { PulseSection } from './Dashboard/PulseSection';
 import { ModelsByCostCard, TopAccountsCard, TopFeaturesCard } from './Dashboard/UsageBreakdowns';
 import { PlatformHealthCard, RevenueMovementCard } from './Dashboard/HealthAndRevenue';
+import { WhereUsersAreCard } from './Dashboard/WhereUsersAreCard';
 import { DASHBOARD_RANGE_OPTIONS, spendWindow, type DashboardRange } from './Dashboard/dashboardRange';
 
 const twoColumnSx = { display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', lg: 'repeat(2, minmax(0, 1fr))' } };
@@ -49,7 +51,13 @@ function useDashboardData(range: DashboardRange) {
   );
   const features = useSpendFeatures({ range: featureRange, audience: 'external' });
   const revenue = useAdminRevenueTrend();
-  return { overview, spend, features, revenue };
+  const byCountry = useAnalyticsByCountry({
+    range,
+    compare: ANALYTICS_DEFAULTS.compare,
+    signups: ANALYTICS_DEFAULTS.signups,
+    measure: 'active',
+  });
+  return { overview, spend, features, revenue, byCountry };
 }
 
 type AdminDashboardTabProps = {
@@ -59,7 +67,7 @@ type AdminDashboardTabProps = {
 export default function AdminDashboardTab({ onNavigate }: AdminDashboardTabProps) {
   const { currentUser } = useUser();
   const [range, setRange] = useState<DashboardRange>('7d');
-  const { overview, spend, features, revenue } = useDashboardData(range);
+  const { overview, spend, features, revenue, byCountry } = useDashboardData(range);
   const canOpenTab = useCallback((tab: AdminTab) => canOpenAdminTab(currentUser, tab), [currentUser]);
   const dailyCost = useMemo(
     () => (spend.data?.dailyCost ?? []).map(point => ({ day: point.date, value: point.cost })),
@@ -137,9 +145,10 @@ export default function AdminDashboardTab({ onNavigate }: AdminDashboardTabProps
         <TopAccountsCard spend={spend} onNavigate={onNavigate} />
       </Box>
 
-      <Box sx={twoColumnSx}>
+      <Box sx={threeColumnSx}>
         <PlatformHealthCard range={range} spend={spend} onNavigate={onNavigate} />
         <RevenueMovementCard range={range} revenue={revenue} onNavigate={onNavigate} />
+        <WhereUsersAreCard range={range} byCountry={byCountry} />
       </Box>
 
       <Region

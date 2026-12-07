@@ -8,7 +8,7 @@ import {
   CREDIT_DEDUCT_TRANSACTION_TYPES,
   CreditTransactionType,
 } from '@bike4mind/common';
-import { useSearchOrganizations } from '@client/app/hooks/data/organizations';
+import { useAdminOrgPicker } from '@client/app/hooks/data/adminOrganizations';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
 import { AdminPageHeader, DataTable, EmptyState, ErrorState, FilterBar } from '../../shared';
 import { formatCredits } from '../utils/format';
@@ -50,16 +50,7 @@ export const TransactionLedger: React.FC<{ organizationId?: string }> = ({ organ
     isError: orgsError,
     isFetching: orgsFetching,
     refetch: refetchOrganizations,
-  } = useSearchOrganizations(
-    {
-      page: 1,
-      limit: 20,
-      search: orgSearch,
-      filters: { personal: false },
-      orderBy: { by: 'name', direction: 'asc' },
-    },
-    { enabled: !fixedOrgId }
-  );
+  } = useAdminOrgPicker({ search: orgSearch, limit: 20 }, { enabled: !fixedOrgId });
   const orgOptions: OrgOption[] = useMemo(
     () => (orgResult?.data ?? []).map(o => ({ id: String(o.id), name: o.name })),
     [orgResult]

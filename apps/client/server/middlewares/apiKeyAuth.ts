@@ -252,8 +252,9 @@ export const apiKeyAuth = (
         throw new ForbiddenError(API_KEY_ACCESS_DENIED_MESSAGE);
       }
 
-      // Subscription trust uses the authenticated owner through the request memo.
-      req.user = user;
+      // Subscription trust uses the authenticated owner through the request memo. An API key has no
+      // auth session, so no session client either (the exchange client lives on apiKeyInfo).
+      req.user = Object.assign(user, { clientId: null });
 
       // Judged before the admin role is withheld: trust is about the account, not the key's
       // authority, so an admin's key without the admin scope is still an admin-owned key.

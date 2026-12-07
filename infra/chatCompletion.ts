@@ -37,6 +37,7 @@ import {
   contributedSecrets,
   secrets,
 } from './secrets';
+import { secretsAtRestDecryptPermission, secretsAtRestKey } from './secretsAtRestKey';
 import { cluster, resolvedVpcId, vpc, vpcId } from './vpc';
 import { websocketApi } from './websocket';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
@@ -98,6 +99,7 @@ const ecsSecretNames = [
   'SESSION_SECRET',
   'SECRET_ENCRYPTION_KEY',
   'SECRET_ENCRYPTION_KEY_PREVIOUS',
+  'SECRET_DATA_KEY_WRAPPED',
   'HMAC_SIGNING_SECRET',
   'HMAC_SIGNING_SECRET_PREVIOUS',
   'MEMORY_KEY_SECRET',
@@ -131,7 +133,6 @@ const ecsSecretNames = [
   'SECOPS_ZAP_DISPATCH_TOKEN',
   'SECOPS_ZAP_INGEST_TOKEN',
   'SECOPS_PROWLER_INGEST_TOKEN',
-  'SECOPS_PROWLER_WORKFLOW_TOKEN',
   'SECOPS_ATTACK_SIMULATION_INGEST_TOKEN',
   'RATE_LIMIT_INGEST_TOKEN',
   'NCMEC_API_KEY',
@@ -448,6 +449,7 @@ export const chatCompletion = new sst.aws.Service('ChatCompletion', {
       resources: ['*'],
     },
     ...providerFederation.permissions,
+    ...(secretsAtRestKey ? [secretsAtRestDecryptPermission(secretsAtRestKey.arn, $app.stage)] : []),
     ...callableFunctionRuntimeForCallers.permissions,
   ],
   environment: {

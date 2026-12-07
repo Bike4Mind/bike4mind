@@ -69,6 +69,11 @@ describe('DirectoryRequestCard', () => {
     expect(container.querySelector('[data-testid="chat-directory-request-warning"]')).toBeNull();
   });
 
+  it('marks the card as an approval naming the folder, so an agent driving this app asks first', () => {
+    const { card } = render();
+    expect(card.getAttribute('data-agent-approval')).toBe('add folder to the session: /Users/someone/.claude/skills');
+  });
+
   it('adds on Enter and on the button, once', () => {
     const { onAdd, press } = render();
     press('Enter');
@@ -162,6 +167,13 @@ describe('McpServerRequestCard', () => {
     const args = [...container.querySelectorAll('[data-testid="mcp-request-arg"]')].map(node => node.textContent);
     expect(args).toEqual(['some-server', '--port', '9875']);
     expect(get('mcp-request-risk').textContent).toContain('third-party program');
+  });
+
+  it('marks the card as an approval naming the program, so an agent driving this app asks first', () => {
+    const { get } = render();
+    expect(get('mcp-request-card').getAttribute('data-agent-approval')).toBe(
+      'add MCP server "cad": /usr/local/bin/uvx some-server --port 9875'
+    );
   });
 
   it('sends the typed secret with the approval and nothing on decline', () => {

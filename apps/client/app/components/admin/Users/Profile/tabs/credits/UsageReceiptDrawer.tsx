@@ -31,6 +31,8 @@ const OPERATION_LABELS: Readonly<Record<string, string>> = {
   delegated_item: 'Delegated item',
   document_obligation: 'Scanned document',
   org_feedback_summary: 'Feedback summary',
+  quest_export_summary: 'Quest export summary',
+  lake_inconsistency_detection: 'Lake inconsistency detection',
 };
 
 const FEATURE_LABELS: Readonly<Record<string, string>> = {

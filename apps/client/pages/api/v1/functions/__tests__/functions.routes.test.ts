@@ -631,6 +631,23 @@ describe('a function shared with the caller', () => {
     body: { error: FUNCTION_REVIEW_REQUIRED_MESSAGE, errorCode: 'review_required' },
   };
 
+  it('names the MCP tools a function declares before review, and an empty list for one that declares none', async () => {
+    shareWithRecipient();
+    const none = await call(getRoute, { query: { id: OTHERS_ID }, user: RECIPIENT });
+    expect(none.status).toBe(200);
+    expect(none.body.data).toMatchObject({ review_status: 'needs_review', mcp_tools: [] });
+
+    const mcp = [
+      { server: 'mcp.example.org', tools: ['describe_tool', 'run_tool'] },
+      { server: 'tools.example.com', tools: ['lookup'] },
+    ];
+    const declared: FunctionContract = { ...CONTRACT, mcp };
+    h.functions[2] = { ...h.functions[2]!, contract: declared };
+    const read = await call(getRoute, { query: { id: OTHERS_ID }, user: RECIPIENT });
+    expect(read.status).toBe(200);
+    expect(read.body.data).toMatchObject({ mcp_tools: mcp, review_hash: await reviewHash(declared) });
+  });
+
   it('is listed and read before review, refused with review_required, run after it, and gone once revoked', async () => {
     shareWithRecipient();
     expect((await call(listRoute, { user: RECIPIENT })).body.data).toEqual([
@@ -802,7 +819,15 @@ describe('a function shared with the caller', () => {
       'trust_label',
       'updated_at',
     ];
-    const detailKeys = [...listKeys, 'input_schema', 'output_schema', 'review_hash', 'shared_by', 'shared_via'].sort();
+    const detailKeys = [
+      ...listKeys,
+      'input_schema',
+      'mcp_tools',
+      'output_schema',
+      'review_hash',
+      'shared_by',
+      'shared_via',
+    ].sort();
     for (const [list, read] of [before, after]) {
       expect(Object.keys((list!.body.data as Record<string, unknown>[])[0]!).sort()).toEqual(listKeys);
       expect(Object.keys(read!.body.data as Record<string, unknown>).sort()).toEqual(detailKeys);

@@ -4,15 +4,21 @@ import { InternalServerError, hasAdminPermission } from '@bike4mind/common';
 import { MfaAttemptRejectedError } from '@bike4mind/auth/mfaService';
 import { secretUserFields, expectSelfUserStripped } from '@server/auth/__tests__/sessionUserSecrets';
 
-const { mockFindWithSecrets, mockRecordFailed, mockVerifyMFASetup, mockIssueSession, mockFindRoles } = vi.hoisted(
-  () => ({
-    mockFindWithSecrets: vi.fn(),
-    mockRecordFailed: vi.fn(),
-    mockVerifyMFASetup: vi.fn(),
-    mockIssueSession: vi.fn(),
-    mockFindRoles: vi.fn(),
-  })
-);
+const {
+  mockFindWithSecrets,
+  mockRecordFailed,
+  mockVerifyMFASetup,
+  mockIssueSession,
+  mockFindRoles,
+  mockConsumeLanding,
+} = vi.hoisted(() => ({
+  mockConsumeLanding: vi.fn(),
+  mockFindWithSecrets: vi.fn(),
+  mockRecordFailed: vi.fn(),
+  mockVerifyMFASetup: vi.fn(),
+  mockIssueSession: vi.fn(),
+  mockFindRoles: vi.fn(),
+}));
 
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => {
@@ -21,6 +27,13 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: any) => fn }));
+vi.mock('@bike4mind/database/models/auth/PasskeyCredentialModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    passkeyCredentialRepository: root.passkeyCredentialRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   userRepository: {
     findByIdWithMfaSecrets: (...a: unknown[]) => mockFindWithSecrets(...a),
@@ -60,6 +73,9 @@ vi.mock('@bike4mind/services', async () => {
     userService: { revokeUserSessions: vi.fn().mockResolvedValue(2) },
   };
 });
+vi.mock('@server/auth/firstLandingPath', () => ({
+  consumeFirstLandingPath: (...a: unknown[]) => mockConsumeLanding(...a),
+}));
 vi.mock('@server/auth/issueSession', () => ({
   issueBrowserSession: (...a: unknown[]) => mockIssueSession(...a),
 }));
@@ -72,9 +88,9 @@ vi.mock('@bike4mind/common', async importOriginal => ({
 
 import handler from '../verify-setup';
 
-const run = () => {
+const run = (mfaSignIn?: unknown) => {
   const { req, res } = createMocks({ method: 'POST', body: { token: '123456' } });
-  (req as any).user = { id: 'u1' };
+  (req as any).user = { id: 'u1', mfaSignIn };
   return { res, promise: (handler as any)(req, res) as Promise<void> };
 };
 
@@ -84,6 +100,7 @@ describe('POST /api/auth/mfa/verify-setup - response boundary', () => {
     mockRecordFailed.mockReset();
     mockVerifyMFASetup.mockReset().mockResolvedValue({ success: true, user: { id: 'u1' } });
     mockIssueSession.mockReset();
+    mockConsumeLanding.mockReset().mockResolvedValue('/some/route');
   });
 
   it('returns the setup body on success', async () => {
@@ -93,6 +110,33 @@ describe('POST /api/auth/mfa/verify-setup - response boundary', () => {
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toMatchObject({ success: true, accessToken: 'tok' });
     expect(mockRecordFailed).not.toHaveBeenCalled();
+  });
+
+  it('carries the one-time landing on the user after the session is issued', async () => {
+    mockIssueSession.mockResolvedValue({ accessToken: 'tok' });
+    const { res, promise } = run({ createdVia: 'otc', strategy: 'otc' });
+    await promise;
+    expect(res._getJSONData().user.firstLandingPath).toBe('/some/route');
+    expect(mockConsumeLanding).toHaveBeenCalledWith('u1');
+    expect(mockIssueSession.mock.invocationCallOrder[0]).toBeLessThan(mockConsumeLanding.mock.invocationCallOrder[0]);
+  });
+
+  it('leaves the landing when enrolling from an existing session', async () => {
+    mockIssueSession.mockResolvedValue({ accessToken: 'tok' });
+    const { res, promise } = run();
+    await promise;
+    expect(res._getJSONData().user.firstLandingPath ?? null).toBeNull();
+    expect(mockConsumeLanding).not.toHaveBeenCalled();
+  });
+
+  it('does not consume the landing when the setup code is rejected', async () => {
+    mockVerifyMFASetup.mockRejectedValue(new Error('Invalid MFA code'));
+    mockRecordFailed.mockResolvedValue({ id: 'u1', mfa: { failedAttempts: 1 } });
+    const { res, promise } = run();
+    await promise;
+    expect(res._getStatusCode()).toBe(400);
+    expect(mockIssueSession).not.toHaveBeenCalled();
+    expect(mockConsumeLanding).not.toHaveBeenCalled();
   });
 
   it('strips secrets and undeclared fields from the user in the response', async () => {

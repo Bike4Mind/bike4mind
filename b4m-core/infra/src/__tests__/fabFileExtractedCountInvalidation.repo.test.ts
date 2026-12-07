@@ -99,6 +99,8 @@ const NOT_A_REWRITE = new Set([
   'packages/server-utils/src/utils/mailer/mailBodyStore.ts',
   // Copies a file's bytes into the function-data store under a hash key; the source FabFile is never rewritten.
   'packages/server-utils/src/callableFunctions/dataPins.ts',
+  // Publishes the public status files to the snapshot bucket; it writes no FabFile bytes.
+  'packages/server-utils/src/status/publish/s3Publisher.ts',
 ]);
 
 /**

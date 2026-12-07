@@ -32,6 +32,12 @@ const REJECTED_SITE_MESSAGE = 'Enter a site name like example.com.';
 
 const normalizeSite = (raw: string): string | null => normalizeDomainEntry(raw) || null;
 
+/** Research filters on the host alone, so a pasted page or section URL silently widens to the whole site. */
+export const sitePathNotice = (raw: string, entry: string): string | null => {
+  const path = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/^[^/?#]*/, '');
+  return /[^/]/.test(path) ? `Sites are matched by name only, so ${raw} was added as ${entry}.` : null;
+};
+
 export const SiteListsEditor: React.FC<SiteListsEditorProps> = ({
   lists,
   onListChange,
@@ -49,17 +55,12 @@ export const SiteListsEditor: React.FC<SiteListsEditorProps> = ({
       <Typography level="title-sm">Which sites to use</Typography>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' }, gap: 2 }}>
         {SITE_LIST_KEYS.map(key => {
-          const { title, subtitle, color, Icon } = SITE_LIST_LABELS[key];
+          const { title, color, Icon } = SITE_LIST_LABELS[key];
           return (
             <Stack key={key} spacing={1} sx={{ minWidth: 0 }} data-testid={`research-sites-${key}-column`}>
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
                 <Icon fontSize="small" sx={{ color: `${color}.plainColor` }} />
-                <Box>
-                  <Typography level="title-sm">{title}</Typography>
-                  <Typography level="body-xs" textColor="text.tertiary">
-                    {subtitle}
-                  </Typography>
-                </Box>
+                <Typography level="title-sm">{title}</Typography>
               </Stack>
               <ChipListInput
                 testId={`research-sites-${key}`}
@@ -68,32 +69,31 @@ export const SiteListsEditor: React.FC<SiteListsEditorProps> = ({
                 onChange={values => onListChange(key, values)}
                 normalize={normalizeSite}
                 rejectedMessage={REJECTED_SITE_MESSAGE}
+                adjustedMessage={sitePathNotice}
                 color={color}
                 readOnly={readOnly}
                 helper={LIST_HELP[key]}
                 ariaLabel={title}
               />
-              {key === 'trusted' && (
-                <FormControl size="sm">
-                  <Switch
-                    checked={autoAdmitTrusted && hasTrusted}
-                    disabled={readOnly || !hasTrusted}
-                    onChange={e => onAutoAdmitTrustedChange(e.target.checked)}
-                    endDecorator="Add trusted results automatically"
-                    slotProps={{ input: { 'data-testid': 'datalake-research-auto-admit-toggle' } }}
-                  />
-                  {!hasTrusted && (
-                    <FormHelperText data-testid="datalake-research-auto-admit-disabled-reason">
-                      Add a site to Always use to turn this on.
-                    </FormHelperText>
-                  )}
-                  {autoAdmitDetails}
-                </FormControl>
-              )}
             </Stack>
           );
         })}
       </Box>
+      <FormControl size="sm" data-testid="datalake-research-auto-admit-group">
+        <Switch
+          checked={autoAdmitTrusted && hasTrusted}
+          disabled={readOnly || !hasTrusted}
+          onChange={e => onAutoAdmitTrustedChange(e.target.checked)}
+          endDecorator="Add trusted results automatically"
+          slotProps={{ input: { 'data-testid': 'datalake-research-auto-admit-toggle' } }}
+        />
+        {!hasTrusted && (
+          <FormHelperText data-testid="datalake-research-auto-admit-disabled-reason">
+            Add a site to Always use to turn this on.
+          </FormHelperText>
+        )}
+        {autoAdmitDetails}
+      </FormControl>
       <FormControl size="sm" error={!!unlistedError}>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 1 }}>
           <Typography level="body-sm">Sites not on any list:</Typography>

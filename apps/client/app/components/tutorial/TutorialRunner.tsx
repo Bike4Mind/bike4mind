@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { setOptimisticQueryData } from '@client/app/utils/react-query';
@@ -22,6 +21,7 @@ import type {
   TutorialTransport,
 } from './types';
 import { useTutorialHost } from './hostBase';
+import { notify } from './notify';
 import { promptTurnState } from './promptTurn';
 import { StepFallback } from './steps/StepFallback';
 import { useTutorialStore, useTutorialStoreApi } from './useTutorialStore';
@@ -31,15 +31,13 @@ export const LEFT_NOTICE =
 export const CHANGED_NOTICE = 'This tutorial was updated since you started it. Start it again from the beginning.';
 export const LANDED_EARLIER_NOTICE =
   'That step needs the page set up first, so the tutorial picks up at the step that does it.';
+// Raised as the card docks, and on a phone the card spans the bottom edge, where the Toaster's default spot covers
+// its buttons. The tour-time add toast in Files/Browser/Content.tsx goes to the top for the same reason.
+export const LANDED_EARLIER_TOAST = { position: 'top-center' } as const;
 export const PAUSED_NOTICE = 'Tutorial paused. Pick it up from the Tutorials panel.';
 export const JUMP_FAILED_NOTICE = "Couldn't move to that step - please try again.";
 export const SKIP_FAILED_NOTICE = "Couldn't skip that step - please try again.";
 export const OFF_NOTICE = 'This tutorial was switched off for now. Your conversation carries on.';
-
-// Bottom-left keeps a notice off the composer's Send button. The info variant renders with a fixed light palette
-// in both modes because the app's Toaster has no theme prop.
-const notify = (notice: string, opts?: { testId?: string; action?: { label: ReactNode; onClick: () => void } }) =>
-  toast.info(notice, { position: 'bottom-left', ...opts });
 
 /** How the server said the module moved under a running walk: changed, or switched off. Undefined for anything else. */
 export function moduleChangeOf(error: unknown): 'changed' | 'off' | undefined {
@@ -316,7 +314,7 @@ export function TutorialRunner({
         if (landing !== current.stepId) clearStalePrompt(script, sessionId);
         store.getState().goTo(landing);
         report(landing, 'in_progress');
-        if (landing !== jump.stepId) notify(LANDED_EARLIER_NOTICE);
+        if (landing !== jump.stepId) notify(LANDED_EARLIER_NOTICE, LANDED_EARLIER_TOAST);
       } catch (error) {
         if (!isCurrent()) return;
         const change = moduleChangeOf(error);

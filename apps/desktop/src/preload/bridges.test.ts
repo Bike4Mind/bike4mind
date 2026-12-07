@@ -52,3 +52,20 @@ describe('the Orchestrate mini window preload', () => {
     ]);
   });
 });
+
+describe('the installed-app preload', () => {
+  it('spells its channel exactly as IPC_CHANNELS does', async () => {
+    const { INSTALLED_APP_CHANNELS } = await import('./installedApp');
+    for (const [name, channel] of Object.entries(INSTALLED_APP_CHANNELS)) {
+      expect(IPC_CHANNELS[name as keyof typeof IPC_CHANNELS]).toBe(channel);
+    }
+  });
+
+  it('exposes only window.b4m.request, frozen', async () => {
+    await import('./installedApp');
+    expect([...exposed.keys()]).toEqual(['b4m']);
+    const api = exposed.get('b4m') as object;
+    expect(Object.keys(api)).toEqual(['request']);
+    expect(Object.isFrozen(api)).toBe(true);
+  });
+});

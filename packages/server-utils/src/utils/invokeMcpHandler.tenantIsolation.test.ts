@@ -30,7 +30,7 @@ vi.mock('sst', () => ({
   Resource: { mcpHandler: { name: '' } },
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/RateLimitSnapshotModel', () => ({
   rateLimitSnapshotRepository: {
     create: vi.fn(async (doc: StoredSnapshot) => {
       snapshots.push(doc);
@@ -41,6 +41,9 @@ vi.mock('@bike4mind/database', () => ({
       return matching.at(-1) ?? null;
     }),
   },
+}));
+
+vi.mock('@bike4mind/database/models/infra/integrations/IntegrationAuditLogModel', () => ({
   INTEGRATION_AUDIT_INTEGRATION_NAMES: [],
 }));
 

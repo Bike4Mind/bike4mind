@@ -14,6 +14,10 @@ import {
   SHADOW_DETECTION_DETECTOR_PARAM,
   QUEST_ID_PARAM,
   adminAuditLogPath,
+  adminSettingPath,
+  ADMIN_SETTINGS_SECTION_PARAM,
+  ADMIN_SETTINGS_TAB_SLUG,
+  ADMIN_SETTING_KEY_PARAM,
   adminDlqReplayPath,
   adminFeedbackRecordPath,
   adminModerationIncidentPath,
@@ -108,5 +112,22 @@ describe('deepLinks', () => {
 
   it('adminAuditLogPath with no arguments is just the tab', () => {
     expect(adminAuditLogPath()).toBe('/admin?tab=audit-log');
+  });
+
+  describe('adminSettingPath', () => {
+    it('opens the section that holds the setting and names the setting', () => {
+      const url = new URL(adminSettingPath('enforceCredits'), 'https://app.example');
+      expect(url.pathname).toBe('/admin');
+      expect(url.searchParams.get(ADMIN_TAB_PARAM)).toBe(ADMIN_SETTINGS_TAB_SLUG);
+      expect(url.searchParams.get(ADMIN_SETTINGS_SECTION_PARAM)).toBe('userManagement');
+      expect(url.searchParams.get(ADMIN_SETTING_KEY_PARAM)).toBe('enforceCredits');
+    });
+
+    it('still links to the tab for a key with no known section, and encodes it', () => {
+      const url = new URL(adminSettingPath('x&tab=users'), 'https://app.example');
+      expect(url.searchParams.get(ADMIN_SETTINGS_SECTION_PARAM)).toBeNull();
+      expect(url.searchParams.get(ADMIN_TAB_PARAM)).toBe(ADMIN_SETTINGS_TAB_SLUG);
+      expect(url.searchParams.get(ADMIN_SETTING_KEY_PARAM)).toBe('x&tab=users');
+    });
   });
 });

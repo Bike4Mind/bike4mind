@@ -13,7 +13,10 @@
  * while extractLakeMemory.test.ts deliberately mocks nothing.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { lakeMemoryScopeKey } from './lakeMemoryFingerprint';
 
+let progressCursor: string | null | undefined;
+let seedCursor: string | null;
 const sourceFileMock = vi.fn();
 const sourceShredMock = vi.fn();
 const findByIdMock = vi.fn();
@@ -29,11 +32,46 @@ const setLakeMemoryCursorIfFenceUnmovedMock = vi.fn();
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: { getSettingsValue: vi.fn().mockResolvedValue(undefined) },
   apiKeyRepository: {},
+  lakeMemorySourceCoverageRepository: {
+    find: async () => null,
+    claim: async (input: Record<string, unknown>) => ({ ...input, token: 'token', status: 'pending' }),
+    owns: async () => true,
+    complete: async () => true,
+    fail: async () => undefined,
+    discard: async () => undefined,
+  },
   userRepository: { findById: async (id: string) => ({ id }) },
   dataLakeRepository: {
-    findById: (...a: unknown[]) => findByIdMock(...a),
+    findById: async (...a: unknown[]) => {
+      const lake = await findByIdMock(...a);
+      if (lake && progressCursor === undefined) {
+        progressCursor = lake.lakeMemoryCursor ?? null;
+        seedCursor = progressCursor;
+      }
+      return lake
+        ? {
+            ...lake,
+            lakeMemoryCoverageGeneration: 'generation',
+            lakeMemoryCoverageScopeKey: lakeMemoryScopeKey(lake),
+            lakeMemoryPassStartedAt: new Date(0),
+          }
+        : null;
+    },
     claimLakeMemoryExtraction: (...a: unknown[]) => claimLakeMemoryExtractionMock(...a),
     releaseLakeMemoryExtraction: (...a: unknown[]) => releaseLakeMemoryExtractionMock(...a),
+    setLakeMemoryProgressIfOwned: async (
+      id: string,
+      _claim: Date,
+      fence: Date | null,
+      progress: { cursor: string | null; passStartedAt: Date | null }
+    ) => {
+      if (progress.cursor !== progressCursor) {
+        progressCursor = progress.cursor;
+        if (progress.cursor) return setLakeMemoryCursorIfFenceUnmovedMock(id, progress.cursor, fence);
+        if (seedCursor !== null) await setLakeMemoryCursorMock(id, null);
+      }
+      return true;
+    },
     setLakeMemoryCursor: (...a: unknown[]) => setLakeMemoryCursorMock(...a),
     setLakeMemoryCursorIfFenceUnmoved: (...a: unknown[]) => setLakeMemoryCursorIfFenceUnmovedMock(...a),
     getLakeMemoryFence: async () => ({ exists: true, purgedAt: null }),
@@ -53,14 +91,29 @@ vi.mock('@bike4mind/common', () => ({
     e?.additionalInfo?.errorCode === 'insufficient_credits' ||
     e?.additionalInfo?.errorCode === 'daily_free_limit_reached',
 }));
-vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({ createCompletionMeter: () => vi.fn() }));
+vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
+  createCompletionMeter: () => async () => ({ settle: async () => 1, refund: async () => undefined }),
+}));
 vi.mock('@bike4mind/services', () => ({
   apiKeyService: { getEffectiveLLMApiKeys: vi.fn().mockResolvedValue({}) },
   dataLakeService: { lakeMembershipScope: () => 'datalake:test', lakeMembershipSignals: () => ({ inLake: true }) },
 }));
 vi.mock('@bike4mind/services/llm', () => ({
+  lakeMemoryExtractionInput: (title: string, text: string) => ({ title, text }),
   LakeMemoryExtractionService: class {
-    evaluate = (...a: unknown[]) => evaluateMock(...a);
+    async evaluate(params: {
+      meter: () => Promise<{ settle: (usage: object) => Promise<number>; refund: () => Promise<void> }>;
+    }) {
+      const held = await params.meter();
+      try {
+        const result = await evaluateMock(params);
+        await held.settle({ inputTokens: 1 });
+        return result;
+      } catch (error) {
+        await held.refund();
+        throw error;
+      }
+    }
   },
 }));
 
@@ -107,7 +160,9 @@ const READABLE = 'some durable reference text';
 describe('extractLakeMemoryForBatch consecutive-failure breaker', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    sourceFileMock.mockResolvedValue({ id: 'source-file' });
+    progressCursor = undefined;
+    seedCursor = null;
+    sourceFileMock.mockResolvedValue({ id: 'source-file', chunkCount: 0 });
     sourceShredMock.mockResolvedValue(1);
     claimLakeMemoryExtractionMock.mockResolvedValue(true);
     releaseLakeMemoryExtractionMock.mockResolvedValue(undefined);
@@ -128,15 +183,13 @@ describe('extractLakeMemoryForBatch consecutive-failure breaker', () => {
     );
 
     // Five back-to-back failures (docs 2..6) trip the breaker, so the loop stops there rather than
-    // skipping all 18 remaining docs. Attempts are counted at the chunk read - the first thing inside
-    // the loop's try - since the return shape reports only what was processed.
-    expect(findTextsByFabFileIdMock).toHaveBeenCalledTimes(7);
+    // skipping all 18 remaining docs; admission re-reads successful sources.
+    expect(new Set(findTextsByFabFileIdMock.mock.calls.map(([id]) => id)).size).toBe(7);
     expect(result.docsProcessed).toBe(2);
 
     // The cursor is the last COMPLETED doc, not the last ATTEMPTED one. Recording doc-006 would claim
     // the failing tail as covered and is exactly the defect the breaker exists to prevent.
-    expect(setLakeMemoryCursorIfFenceUnmovedMock).toHaveBeenCalledTimes(1);
-    expect(setLakeMemoryCursorIfFenceUnmovedMock.mock.calls[0][1]).toBe(docId(1));
+    expect(setLakeMemoryCursorIfFenceUnmovedMock).toHaveBeenLastCalledWith('lake-1', docId(1), null);
 
     // No continuation: re-enqueuing would re-enter the same dead dependency immediately. The next
     // batch finalize is the retry trigger.
@@ -178,11 +231,11 @@ describe('extractLakeMemoryForBatch consecutive-failure breaker', () => {
       logger as never
     );
 
-    expect(findTextsByFabFileIdMock).toHaveBeenCalledTimes(20);
+    expect(new Set(findTextsByFabFileIdMock.mock.calls.map(([id]) => id)).size).toBe(20);
     expect(result.docsProcessed).toBe(10);
     expect(logger.error).not.toHaveBeenCalled();
     // Whole slice covered, nothing beyond it: no continuation cursor is written.
-    expect(setLakeMemoryCursorIfFenceUnmovedMock).not.toHaveBeenCalled();
+    expect(progressCursor).toBeNull();
     expect(result.hasMore).toBe(false);
   });
 
@@ -203,7 +256,7 @@ describe('extractLakeMemoryForBatch consecutive-failure breaker', () => {
       logger as never
     );
 
-    expect(findTextsByFabFileIdMock).toHaveBeenCalledTimes(12);
+    expect(new Set(findTextsByFabFileIdMock.mock.calls.map(([id]) => id)).size).toBe(12);
     expect(logger.error).not.toHaveBeenCalled();
     expect(result.hasMore).toBe(false);
   });
@@ -223,7 +276,7 @@ describe('extractLakeMemoryForBatch consecutive-failure breaker', () => {
 
     expect(evaluateMock).toHaveBeenCalledTimes(2);
     expect(evaluateMock.mock.calls[0][0]).toMatchObject({ meter: expect.any(Function) });
-    expect(setLakeMemoryCursorIfFenceUnmovedMock.mock.calls[0][1]).toBe(docId(0));
+    expect(setLakeMemoryCursorIfFenceUnmovedMock.mock.lastCall![1]).toBe(docId(0));
     expect(result.hasMore).toBe(false);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('owner is refused'));
   });
@@ -243,7 +296,7 @@ describe('extractLakeMemoryForBatch consecutive-failure breaker', () => {
     );
 
     expect(evaluateMock).toHaveBeenCalledTimes(2);
-    expect(setLakeMemoryCursorIfFenceUnmovedMock.mock.calls[0][1]).toBe(docId(0));
+    expect(setLakeMemoryCursorIfFenceUnmovedMock.mock.lastCall![1]).toBe(docId(0));
     expect(result.hasMore).toBe(false);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('owner is refused'));
   });
@@ -264,7 +317,7 @@ describe('extractLakeMemoryForBatch consecutive-failure breaker', () => {
     );
 
     expect(evaluateMock).toHaveBeenCalledTimes(2);
-    expect(setLakeMemoryCursorIfFenceUnmovedMock.mock.calls[0][1]).toBe(docId(0));
+    expect(setLakeMemoryCursorIfFenceUnmovedMock.mock.lastCall![1]).toBe(docId(0));
     expect(result.hasMore).toBe(false);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('owner is refused'));
   });

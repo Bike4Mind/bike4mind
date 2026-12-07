@@ -8,7 +8,7 @@ import { NotFoundError } from '@bike4mind/utils';
 import { creditService } from '@bike4mind/services';
 import { type AdminApproval, CreditHolderType } from '@bike4mind/common';
 import { sendToClient } from '@bike4mind/server-utils/websocket/utils';
-import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { auditBalanceCapRefusal, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { z } from 'zod';
 import { Resource } from 'sst';
 
@@ -99,6 +99,9 @@ export async function topUpOrg(req: Request, params: TopUpParams, approval?: Adm
           db: { creditTransactions: creditTransactionRepository, creditLots: creditLotRepository },
           creditHolderMethods: organizationRepository,
           lotFundingSource: 'granted',
+          // A refund is free-form admin input, not a verified return of paid credits, so it is capped too.
+          balanceCap: 'enforce',
+          onBalanceCapExceeded: 'refuse',
           // A refund dedupes on transactionId, which createTransaction swallows. Inside the
           // transaction the duplicate write has already aborted the session, so the duplicate
           // must be raised here rather than re-read: any further operation on the dead session
@@ -132,6 +135,7 @@ export async function topUpOrg(req: Request, params: TopUpParams, approval?: Adm
       req.logger.info(`Top-up dedup hit for ${dedupeKey}, treating as success`);
       return idempotentResponse();
     }
+    await auditBalanceCapRefusal(req, err, isRefund ? 'org.credits.refunded' : 'org.credits.topped_up');
     throw err;
   }
 

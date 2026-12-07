@@ -1,9 +1,5 @@
 package com.bike4mind.app.ui
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.net.Uri
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -131,16 +127,5 @@ internal fun ArtifactBody(detail: ArtifactDetail, openFullVersion: () -> Unit, o
             )
         }
         ArtifactPresentation.FULL_VERSION_ONLY -> Unit
-    }
-}
-
-private fun openInCustomTab(context: Context, url: String) {
-    try {
-        val tab = CustomTabsIntent.Builder().build()
-        // By package, as MainActivity does: a link the manifest claims would otherwise resolve back into this app.
-        tab.intent.setPackage(context.browserPackage() ?: return)
-        tab.launchUrl(context, Uri.parse(url))
-    } catch (noBrowser: ActivityNotFoundException) {
-        // A device with no browser has nowhere to send the link; the artifact itself stays on screen.
     }
 }

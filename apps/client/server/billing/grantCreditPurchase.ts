@@ -45,7 +45,11 @@ export async function grantCreditPurchase(
               paymentMethod: grant.paymentMethod,
             },
           },
-          { db: { creditTransactions: creditTransactionRepository }, creditHolderMethods: userRepository }
+          {
+            db: { creditTransactions: creditTransactionRepository },
+            creditHolderMethods: userRepository,
+            balanceCap: 'exempt',
+          }
         );
         return 'granted';
       },

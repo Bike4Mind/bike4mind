@@ -18,6 +18,7 @@ import {
   inviteRepository,
   orgDomainClaimRepository,
   spaceRepository,
+  spaceAuditRepository,
   withTransaction,
 } from '@bike4mind/database';
 import { ISpaceDocument, IUserDocument } from '@bike4mind/common';
@@ -100,7 +101,11 @@ const join = async (userId: string, spaceId: string, cap = 1000) =>
     joinViaDomain(
       await asDoc(userId),
       { spaceId },
-      { db: { spaces: spaceRepository }, limits: { spaceMaxMembers: cap }, isDomainJoinable }
+      {
+        db: { spaces: spaceRepository, spaceAudit: spaceAuditRepository },
+        limits: { spaceMaxMembers: cap },
+        isDomainJoinable,
+      }
     )
   );
 
@@ -319,7 +324,14 @@ describe('domain join rules', () => {
 
 describe('email change recheck', () => {
   const recheck = (userId: string, newEmail: string, oldEmail = `dee@${DOMAIN}`) =>
-    recheckDomainMembers(userId, { oldEmail, newEmail }, { db: { spaces: spaceRepository }, isDomainJoinable });
+    recheckDomainMembers(
+      userId,
+      { oldEmail, newEmail },
+      {
+        db: { spaces: spaceRepository, spaceAudit: spaceAuditRepository },
+        isDomainJoinable,
+      }
+    );
 
   it('removes a domain member whose new address is not joinable, without blocking a rejoin', async () => {
     const space = await makeSpace((await makeUser('so@other.org')).id);

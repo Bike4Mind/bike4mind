@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { getPublishedArtifactsStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
 import { isNoSuchKeyError } from '@bike4mind/server-utils/s3/noSuchKeyError';
+import { anyTemporarySession } from '@bike4mind/server-utils/sessions/temporarySessionGuard';
 import { enqueuePublishThumbnail } from '@bike4mind/server-utils/utils/publishThumbnails';
 import {
   BadRequestError,
@@ -28,6 +29,7 @@ import {
   PUBLIC_SHARING_BLOCKED_ERROR_CODE,
   EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
   BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
+  TEMPORARY_SESSION_REFUSAL,
   normalizePublishTags,
   VISIBILITY_ORDER,
   type ArtifactFile,
@@ -94,6 +96,7 @@ export const PUBLISH_BUNDLE_ERROR_CODES = {
   invalidDraftId: 'invalid_draft_id', // 400
   draftNotFound: 'draft_not_found', // 404
   draftNotOwned: 'draft_not_owned', // 403
+  draftFromTemporarySession: 'draft_from_temporary_session', // 403
   draftVisibilityInvalid: 'draft_visibility_invalid', // 400
   validationFailed: 'validation_failed', // 422, additionalInfo.violations
   slugOwnedByOther: SLUG_OWNED_BY_OTHER, // 403 on a republish by a non-owner, 409 on a lost race
@@ -114,6 +117,7 @@ const LEGACY_UNCODED = new Set<string>([
   PUBLISH_BUNDLE_ERROR_CODES.invalidDraftId,
   PUBLISH_BUNDLE_ERROR_CODES.draftNotFound,
   PUBLISH_BUNDLE_ERROR_CODES.draftNotOwned,
+  PUBLISH_BUNDLE_ERROR_CODES.draftFromTemporarySession,
   PUBLISH_BUNDLE_ERROR_CODES.draftVisibilityInvalid,
   PUBLISH_BUNDLE_ERROR_CODES.validationFailed,
 ]);
@@ -487,6 +491,11 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   // 2. Re-check permission (defense in depth)
   if (manifest.createdBy !== user.id && !user.isAdmin) {
     throw new ForbiddenError('You did not create this draft', { errorCode: PUBLISH_BUNDLE_ERROR_CODES.draftNotOwned });
+  }
+  if (await anyTemporarySession([manifest.source.sessionId])) {
+    throw new ForbiddenError(`${TEMPORARY_SESSION_REFUSAL} published.`, {
+      errorCode: PUBLISH_BUNDLE_ERROR_CODES.draftFromTemporarySession,
+    });
   }
   await assertScope(user, manifest.tier, manifest.scopeId);
   const viz = resolveVisibility(manifest.tier, manifest.visibility);

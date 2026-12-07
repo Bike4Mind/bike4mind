@@ -28,6 +28,7 @@ const DataLakeAccessGrantSchema = new mongoose.Schema(
     // owner-facing membership view (#1672) can still show a lapsed grant. A TTL index would delete
     // the very record those surfaces exist to display.
     expiresAt: { type: Date },
+    recipientAcknowledgedAt: { type: Date },
   },
   {
     timestamps: true,
@@ -106,8 +107,9 @@ class DataLakeAccessGrantRepository
   }
 
   async upsertGrant(input: IDataLakeAccessGrant): Promise<IDataLakeAccessGrantDocument> {
-    const { dataLakeId, principalType, principalId, role, grantedByUserId, expiresAt } = input;
+    const { dataLakeId, principalType, principalId, role, grantedByUserId, expiresAt, recipientAcknowledgedAt } = input;
     const set: Record<string, unknown> = { role, grantedByUserId };
+    if (recipientAcknowledgedAt) set.recipientAcknowledgedAt = recipientAcknowledgedAt;
     // expiresAt: undefined -> leave any existing expiry untouched (a role change shouldn't silently
     // clear a trial's expiry); null -> clear it; a Date -> set it. The filter fields land on insert
     // via Mongo's upsert-from-query, so they need no $setOnInsert.
@@ -123,6 +125,20 @@ class DataLakeAccessGrantRepository
   async removeGrant(dataLakeId: string, principalType: DataLakePrincipalType, principalId: string): Promise<boolean> {
     const res = await this.grantModel.deleteOne({ dataLakeId, principalType, principalId });
     return res.deletedCount === 1;
+  }
+
+  async acknowledgeGrant(
+    dataLakeId: string,
+    principalType: DataLakePrincipalType,
+    principalId: string,
+    at: Date
+  ): Promise<boolean> {
+    const res = await this.grantModel.updateOne(
+      { dataLakeId, principalType, principalId },
+      { $set: { recipientAcknowledgedAt: at } },
+      { runValidators: true }
+    );
+    return res.matchedCount === 1;
   }
 
   async removeAllForLake(dataLakeId: string): Promise<number> {

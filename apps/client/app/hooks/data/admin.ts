@@ -263,21 +263,6 @@ export interface RunSecurityScanResponse {
   hoursRemaining?: number;
 }
 
-export const useRunWebSecurityScan = () => {
-  const queryClient = useQueryClient();
-
-  return useMutation<RunSecurityScanResponse>({
-    mutationFn: async () => {
-      const res = await api.post<RunSecurityScanResponse>('/api/admin/security-dashboard/web');
-      return res.data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin', 'security-dashboard', 'overview'] });
-      queryClient.invalidateQueries({ queryKey: ['admin', 'security-dashboard', 'web'] });
-    },
-  });
-};
-
 export interface SecurityDashboardCloudSnapshot {
   stage: string;
   scanType: 'cloud';
@@ -531,20 +516,6 @@ export const useRunCloudSecurityScan = () => {
   });
 };
 
-export const useRunProwlerScan = () => {
-  return useMutation<{ queued: boolean; environment: string }>({
-    mutationFn: async () => {
-      const res = await api.post<{ queued: boolean; environment: string }>(
-        '/api/admin/security-dashboard/cloud-prowler'
-      );
-      return res.data;
-    },
-    // Prowler results arrive asynchronously (~10 min via GitHub Actions).
-    // No automatic invalidation - the user refreshes the Prowler Audit tab
-    // when they expect the scan to be complete.
-  });
-};
-
 export interface IssueFilingRun {
   /** The scan source the findings came from, e.g. 'web-owasp' or 'cloud'. */
   scanSource: string;
@@ -775,8 +746,9 @@ export const useRunAttackSimulation = () => {
   });
 };
 
-export const useSecurityIncidentSignals = (range: IncidentRange) => {
+export const useSecurityIncidentSignals = (range: IncidentRange, options?: { enabled?: boolean }) => {
   return useQuery<IncidentSignals>({
+    enabled: options?.enabled ?? true,
     queryKey: ['admin', 'security-dashboard', 'incident-signals', range],
     queryFn: async () => {
       const res = await api.get<IncidentSignals>('/api/admin/security-dashboard/incident-signals', {

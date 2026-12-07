@@ -5,8 +5,7 @@ vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
 }));
 
 // reply.ts wires an Express-style handler at module load and imports server-only deps; stub them
-// so we can drive the handler (default export) and the pure deriveTitle helper in isolation.
-// parseArtifactsWithFallback is NOT mocked - deriveTitle relies on its real artifact extraction.
+// so we can drive the handler (default export) in isolation.
 const dbMocks = vi.hoisted(() => ({
   questLean: vi.fn(),
   sessionLean: vi.fn(),
@@ -20,6 +19,7 @@ const dbMocks = vi.hoisted(() => ({
   consumePublishAction: vi.fn(),
   unpublish: vi.fn(),
   questFindOne: vi.fn(),
+  anyTemporarySession: vi.fn(async () => false),
 }));
 dbMocks.consumePublishAction.mockImplementation(() => Promise.resolve({ refund: dbMocks.refund }));
 
@@ -63,52 +63,14 @@ vi.mock('@server/services/publish/restrictDuplicatePublications', () => ({
   restrictDuplicatePublications: dbMocks.restrictDuplicatePublications,
 }));
 vi.mock('@server/services/publish/publishRateLimit', () => ({ consumePublishAction: dbMocks.consumePublishAction }));
+vi.mock('@bike4mind/server-utils/sessions/temporarySessionGuard', () => ({
+  anyTemporarySession: dbMocks.anyTemporarySession,
+}));
 vi.mock('@bike4mind/server-utils/services/publish/purgeUserPublishedArtifacts', () => ({
   unpublishUserArtifactsBySource: dbMocks.unpublish,
 }));
 
-import handler, { deriveTitle, truncateAtWord } from '../reply';
-
-describe('deriveTitle', () => {
-  it('cuts a long first line at a word boundary with an ellipsis', () => {
-    const line = 'Here is a long answer about everyday conversation habits '.repeat(5).trim();
-    const title = deriveTitle(line);
-    expect(title.length).toBeLessThanOrEqual(120);
-    expect(title.endsWith('...')).toBe(true);
-    expect(line.startsWith(title.slice(0, -3))).toBe(true);
-    expect(line.charAt(title.length - 3)).toBe(' ');
-  });
-
-  it('uses the first prose line, stripped of markdown heading markers', () => {
-    expect(deriveTitle('# Hello world\n\nmore text')).toBe('Hello world');
-  });
-
-  it('drops inline markdown markers so the page title reads as plain text', () => {
-    expect(deriveTitle('## Session 1 Recap: *Tides of the Drowned Crown*\n\nbody')).toBe(
-      'Session 1 Recap: Tides of the Drowned Crown'
-    );
-    expect(deriveTitle('**Weekly summary**\n\nbody')).toBe('Weekly summary');
-  });
-
-  it('prefers prose over a leading artifact block', () => {
-    expect(deriveTitle('Intro line\n<artifact type="text/html" title="Tip">y</artifact>')).toBe('Intro line');
-  });
-
-  it('falls back to the artifact title when the reply is nothing but an artifact', () => {
-    expect(deriveTitle('<artifact type="text/html" title="Tip Calculator">...</artifact>')).toBe('Tip Calculator');
-  });
-
-  it('falls back to "Shared reply" when there is no prose and no usable artifact title', () => {
-    // No title attribute -> parser assigns "Untitled Artifact", which deriveTitle skips.
-    expect(deriveTitle('<artifact type="text/html">y</artifact>')).toBe('Shared reply');
-  });
-
-  it('never returns the raw <artifact> wrapper tag as the title (#708)', () => {
-    const title = deriveTitle('<artifact type="text/html" title="Real Title"><label>x</label></artifact>');
-    expect(title).not.toContain('<artifact');
-    expect(title).toBe('Real Title');
-  });
-});
+import handler, { truncateAtWord } from '../reply';
 
 describe('truncateAtWord', () => {
   it('returns short text unchanged', () => {
@@ -173,6 +135,15 @@ describe('POST /api/publish/reply - ownership', () => {
     const res = await run(makeReq({ id: OWNER, isAdmin: false }));
     expect(res.statusCode).toBe(403);
     expect(res.body).toEqual({ error: 'You can only publish your own replies' });
+  });
+
+  it('refuses to publish a reply from a temporary session with 403 before writing anything', async () => {
+    dbMocks.anyTemporarySession.mockResolvedValueOnce(true);
+    const res = await run(makeReq({ id: OWNER, isAdmin: false }));
+    expect(dbMocks.anyTemporarySession).toHaveBeenCalledWith(['sess1']);
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toEqual({ error: 'This is a temporary chat, so it cannot be published.' });
+    expect(dbMocks.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('lets an admin publish a reply they do not own', async () => {

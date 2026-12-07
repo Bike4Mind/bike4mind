@@ -40,6 +40,27 @@ vi.mock('@bike4mind/server-utils/utils/resolveActiveOrg', () => ({
   resolveActiveOrg: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('@bike4mind/server-utils/dataLakes/lakeConfigAuditDb', () => ({ lakeConfigAuditDb: {} }));
+vi.mock('@bike4mind/services/dataLakeService/createDataLake', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    createDataLake: root.dataLakeService.createDataLake,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    dataLakeRepository: root.dataLakeRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    dataLakeAccessGrantRepository: root.dataLakeAccessGrantRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({ dataLakeRepository: {}, dataLakeAccessGrantRepository: {} }));
 vi.mock('@bike4mind/services', () => ({ dataLakeService: { createDataLake: h.createDataLake } }));
 

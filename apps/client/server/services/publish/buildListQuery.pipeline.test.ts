@@ -35,9 +35,13 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
   PublishedArtifact: { aggregate: (...a: unknown[]) => aggregate(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({
   Project: { find: (...a: unknown[]) => projectFind(...a) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   Organization: { find: () => ({ select: () => ({ lean: () => Promise.resolve([{ _id: 'org-1' }]) }) }) },
 }));
 
@@ -49,6 +53,11 @@ vi.mock('@bike4mind/database', () => ({
 // builds from a real caller's query params, not from canned values (unlike
 // artifacts/__tests__/index.test.ts, which mocks buildListQuery to isolate the route's OTHER
 // behaviour).
+// listPublishedPages imports these per file rather than through the barrel below.
+vi.mock('./buildListFilter', () => ({
+  buildListVisibilityFilter: (...a: unknown[]) => buildListVisibilityFilter(...a),
+}));
+vi.mock('./loadLiveOwner', () => ({ excludeNonLiveOwners: async () => null }));
 vi.mock('@server/services/publish', async () => {
   const { buildListQuery } = await import('./buildListQuery');
   return {

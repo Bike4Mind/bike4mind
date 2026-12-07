@@ -26,6 +26,9 @@ export const AuditTargetSchema = z.object({
     'curatedCatalog',
     'adminRole',
     'space',
+    'statusIncident',
+    'statusComponent',
+    'statusProduct',
   ]),
   id: z.string(),
   displayName: z.string(),
@@ -65,6 +68,7 @@ export const AdminAuditCategorySchema = z.enum([
   'org',
   'settings',
   'support',
+  'status',
 ]) satisfies z.ZodType<AdminAuditCategory>;
 
 export const AdminAuditSeveritySchema = z.enum(['info', 'notice', 'critical']) satisfies z.ZodType<AdminAuditSeverity>;

@@ -19,9 +19,33 @@ import {
   formatHighlightsForSlack,
 } from '@bike4mind/server-utils/whatsNew/whatsNewHighlights.prompt';
 import { getSettingsByNames } from '@bike4mind/utils';
-import { getAvailableModels, getLlmByModel, resolveDeprecatedModelId } from '@bike4mind/llm-adapters';
+import {
+  getAvailableModels,
+  getLlmByModel,
+  resolveDeprecatedModelId,
+  federatedSharedKeyProviders,
+  withProviderCredentialPlan,
+  parseProviderCredentialMode,
+  isLlmTimeoutError,
+  SafetyRefusalError,
+  type CompletionInfo,
+  type ICompletionBackend,
+} from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
-import { apiKeyService } from '@bike4mind/services';
+import {
+  apiKeyService,
+  PlatformCompletionMeter,
+  isAuditedProviderRoute,
+  isPlatformCompletionAccountingError,
+} from '@bike4mind/services';
+import { WhatsNewHighlightsPayloadSchema } from '@bike4mind/server-utils/whatsNew/whatsNewHighlights.types';
+import {
+  HighlightsRun,
+  claimHighlightsRecoveryNotice,
+  HIGHLIGHTS_MAX_RESPONSE_SIZE,
+  type HighlightsResult,
+  type HighlightsRuntime,
+} from './whatsNewHighlights.accounting';
 import { ChatModels, CHAT_MODELS } from '@bike4mind/common';
 import { StandardUnit } from '@aws-sdk/client-cloudwatch';
 import { emitModalGenerationMetrics } from '@bike4mind/server-utils/utils/cloudwatch';
@@ -30,9 +54,14 @@ import { decryptToken } from '@bike4mind/server-utils/security/tokenEncryption';
 const SETTING_NAME = 'whatsNewHighlightsConfig';
 
 // LLM configuration
-const MAX_RESPONSE_SIZE = 100000; // 100KB limit for highlights (longer than modals)
-const LLM_TIMEOUT_MS = 120000; // 2 minutes timeout for LLM generation
 const DEFAULT_LLM_MODEL = ChatModels.GPT6_LUNA;
+
+class UnsupportedHighlightsTransportError extends Error {
+  constructor(modelId: string) {
+    super(`Highlights model ${modelId} does not support cancellable single-attempt completion`);
+    this.name = 'UnsupportedHighlightsTransportError';
+  }
+}
 
 /** Posts a headline + detail notice in place of the highlights. No-ops without Slack ids or a bot token. */
 async function postHighlightsNotice(
@@ -91,8 +120,13 @@ async function postHighlightsNotice(
   }
 }
 
-/** Generates What's New weekly highlights and posts them to Slack. Rethrows so the queue retries into the DLQ. */
-export async function runHighlightsJob(payload: WhatsNewHighlightsPayload, logger: Logger): Promise<void> {
+/** Generates highlights; runtime failures retry, while unsupported configuration is reported once. */
+export async function runHighlightsJob(
+  payload: WhatsNewHighlightsPayload,
+  logger: Logger,
+  runtime: HighlightsRuntime
+): Promise<void> {
+  payload = WhatsNewHighlightsPayloadSchema.parse(payload);
   const startTime = Date.now();
   const { correlationId, environment, startDate, endDate, manualTrigger } = payload;
 
@@ -109,9 +143,30 @@ export async function runHighlightsJob(payload: WhatsNewHighlightsPayload, logge
   logger.log("Started What's New highlights generation");
   logger.log('====================================');
 
+  let run: HighlightsRun | undefined;
   try {
-    await processHighlightsGeneration(payload, logger, startTime);
+    run = await HighlightsRun.acquire(payload, runtime);
+    if (run.completed) return;
+    const result = run.result ?? (await processHighlightsGeneration(payload, logger, run));
+    if (result) {
+      await run.assertDeliverable();
+      await deliverHighlights(result, payload, logger, startTime);
+    }
+    await run.complete();
   } catch (error) {
+    if (
+      !run &&
+      isPlatformCompletionAccountingError(error) &&
+      ['execution_in_progress', 'execution_claim_lost', 'execution_identity_conflict'].includes(error.reason)
+    )
+      throw error;
+    if (run && !(error instanceof UnsupportedHighlightsTransportError)) {
+      try {
+        await run.retryable();
+      } catch (receiptError) {
+        logger.warn('Could not release highlights execution', { error: receiptError });
+      }
+    }
     const errorType = error instanceof Error ? error.constructor.name : 'UnknownError';
     const errorMessage = error instanceof Error ? error.message : String(error);
 
@@ -122,37 +177,79 @@ export async function runHighlightsJob(payload: WhatsNewHighlightsPayload, logge
       correlationId,
     });
 
-    await updateSettingsStatus('failed', undefined, correlationId);
-
-    // Emit failure metric
-    await emitModalGenerationMetrics([
-      {
-        name: 'HighlightsFailure',
-        value: 1,
-        dimensions: {
-          environment,
-          errorType,
+    const failureReports = await Promise.allSettled([
+      updateSettingsStatus('failed', undefined, correlationId),
+      emitModalGenerationMetrics([
+        {
+          name: 'HighlightsFailure',
+          value: 1,
+          dimensions: { environment, errorType },
+          unit: StandardUnit.Count,
         },
-        unit: StandardUnit.Count,
-      },
+      ]),
     ]);
+    for (const result of failureReports) {
+      if (result.status === 'rejected') logger.warn('Could not report highlights failure', { error: result.reason });
+    }
+
+    if (
+      isPlatformCompletionAccountingError(error) &&
+      [
+        'manual_recovery_required',
+        'provider_usage_unresolved',
+        'invalid_provider_usage',
+        'unresolved_persistence_failed',
+      ].includes(error.reason)
+    ) {
+      try {
+        if (await claimHighlightsRecoveryNotice(payload, runtime)) {
+          await postHighlightsNotice(
+            payload,
+            'Highlights needs manual recovery',
+            'This request cannot safely retry generation automatically. Ask an operator to review its provider usage. ' +
+              'After confirming another paid attempt is acceptable, use Run now in the highlights settings with the original date range. ' +
+              'Run now creates a new request; replaying this queued request keeps it paused. The original accounting record still needs reconciliation.',
+            logger
+          );
+        }
+      } catch (noticeError) {
+        logger.warn('Could not reserve highlights recovery notice', { error: noticeError });
+      }
+    }
+
+    if (error instanceof UnsupportedHighlightsTransportError) {
+      await postHighlightsNotice(
+        payload,
+        'Highlights generation needs a supported model',
+        'Choose an OpenAI or Anthropic model with a direct provider connection in the highlights settings, then run again.',
+        logger
+      );
+      if (run) await run.complete();
+      return;
+    }
 
     throw error; // Re-throw to trigger DLQ
   }
 }
 
-async function processHighlightsGeneration(
+async function loadHighlightsInput(
   payload: WhatsNewHighlightsPayload,
   logger: Logger,
-  startTime: number
-): Promise<void> {
-  const { correlationId, environment, slackChannelId, slackTeamId } = payload;
+  queryRange?: HighlightsResult['queryRange']
+) {
+  const { correlationId, slackChannelId, slackTeamId } = payload;
 
   // 1. CALCULATE DATE RANGE
-  const endDate = payload.endDate ? parseHighlightsEndDate(payload.endDate) : new Date();
-  const startDate = payload.startDate
-    ? new Date(payload.startDate)
-    : new Date(endDate.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const endDate = queryRange
+    ? new Date(queryRange.end)
+    : payload.endDate
+      ? parseHighlightsEndDate(payload.endDate)
+      : new Date();
+  const startDate = queryRange
+    ? new Date(queryRange.start)
+    : payload.startDate
+      ? new Date(payload.startDate)
+      : new Date(endDate.getTime() - 7 * 24 * 60 * 60 * 1000);
 
   const dateRange = {
     start: startDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
@@ -195,6 +292,18 @@ async function processHighlightsGeneration(
     return;
   }
 
+  return { modals, dateRange, queryRange: { start: startDate.toISOString(), end: endDate.toISOString() } };
+}
+
+async function processHighlightsGeneration(
+  payload: WhatsNewHighlightsPayload,
+  logger: Logger,
+  run: HighlightsRun
+): Promise<HighlightsResult | undefined> {
+  const input = await loadHighlightsInput(payload, logger);
+  if (!input) return;
+  const { modals, dateRange, queryRange } = input;
+
   // 3. GET LLM CONFIGURATION
   const config = await getHighlightsConfig();
   let llmModel = resolveDeprecatedModelId(config?.llmModel || DEFAULT_LLM_MODEL);
@@ -225,14 +334,30 @@ async function processHighlightsGeneration(
 
   const dbAdapters = { db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository }, getSettingsByNames };
   const coreKeys = await apiKeyService.getEffectiveLLMApiKeys('system', dbAdapters);
-  const apiKeyTable = {
-    openai: coreKeys.openai || undefined,
-    anthropic: coreKeys.anthropic || undefined,
-    gemini: coreKeys.gemini || undefined,
-    bfl: coreKeys.bfl || undefined,
-    ollama: coreKeys.ollama || undefined,
-    xai: coreKeys.xai || undefined,
-  };
+  const credentialSettings = await getSettingsByNames(
+    ['openaiCredentialMode', 'anthropicCredentialMode'],
+    { adminSettings: adminSettingsRepository },
+    { logger }
+  );
+  const apiKeyTable = withProviderCredentialPlan(
+    {
+      openai: coreKeys.openai || undefined,
+      anthropic: coreKeys.anthropic || undefined,
+      gemini: coreKeys.gemini || undefined,
+      bfl: coreKeys.bfl || undefined,
+      ollama: coreKeys.ollama || undefined,
+      xai: coreKeys.xai || undefined,
+    },
+    {
+      platformKeys: apiKeyService.sharedAdminKeyProviders(coreKeys),
+      userKeys: apiKeyService.userKeyProviders(coreKeys),
+      modes: {
+        openai: parseProviderCredentialMode(credentialSettings.openaiCredentialMode),
+        anthropic: parseProviderCredentialMode(credentialSettings.anthropicCredentialMode),
+      },
+      logger,
+    }
+  );
 
   const models = await getAvailableModels(apiKeyTable);
   let modelInfo = models.find(m => m.id === llmModel);
@@ -250,6 +375,13 @@ async function processHighlightsGeneration(
     llmModel = DEFAULT_LLM_MODEL;
   }
 
+  if (
+    !isAuditedProviderRoute(modelInfo) ||
+    federatedSharedKeyProviders(apiKeyTable)?.[modelInfo.backend as 'openai' | 'anthropic']
+  ) {
+    throw new UnsupportedHighlightsTransportError(llmModel);
+  }
+
   const llm = getLlmByModel(apiKeyTable, {
     modelInfo,
     logger,
@@ -263,46 +395,138 @@ async function processHighlightsGeneration(
   logger.log('Calling LLM for highlights generation...');
 
   let responseText = '';
-  const messages = [{ role: 'user' as const, content: prompt }];
-
-  try {
-    await Promise.race([
-      llm.complete(
-        llmModel,
-        messages,
-        {
-          temperature: 0.7,
-          maxTokens: 4000,
-          stream: false,
-        },
-        async texts => {
-          if (texts && texts.length > 0) {
-            const chunk = texts.join('');
-            if (responseText.length + chunk.length > MAX_RESPONSE_SIZE) {
-              throw new Error(`LLM response exceeded maximum size limit of ${MAX_RESPONSE_SIZE} characters`);
-            }
-            responseText += chunk;
+  let artifactSave: Promise<{ ok: true } | { ok: false; error: unknown }> | undefined;
+  run.refreshProviderDeadline();
+  async function completeForAccounting(...parameters: Parameters<ICompletionBackend['complete']>): Promise<void> {
+    let usage: CompletionInfo | undefined;
+    let multipleTurns: CompletionInfo['turnUsage'];
+    let completed = false;
+    let failed = false;
+    let failure: unknown;
+    const controller = new AbortController();
+    const signal = parameters[2].abortSignal
+      ? AbortSignal.any([parameters[2].abortSignal, controller.signal])
+      : controller.signal;
+    const captureUsage = (info: CompletionInfo, terminal = false) => {
+      if (info.turnUsage && info.turnUsage.length > 1) multipleTurns = structuredClone(info.turnUsage);
+      const fields = [
+        'inputTokens',
+        'outputTokens',
+        'cacheReadInputTokens',
+        'cacheCreationInputTokens',
+        'cacheWrite1hInputTokens',
+      ] as const;
+      const aggregateChanged =
+        !info.turnUsage && fields.some(field => info[field] !== undefined && info[field] !== usage?.[field]);
+      if (terminal) usage = undefined;
+      else if (aggregateChanged && usage) {
+        const { turnUsage: _previousTurns, ...previous } = usage;
+        usage = previous;
+      }
+      const snapshot: CompletionInfo = {};
+      for (const field of fields) if (info[field] !== undefined) snapshot[field] = info[field];
+      if (info.turnUsage) snapshot.turnUsage = structuredClone(info.turnUsage);
+      if (info.stopReason !== undefined) snapshot.stopReason = info.stopReason;
+      usage = { ...usage, ...snapshot };
+      if (multipleTurns) usage.turnUsage = structuredClone(multipleTurns);
+    };
+    try {
+      await llm!.complete(
+        parameters[0],
+        parameters[1],
+        { ...parameters[2], abortSignal: signal },
+        async (texts, info) => {
+          if (completed) return;
+          if (info) captureUsage(info);
+          if (signal.aborted || !texts?.length) return;
+          const chunk = texts.join('');
+          if (responseText.length + chunk.length > HIGHLIGHTS_MAX_RESPONSE_SIZE) {
+            const error = new Error(
+              `LLM response exceeded maximum size limit of ${HIGHLIGHTS_MAX_RESPONSE_SIZE} characters`
+            );
+            controller.abort(error);
+            throw error;
           }
+          responseText += chunk;
         }
-      ),
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`LLM timeout after ${LLM_TIMEOUT_MS}ms`)), LLM_TIMEOUT_MS)
-      ),
-    ]);
-  } catch (error) {
-    logger.error('LLM generation failed', { error: error instanceof Error ? error.message : String(error) });
-    throw error;
+      );
+      signal.throwIfAborted();
+      if (usage?.stopReason === 'refusal') throw new Error('Highlights model refused generation');
+    } catch (error) {
+      failed = true;
+      failure = signal.aborted ? signal.reason : error;
+      if ((isLlmTimeoutError(error) || error instanceof SafetyRefusalError) && error.usage)
+        captureUsage({ ...error.usage, turnUsage: error.usage.turnUsage?.slice() }, true);
+      if (error instanceof SafetyRefusalError) usage = { ...usage, stopReason: 'refusal' };
+      logger.error('LLM generation failed', { error: failure instanceof Error ? failure.message : String(failure) });
+    } finally {
+      completed = true;
+      logger.log('Highlights provider completion finished', {
+        model: modelInfo!.id,
+        provider: modelInfo!.backend,
+        failed,
+        aborted: signal.aborted,
+        usage: structuredClone(usage ?? {}),
+      });
+    }
+    if (usage) await parameters[3]([], structuredClone(usage));
+    if (failed) throw failure;
+    artifactSave = run
+      .saveGenerated({
+        text: responseText,
+        dateRange,
+        queryRange,
+        attachMarkdownFile: config?.attachMarkdownFile !== false,
+        releaseNotesProcessed: modals.length,
+      })
+      .then(
+        () => ({ ok: true as const }),
+        error => ({ ok: false as const, error })
+      );
   }
+  const normalizedBackend = Object.assign(Object.create(llm) as ICompletionBackend, {
+    complete: completeForAccounting,
+  });
+  const meter = new PlatformCompletionMeter(run.context);
+  let meterFailed = false;
+  let meterError: unknown;
+  try {
+    await meter.complete(
+      normalizedBackend,
+      modelInfo,
+      [{ role: 'user', content: prompt }],
+      { temperature: 0.7, maxTokens: 4000 },
+      async () => {},
+      run.callKey
+    );
+  } catch (error) {
+    meterFailed = true;
+    meterError = error;
+  }
+  const saved = artifactSave ? await artifactSave : undefined;
+  if (meterFailed) throw meterError;
+  if (!saved) throw new Error('Highlights provider result was not persisted');
+  if (!saved.ok) throw saved.error;
 
   logger.log('LLM generation successful', {
     responseLength: responseText.length,
   });
 
+  return run.result;
+}
+
+async function deliverHighlights(
+  result: HighlightsResult,
+  payload: WhatsNewHighlightsPayload,
+  logger: Logger,
+  startTime: number
+): Promise<void> {
+  const { text: responseText, dateRange, attachMarkdownFile, releaseNotesProcessed } = result;
+  const { correlationId, environment, slackChannelId, slackTeamId } = payload;
   // 7. POST TO SLACK
   if (slackChannelId && slackTeamId) {
     logger.log('Posting highlights to Slack...', { slackChannelId, slackTeamId });
 
-    const attachMarkdownFile = config?.attachMarkdownFile !== false; // Default to true
     await postToSlack(responseText, dateRange, slackChannelId, slackTeamId, attachMarkdownFile, logger);
 
     logger.log('Successfully posted highlights to Slack');
@@ -320,7 +544,7 @@ async function processHighlightsGeneration(
   logger.log('====================================');
   logger.log('Summary:', {
     duration: `${duration}ms`,
-    releaseNotesProcessed: modals.length,
+    releaseNotesProcessed,
     highlightsLength: responseText.length,
     postedToSlack: !!(slackChannelId && slackTeamId),
   });

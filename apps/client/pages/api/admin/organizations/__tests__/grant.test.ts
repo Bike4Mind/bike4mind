@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { ApiKeyScope } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  CreditBalanceCapExceededError,
+  CreditHolderType,
+  ORG_CREDIT_BALANCE_CAP,
+} from '@bike4mind/common';
 
 // Captures the config so a test can assert requiredScopes: the scope gate lives in
 // apiKeyAuth (real middleware, not exercised here), so asserting the handler is
@@ -38,6 +43,14 @@ vi.mock('@bike4mind/services', () => ({
 let inTransaction = false;
 let insideTransactionAtAudit: boolean | undefined;
 const mockUserFindByEmail = vi.fn();
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
 vi.mock('@bike4mind/database', () => ({
   creditLotRepository: {},
   creditTransactionRepository: {},
@@ -70,11 +83,14 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
     insideTransactionAtAudit = inTransaction;
     return null;
   }),
+  auditBalanceCapRefusal: vi.fn(async () => {
+    insideTransactionAtAudit = inTransaction;
+  }),
 }));
 vi.mock('@bike4mind/server-utils/entitlements/paidStanding', () => ({ priceAffectsEntitlements: vi.fn(() => true) }));
 vi.mock('sst', () => ({ Resource: { websocket: { managementEndpoint: 'ws-endpoint' } } }));
 
-import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { auditBalanceCapRefusal, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { priceAffectsEntitlements } from '@bike4mind/server-utils/entitlements/paidStanding';
 import { sendToClient } from '@bike4mind/server-utils/websocket/utils';
 const approvalMocks = vi.hoisted(() => ({
@@ -189,6 +205,28 @@ describe('POST /api/admin/organizations/grant', () => {
         related: { creditTransactionId: 'tx-grant' },
       })
     );
+  });
+
+  it('audits initial credits past the balance cap against the owner, outside the transaction, and rethrows', async () => {
+    const refusal = new CreditBalanceCapExceededError({
+      ownerType: CreditHolderType.Organization,
+      ownerId: 'org-1',
+      balance: 0,
+      cap: ORG_CREDIT_BALANCE_CAP,
+      requestedCredits: 20_000_000,
+    });
+    mockAddCredits.mockRejectedValueOnce(refusal);
+    insideTransactionAtAudit = undefined;
+
+    const { run } = call({});
+
+    await expect(run()).rejects.toBe(refusal);
+    // The org id is rolled back with the transaction, so the entry targets the owner.
+    expect(auditBalanceCapRefusal).toHaveBeenCalledWith(expect.anything(), refusal, 'org.credits.granted', {
+      targetUserId: 'owner-1',
+    });
+    expect(insideTransactionAtAudit).toBe(false);
+    expect(recordAdminActionFromRequest).not.toHaveBeenCalled();
   });
 
   it('records no related ledger link when there are no initial credits', async () => {

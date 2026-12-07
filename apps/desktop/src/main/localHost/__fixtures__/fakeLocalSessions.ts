@@ -21,7 +21,7 @@ export function fakeLocalSessions(initial: { sessions?: ChatSessionSummary[]; av
   const local: LocalSessions = {
     available: () => available,
     listSessions: vi.fn(async () => {
-      if (!available) throw new Error('Host local is not connected (reconnecting)');
+      if (!available) throw new Error('This computer is not connected (reconnecting)');
       return sessions;
     }),
     cachedSummary: sessionId => sessions.find(summary => summary.id === sessionId) ?? null,

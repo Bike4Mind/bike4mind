@@ -61,6 +61,8 @@ export const CORE_DISALLOWED_PATHS: readonly string[] = [
   '/oauth',
   // Share links: a referral code is public by design and grants nothing, and the path only redirects to /register.
   '/r/',
+  // Public, but not for search results: the live status page.
+  '/status',
   // Authenticated product surfaces.
   '/admin',
   '/agent',
@@ -78,7 +80,6 @@ export const CORE_DISALLOWED_PATHS: readonly string[] = [
   '/profile',
   '/projects',
   '/skills',
-  '/status',
   '/studio',
   '/subscribe',
   '/subscriptions',

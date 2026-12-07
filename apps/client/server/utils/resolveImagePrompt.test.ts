@@ -3,7 +3,7 @@ import type { IChatHistoryItemDocument } from '@bike4mind/common';
 
 // Mocks
 
-const { mockLogger, mockLlmComplete, mockOperationsModelService, mockGetEffectiveApiKeyByBackend } = vi.hoisted(() => ({
+const { mockLogger, mockLlmComplete, mockOperationsModelService, mockSystemKeys } = vi.hoisted(() => ({
   mockLogger: {
     log: vi.fn(),
     info: vi.fn(),
@@ -15,23 +15,30 @@ const { mockLogger, mockLlmComplete, mockOperationsModelService, mockGetEffectiv
   mockOperationsModelService: {
     getOperationsModel: vi.fn(),
   },
-  mockGetEffectiveApiKeyByBackend: vi.fn(),
+  mockSystemKeys: vi.fn(),
 }));
 
 vi.mock('@bike4mind/utils', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/utils')>();
-  return { ...actual };
+  return { ...actual, getSettingsByNames: async () => ({}) };
 });
 
 // getLlmByModel moved to @bike4mind/llm-adapters - mock it here.
 vi.mock('@bike4mind/llm-adapters', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/llm-adapters')>();
-  return { ...actual, getLlmByModel: vi.fn(() => ({ complete: mockLlmComplete })) };
+  return {
+    ...actual,
+    getLlmByModel: vi.fn(() => ({
+      complete: (model: unknown, messages: unknown, options: unknown, callback: (...args: unknown[]) => unknown) =>
+        mockLlmComplete(model, messages, options, (texts: unknown, info?: unknown) =>
+          callback(texts, info ?? { inputTokens: 1, outputTokens: 1 })
+        ),
+    })),
+  };
 });
 
 vi.mock('@bike4mind/server-utils/services/operationsModelService', () => ({
   OperationsModelService: mockOperationsModelService,
-  getEffectiveApiKeyByBackend: mockGetEffectiveApiKeyByBackend,
 }));
 
 import {
@@ -43,11 +50,48 @@ import {
   FENCE_PIECES,
 } from '@client/__tests__/utils/regexLinearity';
 import {
-  resolveImagePrompt,
+  resolveImagePrompt as resolveImagePromptImpl,
   sessionHasHistory,
   buildHistoryTranscript,
   tryParseJsonObject,
 } from './resolveImagePrompt';
+
+const resolveImagePrompt = (args: Omit<Parameters<typeof resolveImagePromptImpl>[0], 'execution'>) =>
+  resolveImagePromptImpl({ ...args, execution: { id: 'prompt-test', stage: 'test' } });
+
+vi.mock('@bike4mind/database', () => ({ apiKeyRepository: {}, adminSettingsRepository: {} }));
+vi.mock('@bike4mind/services', async () => ({
+  ...(await import('../../../../b4m-core/services/src/billing/platformCompletionMeter')),
+  ...(await import('../../../../b4m-core/services/src/billing/auditedProviderRoute')),
+  apiKeyService: {
+    getEffectiveLLMApiKeys: mockSystemKeys,
+    sharedAdminKeyProviders: () => undefined,
+    userKeyProviders: () => new Set(),
+  },
+}));
+vi.mock('./imagePromptAccounting', async original => ({
+  ...(await original<typeof import('./imagePromptAccounting')>()),
+  createImagePromptAccounting: () => ({
+    attribution: {
+      kind: 'platform_operation',
+      operation: 'image_prompt_resolution',
+      environment: 'test',
+      logicalJobId: 'job',
+      executionId: 'execution',
+    },
+    deadlineAt: Date.now() + 20000,
+    persistenceReserveMs: 15000,
+    accounting: {
+      get: async () => null,
+      register: async (input: object) => ({ ...input, state: 'registered' }),
+      claimDispatch: async () => true,
+      settle: async () => undefined,
+      unresolved: async () => undefined,
+    },
+  }),
+  recoverImagePromptAccounting: async () => undefined,
+  assertImagePromptAdmission: async () => undefined,
+}));
 
 // Fixtures
 
@@ -92,9 +136,14 @@ const makeErrorMessage = (id: string, prompt: string): IChatHistoryItemDocument 
 
 const setupOperationsModel = () => {
   mockOperationsModelService.getOperationsModel.mockResolvedValue({
-    modelInfo: { id: 'gpt-4o-mini', backend: 'openai' },
+    modelInfo: {
+      id: 'gpt-4o-mini',
+      backend: 'openai',
+      contextWindow: 10000,
+      pricing: { 10000: { input: 1e-6, output: 2e-6 } },
+    },
   });
-  mockGetEffectiveApiKeyByBackend.mockResolvedValue('sk-test');
+  mockSystemKeys.mockResolvedValue({ openai: 'test-key' });
 };
 
 // Pure helpers
@@ -390,9 +439,11 @@ describe('resolveImagePrompt', () => {
   it('falls back when the LLM call exceeds the 5s timeout (prevents Lambda burn during degradation)', async () => {
     vi.useFakeTimers();
     setupOperationsModel();
-    // LLM call that never resolves within the timeout window
     mockLlmComplete.mockImplementation(
-      () => new Promise(() => undefined) // hangs forever
+      (_model, _messages, options) =>
+        new Promise((_, reject) =>
+          options.abortSignal.addEventListener('abort', () => reject(options.abortSignal.reason))
+        )
     );
 
     const resultPromise = resolveImagePrompt({

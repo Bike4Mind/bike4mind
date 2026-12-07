@@ -58,13 +58,20 @@ vi.mock('@bike4mind/server-utils/utils/config', async importOriginal => ({
 }));
 vi.mock('@bike4mind/server-utils/services/hardDeleteUser', () => ({ hardDeleteUser: vi.fn() }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({ recordAdminActionFromRequest: h.recordAdminAction }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
   AdminSettings: { updateOne: h.guard },
-  withTransaction: (fn: () => unknown) => fn(),
-  isTransientTransactionError: () => false,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
   userRepository: {},
 }));
-vi.mock('@bike4mind/services', () => ({ userService: { createUser: h.createUser } }));
+vi.mock('@bike4mind/db-core', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  withTransaction: (fn: () => unknown) => fn(),
+  isTransientTransactionError: () => false,
+}));
+vi.mock('@bike4mind/services/userService/create', () => ({ createUser: h.createUser }));
 vi.mock('@bike4mind/server-utils/personas/personaAccounts', async () => {
   const actual = await vi.importActual<typeof import('@bike4mind/server-utils/personas/personaAccounts')>(
     '@bike4mind/server-utils/personas/personaAccounts'

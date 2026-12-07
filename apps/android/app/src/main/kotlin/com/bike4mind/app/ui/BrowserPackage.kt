@@ -1,11 +1,13 @@
 package com.bike4mind.app.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.os.Build
+import androidx.browser.customtabs.CustomTabsIntent
 
 /**
  * The default browser, else any installed one; never this app. A plain VIEW intent for a link the manifest claims
@@ -36,3 +38,14 @@ private fun Context.queryActivitiesCompat(intent: Intent): List<ResolveInfo> =
         @Suppress("DEPRECATION")
         packageManager.queryIntentActivities(intent, 0)
     }
+
+internal fun openInCustomTab(context: Context, url: String) {
+    try {
+        val tab = CustomTabsIntent.Builder().build()
+        // By package, as MainActivity does: a link the manifest claims would otherwise resolve back into this app.
+        tab.intent.setPackage(context.browserPackage() ?: return)
+        tab.launchUrl(context, Uri.parse(url))
+    } catch (noBrowser: ActivityNotFoundException) {
+        // A device with no browser has nowhere to send the link.
+    }
+}

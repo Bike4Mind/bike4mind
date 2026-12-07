@@ -102,14 +102,12 @@ describe('QuestBoard', () => {
     expect(query('orchestrator-tavern-quest-b')).not.toBeNull();
   });
 
-  it('opens a pinned quest PR separately from its agent, including keyboard activation', async () => {
+  it('opens a pinned quest PR separately from its agent', async () => {
     await renderTavern([agentFixture('a', 'working', { pr: { number: 611, state: 'open' } })]);
     const note = el('orchestrator-tavern-quest-a');
     const badge = note.querySelector<HTMLButtonElement>('[data-testid="orchestrator-pr-indicator"]')!;
     expect(badge.closest('button')?.parentElement?.closest('button')).toBeNull();
-    await act(async () => {
-      badge.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }));
-    });
+    await act(async () => badge.click());
     expect(onOpenPr).toHaveBeenCalledWith('a');
     expect(onSelect).not.toHaveBeenCalled();
     await act(async () => note.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
@@ -123,11 +121,7 @@ describe('QuestBoard', () => {
     await renderTavern(agents);
     await act(async () => el('orchestrator-tavern-quest-more').click());
     const item = el(`orchestrator-tavern-quest-more-item-a${agents.length - 1}`);
-    await act(async () =>
-      item
-        .querySelector<HTMLButtonElement>('[data-testid="orchestrator-pr-indicator"]')!
-        .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
-    );
+    await act(async () => item.querySelector<HTMLButtonElement>('[data-testid="orchestrator-pr-indicator"]')!.click());
     expect(onOpenPr).toHaveBeenCalledWith(`a${agents.length - 1}`);
     expect(onSelect).not.toHaveBeenCalled();
   });

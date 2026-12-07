@@ -3,7 +3,14 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { MEMENTO_EMBEDDING_ID } from '@bike4mind/common';
 
-const { mementoCreateMock, findByUserIdMock, getEffectiveLLMApiKeysMock, generateEmbeddingMock } = vi.hoisted(() => ({
+const {
+  mementoCreateMock,
+  findByUserIdMock,
+  getEffectiveLLMApiKeysMock,
+  generateEmbeddingMock,
+  anyTemporarySessionMock,
+} = vi.hoisted(() => ({
+  anyTemporarySessionMock: vi.fn(async () => false),
   mementoCreateMock: vi.fn(),
   findByUserIdMock: vi.fn(),
   getEffectiveLLMApiKeysMock: vi.fn(),
@@ -28,6 +35,9 @@ vi.mock('../../../../services/MementoGroomingService', () => ({
   }),
   MEMORY_LIMITS: { DEFAULT_MAX_TOTAL_CHARS: 1_000_000 },
   calculateHotMementoSize: () => 0,
+}));
+vi.mock('@bike4mind/server-utils/sessions/temporarySessionGuard', () => ({
+  anyTemporarySession: anyTemporarySessionMock,
 }));
 vi.mock('@server/validators/mementoValidators', () => ({ CreateMementoSchema: { parse: (b: unknown) => b } }));
 
@@ -144,5 +154,24 @@ describe('POST /api/mementos/create embedding', () => {
     expect(mementoCreateMock).toHaveBeenCalledTimes(1);
     expect('embedding' in mementoCreateMock.mock.calls[0][0]).toBe(false);
     expect('embeddingModel' in mementoCreateMock.mock.calls[0][0]).toBe(false);
+  });
+});
+
+describe('POST /api/mementos/create temporary sessions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    findByUserIdMock.mockResolvedValue([]);
+  });
+
+  it('refuses a memento from a temporary session with 403 before writing anything', async () => {
+    anyTemporarySessionMock.mockResolvedValueOnce(true);
+    const res = makeRes();
+
+    await handler(makeReq(), res);
+
+    expect(anyTemporarySessionMock).toHaveBeenCalledWith(['s1']);
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toEqual({ error: 'This is a temporary chat, so it cannot be used for memory.' });
+    expect(mementoCreateMock).not.toHaveBeenCalled();
   });
 });

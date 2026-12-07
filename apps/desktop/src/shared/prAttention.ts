@@ -59,6 +59,8 @@ export interface PrIconStatus {
   autoMerge?: boolean;
   /** Last known from the binding file, not read this launch. */
   stale?: boolean;
+  /** Someone else's PR this conversation reviews; drawn with its own glyph. */
+  reviewing?: boolean;
 }
 
 /**
