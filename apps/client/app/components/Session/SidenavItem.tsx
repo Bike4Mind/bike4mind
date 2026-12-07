@@ -16,6 +16,7 @@ import {
 } from '@client/app/hooks/data/sessions';
 import type { Theme } from '@mui/joy/styles';
 import { conversationRowSx } from '@client/app/components/layouts/Notebook/Sidenav/kit';
+import { menuItemListSx, menuSurfaceSx } from '@client/app/components/layouts/Notebook/Sidenav/menuSurfaceSx';
 import { useJobStatus } from '@client/app/hooks/useJobStatus';
 import { useStreamingState } from '@client/app/hooks/useStreamingState';
 import { useAdminSettingsCache } from '@client/app/hooks/useAdminSettingsCache';
@@ -94,13 +95,29 @@ const MENU_MODIFIERS = [
   },
 ];
 
-const MENU_SX = {
+const MENU_RADIUS = '12px';
+
+// The chat menu's look, on the app's shared menu recipe: inset rows with their own rounded corners
+// on a flat surface. Its submenu panels take the same (panelSx), so both levels match.
+const menuPanelSx = (theme: Theme) => ({
+  ...menuSurfaceSx(theme, MENU_RADIUS),
+  // Joy spaces rows with a top margin on every row, the first included, so the menu would get an
+  // extra 2px above its first row; a flex gap spaces only between rows.
+  ...menuItemListSx(theme, { gap: '0px', radius: MENU_RADIUS }),
+  gap: '2px',
+  boxShadow: 'none',
   '--Icon-fontSize': '18px',
+  '--ListItem-minHeight': '32px',
+  '--ListItem-paddingX': '8px',
+  fontSize: '14px',
+});
+
+const MENU_SX = (theme: Theme) => ({
+  ...menuPanelSx(theme),
   zIndex: 1400,
-  borderRadius: '10px',
   maxHeight: `calc(100vh - ${2 * MENU_VIEWPORT_PADDING_PX}px)`,
   overflowY: 'auto',
-} as const;
+});
 
 /**
  * Classify message count into two tiers:
@@ -386,6 +403,7 @@ const SessionSidenavItem: FC<{
     <>
       {copyTargets.length > 1 ? (
         <MenuSubmenu
+          panelSx={menuPanelSx}
           label="Clone to"
           icon={<FolderCopyIcon />}
           testId="session-menu-clone-into"
@@ -410,6 +428,7 @@ const SessionSidenavItem: FC<{
       )}
       {moveTargets.length > 0 && (
         <MenuSubmenu
+          panelSx={menuPanelSx}
           label="Move to"
           icon={<DriveFileMoveOutlinedIcon />}
           testId="session-menu-move-to"
@@ -430,6 +449,7 @@ const SessionSidenavItem: FC<{
   // Rendered in both menu variants, like workspaceMenuItems.
   const exportMenuItems = (
     <MenuSubmenu
+      panelSx={menuPanelSx}
       label="Export"
       icon={<FileDownloadOutlinedIcon />}
       testId="sidenav-item-menuitem-export"
@@ -487,6 +507,7 @@ const SessionSidenavItem: FC<{
       )}
       {canUpdate && (
         <MenuSubmenu
+          panelSx={menuPanelSx}
           label={t('rename')}
           icon={<EditIcon />}
           testId="sidenav-item-menuitem-rename"
@@ -533,6 +554,7 @@ const SessionSidenavItem: FC<{
       {workspaceMenuItems}
       {canUpdate && (
         <MenuSubmenu
+          panelSx={menuPanelSx}
           label="AI tools"
           icon={<AutoAwesomeOutlinedIcon />}
           testId="sidenav-item-menuitem-ai-tools"
@@ -751,7 +773,6 @@ const SessionSidenavItem: FC<{
               </Tooltip>
             </Badge>
             <Menu
-              className="menuSurface"
               onBlur={keepMenuOpenForSubmenu}
               sx={MENU_SX}
               variant={'outlined'}
@@ -961,7 +982,6 @@ const SessionSidenavItem: FC<{
               </MenuButton>
 
               <Menu
-                className="menuSurface"
                 onBlur={keepMenuOpenForSubmenu}
                 sx={MENU_SX}
                 variant={'outlined'}

@@ -17,6 +17,7 @@ import {
 import { createPortal } from 'react-dom';
 
 const PANEL_ATTR = 'data-menu-submenu-panel';
+const DEFAULT_PANEL_SX: SxProps = { borderRadius: '10px', boxShadow: 'md' };
 const VIEWPORT_PADDING_PX = 8;
 const GAP_PX = 4;
 // Room to cross the gap between the row and its panel before the panel closes (ms).
@@ -55,8 +56,13 @@ const MenuSubmenu: FC<{
   onCloseMenu: () => void;
   disabled?: boolean;
   sx?: SxProps;
+  /**
+   * The panel's look. It is portalled out of the parent menu, so it inherits none of its styling:
+   * pass the parent's surface and sizing here so both levels match.
+   */
+  panelSx?: SxProps;
   children: ReactNode;
-}> = ({ label, icon, testId, onCloseMenu, disabled, sx, children }) => {
+}> = ({ label, icon, testId, onCloseMenu, disabled, sx, panelSx = DEFAULT_PANEL_SX, children }) => {
   const [open, setOpen] = useState(false);
   const [focusFirstOnOpen, setFocusFirstOnOpen] = useState(false);
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -187,7 +193,8 @@ const MenuSubmenu: FC<{
         onMouseEnter={() => openPanel(false)}
         onMouseLeave={scheduleClose}
         sx={[
-          open && { backgroundColor: 'var(--joy-palette-neutral-plainHoverBg)' },
+          // The row's own hover ground, so an open row looks hovered on whatever menu it sits.
+          open && { backgroundColor: 'var(--variant-plainHoverBg, var(--joy-palette-neutral-plainHoverBg))' },
           ...(Array.isArray(sx) ? sx : [sx]),
         ]}
       >
@@ -202,7 +209,6 @@ const MenuSubmenu: FC<{
               ref={panelRef}
               {...{ [PANEL_ATTR]: '' }}
               data-testid={`${testId}-panel`}
-              className="menuSurface"
               variant="outlined"
               onMouseEnter={cancelClose}
               onMouseLeave={scheduleClose}
@@ -211,14 +217,10 @@ const MenuSubmenu: FC<{
               onMouseDown={event => event.preventDefault()}
               onBlur={handlePanelBlur}
               onKeyDown={handlePanelKeyDown}
-              sx={{
-                position: 'fixed',
-                visibility: 'hidden',
-                zIndex: 1401,
-                borderRadius: '10px',
-                minWidth: 160,
-                boxShadow: 'md',
-              }}
+              sx={[
+                { position: 'fixed', visibility: 'hidden', zIndex: 1401, minWidth: 160 },
+                ...(Array.isArray(panelSx) ? panelSx : [panelSx]),
+              ]}
             >
               {children}
             </MenuList>

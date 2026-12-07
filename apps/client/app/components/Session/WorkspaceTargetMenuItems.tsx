@@ -1,13 +1,14 @@
 import type { SurfaceId, WorkspaceSurface, WorkspaceSurfaceIconKey } from '@bike4mind/common';
-import { ListItemDecorator, MenuItem, Typography } from '@mui/joy';
+import { MenuItem, Typography } from '@mui/joy';
 import CheckIcon from '@mui/icons-material/Check';
-import InsightsIcon from '@mui/icons-material/Insights';
 import MenuBookIcon from '@mui/icons-material/MenuBook';
+import TempleBuddhistOutlinedIcon from '@mui/icons-material/TempleBuddhistOutlined';
 import { FC, ReactNode } from 'react';
 
+// Opti's glyph must match its row in the sidebar nav (layouts/Notebook/Sidenav/SidenavNav.tsx).
 const WORKSPACE_ICONS: Record<WorkspaceSurfaceIconKey, ReactNode> = {
   notebook: <MenuBookIcon />,
-  opti: <InsightsIcon />,
+  opti: <TempleBuddhistOutlinedIcon />,
 };
 
 /** Test-id suffix for a workspace: the surface string, or `main` for the main notebook list. */
@@ -46,7 +47,7 @@ const WorkspaceTargetMenuItems: FC<{
         disabled={disabled}
         sx={label ? { pl: 2.5 } : undefined}
       >
-        <ListItemDecorator>{WORKSPACE_ICONS[target.iconKey]}</ListItemDecorator>
+        {WORKSPACE_ICONS[target.iconKey]}
         {target.label}
         {currentId !== undefined && target.id === currentId && (
           <CheckIcon fontSize="small" sx={{ ml: 'auto' }} aria-label="current workspace" />
