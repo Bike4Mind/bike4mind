@@ -4,6 +4,7 @@ import FeedbackOutlinedIcon from '@mui/icons-material/FeedbackOutlined';
 import ForwardToInboxIcon from '@mui/icons-material/ForwardToInbox';
 import MessageIcon from '@mui/icons-material/Message';
 import { Box, Badge, Skeleton } from '@mui/joy';
+import type { SxProps } from '@mui/joy/styles/types';
 import Tab from '@mui/joy/Tab';
 import TabList from '@mui/joy/TabList';
 import TabPanel from '@mui/joy/TabPanel';
@@ -42,6 +43,42 @@ export enum InboxTabList {
   Invites = 1,
   Feedback = 2,
 }
+
+// Tabs share the row equally but may shrink below their content (minWidth: 0), so a long label wraps
+// inside its own tab instead of spilling over the neighbouring icon.
+const tabSx = (selectedUsesBodyBg: boolean): SxProps => ({
+  flex: '1 1 0',
+  minWidth: 0,
+  px: 1,
+  height: '48px',
+  borderTopLeftRadius: '12px',
+  borderTopRightRadius: '12px',
+  borderBottomLeftRadius: 0,
+  borderBottomRightRadius: 0,
+  borderBottom: '1px solid',
+  borderBottomColor: 'inbox.border.light',
+  backgroundColor: theme =>
+    selectedUsesBodyBg ? theme.vars.palette.background.body : theme.vars.palette.primary.softBg,
+  color: theme => theme.vars.palette.text.primary,
+  position: 'relative',
+  zIndex: 2,
+  '&[aria-selected="false"]': {
+    backgroundColor: 'transparent',
+    color: 'inbox.text.disabledTab',
+    zIndex: 1,
+  },
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 0.75,
+  fontWeight: '400',
+  fontSize: '14px',
+  lineHeight: 1.2,
+  textAlign: 'center',
+  // Lets one long word (e.g. a translated label) break inside the tab instead of forcing the tab wider.
+  overflowWrap: 'anywhere',
+  '& > svg, & > .MuiBadge-root': { flexShrink: 0 },
+});
 
 const InboxTabs: FC = () => {
   const { currentUser } = useUser();
@@ -89,108 +126,20 @@ const InboxTabs: FC = () => {
             mb: '4px',
           }}
         >
-          <Tab
-            sx={{
-              width: '33.33%',
-              height: '48px',
-              borderTopLeftRadius: '12px',
-              borderTopRightRadius: '12px',
-              borderBottomLeftRadius: 0,
-              borderBottomRightRadius: 0,
-              borderBottom: '1px solid',
-              borderBottomColor: 'inbox.border.light',
-              backgroundColor: theme => theme.vars.palette.background.body,
-              color: theme => theme.vars.palette.text.primary,
-              // boxShadow: '0 2px 8px 0 rgba(0,0,0,0.08)',
-              position: 'relative',
-              zIndex: 2,
-              '&[aria-selected="false"]': {
-                backgroundColor: 'transparent',
-                color: 'inbox.text.disabledTab',
-                zIndex: 1,
-              },
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 1.5,
-              fontWeight: '400',
-              fontSize: '16px',
-            }}
-            color="primary"
-            variant={'soft'}
-            data-testid="inbox-tab-messages"
-          >
-            <Badge size="sm" color="danger" invisible={!hasUnreadMessages} sx={{ mr: 1 }}>
+          <Tab sx={tabSx(true)} color="primary" variant={'soft'} data-testid="inbox-tab-messages">
+            <Badge size="sm" color="danger" invisible={!hasUnreadMessages}>
               <MessageIcon />
             </Badge>
             {t('inbox.messages')}
           </Tab>
-          <Tab
-            sx={{
-              width: '33.33%',
-              height: '48px',
-              borderTopLeftRadius: '12px',
-              borderTopRightRadius: '12px',
-              borderBottomLeftRadius: 0,
-              borderBottomRightRadius: 0,
-              borderBottom: '1px solid',
-              borderBottomColor: 'inbox.border.light',
-              backgroundColor: theme => theme.vars.palette.primary.softBg,
-              color: theme => theme.vars.palette.text.primary,
-              position: 'relative',
-              zIndex: 2,
-              '&[aria-selected="false"]': {
-                backgroundColor: 'transparent',
-                color: 'inbox.text.disabledTab',
-                zIndex: 1,
-              },
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 1.5,
-              fontWeight: '400',
-              fontSize: '16px',
-            }}
-            color="primary"
-            variant={'soft'}
-            data-testid="inbox-tab-invites"
-          >
-            <Badge size="sm" color="danger" invisible={!hasPendingInvites} sx={{ mr: 1 }}>
+          <Tab sx={tabSx(false)} color="primary" variant={'soft'} data-testid="inbox-tab-invites">
+            <Badge size="sm" color="danger" invisible={!hasPendingInvites}>
               <ForwardToInboxIcon />
             </Badge>
             {t('inbox.invites')}
           </Tab>
-          <Tab
-            sx={{
-              width: '33.33%',
-              height: '48px',
-              borderTopLeftRadius: '12px',
-              borderTopRightRadius: '12px',
-              borderBottomLeftRadius: 0,
-              borderBottomRightRadius: 0,
-              borderBottom: '1px solid',
-              borderBottomColor: 'inbox.border.light',
-              backgroundColor: theme => theme.vars.palette.primary.softBg,
-              color: theme => theme.vars.palette.text.primary,
-              position: 'relative',
-              zIndex: 2,
-              '&[aria-selected="false"]': {
-                backgroundColor: 'transparent',
-                color: 'inbox.text.disabledTab',
-                zIndex: 1,
-              },
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 1.5,
-              fontWeight: '400',
-              fontSize: '16px',
-            }}
-            color="primary"
-            variant={'soft'}
-            data-testid="inbox-tab-feedback"
-          >
-            <FeedbackOutlinedIcon sx={{ mr: 1 }} />
+          <Tab sx={tabSx(false)} color="primary" variant={'soft'} data-testid="inbox-tab-feedback">
+            <FeedbackOutlinedIcon />
             {t('feedback.rollupTitle', 'Your feedback')}
           </Tab>
         </TabList>
