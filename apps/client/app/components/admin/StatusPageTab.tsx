@@ -6,6 +6,7 @@ import {
   INCIDENT_LIST_STATES,
   usePublishStatusNow,
   useRunStatusChecks,
+  runChecksNotice,
   runChecksRefusal,
   useStatusComponents,
   useStatusIncident,
@@ -165,13 +166,7 @@ export default function StatusPageTab() {
   const runChecksNow = async () => {
     setNotice(null);
     try {
-      const result = await runChecks.mutateAsync();
-      const probes = `${result.probesRun} ${result.probesRun === 1 ? 'probe' : 'probes'}`;
-      setNotice(
-        result.published
-          ? `Checks ran: ${probes}, page published.`
-          : `Checks ran: ${probes}, but the public page did not update. Use Publish now.`
-      );
+      setNotice(runChecksNotice(await runChecks.mutateAsync()));
     } catch (error) {
       if (!isStepUpCancelled(error)) setNotice(runChecksRefusal(error) ?? getErrorMessage(error));
     }

@@ -376,6 +376,53 @@ describe('StatusPageTab', () => {
       fireEvent.click(await screen.findByTestId('status-run-checks-btn'));
       expect(await screen.findByText('A run is in progress or just finished; try again in 40s.')).toBeInTheDocument();
     });
+
+    const refusedWith = (status: number, data: object, headers: Record<string, string> = {}) =>
+      Object.assign(axiosError(status, data), { response: { status, data, headers } });
+
+    it.each([
+      [
+        'the route rate limiter',
+        refusedWith(429, { error: 'Rate limit exceeded' }, { 'retry-after': '30' }),
+        'Too many run requests; try again in 30s.',
+      ],
+      ['a disabled page', refusedWith(409, { reason: 'disabled' }), 'The status page is disabled, so no checks ran.'],
+      [
+        'a scheduled stage',
+        refusedWith(409, { reason: 'manual_unavailable' }),
+        'Checks run on a schedule here, so a manual run is not available.',
+      ],
+      [
+        'a run that failed partway',
+        refusedWith(500, { reason: 'run_failed', retryAfterSeconds: 60 }),
+        'The check run failed before it finished, so the public page may not have updated; try again in 60s.',
+      ],
+    ])('names the cause for %s', async (_label, error, text) => {
+      tickMode = 'manual';
+      postMock.mockRejectedValue(error);
+      renderTab();
+
+      fireEvent.click(await screen.findByTestId('status-run-checks-btn'));
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    });
+
+    it.each([
+      [
+        'busy',
+        'Checks ran: 1 probe, but the public page did not update (another publish was running). Use Publish now.',
+      ],
+      [
+        'skipped',
+        'Checks ran: 1 probe, but the public page did not update because the app URL is not an http(s) address.',
+      ],
+    ])('says why the page did not update when the publish was %s', async (publishError, text) => {
+      tickMode = 'manual';
+      postMock.mockResolvedValue({ data: { ran: true, probesRun: 1, published: false, publishError } });
+      renderTab();
+
+      fireEvent.click(await screen.findByTestId('status-run-checks-btn'));
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    });
   });
 
   it('shows a support reader the ops signals view, loading it only once opened', async () => {

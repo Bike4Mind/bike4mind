@@ -155,4 +155,22 @@ describe('POST /api/admin/status-page/run-checks', () => {
     h.runStatusTick.mockResolvedValue({ ran: false, reason: 'disabled' });
     expect(await post(DELEGATE)).toMatchObject({ status: 409, body: { reason: 'disabled' } });
   });
+
+  it('audits a run that throws after the probes ran and answers 500 run_failed with the cooldown to wait', async () => {
+    class PublisherDown extends Error {
+      name = 'PublisherDown';
+    }
+    h.runStatusTick.mockRejectedValue(new PublisherDown('store unavailable'));
+    const reply = await post(DELEGATE);
+    expect(reply).toMatchObject({ status: 500, body: { reason: 'run_failed', retryAfterSeconds: 60 } });
+    expect(reply.retryAfter).toBeUndefined();
+    expect(h.audit).toHaveBeenCalledTimes(1);
+    expect(h.audit).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'status.probes.manual_run',
+        details: { reason: 'run_failed', errorClass: 'PublisherDown' },
+      })
+    );
+  });
 });

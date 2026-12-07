@@ -20,7 +20,10 @@ import { runStatusTickScript } from './statusTick';
 runStatusTickScript({
   tickMode: () => statusTickMode(),
   connect: async () => {
-    await connectDB(Config.MONGODB_URI.replace('%STAGE%', Resource.App.stage));
+    await connectDB(Config.MONGODB_URI.replace('%STAGE%', Resource.App.stage), undefined, {
+      autoIndex: false,
+      autoCreate: false,
+    });
   },
   disconnect: () => mongoose.disconnect(),
   runTick: input => runStatusTick(input, { metrics: noopMetricSink, notify: null }),

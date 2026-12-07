@@ -1,4 +1,4 @@
-import { ConflictError, NotFoundError, TooManyRequestsError } from '@bike4mind/common';
+import { ConflictError, InternalServerError, NotFoundError, TooManyRequestsError } from '@bike4mind/common';
 import {
   StatusComponent,
   StatusIncident,
@@ -12,7 +12,7 @@ import {
 } from '@bike4mind/database';
 import { statusTickMode } from '@bike4mind/server-utils/status/config';
 import { createStatusEnvironment } from '@bike4mind/server-utils/status/environment';
-import { PROBE_LEASE_TTL_MS } from '@bike4mind/server-utils/status/leases';
+import { MANUAL_COOLDOWN_MS, PROBE_LEASE_TTL_MS } from '@bike4mind/server-utils/status/leases';
 import { noopMetricSink } from '@bike4mind/server-utils/status/metrics';
 import { previewPublicSnapshot } from '@bike4mind/server-utils/status/preview';
 import { overridesInForce } from '@bike4mind/server-utils/status/snapshot';
@@ -98,27 +98,30 @@ export async function getPreview() {
   return previewPublicSnapshot(runtime);
 }
 
+const STATUS_PAGE_TARGET = { kind: 'system', id: 'status-page', displayName: 'Status page' } as const;
+
 /** Publishes what is stored now under the publish lease, without probing. The row says who forced it. */
 export async function publishSnapshotNow(req: StatusRequest) {
   const result = await publishAfterWrite();
   await recordAdminActionFromRequest(req, {
     action: 'status.snapshot.force_published',
-    target: { kind: 'system', id: 'status-page', displayName: 'Status page' },
+    target: STATUS_PAGE_TARGET,
     summary: result.published ? 'Published the status page now' : 'Tried to publish the status page now',
     details: { published: result.published, ...(result.published ? {} : { error: result.error }) },
   });
   return result;
 }
 
-const STATUS_PAGE_TARGET = { kind: 'system', id: 'status-page', displayName: 'Status page' } as const;
 // Probes plus the publish wait (up to 10s) and capped rollups must finish inside the 60s web Lambda and origin timeouts.
 const MANUAL_PROBE_BUDGET_MS = 20_000;
 const MANUAL_MAX_ROLLUP_DAYS = 3;
 const BUSY_RETRY_AFTER_SECONDS = Math.ceil(PROBE_LEASE_TTL_MS / 1000);
+const MANUAL_COOLDOWN_SECONDS = Math.ceil(MANUAL_COOLDOWN_MS / 1000);
 
 /**
  * Runs one manual status tick and waits for it. Only where no cron or worker ticks (statusTickMode manual).
  * Refusals throw: 409 when the mode or settings rule it out, 429 with `retryAfterSeconds` while a run holds the lease or cools down.
+ * A run that throws partway (a failed publish or rollup) is audited and answers 500 with reason `run_failed`.
  */
 export async function runChecksNow(req: StatusRequest) {
   const refuse = async (reason: string) =>
@@ -137,16 +140,32 @@ export async function runChecksNow(req: StatusRequest) {
   }
 
   const { runStatusTick } = await import('@bike4mind/server-utils/status/tick');
-  const result = await runStatusTick(
-    {
-      trigger: 'manual',
-      actorId: String(req.user.id),
-      now: new Date(),
-      probeBudgetMs: MANUAL_PROBE_BUDGET_MS,
-      maxRollupDays: MANUAL_MAX_ROLLUP_DAYS,
-    },
-    { metrics: noopMetricSink, notify: null }
-  );
+  let result: Awaited<ReturnType<typeof runStatusTick>>;
+  try {
+    result = await runStatusTick(
+      {
+        trigger: 'manual',
+        actorId: String(req.user.id),
+        now: new Date(),
+        probeBudgetMs: MANUAL_PROBE_BUDGET_MS,
+        maxRollupDays: MANUAL_MAX_ROLLUP_DAYS,
+      },
+      { metrics: noopMetricSink, notify: null }
+    );
+  } catch (error) {
+    const errorClass = error instanceof Error ? error.name : 'UnknownError';
+    await recordAdminActionFromRequest(req, {
+      action: 'status.probes.manual_run',
+      target: STATUS_PAGE_TARGET,
+      summary: 'Ran the status checks; the run failed before it finished',
+      details: { reason: 'run_failed', errorClass },
+    });
+    // The failed run keeps the manual cooldown it took with the lease, so a retry loop cannot hammer a failing publisher.
+    throw new InternalServerError('The check run failed before it finished, so the public page may not have updated', {
+      reason: 'run_failed',
+      retryAfterSeconds: MANUAL_COOLDOWN_SECONDS,
+    });
+  }
 
   if (!result.ran) {
     await refuse(result.reason);
