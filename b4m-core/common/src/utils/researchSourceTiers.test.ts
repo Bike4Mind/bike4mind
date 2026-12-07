@@ -52,6 +52,13 @@ describe('normalizeDomainEntry', () => {
     expect(normalizeDomainEntry('100%.com')).toBe('');
   });
 
+  it('rejects a bare word, which can never match a result host', () => {
+    expect(normalizeDomainEntry('reuters')).toBe('');
+    expect(normalizeDomainEntry('reuters.')).toBe('');
+    expect(normalizeDomainEntry('https://localhost/x')).toBe('');
+    expect(normalizeDomainEntry('reuters.com')).toBe('reuters.com');
+  });
+
   it('keeps ports, wildcards, IPv4 and internationalized names', () => {
     expect(normalizeDomainEntry('*.Example.com:8080/path')).toBe('example.com');
     expect(normalizeDomainEntry('192.168.0.1')).toBe('192.168.0.1');

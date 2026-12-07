@@ -10,6 +10,9 @@ import type { EditableLake } from './useLakeSettingsForm';
 
 const h = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), del: vi.fn() }));
 
+vi.mock('@client/app/contexts/AdminSettingsContext', () => ({
+  useAdminSettings: () => ({ getSetting: (_key: string, fallback = '') => fallback }),
+}));
 vi.mock('@client/app/contexts/ApiContext', () => ({
   api: { get: h.get, post: h.post, put: h.put, delete: h.del },
 }));
