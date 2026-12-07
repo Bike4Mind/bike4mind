@@ -16,7 +16,7 @@ import { useNow } from '../host/useNow';
 import { useDesktopVersion } from '../host/useDesktopVersion';
 import { useHostRoute } from '../host/useSshAliases';
 import { CONTROL_HEIGHT } from '../themeComponents';
-import { useHostOperation } from '../host/hostOperations';
+import { hostOperations, useHostOperation } from '../host/hostOperations';
 import { HostActionButtons, useHostActions } from './HostActions';
 import { HostErrorDetail, HostOperationNotice, HostStatusDot } from './HostStatus';
 
@@ -84,7 +84,13 @@ function HostPanel({ entry, controller }: { entry: HostEntry; controller: Return
       {state.status === 'failed' && (
         <HostErrorDetail failure={state.failure} hostKind={entry.kind} route={route} testId="host-panel-failure" />
       )}
-      <HostOperationNotice operation={operation} route={route} hostLabel={entry.label} testId="host-panel-operation" />
+      <HostOperationNotice
+        operation={operation}
+        route={route}
+        hostLabel={entry.label}
+        testId="host-panel-operation"
+        onDismiss={() => hostOperations.dismiss(entry.hostId)}
+      />
       {((!controller.busy && controller.actions.length > 0) || Boolean(controller.error)) && <Divider />}
       <HostActionButtons controller={controller} testIdPrefix="host-panel-action" />
     </Stack>
