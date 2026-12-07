@@ -704,7 +704,7 @@ describe('publish_live_artifact: artifact republish targets the page passed', ()
     const res = await publish(dep, { page: PUBLIC_ID, artifact_id: ARTIFACT, visibility: 'private', title: 'X' });
     expect(res.isError).toBe(true);
     expect(textOf(res)).toMatch(/republished page pg2, not pg1/);
-    expect(res.structuredContent).not.toMatchObject({ result: { verified: true } });
+    expect(res.structuredContent).toBeUndefined();
     expect(dep.writes).not.toContain('updatePublishedPage');
   });
 

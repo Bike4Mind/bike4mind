@@ -298,6 +298,11 @@ describe('published-pages routes', () => {
     expect(typeof input.fileSources.resolve).toBe('function');
   });
 
+  it('maps create_only to the service input', async () => {
+    expect((await createUpload({ ...UPLOAD_BODY, create_only: true }))._getStatusCode()).toBe(201);
+    expect(mockCreateUpload.mock.calls[0][0]).toMatchObject({ createOnly: true });
+  });
+
   it('passes no file source resolver to an upload without file_id entries', async () => {
     await createUpload();
     expect(mockCreateUpload.mock.calls[0][0]).not.toHaveProperty('fileSources');
