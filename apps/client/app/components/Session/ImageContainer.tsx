@@ -57,6 +57,8 @@ type ImageContainerProps = {
   images: string[];
   /** Author-supplied description of `src`; falls back to the generated label when blank. */
   alt?: string;
+  /** Per-image descriptions aligned with `images`, so the lightbox can label images other than `src`. */
+  imageAlts?: string[];
   onSendMessage: (message: Partial<IChatHistoryItemDocument>, options: SendMessageOptions) => Promise<void>;
   onNavigate?: (newIndex: number) => void;
   /**
@@ -104,6 +106,7 @@ const ImageContainer: FC<ImageContainerProps> = ({
   totalImages,
   images,
   alt,
+  imageAlts,
   onNavigate,
   onSendMessage,
   variant = 'thumbnail',
@@ -630,7 +633,11 @@ const ImageContainer: FC<ImageContainerProps> = ({
             <img
               src={images[currentIndex]}
               height={'700em'}
-              alt={(currentIndex === index && alt?.trim()) || `Generated image ${currentIndex + 1} of ${totalImages}`}
+              alt={
+                imageAlts?.[currentIndex]?.trim() ||
+                (currentIndex === index && alt?.trim()) ||
+                `Generated image ${currentIndex + 1} of ${totalImages}`
+              }
               onError={handleImageError}
               sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
               style={{ objectFit: 'scale-down' }}

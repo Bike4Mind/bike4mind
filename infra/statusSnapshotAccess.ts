@@ -78,6 +78,41 @@ export const statusSnapshotAccess = {
               $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_SNAPSHOT_BUCKET}/data/v1/*`,
             ],
           },
+          // The data/v1 and breakglass/journal key literals below must stay in sync with the constants in
+          // packages/server-utils/src/status/breakglass/entryHash.ts.
+          // breakglass.json is written only by operators (infra/statusBreakGlassOperators.ts); the tick reads it.
+          {
+            effect: 'deny' as const,
+            actions: ['s3:PutObject', 's3:DeleteObject'],
+            resources: [
+              $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_SNAPSHOT_BUCKET}/data/v1/breakglass.json`,
+            ],
+          },
+          // summary.json is the clamp input reconcile shares with the CLI and the page.
+          {
+            actions: ['s3:GetObject'],
+            resources: [
+              $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_SNAPSHOT_BUCKET}/data/v1/breakglass.json`,
+              $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_SNAPSHOT_BUCKET}/data/v1/summary.json`,
+            ],
+          },
+        ]
+      : []),
+    ...(environment.STATUS_PRIVATE_BUCKET
+      ? [
+          {
+            actions: ['s3:ListBucket'],
+            resources: [
+              $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_PRIVATE_BUCKET}`,
+            ],
+            conditions: [{ test: 'StringLike', variable: 's3:prefix', values: ['breakglass/journal/*'] }],
+          },
+          {
+            actions: ['s3:GetObject'],
+            resources: [
+              $interpolate`arn:${aws.getPartitionOutput().partition}:s3:::${environment.STATUS_PRIVATE_BUCKET}/breakglass/journal/*`,
+            ],
+          },
         ]
       : []),
   ],
