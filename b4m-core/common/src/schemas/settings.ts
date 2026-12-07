@@ -53,7 +53,13 @@ import {
   ORGANIZATION_SUBSCRIPTION_MIN_SEATS,
   TEAM_PLAN_SEATS_HARD_LIMIT,
 } from '../constants/organization';
-import { CHAT_MODELS, ChatModels, supportedChatModels } from '../models';
+import {
+  APPROVAL_JUDGE_MODEL_AUTO,
+  APPROVAL_JUDGE_MODEL_OPTIONS,
+  CHAT_MODELS,
+  ChatModels,
+  supportedChatModels,
+} from '../models';
 import { RESEARCH_RELEVANCE_MODEL_DEFAULT } from '../types/entities/DataLakeResearchTypes';
 import { DECISION_MODEL_IDS } from '../decisions/catalog';
 import {
@@ -447,6 +453,7 @@ export const SettingKeySchema = z.enum([
   'statusPagePublicEnabled',
   'statusPageVendorFeedsEnabled',
   'statusPageSyntheticLlmEnabled',
+  'remoteAccessEnabled',
   'CSMandCTAFlag',
   'showDesktopAppPromo',
   'SystemFiles',
@@ -753,6 +760,7 @@ export const SettingKeySchema = z.enum([
   'voiceSessionVadEagerness',
 
   'OrgFeedbackSummaryModel',
+  'ApprovalJudgeModel',
 
   // EMAIL ANALYSIS SETTINGS
   'EnableEmailAnalysis',
@@ -1952,10 +1960,43 @@ const textFeatureConfig = (title: string) =>
     .meta({ title });
 
 /**
+ * The admin assistant chat (the floating chat in admin). When enabled, the platform pays for an admin's
+ * assistant turns out of this budget instead of the admin's credits, and a limit hit refuses the turn.
+ * Disabled, the assistant bills the admin like any other chat. Read by
+ * packages/server-utils/src/admin/ai/adminAssistantBudget.ts.
+ */
+const adminAssistantFeatureConfig = z
+  .object({
+    enabled: z.boolean().prefault(false).meta({
+      title: 'Platform pays',
+      description:
+        "Bill admin assistant turns to this budget instead of the admin's credits. Off bills the admin as usual.",
+    }),
+    model: supportedChatModels.prefault(ChatModels.CLAUDE_4_5_HAIKU).meta({
+      title: 'Model',
+      description: 'Model every platform-paid assistant turn runs on. Admins cannot change it in the panel.',
+    }),
+    dailyBudgetUsd: adminAiFeatureLimits.dailyBudgetUsd.meta({
+      title: 'Daily budget (USD)',
+      description: 'Assistant spend per day across all admins. 0 makes no calls.',
+    }),
+    maxCallsPerDay: z.number().int().min(0).max(10_000).prefault(0).meta({
+      title: 'Turns per day',
+      description: 'Assistant turns per day across all admins. 0 makes no calls.',
+    }),
+    perAdminDailyBudgetUsd: z.number().min(0).max(100).prefault(0).meta({
+      title: 'Daily budget per admin (USD)',
+      description: 'Assistant spend per day for any one admin. 0 makes no calls.',
+    }),
+  })
+  .prefault({})
+  .meta({ title: 'Admin assistant' });
+
+/**
  * Switches and spend limits for admin AI suggestions (contract in schemas/adminAi.ts). Every default
  * spends nothing: disabled, a zero monthly cap, and every feature off with a zero budget. Feature keys
  * are explicit (not a record) so the admin settings form renders each as its own group; they must stay
- * in sync with ADMIN_AI_FEATURES and ADMIN_AI_FEATURE_ENGINE.
+ * in sync with ADMIN_AI_SPEND_FEATURES and ADMIN_AI_FEATURE_ENGINE.
  */
 export const AdminAiConfigSchema = z.object({
   enabled: z.boolean().prefault(false).meta({
@@ -1974,6 +2015,7 @@ export const AdminAiConfigSchema = z.object({
       feedbackTriage: decisionFeatureConfig('Feedback triage'),
       dlqTriage: textFeatureConfig('DLQ triage'),
       morningBrief: textFeatureConfig('Morning brief'),
+      adminAssistant: adminAssistantFeatureConfig,
     })
     .prefault({})
     .meta({ title: 'Features' }),
@@ -2984,6 +3026,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'statusPagePublicEnabled', order: 5 },
       { key: 'statusPageVendorFeedsEnabled', order: 6 },
       { key: 'statusPageSyntheticLlmEnabled', order: 7 },
+      { key: 'remoteAccessEnabled', order: 8 },
     ],
   },
   REGISTRATION: {
@@ -5355,6 +5398,17 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.ADMIN.id,
     order: 4,
   }),
+  remoteAccessEnabled: makeBooleanSetting({
+    key: 'remoteAccessEnabled',
+    name: 'Remote Access Relay',
+    defaultValue: false,
+    description:
+      'Whether relay tickets are issued, so machines and devices can reach each other through the relay. ' +
+      'Turning it off stops new tickets; connected sockets end at their next re-ticket (within 25 minutes).',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 8,
+  }),
   statusPagePublicEnabled: makeBooleanSetting({
     key: 'statusPagePublicEnabled',
     name: 'Status Page Public',
@@ -5364,6 +5418,8 @@ export const settingsMap = {
     category: 'Admin',
     group: API_SERVICE_GROUPS.ADMIN.id,
     order: 5,
+    // The in-app incident banner polls /api/status only while this is on: the files 404 while it is off.
+    userReadable: true,
   }),
   statusPageVendorFeedsEnabled: makeBooleanSetting({
     key: 'statusPageVendorFeedsEnabled',
@@ -8603,6 +8659,18 @@ export const settingsMap = {
     options: CHAT_MODELS,
     category: 'AI',
     order: 199,
+  }),
+  ApprovalJudgeModel: makeStringSetting({
+    key: 'ApprovalJudgeModel',
+    name: 'Desktop Approval Judge Model',
+    defaultValue: APPROVAL_JUDGE_MODEL_AUTO,
+    description:
+      'The model B4M Desktop uses to decide which agent tool calls can run without asking, in "Approve for me". ' +
+      '"auto" uses Claude Haiku 5.5 via Bedrock, then direct. Only models that passed the judge eval are listed. ' +
+      'When the chosen model is not offered, Desktop asks the user about every call the judge would decide.',
+    options: APPROVAL_JUDGE_MODEL_OPTIONS,
+    category: 'AI',
+    order: 206,
   }),
   EnableEmailAnalysis: makeBooleanSetting({
     key: 'EnableEmailAnalysis',

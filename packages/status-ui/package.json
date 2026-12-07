@@ -6,6 +6,7 @@
   "description": "Renders the public status data. Source only: the status site and the in-app page both transpile it.",
   "exports": {
     ".": "./src/index.ts",
+    "./data": "./src/data.ts",
     "./styles.css": "./src/styles.css",
     "./tokens.css": "./src/tokens.css"
   },
@@ -33,7 +34,7 @@
     "jsdom": "^29.1.1",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vite": "^8.3.4",
     "vitest": "^4.1.12"
   }

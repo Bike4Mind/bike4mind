@@ -611,6 +611,7 @@ apps/client/pages/api/publish/artifact/upload-url.ts
 apps/client/pages/api/publish/artifacts/[id].ts
 apps/client/pages/api/publish/artifacts/[id]/report.ts
 apps/client/pages/api/publish/artifacts/index.ts
+apps/client/pages/api/publish/event.ts  # deliberately auth: false for anonymous page visitors; optionalJwtAuth reads a Bearer JWT only, never an API key
 apps/client/pages/api/publish/fabfile.ts
 apps/client/pages/api/publish/gate/owner.ts
 apps/client/pages/api/publish/gate/passphrase.ts
@@ -806,3 +807,4 @@ apps/client/pages/api/work-items/index.ts
 apps/client/pages/api/work-items/ready.ts
 apps/client/pages/api/mcp-connections/oauth/client-metadata.ts # public OAuth client metadata document fetched by authorization servers
 apps/client/pages/api/status/[file].ts # Deliberately public status snapshot for deployments without a static status origin; serves only the stored public projection, and answers 404 where a status site is configured and when disabled
+apps/client/pages/api/status/ecosystem/[...path].ts # Deliberately public ecosystem status files; same handler and gating as status/[file].ts, stored public projection only

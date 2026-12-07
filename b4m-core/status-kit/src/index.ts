@@ -13,3 +13,12 @@ export {
 export { aggregate } from './aggregate';
 export { createStatusHandler, DEFAULT_CACHE_MS, type StatusHandler, type StatusHandlerOptions } from './handler';
 export { parseStatusResponse, type ParsedStatus, type ParseResult } from './parse';
+export {
+  runConformance,
+  DEFAULT_CONFORMANCE_TIMEOUT_MS,
+  DEFAULT_MAX_AGE_MS,
+  type ConformanceOptions,
+  type ConformanceOutcome,
+  type ConformanceReport,
+  type ConformanceResult,
+} from './conformance';

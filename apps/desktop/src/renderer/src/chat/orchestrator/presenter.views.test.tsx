@@ -81,6 +81,7 @@ beforeEach(() => {
       getRunSpend: vi.fn().mockResolvedValue({ status: 'unattributed' }),
       onQueueChanged: vi.fn(() => () => undefined),
       onStreamEvent: vi.fn(() => () => undefined),
+      onAttachmentUploadProgress: vi.fn(() => () => undefined),
       answerTaskDecision,
     },
   };

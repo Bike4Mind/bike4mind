@@ -36,6 +36,8 @@ export * from './PendingOtcTokenModel';
 export * from './PushTokenModel';
 export * from './PackageInviterAssignmentModel';
 export * from './RegistrationInviteModel';
+export * from './RemoteHostModel';
+export * from './RevokedRemoteDeviceModel';
 export * from './SamlRequestIdModel';
 export * from './SessionModel';
 export * from './SideAppAlertStateModel';

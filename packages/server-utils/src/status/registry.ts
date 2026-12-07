@@ -125,6 +125,8 @@ export interface ProbeContext {
   agentQueue: AgentQueueProbeTarget | null;
   realtimeAlarms: AlarmProbeTarget | null;
   sites: Readonly<Record<SiteKey, SiteProbeTarget | null>>;
+  /** The app's own /.well-known/openid-configuration; null where the app does not act as a sign-in provider. */
+  oidcDiscoveryUrl: string | null;
 }
 
 export interface StatusProbe<R extends ProbeResult = ProbeResult> {
@@ -159,6 +161,8 @@ export interface DeriveContext {
   realtimeAlarmsProbed: boolean;
   /** Sites with both an address and a marker configured; each gets a probed row. */
   probedSites: readonly SiteKey[];
+  /** The app serves its own OIDC discovery document, so products can sign users in through it. */
+  signInProviderProbed: boolean;
 }
 
 export type StatusComponentDefinition = Omit<StatusComponentDoc, 'createdAt' | 'updatedAt' | 'retiredAt'>;

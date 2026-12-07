@@ -2,6 +2,7 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { AuthLogger } from '@bike4mind/client-auth';
 import { MediaApiClient } from '../chat/media/MediaApiClient';
 import { isSupportedMediaType, mediaUrl, type MediaStore } from '../chat/media/MediaStore';
+import { sniffImageType } from '../chat/tools/toolImages';
 
 /**
  * The media folder the signed-in user's picture lives in.
@@ -154,6 +155,22 @@ export class ProfilePhotoCache {
   }
 }
 
+/** Bucket objects uploaded before the presign bound a ContentType are served as one of these. */
+const UNTYPED_CONTENT_TYPES = new Set(['', 'binary/octet-stream', 'application/octet-stream']);
+
+/**
+ * The type to store the download under, or null to refuse it. Never falls back to the key's
+ * extension: an unauthenticated GET of a protected path answers with a login page, and guessing
+ * `image/png` from the key would write that HTML to disk as though it were a picture. An untyped
+ * response is identified by its bytes instead, which a login page cannot pass.
+ */
+export function profilePhotoMimeType(contentType: string, bytes: Buffer): string | null {
+  const declared = contentType.split(';')[0].trim().toLowerCase();
+  const mimeType = UNTYPED_CONTENT_TYPES.has(declared) ? sniffImageType(bytes) : declared;
+  if (!mimeType || !mimeType.startsWith('image/') || !isSupportedMediaType(mimeType)) return null;
+  return mimeType;
+}
+
 export interface ProfilePhotoRequest {
   api: AuthenticatedApiClient;
   cache: ProfilePhotoCache;
@@ -192,11 +209,13 @@ export async function fetchProfilePhoto(request: ProfilePhotoRequest): Promise<s
 
   try {
     const { bytes, contentType } = await new MediaApiClient(api).fetchGenerated(url);
-    // Strict, and deliberately not falling back to the extension: an unauthenticated GET of a
-    // protected path answers with a login page, and guessing `image/png` from the key would
-    // write that HTML to disk as though it were a picture.
-    const mimeType = contentType.split(';')[0].trim().toLowerCase();
-    if (!mimeType.startsWith('image/') || !isSupportedMediaType(mimeType)) return null;
+    const mimeType = profilePhotoMimeType(contentType, bytes);
+    if (!mimeType) {
+      // Worth a line even though the user sees only initials: a silently refused type is what
+      // hid the untyped-legacy-upload case until someone probed the CDN by hand.
+      logger.warn(`AUTH: profile photo refused: ${contentType || 'no content type'}`);
+      return null;
+    }
     if (isCurrent && !isCurrent()) return null;
     return await cache.store(key, bytes, mimeType, isCurrent);
   } catch (err) {

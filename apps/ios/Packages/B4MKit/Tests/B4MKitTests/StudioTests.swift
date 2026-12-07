@@ -535,6 +535,43 @@ final class GenerationTrackerTests: XCTestCase {
     tracker.dismiss("v1")
     tracker.dismiss("img")
     XCTAssertEqual(tracker.generations.map(\.id), ["img"], "a running generation cannot be dismissed")
+    XCTAssertNil(tracker.completionTrigger, "a cancel does not tick")
+  }
+
+  func testCompletionTicksOnceWhenAGenerationSettles() {
+    let tracker = GenerationTracker(
+      api: FakeStudioAPI(), realtime: nil, store: MemoryGenerationStore(),
+      sleep: { _ in try await Task.sleep(for: .seconds(3600)) })
+    tracker.track(handle("v1"))
+    tracker.track(handle("v2"))
+
+    tracker.apply(GenerationStatus(phase: .running(progress: 0.3)), to: "v1")
+    tracker.apply(GenerationStatus(phase: .running(progress: 0.7)), to: "v1")
+    XCTAssertNil(tracker.completionTrigger, "progress is not a tick")
+
+    tracker.apply(GenerationStatus(phase: .succeeded), to: "v1")
+    XCTAssertEqual(tracker.completionTrigger, HapticTrigger(haptic: .finished, sequence: 1))
+    tracker.apply(GenerationStatus(phase: .succeeded), to: "v1")
+    XCTAssertEqual(tracker.completionTrigger?.sequence, 1, "a repeated terminal frame does not tick again")
+
+    tracker.apply(GenerationStatus(phase: .failed(.insufficientCredits)), to: "v2")
+    XCTAssertEqual(tracker.completionTrigger, HapticTrigger(haptic: .failed, sequence: 2))
+  }
+
+  func testAResumedGenerationsFirstStatusDoesNotTick() {
+    let now = Date()
+    let store = MemoryGenerationStore([handle("done", startedAt: now), handle("live", startedAt: now)])
+    let tracker = GenerationTracker(
+      api: FakeStudioAPI(), realtime: nil, store: store, sleep: { _ in try await Task.sleep(for: .seconds(3600)) },
+      now: { now })
+    tracker.resume()
+
+    tracker.apply(GenerationStatus(phase: .succeeded), to: "done")
+    XCTAssertNil(tracker.completionTrigger, "finished while the app was closed is not news")
+
+    tracker.apply(GenerationStatus(phase: .running(progress: 0.4)), to: "live")
+    tracker.apply(GenerationStatus(phase: .succeeded), to: "live")
+    XCTAssertEqual(tracker.completionTrigger, HapticTrigger(haptic: .finished, sequence: 1))
   }
 
   func testAMissingGenerationIsForgotten() async {

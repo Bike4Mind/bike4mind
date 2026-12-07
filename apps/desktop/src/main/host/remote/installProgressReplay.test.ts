@@ -40,11 +40,51 @@ describe('install progress replay', () => {
     expect(installProgressReplay()).toEqual([]);
   });
 
+  it('forgets a finished uninstall', () => {
+    broadcastInstallProgress({ ...step('devbox', 6, { phase: 'stopping' }), kind: 'uninstall' });
+    broadcastInstallProgress({ ...step('devbox', 6, { phase: 'removed' }), kind: 'uninstall' });
+    expect(installProgressReplay()).toEqual([]);
+  });
+
   describe('a failure', () => {
     const failed = (hostId: string, attempt: number) =>
       step(hostId, attempt, { phase: 'failed', failure: { kind: 'hashMismatch', detail: 'x', stderrTail: '' } });
     const entry = (hostId: string, status: 'connected' | 'connecting' | 'reconnecting') =>
       ({ hostId, state: { status } }) as unknown as HostEntry;
+
+    it('keeps a refused uninstall in the replay when its unchanged host reconnects', () => {
+      const hostId = 'refused-uninstall';
+      const refused: HostInstallProgressEvent = {
+        ...failed(hostId, 7),
+        startedBy: 'user',
+        kind: 'uninstall',
+        progress: {
+          phase: 'failed',
+          failure: { kind: 'installBusy', detail: 'An install is still running', stderrTail: '' },
+        },
+      };
+      forgetFailuresOnConnect([entry(hostId, 'connecting')]);
+      broadcastInstallProgress(refused);
+      try {
+        forgetFailuresOnConnect([entry(hostId, 'connected')]);
+        expect(installProgressReplay()).toEqual([refused]);
+      } finally {
+        broadcastInstallProgress({ ...refused, progress: { phase: 'removed' } });
+      }
+    });
+
+    it.each(['install', 'update'] as const)('still forgets a failed %s after a later connection', kind => {
+      const hostId = `recovered-${kind}`;
+      const event: HostInstallProgressEvent = { ...failed(hostId, 8), kind };
+      forgetFailuresOnConnect([entry(hostId, 'connecting')]);
+      broadcastInstallProgress(event);
+      try {
+        forgetFailuresOnConnect([entry(hostId, 'connected')]);
+        expect(installProgressReplay()).toEqual([]);
+      } finally {
+        broadcastInstallProgress({ ...event, progress: { phase: 'done', version: '1.0.0' } });
+      }
+    });
 
     it('is forgotten when its host moves into connected, not for a host already connected', () => {
       forgetFailuresOnConnect([

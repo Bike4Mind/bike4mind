@@ -109,6 +109,9 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'user.erasure.previewed': { category: 'account', severity: 'notice', write: 'strict' },
   'user.erasure.requested': { category: 'account', severity: 'critical', write: 'strict' },
   'user.erasure.completed': { category: 'account', severity: 'critical', write: 'strict' },
+  // The same for a person without an account (packages/scripts/src/email-data-subject.ts), named by a
+  // keyed hash of their addresses only.
+  'data_subject.email_erasure.completed': { category: 'account', severity: 'critical', write: 'strict' },
   'user.deletion.denied': { category: 'account', severity: 'critical', write: 'bestEffort' },
   // notice, not critical like user.deleted: the sweep carrying out a user's own scheduled deletion.
   'user.deletion.completed': { category: 'account', severity: 'notice', write: 'strict' },
@@ -529,6 +532,14 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'status.component.published': { category: 'status', severity: 'notice', write: 'strict' },
   'status.component.history_corrected': { category: 'status', severity: 'critical', write: 'strict' },
   'status.snapshot.force_published': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.probes.manual_run': { category: 'status', severity: 'notice', write: 'strict' },
+  // Product registry. Egress decides where probe traffic may go, so setting it is critical.
+  'status.product.created': { category: 'status', severity: 'info', write: 'strict' },
+  'status.product.edited': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.product.egress_set': { category: 'status', severity: 'critical', write: 'strict' },
+  'status.product.egress_cleared': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.product.published': { category: 'status', severity: 'notice', write: 'strict' },
+  'status.product.retired': { category: 'status', severity: 'notice', write: 'strict' },
 } as const satisfies Record<string, AdminAuditCatalogueEntry>;
 
 export type AdminAuditAction = keyof typeof ADMIN_AUDIT_CATALOGUE;

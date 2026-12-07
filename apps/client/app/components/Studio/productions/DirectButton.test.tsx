@@ -12,12 +12,14 @@ const { mockGenerateNewSession, mockNavigate, setProgrammaticLaunch, mockToastEr
     setProgrammaticLaunch: vi.fn(),
     mockToastError: vi.fn(),
     pickState: { file: null as { id: string; fileName: string } | null },
-    featureState: { agentMode: true },
+    featureState: { agentMode: true, orgAgentMode: true, loading: false },
   }));
 
 vi.mock('@client/app/hooks/useFeatureEnabled', () => ({
   useFeatureEnabled: () => ({
     isFeatureEnabled: (feature: string) => feature === 'agentMode' && featureState.agentMode,
+    isAdminFeatureEnabled: (key: string) => key === 'EnableAgentMode' && featureState.orgAgentMode,
+    isLoading: featureState.loading,
   }),
 }));
 vi.mock('sonner', () => ({ toast: { error: (...args: unknown[]) => mockToastError(...args) } }));
@@ -51,6 +53,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   pickState.file = { id: 'file789', fileName: 'shoe.png' };
   featureState.agentMode = true;
+  featureState.orgAgentMode = true;
+  featureState.loading = false;
   mockGenerateNewSession.mockResolvedValue({ id: 'session1' });
 });
 
@@ -273,10 +277,37 @@ describe('DirectButton', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it('is not offered without agent mode, since the launch would run as a plain chat', () => {
+  it('is offered and launches with personal Agent Mode off', async () => {
     featureState.agentMode = false;
+    openDialog();
+    expect(screen.getByTestId('production-direct-btn')).toHaveTextContent('Make it with AI');
+    fireEvent.click(screen.getByTestId('production-direct-submit-btn'));
+    await waitFor(() => expect(setProgrammaticLaunch).toHaveBeenCalledTimes(1));
+    expect(setProgrammaticLaunch.mock.calls[0][0].forceAgent).toBe(true);
+  });
+
+  it('is shown but disabled with a reason while Agent Mode is off org-wide', () => {
+    featureState.orgAgentMode = false;
     render(wrap(<DirectButton composition={composition} blocked={false} />));
-    expect(screen.queryByTestId('production-direct-btn')).toBeNull();
+    const button = screen.getByTestId('production-direct-btn');
+    expect(button).toBeDisabled();
+    fireEvent.mouseOver(button.parentElement as HTMLElement);
+    return waitFor(() =>
+      expect(screen.getByText('Agent Mode is turned off for your organization')).toBeInTheDocument()
+    );
+  });
+
+  it('stays disabled without a reason while settings load', () => {
+    featureState.orgAgentMode = false;
+    featureState.loading = true;
+    render(wrap(<DirectButton composition={composition} blocked={false} />));
+    expect(screen.getByTestId('production-direct-btn')).toBeDisabled();
+    expect(screen.queryByText('Agent Mode is turned off for your organization')).toBeNull();
+  });
+
+  it('takes a custom label and test id for empty-state entry points', () => {
+    render(wrap(<DirectButton composition={composition} blocked={false} label="Go" testId="empty-direct-btn" />));
+    expect(screen.getByTestId('empty-direct-btn')).toHaveTextContent('Go');
   });
 
   it('is disabled while the editor cannot save its draft on the way out', () => {

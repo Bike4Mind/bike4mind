@@ -221,6 +221,15 @@ export const authHolders = {
     // `signupActivity` is a retired field: never exported, though its `userId` is still anonymized.
     secretPaths: ['callback.url', 'signupActivity'],
   },
+  // A user's registered machines and removed remote-access devices; both go with the account.
+  RemoteHost: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
+  RevokedRemoteDevice: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
   RegistrationInvite: {
     kind: 'holder',
     references: [

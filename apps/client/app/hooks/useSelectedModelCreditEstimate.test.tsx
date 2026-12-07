@@ -23,6 +23,7 @@ vi.mock('@client/app/hooks/useChatInput', () => ({
 
 import { useSelectedModelCreditEstimate } from './useSelectedModelCreditEstimate';
 import {
+  estimateAnswerCount,
   estimateNextInputTokens,
   findAffordableModelOffer,
   typicalAnswerCredits,
@@ -63,6 +64,25 @@ describe('useSelectedModelCreditEstimate', () => {
 
     expect(result.current?.admissionCredits).toBeGreaterThan(1_371);
     expect(result.current?.admissionCredits).toBe(bannerHold(OPUS_55_CATALOG, 1_000));
+  });
+
+  it('prices an empty draft when told to ignore it', () => {
+    state.draft = 'x'.repeat(20_000);
+    const { result } = renderHook(() => useSelectedModelCreditEstimate({ ignoreDraft: true }));
+
+    expect(result.current?.admissionCredits).toBe(1_371);
+  });
+
+  it('leaves a fresh 1,000-credit balance with a few answers on Sonnet and none on Opus', () => {
+    const answersOn = (model: ModelInfo) => {
+      state.model = model.id;
+      const { result } = renderHook(() => useSelectedModelCreditEstimate({ ignoreDraft: true }));
+      const estimate = result.current;
+      return estimateAnswerCount(1_000, estimate!.answer!.creditsPerAnswer, estimate!.admissionCredits ?? 0);
+    };
+
+    expect(answersOn(OPUS_55_CATALOG)).toBe(0);
+    expect(answersOn(SONNET_55_CATALOG)).toBe(6);
   });
 
   it('follows the selected model and its max_tokens', () => {

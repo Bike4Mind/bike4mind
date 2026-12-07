@@ -291,6 +291,10 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], search, on
   const [isEditMode, setIsEditMode] = useState(false);
   const [expandedSnippets, setExpandedSnippets] = useState<Record<string, boolean>>({});
 
+  const imageFiles = messageFiles.filter(f => f.mimeType?.startsWith('image/'));
+  const allImages = imageFiles.map(f => f.fileUrl || f.presignedUrl || '');
+  const allAlts = imageFiles.map(f => f.fileName);
+
   // Subscribe to the edit mode store for external edit triggers (e.g., dropdown menu "Edit" action).
   // Under virtualization, off-screen messages are unmounted - DOM queries would return null.
   const editingMessageId = useMessageEditMode(s => s.editingMessageId);
@@ -385,31 +389,28 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], search, on
           {messageFiles.length > 0 && (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mt: 1 }}>
               {/* Images */}
-              {messageFiles.filter(f => f.mimeType?.startsWith('image/')).length > 0 && (
+              {imageFiles.length > 0 && (
                 <Box sx={{ display: 'flex', gap: '.5rem', flexWrap: 'wrap' }}>
                   <ErrorBoundary fallback={<p>Image failed to load.</p>}>
-                    {messageFiles
-                      .filter(f => f.mimeType?.startsWith('image/'))
-                      .map((file, index) => {
-                        const imageUrl = file.fileUrl || file.presignedUrl || '';
-                        const allImages = messageFiles
-                          .filter(f => f.mimeType?.startsWith('image/'))
-                          .map(f => f.fileUrl || f.presignedUrl || '');
-                        return (
-                          <ImageContainer
-                            key={file.id}
-                            id={file.id}
-                            src={imageUrl}
-                            index={index}
-                            totalImages={allImages.length}
-                            images={allImages}
-                            onSendMessage={onSendMessage}
-                            onNavigate={() => {}}
-                            variant="thumbnail"
-                            moderationStatus={file.moderationStatus}
-                          />
-                        );
-                      })}
+                    {imageFiles.map((file, index) => {
+                      const imageUrl = file.fileUrl || file.presignedUrl || '';
+                      return (
+                        <ImageContainer
+                          key={file.id}
+                          id={file.id}
+                          src={imageUrl}
+                          alt={file.fileName}
+                          imageAlts={allAlts}
+                          index={index}
+                          totalImages={allImages.length}
+                          images={allImages}
+                          onSendMessage={onSendMessage}
+                          onNavigate={() => {}}
+                          variant="thumbnail"
+                          moderationStatus={file.moderationStatus}
+                        />
+                      );
+                    })}
                   </ErrorBoundary>
                 </Box>
               )}

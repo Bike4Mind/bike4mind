@@ -1,5 +1,6 @@
 import { ApiKeyScope } from '@bike4mind/common';
 import { recordVerifiedView } from '@server/services/publish/recordVerifiedView';
+import { isCrawlerUserAgent } from '@server/services/publish/isCrawlerUserAgent';
 import {
   currentPublishedIndexKey,
   downloadPublishedIndex,
@@ -1193,6 +1194,10 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   const wrapperArtifact: PublishedArtifactLean = isSubPage
     ? { ...artifact, commentPolicy: 'none', versions: [] }
     : artifact;
+  // A CDN-cacheable wrapper (the anonymous open-public render) would count only cache misses, and
+  // could never leave out a signed-in owner, so the page reports its own view through the widget
+  // to /api/publish/event instead. An embed carries no widget and keeps counting here.
+  const pageReportsView = !isEmbed && bundleCacheControl.startsWith('public');
   const wrapperPage = renderBundleWrapper(
     wrapperArtifact,
     srcdoc,
@@ -1209,7 +1214,8 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     // For a sign-up prospect the bar's "Try" link would repeat a CTA the framed page already
     // carries: the gate, or the footer card baked into a gate-less page (full HTML documents).
     !signupGateShown && !(showSignupGate && hasShareFooterCardHtml(indexHtml)),
-    signupGateShown
+    signupGateShown,
+    pageReportsView
   );
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -1219,10 +1225,12 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   );
   res.setHeader('Cache-Control', bundleCacheControl);
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  bumpViewCount(artifact, req.user as { id?: string } | undefined, req.headers['user-agent'], {
-    gateView: gateViewAudit,
-    shareTokenEntryId,
-  });
+  if (!pageReportsView) {
+    bumpViewCount(artifact, req.user as { id?: string } | undefined, req.headers['user-agent'], {
+      gateView: gateViewAudit,
+      shareTokenEntryId,
+    });
+  }
   return res.status(200).send(wrapperPage);
 });
 
@@ -1280,7 +1288,9 @@ function renderBundleWrapper(
    */
   barCta = true,
   /** The framed render carries the sign-up gate bridge (see signupGateBridge.ts). */
-  gateBridge = false
+  gateBridge = false,
+  /** The widget reports this page view (`data-b4m-report-view`); the same for every viewer, so cache-safe. */
+  reportView = false
 ): string {
   const titleHtml = escapeHtml(artifact.title || SHARED_FALLBACK_TITLE);
   // HTML attribute escape: inside a double-quoted attribute value only `&` and `"` are
@@ -1317,7 +1327,8 @@ function renderBundleWrapper(
   // which this navigation cannot identify. Only until one verified view lands: the Published
   // gear needs just one, and each report costs the viewer a refresh-token exchange.
   const countView = (artifact.verifiedExternalViewCount ?? 0) === 0 ? ' data-b4m-count-view' : '';
-  const widgetScript = embed ? '' : `\n<script src="/api/publish/widget"${countView} defer></script>`;
+  const reportViewAttr = reportView ? ' data-b4m-report-view' : '';
+  const widgetScript = embed ? '' : `\n<script src="/api/publish/widget"${countView}${reportViewAttr} defer></script>`;
   // Abuse-report affordance: a plain anchor floats over the iframe. It is a
   // top-level navigation (not blocked by the wrapper's script-src/form-action CSP) to
   // the app-origin report flow. The bundle in the opaque-origin iframe can't reach it.
@@ -1357,9 +1368,13 @@ function renderBundleWrapper(
   const barPrint = `\n    <button class="b4m-bar-print" type="button" hidden>Save as PDF</button>`;
   const bar = barPresent
     ? `\n<div class="b4m-bar">
-  <span class="b4m-bar-l">Built with ${liveryBarMark(brandName)}${LIVERY_REG}</span>
-  <span class="b4m-bar-r">${barPrint}${barExport}
+  <span class="b4m-bar-l"><span class="b4m-bar-w">Built with </span>${liveryBarMark(brandName)}${LIVERY_REG}</span>
+  <input type="checkbox" id="b4m-more" class="b4m-bar-toggle">
+  <span class="b4m-bar-r">
+    <label for="b4m-more" class="b4m-bar-more" aria-label="More actions"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></label>
+    <span class="b4m-bar-menu">${barPrint}${barExport}
     <a class="b4m-bar-report" href="${reportHref}" rel="nofollow" target="_top">Report</a>
+    </span>
     <a class="b4m-bar-cta" href="${escapeHtml(barHref)}" target="_blank" rel="noopener noreferrer"${
       barCta ? '' : ' hidden'
     }>Try ${escapeHtml(brandName)}${LIVERY_REG} &rarr;</a>
@@ -1405,6 +1420,21 @@ function renderBundleWrapper(
 .b4m-bar-report:hover,.b4m-bar-export:hover,.b4m-bar-print:hover{color:#cbd5e1}
 .b4m-bar-cta{padding:8px 14px;border-radius:9px;background:${LIVERY_ORANGE};color:#fff;font-weight:700;text-decoration:none;white-space:nowrap}
 .b4m-bar-cta:hover{filter:brightness(1.07)}
+.b4m-bar-menu{display:flex;align-items:center;gap:14px}
+.b4m-bar-more{display:none;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;color:#cbd5e1;cursor:pointer}
+.b4m-bar-toggle{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}
+.b4m-bar-toggle:focus-visible~.b4m-bar-r .b4m-bar-more{outline:2px solid #fff;outline-offset:-2px}
+@media (max-width:600px){
+.b4m-bar{padding:0 12px}
+.b4m-bar-w{display:none}
+.b4m-bar-r{gap:6px}
+.b4m-bar-more{display:inline-flex}
+.b4m-bar-menu{display:none;position:absolute;right:12px;bottom:calc(100% + 6px);flex-direction:column;align-items:stretch;gap:0;
+  background:${LIVERY_NAVY};border:1px solid rgba(255,255,255,.14);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.35);padding:4px 0;min-width:160px}
+.b4m-bar-toggle:checked~.b4m-bar-r .b4m-bar-menu{display:flex}
+.b4m-bar-menu>*{display:flex;align-items:center;min-height:40px;padding:0 16px;font-size:13px;color:#cbd5e1;text-align:left;box-sizing:border-box}
+.b4m-bar-menu>[hidden]{display:none}
+}
 .b4m-ver{position:fixed;bottom:${barPresent ? '62px' : '10px'};left:10px;z-index:2147483647;display:flex;align-items:center;gap:8px;
   font:500 11px/1 ui-sans-serif,system-ui,-apple-system,sans-serif;color:#cbd5e1;background:rgba(13,24,48,.78);
   padding:5px 9px;border-radius:8px;backdrop-filter:blur(4px)}
@@ -1652,16 +1682,11 @@ function cacheControlFor(visibility: PublishVisibility): string {
   return 'private, no-store, must-revalidate';
 }
 
-/** Link-preview crawlers and indexers fetch every pasted URL automatically -
- *  merely PASTING your own link into Slack must not count as "someone saw it".
- *  Substring match on the UA, lowercased; the generic bot/crawler/spider tail
- *  catches the long tail of unfurlers. */
-const CRAWLER_UA_RE =
-  /slackbot|discordbot|twitterbot|facebookexternalhit|linkedinbot|whatsapp|telegrambot|skypeuripreview|googlebot|bingbot|applebot|duckduckbot|yandex|baiduspider|petalbot|bot\b|crawler|spider|preview/i;
-
 /** Record view analytics and verified reward evidence after page admission.
+ * The signed-in owner and crawlers count nowhere; an anonymous owner cannot be told apart and counts.
  * Writes are best-effort so analytics failures do not interrupt serving a page.
  * Bundle browser navigations also report their authenticated view via /api/publish/view.
+ * A cacheable open-public bundle wrapper is not counted here: its page reports the view itself.
  * Anonymous views never count as external: without a credential the owner cannot be told apart.
  */
 function bumpViewCount(
@@ -1681,7 +1706,7 @@ function bumpViewCount(
   const { gateView, shareTokenEntryId } = opts;
   const isAuthed = !!viewer?.id;
   const isOwner = isAuthed && String(viewer!.id) === String(artifact.ownerId);
-  const isCrawler = !!userAgent && CRAWLER_UA_RE.test(userAgent);
+  const isCrawler = isCrawlerUserAgent(userAgent);
   const signedInOther = isAuthed && !isOwner && !isCrawler;
   // The per-link counter needs its own definition, NOT externalViewCount's: a share link exists
   // so the viewer does NOT sign in, so requiring authentication would leave it at zero forever.
@@ -1691,7 +1716,9 @@ function bumpViewCount(
   // for externalViewCount, where it was a credit-reward bypass): a per-link count is a
   // vanity/diagnostic number that grants nothing.
   const countsAsShareView = !!shareTokenEntryId && !isOwner && !isCrawler;
+  // Neither the owner nor a crawler is an audience, so no counter moves for them.
   void (async () => {
+    if (isOwner || isCrawler) return;
     const countsAsExternal =
       signedInOther &&
       (await hasQualifyingSocialParty(String(artifact.ownerId), [String(viewer!.id)]).catch(() => false));

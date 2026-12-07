@@ -5,7 +5,9 @@ import { createMocks, type RequestMethod } from 'node-mocks-http';
 import { UnauthorizedError, ADMIN_AUDIT_CATALOGUE } from '@bike4mind/common';
 import { STATUS_STEP_UP_WINDOW_MS } from '@bike4mind/common/status';
 import {
+  OAuthClientModel,
   Organization,
+  SideAppAlertState,
   StatusComponent,
   StatusCronHeartbeat,
   StatusExternalTransition,
@@ -14,6 +16,7 @@ import {
   StatusOverride,
   StatusProbeResult,
   StatusProbeState,
+  StatusProduct,
   StatusRunState,
   StatusSnapshot,
   STATUS_RUN_STATE_ID,
@@ -123,6 +126,38 @@ vi.mock('@bike4mind/server-utils/status/environment', () => {
   return {
     createStatusEnvironment: () => ({
       page: () => page,
+      settings: async () => ({ enabled: true, vendorFeedsEnabled: false, serverStatus: null }),
+      deriveContext: async () => ({
+        selfHost: false,
+        signInStrategies: [],
+        integrations: [],
+        modelBackends: [],
+        billingConfigured: false,
+        mediaConfigured: false,
+        notificationsConfigured: false,
+        mailProbed: false,
+        filesProbed: false,
+        agentQueueProbed: false,
+        realtimeAlarmsProbed: false,
+        probedSites: [],
+      }),
+      probes: () => ({
+        fetch: async () => new Response('ok', { status: 200 }),
+        vendorFetch: async () => new Response('ok', { status: 200 }),
+        appHealthUrl: 'https://app.example.com/api/health',
+        chatCompletionBaseUrl: null,
+        wsGatewayHealthUrl: null,
+        external: null,
+        mail: null,
+        generationJobs: null,
+        files: null,
+        agentQueue: null,
+        realtimeAlarms: null,
+        sites: { website: null, docs: null },
+        latestIntegrationHealth: async () => null,
+      }),
+      publishers: () => h.publishers,
+      breakGlassSource: () => null,
       publishRuntime: async () => ({
         clock: () => new Date(Date.now() + (h.clockNow += h.clockStepMs)),
         publishers: h.publishers,
@@ -150,7 +185,13 @@ import retractRoute from '../incidents/[id]/retract';
 import probeRoute from '../probes/[probeKey]';
 import previewRoute from '../preview';
 import publishRoute from '../publish';
+import runChecksRoute from '../run-checks';
 import opsSignalsRoute from '../ops-signals';
+import productsRoute from '../products/index';
+import productRoute from '../products/[key]/index';
+import productEgressRoute from '../products/[key]/egress';
+import productPublishRoute from '../products/[key]/publish';
+import databaseRoute from '../database';
 
 let database: Awaited<ReturnType<typeof createMongoReplSet>>;
 beforeAll(async () => {
@@ -159,6 +200,7 @@ beforeAll(async () => {
   await settleAutoIndexBuilds(mongoose);
   await StatusComponent.syncIndexes();
   await StatusIncident.syncIndexes();
+  await StatusProduct.syncIndexes();
   await Organization.create({
     name: 'Customer org',
     personal: false,
@@ -247,6 +289,7 @@ beforeEach(async () => {
   await Promise.all([
     StatusComponent.deleteMany({}),
     StatusIncident.deleteMany({}),
+    StatusProduct.deleteMany({}),
     StatusOverride.deleteMany({}),
     StatusHistoryCorrection.deleteMany({}),
     StatusRunState.deleteMany({}),
@@ -338,8 +381,9 @@ describe('the status page admin API', () => {
         previewRoute,
         publishRoute,
         opsSignalsRoute,
+        databaseRoute,
       ];
-      const reads = [overviewRoute, componentsRoute, previewRoute, opsSignalsRoute];
+      const reads = [overviewRoute, componentsRoute, previewRoute, opsSignalsRoute, databaseRoute];
       for (const route of routes) {
         const method = reads.includes(route) ? 'GET' : 'POST';
         expect((await call(route, method, user, { apiKey })).status).toBe(401);
@@ -729,6 +773,18 @@ describe('the status page admin API', () => {
       expect(h.audit[0]).toMatchObject({ action: 'status.snapshot.force_published', details: { published: true } });
       expect(await StatusSnapshot.findOne({ key: 'summary.json' })).not.toBeNull();
       expect((await StatusRunState.findById(STATUS_RUN_STATE_ID).lean())?.seq).toBe(1);
+    });
+
+    it('runs the checks manually and publishes a summary that says an admin ran them', async () => {
+      const reply = await call(runChecksRoute, 'POST', DELEGATE);
+      expect(reply).toMatchObject({ status: 200, body: { ran: true, published: true } });
+      expect(h.audit.at(-1)).toMatchObject({ action: 'status.probes.manual_run', details: { ran: true } });
+      const overview = await call(overviewRoute, 'GET', DELEGATE);
+      expect(overview.body.run.trigger).toBe('manual');
+      const doc = await StatusSnapshot.findOne({ key: 'summary.json' }).lean();
+      const summary = JSON.parse(doc?.body ?? '{}') as { probesTrigger?: string; components?: unknown[] };
+      expect(summary.probesTrigger).toBe('manual');
+      expect(summary.components?.length).toBeGreaterThan(0);
     });
 
     it('declares a per-admin limit of six forced publishes a minute', () => {
@@ -1235,6 +1291,33 @@ describe('the status page admin API', () => {
       expect(h.rateLimits).toContainEqual({ limit: 12, windowMs: 60_000, bucket: 'admin-status-ops-signals' });
     });
 
+    it('opens the database view only to a status reader who also holds settings:manage', async () => {
+      const settingsOnly = { id: 'f'.repeat(24), isAdmin: false, adminPermissions: ['settings:manage'], sid: 's5' };
+      const settingsAndStatus = { ...settingsOnly, adminPermissions: ['settings:manage', 'status:manage'] };
+      for (const user of [DELEGATE, SUPPORT, settingsOnly, ORG_ADMIN]) {
+        expect((await call(databaseRoute, 'GET', user)).status).toBe(403);
+      }
+      expect((await call(databaseRoute, 'GET', settingsAndStatus)).status).toBe(200);
+
+      const reply = await call(databaseRoute, 'GET', FULL_ADMIN);
+      expect(reply.status).toBe(200);
+      expect(reply.body).toMatchObject({
+        connected: true,
+        hosting: 'self_managed',
+        topology: { value: { kind: 'replica_set' } },
+        size: { value: { name: mongoose.connection.db!.databaseName } },
+        driver: { name: expect.stringContaining('nodejs') },
+      });
+      expect(reply.body.ping.value.samplesMs).toHaveLength(3);
+      expect(reply.body.size.value.collections).toBeGreaterThan(0);
+      expect(reply.body.topology.value.members.some((m: { role: string }) => m.role === 'primary')).toBe(true);
+      expect(reply.body.checks.map((check: { key: string }) => check.key)).toEqual(
+        expect.arrayContaining(['connection', 'tls', 'transactions', 'serverVersion'])
+      );
+      expect(JSON.stringify(reply.body)).not.toContain(database.getUri());
+      expect(h.rateLimits).toContainEqual({ limit: 12, windowMs: 60_000, bucket: 'admin-status-database' });
+    });
+
     it('lists incidents by state', async () => {
       const { publicId } = await publishedIncident();
       await call(incidentsRoute, 'POST', DELEGATE, { body: draftBody({ title: 'Draft one' }) });
@@ -1253,8 +1336,8 @@ describe('the status page admin API', () => {
     expect(reply.body.message).toMatch(/Missing permission/);
   });
 
-  it('mounts CSRF protection on each of the 13 routes that write', () => {
-    expect(h.csrfWired).toBe(13);
+  it('mounts CSRF protection on each of the 18 routes that write', () => {
+    expect(h.csrfWired).toBe(18);
   });
 
   describe('probe detail', () => {
@@ -1416,6 +1499,412 @@ describe('the status page admin API', () => {
         body: { version: 1, plannedMessages: { end: 'Affecting {component} today.' } },
       });
       expect(patched).toMatchObject({ status: 400, body: { code: 'status_text_invalid' } });
+    });
+  });
+
+  describe('product registry', () => {
+    const keyQuery = { key: 'acme-docs' };
+    const productBody = (overrides: Record<string, unknown> = {}) => ({
+      key: 'acme-docs',
+      publicSlug: 'acme-docs',
+      name: 'Acme docs',
+      hosting: 'external',
+      monitoring: 'contract',
+      dependsOn: ['web-app'],
+      sites: [{ key: 'main', publicSlug: 'main', name: 'Docs site', url: 'https://docs.example.com', order: 0 }],
+      contactEmail: 'owner@example.com',
+      internalNotes: 'Run by the docs team',
+      ...overrides,
+    });
+    const egressBody = (version: number) => ({
+      version,
+      reason: 'Reviewed the docs probe target',
+      checkUrl: 'https://docs.example.com/health',
+      allowedHosts: ['docs.example.com'],
+    });
+
+    it('lets a status:manage delegate create a pending product and a full admin complete its egress, with audit rows', async () => {
+      const created = await call(productsRoute, 'POST', DELEGATE, { body: productBody() });
+      expect(created.status).toBe(201);
+      expect(created.body.product).toMatchObject({ lifecycle: 'pending', version: 1, dependsOn: ['web-app'] });
+      expect(created.body.product.egress).toBeUndefined();
+
+      expect((await call(productEgressRoute, 'POST', DELEGATE, { query: keyQuery, body: egressBody(1) })).status).toBe(
+        403
+      );
+      const blocked = await call(productPublishRoute, 'POST', DELEGATE, { query: keyQuery, body: { version: 1 } });
+      expect(blocked).toMatchObject({ status: 400, body: { code: 'status_product_egress_required' } });
+
+      const set = await call(productEgressRoute, 'POST', FULL_ADMIN, { query: keyQuery, body: egressBody(1) });
+      expect(set.status).toBe(200);
+      expect(set.body.product).toMatchObject({
+        version: 2,
+        egress: { checkUrl: 'https://docs.example.com/health', allowedHosts: ['docs.example.com'] },
+      });
+      const published = await call(productPublishRoute, 'POST', DELEGATE, { query: keyQuery, body: { version: 2 } });
+      expect(published.status).toBe(200);
+      expect(published.body.product).toMatchObject({ lifecycle: 'published', version: 3 });
+
+      expect(h.audit.map(entry => entry.action)).toEqual([
+        'status.product.created',
+        'status.product.egress_set',
+        'status.product.published',
+      ]);
+      expect(h.audit[1]).toMatchObject({
+        target: { kind: 'statusProduct', id: 'acme-docs' },
+        reason: 'Reviewed the docs probe target',
+        changes: [{ field: 'egress', before: null }],
+      });
+      for (const action of ['status.product.created', 'status.product.egress_set'] as const) {
+        expect(ADMIN_AUDIT_CATALOGUE[action].write).toBe('strict');
+      }
+    });
+
+    it('refuses egress in a create or edit body and hides it from a support reader', async () => {
+      const smuggled = await call(productsRoute, 'POST', DELEGATE, {
+        body: productBody({ egress: { checkUrl: 'https://evil.example.net', allowedHosts: ['evil.example.net'] } }),
+      });
+      expect(smuggled.status).toBe(400);
+      expect(JSON.stringify(smuggled.body)).toContain('egress');
+      await call(productsRoute, 'POST', DELEGATE, { body: productBody() });
+      const patched = await call(productRoute, 'PATCH', DELEGATE, {
+        query: keyQuery,
+        body: { version: 1, reason: 'Change the probe target', egress: { checkUrl: 'https://evil.example.net' } },
+      });
+      expect(patched.status).toBe(400);
+      expect(JSON.stringify(patched.body)).toContain('egress');
+      await call(productEgressRoute, 'POST', FULL_ADMIN, { query: keyQuery, body: egressBody(1) });
+
+      const asSupport = await call(productRoute, 'GET', SUPPORT, { query: keyQuery });
+      expect(asSupport.status).toBe(200);
+      expect(asSupport.body.product.egress).toBeUndefined();
+      const listed = await call(productsRoute, 'GET', SUPPORT);
+      expect(listed.body.products[0].egress).toBeUndefined();
+      const asDelegate = await call(productRoute, 'GET', DELEGATE, { query: keyQuery });
+      expect(asDelegate.body.product.egress).toMatchObject({ checkUrl: 'https://docs.example.com/health' });
+    });
+
+    it('refuses an egress whose allowed hosts leave out the check address host', async () => {
+      await call(productsRoute, 'POST', DELEGATE, { body: productBody() });
+      const reply = await call(productEgressRoute, 'POST', FULL_ADMIN, {
+        query: keyQuery,
+        body: { ...egressBody(1), allowedHosts: ['other.example.com'] },
+      });
+      expect(reply.status).toBe(400);
+      expect(JSON.stringify(reply.body)).toContain('allowed hosts must include');
+    });
+
+    it('edits with a reason, answers 409 to a stale version and a duplicate slug, and refuses an unknown component', async () => {
+      await call(productsRoute, 'POST', DELEGATE, { body: productBody() });
+      await call(productsRoute, 'POST', DELEGATE, { body: productBody({ key: 'acme-blog', publicSlug: 'acme-blog' }) });
+      const edited = await call(productRoute, 'PATCH', DELEGATE, {
+        query: keyQuery,
+        body: { version: 1, reason: 'Clearer public name', name: 'Acme documentation' },
+      });
+      expect(edited.body.product).toMatchObject({ name: 'Acme documentation', version: 2 });
+      expect(h.audit.at(-1)).toMatchObject({
+        action: 'status.product.edited',
+        changes: [{ field: 'name', before: 'Acme docs', after: 'Acme documentation' }],
+      });
+      const stale = await call(productRoute, 'PATCH', DELEGATE, {
+        query: keyQuery,
+        body: { version: 1, reason: 'Clearer public name', name: 'Acme docs again' },
+      });
+      expect(stale.status).toBe(409);
+      const clash = await call(productRoute, 'PATCH', DELEGATE, {
+        query: keyQuery,
+        body: { version: 2, reason: 'Rename the public slug', publicSlug: 'acme-blog' },
+      });
+      expect(clash.status).toBe(409);
+      const unknown = await call(productsRoute, 'POST', DELEGATE, {
+        body: productBody({ key: 'acme-api', publicSlug: 'acme-api', dependsOn: ['no-such-thing'] }),
+      });
+      expect(unknown).toMatchObject({ status: 400, body: { message: 'Unknown component: no-such-thing' } });
+      expect(await StatusProduct.countDocuments()).toBe(2);
+    });
+
+    it('retires a product and refuses later changes', async () => {
+      await call(productsRoute, 'POST', DELEGATE, { body: productBody() });
+      const retired = await call(productRoute, 'DELETE', DELEGATE, {
+        query: keyQuery,
+        body: { version: 1, reason: 'The product was shut down' },
+      });
+      expect(retired.status).toBe(200);
+      expect(retired.body.product.retiredAt).toBeDefined();
+      const after = await call(productRoute, 'PATCH', DELEGATE, {
+        query: keyQuery,
+        body: { version: 2, reason: 'Clearer public name', name: 'Acme' },
+      });
+      expect(after).toMatchObject({ status: 400, body: { message: 'A retired product cannot be changed' } });
+      expect(h.audit.map(entry => entry.action)).toEqual(['status.product.created', 'status.product.retired']);
+    });
+
+    const publishedExternal = async () => {
+      await call(productsRoute, 'POST', DELEGATE, { body: productBody() });
+      await call(productEgressRoute, 'POST', FULL_ADMIN, { query: keyQuery, body: egressBody(1) });
+      const published = await call(productPublishRoute, 'POST', DELEGATE, { query: keyQuery, body: { version: 2 } });
+      expect(published.status).toBe(200);
+    };
+
+    it('clears egress as a full admin with a version bump and an audit row, and refuses a delegate', async () => {
+      await call(productsRoute, 'POST', DELEGATE, { body: productBody() });
+      await call(productEgressRoute, 'POST', FULL_ADMIN, { query: keyQuery, body: egressBody(1) });
+      const clearBody = { version: 2, reason: 'The probe target moved' };
+      expect((await call(productEgressRoute, 'DELETE', DELEGATE, { query: keyQuery, body: clearBody })).status).toBe(
+        403
+      );
+      const cleared = await call(productEgressRoute, 'DELETE', FULL_ADMIN, { query: keyQuery, body: clearBody });
+      expect(cleared.status).toBe(200);
+      expect(cleared.body.product.egress).toBeUndefined();
+      expect(cleared.body.product.version).toBe(3);
+      expect(h.audit.at(-1)).toMatchObject({
+        action: 'status.product.egress_cleared',
+        changes: [{ field: 'egress', after: null }],
+      });
+      expect(JSON.stringify(h.audit.at(-1))).not.toContain('docs.example.com');
+      const again = await call(productEgressRoute, 'DELETE', FULL_ADMIN, {
+        query: keyQuery,
+        body: { ...clearBody, version: 3 },
+      });
+      expect(again.status).toBe(404);
+    });
+
+    it('keeps egress on a published external product and refuses an edit that would need it', async () => {
+      await publishedExternal();
+      const cleared = await call(productEgressRoute, 'DELETE', FULL_ADMIN, {
+        query: keyQuery,
+        body: { version: 3, reason: 'Remove the probe target' },
+      });
+      expect(cleared).toMatchObject({
+        status: 400,
+        body: { message: expect.stringContaining('needs its egress settings') },
+      });
+      expect((await StatusProduct.findOne({ key: 'acme-docs' }).lean())?.egress).toBeDefined();
+
+      await call(productsRoute, 'POST', DELEGATE, {
+        body: productBody({ key: 'acme-api', publicSlug: 'acme-api', hosting: 'hub', monitoring: 'manual' }),
+      });
+      await call(productPublishRoute, 'POST', DELEGATE, { query: { key: 'acme-api' }, body: { version: 1 } });
+      const edit = await call(productRoute, 'PATCH', DELEGATE, {
+        query: { key: 'acme-api' },
+        body: { version: 2, reason: 'Probe the product', hosting: 'external', monitoring: 'contract' },
+      });
+      expect(edit).toMatchObject({ status: 400, body: { code: 'status_product_egress_required' } });
+    });
+
+    it('refuses an already published product, a stale version and a missing key', async () => {
+      await publishedExternal();
+      const again = await call(productPublishRoute, 'POST', DELEGATE, { query: keyQuery, body: { version: 3 } });
+      expect(again).toMatchObject({ status: 400, body: { message: 'The product is already published' } });
+      const stale = await call(productPublishRoute, 'POST', DELEGATE, { query: keyQuery, body: { version: 1 } });
+      expect(stale.status).toBe(409);
+      const staleEgress = await call(productEgressRoute, 'POST', FULL_ADMIN, { query: keyQuery, body: egressBody(1) });
+      expect(staleEgress.status).toBe(409);
+      const staleRetire = await call(productRoute, 'DELETE', DELEGATE, {
+        query: keyQuery,
+        body: { version: 1, reason: 'The product was shut down' },
+      });
+      expect(staleRetire.status).toBe(409);
+      expect((await call(productRoute, 'GET', DELEGATE, { query: { key: 'nope' } })).status).toBe(404);
+    });
+
+    it('refuses published-product writes and egress without a recent step-up, and writes no audit row', async () => {
+      await publishedExternal();
+      h.audit.length = 0;
+      h.stepUp.done = false;
+      const refused = [
+        await call(productEgressRoute, 'POST', FULL_ADMIN, {
+          query: keyQuery,
+          body: { ...egressBody(3), checkUrl: 'https://docs.example.com/status' },
+        }),
+        await call(productRoute, 'PATCH', DELEGATE, {
+          query: keyQuery,
+          body: { version: 3, reason: 'Clearer public name', name: 'Acme documentation' },
+        }),
+        await call(productRoute, 'DELETE', DELEGATE, {
+          query: keyQuery,
+          body: { version: 3, reason: 'The product was shut down' },
+        }),
+      ];
+      for (const reply of refused) expect(reply).toMatchObject({ status: 403, body: { code: 'step_up_required' } });
+      expect(h.audit).toHaveLength(0);
+
+      await call(productsRoute, 'POST', DELEGATE, { body: productBody({ key: 'acme-blog', publicSlug: 'acme-blog' }) });
+      h.stepUp.done = true;
+      await call(productEgressRoute, 'POST', FULL_ADMIN, { query: { key: 'acme-blog' }, body: egressBody(1) });
+      h.stepUp.done = false;
+      const publish = await call(productPublishRoute, 'POST', DELEGATE, {
+        query: { key: 'acme-blog' },
+        body: { version: 2 },
+      });
+      expect(publish).toMatchObject({ status: 403, body: { code: 'step_up_required' } });
+      const clear = await call(productEgressRoute, 'DELETE', FULL_ADMIN, {
+        query: { key: 'acme-blog' },
+        body: { version: 2, reason: 'Remove it' },
+      });
+      expect(clear).toMatchObject({ status: 403, body: { code: 'step_up_required' } });
+    });
+
+    it('answers 409 to a duplicate key or public slug on create and refuses blocked text', async () => {
+      await call(productsRoute, 'POST', DELEGATE, { body: productBody() });
+      const sameKey = await call(productsRoute, 'POST', DELEGATE, { body: productBody({ publicSlug: 'other-slug' }) });
+      expect(sameKey.status).toBe(409);
+      const sameSlug = await call(productsRoute, 'POST', DELEGATE, { body: productBody({ key: 'acme-blog' }) });
+      expect(sameSlug.status).toBe(409);
+
+      const blocked = 'Affecting {component} today.';
+      const named = await call(productsRoute, 'POST', DELEGATE, {
+        body: productBody({ key: 'acme-api', publicSlug: 'acme-api', name: blocked }),
+      });
+      expect(named).toMatchObject({ status: 400, body: { code: 'status_text_invalid' } });
+      const siteNamed = await call(productsRoute, 'POST', DELEGATE, {
+        body: productBody({
+          key: 'acme-api',
+          publicSlug: 'acme-api',
+          sites: [{ key: 'main', publicSlug: 'main', name: blocked, url: 'https://docs.example.com', order: 0 }],
+        }),
+      });
+      expect(siteNamed).toMatchObject({ status: 400, body: { code: 'status_text_invalid' } });
+      for (const patch of [{ name: blocked }, { description: blocked }]) {
+        const reply = await call(productRoute, 'PATCH', DELEGATE, {
+          query: keyQuery,
+          body: { version: 1, reason: 'Clearer public name', ...patch },
+        });
+        expect(reply).toMatchObject({ status: 400, body: { code: 'status_text_invalid' } });
+      }
+    });
+
+    it('refuses credentials and IP addresses in the egress and credentials in product urls', async () => {
+      await call(productsRoute, 'POST', DELEGATE, { body: productBody() });
+      const refuse = async (overrides: Record<string, unknown>) =>
+        await call(productEgressRoute, 'POST', FULL_ADMIN, {
+          query: keyQuery,
+          body: { ...egressBody(1), ...overrides },
+        });
+      const refused = (reply: Reply, text: string) => {
+        expect(reply.status).toBe(400);
+        expect(JSON.stringify(reply.body)).toContain(text);
+      };
+      refused(await refuse({ checkUrl: 'https://admin:s3cret@docs.example.com/health' }), 'user name or password');
+      refused(
+        await refuse({ checkUrl: 'https://169.254.169.254/latest', allowedHosts: ['169.254.169.254'] }),
+        'not an IP address'
+      );
+      refused(await refuse({ allowedHosts: ['docs.example.com', '10.0.0.1'] }), 'not an IP address');
+      refused(await refuse({ checkUrl: 'http://docs.example.com/health' }), 'https address');
+      const site = await call(productsRoute, 'POST', DELEGATE, {
+        body: productBody({
+          key: 'acme-api',
+          publicSlug: 'acme-api',
+          sites: [{ key: 'main', publicSlug: 'main', name: 'Docs', url: 'https://u:p@docs.example.com', order: 0 }],
+        }),
+      });
+      expect(site.status).toBe(400);
+      expect(JSON.stringify(site.body)).toContain('user name or password');
+    });
+
+    it('keeps egress and contact details out of the audit rows as plain text', async () => {
+      await call(productsRoute, 'POST', DELEGATE, { body: productBody() });
+      await call(productEgressRoute, 'POST', FULL_ADMIN, {
+        query: keyQuery,
+        body: { ...egressBody(1), credentialRef: 'docs/probe-token' },
+      });
+      await call(productRoute, 'PATCH', DELEGATE, {
+        query: keyQuery,
+        body: { version: 2, reason: 'New contact', contactEmail: 'new-owner@example.com' },
+      });
+      const text = JSON.stringify(h.audit);
+      for (const secret of ['docs/probe-token', 'docs.example.com/health', 'new-owner@example.com']) {
+        expect(text).not.toContain(secret);
+      }
+    });
+
+    it('links a connected app and shows its open alerts and the last check result in the detail', async () => {
+      await OAuthClientModel.deleteMany({});
+      await SideAppAlertState.deleteMany({});
+      await StatusProbeResult.deleteMany({});
+      const unknown = await call(productsRoute, 'POST', DELEGATE, {
+        body: productBody({ linkedClientId: 'b4m_acme_00000000' }),
+      });
+      expect(unknown).toMatchObject({ status: 400, body: { message: 'Unknown connected app: b4m_acme_00000000' } });
+
+      await OAuthClientModel.collection.insertOne({
+        clientId: 'b4m_acme_1234abcd',
+        clientSecretHash: 'x',
+        name: 'Acme',
+        redirectUris: ['https://docs.example.com/cb'],
+      });
+      const sites = [
+        {
+          key: 'main',
+          publicSlug: 'main',
+          name: 'Docs site',
+          url: 'https://docs.example.com',
+          order: 0,
+          probeKeys: ['acme.contract'],
+        },
+      ];
+      const created = await call(productsRoute, 'POST', DELEGATE, {
+        body: productBody({ linkedClientId: 'b4m_acme_1234abcd', sites }),
+      });
+      expect(created.status).toBe(201);
+      expect(created.body.product.linkedClientId).toBe('b4m_acme_1234abcd');
+
+      const at = new Date('2026-12-04T10:00:00Z');
+      await SideAppAlertState.create([
+        { scope: 'b4m_acme_1234abcd', rule: 'silent', open: true, openedAt: at },
+        { scope: 'b4m_acme_1234abcd', rule: 'failing', openedAt: at, resolvedAt: at },
+        { scope: 'b4m_other_00000000', rule: 'failing', open: true, openedAt: at },
+      ]);
+      await StatusProbeResult.create([
+        {
+          probeKey: 'acme.contract',
+          componentKey: 'x',
+          tier: 'detailed',
+          at,
+          scheduledAt: at,
+          outcome: 'ok',
+          expiresAt: at,
+        },
+        {
+          probeKey: 'acme.contract',
+          componentKey: 'x',
+          tier: 'detailed',
+          at: new Date(at.getTime() + 60_000),
+          scheduledAt: at,
+          outcome: 'fail',
+          statusCode: 503,
+          expiresAt: new Date(Date.now() + 86_400_000),
+        },
+      ]);
+
+      const detail = await call(productRoute, 'GET', SUPPORT, { query: keyQuery });
+      expect(detail.status).toBe(200);
+      expect(detail.body.openAlerts).toEqual([expect.objectContaining({ rule: 'silent' })]);
+      expect(detail.body.lastCheck.results).toEqual([
+        expect.objectContaining({
+          siteKey: 'main',
+          probeKey: 'acme.contract',
+          result: expect.objectContaining({ outcome: 'fail', statusCode: 503 }),
+        }),
+      ]);
+
+      const unlinked = await call(productRoute, 'PATCH', DELEGATE, {
+        query: keyQuery,
+        body: { version: 1, reason: 'The app was replaced', linkedClientId: '' },
+      });
+      expect(unlinked.status).toBe(200);
+      expect(unlinked.body.product.linkedClientId).toBeUndefined();
+      expect((await call(productRoute, 'GET', SUPPORT, { query: keyQuery })).body.openAlerts).toEqual([]);
+    });
+
+    it('keeps product writes from a support reader and reads from an org admin, and refuses API keys', async () => {
+      expect((await call(productsRoute, 'POST', SUPPORT, { body: productBody() })).status).toBe(403);
+      expect((await call(productsRoute, 'GET', ORG_ADMIN)).status).toBe(403);
+      for (const route of [productsRoute, productRoute, productEgressRoute, productPublishRoute]) {
+        expect((await call(route, 'POST', FULL_ADMIN, { query: keyQuery, apiKey: true })).status).toBe(401);
+      }
+      expect(await StatusProduct.countDocuments()).toBe(0);
     });
   });
 });

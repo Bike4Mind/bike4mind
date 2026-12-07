@@ -70,6 +70,11 @@ const EXPECTED: Record<string, Classification> = {
     onBalanceCapExceeded: ["'refuse'", "'refuse'"],
     why: 'admin-granted individual (via grantIndividualAdminSubscription) and team subscriptions',
   },
+  'apps/client/server/admin/creditGrants/selfCreditAdjustment.ts': {
+    balanceCap: ["'enforce'"],
+    onBalanceCapExceeded: ["'refuse'"],
+    why: 'approved admin credit grant over the immediate limit, including a held self-grant',
+  },
   'apps/client/server/subscriptions/grantIndividualAdminSubscription.ts': {
     balanceCap: ["'enforce'"],
     onBalanceCapExceeded: ['params.onBalanceCapExceeded'],

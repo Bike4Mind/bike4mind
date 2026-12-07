@@ -28,7 +28,9 @@
     "test:watch": "vitest",
     "check:curated": "vitest run --config vitest.curated.config.ts",
     "lint": "eslint .",
-    "clean": "rm -rf node_modules out"
+    "clean": "rm -rf node_modules out",
+    "protocol:schema": "tsx scripts/exportHostProtocolSchema.ts",
+    "protocol:schema:check": "tsx scripts/exportHostProtocolSchema.ts --check"
   },
   "dependencies": {
     "@bike4mind/client-auth": "workspace:*",
@@ -78,7 +80,8 @@
     "remark-gfm": "^4.0.1",
     "three": "0.187.0",
     "tree-sitter-bash": "0.25.0",
-    "typescript": "^5.9.3",
+    "tsx": "^4.23.0",
+    "typescript": "^6.0.3",
     "vite": "^8.3.4",
     "vitest": "^4.1.12",
     "web-tree-sitter": "0.25.10",
