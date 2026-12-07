@@ -1654,6 +1654,11 @@ export class ChatService {
 
   private archiveCleanup(sessionId: string): void {
     this.stopLoop(sessionId);
+    // A turn parked on an approval would never end, leaving its parent waiting on an archived child
+    // (spawnWatch); aborting denies the open card and lets the turn settle. A running turn is left to finish.
+    if (this.hasTurnInFlight(sessionId) && this.deps.activity?.runtimeStatusOf(sessionId) === 'needs-action') {
+      this.stop(sessionId);
+    }
     this.wake?.forget(sessionId);
     // Stops polling only; opening the conversation again lists its cards, which resumes them.
     this.deps.videoJobs?.stopSession(sessionId);
@@ -2905,7 +2910,8 @@ export class ChatService {
   private syncTaskDecision(session: ChatSessionSummary | null, scope: string | null): void {
     if (!session || this.deps.store.scopeKey() !== scope) return;
     const status = session.workerTask?.state.status;
-    const decision = pendingDecisionOf(session.workerTask);
+    // An archived session's question waits on no one; unarchiving syncs it again.
+    const decision = session.archived ? null : pendingDecisionOf(session.workerTask);
     const known = this.decisionIndex.get(session.id);
     const parentId = session.origin?.parentSessionId;
     this.setTaskWaiting(
@@ -9190,6 +9196,7 @@ export class ChatService {
       outcome: classifyChildOutcome(child),
       // A device-local child's words never reach a hosted parent; see flushChildReports.
       lastReply: localOnly || !last ? null : lastReplySnippet(last.content),
+      ...(child.archived ? { archived: true as const } : {}),
     });
   }
 
@@ -9304,7 +9311,8 @@ export class ChatService {
     // several turns while its parent is busy lands once, with its latest state.
     // An archived note only adds to a queued report, whose reply and task result it does not carry.
     const queued = (this.childReports.get(parentSessionId) ?? []).filter(
-      entry => !report.childId || report.kind === 'archived' || entry.childId !== report.childId
+      entry =>
+        !report.childId || entry.kind === 'archived' || report.kind === 'archived' || entry.childId !== report.childId
     );
     queued.push(report);
     this.childReports.set(parentSessionId, queued);
@@ -11756,6 +11764,10 @@ type ChildReport = {
   waiting?: ChatChildWaiting;
 };
 
+/** Heads the report of a child turn the user typed, so the parent does not take it for its own agent's run. */
+const ATTENDED_CHILD_TURN_NOTE =
+  '[App notice: the user took this turn in that conversation themselves, not at your request.]';
+
 /**
  * The header of what a finished spawned session tells its parent.
  *
@@ -11765,10 +11777,6 @@ type ChildReport = {
  * finish, because "it stopped after too many tool calls" and "it answered" are very different
  * things to build a next step on.
  */
-/** Heads the report of a child turn the user typed, so the parent does not take it for its own agent's run. */
-const ATTENDED_CHILD_TURN_NOTE =
-  '[App notice: the user took this turn in that conversation themselves, not at your request.]';
-
 function waitingReasonText(reason: 'approval' | 'decision' | 'message' | undefined): string {
   if (reason === 'approval') return 'an approval';
   if (reason === 'decision') return 'a decision on its task';
