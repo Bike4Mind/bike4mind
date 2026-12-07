@@ -29,4 +29,14 @@ describe('search updaters', () => {
     expect(withoutSettings({ tab: 'new', settings: 'research' }).settings).toBeUndefined();
     expect(withoutSettings({ tab: 'new', settings: 'research' }).tab).toBe('new');
   });
+
+  it('closing the sheet removes only settings', () => {
+    expect(withoutSettings({ tab: 'knows', settings: 'spend' })).toEqual({ tab: 'knows', settings: undefined });
+  });
+
+  it('Review proposals (close, then switch tab, in one tick) lands on Decisions with the sheet closed', () => {
+    const afterClose = withoutSettings({ tab: 'new', settings: 'research' });
+    const final = withTab(afterClose, 'decisions');
+    expect(final).toEqual({ tab: 'decisions', settings: undefined });
+  });
 });

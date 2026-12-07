@@ -597,7 +597,7 @@ describe('DataLakeLakePicker - open page', () => {
 
   beforeEach(() => navigate.mockClear());
 
-  it('opens the lake page on the settings sheet for a managed lake, without toggling the row', () => {
+  it('opens the lake page itself for a managed lake, without the settings sheet or toggling the row', () => {
     const onChange = vi.fn();
     renderPicker({ lakes, onChange });
     openMenu();
@@ -607,7 +607,7 @@ describe('DataLakeLakePicker - open page', () => {
     expect(navigate).toHaveBeenCalledWith({
       to: '/lakes/$lakeId',
       params: { lakeId: 'a' },
-      search: { settings: 'settings' },
+      search: undefined,
     });
     expect(onChange).not.toHaveBeenCalled();
   });

@@ -69,7 +69,9 @@ vi.mock('./LakeSettingsSheet', () => ({
           />
         )}
       </div>
-    ) : null,
+    ) : (
+      <div data-testid="lake-page-settings-sheet-closed" />
+    ),
 }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -411,6 +413,15 @@ describe('LakePage', () => {
 
     await user.click(screen.getByTestId('lake-page-settings-sheet-close-btn'));
     expect(onSettingsClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands a reader no lake for the sheet even when ?settings= is set', async () => {
+    lakeResponse = () => ({ ...LAKE, viewer: readerViewer });
+    renderPage('knows', 'lake1', 'research');
+
+    expect(await screen.findByTestId('lake-page-settings-sheet-closed')).toBeInTheDocument();
+    await screen.findByTestId('lake-page-title');
+    expect(screen.queryByTestId('lake-page-settings-sheet')).toBeNull();
   });
 
   it('opens the sheet on Settings from the page button when no deep link is set', async () => {

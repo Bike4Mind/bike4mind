@@ -266,7 +266,7 @@ export default function DataLakeLakePicker({
   onConfigureLake,
   onOpen,
 }: DataLakeLakePickerProps) {
-  const openLakePage = useConfigureLake(onConfigureLake);
+  const openLakePage = useConfigureLake(onConfigureLake, { openSettings: false });
   const { copy } = useDataLakeSurface();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
