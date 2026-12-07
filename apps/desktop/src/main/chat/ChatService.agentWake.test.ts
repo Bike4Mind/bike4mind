@@ -523,6 +523,23 @@ describe('ChatService waking an Orchestrate parent', () => {
       expect(await archivedNotes(parent.id)).toHaveLength(1);
     });
 
+    it('leaves a plain chat parked on an approval running when it is archived', async () => {
+      const activity = new SessionActivity(() => {});
+      service.dispose();
+      service = build({ activity });
+      const created = await service.createCodeSession({ directory: project, branch: '', workspace: false });
+      if (!created.ok) throw new Error(created.error);
+      const stop = vi.spyOn(service, 'stop');
+      await service.send(created.session.id, 'plain');
+      const stream = await nthStreamOf('plain', 1);
+      stream.write(frame({ type: 'content', text: 'about to run a command' }));
+      activity.approvalRequested(created.session.id);
+
+      await service.setSessionArchived(created.session.id, true);
+
+      expect(stop).not.toHaveBeenCalled();
+    });
+
     it('still reports an archive when reading the pull request fails', async () => {
       const warn = vi.fn();
       service.dispose();

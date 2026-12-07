@@ -1655,8 +1655,9 @@ export class ChatService {
   private archiveCleanup(sessionId: string): void {
     this.stopLoop(sessionId);
     // A turn parked on an approval would never end, leaving its parent waiting on an archived child
-    // (spawnWatch); aborting denies the open card and lets the turn settle. A running turn is left to finish.
-    if (this.hasTurnInFlight(sessionId) && this.deps.activity?.runtimeStatusOf(sessionId) === 'needs-action') {
+    // (spawnWatch); aborting denies the open card and lets the turn settle. A running turn is left to
+    // finish, and so is any session no parent waits on: it stays parked, ready to approve on unarchive.
+    if (this.spawnWatch.has(sessionId) && this.hasTurnInFlight(sessionId) && this.deps.activity?.runtimeStatusOf(sessionId) === 'needs-action') {
       this.stop(sessionId);
     }
     this.wake?.forget(sessionId);
