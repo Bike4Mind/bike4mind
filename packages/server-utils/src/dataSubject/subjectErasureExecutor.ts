@@ -65,6 +65,27 @@ function positional(segments: readonly string[], arrays: readonly number[], last
     .join('.');
 }
 
+/** The models whose deletion runs an account-only step (a personal lake purge, a file family delete). */
+const ACCOUNT_ONLY_DELETES = ['DataLake', 'FabFile'] as const;
+
+/**
+ * Throws, before anything is read or written, when `registry` could have an accountless `subject`
+ * reach an account-only step: a deletion of an ACCOUNT_ONLY_DELETES model by an email reference.
+ */
+export function assertErasableWithoutAccount(subject: DataSubject, registry: DataHolderRegistry): void {
+  if (subject.userId) return;
+  for (const model of ACCOUNT_ONLY_DELETES) {
+    const holder = registry[model];
+    if (holder?.kind !== 'holder') continue;
+    const reference = holder.references.find(
+      ({ matchBy, action, scope }) => matchBy === 'email' && action === 'deleteDocument' && scope !== 'personal'
+    );
+    if (reference) {
+      throw new Error(`Subject erasure cannot delete ${model} by ${reference.path} for a person without an account`);
+    }
+  }
+}
+
 export class SubjectErasureExecutor {
   private readonly matcher: SubjectMatcher;
   private personalWorkspaces: Promise<ReadonlySet<string>> | undefined;
@@ -77,6 +98,7 @@ export class SubjectErasureExecutor {
     private readonly registry: DataHolderRegistry = DATA_HOLDER_REGISTRY,
     private readonly session?: mongoose.ClientSession
   ) {
+    assertErasableWithoutAccount(subject, registry);
     this.matcher = new SubjectMatcher(subject, session);
     this.parents = new Set(parentKeyPaths(registry).keys());
   }
@@ -100,7 +122,11 @@ export class SubjectErasureExecutor {
     for (const entry of entries) {
       if (skipped.has(String(entry.document._id))) continue;
       if (entry.outcome === 'deleted' && model === 'DataLake') {
-        const deleted = await purgePersonalLakeById(this.subject.userId, String(entry.document._id), this.assertLease);
+        const deleted = await purgePersonalLakeById(
+          this.accountId('delete a personal lake'),
+          String(entry.document._id),
+          this.assertLease
+        );
         if (!deleted) {
           ordinary.push({
             ...entry,
@@ -149,8 +175,8 @@ export class SubjectErasureExecutor {
       if (clauses.length) {
         await lakes.updateMany({ $or: clauses }, { $currentDate: { updatedAt: true } }, { session });
       }
-      if ((await findOrganizationFileIds([FabFile.hydrate(file)], this.subject.userId)).has(String(file._id)))
-        return false;
+      const owner = this.accountId('delete a file');
+      if ((await findOrganizationFileIds([FabFile.hydrate(file)], owner)).has(String(file._id))) return false;
       await this.assertLease();
       const chunks = this.registry.FabFileChunk;
       if (chunks?.kind === 'viaParent' && chunks.parent === 'FabFile') {
@@ -180,7 +206,7 @@ export class SubjectErasureExecutor {
 
   private async skippedIds(model: string): Promise<ReadonlySet<string>> {
     const ids = new Set<string>();
-    if (this.registry[model]?.kind === 'subject') ids.add(this.subject.userId);
+    if (this.registry[model]?.kind === 'subject' && this.subject.userId) ids.add(this.subject.userId);
     if (model === PERSONAL_WORKSPACE_MODEL) {
       for (const id of await this.workspaceIds()) ids.add(id);
     }
@@ -188,10 +214,16 @@ export class SubjectErasureExecutor {
   }
 
   private workspaceIds(): Promise<ReadonlySet<string>> {
-    this.personalWorkspaces ??= findPersonalOrganizationIds(this.subject.userId, this.session).then(
-      found => new Set(found)
-    );
+    const { userId } = this.subject;
+    if (!userId) return Promise.resolve(new Set());
+    this.personalWorkspaces ??= findPersonalOrganizationIds(userId, this.session).then(found => new Set(found));
     return this.personalWorkspaces;
+  }
+
+  /** Account-only erasure steps are unreachable without an account (no personal match): fail loudly if not. */
+  private accountId(step: string): string {
+    if (!this.subject.userId) throw new Error(`Subject erasure cannot ${step} for a person without an account`);
+    return this.subject.userId;
   }
 
   private operationsFor(
@@ -208,7 +240,7 @@ export class SubjectErasureExecutor {
         const clause = referenceFilter(reference, values);
         // A personal row moved into an organization since the read is no longer the person's to delete.
         if (reference.scope !== 'personal') return [clause];
-        const personal = personalFilter(this.subject.userId, workspaces, reference.path);
+        const personal = personalFilter(this.accountId('re-check a personal match'), workspaces, reference.path);
         // A file joins an organization lake by tag (isOrganizationFile), so a retag since the read voids it.
         if (model === 'FabFile') return [{ $and: [clause, personal, { tags: document.tags ?? null }] }];
         return [{ $and: [clause, personal] }];

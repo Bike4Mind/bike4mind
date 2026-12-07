@@ -33,6 +33,7 @@ import { addCreditsWithLedgerRow } from '../creditService/addCredits';
 import { subtractCreditsWithLedgerRow } from '../creditService/subtractCredits';
 import { MODERATION_POLICY } from './moderationPolicy';
 import { entersBlockedState } from './accountState';
+import { withPreviousEmail } from './verifyEmailChange';
 import { endRealtimeConnections } from '../authSessionService/endRealtimeConnections';
 import { Logger } from '@bike4mind/observability';
 
@@ -267,10 +268,15 @@ export async function adminUpdateUser(
     creditDelta > 0 && (await db.creditTransactions.findUnreversedPurchase(params.id, CreditHolderType.User)) !== null;
   // Reinstating clears the reason, so a later suspension without one cannot resurface a stale category.
   const suspensionParams = params.isBanned === false ? { suspensionReasonCategory: null } : {};
+  const emailHistoryParams =
+    params.email !== undefined && params.email !== user.email
+      ? { previousEmails: withPreviousEmail(user.previousEmails, user.email, params.email) }
+      : {};
   const builtParams = {
     ...baseParams,
     ...storageParams,
     ...suspensionParams,
+    ...emailHistoryParams,
     ...(restoresPurchaseStamp ? { lastCreditsPurchasedAt: new Date() } : {}),
   };
   const builtUser = applyBaseUserUpdates(user, builtParams);

@@ -54,6 +54,8 @@ describe('hasUserFilters', () => {
   ])('is true for %j', params => expect(hasUserFilters(params)).toBe(true));
 
   it('is false for no filters', () => expect(hasUserFilters({ filters: {} })).toBe(false));
+
+  it('is false for a spaces-only search', () => expect(hasUserFilters({ search: '   ' })).toBe(false));
 });
 
 describe('locked filter helpers', () => {
