@@ -92,6 +92,8 @@ export interface OrchestratorViewProps {
   inSceneDecisions?: boolean;
   /** Bumped when the "N need you" pill asks the in-scene requests to come forward. */
   needsYouFocusRequest?: number;
+  /** Done agents draw no last-line bubble. */
+  hideDoneBubbles?: boolean;
 }
 
 /** The parent conversation's front door in the scene: one thread, reached from the bar as well as the composer. */
@@ -196,6 +198,7 @@ export interface OrchestratorStageProps {
   /** Showing the parent conversation takes precedence over an agent peek. */
   conversationRequest?: number;
   presenter?: StagePresenter;
+  hideDoneBubbles?: StagePresenter;
   /**
    * Fill window (useFillWindow.ts): the shell hides everything around the stage, and the header slims to
    * the view name, the counts and Exit. Without it the header offers no Fill window button.
@@ -253,6 +256,7 @@ export function OrchestratorStage({
   focus,
   conversationRequest,
   presenter,
+  hideDoneBubbles,
   paneSessions,
   fillWindow,
   composer,
@@ -491,6 +495,7 @@ export function OrchestratorStage({
     restoreAction,
     inSceneDecisions,
     needsYouFocusRequest,
+    hideDoneBubbles: hideDoneBubbles?.on,
   };
 
   // A pane pinned to another session draws that session's roster; the stage's selection, drawer, finale and
@@ -608,6 +613,7 @@ export function OrchestratorStage({
               ambient={ambient && { on: ambient.on, onToggle: ambient.onToggle }}
               focus={focus}
               presenter={presenter}
+              hideDoneBubbles={hideDoneBubbles}
               hideComposer={composer && { on: composer.hide, onToggle: composer.onToggleHide }}
               miniWindow={miniWindow}
               paneSessions={paneSessions && { activeId: rootId, sessions: paneSessions.sessions, presenting }}

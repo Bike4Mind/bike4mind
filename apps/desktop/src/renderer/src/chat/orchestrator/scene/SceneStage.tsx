@@ -413,6 +413,7 @@ function Sprite({
   selected,
   visited,
   cheering,
+  hideDoneBubble,
   onSelect,
   onOpenPr,
 }: {
@@ -440,13 +441,14 @@ function Sprite({
   /** The host is checking on this agent but, under reduced motion, does not walk over. */
   visited: boolean;
   cheering: boolean;
+  hideDoneBubble: boolean;
   onSelect(id: string): void;
   onOpenPr?(id: string): void;
 }) {
   const [start] = useState(walkFrom);
   const entered = useAfterFirstPaint(!start);
   const at = entered || !start ? point : start;
-  const bubble = bubbleText(agent, needsYou);
+  const bubble = hideDoneBubble && agent.state === 'done' ? undefined : bubbleText(agent, needsYou);
   const displayName = persona?.label ?? agent.title;
   const viaSuffix = via ? ` \u00B7 via ${via}` : '';
   const fullName = `${withPersona(persona, agent.title)}${viaSuffix}`;
@@ -753,6 +755,7 @@ export function SceneStage({
   answerFromBubble = true,
   inSceneDecisions = false,
   needsYouFocusRequest,
+  hideDoneBubbles = false,
 }: SceneStageProps) {
   const scene = useSkinnedScene(definition);
   const { map, cast, states, copy, ambience, look } = scene;
@@ -1012,6 +1015,7 @@ export function SceneStage({
             selected={agent.id === selectedId}
             visited={reducedMotion && agent.id === visit}
             cheering={celebrating}
+            hideDoneBubble={hideDoneBubbles}
             onSelect={selectSprite}
             onOpenPr={onOpenPr}
           />

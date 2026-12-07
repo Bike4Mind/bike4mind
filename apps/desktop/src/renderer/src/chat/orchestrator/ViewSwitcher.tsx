@@ -276,6 +276,7 @@ export function ViewSwitcher({
   ambient,
   focus,
   presenter,
+  hideDoneBubbles,
   hideComposer,
   miniWindow,
   paneSessions,
@@ -288,6 +289,8 @@ export function ViewSwitcher({
   focus?: Toggle;
   /** Presenter mode (presenter.ts), on top of whichever view is chosen; Reset leaves it as it is. */
   presenter?: Toggle;
+  /** Done agents' last-line bubbles kept off the scene; install-wide, on by default. */
+  hideDoneBubbles?: Toggle;
   /** Agent View's composer kept out of the way until asked for (button, / or Mod+Shift+M); install-wide, off by default. */
   hideComposer?: Toggle;
   /** The always-on-top Orchestrate mini window (orchestrateMini.ts); absent without the desktop bridge. */
@@ -448,6 +451,19 @@ export function ViewSwitcher({
                 {presenter.on && <CheckIcon />}
               </MenuItem>
             </>
+          )}
+          {hideDoneBubbles && (
+            <MenuItem
+              role="menuitemcheckbox"
+              aria-checked={hideDoneBubbles.on}
+              onClick={() => hideDoneBubbles.onToggle(!hideDoneBubbles.on)}
+              data-testid="orchestrator-hide-done-bubbles-toggle"
+            >
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography level="body-sm">Hide chat bubbles for done agents</Typography>
+              </Box>
+              {hideDoneBubbles.on && <CheckIcon />}
+            </MenuItem>
           )}
           {hideComposer && (
             <>
