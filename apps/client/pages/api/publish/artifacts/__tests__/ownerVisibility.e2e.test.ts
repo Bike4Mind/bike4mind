@@ -19,15 +19,10 @@ vi.mock('@server/middlewares/baseApi', () => ({
     },
   }),
 }));
-vi.mock('@server/services/publish', async () => {
-  const visibility = await import('@server/services/publish/buildListFilter');
-  const query = await import('@server/services/publish/buildListQuery');
-  const owners = await import('@server/services/publish/loadLiveOwner');
-  return {
-    ...visibility,
-    ...query,
-    excludeNonLiveOwners: route.ownerGate.mockImplementation(owners.excludeNonLiveOwners),
-  };
+// listPublishedPages imports the owner gate from its own module, not the publish barrel.
+vi.mock('@server/services/publish/loadLiveOwner', async importOriginal => {
+  const owners = await importOriginal<typeof import('@server/services/publish/loadLiveOwner')>();
+  return { ...owners, excludeNonLiveOwners: route.ownerGate.mockImplementation(owners.excludeNonLiveOwners) };
 });
 vi.mock('@server/services/publish/thumbnailUrl', () => ({ signOwnerThumbnailUrl: vi.fn() }));
 
