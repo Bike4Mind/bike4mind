@@ -147,7 +147,8 @@ const ProjectCreateModal = ({ label, testId = 'new-project-btn' }: { label?: str
                 display="flex"
                 flexDirection="column"
                 gap="30px"
-                sx={{ minHeight: 0, overflowY: 'auto' }}
+                // Padding offset by a negative margin keeps the add buttons' outset focus ring inside the scroll clip.
+                sx={{ minHeight: 0, overflowY: 'auto', p: '4px', m: '-4px' }}
               >
                 <FormControl required className="create-project-name-control">
                   <FormLabel className="create-project-name-label">Project Name</FormLabel>
