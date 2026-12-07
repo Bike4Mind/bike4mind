@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   readFileSync,
   rmSync,
   statSync,
@@ -967,6 +968,31 @@ describe('pruning Node runtimes', () => {
     placeOldRuntime();
     const daemon = spawn(process.execPath, [join(hostDirectory(), 'versions', '1.0.0', 'b4m-host.cjs'), 'daemon'], {
       argv0: join(runtimeDirectory(), OLD_RUNTIME, 'bin', 'node'),
+      stdio: 'ignore',
+    });
+    try {
+      const pid = daemon.pid ?? 0;
+      writeFileSync(join(hostDirectory(), 'host.lock'), JSON.stringify({ pid, version: '1.0.0', startedAt: 0 }));
+
+      await target.pruneVersions('test-host', '1.0.0', await target.probe('test-host'));
+
+      expect(runtimeEntries()).toEqual([OLD_RUNTIME, PINNED].sort());
+    } finally {
+      daemon.kill();
+    }
+  });
+
+  it('keeps the runtime a live daemon runs on through a symlinked home', async () => {
+    const realHome = join(root, 'real-home');
+    mkdirSync(realHome);
+    const linkedHome = join(root, 'linked-home');
+    symlinkSync(realHome, linkedHome);
+    home = linkedHome;
+    const target = installer();
+    await installFresh(target, artifact('1.0.0'));
+    placeOldRuntime();
+    const daemon = spawn(process.execPath, [join(hostDirectory(), 'versions', '1.0.0', 'b4m-host.cjs'), 'daemon'], {
+      argv0: join(realpathSync(realHome), '.b4m', 'host', 'runtime', OLD_RUNTIME, 'bin', 'node'),
       stdio: 'ignore',
     });
     try {
