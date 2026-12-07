@@ -210,18 +210,9 @@ const OWNER_OR_ADMIN = new Map<string, string>([
   ],
   ['organizations/[id]/invoices.ts', 'manageBilling holder manages the org; verifyOrgPermission lets an admin through'],
   [
-    'organizations/[id]/member-credit-budget.ts',
-    'isAdmin only passed to toSafeOrganization; org authority checked in service',
-  ],
-  [
-    'organizations/[id]/members/[userId]/credit-budget.ts',
-    'isAdmin only passed to toSafeOrganization; org authority checked in service',
-  ],
-  [
     'organizations/[id]/model-policy.ts',
     'managePolicies holder manages the org; verifyOrgPermission lets an admin through',
   ],
-  ['organizations/[id]/mfa-policy.ts', 'isAdmin only passed to toSafeOrganization for response shaping'],
   ['organizations/[id]/pendingUsers.ts', 'isAdmin only widens projection of returned users'],
   [
     'organizations/[id]/storage-usage.ts',
@@ -305,7 +296,6 @@ const OWNER_OR_ADMIN = new Map<string, string>([
   ['users/[id]/ingested-emails.ts', 'self-or-admin: users act on own data, admin override'],
   ['users/[id]/moderation-appeal.ts', 'self-or-admin: users appeal their own account, admin override'],
   ['users/[id]/organization.ts', 'self-or-admin: users act on own data, admin override'],
-  ['users/[id]/organizations/index.ts', 'isAdmin only passed to toSafeOrganizations for response shaping'],
   ['users/[id]/projects.ts', 'self-or-admin: users act on own data, admin override'],
   ['users/[id]/slack-settings.ts', 'self-or-admin: users act on own data, admin override'],
   ['users/[id]/upload-photo.ts', 'self-or-admin: users act on own data, admin override'],
