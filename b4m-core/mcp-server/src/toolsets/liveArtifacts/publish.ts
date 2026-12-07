@@ -368,6 +368,10 @@ export const publishLiveArtifact = defineTool({
         return fail('Pass exactly one of files, edits, staged_upload_id or artifact_id.');
       }
       if (args.edits && !args.page) return fail('edits change an existing page: pass it as page.');
+      // publishArtifact takes no tier or scope_id, so they would be dropped silently.
+      if (args.artifact_id && (args.tier !== undefined || args.scope_id !== undefined)) {
+        return fail('An artifact page is always made under you: drop tier and scope_id.');
+      }
 
       const detail = args.page ? await getDetail(ctx, await resolvePublicId(ctx, args.page)) : null;
 

@@ -342,6 +342,13 @@ describe('publish_live_artifact: staged upload and artifact', () => {
     expect(dep.call.mock.calls.find(([op]) => op === 'updatePublishedPage')![1]!.body).toEqual({ title: 'Renamed' });
   });
 
+  it('refuses tier and scope_id with artifact_id before any call', async () => {
+    const dep = fakeDeployment();
+    const res = await publish(dep, { artifact_id: '65b000000000000000000002', tier: 'project' });
+    expect(textOf(res)).toMatch(/drop tier and scope_id/);
+    expect(dep.call).not.toHaveBeenCalled();
+  });
+
   it('points at page when the artifact already has one', async () => {
     const dep = fakeDeployment();
     dep.overrides.publishArtifact = () => ({ status: 409, headers: {}, json: { error: 'Already published' } });
