@@ -44,3 +44,29 @@ export function formatElapsed(ms: number): string {
   const ss = String(seconds).padStart(2, '0');
   return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
 }
+
+export interface ComposerFrame {
+  borderColor: string;
+  boxShadow: string;
+}
+
+// Constants, so a store selector returning one keeps a stable reference.
+const LISTENING_FRAME: ComposerFrame = {
+  borderColor: 'oklch(0.6 0.14 248 / 0.7)',
+  boxShadow: '0 0 0 4px oklch(0.6 0.14 248 / 0.14)',
+};
+const SPEAKING_FRAME: ComposerFrame = {
+  borderColor: 'oklch(0.7 0.11 192 / 0.6)',
+  boxShadow: '0 0 0 4px oklch(0.7 0.11 192 / 0.12)',
+};
+const RECONNECTING_FRAME: ComposerFrame = { borderColor: 'oklch(0.8 0.14 75 / 0.45)', boxShadow: 'none' };
+const DROPPED_FRAME: ComposerFrame = { borderColor: 'rgba(248, 113, 113, 0.4)', boxShadow: 'none' };
+
+/** Tints the whole composer frame for the call state; null keeps the default frame. */
+export function getComposerFrame(kind: CallBarKind | null, liveState: LiveState): ComposerFrame | null {
+  if (kind === 'live' && liveState === 'listening') return LISTENING_FRAME;
+  if (kind === 'live' && liveState === 'speaking') return SPEAKING_FRAME;
+  if (kind === 'reconnecting') return RECONNECTING_FRAME;
+  if (kind === 'dropped') return DROPPED_FRAME;
+  return null;
+}

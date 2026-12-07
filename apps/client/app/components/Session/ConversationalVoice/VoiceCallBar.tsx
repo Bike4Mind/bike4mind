@@ -87,13 +87,6 @@ function getLabelColor(kind: CallBarKind, liveState: LiveState): string | undefi
   }
 }
 
-function getRing(kind: CallBarKind, liveState: LiveState): string {
-  if (kind !== 'live') return 'none';
-  if (liveState === 'listening') return '0 0 0 4px oklch(0.74 0.14 248 / 0.14)';
-  if (liveState === 'speaking') return '0 0 0 4px oklch(0.8 0.12 192 / 0.12)';
-  return 'none';
-}
-
 export function VoiceCallBar({
   kind,
   liveState,
@@ -156,8 +149,6 @@ export function VoiceCallBar({
         alignItems: 'center',
         gap: 1,
         minWidth: 0,
-        borderRadius: 'lg',
-        boxShadow: getRing(kind, liveState),
       }}
     >
       {modelName ? (
@@ -215,7 +206,7 @@ export function VoiceCallBar({
             aria-label="Dismiss"
             variant="outlined"
             color="neutral"
-            sx={{ width: 36, height: 36 }}
+            sx={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
             onClick={onDismiss}
           >
             <Close />
@@ -230,7 +221,7 @@ export function VoiceCallBar({
             variant={isMuted ? 'soft' : 'outlined'}
             color={isMuted ? 'danger' : 'neutral'}
             disabled={kind === 'connecting'}
-            sx={{ width: 36, height: 36 }}
+            sx={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
             onClick={onToggleMute}
           >
             {isMuted ? <MicOff /> : <Mic />}
@@ -241,7 +232,7 @@ export function VoiceCallBar({
               aria-label="Send into the call"
               variant="solid"
               color="primary"
-              sx={{ width: 36, height: 36 }}
+              sx={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
               onClick={onSend}
             >
               <ArrowUpward />
@@ -254,7 +245,7 @@ export function VoiceCallBar({
               }
               variant="solid"
               color="danger"
-              sx={{ width: 36, height: 36 }}
+              sx={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
               onClick={() => {
                 if (!(kind === 'live' && rearming)) onEnd();
               }}
