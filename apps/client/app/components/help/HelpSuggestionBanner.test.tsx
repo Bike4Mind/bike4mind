@@ -47,6 +47,14 @@ describe('HelpSuggestionBanner', () => {
     expect(useDismissedHelpSuggestions.getState().dismissedPaths).toEqual([]);
   });
 
+  it('stays hidden while a walk from before a reload is still being picked up', () => {
+    act(() => useTutorialPicker.getState().setHostState({ walkResuming: true }));
+    render(<HelpSuggestionBanner />, { wrapper: TestWrapper });
+    expect(screen.queryByTestId('help-suggestion-banner')).toBeNull();
+    act(() => useTutorialPicker.getState().setHostState({ walkResuming: false }));
+    expect(screen.getByTestId('help-suggestion-banner')).toBeInTheDocument();
+  });
+
   it('temporarily hides help for a dirty, blocked or pending save bar without dismissing the route', () => {
     const view = (count: number, pending = false) => (
       <StrictMode>

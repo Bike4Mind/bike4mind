@@ -54,7 +54,7 @@ function CoreTutorialHostInner() {
 
   useEffect(() => {
     setHostState({ hostMounted: true });
-    return () => setHostState({ hostMounted: false, walkOnScreen: false, walkPrompt: null });
+    return () => setHostState({ hostMounted: false, walkOnScreen: false, walkResuming: false, walkPrompt: null });
   }, [setHostState]);
 
   // A track an entry point asked for continues where the user stands in it.
@@ -134,7 +134,23 @@ function CoreTutorialHostInner() {
       return;
     }
     if (fromTabWalk) writeTabWalk(null);
-  }, [currentSessionId, offNotebook, tabWalk, active, modulesQuery.isSuccess, progressQuery.data, modules, store]);
+    setHostState({ walkResuming: false });
+  }, [
+    currentSessionId,
+    offNotebook,
+    tabWalk,
+    active,
+    modulesQuery.isSuccess,
+    progressQuery.data,
+    modules,
+    store,
+    setHostState,
+  ]);
+
+  // The lists failing leaves nothing to pick up, so the hold on first-run surfaces ends.
+  useEffect(() => {
+    if (modulesQuery.isError || progressQuery.isError) setHostState({ walkResuming: false });
+  }, [modulesQuery.isError, progressQuery.isError, setHostState]);
 
   // A tutorial switched off while it ran leaves nothing to walk.
   useEffect(() => {
@@ -157,7 +173,8 @@ function CoreTutorialHostInner() {
   const step = script?.steps.find(s => s.id === active?.stepId);
   const walkPrompt = step?.type === 'prompt' ? (step.prompt ?? null) : null;
   useEffect(
-    () => setHostState({ walkOnScreen: onTutorialSession, walkPrompt }),
+    () =>
+      setHostState({ walkOnScreen: onTutorialSession, walkPrompt, ...(onTutorialSession && { walkResuming: false }) }),
     [onTutorialSession, walkPrompt, setHostState]
   );
 
