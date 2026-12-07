@@ -45,6 +45,7 @@ import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDe
 import './businessMetricAlerts';
 import './sideAppHealthAlerts';
 import './statusPage';
+import './statusBreakGlassOperators';
 import './imageModerationReviewSweep';
 import './adminMorningBrief';
 import './organizationRetention';

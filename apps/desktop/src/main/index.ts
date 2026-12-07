@@ -13,6 +13,7 @@ import macAppIcon from '../../build/icon-mac.png?asset';
 import { registerAccount } from './account';
 import { registerAppMenu } from './appMenu';
 import { currentVersion, currentVersionBasis } from './appVersion';
+import { BUILD_CHANNEL } from './buildChannel';
 import { onAuthStateChanged, registerAuth } from './auth';
 import { pickAttachmentFiles, registerChat, shrinkImage } from './chat';
 import { LOCAL_HOST_ID } from './host/ConnectionManager';
@@ -74,6 +75,10 @@ function buildAppInfo(): AppInfo {
     nodeVersion: process.versions.node,
     chromeVersion: process.versions.chrome,
     homeDirectory: app.getPath('home'),
+    buildChannel: BUILD_CHANNEL,
+    platform: process.platform,
+    arch: process.arch,
+    osVersion: process.getSystemVersion(),
     ...(versionBasis ? { versionBasis } : {}),
   };
 }
