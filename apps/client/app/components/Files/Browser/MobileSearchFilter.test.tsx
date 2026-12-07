@@ -20,6 +20,15 @@ const baseProps = {
   onSortChange: vi.fn(),
 };
 
+describe('MobileSearchFilter layout', () => {
+  it('gives the search input a full-width row so the controls wrap below it', () => {
+    render(<MobileSearchFilter {...baseProps} onFileFilterChange={vi.fn()} />, { wrapper: Wrapper });
+    const input = screen.getByTestId('mobile-file-search-input');
+    expect(getComputedStyle(input).flexBasis).toBe('100%');
+    expect(getComputedStyle(input.parentElement as HTMLElement).flexWrap).toBe('wrap');
+  });
+});
+
 describe('MobileSearchFilter generated toggle', () => {
   it('turns the filter on when clicked while inactive', () => {
     const onGeneratedChange = vi.fn();

@@ -123,6 +123,7 @@ vi.mock('@bike4mind/utils', async original => ({
 vi.mock('@bike4mind/services', async () => ({
   ...(await import('../../../../b4m-core/services/src/billing/platformAccounting')),
   ...(await import('../../../../b4m-core/services/src/billing/platformCompletionMeter')),
+  ...(await import('../../../../b4m-core/services/src/billing/auditedProviderRoute')),
   apiKeyService: {
     getEffectiveLLMApiKeys: async () => h.keys,
     sharedAdminKeyProviders: () => h.federated,
@@ -222,9 +223,9 @@ describe('image prompt durable platform metering', () => {
     expect(h.factory.mock.calls[0][0]).toMatchObject({ anthropic: 'test-platform-anthropic-key' });
   });
 
-  it('uses one preflight lookup and no custom recovery scan for a fresh intent', async () => {
+  it('admits a fresh intent by point lookups alone, with no recovery scan', async () => {
     expect(await run()).toEqual(answer);
-    expect(h.getCalls).toBe(1);
+    expect(h.getCalls).toBe(2);
     expect(h.recoveryCalls).toBe(0);
   });
 

@@ -35,6 +35,7 @@ enum Tokens {
     static let borderSolid = BrandTheme.borderSolid
     static let composerPlaceholder = BrandTheme.composerPlaceholder
     static let sendButton = BrandTheme.sendButton
+    static let sendButtonGlyph = BrandTheme.sendButtonGlyph
     static let codeSurface = BrandTheme.codeSurface
     static let codeFrame = BrandTheme.codeFrame
     static let sidebar = BrandTheme.sidebar

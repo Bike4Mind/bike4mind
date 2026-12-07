@@ -68,10 +68,12 @@ describe('preview sleep wiring', () => {
   });
 
   it('gives the web Lambda grants and targets only on preview, scoped to the own targets', () => {
-    const web = source.slice(source.indexOf('export const previewSleepForWeb'));
+    const exported = source.slice(source.indexOf('export const previewSleepForWeb'));
+    const web = exported.slice(0, exported.indexOf('export const previewSleepTargetsLink'));
     expect(web).toMatch(/^export const previewSleepForWeb = previewSleepEnabled\n\s*\?/);
-    expect(web.trimEnd()).toMatch(/: \{ environment: \{\}, permissions: \[\] \};$/);
+    expect(web.trimEnd()).toMatch(/: \{ environment: \{\}, targetsJson: '', permissions: \[\] \};$/);
     expect(web.slice(0, web.indexOf(': { environment: {}'))).toContain("NEXT_PUBLIC_PREVIEW_SLEEP_ENABLED: 'true',");
+    expect(exported).toContain("new sst.Linkable('previewSleepTargets', {");
     const register = web.slice(web.indexOf("'application-autoscaling:RegisterScalableTarget'"));
     expect(register.slice(0, register.indexOf('\n          },'))).toContain(
       'resources: targets.map(({ target }) => target.arn)'
@@ -87,6 +89,7 @@ describe('preview sleep wiring', () => {
     const webTs = readInfra('web.ts');
     expect(webTs).toContain('...previewSleepForWeb.permissions,');
     expect(webTs).toContain('...previewSleepForWeb.environment,');
+    expect(webTs).toMatch(/link: \[[^\]]*\n\s+previewSleepTargetsLink,/);
   });
 
   it('stands down on any stage the no-tasks alarms watch', () => {

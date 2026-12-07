@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const h = vi.hoisted(() => ({
   getEffectiveLLMApiKeys: vi.fn(),
+  platformKeySources: undefined as { openai: boolean; anthropic: boolean } | undefined,
   settings: vi.fn(async () => ({})),
   pinModel: vi.fn(async () => {}),
   completeCall: vi.fn(async () => '{"ok":true}'),
@@ -15,7 +16,7 @@ vi.mock('@bike4mind/services', async original => ({
   ...(await original<typeof import('@bike4mind/services')>()),
   apiKeyService: {
     getEffectiveLLMApiKeys: h.getEffectiveLLMApiKeys,
-    sharedAdminKeyProviders: () => undefined,
+    sharedAdminKeyProviders: () => h.platformKeySources,
     userKeyProviders: () => new Set(),
   },
 }));
@@ -663,6 +664,10 @@ describe('createReleaseNotesCompleter', () => {
     h.getEffectiveLLMApiKeys.mockResolvedValue({ openai: 'k' });
     h.getLlmByModel.mockReturnValue(llm);
     h.settings.mockResolvedValue({});
+    h.platformKeySources = undefined;
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
   it('preserves the unavailable-model fallback and hands the semantic phase to accounting', async () => {
     h.getAvailableModels.mockResolvedValue([model(DEFAULT_RELEASE_NOTES_MODEL)]);
@@ -680,6 +685,83 @@ describe('createReleaseNotesCompleter', () => {
       'triage.primary.0'
     );
     expect(h.pinModel).toHaveBeenCalledWith(modelId);
+  });
+  it.each([
+    { id: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK, backend: 'bedrock' },
+    { id: ChatModels.GEMINI_2_5_FLASH, backend: 'gemini' },
+    { id: ChatModels.GPT4o_MINI, backend: 'openai', adapterFamily: 'anthropic-messages' },
+    { id: ChatModels.CLAUDE_4_5_HAIKU, backend: 'anthropic', adapterFamily: 'openai-chat' },
+  ])(
+    'uses the eligible default for an available unsupported configured model: $backend $adapterFamily',
+    async configured => {
+      const fallback = model(DEFAULT_RELEASE_NOTES_MODEL);
+      h.getAvailableModels.mockResolvedValue([configured, fallback]);
+      const { complete, modelId } = await createReleaseNotesCompleter(
+        { modelId: configured.id },
+        logger as never,
+        run as never
+      );
+      expect(modelId).toBe(fallback.id);
+      expect(logger.warn).toHaveBeenCalled();
+      expect(h.getLlmByModel).toHaveBeenCalledOnce();
+      expect(h.getLlmByModel.mock.calls[0][1].modelInfo).toBe(fallback);
+      expect(h.pinModel).toHaveBeenCalledOnce();
+      expect(h.pinModel).toHaveBeenCalledWith(fallback.id);
+      await complete('hi', 'triage.primary.0');
+      expect(h.completeCall.mock.calls[0][1]).toBe(fallback);
+      expect(h.completeCall).toHaveBeenCalledWith(llm, fallback, 'hi', 'triage.primary.0');
+    }
+  );
+  it.each([
+    { id: ChatModels.GPT4o_MINI, backend: 'openai' },
+    { id: ChatModels.GPT4o_MINI, backend: 'openai', adapterFamily: 'openai-chat' },
+    { id: ChatModels.GPT4o_MINI, backend: 'openai', adapterFamily: 'openai-responses' },
+    { id: ChatModels.CLAUDE_4_5_HAIKU, backend: 'anthropic' },
+    { id: ChatModels.CLAUDE_4_5_HAIKU, backend: 'anthropic', adapterFamily: 'anthropic-messages' },
+  ])('keeps an eligible configured model: $backend $adapterFamily', async configured => {
+    h.getAvailableModels.mockResolvedValue([configured, model(DEFAULT_RELEASE_NOTES_MODEL)]);
+    const { modelId } = await createReleaseNotesCompleter({ modelId: configured.id }, logger as never, run as never);
+    expect(modelId).toBe(configured.id);
+    expect(h.getLlmByModel.mock.calls[0][1].modelInfo).toBe(configured);
+    expect(h.pinModel).toHaveBeenCalledWith(configured.id);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+  it('falls back from a federated configured provider to an eligible direct default', async () => {
+    vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    h.platformKeySources = { openai: false, anthropic: true };
+    h.settings.mockResolvedValue({ anthropicCredentialMode: 'federated' });
+    h.getEffectiveLLMApiKeys.mockResolvedValue({ openai: 'test-openai-key', anthropic: 'test-anthropic-key' });
+    const configured = { id: ChatModels.CLAUDE_4_5_HAIKU, backend: 'anthropic', adapterFamily: 'anthropic-messages' };
+    const fallback = model(DEFAULT_RELEASE_NOTES_MODEL);
+    h.getAvailableModels.mockResolvedValue([configured, fallback]);
+    const { modelId } = await createReleaseNotesCompleter({ modelId: configured.id }, logger as never, run as never);
+    expect(modelId).toBe(fallback.id);
+    expect(h.getLlmByModel.mock.calls[0][1].modelInfo).toBe(fallback);
+    expect(h.pinModel).toHaveBeenCalledWith(fallback.id);
+    expect(logger.warn).toHaveBeenCalled();
+  });
+  it.each([{ backend: 'gemini' }, { backend: 'openai', adapterFamily: 'anthropic-messages' }])(
+    'does not instantiate or pin an ineligible default: $backend $adapterFamily',
+    async transport => {
+      h.getAvailableModels.mockResolvedValue([{ ...model(DEFAULT_RELEASE_NOTES_MODEL), ...transport }]);
+      await expect(
+        createReleaseNotesCompleter({ modelId: 'unknown' }, logger as never, run as never)
+      ).rejects.toMatchObject({ reason: 'unsupported_provider' });
+      expect(h.getLlmByModel).not.toHaveBeenCalled();
+      expect(h.pinModel).not.toHaveBeenCalled();
+      expect(h.completeCall).not.toHaveBeenCalled();
+    }
+  );
+  it('does not dispatch through a federated default', async () => {
+    vi.stubEnv('B4M_PROVIDER_AUTH', 'federated');
+    h.platformKeySources = { openai: true, anthropic: false };
+    h.settings.mockResolvedValue({ openaiCredentialMode: 'federated' });
+    h.getAvailableModels.mockResolvedValue([model(DEFAULT_RELEASE_NOTES_MODEL)]);
+    await expect(
+      createReleaseNotesCompleter({ modelId: 'unknown' }, logger as never, run as never)
+    ).rejects.toMatchObject({ reason: 'unsupported_provider' });
+    expect(h.getLlmByModel).not.toHaveBeenCalled();
+    expect(h.pinModel).not.toHaveBeenCalled();
   });
   it('follows a stored model to its successor', async () => {
     h.resolveDeprecatedModelId.mockImplementationOnce(() => ChatModels.GPT6_LUNA);

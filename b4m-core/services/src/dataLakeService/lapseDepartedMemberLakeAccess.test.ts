@@ -36,6 +36,10 @@ const harness = (opts: {
   const listByPrincipal = vi.fn().mockResolvedValue(opts.held ?? []);
   const listActiveByLakes = vi.fn().mockResolvedValue(opts.activeOnCreated ?? []);
   const upsertGrant = vi.fn().mockImplementation(async (input: unknown) => input);
+  const findPendingFor = vi
+    .fn()
+    .mockImplementation(async (_lakeId: string, userId: string) => ({ id: `offer-${userId}` }));
+  const resolve = vi.fn().mockImplementation(async (id: string) => ({ id }));
   const record = vi.fn().mockResolvedValue(undefined);
   // Resolves a document by default: `update` is a findOneAndUpdate, and a `null` here means the
   // lake vanished - a case one test below asserts on deliberately.
@@ -46,6 +50,7 @@ const harness = (opts: {
     db: {
       dataLakes: { findByOrganizationId, update, touchIfStable },
       dataLakeAccessGrants: { listByPrincipal, listActiveByLakes, upsertGrant },
+      grantOffers: { findPendingFor, resolve },
       lakeConfigChangeEvents: { record },
     },
     logger: { warn },
@@ -55,6 +60,7 @@ const harness = (opts: {
     listByPrincipal,
     listActiveByLakes,
     upsertGrant,
+    resolve,
     record,
     update,
     touchIfStable,
@@ -199,6 +205,13 @@ describe('lapseDepartedMemberLakeAccess - phase 2, a lake the member created', (
       grantedByUserId: TRIGGER.userId,
       expiresAt: null,
     });
+  });
+
+  it("cancels the successor owner's pending grant offer", async () => {
+    const h = harness({ lakes: [lake('lakeA', DEPARTED)], held: [] });
+
+    await run(h);
+    expect(h.resolve).toHaveBeenCalledWith(`offer-${BILLING_OWNER}`, 'cancelled');
   });
 
   it('succeeds even when the creator held NO grant at all', async () => {

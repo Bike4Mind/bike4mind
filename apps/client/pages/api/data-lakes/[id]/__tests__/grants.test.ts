@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({
   grantLakeAccess: vi.fn(),
   revokeLakeAccess: vi.fn(),
   toAccessContext: vi.fn(async () => ({ userId: 'u1', isAdmin: false, administeredOrgIds: [] })),
+  sendOfferEmail: vi.fn(async () => undefined),
   inTransaction: [] as string[],
 }));
 
@@ -46,7 +47,9 @@ vi.mock('@bike4mind/database', () => ({
     findAll: vi.fn().mockResolvedValue([]),
   },
   dataLakeAccessGrantRepository: {},
-  userRepository: {},
+  userRepository: { findById: vi.fn(async (id: string) => ({ id, email: `${id}@example.com` })) },
+  organizationRepository: {},
+  dataLakeGrantOfferRepository: {},
 }));
 // Modules that import these from the subpath have to see the same mocks as the root importers.
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => {
@@ -62,6 +65,7 @@ vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => 
   };
 });
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: h.toAccessContext }));
+vi.mock('@server/utils/dataLakeGrantOfferNotifier', () => ({ sendLakeGrantOfferEmail: h.sendOfferEmail }));
 
 import handler from '../grants';
 
@@ -112,6 +116,25 @@ describe('/api/data-lakes/[id]/grants', () => {
       })
     );
     expect(json).toHaveBeenCalledWith({ data: { principalType: 'user', principalId: 'u2', role: 'reader' } });
+  });
+
+  it('emails the recipient after commit when the grant became an offer, and not otherwise', async () => {
+    const body = { principalType: 'user', principalEmail: 'a@b.co', role: 'reader' };
+    await call({ method: 'POST', query: { id: 'lake1' }, body }, makeRes().res);
+    expect(h.sendOfferEmail).not.toHaveBeenCalled();
+
+    const expiresAt = new Date('2027-01-01T00:00:00Z');
+    h.grantLakeAccess.mockResolvedValueOnce({
+      principalType: 'user',
+      principalId: 'u2',
+      role: 'reader',
+      pendingOffer: { id: 'offer1', expiresAt },
+    });
+    await call({ method: 'POST', query: { id: 'lake1' }, body, user: { id: 'u1', name: 'Olive' } }, makeRes().res);
+    expect(h.sendOfferEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'offered', toUserId: 'u2', role: 'reader', expiresAt, counterpartName: 'Olive' }),
+      expect.anything()
+    );
   });
 
   it('coerces an expiry and accepts an email-named principal', async () => {

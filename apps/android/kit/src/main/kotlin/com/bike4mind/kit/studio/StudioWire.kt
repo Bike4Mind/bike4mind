@@ -25,12 +25,13 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 /**
- * Hand-written client for Studio's public v1 routes: the image, video and music model lists and jobs. Twin of apps/ios
- * B4MKit/Studio/StudioWire.swift, except that images list from `GET /api/v1/image-models` (which also prices them).
- * Keep in sync with b4m-core/common/src/schemas/imageModels.ts, imageJobs.ts, videoGenerations.ts and
- * musicGenerations.ts; the request bodies there are strict, so only declared keys are sent.
+ * Hand-written client for Studio's public v1 routes: the image, video and music model lists and jobs, and Scenes.
+ * Twin of apps/ios B4MKit/Studio/StudioWire.swift, except that images list from `GET /api/v1/image-models` (which
+ * also prices them). Keep in sync with b4m-core/common/src/schemas/imageModels.ts, imageJobs.ts, videoGenerations.ts,
+ * musicGenerations.ts and sceneCompositions.ts; the request bodies there are strict, so only declared keys are sent.
  */
 class StudioWire(private val environment: ServerEnvironment, private val http: HttpClient) : StudioApi {
     override suspend fun models(kind: GenerationKind): List<GenerationModel> = when (kind) {
@@ -38,6 +39,7 @@ class StudioWire(private val environment: ServerEnvironment, private val http: H
             .models
             .filter { it.deprecationDate == null && it.modes?.generate?.takesPromptAlone == true }
             .map { GenerationModel(it.id, it.displayName ?: it.id, it.capabilities) }
+        GenerationKind.SCENE -> emptyList()
         GenerationKind.VIDEO, GenerationKind.MUSIC -> {
             val path = if (kind == GenerationKind.VIDEO) VIDEO_MODELS_PATH else MUSIC_MODELS_PATH
             decode(http.get(environment.baseUrl + path), WireJobModels.serializer())
@@ -78,6 +80,16 @@ class StudioWire(private val environment: ServerEnvironment, private val http: H
         return GenerationHandle(GenerationKind.IMAGE, job.id, request.summaryPrompt, startedAt, request.modelId)
     }
 
+    override suspend fun composeScene(request: SceneRequest, startedAt: Long): GenerationHandle {
+        val response = http.post(environment.baseUrl + jobsPath(GenerationKind.SCENE)) {
+            contentType(ContentType.Application.Json)
+            setBody(sceneBody(request).toString())
+        }
+        // A missing or unscanned input is a 404 with `input_file_not_found` and a message worth showing.
+        if (!response.status.isSuccess()) throw refusal(response, REFUSAL_STATUSES + 404)
+        return GenerationHandle(GenerationKind.SCENE, decode(response, WireJob.serializer()).id, request.label, startedAt)
+    }
+
     override suspend fun status(handle: GenerationHandle): GenerationStatus {
         val response = http.get("${environment.baseUrl}${jobsPath(handle.kind)}/${safeId(handle.id)}")
         return decode(response, WireJob.serializer()).status
@@ -88,9 +100,9 @@ class StudioWire(private val environment: ServerEnvironment, private val http: H
         if (!response.status.isSuccess()) throw refusal(response)
     }
 
-    private suspend fun refusal(response: HttpResponse): Exception {
+    private suspend fun refusal(response: HttpResponse, readsEnvelope: Set<Int> = REFUSAL_STATUSES): Exception {
         val status = response.status.value
-        if (status !in REFUSAL_STATUSES) return ApiException(status)
+        if (status !in readsEnvelope) return ApiException(status)
         val envelope = runCatching { B4MClientJson.decodeFromString(WireErrorEnvelope.serializer(), response.bodyAsText()) }.getOrNull()
         return StudioRequestException(status, envelope?.errorCode, envelope?.error)
     }
@@ -120,6 +132,7 @@ class StudioWire(private val environment: ServerEnvironment, private val http: H
             GenerationKind.IMAGE -> "/api/v1/image-jobs"
             GenerationKind.VIDEO -> "/api/v1/video-generations"
             GenerationKind.MUSIC -> "/api/v1/music-generations"
+            GenerationKind.SCENE -> "/api/v1/scene-compositions"
         }
 
         private fun safeId(id: String): String = if (Route.isValidId(id)) id else throw ApiException(404)
@@ -165,6 +178,7 @@ class StudioWire(private val environment: ServerEnvironment, private val http: H
                     if (instrumental) put("instrumental", true)
                     params[ParamKey.LYRICS]?.text?.takeIf { !instrumental && it.isNotEmpty() }?.let { put("lyrics", it) }
                 }
+                GenerationKind.SCENE -> throw IllegalArgumentException("A Scene is composed from files, not a prompt")
             }
             put("organization_id", JsonNull)
         }
@@ -189,6 +203,22 @@ class StudioWire(private val environment: ServerEnvironment, private val http: H
                 }
             }
             put("organization_id", JsonNull)
+        }
+
+        /**
+         * A Scene (`CreateSceneCompositionBodySchema` in b4m-core/common/src/schemas/sceneCompositions.ts). Composing
+         * is free, so there is no `organization_id`; unset fades and an unset cover or title are left out.
+         */
+        fun sceneBody(request: SceneRequest): JsonObject = buildJsonObject {
+            put("video_file_id", request.videoFileId)
+            put("audio_file_id", request.audioFileId)
+            putJsonObject("audio") {
+                put("fit", request.fit.wire)
+                request.fadeInSeconds?.let { put("fade_in_seconds", it) }
+                request.fadeOutSeconds?.let { put("fade_out_seconds", it) }
+            }
+            request.coverFileId?.let { put("cover_file_id", it) }
+            request.title?.let { put("title", it) }
         }
 
         /**

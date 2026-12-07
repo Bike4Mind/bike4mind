@@ -15,7 +15,12 @@ export function expiresAfterTtl(field: string, days: number): RetentionPeriod {
 // 10 years covers the longest common statutory bookkeeping periods, so one period serves every jurisdiction.
 export const FINANCIAL_RECORD = {
   reason: 'Financial record kept for accounting and tax obligations (GDPR Art. 17(3)(b))',
-  retention: { expiresBy: 'policy', years: 10, from: 'the end of the financial year the record belongs to' },
+  retention: {
+    expiresBy: 'policy',
+    years: 10,
+    from: 'the end of the financial year the record belongs to',
+    countsFrom: 'financialYearEnd',
+  },
 } as const satisfies RetentionBasis;
 
 export const PAYMENT_DISPUTE = {
@@ -30,6 +35,7 @@ const ACCOUNTABILITY_RETENTION = {
   expiresBy: 'policy',
   years: 7,
   from: 'the date of the action recorded',
+  countsFrom: 'recordDate',
 } as const satisfies RetentionPeriod;
 
 export const AUDIT_LOG = {

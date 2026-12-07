@@ -88,6 +88,8 @@ export interface DataLakeResearchPanelProps {
   modelsLoading?: boolean;
   /** The "no model chosen" option's label, naming what the run falls back to. */
   defaultModelLabel?: string;
+  /** The judge a blank model resolves to: the ResearchJudgeDefaultModel admin setting. */
+  defaultModelId?: string;
   isCreating?: boolean;
   /** The config a save, delete or start is in flight for, so only its own row shows busy. */
   savingConfigId?: string | null;
@@ -508,10 +510,11 @@ const applyPreset = (
   draft: ConfigDraft,
   id: ResearchPresetId,
   offered: ReadonlyMap<string, string>,
-  modelsLoading: boolean
+  modelsLoading: boolean,
+  defaultModelId: string
 ): ConfigDraft => {
   // Re-picking the preset already in effect must not rewrite "1" as "1.00" and read as an unsaved edit.
-  if (matchingPreset(draft, offered, modelsLoading) === id) return draft;
+  if (matchingPreset(draft, offered, modelsLoading, defaultModelId) === id) return draft;
   const preset = RESEARCH_PRESETS[id];
   return {
     ...draft,
@@ -529,15 +532,16 @@ const applyPreset = (
 const matchingPreset = (
   draft: ConfigDraft,
   offered: ReadonlyMap<string, string>,
-  modelsLoading: boolean
+  modelsLoading: boolean,
+  defaultModelId: string
 ): ResearchPresetId | null => {
   const input = draftToInput(draft);
-  const judge = input.model || RESEARCH_RELEVANCE_MODEL_DEFAULT;
+  const judge = input.model || defaultModelId;
   return (
     RESEARCH_PRESET_IDS.find(id => {
       const preset = RESEARCH_PRESETS[id];
       return (
-        judge === (presetDraftModel(preset, offered, modelsLoading) || RESEARCH_RELEVANCE_MODEL_DEFAULT) &&
+        judge === (presetDraftModel(preset, offered, modelsLoading) || defaultModelId) &&
         input.maxResults === preset.maxResults &&
         input.maxProposals === preset.maxProposals &&
         input.costCeilingMicroUsd === preset.costCeilingMicroUsd
@@ -852,6 +856,7 @@ export function DataLakeResearchPanel({
   modelOptions,
   modelsLoading = false,
   defaultModelLabel = 'Default',
+  defaultModelId = RESEARCH_RELEVANCE_MODEL_DEFAULT,
   isCreating,
   savingConfigId,
   deletingConfigId,
@@ -970,7 +975,7 @@ export function DataLakeResearchPanel({
     setDraftBaseline(loaded);
     setAdvancedOpen(
       options.forceAdvanced === true ||
-        matchingPreset(loaded, modelLabelById, modelsLoading) === null ||
+        matchingPreset(loaded, modelLabelById, modelsLoading, defaultModelId) === null ||
         hasNonPresetLeverSet(loaded)
     );
     setEditingId(config.id);
@@ -1040,7 +1045,7 @@ export function DataLakeResearchPanel({
   // A saved model this picker no longer lists (retired, disabled, filtered) must still render as
   // selected, or the Select shows blank and a save silently keeps a model nobody can see.
   const orphanModelId = draft.model && !modelLabelById.has(draft.model) ? draft.model : null;
-  const activePreset = matchingPreset(draft, modelLabelById, modelsLoading);
+  const activePreset = matchingPreset(draft, modelLabelById, modelsLoading, defaultModelId);
   // An error in the advanced section must never be folded out of sight.
   const hasAdvancedErrors = Object.keys(errors).some(
     key => key !== 'feedUrl' && key !== 'unlistedSources' && key !== 'maxAutoAdmits'
@@ -1455,7 +1460,7 @@ export function DataLakeResearchPanel({
                   value={activePreset}
                   onChange={(_e, value) => {
                     if (!value) return;
-                    setDraft(prev => applyPreset(prev, value, modelLabelById, modelsLoading));
+                    setDraft(prev => applyPreset(prev, value, modelLabelById, modelsLoading, defaultModelId));
                   }}
                   data-testid="datalake-research-preset-picker"
                 >
@@ -1545,10 +1550,8 @@ export function DataLakeResearchPanel({
                       <ModalClose data-testid="datalake-research-model-close" />
                       <Box sx={{ overflowY: 'auto', height: '100%', p: 3 }}>
                         <ModelSelection
-                          model={(draft.model || RESEARCH_RELEVANCE_MODEL_DEFAULT) as ModelName}
-                          setModel={id =>
-                            setField('model')(!draft.model && id === RESEARCH_RELEVANCE_MODEL_DEFAULT ? '' : id)
-                          }
+                          model={(draft.model || defaultModelId) as ModelName}
+                          setModel={id => setField('model')(!draft.model && id === defaultModelId ? '' : id)}
                           hideManageModels
                           onSelectionComplete={() => setModelPickerOpen(false)}
                           imageModel={false}

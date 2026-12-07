@@ -7,6 +7,7 @@ import {
   PlatformCompletionAccountingError,
   isPlatformCompletionAccountingError,
   createPlatformProviderCallId,
+  platformPersistenceReserveMs,
   type PlatformCompletionAccountingContext,
 } from '@bike4mind/services';
 
@@ -75,7 +76,7 @@ export async function recoverImagePromptAccounting(
   }
   if (!existing || (existing.state !== 'dispatched' && existing.state !== 'usage_known')) return existing;
   try {
-    if (Date.now() >= context.deadlineAt - IMAGE_PROMPT_PERSISTENCE_RESERVE_MS)
+    if (Date.now() >= context.deadlineAt - platformPersistenceReserveMs(context))
       throw new PlatformCompletionAccountingError('recovery_deadline', providerCallId);
     const recovered = await context.accounting.recover({
       now: new Date(),

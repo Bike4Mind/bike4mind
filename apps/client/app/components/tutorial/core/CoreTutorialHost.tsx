@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from '@tanstack/react-router';
-import { toast } from 'sonner';
 import { walkIsCurrent, type TutorialRunModule } from '@bike4mind/common';
 import { useSessions } from '@client/app/contexts/SessionsContext';
 import { useGetSessionQuests } from '@client/app/hooks/data/sessions';
@@ -10,7 +9,7 @@ import { useTutorialProgress, useTutorialRunModules } from '@client/app/hooks/tu
 import { useTutorialAutoRouteOff } from '../agentMode';
 import { notify } from '../notify';
 import { CORE_TUTORIALS_API_BASE, TutorialHostProvider } from '../TutorialHostContext';
-import { LANDED_EARLIER_NOTICE, OFF_NOTICE, TutorialRunner } from '../TutorialRunner';
+import { LANDED_EARLIER_NOTICE, LANDED_EARLIER_TOAST, OFF_NOTICE, TutorialRunner } from '../TutorialRunner';
 import { tutorialModulesKey, tutorialProgressKey } from '../tutorialKeys';
 import type { TutorialQuest } from '../types';
 import { useTutorialStore, useTutorialStoreApi } from '../useTutorialStore';
@@ -131,7 +130,7 @@ function CoreTutorialHostInner() {
         revision: tutorial.revision,
         settledQuestIds: entry.settledQuestIds,
       });
-      if (picked.earlier) toast(LANDED_EARLIER_NOTICE);
+      if (picked.earlier) notify(LANDED_EARLIER_NOTICE, LANDED_EARLIER_TOAST);
       return;
     }
     if (fromTabWalk) writeTabWalk(null);

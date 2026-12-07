@@ -68,7 +68,7 @@ const serwist = new Serwist({
 // responding, so the browser performs its native fetch and the worker location keeps its
 // fragment. Registered BEFORE `serwist.addEventListeners()` so it runs first.
 //
-// The Turnstile origin takes the same exit (see bypassesServiceWorker).
+// The Turnstile, analytics and ad-pixel origins take the same exit (see bypassesServiceWorker).
 self.addEventListener('fetch', (event: FetchEvent) => {
   const dest = event.request.destination;
   if (dest === 'worker' || dest === 'sharedworker' || bypassesServiceWorker(new URL(event.request.url))) {

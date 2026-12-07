@@ -3,6 +3,7 @@ import { PENDING_FREE_CREDITS_TAG } from '@bike4mind/common';
 import {
   isAwaitingEmailVerification,
   isBrandNewAccount,
+  isSignupGrantBudgetPaused,
   resendVerificationErrorMessage,
   shouldShowVerificationNag,
   signupReviewHold,
@@ -138,6 +139,27 @@ describe('signupReviewHold', () => {
     expect(signupReviewHold({ emailVerified: false, tags: [PENDING_FREE_CREDITS_TAG] })).toBeNull();
     expect(signupReviewHold({ emailVerified: true, tags: [] })).toBeNull();
     expect(signupReviewHold(null)).toBeNull();
+  });
+});
+
+describe('isSignupGrantBudgetPaused', () => {
+  it('is true while the budget pause holds a grant that has not started releasing', () => {
+    expect(isSignupGrantBudgetPaused({ signupGrantHeldReason: 'budget_exhausted' })).toBe(true);
+    expect(
+      isSignupGrantBudgetPaused({ signupGrantHeldReason: 'budget_exhausted', signupGrant: { stage: 'pending_email' } })
+    ).toBe(true);
+  });
+
+  it('is false once the grant has released credits, since a zero balance is then spent', () => {
+    expect(
+      isSignupGrantBudgetPaused({ signupGrantHeldReason: 'budget_exhausted', signupGrant: { stage: 'active' } })
+    ).toBe(false);
+  });
+
+  it('is false for other held reasons, a spent account, or no user', () => {
+    expect(isSignupGrantBudgetPaused({ signupGrantHeldReason: 'risk_review' })).toBe(false);
+    expect(isSignupGrantBudgetPaused({ signupGrantHeldReason: null })).toBe(false);
+    expect(isSignupGrantBudgetPaused(null)).toBe(false);
   });
 });
 

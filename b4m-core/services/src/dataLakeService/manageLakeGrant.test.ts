@@ -27,6 +27,9 @@ const makeAdapters = (
     usersByEmail?: { id: string }[];
     removed?: boolean;
     stampError?: Error;
+    /** The recipient's org memberships; defaults to the lake's org, so grants land instantly. */
+    recipientOrgIds?: string[];
+    pendingOffer?: { id: string } | null;
   } = {}
 ) => {
   const matchingUsers =
@@ -34,6 +37,9 @@ const makeAdapters = (
   const upsertGrant = vi.fn(async (input: never) => grantRow(input));
   const removeGrant = vi.fn(async () => over.removed !== false);
   const record = vi.fn(async () => undefined);
+  const createOffer = vi.fn(async (input: Record<string, unknown>) => ({ id: 'offer1', ...input }));
+  const findPendingOffer = vi.fn(async () => over.pendingOffer ?? null);
+  const resolveOffer = vi.fn(async () => null);
   const updateLake = vi.fn(async () => {
     if (over.stampError) throw over.stampError;
     return lake();
@@ -43,6 +49,9 @@ const makeAdapters = (
     removeGrant,
     record,
     updateLake,
+    createOffer,
+    findPendingOffer,
+    resolveOffer,
     // The resolved (lake, grants) pair the API route reads from its access gate and hands to the
     // door, spread into each call below so the real argument order stays visible at the call site.
     lakeArgs: [
@@ -59,6 +68,13 @@ const makeAdapters = (
         users: { findAllByEmailsOrUsernames: vi.fn(async () => matchingUsers) },
         lakeConfigChangeEvents: { record },
         dataLakes: { update: updateLake },
+        organizations: { findMembershipOrgIds: vi.fn(async () => over.recipientOrgIds ?? ['org1']) },
+        grantOffers: {
+          create: createOffer,
+          findPendingFor: findPendingOffer,
+          expirePendingFor: vi.fn(async () => 0),
+          resolve: resolveOffer,
+        },
       },
     } as never,
   };
@@ -455,6 +471,100 @@ describe('grantLakeAccess', () => {
   });
 });
 
+describe('grantLakeAccess - recipients outside the lake organization', () => {
+  it('sends an offer instead of writing a grant, stamps the lake, and records no audit row', async () => {
+    const { adapters, lakeArgs, upsertGrant, record, createOffer, updateLake } = makeAdapters({
+      recipientOrgIds: ['otherOrg'],
+    });
+    const result = await grantLakeAccess(
+      owner,
+      ...lakeArgs,
+      { principalType: 'user', principalEmail: 'u1@b.c', role: 'curator' },
+      adapters
+    );
+    expect(upsertGrant).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+    // The stamp is what serializes the offer against a concurrent revoke of the actor.
+    expect(updateLake).toHaveBeenCalledWith(expect.objectContaining({ id: 'lake1', lastUpdatedByUserId: 'creator' }));
+    expect(createOffer).toHaveBeenCalledWith(
+      expect.objectContaining({ recipientUserId: 'u1', role: 'curator', offeredByUserId: 'creator', status: 'pending' })
+    );
+    expect(result.pendingOffer?.id).toBe('offer1');
+  });
+
+  it('offers on a personal lake too, which has no organization to be inside', async () => {
+    const { adapters, lakeArgs, upsertGrant, createOffer } = makeAdapters({
+      lakeDoc: lake({ organizationId: undefined }),
+    });
+    await grantLakeAccess(
+      owner,
+      ...lakeArgs,
+      { principalType: 'user', principalEmail: 'u1@b.c', role: 'reader' },
+      adapters
+    );
+    expect(upsertGrant).not.toHaveBeenCalled();
+    expect(createOffer).toHaveBeenCalled();
+  });
+
+  it('applies a downgrade of an existing cross-org grant at once: it confers nothing new', async () => {
+    const { adapters, lakeArgs, upsertGrant, createOffer } = makeAdapters({
+      recipientOrgIds: [],
+      existing: grantRow({ principalId: 'u1', role: 'curator' }),
+    });
+    await grantLakeAccess(
+      owner,
+      ...lakeArgs,
+      { principalType: 'user', principalEmail: 'u1@b.c', role: 'reader' },
+      adapters
+    );
+    expect(createOffer).not.toHaveBeenCalled();
+    expect(upsertGrant).toHaveBeenCalled();
+  });
+
+  it('offers an upgrade of an existing cross-org reader to curator', async () => {
+    const { adapters, lakeArgs, upsertGrant, createOffer } = makeAdapters({
+      recipientOrgIds: [],
+      existing: grantRow({ principalId: 'u1', role: 'reader' }),
+    });
+    await grantLakeAccess(
+      owner,
+      ...lakeArgs,
+      { principalType: 'user', principalEmail: 'u1@b.c', role: 'curator' },
+      adapters
+    );
+    expect(upsertGrant).not.toHaveBeenCalled();
+    expect(createOffer).toHaveBeenCalled();
+  });
+
+  it('closes a pending offer to the same user when a direct grant lands', async () => {
+    const { adapters, lakeArgs, upsertGrant, resolveOffer } = makeAdapters({ pendingOffer: { id: 'stale' } });
+    await grantLakeAccess(
+      owner,
+      ...lakeArgs,
+      { principalType: 'user', principalEmail: 'u1@b.c', role: 'curator' },
+      adapters
+    );
+    expect(resolveOffer).toHaveBeenCalledWith('stale', 'cancelled');
+    expect(upsertGrant).toHaveBeenCalled();
+  });
+
+  it('applies a self-grant at once and marks it acknowledged', async () => {
+    const { adapters, lakeArgs, upsertGrant, createOffer } = makeAdapters({
+      userByEmail: { id: 'creator' },
+      recipientOrgIds: [],
+      lakeDoc: lake({ createdByUserId: 'someoneElse' }),
+    });
+    await grantLakeAccess(
+      { userId: 'creator', isAdmin: true },
+      ...lakeArgs,
+      { principalType: 'user', principalEmail: 'me@b.c', role: 'reader' },
+      adapters
+    );
+    expect(createOffer).not.toHaveBeenCalled();
+    expect(upsertGrant).toHaveBeenCalledWith(expect.objectContaining({ recipientAcknowledgedAt: expect.any(Date) }));
+  });
+});
+
 describe('revokeLakeAccess', () => {
   it('refuses a plain reader before any write', async () => {
     const { adapters, lakeArgs, removeGrant } = makeAdapters({
@@ -479,6 +589,22 @@ describe('revokeLakeAccess', () => {
       revokeLakeAccess(owner, ...lakeArgs, { principalType: 'user', principalId: 'u1' }, adapters)
     ).rejects.toThrow(/transfer ownership/i);
     expect(removeGrant).not.toHaveBeenCalled();
+  });
+
+  it('closes a pending offer to the revoked user, so it cannot be accepted afterwards', async () => {
+    const { adapters, lakeArgs, resolveOffer } = makeAdapters({
+      existing: grantRow({ principalId: 'u1', role: 'reader' }),
+      pendingOffer: { id: 'pending1' },
+    });
+    await revokeLakeAccess(owner, ...lakeArgs, { principalType: 'user', principalId: 'u1' }, adapters);
+    expect(resolveOffer).toHaveBeenCalledWith('pending1', 'cancelled');
+  });
+
+  it('closes a pending offer even when the user holds no grant yet', async () => {
+    const { adapters, lakeArgs, resolveOffer } = makeAdapters({ pendingOffer: { id: 'pending1' } });
+    const result = await revokeLakeAccess(owner, ...lakeArgs, { principalType: 'user', principalId: 'u1' }, adapters);
+    expect(result).toEqual({ revoked: false });
+    expect(resolveOffer).toHaveBeenCalledWith('pending1', 'cancelled');
   });
 
   it('revokes a reader and records one audit row', async () => {

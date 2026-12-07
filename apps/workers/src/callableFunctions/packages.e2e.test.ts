@@ -129,10 +129,25 @@ labels = KMeans(n_clusters=2, n_init=1, random_state=0).fit(np.array([[0.0], [0.
 return "slope %.3f, %d clusters" % (slope, len(set(labels.tolist())))`,
     detail: /^slope 2\.000, 2 clusters$/,
   },
+  {
+    name: 'pyerfa',
+    imports: 'import erfa',
+    use: 'return "cal2jd %r" % (tuple(float(part) for part in erfa.cal2jd(2026, 12, 5)),)',
+    detail: /^cal2jd \(2400000\.5, 61379\.0\)$/,
+  },
+  {
+    // Vincenty's inverse on WGS84 gives 45.188040229, -134.803232678 and 156899.568291 m for these points.
+    name: 'pyproj',
+    imports: 'import pyproj',
+    use: `
+forward, back, metres = pyproj.Geod(ellps="WGS84").inv(0, 0, 1, 1)
+return "inv %.6f %.6f %.3f" % (forward, back, metres)`,
+    detail: /^inv 45\.188040 -134\.803233 156899\.568$/,
+  },
 ];
 
 describe.skipIf(!PYODIDE_DIR)(
-  `the five baked packages under the lockdown (set ${PYODIDE_DIR_ENV} to a Pyodide directory holding their wheels)`,
+  `the baked packages under the lockdown (set ${PYODIDE_DIR_ENV} to a Pyodide directory holding their wheels)`,
   () => {
     const runner = createInProcessCallableFunctionRunner({ childPath: CHILD, pyodideDir: PYODIDE_DIR ?? '' });
     const check = (imports: string, use: string) =>
@@ -155,10 +170,10 @@ describe.skipIf(!PYODIDE_DIR)(
       }, 120_000);
     }
 
-    it('starts with all five loaded inside the start budget', async () => {
+    it('starts with all of them loaded inside the start budget', async () => {
       const imports = CASES.map(pkg => pkg.imports).join('\n');
       const result = await check(imports, 'return "loaded"');
-      table.push(`| all five | ${result.startMs} | ${result.outputs?.touched_import ?? ''} | |`);
+      table.push(`| all | ${result.startMs} | ${result.outputs?.touched_import ?? ''} | |`);
       expect(result, result.printed).toMatchObject({ outcome: 'ok', outputs: { detail: 'loaded' } });
     }, 120_000);
   }

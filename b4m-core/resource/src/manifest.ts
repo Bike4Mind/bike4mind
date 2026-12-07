@@ -186,4 +186,7 @@ export const DEFAULT_MANIFEST = {
   websocket: { kind: 'websocket' },
   // --- record ---
   lambdaFunctionNames: { kind: 'record', optional: true },
+  // Hosted-only JSON lists (infra/previewSleep.ts, infra/statusOpsSignals.ts); unset on self-host.
+  previewSleepTargets: { kind: 'record', optional: true },
+  statusEcsServices: { kind: 'record', optional: true },
 } as const satisfies Manifest;

@@ -2,6 +2,8 @@ import { Readable } from 'node:stream';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
+import type { BillingPayer } from '@shared/account';
+import { PERSONAL_PAYER } from '../../account/billingPayer';
 import type { MediaApiClient } from '../media/MediaApiClient';
 import { NOT_ENABLED_MESSAGE, ProductionsClient, toProductionsError } from './ProductionsClient';
 import { PRODUCTIONS_BUCKET, PRODUCTIONS_PAGE_SIZE, ProductionsService } from './ProductionsService';
@@ -71,7 +73,7 @@ function renderJob(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function setup(options: { connected?: boolean } = {}) {
+function setup(options: { connected?: boolean; payer?: BillingPayer } = {}) {
   const account = { scope: 'acct' };
   const patch = vi.fn(async (_url: string, body: unknown) => ({
     data: { composition: composition(body as Record<string, unknown>) },
@@ -111,7 +113,10 @@ function setup(options: { connected?: boolean } = {}) {
         ? null
         : {
             scope: account.scope,
-            productions: new ProductionsClient(api as unknown as AuthenticatedApiClient),
+            productions: new ProductionsClient(
+              api as unknown as AuthenticatedApiClient,
+              async () => options.payer ?? PERSONAL_PAYER
+            ),
             files: files as unknown as MediaApiClient,
           },
     media: media as never,
@@ -250,15 +255,25 @@ describe('ProductionsService', () => {
     expect(patch).not.toHaveBeenCalled();
   });
 
-  it('starts a render with only the output ids and maps the jobs', async () => {
+  it('starts a render with the output ids, states a Personal payer as null and maps the jobs', async () => {
     const { service, api } = setup();
     const result = await service.render({ id: ID, outputIds: ['o1'] });
     expect(api.post).toHaveBeenCalledWith(
       `/api/studio/compositions/${ID}/renders`,
-      { outputIds: ['o1'] },
+      { outputIds: ['o1'], organization_id: null },
       expect.anything()
     );
     expect(result).toMatchObject({ ok: true, value: [{ id: 'j2', state: 'pending', fileId: null }] });
+  });
+
+  it('bills a render to the organization picked as payer', async () => {
+    const { service, api } = setup({ payer: { organization_id: 'org-1' } });
+    await service.render({ id: ID, outputIds: ['o1'] });
+    expect(api.post).toHaveBeenCalledWith(
+      `/api/studio/compositions/${ID}/renders`,
+      { outputIds: ['o1'], organization_id: 'org-1' },
+      expect.anything()
+    );
   });
 
   it('downloads a finished render once into its bucket', async () => {

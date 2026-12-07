@@ -16,7 +16,13 @@ import {
 } from '@bike4mind/services';
 import type { ReleaseNotesRun } from './accounting';
 import { getSettingsByNames } from '@bike4mind/utils';
-import { ChatModels, ReleaseNoteItemSchema, type ReleaseNotesConfig, type ReleaseNotesJobPr } from '@bike4mind/common';
+import {
+  ChatModels,
+  ReleaseNoteItemSchema,
+  type ModelInfo,
+  type ReleaseNotesConfig,
+  type ReleaseNotesJobPr,
+} from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import { MAX_HEADLINE_CHARS, MAX_ITEM_CHARS, MAX_SUMMARY_CHARS, trimToBoundary } from './limits';
 
@@ -445,11 +451,20 @@ export async function createReleaseNotesCompleter(
     logger,
   });
   const models = await getAvailableModels(apiKeyTable);
+  const federatedProviders = federatedSharedKeyProviders(apiKeyTable);
+  const supportsAccounting = (candidate: ModelInfo | undefined): candidate is ModelInfo => {
+    if (!candidate || (candidate.backend !== 'openai' && candidate.backend !== 'anthropic')) return false;
+    if (federatedProviders?.[candidate.backend]) return false;
+    if (!candidate.adapterFamily) return true;
+    return candidate.backend === 'openai'
+      ? ['openai-chat', 'openai-responses'].includes(candidate.adapterFamily)
+      : candidate.adapterFamily === 'anthropic-messages';
+  };
   const configuredModel = resolveDeprecatedModelId(config.modelId);
   const known = (Object.values(ChatModels) as string[]).includes(configuredModel);
   let modelInfo = known ? models.find(m => m.id === configuredModel) : undefined;
-  if (!modelInfo) {
-    logger.warn('[releaseNotes] configured model unavailable; using default', {
+  if (!supportsAccounting(modelInfo)) {
+    logger.warn('[releaseNotes] configured model unavailable or unsupported; using default', {
       configuredModel,
       defaultModel: DEFAULT_RELEASE_NOTES_MODEL,
     });
@@ -459,12 +474,7 @@ export async function createReleaseNotesCompleter(
     throw new Error(
       `[releaseNotes] neither ${configuredModel} nor ${DEFAULT_RELEASE_NOTES_MODEL} is available for generation`
     );
-  const direct = modelInfo.backend === 'openai' || modelInfo.backend === 'anthropic';
-  const family =
-    !modelInfo.adapterFamily ||
-    (modelInfo.backend === 'openai' && ['openai-chat', 'openai-responses'].includes(modelInfo.adapterFamily)) ||
-    (modelInfo.backend === 'anthropic' && modelInfo.adapterFamily === 'anthropic-messages');
-  if (!direct || !family || federatedSharedKeyProviders(apiKeyTable)?.[modelInfo.backend as 'openai' | 'anthropic']) {
+  if (!supportsAccounting(modelInfo)) {
     throw new PlatformCompletionAccountingError('unsupported_provider');
   }
   const llm = getLlmByModel(apiKeyTable, { modelInfo, logger });

@@ -47,6 +47,11 @@ export interface PublishOutcome {
 
 export interface StatusPublisher {
   name: string;
+  /**
+   * When this publisher last completed a full publish; null when it never has. A publisher that can
+   * fall behind the Mongo store reports it, so the pipeline rebuilds everything changed since then.
+   */
+  lastSyncedAt?(): Promise<Date | null>;
   publish(batch: PublishBatch, ctx: PublishContext): Promise<PublishOutcome>;
 }
 

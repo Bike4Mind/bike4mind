@@ -41,6 +41,7 @@ type ChatStubs = Partial<{
   onStreamEvent(listener: (event: ChatStreamEvent) => void): unknown;
   onQueueChanged(listener: (event: ChatQueueEvent) => void): unknown;
   onTaskDecisions(listener: (decisions: PendingTaskDecision[]) => void): unknown;
+  onHistoryChanged(listener: () => void): unknown;
   listTaskDecisions(): Promise<PendingTaskDecision[]>;
 }>;
 
@@ -216,6 +217,30 @@ const routeFor = (
         'taskAction',
         p => [p.sessionId, p.action],
         r => ({ summary: r })
+      );
+    case 'history/setForSession':
+      return route(
+        'setSessionHistory',
+        p => [p.sessionId, p.enabled],
+        r => ({ summary: r ?? null })
+      );
+    case 'history/search':
+      return route(
+        'searchHistory',
+        p => [p.query],
+        r => ({ results: r })
+      );
+    case 'history/clear':
+      return route(
+        'clearHistory',
+        () => [],
+        r => ({ state: r })
+      );
+    case 'history/state':
+      return route(
+        'historyState',
+        () => [],
+        r => ({ state: r })
       );
     case 'turn/regenerate':
       return route(
@@ -494,6 +519,9 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
     const offDecisions = asUnsubscribe(
       chat.onTaskDecisions?.(decisions => notifyLocal(hostNotification('session/taskDecisionsChanged', { decisions })))
     );
+    const offHistory = asUnsubscribe(
+      chat.onHistoryChanged?.(() => notifyLocal(hostNotification('history/changed', { state: { entries: 0 } })))
+    );
     const offSummary = asUnsubscribe(
       chat.onSessionSummary?.(summary =>
         deliver({ hostId: LOCAL_HOST_ID, notification: hostNotification('session/summaryChanged', { summary }) })
@@ -508,6 +536,7 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
       offStream();
       offQueue();
       offDecisions();
+      offHistory();
       offSummary();
       offStatus();
     };
