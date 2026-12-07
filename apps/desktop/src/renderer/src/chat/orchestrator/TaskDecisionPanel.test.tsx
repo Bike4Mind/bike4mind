@@ -133,8 +133,9 @@ it('shows disproven assumptions and denies an upgrade without starting another a
   });
   await themed.render(<TaskDecisionPanel agent={agent} compact />);
   expect(document.body.textContent).toContain('Observed the incompatible signature');
-  const details = el('agent-task-details') as HTMLDetailsElement;
-  expect(details.open).toBe(false);
+  const details = el('agent-task-details');
+  expect(document.querySelector('details')).toBeNull();
+  expect(details.textContent).toContain('Observed the incompatible signature');
   expect(document.querySelector('[data-testid="agent-task-state"]')).toBeNull();
   for (const id of ['agent-task-upgrade-btn', 'agent-task-deny-btn', 'agent-task-cancel-btn']) {
     expect(details.contains(el(id))).toBe(false);

@@ -413,6 +413,7 @@ function Sprite({
   selected,
   visited,
   cheering,
+  hideDoneBubble,
   onSelect,
   onOpenPr,
 }: {
@@ -440,13 +441,14 @@ function Sprite({
   /** The host is checking on this agent but, under reduced motion, does not walk over. */
   visited: boolean;
   cheering: boolean;
+  hideDoneBubble: boolean;
   onSelect(id: string): void;
   onOpenPr?(id: string): void;
 }) {
   const [start] = useState(walkFrom);
   const entered = useAfterFirstPaint(!start);
   const at = entered || !start ? point : start;
-  const bubble = bubbleText(agent, needsYou);
+  const bubble = hideDoneBubble && agent.state === 'done' ? undefined : bubbleText(agent, needsYou);
   const displayName = persona?.label ?? agent.title;
   const viaSuffix = via ? ` \u00B7 via ${via}` : '';
   const fullName = `${withPersona(persona, agent.title)}${viaSuffix}`;
@@ -753,6 +755,7 @@ export function SceneStage({
   answerFromBubble = true,
   inSceneDecisions = false,
   needsYouFocusRequest,
+  hideDoneBubbles = false,
 }: SceneStageProps) {
   const scene = useSkinnedScene(definition);
   const { map, cast, states, copy, ambience, look } = scene;
@@ -836,6 +839,12 @@ export function SceneStage({
   const answerBubbles =
     answerFromBubble && arrived && !dialogue ? needsYouGroupsByCarrier : new Map<string, string[]>();
   const agentsById = new Map(agents.map(agent => [agent.id, agent]));
+  // The open details drawer shows its agent's requests in its own thread, so the box leaves them to it.
+  const drawerId = settled ? null : selectedId;
+  const dialogueAgents = useMemo(
+    () => (drawerId ? agents.filter(agent => agent.id !== drawerId) : agents),
+    [agents, drawerId]
+  );
   const [dialogueFront, setDialogueFront] = useState<string | undefined>(undefined);
   const [dialogueFocus, setDialogueFocus] = useState(0);
   const { asks: dialogueAsks, outcomes, onAsksChange, onAnswered } = useAskStates(dialogue, agents);
@@ -1006,6 +1015,7 @@ export function SceneStage({
             selected={agent.id === selectedId}
             visited={reducedMotion && agent.id === visit}
             cheering={celebrating}
+            hideDoneBubble={hideDoneBubbles}
             onSelect={selectSprite}
             onOpenPr={onOpenPr}
           />
@@ -1065,7 +1075,7 @@ export function SceneStage({
         ))}
         {dialogue && (
           <SceneDialogue
-            agents={agents}
+            agents={dialogueAgents}
             nameOf={id => {
               const agent = agentsById.get(id);
               return agent ? shortName(agent) : id;

@@ -11,6 +11,7 @@ import {
   readLayout,
   readPresenter,
   readHideComposer,
+  readHideDoneBubbles,
   readSurface,
   writeAmbient,
   writeDockOpen,
@@ -18,6 +19,7 @@ import {
   writeLayout,
   writePresenter,
   writeHideComposer,
+  writeHideDoneBubbles,
   writeSurface,
   type OrchestratorViewId,
   type SessionSurface,
@@ -117,6 +119,8 @@ interface OrchestratorPrefs {
   setPresenter(on: boolean): void;
   hideComposer: boolean;
   setHideComposer(on: boolean): void;
+  hideDoneBubbles: boolean;
+  setHideDoneBubbles(on: boolean): void;
 }
 
 interface SessionPrefs {
@@ -148,6 +152,7 @@ export function useOrchestratorPrefs(sessionId: string | null, projectDirectory?
   const [focus, setFocusState] = useState(readFocus);
   const [presenter, setPresenterState] = useState(readPresenter);
   const [hideComposer, setHideComposerState] = useState(readHideComposer);
+  const [hideDoneBubbles, setHideDoneBubblesState] = useState(readHideDoneBubbles);
 
   // Re-read during render rather than in an effect, so a session switch never paints the old session's mode.
   const current =
@@ -198,6 +203,10 @@ export function useOrchestratorPrefs(sessionId: string | null, projectDirectory?
     writeHideComposer(on);
     setHideComposerState(on);
   }, []);
+  const setHideDoneBubbles = useCallback((on: boolean) => {
+    writeHideDoneBubbles(on);
+    setHideDoneBubblesState(on);
+  }, []);
 
   return {
     surface: current.surface,
@@ -215,5 +224,7 @@ export function useOrchestratorPrefs(sessionId: string | null, projectDirectory?
     setPresenter,
     hideComposer,
     setHideComposer,
+    hideDoneBubbles,
+    setHideDoneBubbles,
   };
 }
