@@ -3,6 +3,7 @@ import { isHttpOrHttpsUrl, type MergedIncident } from '@bike4mind/common/status'
 import type { StatusDataSource } from './dataSource';
 import { useStatusData, type StatusData } from './useStatusData';
 import { ComponentGroups } from './components/ComponentList';
+import { EcosystemSection } from './components/Ecosystem';
 import { StatusErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { Headline } from './components/Headline';
@@ -94,6 +95,7 @@ function PageBody({
                     linkHosts={policy.linkHosts}
                   />
                 )}
+                <EcosystemSection source={dataSource} names={names} linkHosts={policy.linkHosts} />
                 <PastIncidents
                   incidents={merged.incidents}
                   now={now}
