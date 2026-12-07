@@ -2,7 +2,8 @@
  * Write-side fab-file hooks: create/upload, delete (single, bulk, all), chunk, clone,
  * rename, update, download, and presigned-url minting. The delete paths,
  * useCreateFabFileWithUpload, and useUpdateFabFile also invalidate the cross-domain
- * ['file-tags'] key (owned by tag.ts - per-tag counts derive from files).
+ * ['file-tags'] key (owned by tag.ts - per-tag counts derive from files). useDeleteFile and
+ * useBulkDeleteFiles also invalidate studioImageJobKeys.all, since the Studio list drops jobs whose file is gone.
  */
 import {
   CreateFabFileRequestInputType,
@@ -28,6 +29,7 @@ import { uploadFileToUrl } from '@client/app/utils/uploadFileToUrl';
 import { ActualFileObject } from 'filepond';
 import { toast } from 'sonner';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
+import { studioImageJobKeys } from '@client/app/hooks/data/studioImageJobs';
 
 const FILE_UPLOAD_CONCURRENCY = 5;
 
@@ -75,6 +77,7 @@ export function useDeleteFile(options?: {
       queryClient.invalidateQueries({ queryKey: fabFileKeys.all });
       // Invalidate the tag query to refresh the number of files with that tag
       queryClient.invalidateQueries({ queryKey: ['file-tags'] });
+      queryClient.invalidateQueries({ queryKey: studioImageJobKeys.all });
     },
     onError: (error, fileId) => {
       console.error(error);
@@ -112,6 +115,7 @@ export function useBulkDeleteFiles(options?: { onSuccess?: () => void; onError?:
       queryClient.invalidateQueries({ queryKey: fabFileKeys.all, exact: false });
       // Invalidate the tag query to refresh the number of files with that tag
       queryClient.invalidateQueries({ queryKey: ['file-tags'] });
+      queryClient.invalidateQueries({ queryKey: studioImageJobKeys.all });
       // A batch that only hit notFound/failed removed nothing - don't show a green toast for it,
       // and a batch that removed some files but also had errors isn't a clean success either.
       const removedSomething = data.results.deleted.length > 0 || data.results.unshared.length > 0;

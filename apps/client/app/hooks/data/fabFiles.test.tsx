@@ -7,6 +7,7 @@ import {
   useBulkDeleteFiles,
   useCreateFabFile,
   useDeleteAllFiles,
+  useDeleteFile,
   useGetFabFileContent,
   useGetFabFilesBySessionId,
   useGetFabFilesByQuestId,
@@ -37,7 +38,9 @@ vi.mock('@client/app/contexts/ApiContext', () => ({
 
 const updateFabFileOnServer = vi.fn();
 const createFabFileOnServerWithUpload = vi.fn();
+const deleteFileUtility = vi.fn();
 vi.mock('@client/app/utils/filesAPICalls', () => ({
+  deleteFileUtility: (...args: unknown[]) => deleteFileUtility(...args),
   createFabFileOnServerWithUpload: (...args: unknown[]) => createFabFileOnServerWithUpload(...args),
   updateFabFileOnServer: (...args: unknown[]) => updateFabFileOnServer(...args),
 }));
@@ -181,6 +184,23 @@ describe('useDeleteAllFiles', () => {
   });
 });
 
+describe('useDeleteFile', () => {
+  it('invalidates the Studio image jobs, whose list drops jobs with a deleted file', async () => {
+    deleteFileUtility.mockResolvedValue(true);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useDeleteFile(), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync('file-1');
+    });
+    expect(deleteFileUtility).toHaveBeenCalledWith('file-1');
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['studioImageJobs'] });
+  });
+});
+
 describe('useBulkDeleteFiles', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -209,6 +229,7 @@ describe('useBulkDeleteFiles', () => {
     expect(toastSuccess).not.toHaveBeenCalled();
     expect(toastError).not.toHaveBeenCalled();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['file-tags'] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['studioImageJobs'] });
   });
 
   it('shows a success toast when the batch actually removed something', async () => {
