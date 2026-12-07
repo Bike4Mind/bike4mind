@@ -81,6 +81,12 @@ describe('topicFeedUrlIssue', () => {
     expect(topicFeedUrlIssue('http://example.com/feed')).toBeUndefined();
     expect(topicFeedUrlIssue(' https://example.com/feed.xml ')).toBeUndefined();
   });
+
+  it('rejects an address that carries a username or password', () => {
+    expect(topicFeedUrlIssue('https://user:pass@example.com/feed')).toMatch(/username or password/);
+    expect(topicFeedUrlIssue('https://user@example.com/feed')).toMatch(/username or password/);
+    expect(topicFeedUrlIssue('https://:pass@example.com/feed')).toMatch(/username or password/);
+  });
 });
 
 describe('topicResearchInput', () => {

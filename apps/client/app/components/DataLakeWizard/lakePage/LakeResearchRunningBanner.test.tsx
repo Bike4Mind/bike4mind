@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
-import type { IDataLakeResearchRunDocument } from '@bike4mind/common';
+import { RESEARCH_RUN_STALE_AFTER_MS, type IDataLakeResearchRunDocument } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 import LakeResearchRunningBanner from './LakeResearchRunningBanner';
 
@@ -11,7 +11,10 @@ const TestWrapper = ({ children }: { children: ReactNode }) => (
   <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
 );
 
-const run = (status: string) => ({ id: `run-${status}`, status }) as unknown as IDataLakeResearchRunDocument;
+const run = (status: string, ageMs = 0) => {
+  const at = new Date(Date.now() - ageMs);
+  return { id: `run-${status}`, status, createdAt: at, startedAt: at } as unknown as IDataLakeResearchRunDocument;
+};
 
 const renderBanner = (runs: IDataLakeResearchRunDocument[] | undefined) =>
   render(
@@ -28,6 +31,11 @@ describe('LakeResearchRunningBanner', () => {
 
   it.each(['completed', 'failed'])('hides when the newest run is %s, even if an older one is in flight', status => {
     renderBanner([run(status), run('running')]);
+    expect(screen.queryByTestId('lake-research-running-banner')).toBeNull();
+  });
+
+  it.each(['queued', 'running'])('hides when the newest run is %s but older than the stale bound', status => {
+    renderBanner([run(status, RESEARCH_RUN_STALE_AFTER_MS + 60_000)]);
     expect(screen.queryByTestId('lake-research-running-banner')).toBeNull();
   });
 

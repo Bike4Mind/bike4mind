@@ -1,14 +1,14 @@
 import { Alert, CircularProgress } from '@mui/joy';
-import type { IDataLakeResearchRunDocument } from '@bike4mind/common';
+import { isResearchRunInFlight, type IDataLakeResearchRunDocument } from '@bike4mind/common';
 
-/** Shown while the lake's newest research run is queued or running. The runs list arrives newest first. */
+/** Shown while the lake's newest research run is queued or running and not past the stale bound. The runs list arrives newest first. */
 export default function LakeResearchRunningBanner({
   runs,
 }: {
   runs: readonly IDataLakeResearchRunDocument[] | undefined;
 }) {
   const newest = runs?.[0];
-  if (!newest || (newest.status !== 'queued' && newest.status !== 'running')) return null;
+  if (!newest || !isResearchRunInFlight(newest)) return null;
   return (
     <Alert
       variant="soft"

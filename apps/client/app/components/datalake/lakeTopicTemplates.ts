@@ -96,7 +96,10 @@ export const isHttpUrl = (value: string): boolean => {
 /** Why a feed address cannot be saved yet, or undefined when it can. A blank address is not an error, only missing. */
 export const topicFeedUrlIssue = (feedUrl: string): string | undefined => {
   const trimmed = feedUrl.trim();
-  return trimmed && !isHttpUrl(trimmed) ? 'Enter a full address starting with http:// or https://.' : undefined;
+  if (!trimmed) return undefined;
+  if (!isHttpUrl(trimmed)) return 'Enter a full address starting with http:// or https://.';
+  const url = new URL(trimmed);
+  return url.username || url.password ? 'The feed address must not contain a username or password.' : undefined;
 };
 
 /** Why a topic query cannot be saved yet, or undefined when it can. */
