@@ -315,6 +315,7 @@ export class HostRuntime {
       activity: this.activity,
       queue: this.queue,
       pullRequests: agentPullRequests,
+      ...(pullRequests ? { pullRequestOf: (sessionId: string) => pullRequests().bindingOf(sessionId) } : {}),
       // The data directory holds the auth vault. Without this a user who shares their home folder
       // would be one `cat` away from the access token, which breaks the rule that tokens never
       // leave the runtime's process.

@@ -283,6 +283,11 @@ export class PrMonitor {
     return this.state(sessionId, binding);
   }
 
+  /** The stored binding as it stands, without reading GitHub or scheduling a poll. */
+  async bindingOf(sessionId: string): Promise<PrBinding | null> {
+    return (await this.deps.store.get(sessionId)) ?? null;
+  }
+
   /** A window closed. */
   unwatch(viewer: number): void {
     const previous = this.onScreen.get(viewer);

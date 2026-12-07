@@ -165,6 +165,12 @@ describe('agentsSettledNotice', () => {
     expect(text).toContain('write the final summary for the user now.');
   });
 
+  it('says an archived agent was archived, keeping its last turn as context', () => {
+    const text = agentsSettledNotice([agent('a', { title: 'Catalog', lastReply: null, archived: true })]);
+    expect(text).toContain('- "Catalog" (a): archived by the user (its last turn: done).');
+    expect(agentsSettledSummary([agent('a', { archived: true }), agent('b')])).toBe('2 agents: 1 archived, 1 done');
+  });
+
   it('puts an agent scene name in front of its title', () => {
     const text = agentsSettledNotice([agent('a', { title: 'Catalog', name: 'Elowen', lastReply: null })]);
     expect(text).toContain('- Elowen - "Catalog" (a): done.');

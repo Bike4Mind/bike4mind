@@ -83,3 +83,49 @@ export async function childReportDetails(child: ChatSession): Promise<ChildRepor
   const headSha = await headShaOf(child);
   return { ...(branch ? { branch } : {}), ...(headSha ? { headSha } : {}) };
 }
+
+/** What the parent is told about a child the user archived; see archivedChildNotice. */
+export type ArchivedChild = {
+  id: string;
+  title: string;
+  /** Its scene name on the orchestrator stage, when it has one. */
+  name?: string;
+  /** Its own worktree's branch; absent when it shared its parent's folder. */
+  branch?: string;
+  pullRequest?: { url: string; state?: string; reviewer?: boolean };
+  waitingOnUser: boolean;
+  /** A device-local child reporting to a hosted parent: its title and refs stay on the device. */
+  withheld: boolean;
+};
+
+/**
+ * The parent's note that the user archived one of its children, in both wordings (see ChildReport).
+ *
+ * States the child's last known state so the parent can plan on it without session_read: archiving
+ * is how a user often closes a child they finished with by hand, and the parent has no other way to learn it.
+ */
+export function archivedChildNotice(child: ArchivedChild): { content: string; display: string } {
+  const named = child.name ? `${child.name} - ` : '';
+  if (child.withheld) {
+    return {
+      content: `[App notice: the user archived a device-local session you started (${named}${child.id}). It will not report again.]`,
+      display: 'The user archived a device-local session you started.',
+    };
+  }
+  const facts = [
+    child.branch ? `branch ${child.branch}` : 'no branch of its own',
+    child.pullRequest
+      ? `pull request ${child.pullRequest.url}${child.pullRequest.reviewer ? ' (reviewed, not authored)' : ''}` +
+        (child.pullRequest.state ? `, ${child.pullRequest.state.toLowerCase()}` : '')
+      : 'no pull request',
+    child.waitingOnUser ? 'it was waiting on the user when archived' : 'it was not waiting on the user',
+  ];
+  const title = JSON.stringify(child.title);
+  return {
+    content:
+      `[App notice: the user archived the session you started, ${named}${title} (${child.id}). ` +
+      `It will not report again unless they restore it. Its last known state: ${facts.join('; ')}. ` +
+      'Do not send it more work; plan the next step without it.]',
+    display: `The user archived ${title}, a session you started.`,
+  };
+}

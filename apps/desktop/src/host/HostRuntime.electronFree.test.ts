@@ -78,6 +78,7 @@ async function headlessRuntime(
       ...(pullRequests && {
         pullRequests: () => ({
           bindForAgent: vi.fn(),
+          bindingOf: vi.fn().mockResolvedValue(null),
           dismiss: vi.fn(),
           forget: pullRequests.forget,
         }),
