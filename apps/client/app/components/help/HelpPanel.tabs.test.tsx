@@ -1,37 +1,17 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
 // Hook results must be stable references: HelpPanel's effects depend on them and re-render on change.
-const { panelState, helpIndexResult, analytics, adminSettings } = vi.hoisted(() => ({
-  panelState: {
-    open: true,
-    currentSlug: 'index',
-    currentAnchor: undefined,
-    panelWidth: 480,
-    setPanelWidth: vi.fn(),
-    chatHeight: 400,
-    setChatHeight: vi.fn(),
-    close: vi.fn(),
-    navigateTo: vi.fn(),
-    goBack: vi.fn(),
-    goForward: vi.fn(),
-    history: ['index'],
-    historyIndex: 0,
-    setOpen: vi.fn(),
-    requestedTab: undefined as 'help' | 'shortcuts' | undefined,
-    clearRequestedTab: vi.fn(),
-  },
+// The help panel store is the real one, so clearing a requested tab re-runs HelpPanel's effects.
+const { helpIndexResult, analytics, adminSettings } = vi.hoisted(() => ({
   helpIndexResult: { data: { entries: [], categories: [] }, isLoading: false },
   analytics: { trackArticleView: vi.fn(), trackSearch: vi.fn() },
   adminSettings: { isFeatureEnabled: () => false },
 }));
 
 vi.mock('@client/app/hooks/data/tutorials', () => ({ useTutorialsEnabled: () => false }));
-vi.mock('@client/app/hooks/useHelpPanel', () => ({
-  useHelpPanel: Object.assign(() => panelState, { getState: () => panelState }),
-}));
 vi.mock('@client/app/hooks/useHelpIndex', () => ({
   useHelpIndex: () => helpIndexResult,
   searchEntries: () => [],
@@ -51,6 +31,7 @@ vi.mock('@client/app/hooks/useArticleFeedbackState', () => ({
 vi.mock('./HelpContent', () => ({ default: () => null }));
 vi.mock('./HelpChat', () => ({ default: () => null }));
 
+import { openHelpCenter, openHelpPanel, useHelpPanel } from '@client/app/hooks/useHelpPanel';
 import HelpPanel from './HelpPanel';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -58,25 +39,54 @@ const TestWrapper = ({ children }: { children: React.ReactNode }) => (
   <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
 );
 
+const selectedTab = () => screen.getAllByRole('tab').find(tab => tab.getAttribute('aria-selected') === 'true');
+
 describe('HelpPanel opening tab', () => {
   beforeEach(() => {
-    panelState.requestedTab = undefined;
-    panelState.clearRequestedTab.mockClear();
+    // The panel mirrors its article into ?help=, which the next mount would read as a deep link.
+    window.history.replaceState({}, '', '/');
+    useHelpPanel.setState({
+      open: false,
+      requestedTab: undefined,
+      currentSlug: 'index',
+      currentAnchor: undefined,
+      history: [{ slug: 'index' }],
+      historyIndex: 0,
+    });
   });
 
   it('opens on Shortcuts for a plain open at the home article', () => {
     render(<HelpPanel />, { wrapper: TestWrapper });
+    act(() => openHelpPanel());
 
-    expect(screen.getByRole('tab', { name: 'Shortcuts' })).toHaveAttribute('aria-selected', 'true');
-    expect(panelState.clearRequestedTab).not.toHaveBeenCalled();
+    expect(selectedTab()).toHaveTextContent('Shortcuts');
   });
 
-  it('opens on Help Center when that tab was requested, and consumes the request', () => {
-    panelState.requestedTab = 'help';
-
+  it('opens on Help Center from openHelpCenter, and consumes the request', () => {
     render(<HelpPanel />, { wrapper: TestWrapper });
+    act(() => openHelpCenter());
 
-    expect(screen.getByRole('tab', { name: 'Help Center' })).toHaveAttribute('aria-selected', 'true');
-    expect(panelState.clearRequestedTab).toHaveBeenCalledTimes(1);
+    expect(selectedTab()).toHaveTextContent('Help Center');
+    expect(useHelpPanel.getState().requestedTab).toBeUndefined();
+  });
+
+  it('stays on Help Center when requested while the panel shows the shortcuts article', () => {
+    render(<HelpPanel />, { wrapper: TestWrapper });
+    act(() => openHelpPanel('features/keyboard-shortcuts'));
+    expect(selectedTab()).toHaveTextContent('Shortcuts');
+
+    act(() => openHelpCenter());
+
+    expect(selectedTab()).toHaveTextContent('Help Center');
+  });
+
+  it('still switches to Shortcuts when the open panel navigates to the shortcuts article', () => {
+    render(<HelpPanel />, { wrapper: TestWrapper });
+    act(() => openHelpCenter());
+    expect(selectedTab()).toHaveTextContent('Help Center');
+
+    act(() => useHelpPanel.getState().navigateTo('features/keyboard-shortcuts'));
+
+    expect(selectedTab()).toHaveTextContent('Shortcuts');
   });
 });

@@ -152,7 +152,12 @@ const HelpPanel: React.FC = () => {
   // Rule: only switch TO 'shortcuts' reactively - never force back to 'help' on slug
   // changes, so in-Help-Center navigation doesn't clobber the user's tab choice.
   const prevOpenRef = useRef(false);
+  const prevSlugRef = useRef(currentSlug);
   useEffect(() => {
+    // The shortcuts rule below must fire on a slug change only: this effect also
+    // re-runs when a requested tab is cleared, and must not undo that request.
+    const slugChanged = prevSlugRef.current !== currentSlug;
+    prevSlugRef.current = currentSlug;
     if (!open) {
       prevOpenRef.current = false;
       return;
@@ -168,7 +173,7 @@ const HelpPanel: React.FC = () => {
       setActiveTab(
         currentSlug && currentSlug !== 'index' && currentSlug !== 'features/keyboard-shortcuts' ? 'help' : 'shortcuts'
       );
-    } else if (currentSlug === 'features/keyboard-shortcuts') {
+    } else if (slugChanged && currentSlug === 'features/keyboard-shortcuts') {
       // Panel already open - programmatic navigation to shortcuts (e.g. Command Palette).
       setActiveTab('shortcuts');
     }
