@@ -107,7 +107,19 @@ vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => ({
 vi.mock('@bike4mind/mcp-server', async orig => {
   const actual = await orig<typeof import('@bike4mind/mcp-server')>();
   mockRegister.mockImplementation(actual.registerBike4MindTools);
-  return { ...actual, registerBike4MindTools: (...a: unknown[]) => mockRegister(...a) };
+  const { ApiKeyScope } = await import('@bike4mind/common');
+  const aboutTemplate = actual.ALL_TOOLS.find(tool => tool.toolset === 'about');
+  if (!aboutTemplate) throw new Error('Missing about tool fixture template');
+  const scopedAboutFixture = {
+    ...aboutTemplate,
+    name: 'scoped_about_fixture',
+    scope: ApiKeyScope.ME_READ,
+  } satisfies (typeof actual.ALL_TOOLS)[number];
+  return {
+    ...actual,
+    ALL_TOOLS: [...actual.ALL_TOOLS, scopedAboutFixture],
+    registerBike4MindTools: (...a: unknown[]) => mockRegister(...a),
+  };
 });
 // whats_new dispatches listWhatsNew: a baseApi stub stands in for the route, so the inner chain (auth, limiter) runs.
 vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
@@ -141,7 +153,6 @@ vi.mock('@bike4mind/database', async orig => {
 
 import { API_KEY_RATE_LIMIT_HEADER_NAMES, ApiKeyScope, CreditHolderType, MCP_API_KEY_SCOPES } from '@bike4mind/common';
 import { CREDENTIAL_MESSAGES, KEYLESS_INITIALIZE_REFUSED_CLIENTS } from '@server/mcp/hosted/credential';
-import { ALL_TOOLS } from '@bike4mind/mcp-server';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { routeBodyLimit } from '@server/mcp/hosted/operationHandlers';
@@ -481,7 +492,17 @@ describe('keyless', () => {
     expect(mockRegister).not.toHaveBeenCalled();
   }, 60_000);
 
-  it('only serves about tools that need no scope without a key', () => {
+  it('refuses a scope-bearing about fixture before tool registration', async () => {
+    const res = await keyless(toolCall('scoped_about_fixture'));
+    expect(res.status).toBe(200);
+    expect(mockRegister).not.toHaveBeenCalled();
+    expect(res.json).toMatchObject({ jsonrpc: '2.0', id: 1, result: { isError: true } });
+    expect(res.json.result.content[0].text).toContain('claude mcp add --transport http bike4mind');
+    expectNoKeyWork();
+  }, 60_000);
+
+  it('only serves about tools that need no scope without a key', async () => {
+    const { ALL_TOOLS } = await vi.importActual<typeof import('@bike4mind/mcp-server')>('@bike4mind/mcp-server');
     const about = ALL_TOOLS.filter(t => t.toolset === 'about');
     expect(about.length).toBeGreaterThan(0);
     expect(about.every(t => t.scope === null)).toBe(true);
