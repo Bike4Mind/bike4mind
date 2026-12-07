@@ -178,7 +178,7 @@ export const hostOperations: HostOperations = createHostOperations(() => window.
  * machine, so the red block is stale. Only the move into `connected` clears it, because a failed
  * update leaves the host connected on the build it had and must stay on screen. A failed uninstall
  * is exempt: a refused one leaves the machine untouched and reconnects the host itself, so the
- * error stays until dismissed.
+ * error stays until the user dismisses it from the host notice.
  */
 export function useHostOperation(hostId: string, operations: HostOperations = hostOperations): HostOperation {
   const operation = useSyncExternalStore(
