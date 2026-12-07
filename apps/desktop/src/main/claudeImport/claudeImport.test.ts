@@ -1323,18 +1323,21 @@ describe('web session sync', () => {
 
     // Every background task the service starts (a focus sync, a poll tick, a hint count) is
     // recorded so a test awaits the work itself: it runs real file I/O, which no fake clock flushes.
-    function trackBackground(service: object) {
+    function trackBackground(service: ClaudeImportService) {
       const pending: Promise<unknown>[] = [];
-      const target = service as { runBackground: (work: () => Promise<unknown>) => void };
+      const errors: unknown[] = [];
+      const target = service as unknown as { runBackground: (work: () => Promise<unknown>) => void };
       const runBackground = target.runBackground.bind(service);
       target.runBackground = work =>
         runBackground(() => {
           const run = work();
-          pending.push(run.catch(() => undefined));
+          pending.push(run.catch(error => errors.push(error)));
           return run;
         });
+      // The service only logs a failed task, so surface it here rather than as a later count mismatch.
       return async () => {
         while (pending.length > 0) await pending.shift();
+        if (errors.length > 0) throw errors.shift();
       };
     }
     const listReads = (web: ReturnType<typeof fakeWeb>) =>
