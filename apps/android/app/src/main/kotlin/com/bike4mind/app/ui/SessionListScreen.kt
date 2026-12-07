@@ -93,6 +93,9 @@ class SessionListViewModel internal constructor(
     private var configLoaded = false
     private var configJob: Job? = null
 
+    // A refresh asked for mid-load runs once that load ends, so a chat created meanwhile still reaches the list.
+    private var refreshQueued = false
+
     init {
         refresh()
     }
@@ -126,7 +129,10 @@ class SessionListViewModel internal constructor(
     }
 
     private fun load(cursor: String?) {
-        if (state.value.loading) return
+        if (state.value.loading) {
+            if (cursor == null) refreshQueued = true
+            return
+        }
         mutableState.update { it.copy(loading = true, refreshing = cursor == null, loadFailed = false, failedOnFirstPage = false, loadError = null) }
         viewModelScope.launch {
             try {
@@ -146,6 +152,10 @@ class SessionListViewModel internal constructor(
                 throw cancelled
             } catch (failure: Exception) {
                 mutableState.update { it.copy(loading = false, refreshing = false, loadFailed = true, failedOnFirstPage = cursor == null, loadError = ArtifactError.from(failure)) }
+            }
+            if (refreshQueued) {
+                refreshQueued = false
+                load(cursor = null)
             }
         }
     }
