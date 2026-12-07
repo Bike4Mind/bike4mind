@@ -79,6 +79,11 @@ export type HostServerRuntime = Pick<
   | 'clearContext'
   | 'compactContext'
   | 'setSessionPinned'
+  | 'setSessionHistory'
+  | 'searchHistory'
+  | 'historyState'
+  | 'hasHistory'
+  | 'clearHistory'
   | 'actOnTask'
   | 'readAttachment'
   | 'discardAttachment'
@@ -388,6 +393,7 @@ export class HostServer {
         return { summary };
       },
       ...this.sessionActionHandlers(),
+      ...this.historyHandlers(),
       'turn/continue': ({ sessionId }) => {
         requireIds(sessionId);
         return runtime.continueReply(sessionId);
@@ -429,6 +435,34 @@ export class HostServer {
       'task/action': async ({ sessionId, action }) => {
         requireIds(sessionId);
         return summaryOrNotFound(sessionId, await runtime.actOnTask(sessionId, action));
+      },
+    };
+  }
+
+  private historyHandlers(): Pick<Handlers, Extract<ServedHostMethod, `history/${string}`>> {
+    const runtime = this.runtime;
+    const requireHistory = () => {
+      if (!runtime.hasHistory) {
+        throw new HostMethodError(HOST_ERROR_CODES.capabilityUnavailable, 'Local history is unavailable on this host.');
+      }
+    };
+    return {
+      'history/state': () => {
+        requireHistory();
+        return { state: runtime.historyState() };
+      },
+      'history/setForSession': async ({ sessionId, enabled }) => {
+        requireIds(sessionId);
+        if (enabled) requireHistory();
+        return { summary: await runtime.setSessionHistory(sessionId, enabled) };
+      },
+      'history/search': ({ query, limit }) => {
+        requireHistory();
+        return { results: runtime.searchHistory(query, limit) };
+      },
+      'history/clear': () => {
+        requireHistory();
+        return { state: runtime.clearHistory() };
       },
     };
   }
@@ -559,6 +593,13 @@ export class HostServer {
       sessionStatus: event => this.broadcast(notification('session/statusChanged', { event })),
       queueChanged: event => this.broadcast(notification('session/queueChanged', { event })),
       taskDecisions: decisions => this.broadcast(notification('session/taskDecisionsChanged', { decisions })),
+      historyChanged: () => {
+        try {
+          this.broadcast(notification('history/changed', { state: this.runtime.historyState() }));
+        } catch (error) {
+          this.logger.warn(`HOST: could not report a history change: ${errorMessage(error)}`);
+        }
+      },
       // The protocol has no loop notification yet; Desktop's renderer still takes it over IPC.
       loopChanged: () => undefined,
     };

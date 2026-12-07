@@ -17,6 +17,10 @@ const EMPTY: DeriveContext = {
   mediaConfigured: false,
   notificationsConfigured: false,
   mailProbed: false,
+  filesProbed: false,
+  agentQueueProbed: false,
+  realtimeAlarmsProbed: false,
+  probedSites: [],
 };
 
 const derive = (overrides: Partial<DeriveContext> = {}) => deriveCoreComponents({ ...EMPTY, ...overrides });
@@ -71,6 +75,41 @@ describe('self-host', () => {
     });
     expect(deriveCoreProbes({ ...EMPTY, selfHost: true }).map(p => p.key)).toContain('realtime.ws');
     expect(deriveCoreProbes(EMPTY).map(p => p.key)).not.toContain('realtime.ws');
+  });
+});
+
+describe('storage, queue and alarm probes', () => {
+  const ALL = { filesProbed: true, agentQueueProbed: true, realtimeAlarmsProbed: true };
+
+  it.each([
+    ['realtime', ['alarm.realtime']],
+    ['files', ['storage.files']],
+    ['agents', ['queue.agents']],
+  ])('%s is probed when the stage hands the tick its target', (key, probeKeys) => {
+    expect(byKey(ALL).get(key)).toMatchObject({ monitoring: 'probed', visibility: 'public', probeKeys });
+  });
+
+  it('registers each probe on its own row, only when its target is set', () => {
+    const probes = deriveCoreProbes({ ...EMPTY, ...ALL });
+    const find = (key: string) => probes.find(p => p.key === key);
+    expect(find('alarm.realtime')).toMatchObject({ componentKey: 'realtime', tier: 'public', failImpact: 'major' });
+    expect(find('storage.files')).toMatchObject({ componentKey: 'files', tier: 'public' });
+    expect(find('queue.agents')).toMatchObject({ componentKey: 'agents', tier: 'public' });
+    const none = deriveCoreProbes(EMPTY).map(p => p.key);
+    for (const key of ['alarm.realtime', 'storage.files', 'queue.agents']) expect(none).not.toContain(key);
+  });
+
+  it('self-host with realtime alarms lists both realtime probes', () => {
+    expect(byKey({ selfHost: true, realtimeAlarmsProbed: true }).get('realtime')).toMatchObject({
+      monitoring: 'probed',
+      probeKeys: ['realtime.ws', 'alarm.realtime'],
+    });
+  });
+
+  it('every probe key listed on a row exists', () => {
+    const ctx = { ...EMPTY, ...ALL, selfHost: true };
+    const keys = new Set(deriveCoreProbes(ctx).map(p => p.key));
+    for (const row of deriveCoreComponents(ctx)) for (const key of row.probeKeys) expect(keys.has(key)).toBe(true);
   });
 });
 
@@ -197,6 +236,31 @@ describe('rows that come from configuration start admin', () => {
     });
   });
 
+  it('website and docs rows appear only for probed sites, as admin rows fed by their marker probe', () => {
+    expect(byKey().has('website')).toBe(false);
+    expect(byKey().has('docs')).toBe(false);
+    expect(deriveCoreProbes(EMPTY).some(p => p.key.startsWith('site.'))).toBe(false);
+
+    const rows = byKey({ probedSites: ['website', 'docs'] });
+    expect(rows.get('website')).toMatchObject({
+      publicSlug: 'website',
+      visibility: 'admin',
+      monitoring: 'probed',
+      group: 'platform',
+      probeKeys: ['site.website'],
+    });
+    expect(rows.get('docs')).toMatchObject({ publicSlug: 'docs', visibility: 'admin', probeKeys: ['site.docs'] });
+
+    const probes = deriveCoreProbes({ ...EMPTY, probedSites: ['docs'] });
+    expect(probes.find(p => p.key === 'site.docs')).toMatchObject({
+      componentKey: 'docs',
+      tier: 'public',
+      failImpact: 'major',
+    });
+    expect(probes.map(p => p.key)).not.toContain('site.website');
+    expect(byKey({ probedSites: ['docs'] }).has('website')).toBe(false);
+  });
+
   it('billing carries the payments processor as its upstream notice', () => {
     expect(byKey({ billingConfigured: true }).get('billing')?.vendor).toMatchObject({
       key: 'stripe',
@@ -265,7 +329,12 @@ describe('provider rows', () => {
   );
 
   it('core rows are spaced so sign-in sub-rows never reach the next row', () => {
-    const rows = derive({ signInStrategies: ['google', 'github', 'apple'], mediaConfigured: true });
+    const rows = derive({
+      signInStrategies: ['google', 'github', 'apple'],
+      mediaConfigured: true,
+      billingConfigured: true,
+      probedSites: ['website', 'docs'],
+    });
     const orders = rows.map(r => r.order);
     expect(new Set(orders).size).toBe(orders.length);
     const signIn = rows.find(r => r.key === 'sign-in')?.order ?? 0;
@@ -289,6 +358,7 @@ describe('probes line up with rows', () => {
       mediaConfigured: true,
       integrations: ['slack', 'github'],
       modelBackends: ['openai', 'xai'],
+      probedSites: ['website', 'docs'] as const,
     };
     const rows = deriveCoreComponents(ctx);
     const probes = deriveCoreProbes(ctx);

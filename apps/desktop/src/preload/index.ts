@@ -325,16 +325,6 @@ const api: DesktopApi = {
     },
     listCreationTools: (model: string) => ipcRenderer.invoke(IPC_CHANNELS.chatListCreationTools, model),
     settleLocalModel: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatSettleLocalModel, sessionId),
-    setSessionHistory: (sessionId: string, enabled: boolean) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatSetSessionHistory, sessionId, enabled),
-    searchHistory: (query: string) => ipcRenderer.invoke(IPC_CHANNELS.chatSearchHistory, query),
-    clearHistory: () => ipcRenderer.invoke(IPC_CHANNELS.chatClearHistory),
-    historyState: () => ipcRenderer.invoke(IPC_CHANNELS.chatHistoryState),
-    onHistoryChanged: listener => {
-      const handler = () => listener();
-      ipcRenderer.on(IPC_CHANNELS.chatHistoryChanged, handler);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.chatHistoryChanged, handler);
-    },
     getTurnExtensions: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetTurnExtensions),
     setTurnExtensions: (extensions: number) => ipcRenderer.invoke(IPC_CHANNELS.chatSetTurnExtensions, extensions),
     getShellSandbox: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetShellSandbox),

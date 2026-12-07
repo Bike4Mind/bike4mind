@@ -1588,6 +1588,16 @@ describe('spend monitor settings', () => {
     expect(new Set(userReadableSettingKeys()).has(key as never)).toBe(false);
   });
 
+  it('defaults data retention enforcement to shadow mode and accepts only the known modes', () => {
+    expect(settingsMap.dataRetentionEnforcementMode.defaultValue).toBe('shadow');
+    expect(
+      API_SERVICE_GROUPS.USER_MANAGEMENT.settings.some(entry => entry.key === 'dataRetentionEnforcementMode')
+    ).toBe(true);
+    const schema = settingsMap.dataRetentionEnforcementMode.schema;
+    for (const mode of ['off', 'shadow', 'enforce']) expect(schema.parse(mode)).toBe(mode);
+    expect(schema.safeParse('on').success).toBe(false);
+  });
+
   it('defaults the automatic pause to shadow mode and accepts only the known modes', () => {
     expect(settingsMap.spendMonitorAutoPauseMode.defaultValue).toBe('shadow');
     expect(API_SERVICE_GROUPS.CREDITS.settings.some(entry => entry.key === 'spendMonitorAutoPauseMode')).toBe(true);

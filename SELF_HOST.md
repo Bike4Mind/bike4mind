@@ -120,6 +120,10 @@ Pull `qwen3-embedding:0.6b` and enable **Enable Auto Chunk and Vector** and **En
 
 Use a separate GitHub App with read-only Contents and Metadata access, installation-time user authorization, redirect on update, and push events. Set its first callback URL to `<APP_URL>/data-lakes/github/callback` and its webhook to `<APP_URL>/api/webhooks/github/lake`. Configure the `GITHUB_LAKE_APP_*` block in the env template, recreate the services, then enable **Enable Data Lakes** and **Data Lakes: GitHub repository source**. GitHub needs the webhook reachable over HTTPS for push and uninstall delivery. Manual re-sync is available, and scheduled reconciliation is opt-in.
 
+### Status page
+
+A public `/status` page, served by the app itself and readable without signing in (also in maintenance mode), is off by default. See [Status page](./docs/self-host/status-page.md) for the two admin settings, the `/api/status/*` files and what to monitor externally.
+
 ## Updates and source builds
 
 Back up first. Record the checkout revision and deployed image digests or immutable tags, then update the checkout and compare `.env.selfhost` with the new template. For the published-app path, pull the image and rebuild the source-built services from the matching checkout.

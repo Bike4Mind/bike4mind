@@ -5,6 +5,7 @@ import './adminMorningBrief';
 import './apiProbeDetector';
 import './businessMetricAlerts';
 import './cron';
+import './dataRetentionEnforcement';
 import './eventBus';
 import './imageModerationReviewSweep';
 import './llm';

@@ -111,6 +111,22 @@ function fakeRuntime(eventLog = new SessionEventLog({ epoch: 'epoch-1' })) {
       sessionId === 'gone' ? null : { ...summary(sessionId), pinned }
     ),
     actOnTask: vi.fn(async (sessionId: string, _action: unknown) => summary(sessionId)),
+    setSessionHistory: vi.fn(async (sessionId: string, enabled: boolean) =>
+      sessionId === 'gone' ? null : { ...summary(sessionId), historyEnabled: enabled }
+    ),
+    searchHistory: vi.fn((_query: string, _limit?: number) => [
+      {
+        id: 'h1',
+        kind: 'session' as const,
+        sessionId: 's1',
+        title: 'Moon',
+        snippet: 'a <mark>moon</mark>',
+        capturedAt: 't',
+      },
+    ]),
+    hasHistory: true,
+    historyState: vi.fn(() => ({ entries: 7 })),
+    clearHistory: vi.fn(() => ({ entries: 0 })),
     queuedMessages: vi.fn(async (sessionId: string) => [{ id: 'q1', sessionId }]),
     cancelQueued: vi.fn(),
     sendQueuedNow: vi.fn(),
@@ -145,6 +161,7 @@ function serve(runtime = fakeRuntime()) {
     queueChanged: () => undefined,
     taskDecisions: () => undefined,
     loopChanged: () => undefined,
+    historyChanged: () => undefined,
   });
   const client = () => {
     const received: HostNotification[] = [];
@@ -218,6 +235,11 @@ describe('HostServer', () => {
     ['session/compact', { sessionId: 's1', focus: 3 }],
     ['session/setPinned', { sessionId: 's1' }],
     ['task/action', { sessionId: 's1', action: { kind: 'report', report: { status: 'blocked' } } }],
+    ['history/setForSession', { sessionId: 's1' }],
+    ['history/search', { query: 'moon', limit: 0 }],
+    ['history/search', { query: 3 }],
+    ['history/state', { extra: 1 }],
+    ['history/clear', { extra: 1 }],
     ['client/focus', { extra: 1 }],
     ['session/turnCursor', { sessionId: '' }],
     ['usage/local', { window: 'last-year' }],
@@ -330,6 +352,69 @@ describe('HostServer', () => {
         for (const fn of Object.values(runtime)) if (vi.isMockFunction(fn)) expect(fn).not.toHaveBeenCalled();
       }
     );
+  });
+
+  describe('local history', () => {
+    it('sets a session opt-in and reports a change that applied nothing as a null summary', async () => {
+      const { client, runtime } = serve();
+      const { call } = client();
+      expect(resultOf(await call('history/setForSession', { sessionId: 's1', enabled: true }))).toEqual({
+        summary: { ...summary('s1'), historyEnabled: true },
+      });
+      expect(runtime.setSessionHistory).toHaveBeenCalledWith('s1', true);
+      expect(resultOf(await call('history/setForSession', { sessionId: 'gone', enabled: false }))).toEqual({
+        summary: null,
+      });
+      const refused = await call('history/setForSession', { sessionId: '../x', enabled: true });
+      expect(errorOf(refused).code).toBe(HOST_ERROR_CODES.invalidParams);
+      expect(runtime.setSessionHistory).toHaveBeenCalledTimes(2);
+    });
+
+    it('searches with the limit the client asked for, and reads and clears the index', async () => {
+      const { client, runtime } = serve();
+      const { call } = client();
+      expect(resultOf(await call('history/search', { query: 'moon', limit: 5 }))).toMatchObject({
+        results: [{ id: 'h1', sessionId: 's1' }],
+      });
+      expect(runtime.searchHistory).toHaveBeenCalledWith('moon', 5);
+      await call('history/search', { query: 'moon' });
+      expect(runtime.searchHistory).toHaveBeenLastCalledWith('moon', undefined);
+      expect(resultOf(await call('history/state'))).toEqual({ state: { entries: 7 } });
+      expect(resultOf(await call('history/clear'))).toEqual({ state: { entries: 0 } });
+    });
+
+    it('answers an unavailable index with capabilityUnavailable, not an empty result', async () => {
+      const runtime = fakeRuntime();
+      runtime.hasHistory = false;
+      const { call } = serve(runtime).client();
+      for (const [method, params] of [
+        ['history/state', undefined],
+        ['history/search', { query: 'moon' }],
+        ['history/clear', undefined],
+        ['history/setForSession', { sessionId: 's1', enabled: true }],
+      ] as const) {
+        expect(errorOf(await call(method, params)).code).toBe(HOST_ERROR_CODES.capabilityUnavailable);
+      }
+      expect(runtime.setSessionHistory).not.toHaveBeenCalled();
+      expect(resultOf(await call('history/setForSession', { sessionId: 's1', enabled: false }))).toMatchObject({
+        summary: { id: 's1' },
+      });
+    });
+
+    it('tells every connection the index as it now stands, and survives one it cannot read', () => {
+      const { client, sink, runtime, warn } = serve();
+      const first = client();
+      const second = client();
+      sink.historyChanged?.();
+      for (const { received } of [first, second]) {
+        expect(received).toEqual([{ jsonrpc: '2.0', method: 'history/changed', params: { state: { entries: 7 } } }]);
+      }
+      runtime.historyState.mockImplementation(() => {
+        throw new Error('closed');
+      });
+      expect(() => sink.historyChanged?.()).not.toThrow();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not report a history change'));
+    });
   });
 
   it.each([

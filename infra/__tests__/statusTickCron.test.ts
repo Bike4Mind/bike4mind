@@ -12,6 +12,7 @@ const INFRA = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file: string) => readFileSync(path.join(INFRA, file), 'utf8');
 const SOURCE = read('statusPage.ts');
 const ACCESS = read('statusSnapshotAccess.ts');
+const PROBE_ACCESS = read('statusProbeAccess.ts');
 
 describe('statusTick cron', () => {
   const guard = SOURCE.indexOf('if (statusTickDLQ) {');
@@ -50,7 +51,9 @@ describe('statusTick cron', () => {
 
   it('dead-letters on both sides, drops a stale tick, and lets the rule deliver', () => {
     expect(block).toMatch(/createEventBusDeadLetter\('statusTickDLQ', statusTickDLQ\)/);
-    expect(block).toMatch(/permissions:\s*\[deadLetter\.sendPermission, \.\.\.statusSnapshotAccess\.tick\]/);
+    expect(block).toMatch(
+      /permissions:\s*\[deadLetter\.sendPermission, \.\.\.statusSnapshotAccess\.tick, \.\.\.statusProbeAccess\.permissions\]/
+    );
     expect(block).toMatch(
       /\.\.\.deadLetter\.functionTarget,\s*eventInvokeConfig:\s*\{\s*maximumEventAgeInSeconds:\s*60\s*\}/
     );
@@ -63,6 +66,32 @@ describe('statusTick cron', () => {
     expect(block).toMatch(/APP_URL:\s*appUrlForLambdaEnv\(\)/);
     expect(block).toMatch(/\.\.\.DEFAULT_LAMBDA_ENVIRONMENT/);
     expect(block).toMatch(/\.\.\.statusSnapshotAccess\.environment/);
+    expect(block).toMatch(/\.\.\.statusProbeAccess\.environment/);
+  });
+
+  it('names the probe targets to the web function too, so admin publishes derive the same probed rows', () => {
+    const web = read('web.ts');
+    expect(web).toContain("import { statusProbeAccess } from './statusProbeAccess';");
+    expect(web.split('...statusProbeAccess.environment,').length - 1).toBe(1);
+    expect(web).not.toContain('statusProbeAccess.permissions');
+  });
+
+  it('grants the probes only reads, each scoped to its one resource', () => {
+    const grants = PROBE_ACCESS.slice(PROBE_ACCESS.indexOf('permissions: ['));
+    expect(grants.match(/actions:/g)).toHaveLength(3);
+    expect(grants).toMatch(/actions:\s*\['s3:ListBucket'\],\s*resources:\s*\[appFilesBucket\.arn\]/);
+    expect(grants).toMatch(/variable:\s*'s3:prefix',\s*values:\s*\[FILES_PROBE_PREFIX\]/);
+    expect(grants).toMatch(/actions:\s*\['sqs:GetQueueAttributes'\],\s*resources:\s*\[agentContinuationQueue\.arn\]/);
+    expect(grants).toMatch(
+      /actions:\s*\['cloudwatch:DescribeAlarms'\],\s*resources:\s*alarms\.map\(alarm => alarm\.arn\)/
+    );
+    expect(PROBE_ACCESS).not.toMatch(/'\*'|s3:GetObject|s3:Put|s3:Delete|sqs:(Send|Receive|Delete)/);
+  });
+
+  it('hands the tick the docs address and both site markers, empty when unset', () => {
+    expect(block).toMatch(/DOCS_URL:\s*process\.env\.DOCS_URL \|\| ''/);
+    expect(block).toMatch(/STATUS_WEBSITE_MARKER:\s*process\.env\.STATUS_WEBSITE_MARKER \|\| ''/);
+    expect(block).toMatch(/STATUS_DOCS_MARKER:\s*process\.env\.STATUS_DOCS_MARKER \|\| ''/);
   });
 
   it('grants the tick only metric publishing in its own namespace and object writes under the snapshot prefix', () => {

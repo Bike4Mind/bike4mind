@@ -31,7 +31,7 @@ COPY . .
 RUN pnpm turbo build --filter=@bike4mind/common --filter=@bike4mind/observability
 
 WORKDIR /app/apps/workers
-COPY --from=pyodide /out/pyodide/pyodide-lock.json /out/baked/
+COPY --from=pyodide /out/pyodide/ /out/baked/
 # The banner gives bundled CommonJS dependencies a require. The child imports only Node builtins and types, so it is
 # transpiled, not bundled.
 RUN pnpm exec esbuild src/callableFunctions/handler.ts --bundle --platform=node --target=node24 --format=esm \

@@ -367,9 +367,11 @@ test.describe('Profile - API key gates', () => {
     const testAdmin = getTestUsers().admin;
     const mode = await apiReadApiKeyAccessMode(request, testAdmin.accessToken, testAdmin.userId);
     // No predefined tags (Developer bypasses the switch) and trust-approved, so only the switch decides.
+    // Zero credits: the E2E default balance is over the user credit balance cap, which refuses the plan grant below.
     const owner = await apiCreateThrowawayUser(request, 'keyswitch', {
       includePredefinedTags: false,
       apiKeyTrustApproved: true,
+      initialCredits: 0,
     });
     const admin = await openAdminKeysTab(browser, baseURL, owner.userId);
 

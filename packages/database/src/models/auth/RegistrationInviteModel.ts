@@ -206,6 +206,10 @@ const RegistrationInviteSchema = new mongoose.Schema<IRegInviteDocument>(
       type: String,
       required: false,
     },
+    landingPath: {
+      type: String,
+      required: false,
+    },
   },
   {
     timestamps: true,

@@ -6,6 +6,7 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatSessionSummary, ChatStreamEvent } from '@shared/chat';
 import { formatSessionMention } from '@shared/sessionMention';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sceneNamesOf } from './agentNames';
 import { ChatService } from './ChatService';
 import { MessageQueue } from './MessageQueue';
 import { SessionStore } from './SessionStore';
@@ -363,6 +364,9 @@ describe('ChatService app-control tools', () => {
     const stored = (await store.get(parent.id))?.messages ?? [];
     const notice = stored.find(message => message.system);
     expect(notice?.content).toContain('has finished');
+    const name = sceneNamesOf(await store.list(), parent.id).get(childId as string);
+    expect(name).toBeTruthy();
+    expect(notice?.content).toContain(`The session you started, ${name} - "`);
     // The reply rides along fenced as the session's own words, never as the user's.
     expect(notice?.content).toContain('<child-reply>\nFinished: the file is updated.\n</child-reply>');
     expect(notice?.content).toContain("not the user's");
@@ -632,6 +636,70 @@ describe('ChatService app-control tools', () => {
       expect(asked.filter(entry => entry.toolName === 'session_rename')).toEqual([]);
       expect(settled('session_rename')[0]?.approvalId).toBeUndefined();
       expect((await store.get(mine.id))?.title).toBe(`Named in ${mode}`);
+    });
+  });
+
+  describe('scene names', () => {
+    async function agentOf(parent: ChatSessionSummary, title: string): Promise<ChatSessionSummary> {
+      const stored = await store.get(parent.id);
+      const child = await store.create(undefined, {
+        mode: 'code',
+        ...(stored?.project ? { project: stored.project } : {}),
+        origin: { parentSessionId: parent.id, depth: 1, seedPrompt: 'child task' },
+      });
+      await store.rename(child.id, title);
+      await store.appendMessage(child.id, {
+        id: `r-${child.id}`,
+        role: 'assistant',
+        content: `reply from ${title}`,
+        createdAt: new Date().toISOString(),
+      });
+      return child;
+    }
+    const nameOf = async (parentId: string, childId: string) =>
+      sceneNamesOf(await store.list(), parentId).get(childId) as string;
+
+    it('lists its agents under their scene names', async () => {
+      const mine = await codeSession(projectA);
+      const child = await agentOf(mine, 'Audit the docs');
+      const name = await nameOf(mine.id, child.id);
+
+      await service.send(mine.id, 'who is out there?');
+      callTool(await awaitStreamOf('who is out there?'), 'c1', 'session_list', { children: true });
+      await vi.waitUntil(() => settled('session_list').length === 1, { timeout: 5000, interval: 5 });
+      expect(settled('session_list')[0]?.preview).toContain(`${child.id}  ${name} - Audit the docs`);
+    });
+
+    it('reads and messages an agent by its scene name, in any case', async () => {
+      const mine = await codeSession(projectA);
+      const child = await agentOf(mine, 'Audit the docs');
+      const name = await nameOf(mine.id, child.id);
+
+      await service.send(mine.id, 'ask by name');
+      callTool(await awaitStreamOf('ask by name'), 'c1', 'session_read', { session_id: name.toLowerCase() });
+      await vi.waitUntil(() => settled('session_read').length === 1, { timeout: 5000, interval: 5 });
+      expect(settled('session_read')[0]?.preview).toContain('reply from Audit the docs');
+
+      callTool(await awaitStreamOf('ask by name'), 'c2', 'session_send', {
+        session_id: name.toUpperCase(),
+        message: 'carry on',
+      });
+      await vi.waitUntil(() => settled('session_send').length === 1, { timeout: 5000, interval: 5 });
+      expect(settled('session_send')[0]?.preview).toContain(`Delivered your message to ${child.id}`);
+    });
+
+    it("does not resolve another parent's agent by its scene name", async () => {
+      const mine = await codeSession(projectA);
+      const other = await codeSession(projectA);
+      const theirs = await agentOf(other, 'Their agent');
+      const name = await nameOf(other.id, theirs.id);
+
+      await service.send(mine.id, 'reach theirs');
+      callTool(await awaitStreamOf('reach theirs'), 'c1', 'session_read', { session_id: name });
+      await vi.waitUntil(() => settled('session_read').length === 1, { timeout: 5000, interval: 5 });
+      const outcome = JSON.stringify(settled('session_read')[0]);
+      expect(outcome).toMatch(/No conversation matches/);
+      expect(outcome).not.toContain('reply from Their agent');
     });
   });
 });

@@ -32,6 +32,7 @@ export * from './StatusIncidentModel';
 export * from './StatusOverrideModel';
 export * from './StatusProbeResultModel';
 export * from './StatusProbeStateModel';
+export * from './StatusProductModel';
 export * from './StatusRunStateModel';
 export * from './StatusSnapshotModel';
 export * from './StorageDriftRecordModel';
