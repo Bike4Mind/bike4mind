@@ -243,8 +243,9 @@ const routerInstance = shouldUseSharedRouter
             }
           : {}),
       // Attach both edge functions on every stage that owns its router (deployed +
-      // shared-dev). The viewer-request function stamps the origin-verify secret and the
-      // user-file marker BEFORE SST's URI rewrite; the viewer-response function reads the
+      // shared-dev). The viewer-request function answers retired /status URLs with a redirect,
+      // then stamps the origin-verify secret and the user-file marker, all BEFORE SST's URI
+      // rewrite; the viewer-response function reads the
       // marker to apply the CSP backstop, adds x-robots-tag noindex on every non-production
       // stage, and additionally injects permissive CORS on personal `sst dev` stages.
       // Previews on the shared response function get it attached in transform.cdn below.

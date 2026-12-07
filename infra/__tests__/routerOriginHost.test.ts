@@ -97,5 +97,16 @@ describe('router origin Host forwarding', () => {
     // SST's own `minify` tag strips whitespace before our transform sees the code.
     const sstMinified = transformSync(matches[0], { minifyWhitespace: true, target: 'es2018' }).code;
     expect(prepareRouterRequestFunction(sstMinified)).toMatch(pinned);
+    // Run SST's own origin helpers after identifier minification, not just pattern-match them.
+    const updateRequestOrigin = vi.fn();
+    const event = { request: { headers: { host: { value: 'app.example.test' } } } };
+    runInNewContext(`${prepareRouterRequestFunction(sstMinified)}; setUrlOrigin('backend.example.test');`, {
+      event,
+      cf: { updateRequestOrigin },
+    });
+    expect(updateRequestOrigin).toHaveBeenCalledWith(
+      expect.objectContaining({ domainName: 'backend.example.test', hostHeader: 'backend.example.test' })
+    );
+    expect(event.request.headers).toMatchObject({ 'x-forwarded-host': { value: 'app.example.test' } });
   });
 });

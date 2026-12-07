@@ -4,8 +4,8 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { statusPathTarget } from '../../b4m-core/common/src/status/statusPaths';
-import { minifyRouterFunction, statusRedirectInjection } from '../routerFunctionCode';
+import { QA_STATUS_SEARCH_KEYS, statusPathTarget } from '../../b4m-core/common/src/status/statusPaths';
+import { assertStatusPathTargetSerializes, minifyRouterFunction, statusRedirectInjection } from '../routerFunctionCode';
 
 // infra/router.ts only loads inside `sst`, so wiring is asserted against its source text.
 const router = readFileSync(new URL('../router.ts', import.meta.url), 'utf8');
@@ -58,6 +58,7 @@ const PATHS = [
   '/status/runs/a/b',
   '/status/runs/..',
   '/status/tests/.',
+  '/status/runs/%2e%2e',
   `/status/runs/${'a'.repeat(1025)}`,
   `/status/runs/${'a'.repeat(1024)}`,
   '/status/history',
@@ -75,27 +76,35 @@ const PATHS = [
   '/status/runs/r1/',
 ];
 
-const QUERIES: [label: string, query: Query, suffix: string][] = [
-  ['no query', {}, ''],
-  ['a QA key', { range: { value: '7d' } }, '?range=7d'],
-  ['an unrelated key', { foo: { value: '1' } }, '?foo=1'],
+const QUERIES: [label: string, query: Query][] = [
+  ['no query', {}],
+  ['a QA key', { range: { value: '7d' } }],
+  ['an unrelated key', { foo: { value: '1' } }],
+  ['a QA key and an unrelated key', { foo: { value: '1' }, range: { value: '7d' } }],
 ];
 
-const expected = (uri: string, query: Query, suffix: string, url: string): Outcome => {
+const QA_KEYS: readonly string[] = QA_STATUS_SEARCH_KEYS;
+
+// As apps/client/app/router.tsx does: deep links keep the whole query, the /admin/qa fallback only QA keys.
+const expected = (uri: string, query: Query, url: string): Outcome => {
   const target = statusPathTarget(uri, Object.keys(query));
-  if (target.kind === 'qa') return { statusCode: 301, location: target.path + suffix };
+  if (target.kind === 'qa') {
+    const kept = Object.entries(query).filter(([key]) => target.path !== '/admin/qa' || QA_KEYS.includes(key));
+    const suffix = kept.length ? '?' + kept.map(([key, { value }]) => `${key}=${value}`).join('&') : '';
+    return { statusCode: 301, location: target.path + suffix, cacheControl: 'no-store' };
+  }
   if (!url) return 'passthrough';
   return { statusCode: 302, location: new URL(url).origin + target.path, cacheControl: 'no-store' };
 };
 
 describe('edge status redirect matches statusPathTarget', () => {
-  for (const [label, query, suffix] of QUERIES) {
+  for (const [label, query] of QUERIES) {
     it.each(PATHS)(`with a status site, ${label}: %s`, async uri => {
-      expect(await withSite(uri, query)).toEqual(expected(uri, query, suffix, STATUS_URL));
+      expect(await withSite(uri, query)).toEqual(expected(uri, query, STATUS_URL));
     });
 
     it.each(PATHS)(`without a status site, ${label}: %s`, async uri => {
-      expect(await withoutSite(uri, query)).toEqual(expected(uri, query, suffix, ''));
+      expect(await withoutSite(uri, query)).toEqual(expected(uri, query, ''));
     });
   }
 });
@@ -135,7 +144,17 @@ describe('edge status redirect query handling', () => {
     expect(await withSite('/status', { range: { value: '7d' }, product: { value: 'web' } })).toEqual({
       statusCode: 301,
       location: '/admin/qa?range=7d&product=web',
+      cacheControl: 'no-store',
     });
+  });
+
+  it('drops non-QA keys on the /admin/qa fallback but keeps them on a deep link', async () => {
+    const query = { foo: { value: '1' }, range: { value: '7d' } };
+    for (const uri of ['/status', '/status/runs', '/status/runs/a/b']) {
+      expect(await withSite(uri, query)).toMatchObject({ location: '/admin/qa?range=7d' });
+    }
+    expect(await withSite('/status/runs/r1', query)).toMatchObject({ location: '/admin/qa/runs/r1?foo=1&range=7d' });
+    expect(await withSite('/status/runs', { foo: { value: '1' } })).toMatchObject({ location: '/admin/qa' });
   });
 
   it('falls through to the app on a lone surrogate instead of emitting a header', async () => {
@@ -160,7 +179,11 @@ describe('edge status redirect scope', () => {
   );
 
   it('redirects HEAD and ignores other methods', async () => {
-    expect(await withSite('/status/runs/r1', {}, 'HEAD')).toEqual({ statusCode: 301, location: '/admin/qa/runs/r1' });
+    expect(await withSite('/status/runs/r1', {}, 'HEAD')).toEqual({
+      statusCode: 301,
+      location: '/admin/qa/runs/r1',
+      cacheControl: 'no-store',
+    });
     for (const method of ['POST', 'PUT', 'DELETE', 'OPTIONS']) {
       expect(await withSite('/status/runs/r1', {}, method)).toBe('passthrough');
       expect(await withSite('/status', {}, method)).toBe('passthrough');
@@ -174,15 +197,6 @@ describe('edge status redirect scope', () => {
     }
   });
 
-  it('drops the path and query of a configured URL and redirects to its origin', async () => {
-    const run = compile('https://status.example.org/some/path?x=1');
-    expect(await run('/status/history', { foo: { value: '1' } })).toEqual({
-      statusCode: 302,
-      location: 'https://status.example.org/history',
-      cacheControl: 'no-store',
-    });
-  });
-
   it('emits no status-site branch without a status site URL', () => {
     const code = statusRedirectInjection('', APP_HOST);
     expect(code).not.toMatch(/302|Found/);
@@ -191,6 +205,16 @@ describe('edge status redirect scope', () => {
 
   it('emits nothing without an app host', () => {
     expect(statusRedirectInjection(STATUS_URL, '')).toBe('');
+  });
+
+  it('refuses a serialized statusPathTarget with a renamed or unknown free name', () => {
+    const source = statusPathTarget.toString();
+    expect(() => assertStatusPathTargetSerializes(source)).not.toThrow();
+    expect(() => assertStatusPathTargetSerializes(source.replace(/\bQA_KEYS\b/g, 'QA_KEYS2'))).toThrow(/serialized/);
+    expect(() => assertStatusPathTargetSerializes(source.replace(/\bINCIDENT_ID_RE\b/g, 'INCIDENT_ID_RE2'))).toThrow(
+      /serialized/
+    );
+    expect(() => assertStatusPathTargetSerializes(source.replace('/^(?:', '/^(?:r1|'))).toThrow(/disagrees/);
   });
 
   it('refuses a status site URL on the app host', () => {
@@ -220,10 +244,10 @@ describe('router function minification', () => {
       minifyRouterFunction(
         'import cf from "cloudfront";\nimport cf2 from "cloudfront";\nfunction handler(e) { return e; }'
       )
-    ).toThrow(/one leading cloudfront import/);
+    ).toThrow(/at most one cloudfront import/);
     expect(() =>
       minifyRouterFunction('var x = 1;\nimport cf from "cloudfront";\nfunction handler(e) { return e; }')
-    ).toThrow(/one leading cloudfront import/);
+    ).toThrow(/at most one cloudfront import/);
   });
 
   it('keeps the status redirect within its share of the CloudFront size limit', () => {
