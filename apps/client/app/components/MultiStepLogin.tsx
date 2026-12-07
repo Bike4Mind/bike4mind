@@ -194,7 +194,11 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
   // Redirect if already logged in
   useEffect(() => {
     // A remount can run this before the sign-in's own navigation has reached the address bar.
-    if (isLoggedIn && !signInNavigatedRef.current && router.history.location.pathname.startsWith('/login')) {
+    if (
+      isLoggedIn &&
+      !signInNavigatedRef.current &&
+      router.history.location.pathname.toLowerCase().startsWith('/login')
+    ) {
       const searchParams = new URLSearchParams(window.location.search);
       applyRedirect(router.history, resolveSignInRedirect(searchParams.get('redirectTo'), null), '/new', true);
     }

@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   startOAuthSignIn: vi.fn(),
   mutateAsync: vi.fn(),
   navigate: vi.fn(),
+  routerState: { pathname: '/register' },
+  userState: { currentUser: null as unknown },
   allowOpenRegistration: true,
   configLoading: false,
   configError: false,
@@ -70,7 +72,7 @@ vi.mock('@client/app/hooks/data/passkeys', () => ({
   passkeysSupported: () => false,
 }));
 vi.mock('@client/app/contexts/UserContext', () => ({
-  useUser: () => ({ setCurrentUser: mocks.setCurrentUser, currentUser: null }),
+  useUser: () => ({ setCurrentUser: mocks.setCurrentUser, currentUser: mocks.userState.currentUser }),
 }));
 vi.mock('@client/app/hooks/useAccessToken', () => ({
   useAccessToken: Object.assign(() => ({ setAccessToken: mocks.setAccessToken }), {
@@ -79,7 +81,7 @@ vi.mock('@client/app/hooks/useAccessToken', () => ({
 }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
-  useRouter: () => ({ history: { location: { pathname: '/register' } } }),
+  useRouter: () => ({ history: { location: { pathname: mocks.routerState.pathname } } }),
 }));
 vi.mock('@client/app/utils/authRedirect', async importOriginal => ({
   ...(await importOriginal<typeof import('@client/app/utils/authRedirect')>()),
@@ -272,6 +274,27 @@ describe('Register', () => {
       expect(link).toHaveAttribute('target', '_blank');
       expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     }
+  });
+});
+
+describe('Register - already-logged-in bounce', () => {
+  beforeEach(() => {
+    vi.mocked(applyRedirect).mockClear();
+    mocks.userState.currentUser = { id: 'real-user' };
+    mocks.routerState.pathname = '/register';
+  });
+
+  afterEach(() => {
+    mocks.userState.currentUser = null;
+    mocks.routerState.pathname = '/register';
+  });
+
+  it.each(['/register', '/Register'])('redirects away from %s when a session exists', pathname => {
+    mocks.routerState.pathname = pathname;
+    renderRegister();
+
+    expect(applyRedirect).toHaveBeenCalledTimes(1);
+    expect(applyRedirect).toHaveBeenCalledWith(expect.anything(), undefined, '/', true);
   });
 });
 

@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   trackSignupConversion: vi.fn(),
   applyRedirect: vi.fn(),
   navigate: vi.fn(),
+  routerState: { pathname: '/login' },
   // Mutable so the "already logged in" tests can vary the session state. Not reset by
   // vi.clearAllMocks() (it only touches mock fns) - each describe's beforeEach resets these.
   userState: { currentUser: null as unknown },
@@ -97,7 +98,7 @@ vi.mock('@client/app/hooks/data/passkeys', () => ({
 }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mocks.navigate,
-  useRouter: () => ({ history: { location: { pathname: '/login' } } }),
+  useRouter: () => ({ history: { location: { pathname: mocks.routerState.pathname } } }),
 }));
 // finishLogin calls applyRedirect(router.history, ...); stub it so the empty history is inert.
 vi.mock('@client/app/utils/authRedirect', async importOriginal => ({
@@ -735,6 +736,7 @@ describe('MultiStepLogin \u2014 already-logged-in redirect guard', () => {
     vi.clearAllMocks();
     mocks.userState.currentUser = null;
     mocks.accessTokenState.accessToken = null;
+    mocks.routerState.pathname = '/login';
   });
 
   it('renders the login form and does NOT redirect when currentUser is a stale stub with no access token', () => {
@@ -757,6 +759,16 @@ describe('MultiStepLogin \u2014 already-logged-in redirect guard', () => {
 
     // isLoggedIn short-circuits the render to null and the effect bounces to the app shell.
     expect(screen.queryByTestId('login-email-input')).not.toBeInTheDocument();
+    expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), undefined, '/new', true);
+  });
+
+  it('redirects from /Login too, since route matching is case-insensitive', () => {
+    mocks.routerState.pathname = '/Login';
+    mocks.userState.currentUser = { id: 'real-user' };
+    mocks.accessTokenState.accessToken = 'live-token';
+
+    renderLogin();
+
     expect(mocks.applyRedirect).toHaveBeenCalledWith(expect.anything(), undefined, '/new', true);
   });
 });
