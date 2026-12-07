@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 import { studioDirectorBriefing } from '@bike4mind/common';
 import { useStudioFeature } from '@client/app/components/Studio/useStudioFeature';
 import { useCreateStudioComposition } from '@client/app/hooks/data/studioCompositions';
+import { useDirectUnavailableReason } from './DirectButton';
 import { detectProductionRequest, type ProductionRequest } from './productionRequest';
 import { useDirectLaunch } from './useDirectLaunch';
 
@@ -39,6 +40,7 @@ type SuggestionProps = { request: ProductionRequest; questId: string | undefined
 
 const Suggestion = ({ request, questId }: SuggestionProps) => {
   const productionsOpen = useStudioFeature('productions');
+  const directUnavailable = useDirectUnavailableReason() !== undefined;
   const dismissed = useDismissedProductionSuggestions(state =>
     questId ? state.dismissedIds.includes(questId) : false
   );
@@ -48,7 +50,7 @@ const Suggestion = ({ request, questId }: SuggestionProps) => {
   const navigate = useNavigate();
   const [starting, setStarting] = useState(false);
 
-  if (!productionsOpen || dismissed) return null;
+  if (!productionsOpen || directUnavailable || dismissed) return null;
 
   const isFilm = request.template === 'short_film';
 

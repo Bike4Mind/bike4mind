@@ -9,6 +9,7 @@ import ProductionSuggestionCard, { useDismissedProductionSuggestions } from './P
 const { h } = vi.hoisted(() => ({
   h: {
     productionsOpen: true,
+    directUnavailable: undefined as string | undefined,
     create: vi.fn(),
     generateNewSession: vi.fn(),
     navigate: vi.fn(),
@@ -21,6 +22,7 @@ const { h } = vi.hoisted(() => ({
 vi.mock('@client/app/components/Studio/useStudioFeature', () => ({
   useStudioFeature: (feature: string) => feature === 'productions' && h.productionsOpen,
 }));
+vi.mock('./DirectButton', () => ({ useDirectUnavailableReason: () => h.directUnavailable }));
 vi.mock('@client/app/hooks/data/studioCompositions', () => ({
   useCreateStudioComposition: () => ({ mutateAsync: h.create }),
 }));
@@ -49,6 +51,7 @@ describe('ProductionSuggestionCard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     h.productionsOpen = true;
+    h.directUnavailable = undefined;
     useDismissedProductionSuggestions.setState({ dismissedIds: [] });
     h.generateNewSession.mockResolvedValue({ id: 'session1' });
     h.create.mockResolvedValue({
@@ -66,6 +69,18 @@ describe('ProductionSuggestionCard', () => {
 
   it('stays hidden when Productions is not open to the user', () => {
     h.productionsOpen = false;
+    render(wrap(<ProductionSuggestionCard prompt={AD_PROMPT} questId="quest1" />));
+    expect(card()).toBeNull();
+  });
+
+  it('stays hidden while Agent Mode is off for the organization', () => {
+    h.directUnavailable = 'Agent Mode is turned off for your organization';
+    render(wrap(<ProductionSuggestionCard prompt={AD_PROMPT} questId="quest1" />));
+    expect(card()).toBeNull();
+  });
+
+  it('stays hidden while the Agent Mode setting is still loading', () => {
+    h.directUnavailable = '';
     render(wrap(<ProductionSuggestionCard prompt={AD_PROMPT} questId="quest1" />));
     expect(card()).toBeNull();
   });

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Button, FormControl, FormLabel, Modal, ModalDialog, Stack, Textarea, Tooltip, Typography } from '@mui/joy';
 import { toast } from 'sonner';
 import { studioDirectorBriefing, type IFabFileDocument, type StudioCompositionResponse } from '@bike4mind/common';
@@ -44,7 +44,7 @@ type DirectedShot = NonNullable<StudioCompositionResponse['shots']>[number];
 
 // A template's starter shots have only a title and intent; a shot is part of an earlier ad once it has a prompt, a
 // voice line or takes.
-const isAuthoredShot = (shot: DirectedShot): boolean =>
+export const isAuthoredShot = (shot: DirectedShot): boolean =>
   Boolean(shot.prompt?.trim() || shot.voiceLine?.trim() || (shot.fileIds?.length ?? 0) > 0);
 
 // A Direct launch on a production that already has shots is the user asking for a new ad; without saying so the
@@ -67,15 +67,67 @@ const redirectLines = (
     : [];
 };
 
+export const DIRECT_LABEL = 'Make it with AI';
+export const DIRECT_EMPTY_LABEL = 'Describe your video and let AI build it';
+
+/**
+ * Why Direct cannot start, or undefined when it can. Directing runs on the agent executor, which only the org-wide
+ * Agent Mode switch turns off; the personal Agent Mode toggle does not apply. Empty while settings load.
+ */
+export const useDirectUnavailableReason = (): string | undefined => {
+  const { isAdminFeatureEnabled, isLoading } = useFeatureEnabled();
+  if (isAdminFeatureEnabled('EnableAgentMode')) return undefined;
+  return isLoading ? '' : 'Agent Mode is turned off for your organization';
+};
+
+type DirectComposition = Pick<StudioCompositionResponse, 'id' | 'brief' | 'brandKit' | 'shots'> &
+  Partial<Pick<StudioCompositionResponse, 'template' | 'timeline'>>;
+
+/**
+ * Starts Direct on an existing production through useDirectLaunch, adding the product photo, character and re-direct
+ * lines. Resolves false (after a toast) when it could not start.
+ */
+export const useStartDirect = () => {
+  const launchDirect = useDirectLaunch();
+
+  return useCallback(
+    async (composition: DirectComposition, brief: string, product: IFabFileDocument | null = null) => {
+      const trimmedBrief = brief.trim();
+      const copy = composition.template === 'short_film' ? FILM_COPY : AD_COPY;
+      const { template, timeline } = composition;
+      const briefing =
+        template && timeline ? studioDirectorBriefing({ template, brief: composition.brief, timeline }) : undefined;
+      try {
+        // Leaving the editor is intentional: it autosaves its local timeline draft, which would overwrite the
+        // agent's writes if it stayed open.
+        await launchDirect({
+          compositionId: composition.id,
+          brief: trimmedBrief,
+          briefing,
+          extraLines: [
+            ...(copy.productPhoto ? productLines(product, composition.brandKit?.productFileIds ?? []) : []),
+            ...characterLines(composition.brandKit?.characters ?? []),
+            ...redirectLines(composition.shots ?? [], trimmedBrief, composition.brief?.summary, copy.piece),
+          ],
+        });
+        return true;
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Could not start directing. Please try again.');
+        return false;
+      }
+    },
+    [launchDirect]
+  );
+};
+
 type DirectDialogProps = {
-  composition: Pick<StudioCompositionResponse, 'id' | 'brief' | 'brandKit' | 'shots'> &
-    Partial<Pick<StudioCompositionResponse, 'template' | 'timeline'>>;
+  composition: DirectComposition;
   open: boolean;
   onClose: () => void;
 };
 
 export const DirectDialog = ({ composition, open, onClose }: DirectDialogProps) => {
-  const launchDirect = useDirectLaunch();
+  const startDirect = useStartDirect();
   const pickerRef = useRef<EmbeddedFileBrowserHandle>(null);
   const [brief, setBrief] = useState(composition.brief?.summary ?? '');
   const [product, setProduct] = useState<IFabFileDocument | null>(null);
@@ -83,30 +135,11 @@ export const DirectDialog = ({ composition, open, onClose }: DirectDialogProps) 
 
   const trimmedBrief = brief.trim();
   const copy = composition.template === 'short_film' ? FILM_COPY : AD_COPY;
-  const { template, timeline } = composition;
-  const briefing =
-    template && timeline ? studioDirectorBriefing({ template, brief: composition.brief, timeline }) : undefined;
 
   const submit = async () => {
     if (!trimmedBrief || creating) return;
     setCreating(true);
-    try {
-      // Leaving the editor is intentional: it autosaves its local timeline draft, which would overwrite the
-      // agent's writes if it stayed open.
-      await launchDirect({
-        compositionId: composition.id,
-        brief: trimmedBrief,
-        briefing,
-        extraLines: [
-          ...(copy.productPhoto ? productLines(product, composition.brandKit?.productFileIds ?? []) : []),
-          ...characterLines(composition.brandKit?.characters ?? []),
-          ...redirectLines(composition.shots ?? [], trimmedBrief, composition.brief?.summary, copy.piece),
-        ],
-      });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not start directing. Please try again.');
-      setCreating(false);
-    }
+    if (!(await startDirect(composition, trimmedBrief, product))) setCreating(false);
   };
 
   return (
@@ -192,28 +225,35 @@ export const DirectDialog = ({ composition, open, onClose }: DirectDialogProps) 
 type DirectButtonProps = Pick<DirectDialogProps, 'composition'> & {
   /** The editor holds edits it cannot save on the way out, so leaving it would ask first. */
   blocked: boolean;
+  label?: string;
+  testId?: string;
 };
 
 /**
- * Directing runs in agent mode; without it the launch would fall back to a plain chat with none of the tools, so
- * the button is not offered. While the editor's draft cannot be saved, leaving is blocked, so it is disabled.
+ * Opens Direct. Shown whenever Productions is; disabled with the reason while the org-wide Agent Mode switch is off
+ * or while the editor's draft cannot be saved (leaving is blocked).
  */
-const DirectButton = ({ composition, blocked }: DirectButtonProps) => {
-  const { isFeatureEnabled } = useFeatureEnabled();
+const DirectButton = ({
+  composition,
+  blocked,
+  label = DIRECT_LABEL,
+  testId = 'production-direct-btn',
+}: DirectButtonProps) => {
+  const unavailableReason = useDirectUnavailableReason();
   const [open, setOpen] = useState(false);
-  if (!isFeatureEnabled('agentMode')) return null;
   return (
     <>
-      <Tooltip title={blocked ? 'Fix the issues in the editor before directing' : ''}>
+      <Tooltip title={blocked ? 'Fix the issues in the editor before directing' : (unavailableReason ?? '')}>
         <span>
           <Button
-            variant="soft"
+            variant="solid"
+            color="primary"
             size="sm"
-            disabled={blocked}
+            disabled={blocked || unavailableReason !== undefined}
             onClick={() => setOpen(true)}
-            data-testid="production-direct-btn"
+            data-testid={testId}
           >
-            Direct
+            {label}
           </Button>
         </span>
       </Tooltip>
