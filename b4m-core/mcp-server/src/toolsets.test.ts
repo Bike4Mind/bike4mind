@@ -13,7 +13,7 @@ describe('parseToolsets', () => {
   });
   it('always includes jobs', () => expect(ids('about')).toEqual(['about', 'jobs']));
   it('handles all, default, empty and undefined', () => {
-    const all = ['about', 'jobs', 'live_artifacts'];
+    const all = ['about', 'account', 'jobs', 'live_artifacts'];
     expect(ids('all')).toEqual(all);
     expect(ids('default')).toEqual(all);
     expect([...parseToolsets('all', [])].sort()).toEqual(all);

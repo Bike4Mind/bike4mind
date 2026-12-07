@@ -161,6 +161,7 @@ const handler = baseApi({
         signal,
         scopes: req.apiKeyInfo!.scopes,
         exposureCeiling: req.apiKeyInfo!.exposureCeiling,
+        credentialExpiresAt: req.apiKeyInfo!.expiresAt ? new Date(req.apiKeyInfo!.expiresAt).toISOString() : null,
         toolsets,
         waitBudgetSeconds: WAIT_BUDGET_SECONDS.http,
         baseUrl,

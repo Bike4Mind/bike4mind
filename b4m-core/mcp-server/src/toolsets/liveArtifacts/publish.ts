@@ -180,8 +180,11 @@ async function assertGateEnforceable(ctx: ToolContext, args: Args, detail: Publi
   throw new StepError(fail(`An access gate needs a public page or a live share link. ${ACCESS_GATE_FIXES}`));
 }
 
+type PublishVerification =
+  { detail: PublishedPageDetail; verified: true } | { detail: PublishedPageDetail; verified: false; note: string };
+
 /** Reads the page back after finalize and checks the served index.html bytes against what was sent or kept. */
-async function verify(ctx: ToolContext, publicId: string, expectedIndex: string | null) {
+async function verify(ctx: ToolContext, publicId: string, expectedIndex: string | null): Promise<PublishVerification> {
   const detail = await getDetail(ctx, publicId);
   if (expectedIndex && detail.sha256_index !== expectedIndex) {
     throw new StepError(
@@ -196,7 +199,16 @@ async function verify(ctx: ToolContext, publicId: string, expectedIndex: string 
     served = sha256Hex(await readFile(ctx, publicId, 'index.html'));
   } catch (error) {
     // The page is already live; an unreadable deployment reports it unverified instead of failing the write.
-    if (error instanceof ReadbackUnavailable) return { detail, verified: false };
+    if (error instanceof StepError) {
+      return {
+        detail,
+        verified: false,
+        note:
+          error instanceof ReadbackUnavailable
+            ? READBACK_UNAVAILABLE_NOTE
+            : 'The served index.html could not be read back, so its bytes were not checked.',
+      };
+    }
     throw error;
   }
   if (served !== detail.sha256_index) {
@@ -208,12 +220,9 @@ async function verify(ctx: ToolContext, publicId: string, expectedIndex: string 
 }
 
 /** The structured answer for a verified or unverified publish; an unverified one carries the reason. */
-function publishedAnswer(
-  v: { detail: PublishedPageDetail; verified: boolean },
-  rest: { uploaded: string[]; kept: string[] }
-) {
+function publishedAnswer(v: PublishVerification, rest: { uploaded: string[]; kept: string[] }) {
   const result = ok({ ...pageResult(v.detail), sha256_index: v.detail.sha256_index, verified: v.verified, ...rest });
-  return v.verified ? result : addNote(result, `${READBACK_UNAVAILABLE_NOTE} The page is published.`);
+  return v.verified ? result : addNote(result, `${v.note} The page is published.`);
 }
 
 /**

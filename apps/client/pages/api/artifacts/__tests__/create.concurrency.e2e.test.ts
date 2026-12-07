@@ -46,7 +46,14 @@ vi.mock('@server/auth/auth', async orig => ({
 }));
 
 import { ApiKeyScope } from '@bike4mind/common';
-import { AdminSettings, Artifact, ArtifactContent, ArtifactVersion, User } from '@bike4mind/database';
+import {
+  AdminSettings,
+  Artifact,
+  ArtifactContent,
+  ArtifactVersion,
+  User,
+  artifactRepository,
+} from '@bike4mind/database';
 import handler from '../index';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -105,15 +112,41 @@ describe('POST /api/artifacts concurrent creates with one id', () => {
     const id = 'artifact_html_landing-page_1733300000123_0';
     const body = { id, type: 'html', title: 'Landing page', content: '<html></html>', identifier: 'landing-page' };
 
-    const responses = await Promise.all([postCreate(body), postCreate(body)]);
+    const mainWriteReached = Promise.withResolvers<void>();
+    const releaseMainWrite = Promise.withResolvers<void>();
+    const createArtifact = artifactRepository.create.bind(artifactRepository);
+    vi.spyOn(artifactRepository, 'create').mockImplementationOnce(async input => {
+      mainWriteReached.resolve();
+      await releaseMainWrite.promise;
+      return createArtifact(input);
+    });
+    const winner = postCreate(body);
+    try {
+      // Content and version exist, but the artifact row is still pending: the loser must see 409.
+      await Promise.race([
+        mainWriteReached.promise,
+        winner.then(() => {
+          throw new Error('Creation completed without reaching the held main write');
+        }),
+      ]);
+      const loser = await postCreate(body);
+      expect(loser._getStatusCode()).toBe(409);
+      releaseMainWrite.resolve();
+      const responses = [await winner, loser];
 
-    const statuses = responses.map(res => res._getStatusCode()).sort((a, b) => b - a);
-    expect(statuses[0]).toBe(201);
-    // The loser gets 200 when the winner's artifact row is already in, else 409. Both mean saved.
-    expect([200, 409]).toContain(statuses[1]);
-    expect(await Artifact.countDocuments({ id })).toBe(1);
-    expect(await ArtifactContent.countDocuments({ artifactId: id })).toBe(1);
-    expect(await ArtifactVersion.countDocuments({ artifactId: id })).toBe(1);
+      const statuses = responses.map(res => res._getStatusCode()).sort((a, b) => a - b);
+      // Exactly one creation succeeds; the other client sees the saved row or a concurrent-create conflict.
+      expect([
+        [200, 201],
+        [201, 409],
+      ]).toContainEqual(statuses);
+      expect(await Artifact.countDocuments({ id })).toBe(1);
+      expect(await ArtifactContent.countDocuments({ artifactId: id })).toBe(1);
+      expect(await ArtifactVersion.countDocuments({ artifactId: id })).toBe(1);
+    } finally {
+      releaseMainWrite.resolve();
+      await Promise.allSettled([winner]);
+    }
   });
 
   it('answers a later repeat create by the same user with the saved row', async () => {

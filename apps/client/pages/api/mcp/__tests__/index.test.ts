@@ -462,6 +462,44 @@ describe('tools/call', () => {
     );
   }, 60_000);
 
+  it("passes the key's exposure ceiling and expiry to the tools, and whoami reports them", async () => {
+    withKey({
+      exposureCeiling: 'organization',
+      expiresAt: new Date('2027-01-01T00:00:00.000Z'),
+      scopes: [ApiKeyScope.READ_FILES],
+    });
+    const res = await post(toolCall('whoami'));
+    expect(mockRegister).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ exposureCeiling: 'organization', credentialExpiresAt: '2027-01-01T00:00:00.000Z' })
+    );
+    expect(res.json.result.structuredContent).toMatchObject({
+      status: 'done',
+      result: {
+        credential: {
+          kind: 'http',
+          scopes: [ApiKeyScope.READ_FILES],
+          exposure_ceiling: 'organization',
+          expires_at: '2027-01-01T00:00:00.000Z',
+        },
+        account: null,
+      },
+    });
+    expect(mockLogUsage).toHaveBeenCalledWith(expect.objectContaining({ mcpTool: 'whoami' }));
+  }, 60_000);
+
+  it('keeps a key with no expiry or stored ceiling as never-expiring and uncapped', async () => {
+    const res = await post(toolCall('whoami'));
+    expect(mockRegister).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ exposureCeiling: undefined, credentialExpiresAt: null })
+    );
+    expect(res.json.result.structuredContent.result.credential).toMatchObject({
+      exposure_ceiling: null,
+      expires_at: null,
+    });
+  }, 60_000);
+
   it('logs an unknown tool name as unknown', async () => {
     await post(toolCall('no_such_tool'));
     expect(mockLogUsage).toHaveBeenCalledWith(expect.objectContaining({ mcpTool: 'unknown' }));

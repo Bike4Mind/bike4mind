@@ -11,14 +11,15 @@ registerBike4MindTools(server, {
   blobs: createFetchBlobs({ baseUrl, allowedOrigins: [storageOrigin] }), // signed-URL GET/PUT, host-checked
   kind: 'stdio', // or 'http'
   scopes: 'all', // the key's scopes, or 'all' when unknown / keyless
-  exposureCeiling: keyExposureCeiling, // the key's own ceiling; leave it out when the key has none (absent = uncapped)
+  exposureCeiling: keyExposureCeiling, // omit when absent or unknown; publish services enforce the key's policy
+  credentialExpiresAt: null, // ISO 8601, null = never expires; omit when unknown
   toolsets: parseToolsets(process.env.TOOLSETS), // `?toolsets=` / `--toolsets`
   waitBudgetSeconds: 900,
   baseUrl,
 });
 ```
 
-Tools are filtered by toolset and scope **before** registration, so listing is deterministic and needs no network.
+Tools are filtered by toolset and scope **before** registration, so listing is deterministic and needs no network. A key cannot see what it is missing from the listing; `whoami` (the `account` toolset) reports the tools hidden from it and the scope each needs.
 
 ## Adding a tool
 
@@ -49,9 +50,9 @@ CLI's Briefcase prompts) are listed first, then the package's own, deduped by na
 ctx)` serves static docs. Both list only what `ctx`'s toolsets and scopes can use, and both must run before
 `server.connect()`.
 
-| Name | Kind | Listed when |
-|---|---|---|
-| `publish-live-artifact` | prompt | `publish_live_artifact` is visible |
+| Name                       | Kind                                                 | Listed when                        |
+| -------------------------- | ---------------------------------------------------- | ---------------------------------- |
+| `publish-live-artifact`    | prompt                                               | `publish_live_artifact` is visible |
 | `b4m://docs/publish-rules` | resource (text/markdown, `src/docs/publishRules.ts`) | `publish_live_artifact` is visible |
 
 ## Live Artifacts

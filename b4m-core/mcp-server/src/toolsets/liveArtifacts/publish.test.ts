@@ -1,5 +1,7 @@
 import { PUBLISH_LIMITS } from '@bike4mind/common';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { MCP_INLINE_CONTENT_MAX_BYTES } from '../../context';
+import { createFetchBlobs } from '../../transport/blobs';
 import { parseJob } from '../../jobs/registry';
 import {
   connect,
@@ -385,6 +387,55 @@ describe('publish_live_artifact: transfers', () => {
       note: expect.stringContaining('cannot read published files back'),
     });
     expect(dep.text('app.css')).toBe('x');
+  });
+
+  it('reports a staged large page as published when the real read-back cap refuses its bytes', async () => {
+    const dep = fakeDeployment();
+    const client = await connect(dep.ctx);
+    const bytes = new TextEncoder().encode('x'.repeat(MCP_INLINE_CONTENT_MAX_BYTES + 1));
+    expect(bytes.byteLength).toBeLessThanOrEqual(PUBLISH_LIMITS.maxFileBytes);
+    const staged = await client.callTool({
+      name: 'stage_live_artifact_upload',
+      arguments: { title: 'Large', files: [{ path: 'index.html', size: bytes.byteLength }] },
+    });
+    const { staged_upload_id, uploads } = (
+      staged.structuredContent as { result: { staged_upload_id: string; uploads: { url: string }[] } }
+    ).result;
+    // Staged bytes are PUT directly by the caller, outside the MCP inline transfer limit.
+    await dep.blobs.put(uploads[0].url, { body: bytes });
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(bytes));
+    const bounded = createFetchBlobs({ baseUrl: dep.ctx.baseUrl, allowedOrigins: [STORAGE], fetch: fetchImpl });
+    dep.blobs.get.mockImplementation(bounded.get);
+    const res = await client.callTool({ name: 'publish_live_artifact', arguments: { staged_upload_id } });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toMatchObject({
+      status: 'done',
+      result: { public_id: PUBLIC_ID, verified: false, sha256_index: sha(bytes) },
+      note: expect.stringContaining('The page is published'),
+    });
+    expect(dep.page()!.files.get('index.html')!.bytes).toEqual(bytes);
+    expect(dep.writes.filter(op => op === 'finalizePublishedPage')).toHaveLength(1);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect((res.content as { text: string }[]).map(item => item.text).join(' ')).not.toMatch(
+      /try again|run the call again/i
+    );
+  });
+
+  it.each([404, 503])('keeps completed publication when the read-back route answers %s', async status => {
+    const dep = fakeDeployment();
+    dep.overrides.downloadPublishedPageFile = () => ({ status, headers: {}, json: { error: 'Unavailable' } });
+    const res = await publish(dep, { title: 'Readback', files: [{ path: 'index.html', content: INDEX }] });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toMatchObject({
+      status: 'done',
+      result: { public_id: PUBLIC_ID, verified: false },
+      note: expect.stringContaining('The page is published'),
+    });
+    expect(dep.text('index.html')).toBe(INDEX);
+    expect(dep.writes.filter(op => op === 'finalizePublishedPage')).toHaveLength(1);
+    expect((res.content as { text: string }[]).map(item => item.text).join(' ')).not.toMatch(
+      /try again|run the call again/i
+    );
   });
 
   it('tells edits to send files when the deployment cannot read them back, with no write', async () => {
