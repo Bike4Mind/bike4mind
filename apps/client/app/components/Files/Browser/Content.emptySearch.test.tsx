@@ -69,7 +69,11 @@ vi.mock('../../Knowledge/KnowledgeModal', () => {
 // switch into List view (the real ViewActions pulls in chrome this test does not exercise).
 vi.mock('./ViewActions', () => ({
   default: ({ value, onChange }: { value: { viewMode?: string }; onChange: (v: { viewMode: string }) => void }) => (
-    <button data-testid="stub-view-mode-list" onClick={() => onChange({ ...value, viewMode: 'list' })}>
+    <button
+      data-testid="stub-view-mode-list"
+      data-view-mode={value.viewMode}
+      onClick={() => onChange({ ...value, viewMode: 'list' })}
+    >
       list view
     </button>
   ),
@@ -93,7 +97,7 @@ import { FileBrowserInstanceProvider, FileBrowserInstanceValue } from './instanc
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
-const renderContent = () => {
+const renderContent = ({ switchToList = true } = {}) => {
   const value: FileBrowserInstanceValue = {
     selectedIds: new Set(),
     setSelectedIds: vi.fn(),
@@ -112,7 +116,7 @@ const renderContent = () => {
   );
   render(<FileBrowserContent />, { wrapper });
   // Content renders the view switcher twice (mobile + desktop); either one drives the same state.
-  fireEvent.click(screen.getAllByTestId('stub-view-mode-list')[0]);
+  if (switchToList) fireEvent.click(screen.getAllByTestId('stub-view-mode-list')[0]);
 };
 
 /**
@@ -165,6 +169,19 @@ describe('FileBrowserContent - no-match search empty state', () => {
     expect(searchParams).not.toContain('   ');
     expect(screen.queryByTestId('file-browser-empty-state')).not.toBeInTheDocument();
     expect(screen.getByText(/Total Files - 1/)).toBeInTheDocument();
+  });
+
+  it('stays on Overview for a spaces-only query and switches to List for a real term', async () => {
+    renderContent({ switchToList: false });
+    const viewMode = () => screen.getAllByTestId('stub-view-mode-list')[0].getAttribute('data-view-mode');
+    const initial = viewMode();
+    expect(initial).not.toBe('list');
+
+    await search('   ');
+    expect(viewMode()).toBe(initial);
+
+    await search('pdf');
+    expect(viewMode()).toBe('list');
   });
 
   it('Clear search restores the list, the search box and the total', async () => {
