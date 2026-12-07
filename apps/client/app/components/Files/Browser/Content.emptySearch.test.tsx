@@ -128,7 +128,8 @@ const search = async (term: string) => {
   } finally {
     vi.useRealTimers();
   }
-  expect(searchParams).toContain(term);
+  // The query gets the trimmed term; a spaces-only box sends no search at all.
+  expect(searchParams).toContain(term.trim() || undefined);
 };
 
 describe('FileBrowserContent - no-match search empty state', () => {
@@ -147,13 +148,23 @@ describe('FileBrowserContent - no-match search empty state', () => {
     expect(screen.queryByText(/You have no files/)).not.toBeInTheDocument();
   });
 
-  it('does not quote a whitespace-only search and still offers Clear search', async () => {
+  it('searches for the trimmed term when the query has surrounding spaces', async () => {
+    renderContent();
+
+    await search(' zzqq ');
+
+    expect(searchParams).not.toContain(' zzqq ');
+    expect(screen.getByTestId('file-browser-empty-state')).toHaveTextContent('No files match "zzqq"');
+  });
+
+  it('treats a spaces-only query as no search: full list and the Total Files header', async () => {
     renderContent();
 
     await search('   ');
 
-    expect(screen.getByTestId('file-browser-empty-state')).toHaveTextContent('No files match your search');
-    expect(screen.getByTestId('file-browser-clear-search-btn')).toBeInTheDocument();
+    expect(searchParams).not.toContain('   ');
+    expect(screen.queryByTestId('file-browser-empty-state')).not.toBeInTheDocument();
+    expect(screen.getByText(/Total Files - 1/)).toBeInTheDocument();
   });
 
   it('Clear search restores the list, the search box and the total', async () => {
