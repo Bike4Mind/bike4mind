@@ -1,13 +1,13 @@
 import type { SurfaceId, WorkspaceSurface, WorkspaceSurfaceIconKey } from '@bike4mind/common';
 import { MenuItem, Typography } from '@mui/joy';
 import CheckIcon from '@mui/icons-material/Check';
-import MenuBookIcon from '@mui/icons-material/MenuBook';
+import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
 import TempleBuddhistOutlinedIcon from '@mui/icons-material/TempleBuddhistOutlined';
 import { FC, ReactNode } from 'react';
 
 // Opti's glyph must match its row in the sidebar nav (layouts/Notebook/Sidenav/SidenavNav.tsx).
 const WORKSPACE_ICONS: Record<WorkspaceSurfaceIconKey, ReactNode> = {
-  notebook: <MenuBookIcon />,
+  notebook: <ForumOutlinedIcon />,
   opti: <TempleBuddhistOutlinedIcon />,
 };
 

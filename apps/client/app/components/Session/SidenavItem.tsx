@@ -25,11 +25,11 @@ import { AUTO_TITLE_PENDING_WINDOW_MS, formatSessionTitle, getPendingTitleLabel 
 import CloseIcon from '@mui/icons-material/Close';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import ContentCopyIcon from '@mui/icons-material/ContentCopyOutlined';
-import DownloadIcon from '@mui/icons-material/Download';
+import TextSnippetIcon from '@mui/icons-material/TextSnippetOutlined';
 import EditIcon from '@mui/icons-material/EditOutlined';
-import GridOnIcon from '@mui/icons-material/GridOn';
-import ArticleIcon from '@mui/icons-material/Article';
-import HtmlIcon from '@mui/icons-material/Html';
+import GridOnIcon from '@mui/icons-material/GridOnOutlined';
+import ArticleIcon from '@mui/icons-material/ArticleOutlined';
+import HtmlIcon from '@mui/icons-material/HtmlOutlined';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
 import FolderCopyIcon from '@mui/icons-material/FolderCopyOutlined';
@@ -39,9 +39,9 @@ import CompareArrowsIcon from '@mui/icons-material/CompareArrows';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
-import GearIcon from '@mui/icons-material/Settings';
-import TagIcon from '@mui/icons-material/Style';
-import SendIcon from '@mui/icons-material/Send';
+import GearIcon from '@mui/icons-material/SettingsOutlined';
+import TagIcon from '@mui/icons-material/StyleOutlined';
+import NotificationsActiveIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import { DataLakeIcon, DATA_LAKE } from '@client/app/components/datalake/dataLakeBranding';
 import {
   Badge,
@@ -73,7 +73,7 @@ import { useTranslation } from 'react-i18next';
 import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
 import useToggle from '@client/app/hooks/useToggle';
 import NotebookCurationModal from '@client/app/components/ProfileModal/NotebookCurationModal';
-import MenuBookIcon from '@mui/icons-material/MenuBook';
+import HistoryEduIcon from '@mui/icons-material/HistoryEduOutlined';
 import { useTriggerProactiveMessages } from '@client/app/hooks/data/agentProactiveMessaging';
 import { useSessionUnreadCount } from '@client/app/hooks/useUnreadProactiveMessages';
 import { green, greenAlpha } from '@client/app/utils/themes/colors';
@@ -484,7 +484,7 @@ const SessionSidenavItem: FC<{
         className="sidenav-item-menuitem-download"
         data-testid="sidenav-item-menuitem-download"
       >
-        <DownloadIcon /> Plain text (.txt)
+        <TextSnippetIcon /> Plain text (.txt)
       </MenuItem>
     </MenuSubmenu>
   );
@@ -579,7 +579,7 @@ const SessionSidenavItem: FC<{
             className="sidenav-item-menuitem-curate"
             data-testid="sidenav-item-menuitem-curate"
           >
-            <MenuBookIcon /> Curate
+            <HistoryEduIcon /> Curate
           </MenuItem>
           {isAdmin && (
             <MenuItem
@@ -588,7 +588,7 @@ const SessionSidenavItem: FC<{
               data-testid="sidenav-item-menuitem-trigger-proactive"
               disabled={triggerProactiveMessages.isPending}
             >
-              <SendIcon /> Test proactive messages
+              <NotificationsActiveIcon /> Test proactive messages
             </MenuItem>
           )}
         </MenuSubmenu>
