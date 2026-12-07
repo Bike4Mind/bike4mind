@@ -109,6 +109,9 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'user.erasure.previewed': { category: 'account', severity: 'notice', write: 'strict' },
   'user.erasure.requested': { category: 'account', severity: 'critical', write: 'strict' },
   'user.erasure.completed': { category: 'account', severity: 'critical', write: 'strict' },
+  // The same for a person without an account (packages/scripts/src/email-data-subject.ts), named by a
+  // keyed hash of their addresses only.
+  'data_subject.email_erasure.completed': { category: 'account', severity: 'critical', write: 'strict' },
   'user.deletion.denied': { category: 'account', severity: 'critical', write: 'bestEffort' },
   // notice, not critical like user.deleted: the sweep carrying out a user's own scheduled deletion.
   'user.deletion.completed': { category: 'account', severity: 'notice', write: 'strict' },
