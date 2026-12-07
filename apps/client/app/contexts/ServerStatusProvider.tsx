@@ -3,17 +3,11 @@ import { isPublicStatusPath } from '@bike4mind/common/status';
 import B4MComingSoonPage from '@client/app/components/b4m/ComingSoon';
 import MaintenanceComingSoonPage from '@client/app/components/common/MaintenanceComingSoonPage';
 import { useUser } from '@client/app/contexts/UserContext';
-import React, { ReactNode, useSyncExternalStore } from 'react';
+import React, { ReactNode } from 'react';
+import { usePathnameSource, type PathnameSource } from '@client/app/hooks/usePathnameSource';
 import { useServerStatus } from '../hooks/data/settings';
 
-/** The slice of the router's history the gate reads, so client-side navigation re-evaluates it. */
-export interface PathnameSource {
-  location: { pathname: string };
-  subscribe(listener: () => void): () => void;
-}
-
-const noSubscribe = () => () => {};
-const windowPathname = () => (typeof window !== 'undefined' ? window.location.pathname : '');
+export type { PathnameSource };
 
 export const ServerStatusProvider: React.FC<{ children: ReactNode; history?: PathnameSource }> = ({
   children,
@@ -25,13 +19,8 @@ export const ServerStatusProvider: React.FC<{ children: ReactNode; history?: Pat
   // Safely get admin status - handle unauthenticated users
   const isAdmin = useUser(s => s.isAdmin ?? false);
 
-  // ServerStatusProvider is rendered above the router, so the router passes its history in; without it
-  // the gate reads window.location once per render.
-  const pathname = useSyncExternalStore(
-    history ? history.subscribe : noSubscribe,
-    history ? () => history.location.pathname : windowPathname,
-    () => ''
-  );
+  // ServerStatusProvider is rendered above the router, so the router passes its history in.
+  const pathname = usePathnameSource(history);
   const isEmergencyRoute = pathname === '/admin-emergency';
   // Public status pages stay open in maintenance and offline, so the page that reports an outage is
   // reachable during one.

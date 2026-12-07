@@ -14,28 +14,38 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { HOST_EXIT_CODES } from '../../../../host/headless/exitCodes';
 import type { ProcessSpec } from '../processTransport';
 import { relateHostBuild } from '@shared/hostBuild';
 import type { HostRunningWork } from '@shared/hostConnection';
+import {
+  remoteRuntimeKeyOf,
+  remoteRuntimePins,
+  resolveRemoteRuntimeTarget,
+  type RemoteRuntimeProvider,
+} from '../runtime';
 import type { HostArtifact } from './hostArtifact';
-import { HostInstallError, HostInstaller, type InstallStepProgress } from './HostInstaller';
+import { HostInstallError, HostInstaller, type HostInstallerTimeouts, type InstallStepProgress } from './HostInstaller';
 import { HostProvisioner } from './HostProvisioner';
 import { launcherScript } from './remoteScripts';
+import { RUNTIME_LEFTOVER_SECONDS } from './runtimeInstallScript';
 
 /*
  * Runs the real remote scripts with `sh -s` on this machine, standing in for `ssh <alias> -- sh -s`,
- * against a temporary HOME. PATH holds only the tools a remote machine is expected to have; Node.js
- * is found only through the login shell, the way a non-interactive ssh session often finds it.
+ * against a temporary HOME. PATH holds only the tools a remote machine is expected to have and no
+ * Node.js at all: the scripts run on the pinned runtime the installer puts there. That runtime is a
+ * stand-in archive laid out like the official one, whose `bin/node` reports the pinned version and
+ * hands everything else to the Node.js running these tests.
  * A repo-lane test: it starts a few hundred processes and takes tens of seconds.
  */
 
-const TOOLS = [
+const BASE_TOOLS = [
   'sh',
   'uname',
   'tar',
+  'gzip',
   'mkdir',
   'chmod',
   'ln',
@@ -47,36 +57,95 @@ const TOOLS = [
   'cat',
   'head',
   'tail',
+  'sed',
+  'grep',
+  'df',
 ];
-const NODE_DIRECTORY = dirname(process.execPath);
+const SHA_TOOLS = ['sha256sum', 'shasum', 'openssl'] as const;
+const PINNED = remoteRuntimePins.nodeVersion;
+
+const which = (tool: string): string | null => {
+  const found = spawnSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim();
+  return found.startsWith('/') ? found : null;
+};
+const AVAILABLE_SHA_TOOLS = SHA_TOOLS.filter(tool => which(tool) !== null);
+/** getconf answers glibc's version on glibc Linux; elsewhere it is not needed. */
+const GETCONF = which('getconf');
 
 let root: string;
 let home: string;
 let tools: string;
-let loginShell: string;
+let runtimeArchive: { path: string; sha256: string; bytes: number };
+let provider: { ensure: Mock<RemoteRuntimeProvider['ensure']> };
 
 function writeExecutable(path: string, content: string): void {
   writeFileSync(path, content);
   chmodSync(path, 0o755);
 }
 
-/** A login shell that adds `pathDirectory` to PATH and runs `-lc <command>`. */
-function writeLoginShell(path: string, pathDirectory: string): void {
-  writeExecutable(path, `#!/bin/sh\nPATH='${pathDirectory}':"$PATH"\nexport PATH\nexec /bin/sh -c "$2"\n`);
+/** Links the tools a remote machine has into the fake PATH, with only `sha` of the SHA-256 tools. */
+function linkTools(sha: readonly string[] = AVAILABLE_SHA_TOOLS.slice(0, 1)): void {
+  rmSync(tools, { recursive: true, force: true });
+  mkdirSync(tools);
+  for (const tool of [...BASE_TOOLS, ...sha, ...(GETCONF ? ['getconf'] : [])]) {
+    const found = which(tool);
+    if (!found) throw new Error(`This machine has no ${tool}, which the script tests need`);
+    symlinkSync(found, join(tools, tool));
+  }
 }
 
 function scriptSpec(overrides: Partial<ProcessSpec> = {}): ProcessSpec {
   return {
     command: '/bin/sh',
     args: ['-s'],
-    env: { HOME: home, PATH: tools, SHELL: loginShell },
+    env: { HOME: home, PATH: tools },
     label: 'test-host',
     ...overrides,
   };
 }
 
-function installer(spec: ProcessSpec = scriptSpec(), lockWaitSeconds?: number): HostInstaller {
-  return new HostInstaller({ scriptSpec: async () => spec, lockWaitSeconds, timeouts: { installMs: 60_000 } });
+function installer(
+  spec: ProcessSpec = scriptSpec(),
+  lockWaitSeconds?: number,
+  timeouts: Partial<HostInstallerTimeouts> = {}
+): HostInstaller {
+  return new HostInstaller({
+    scriptSpec: async () => spec,
+    runtime: provider,
+    lockWaitSeconds,
+    timeouts: { installMs: 60_000, runtimeMs: 60_000, ...timeouts },
+  });
+}
+
+/**
+ * A runtime archive laid out like nodejs.org's (`node-v<version>-<os>-<arch>/bin/node`) for this
+ * machine. Its node reports `reports` and runs everything else on the Node.js running the tests.
+ */
+function standInRuntime(options: { reports?: string; executable?: boolean; padding?: number } = {}) {
+  const target = resolveRemoteRuntimeTarget(process.platform, process.arch);
+  if (!target) throw new Error(`No remote runtime target for ${process.platform} ${process.arch}`);
+  const directory = `node-v${PINNED}-${remoteRuntimeKeyOf(target)}`;
+  const source = join(root, `runtime-${randomBytes(4).toString('hex')}`);
+  mkdirSync(join(source, directory, 'bin'), { recursive: true });
+  const node = join(source, directory, 'bin', 'node');
+  writeFileSync(
+    node,
+    `#!/bin/sh\nif [ "$1" = --version ]; then echo v${options.reports ?? PINNED}; exit 0; fi\nexec '${process.execPath}' "$@"\n`
+  );
+  chmodSync(node, options.executable === false ? 0o644 : 0o755);
+  if (options.padding) writeFileSync(join(source, directory, 'padding.bin'), randomBytes(options.padding));
+  const path = join(source, `${directory}.tar.gz`);
+  execFileSync('tar', ['-czf', path, '-C', source, directory]);
+  const bytes = readFileSync(path);
+  return { path, sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length };
+}
+
+/** A provider that hands out `archive` as the verified pinned runtime, reporting one download step. */
+function providing(archive = runtimeArchive, sha256 = archive.sha256) {
+  return vi.fn<RemoteRuntimeProvider['ensure']>(async (_target, options) => {
+    options?.onProgress?.({ receivedBytes: archive.bytes, totalBytes: archive.bytes });
+    return { kind: 'ready', path: archive.path, sha256, bytes: archive.bytes, nodeVersion: PINNED, source: 'download' };
+  });
 }
 
 /** A packed build whose `version` command prints `reports`; `padding` bytes of noise make the upload long. */
@@ -100,7 +169,9 @@ function artifact(version: string, options: { reports?: string; padding?: number
 }
 
 const hostDirectory = () => join(home, '.b4m', 'host');
+const runtimeDirectory = () => join(hostDirectory(), 'runtime');
 const installedVersions = () => readdirSync(join(hostDirectory(), 'versions')).sort();
+const runtimeEntries = () => (existsSync(runtimeDirectory()) ? readdirSync(runtimeDirectory()).sort() : []);
 const launcher = () => join(hostDirectory(), 'bin', 'b4m-host');
 /** The lock is a symlink to a name that is not a file, so existsSync would always say no. */
 const lockHeld = (): boolean => {
@@ -140,13 +211,9 @@ beforeEach(() => {
   home = join(root, 'home');
   tools = join(root, 'tools');
   mkdirSync(home);
-  mkdirSync(tools);
-  for (const tool of TOOLS) {
-    const found = execFileSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim();
-    symlinkSync(found, join(tools, tool));
-  }
-  loginShell = join(root, 'login-shell');
-  writeLoginShell(loginShell, NODE_DIRECTORY);
+  linkTools();
+  runtimeArchive = standInRuntime();
+  provider = { ensure: providing() };
 });
 
 afterEach(() => {
@@ -154,15 +221,78 @@ afterEach(() => {
 });
 
 describe('HostInstaller.probe', () => {
-  it('finds Node.js through the login shell on a machine with nothing installed', async () => {
+  it('reads a machine with nothing installed and no Node.js', async () => {
     const probe = await installer().probe('test-host');
     expect(['Darwin', 'Linux']).toContain(probe.os);
-    expect(probe.hasTar).toBe(true);
-    expect(probe.node?.path).toBe(process.execPath);
-    expect(probe.node?.major).toBeGreaterThanOrEqual(24);
+    expect(probe.tools).toEqual({ tar: true, gzip: true, sha: AVAILABLE_SHA_TOOLS[0] });
+    expect(probe.libc).toBe(probe.os === 'Darwin' ? null : GETCONF ? 'glibc' : 'unknown');
+    expect(probe.freeKb).toBeGreaterThan(0);
+    expect(probe.runtimes).toEqual([]);
     expect(probe.installedVersions).toEqual([]);
+    expect(probe.launcherNode).toEqual({ kind: 'absent' });
     expect(probe.launcher).toEqual({ state: 'absent' });
     expect(probe.daemon).toEqual({ state: 'none' });
+  });
+
+  it.each(AVAILABLE_SHA_TOOLS)('finds %s when it is the only SHA-256 tool', async tool => {
+    linkTools([tool]);
+    expect((await installer().probe('test-host')).tools.sha).toBe(tool);
+  });
+
+  it('reports no SHA-256 tool and no gzip, which the blocker names', async () => {
+    linkTools([]);
+    rmSync(join(tools, 'gzip'));
+    const target = installer();
+    const probe = await target.probe('test-host');
+    expect(probe.tools).toEqual({ tar: true, gzip: false, sha: null });
+    const error = await failureOf(target.install('test-host', artifact('1.0.0'), probe));
+    expect(error.failure).toMatchObject({ kind: 'unsupportedPlatform', detail: expect.stringContaining('gzip') });
+    expect(provider.ensure).not.toHaveBeenCalled();
+    expect(existsSync(hostDirectory())).toBe(false);
+  });
+
+  it('reads the free space df reports, and refuses an install that would not fit', async () => {
+    rmSync(join(tools, 'df'));
+    writeExecutable(
+      join(tools, 'df'),
+      '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "/dev/disk1 1000000 900000 204800 90% /home"\n'
+    );
+    const target = installer();
+    const probe = await target.probe('test-host');
+    expect(probe.freeKb).toBe(204800);
+    expect((await failureOf(target.install('test-host', artifact('1.0.0'), probe))).failure.kind).toBe('diskFull');
+    expect(provider.ensure).not.toHaveBeenCalled();
+  });
+
+  it("reads a launcher an older Desktop wrote with the machine's Node.js, and its daemon's version", async () => {
+    mkdirSync(join(hostDirectory(), 'bin'), { recursive: true });
+    mkdirSync(join(hostDirectory(), 'versions', '1.0.0'), { recursive: true });
+    const systemNode = join(root, 'system-node');
+    writeExecutable(systemNode, `#!/bin/sh\nexec '${process.execPath}' "$@"\n`);
+    writeExecutable(
+      launcher(),
+      `#!/bin/sh\nnode='${systemNode}'\nif [ ! -x "$node" ]; then exit ${HOST_EXIT_CODES.nodeMissing}; fi\necho 1.0.0\n`
+    );
+    writeFileSync(
+      join(hostDirectory(), 'host.lock'),
+      JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 })
+    );
+
+    const probe = await installer().probe('test-host');
+
+    expect(probe.launcherNode).toEqual({ kind: 'system' });
+    expect(probe.launcher).toEqual({ state: 'works', version: '1.0.0' });
+    expect(probe.daemon).toEqual({ state: 'running', version: '1.0.0' });
+    expect(probe.runtimes).toEqual([]);
+  });
+
+  it('reports a daemon as unknown when no node is there to read its lock with', async () => {
+    mkdirSync(hostDirectory(), { recursive: true });
+    writeFileSync(
+      join(hostDirectory(), 'host.lock'),
+      JSON.stringify({ pid: process.pid, version: '1.0.0', startedAt: 0 })
+    );
+    expect((await installer().probe('test-host')).daemon).toEqual({ state: 'unknown' });
   });
 
   it('reports unreadable output as probeFailed with the stderr tail', async () => {
@@ -192,6 +322,159 @@ describe('HostInstaller.probe', () => {
   });
 });
 
+describe('HostInstaller.install, the Node runtime', () => {
+  it('downloads it, copies it and installs on it on a machine with no Node.js', async () => {
+    const progress: InstallStepProgress[] = [];
+    await installFresh(installer(), artifact('1.0.0'), step => progress.push(step));
+
+    expect(provider.ensure).toHaveBeenCalledTimes(1);
+    expect(runtimeEntries()).toEqual([PINNED]);
+    expect(runLauncher('version').stdout.trim()).toBe('1.0.0');
+    const phases = [...new Set(progress.map(step => step.phase))];
+    expect(phases).toEqual(['downloadingRuntime', 'uploadingRuntime', 'verifying', 'uploading', 'activating']);
+    const copied = progress.filter(step => step.phase === 'uploadingRuntime').at(-1);
+    expect(copied).toEqual({
+      phase: 'uploadingRuntime',
+      sentBytes: runtimeArchive.bytes,
+      totalBytes: runtimeArchive.bytes,
+    });
+
+    const probe = await installer().probe('test-host');
+    expect(probe.runtimes).toEqual([PINNED]);
+    expect(probe.launcherNode).toEqual({ kind: 'pinned', nodeVersion: PINNED });
+  });
+
+  // dash reads stdin ahead of the line it runs, so archive bytes in the pipe while it parses the
+  // script would be lost to the script's cat; the archive must wait for the script to ask for it.
+  it.each(['/bin/dash', '/bin/bash'].filter(shell => existsSync(shell)))(
+    "copies the runtime whole when the machine's sh is %s",
+    async shell => {
+      await installFresh(installer(scriptSpec({ command: shell })), artifact('1.0.0'), () => undefined);
+
+      expect(runtimeEntries()).toEqual([PINNED]);
+      expect(runLauncher('version').stdout.trim()).toBe('1.0.0');
+    }
+  );
+
+  it('sends no runtime to a machine that has it', async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    const progress: InstallStepProgress[] = [];
+    await installFresh(installer(), artifact('2.0.0'), step => progress.push(step));
+    expect(provider.ensure).toHaveBeenCalledTimes(1);
+    expect(progress.map(step => step.phase)).not.toContain('uploadingRuntime');
+    expect(runLauncher('version').stdout.trim()).toBe('2.0.0');
+  });
+
+  it.each(AVAILABLE_SHA_TOOLS)('checks the copy with %s alone', async tool => {
+    linkTools([tool]);
+    await installFresh(installer(), artifact('1.0.0'));
+    expect(runtimeEntries()).toEqual([PINNED]);
+  });
+
+  it('refuses a copy that does not match the pin and leaves nothing behind', async () => {
+    provider.ensure = providing(runtimeArchive, '0'.repeat(64));
+    const error = await failureOf(installFresh(installer(), artifact('1.0.0')));
+    expect(error.failure.kind).toBe('hashMismatch');
+    expect(error.failure.stderrTail).toContain('arrived damaged');
+    expect(runtimeEntries()).toEqual([]);
+    expect(existsSync(launcher())).toBe(false);
+  });
+
+  it('activates no half runtime when the copy is cut short, and the next attempt succeeds', async () => {
+    runtimeArchive = standInRuntime({ padding: 256 * 1024 });
+    provider.ensure = providing(runtimeArchive);
+    // dd passes each byte on as it comes: head's buffered output would hold the script back.
+    const truncating = installer(
+      scriptSpec({ command: '/bin/sh', args: ['-c', '/bin/dd bs=1 count=64000 2>/dev/null | /bin/sh -s'] })
+    );
+    const error = await failureOf(installFresh(truncating, artifact('1.0.0')));
+    expect(error.failure.kind).toBe('hashMismatch');
+    expect(runtimeEntries()).toEqual([]);
+    expect(existsSync(launcher())).toBe(false);
+
+    await installFresh(installer(), artifact('1.0.0'));
+    expect(runtimeEntries()).toEqual([PINNED]);
+    expect(runLauncher('version').stdout.trim()).toBe('1.0.0');
+  });
+
+  it('says the runtime does not run when its node cannot be executed, as on a noexec home', async () => {
+    provider.ensure = providing(standInRuntime({ executable: false }));
+    const error = await failureOf(installFresh(installer(), artifact('1.0.0')));
+    expect(error.failure.kind).toBe('runtimeMissing');
+    expect(error.failure.stderrTail).toContain('noexec');
+    expect(runtimeEntries()).toEqual([]);
+  });
+
+  it('refuses a runtime whose node reports another version', async () => {
+    provider.ensure = providing(standInRuntime({ reports: '20.0.0' }));
+    const error = await failureOf(installFresh(installer(), artifact('1.0.0')));
+    expect(error.failure.kind).toBe('runtimeMissing');
+    expect(error.failure.stderrTail).toContain("it reported 'v20.0.0'");
+  });
+
+  it('reports a disk that fills while receiving as diskFull', async () => {
+    rmSync(join(tools, 'cat'));
+    writeExecutable(join(tools, 'cat'), "#!/bin/sh\necho 'cat: write error: No space left on device' >&2\nexit 1\n");
+    const error = await failureOf(installFresh(installer(), artifact('1.0.0')));
+    expect(error.failure.kind).toBe('diskFull');
+    expect(runtimeEntries()).toEqual([]);
+  });
+
+  it('replaces an installed runtime that no longer runs', async () => {
+    mkdirSync(join(runtimeDirectory(), PINNED, 'bin'), { recursive: true });
+    writeExecutable(join(runtimeDirectory(), PINNED, 'bin', 'node'), '#!/bin/sh\nexit 1\n');
+    const target = installer();
+    expect((await target.probe('test-host')).runtimes).toEqual([]);
+    await installFresh(target, artifact('1.0.0'));
+    expect(runtimeEntries()).toEqual([PINNED]);
+    expect(runLauncher('version').stdout.trim()).toBe('1.0.0');
+  });
+
+  it("clears other runs' leftovers once a day old, and keeps a fresh one's", async () => {
+    mkdirSync(runtimeDirectory(), { recursive: true });
+    const now = Math.floor(Date.now() / 1000);
+    const old = now - RUNTIME_LEFTOVER_SECONDS - 60;
+    writeFileSync(join(runtimeDirectory(), `${PINNED}.${'ab'.repeat(8)}-${old}.upload`), 'partial');
+    mkdirSync(join(runtimeDirectory(), `${PINNED}.${'ab'.repeat(8)}-${old}.tmp`));
+    writeFileSync(join(runtimeDirectory(), `${PINNED}.${'cd'.repeat(8)}-${now}.upload`), 'in progress');
+
+    await installFresh(installer(), artifact('1.0.0'));
+
+    expect(runtimeEntries()).toEqual([PINNED, `${PINNED}.${'cd'.repeat(8)}-${now}.upload`].sort());
+  });
+
+  it('lets two installs to one machine put the runtime there at once', async () => {
+    const first = installer();
+    const second = installer();
+    const [probeA, probeB] = await Promise.all([first.probe('test-host'), second.probe('test-host')]);
+    await Promise.all([
+      first.install('test-host', artifact('1.0.0'), probeA),
+      second.install('test-host', artifact('2.0.0'), probeB),
+    ]);
+    expect(runtimeEntries()).toEqual([PINNED]);
+    expect(readdirSync(join(runtimeDirectory(), PINNED)).sort()).toEqual(['bin']);
+    expect(['1.0.0', '2.0.0']).toContain(runLauncher('version').stdout.trim());
+  });
+
+  it('turns a download failure into what the user can act on, and touches nothing on the machine', async () => {
+    provider.ensure = vi.fn<RemoteRuntimeProvider['ensure']>(async () => ({
+      kind: 'offline',
+      message: 'getaddrinfo ENOTFOUND nodejs.org',
+    }));
+    const error = await failureOf(installFresh(installer(), artifact('1.0.0')));
+    expect(error.failure).toMatchObject({ kind: 'runtimeDownloadFailed', reason: 'offline' });
+    expect(existsSync(hostDirectory())).toBe(false);
+  });
+
+  it('stops a copy that stalls', async () => {
+    const silent = installer(scriptSpec({ command: '/bin/sh', args: ['-c', 'sleep 30'] }), undefined, {
+      runtimeStallMs: 300,
+    });
+    const error = await failureOf(silent.install('test-host', artifact('1.0.0'), await installer().probe('test-host')));
+    expect(error.failure).toMatchObject({ kind: 'installFailed', detail: expect.stringContaining('stalled') });
+  });
+});
+
 describe('HostInstaller.install', () => {
   it('installs a launcher that runs the build with no node on PATH', async () => {
     const progress: InstallStepProgress[] = [];
@@ -204,8 +487,8 @@ describe('HostInstaller.install', () => {
     expect(statSync(hostDirectory()).mode & 0o777).toBe(0o700);
     expect(lockHeld()).toBe(false);
 
-    const phases = progress.map(step => step.phase);
-    expect(phases[0]).toBe('uploading');
+    const phases = progress.map(step => step.phase).filter(phase => !phase.endsWith('Runtime'));
+    expect(phases).toContain('uploading');
     expect(phases.slice(-2)).toEqual(['verifying', 'activating']);
     const last = progress.filter(step => step.phase === 'uploading').at(-1);
     expect(last).toMatchObject({ phase: 'uploading' });
@@ -457,23 +740,16 @@ describe('HostInstaller refuses machines it cannot install on', () => {
     expect(existsSync(hostDirectory())).toBe(false);
   });
 
-  it('names a missing Node.js', async () => {
-    writeLoginShell(loginShell, join(root, 'empty'));
+  it('names musl', async () => {
+    rmSync(join(tools, 'uname'));
+    writeExecutable(join(tools, 'uname'), '#!/bin/sh\nif [ "$1" = -s ]; then echo Linux; else echo x86_64; fi\n');
+    rmSync(join(tools, 'getconf'), { force: true });
+    writeExecutable(join(tools, 'getconf'), '#!/bin/sh\nexit 1\n');
     const target = installer();
     const probe = await target.probe('test-host');
-    expect(probe.node).toBeNull();
-    expect((await failureOf(target.install('test-host', artifact('1.0.0'), probe))).failure.kind).toBe('nodeMissing');
-  });
-
-  it('names a Node.js older than the host program needs', async () => {
-    const oldNode = join(root, 'old-node');
-    mkdirSync(oldNode);
-    writeExecutable(join(oldNode, 'node'), '#!/bin/sh\nif [ "$1" = -p ]; then echo "$0"; else echo v20.11.1; fi\n');
-    writeLoginShell(loginShell, oldNode);
-    const target = installer();
-    const probe = await target.probe('test-host');
-    expect(probe.node).toMatchObject({ version: 'v20.11.1', major: 20 });
-    expect((await failureOf(target.install('test-host', artifact('1.0.0'), probe))).failure.kind).toBe('nodeTooOld');
+    // Only a real musl machine has /lib/ld-musl-*; here the answer is glibc's absence.
+    expect(probe.libc).toBe(existsSync('/lib/ld-musl-x86_64.so.1') ? 'musl' : 'unknown');
+    expect(target.installBlocker({ ...probe, libc: 'musl' }, 'test-host')?.kind).toBe('unsupportedLibc');
   });
 });
 
@@ -490,11 +766,11 @@ describe('HostInstaller.stopDaemon', () => {
 });
 
 describe('launcherScript', () => {
-  it('exits with nodeMissing once Node.js is gone from the path it was written with', () => {
+  it('exits with nodeMissing once the pinned runtime is gone', () => {
     const path = join(root, 'launcher');
-    writeExecutable(path, launcherScript('1.0.0', join(root, 'gone', 'node')));
+    writeExecutable(path, launcherScript('1.0.0', PINNED));
     const run = spawnSync(path, ['version'], { env: { HOME: home, PATH: '/nonexistent' }, encoding: 'utf8' });
     expect(run.status).toBe(HOST_EXIT_CODES.nodeMissing);
-    expect(run.stderr).toContain('no longer at');
+    expect(run.stderr).toContain('the Node runtime is missing');
   });
 });

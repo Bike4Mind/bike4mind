@@ -12,7 +12,7 @@ import { classifySshFailure } from '@shared/sshFailure';
 import { HOST_KEY_MISMATCH_DETAIL, HostKeyUnavailableError, presentedAnotherKey } from './hostKeys/hostKeyInspector';
 import { capturedLine, type CapturedHostKey, type HostKeyCapture } from './hostKeys/hostKeyCapture';
 import { HostInstallError } from './install/HostInstaller';
-import type { HostProbe } from './install/hostProbe';
+import type { RemoteHostProbe } from './install/hostProbe';
 import type { PrepareHost } from './SshHostDirectory';
 
 /**
@@ -33,13 +33,13 @@ export type ManualHostAdderOptions = {
   /** What `ssh -G` resolves a destination to (cached); null when it cannot. */
   describe(destination: string): Promise<SshAliasDescription | null>;
   /** The installer's read-only probe of the machine over ssh, in batch mode; HostInstaller.probe. */
-  probe(destination: string, options: { signal: AbortSignal }): Promise<HostProbe>;
+  probe(destination: string, options: { signal: AbortSignal }): Promise<RemoteHostProbe>;
   /** Why the probed machine cannot run the host program, or null; installBlocker. */
-  blocker(probe: HostProbe, label: string): HostInstallFailure | null;
+  blocker(probe: RemoteHostProbe, label: string): HostInstallFailure | null;
   /** Reads the host key the machine presents, without trusting it (HostKeyInspector today). */
   hostKeyCapture: HostKeyCapture;
   /** The probe, with ssh also accepting `key` alone besides the known keys; nothing is recorded. */
-  probeWithKey(destination: string, key: CapturedHostKey, signal: AbortSignal): Promise<HostProbe>;
+  probeWithKey(destination: string, key: CapturedHostKey, signal: AbortSignal): Promise<RemoteHostProbe>;
   /** Records `key` in Desktop's own known_hosts for the saved host `hostId`. */
   recordHostKey(hostId: string, key: CapturedHostKey): Promise<void>;
   onChange(state: ManualHostAddState): void;

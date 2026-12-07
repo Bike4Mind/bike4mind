@@ -155,6 +155,13 @@ describe('AdminPermissionsDialog', () => {
     expect(role(APPROVERS.id)).not.toBeDisabled();
   });
 
+  it('marks restricted log access as sensitive and leaves support read unmarked', () => {
+    renderDialog(buildProfile());
+
+    expect(screen.getByTestId(`${DIALOG}-logs-read_restricted-sensitive`)).toHaveTextContent('Sensitive');
+    expect(screen.queryByTestId(`${DIALOG}-support-read-sensitive`)).toBeNull();
+  });
+
   it('disables a holder-granted permission the acting admin does not hold, with a hint', () => {
     mocks.currentUser = { id: 'delegate-1', adminPermissions: ['support:read'] };
     renderDialog(buildProfile());

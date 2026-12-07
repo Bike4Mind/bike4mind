@@ -807,3 +807,4 @@ apps/client/pages/api/work-items/index.ts
 apps/client/pages/api/work-items/ready.ts
 apps/client/pages/api/mcp-connections/oauth/client-metadata.ts # public OAuth client metadata document fetched by authorization servers
 apps/client/pages/api/status/[file].ts # Deliberately public status snapshot for deployments without a static status origin; serves only the stored public projection, and answers 404 where a status site is configured and when disabled
+apps/client/pages/api/status/ecosystem/[...path].ts # Deliberately public ecosystem status files; same handler and gating as status/[file].ts, stored public projection only

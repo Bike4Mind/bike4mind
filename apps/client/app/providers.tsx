@@ -27,6 +27,7 @@ import { Toaster } from 'sonner';
 import { CookieConsentBanner } from '@client/app/components/CookieConsentBanner';
 import { ClientOutdatedBanner } from '@client/app/components/ClientOutdatedBanner';
 import { ImpersonationBanner } from '@client/app/components/ImpersonationBanner';
+import { IncidentBanner } from '@client/app/components/status/IncidentBanner';
 import { TranslationProvider } from '@client/app/contexts/TranslationProvider';
 import { QuestPreparationOverlay } from '@client/app/components/QuestPreparationOverlay';
 import { runLocalStorageCleanup } from '@client/app/utils/localStorageCleanup';
@@ -226,6 +227,7 @@ export function ClientProviders({ children, history }: { children: ReactNode; hi
                 <QuestPreparationOverlay />
                 <Box sx={{ display: 'flex', flexDirection: 'column', height: '100dvh' }}>
                   <ImpersonationBanner />
+                  <IncidentBanner history={history} />
                   <Box sx={{ display: 'grid', gridTemplateRows: 'auto 1fr', flex: 1, minHeight: 0 }}>{children}</Box>
                 </Box>
                 <ConfirmationModal />

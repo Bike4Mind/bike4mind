@@ -1,4 +1,4 @@
-import { PUBLIC_INCIDENT_ID_PATTERN } from '@bike4mind/common/status';
+import { PUBLIC_INCIDENT_ID_PATTERN, PUBLIC_SLUG_PATTERN } from '@bike4mind/common/status';
 import { Logger } from '@bike4mind/observability';
 import type { S3SyncStateStore } from './s3SyncState';
 import {
@@ -26,6 +26,8 @@ const CONTENT_TYPE: Record<PublicFileKind, string> = {
   incident: JSON_CONTENT_TYPE,
   archive: JSON_CONTENT_TYPE,
   uptime: JSON_CONTENT_TYPE,
+  ecosystemIndex: JSON_CONTENT_TYPE,
+  ecosystemProduct: JSON_CONTENT_TYPE,
 };
 
 export const CACHE_CONTROL: Record<PublicFileKind, string> = {
@@ -35,10 +37,15 @@ export const CACHE_CONTROL: Record<PublicFileKind, string> = {
   incident: `public, max-age=60, ${STALE_IF_ERROR}`,
   archive: 'public, max-age=300',
   uptime: `public, max-age=60, ${STALE_IF_ERROR}`,
+  ecosystemIndex: `public, max-age=60, ${STALE_IF_ERROR}`,
+  ecosystemProduct: `public, max-age=60, ${STALE_IF_ERROR}`,
 };
 
 /** Lower writes first, so the summary and status files never point at objects not yet written. */
 const WRITE_RANK: Record<PublicFileKind, number> = {
+  // The hub files never point at the ecosystem files; only the index points at the product summaries.
+  ecosystemProduct: -2,
+  ecosystemIndex: -1,
   incident: 0,
   archive: 1,
   incidents: 2,
@@ -54,6 +61,8 @@ const KEY_PATTERN: Record<PublicFileKind, RegExp> = {
   incident: new RegExp(`^incidents/${PUBLIC_INCIDENT_ID_PATTERN.source.replace(/^\^|\$$/g, '')}\\.json$`),
   archive: /^archive\/\d{4}\.json$/,
   uptime: /^uptime\.json$/,
+  ecosystemIndex: /^ecosystem\/index\.json$/,
+  ecosystemProduct: new RegExp(`^ecosystem/products/${PUBLIC_SLUG_PATTERN.source.replace(/^\^|\$$/g, '')}\\.json$`),
 };
 
 export class PublishKeyRefusedError extends Error {
@@ -66,7 +75,7 @@ export class PublishKeyRefusedError extends Error {
 const isSafeKey = (key: string): boolean =>
   key.length > 0 && !key.startsWith('/') && key.split('/').every(part => part !== '' && part !== '.' && part !== '..');
 
-const DELETABLE: readonly PublicFileKind[] = ['incident', 'archive'];
+const DELETABLE: readonly PublicFileKind[] = ['incident', 'archive', 'ecosystemProduct'];
 
 function assertKnownKey(kind: PublicFileKind | undefined, key: string): PublicFileKind {
   const kinds = kind ? [kind] : DELETABLE;

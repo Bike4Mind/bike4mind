@@ -1368,9 +1368,13 @@ function renderBundleWrapper(
   const barPrint = `\n    <button class="b4m-bar-print" type="button" hidden>Save as PDF</button>`;
   const bar = barPresent
     ? `\n<div class="b4m-bar">
-  <span class="b4m-bar-l">Built with ${liveryBarMark(brandName)}${LIVERY_REG}</span>
-  <span class="b4m-bar-r">${barPrint}${barExport}
+  <span class="b4m-bar-l"><span class="b4m-bar-w">Built with </span>${liveryBarMark(brandName)}${LIVERY_REG}</span>
+  <input type="checkbox" id="b4m-more" class="b4m-bar-toggle">
+  <span class="b4m-bar-r">
+    <label for="b4m-more" class="b4m-bar-more" aria-label="More actions"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></label>
+    <span class="b4m-bar-menu">${barPrint}${barExport}
     <a class="b4m-bar-report" href="${reportHref}" rel="nofollow" target="_top">Report</a>
+    </span>
     <a class="b4m-bar-cta" href="${escapeHtml(barHref)}" target="_blank" rel="noopener noreferrer"${
       barCta ? '' : ' hidden'
     }>Try ${escapeHtml(brandName)}${LIVERY_REG} &rarr;</a>
@@ -1416,6 +1420,21 @@ function renderBundleWrapper(
 .b4m-bar-report:hover,.b4m-bar-export:hover,.b4m-bar-print:hover{color:#cbd5e1}
 .b4m-bar-cta{padding:8px 14px;border-radius:9px;background:${LIVERY_ORANGE};color:#fff;font-weight:700;text-decoration:none;white-space:nowrap}
 .b4m-bar-cta:hover{filter:brightness(1.07)}
+.b4m-bar-menu{display:flex;align-items:center;gap:14px}
+.b4m-bar-more{display:none;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;color:#cbd5e1;cursor:pointer}
+.b4m-bar-toggle{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}
+.b4m-bar-toggle:focus-visible~.b4m-bar-r .b4m-bar-more{outline:2px solid #fff;outline-offset:-2px}
+@media (max-width:600px){
+.b4m-bar{padding:0 12px}
+.b4m-bar-w{display:none}
+.b4m-bar-r{gap:6px}
+.b4m-bar-more{display:inline-flex}
+.b4m-bar-menu{display:none;position:absolute;right:12px;bottom:calc(100% + 6px);flex-direction:column;align-items:stretch;gap:0;
+  background:${LIVERY_NAVY};border:1px solid rgba(255,255,255,.14);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.35);padding:4px 0;min-width:160px}
+.b4m-bar-toggle:checked~.b4m-bar-r .b4m-bar-menu{display:flex}
+.b4m-bar-menu>*{display:flex;align-items:center;min-height:40px;padding:0 16px;font-size:13px;color:#cbd5e1;text-align:left;box-sizing:border-box}
+.b4m-bar-menu>[hidden]{display:none}
+}
 .b4m-ver{position:fixed;bottom:${barPresent ? '62px' : '10px'};left:10px;z-index:2147483647;display:flex;align-items:center;gap:8px;
   font:500 11px/1 ui-sans-serif,system-ui,-apple-system,sans-serif;color:#cbd5e1;background:rgba(13,24,48,.78);
   padding:5px 9px;border-radius:8px;backdrop-filter:blur(4px)}

@@ -18,6 +18,7 @@ The table gives examples of current route coverage. A permission does not automa
 | Permission | Current coverage |
 |------------|------------------|
 | `support:read` | Read admin reporting, audit, approval, security, and settings pages, and internal notes (see [Support reads](#support-reads)) |
+| `logs:read_restricted` | Open a model log's full content, view a moderation incident's image (step-up verification required), and read the bodies of dead-letter messages on restricted queues (the dead-letter page itself also needs `support:read`). Also lets you browse the model log list and the moderation incident list and summary. Marked Sensitive |
 | `credits:adjust` | Manage signup grants, credit grants, organization credits and seats, and subscriptions, including Stripe cancel and resume; reset a data lake's embedding spend meter |
 | `users:moderate` | Suspend, restrict, and limit regular accounts; edit a regular account's name and username (changing its email also needs `users:impersonate`), and sign it out of a single session; manage abuse response, email verification, signup risk, published pages, internal notes, and organization membership |
 | `users:impersonate` | Start Login as User (MFA required), change a regular account's email together with `users:moderate`, and view a user's support access history |
@@ -27,7 +28,7 @@ The table gives examples of current route coverage. A permission does not automa
 | `settings:manage` | Edit admin settings, manage tags and modals, configure Slack workspaces and start a Slack app install, manage partner signup rules, and recalculate a user's storage usage |
 | `models:curate` | Publish curated model catalog versions |
 | `analytics:read` | Open the Dashboard, Revenue & payments, and Credits tabs and read the reports behind them, which include payer and subscriber names and emails (see [Analytics access](#analytics-access)) |
-| `status:manage` | Create, publish, update, resolve, reopen and annotate status page incidents, and pin or suppress a component's state or edit how it is shown. Changes to public output need a step-up verification that stays valid for an hour. Retracting an incident, correcting component history, lowering an incident's classification, and any public change to a security-classified incident need a full administrator. `support:read` can also read the status page, but not the drafts, internal notes or detection evidence of a security-classified incident |
+| `status:manage` | Create, publish, update, resolve, reopen and annotate status page incidents, and pin or suppress a component's state or edit how it is shown. Changes to public output need a step-up verification that stays valid for an hour. Retracting an incident, correcting component history, lowering an incident's classification, and any public change to a security-classified incident need a full administrator. Also create, edit, publish and retire the products the status page reports on; setting or clearing where a product's probe traffic may go needs a full administrator. `support:read` can also read the status page and the product list, but not a product's probe settings, and not the drafts, internal notes or detection evidence of a security-classified incident |
 | `credits:self_grant` | Add credits to your own account, or an organization you belong to, without a second admin approving (see [Credit grants to your own account](#credit-grants-to-your-own-account)). Super Admins hold it |
 | `credits:approve_self_grant` | Approve credits another admin adds to their own account, or an organization they belong to. Super Admins hold it |
 
@@ -40,6 +41,10 @@ Legacy user profile edits and balance adjustments require full admin access. The
 ## Support reads
 
 `support:read` is read-only. Routes declare it on `GET` only, with two reviewed exceptions whose handlers make their own check: deciding an approval also needs the permission the approval names, and signing off an audit entry needs full admin access.
+
+`support:read` alone does not open a model log's content or show a restricted dead-letter message body; both need `logs:read_restricted`. A model log search without `logs:read_restricted` matches model and tool names, not prompt text. A delegate calling with an API key never sees a restricted dead-letter message body.
+
+A delegate cannot open a notebook, a model log, or a moderation incident image whose owner account no longer exists. Only a full administrator can read that content.
 
 It covers the read side of:
 
@@ -100,8 +105,9 @@ Organization and user-profile tabs still require full admin access. Their delega
 | Held signup grants                                                                                                                                                                                                        | `credits:adjust`                    |
 | Tools, Gears, Stuck executions                                                                                                                                                                                            | `support:read` or `settings:manage` |
 | Email verification, Signup domain holds, Signup risk review, Rate limits, Published pages                                                                                                                                 | `support:read` or `users:moderate`  |
+| Model logs, Moderation review                                                                                                                                                                                             | `logs:read_restricted`              |
 
-Other tabs require full admin access. Moderation review and Spaces stay full-admin even for `users:moderate`, because the incident view shows the flagged images and Spaces lists members' email addresses across organizations. Inside an open tab, an action the delegate cannot perform is disabled and names the permission it needs, such as "Missing permission: users:moderate". A link into a tab the delegate cannot open, such as **Open in Credits** on Analytics, is disabled the same way, with the reason on hover. A detail page under a tab the delegate cannot open, such as a user profile, shows "Full admin access required" in place of the page.
+Other tabs require full admin access. Moderation review needs `logs:read_restricted`, not `users:moderate`, because the incident view shows the flagged images; recording a verdict inside it still needs `users:moderate`. A delegate cannot open an incident, a model log, or a restricted dead-letter message body that belongs to an account with admin access or one scheduled for deletion. Spaces stays full-admin even for `users:moderate`, because it lists members' email addresses across organizations. Inside an open tab, an action the delegate cannot perform is disabled and names the permission it needs, such as "Missing permission: users:moderate". A link into a tab the delegate cannot open, such as **Open in Credits** on Analytics, is disabled the same way, with the reason on hover. A detail page under a tab the delegate cannot open, such as a user profile, shows "Full admin access required" in place of the page.
 
 ## Full-admin-only actions
 

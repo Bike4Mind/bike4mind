@@ -69,7 +69,11 @@ vi.mock('../../Knowledge/KnowledgeModal', () => {
 // switch into List view (the real ViewActions pulls in chrome this test does not exercise).
 vi.mock('./ViewActions', () => ({
   default: ({ value, onChange }: { value: { viewMode?: string }; onChange: (v: { viewMode: string }) => void }) => (
-    <button data-testid="stub-view-mode-list" onClick={() => onChange({ ...value, viewMode: 'list' })}>
+    <button
+      data-testid="stub-view-mode-list"
+      data-view-mode={value.viewMode}
+      onClick={() => onChange({ ...value, viewMode: 'list' })}
+    >
       list view
     </button>
   ),
@@ -93,7 +97,7 @@ import { FileBrowserInstanceProvider, FileBrowserInstanceValue } from './instanc
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
-const renderContent = () => {
+const renderContent = ({ switchToList = true } = {}) => {
   const value: FileBrowserInstanceValue = {
     selectedIds: new Set(),
     setSelectedIds: vi.fn(),
@@ -112,7 +116,7 @@ const renderContent = () => {
   );
   render(<FileBrowserContent />, { wrapper });
   // Content renders the view switcher twice (mobile + desktop); either one drives the same state.
-  fireEvent.click(screen.getAllByTestId('stub-view-mode-list')[0]);
+  if (switchToList) fireEvent.click(screen.getAllByTestId('stub-view-mode-list')[0]);
 };
 
 /**
@@ -128,7 +132,8 @@ const search = async (term: string) => {
   } finally {
     vi.useRealTimers();
   }
-  expect(searchParams).toContain(term);
+  // The query gets the trimmed term; a spaces-only box sends no search at all.
+  expect(searchParams).toContain(term.trim() || undefined);
 };
 
 describe('FileBrowserContent - no-match search empty state', () => {
@@ -147,13 +152,36 @@ describe('FileBrowserContent - no-match search empty state', () => {
     expect(screen.queryByText(/You have no files/)).not.toBeInTheDocument();
   });
 
-  it('does not quote a whitespace-only search and still offers Clear search', async () => {
+  it('searches for the trimmed term when the query has surrounding spaces', async () => {
+    renderContent();
+
+    await search(' zzqq ');
+
+    expect(searchParams).not.toContain(' zzqq ');
+    expect(screen.getByTestId('file-browser-empty-state')).toHaveTextContent('No files match "zzqq"');
+  });
+
+  it('treats a spaces-only query as no search: full list and the Total Files header', async () => {
     renderContent();
 
     await search('   ');
 
-    expect(screen.getByTestId('file-browser-empty-state')).toHaveTextContent('No files match your search');
-    expect(screen.getByTestId('file-browser-clear-search-btn')).toBeInTheDocument();
+    expect(searchParams).not.toContain('   ');
+    expect(screen.queryByTestId('file-browser-empty-state')).not.toBeInTheDocument();
+    expect(screen.getByText(/Total Files - 1/)).toBeInTheDocument();
+  });
+
+  it('stays on Overview for a spaces-only query and switches to List for a real term', async () => {
+    renderContent({ switchToList: false });
+    const viewMode = () => screen.getAllByTestId('stub-view-mode-list')[0].getAttribute('data-view-mode');
+    const initial = viewMode();
+    expect(initial).not.toBe('list');
+
+    await search('   ');
+    expect(viewMode()).toBe(initial);
+
+    await search('pdf');
+    expect(viewMode()).toBe('list');
   });
 
   it('Clear search restores the list, the search box and the total', async () => {
