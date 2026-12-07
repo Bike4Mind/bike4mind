@@ -425,6 +425,29 @@ describe('StatusPageTab', () => {
     expect(screen.queryByTestId('status-incidents-card')).not.toBeInTheDocument();
   });
 
+  it('shows the disconnected banner and the topology error when the database cannot be read', async () => {
+    user.currentUser = { isAdmin: false, adminPermissions: ['status:manage', 'settings:manage'] };
+    const others = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (url: string) =>
+      url === `${BASE}/database`
+        ? {
+            data: {
+              ...databaseView,
+              connected: false,
+              topology: { value: null, error: 'Topology could not be read' },
+            },
+          }
+        : others(url)
+    );
+    renderTab();
+
+    await screen.findByTestId('status-component-row-chat');
+    fireEvent.click(screen.getByTestId('status-tab-view-database'));
+
+    expect(await screen.findByTestId('status-database-disconnected')).toBeInTheDocument();
+    expect(screen.getByTestId('status-database-topology-error')).toHaveTextContent('could not be read');
+  });
+
   it('shows a dash, not 0, in a key number whose section did not load', async () => {
     const failed = { items: [], error: 'could not be read' };
     const others = getMock.getMockImplementation()!;
