@@ -7,6 +7,8 @@ describe('detectProductionRequest', () => {
     'Can you create a short promo video for my bakery?',
     'produce a commercial for a coffee brand',
     'Generate a product video for these headphones',
+    'Make a video of my dog',
+    'Create a video ad for my gym',
   ])('reads "%s" as an ad', prompt => {
     expect(detectProductionRequest(prompt)?.template).toBe('ad_campaign');
   });
@@ -23,6 +25,12 @@ describe('detectProductionRequest', () => {
     'Create an ad hoc query for the sales table',
     'Generate a promo code for my store',
     'Make an ad blocker extension',
+    'Create a video script for my bakery',
+    'Make a video title for my vlog',
+    'Generate a video thumbnail',
+    'Give me ideas and make a video description',
+    'Make a commercial lease agreement',
+    'Create a commercial invoice template',
     '',
     undefined,
   ])('ignores "%s"', prompt => {
