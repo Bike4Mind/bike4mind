@@ -11794,12 +11794,12 @@ type ChildReport = {
   waiting?: ChatChildWaiting;
 };
 
-/** Heads the report of a child turn the user typed, so the parent does not take it for its own agent's run. */
 /** A child's title in its parent's wake entry; a device-local child's title stays off a hosted parent. */
 function wakeEntryTitle(child: Pick<ChatSession, 'title'>, withheld: boolean): string {
   return withheld ? 'a device-local session' : child.title;
 }
 
+/** Heads the report of a child turn the user typed, so the parent does not take it for its own agent's run. */
 const ATTENDED_CHILD_TURN_NOTE =
   '[App notice: the user took this turn in that conversation themselves, not at your request.]';
 
