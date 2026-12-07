@@ -26907,7 +26907,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description The machine is not registered. */
+      /** @description The machine is no longer registered. */
       204: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

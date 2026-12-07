@@ -17,9 +17,10 @@ export type RelayTicketRole = (typeof RELAY_TICKET_ROLES)[number];
 
 /**
  * Hosts and devices name themselves with a random UUID. Either case is accepted (Swift prints
- * uppercase); the server stores and signs the lowercase form, as the relay expects.
+ * uppercase); the server stores and signs the lowercase form, as the relay expects. Both cases are
+ * spelled out because an `i` flag would leak into the OpenAPI pattern string.
  */
-export const REMOTE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const REMOTE_ID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 export const RemoteIdSchema = z.string().regex(REMOTE_ID_PATTERN, 'Must be a UUID');
 
 /** An X25519 public key: 32 bytes, unpadded base64url. */

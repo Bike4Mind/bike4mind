@@ -93,7 +93,7 @@ export const deleteRemoteHostContract = defineEndpoint({
   auth: 'jwtOnly',
   pathParams: RemoteHostParamsSchema,
   responses: {
-    204: { description: 'The machine is not registered.', noBody: true },
+    204: { description: 'The machine is no longer registered.', noBody: true },
     401: unauthorized,
     403: { description: 'The calling app may not remove machines.', schema: RemoteAccessErrorSchema },
     429: rateLimited,
