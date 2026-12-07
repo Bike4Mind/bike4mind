@@ -292,8 +292,9 @@ def preflight_problems(server, backup_server, backup_finished, target, now, max_
 def set_fcv_problems(server, target, burn_in_hours):
     """Why raising featureCompatibilityVersion to `target` should not run yet; empty when it may.
 
-    `target` must be the running major: FCV is raised only after the binary has been upgraded
-    and has run for the burn-in, since raising it is the point of no return.
+    `target` must be the running major. Raising it to a major reached by an upgrade is the point
+    of no return, so that waits for the burn-in; catching an older FCV up (e.g. 6.0 data on a
+    7.0 server, before upgrading further) does not.
     """
     running = major(server['version'])
     if target != running:
@@ -303,7 +304,7 @@ def set_fcv_problems(server, target, burn_in_hours):
     if server['fcv'] == target:
         return [f'featureCompatibilityVersion is already {target}']
     uptime = datetime.timedelta(seconds=server['uptimeSeconds'])
-    if uptime < datetime.timedelta(hours=burn_in_hours):
+    if target in UPGRADE_FROM and uptime < datetime.timedelta(hours=burn_in_hours):
         return [f'MongoDB {server["version"]} has run for {uptime.total_seconds() / 3600:.1f}h, under the '
                 f'{burn_in_hours}h burn-in; wait, or pass --burn-in-hours to shorten it']
     return []
@@ -452,7 +453,7 @@ def restore(args):
 
 def upgrade_preflight(args):
     compose, buckets, env = load(args)
-    manifest = check_manifest(Path(args.backup).resolve(), buckets)
+    manifest = check_manifest(Path(args.source).resolve(), buckets)
     server = server_info(compose, env)
     now = datetime.datetime.now(datetime.timezone.utc)
     problems = preflight_problems(server, manifest.get('mongo_server'), manifest['finished'], args.target, now,
@@ -460,7 +461,7 @@ def upgrade_preflight(args):
     if problems:
         raise SystemExit('Upgrade preflight failed:\n' + '\n'.join(f'  - {p}' for p in problems))
     print(f'Upgrade preflight passed: MongoDB {server["version"]} (featureCompatibilityVersion {server["fcv"]}), '
-          f'verified backup {args.backup} from {manifest["finished"]}.')
+          f'verified backup {args.source} from {manifest["finished"]}.')
     print(f'Next: switch the mongo image to {args.target} and run `up -d`. Do not run set-fcv until the burn-in is over.')
 
 
@@ -495,7 +496,7 @@ def parser():
     r.add_argument('--yes', action='store_true', help='Overwrite a target that already has data (Mongo or any bucket object): drops every non-system database and removes objects not in the backup')
     r.add_argument('--allow-newer-backup', action='store_true', help='Restore a backup taken on a newer MongoDB major than the target (unsupported; expect failure)')
     u = sub.add_parser('upgrade-preflight', help='Read-only: check the running MongoDB and a backup are ready for a major upgrade')
-    u.add_argument('--backup', required=True, help='Backup directory taken on the running server')
+    u.add_argument('--from', dest='source', required=True, help='Backup directory taken on the running server')
     u.add_argument('--target', default='8.0', choices=sorted(UPGRADE_FROM))
     u.add_argument('--max-backup-age-hours', type=float, default=DEFAULT_MAX_BACKUP_AGE_HOURS)
     f = sub.add_parser('set-fcv', help='Set featureCompatibilityVersion (after an upgrade and its burn-in)')

@@ -280,8 +280,9 @@ def preflight_problems(server, backup_server, backup_finished, target, now, max_
 def set_fcv_problems(server, target, burn_in_hours):
     """Why raising featureCompatibilityVersion to `target` should not run yet; empty when it may.
 
-    `target` must be the running major: FCV is raised only after the binary has been upgraded
-    and has run for the burn-in, since raising it is the point of no return.
+    `target` must be the running major. Raising it to a major reached by an upgrade is the point
+    of no return, so that waits for the burn-in; catching an older FCV up (e.g. 6.0 data on a
+    7.0 server, before upgrading further) does not.
     """
     running = major(server['version'])
     if target != running:
@@ -291,7 +292,7 @@ def set_fcv_problems(server, target, burn_in_hours):
     if server['fcv'] == target:
         return [f'featureCompatibilityVersion is already {target}']
     uptime = datetime.timedelta(seconds=server['uptimeSeconds'])
-    if uptime < datetime.timedelta(hours=burn_in_hours):
+    if target in UPGRADE_FROM and uptime < datetime.timedelta(hours=burn_in_hours):
         return [f'MongoDB {server["version"]} has run for {uptime.total_seconds() / 3600:.1f}h, under the '
                 f'{burn_in_hours}h burn-in; wait, or pass --burn-in-hours to shorten it']
     return []

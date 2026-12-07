@@ -149,7 +149,7 @@ def main(argv=None):
                      stdout=subprocess.PIPE, text=True).stdout
             return out.split()[0]
 
-        def refused(cmd, expect):
+        def expect_refusal(cmd, expect):
             done = subprocess.run(cmd, cwd=ROOT, stderr=subprocess.PIPE, text=True)
             print(done.stderr, end='', file=sys.stderr)
             require(done.returncode != 0 and expect in done.stderr, f'Expected refusal mentioning {expect!r}')
@@ -158,12 +158,12 @@ def main(argv=None):
             """The documented steps: preflight, swap the image on the same volume, burn-in, set-fcv."""
             before = server(project)
             require(before['fcv'] == before['version'].rsplit('.', 1)[0], f'Source is not at its own FCV: {before}')
-            refused([*cli(project), 'upgrade-preflight', '--backup', str(backup_dir), '--max-backup-age-hours', '0'],
+            expect_refusal([*cli(project), 'upgrade-preflight', '--from', str(backup_dir), '--max-backup-age-hours', '0'],
                     'older than 0')
             print('PASS preflight refuses a backup older than the allowed age')
-            refused([*cli(project), 'set-fcv', '--target', '8.0', '--yes', '--burn-in-hours', '0'], 'running major')
+            expect_refusal([*cli(project), 'set-fcv', '--target', '8.0', '--yes', '--burn-in-hours', '0'], 'running major')
             print('PASS set-fcv refuses to raise FCV before the image swap')
-            tool([*cli(project), 'upgrade-preflight', '--backup', str(backup_dir)])
+            tool([*cli(project), 'upgrade-preflight', '--from', str(backup_dir)])
             print('PASS preflight accepts', before)
             source_files['older'] = False
             sh([*compose(project), 'up', '-d', '--no-build', '--no-deps', '--wait', 'mongo'])
@@ -173,9 +173,9 @@ def main(argv=None):
             found = mongosh(project, f'db.getSiblingDB("bike4mind").users.countDocuments({{email: {json.dumps(email)}}})')
             require(found == '1', f'Seeded user missing after the image swap: {found}')
             print('PASS data survives the image swap', swapped)
-            refused([*cli(project), 'upgrade-preflight', '--backup', str(backup_dir)], 'already running')
-            refused([*cli(project), 'set-fcv', '--target', '8.0'], 'point of no return')
-            refused([*cli(project), 'set-fcv', '--target', '8.0', '--yes'], 'burn-in')
+            expect_refusal([*cli(project), 'upgrade-preflight', '--from', str(backup_dir)], 'already running')
+            expect_refusal([*cli(project), 'set-fcv', '--target', '8.0', '--burn-in-hours', '0'], 'point of no return')
+            expect_refusal([*cli(project), 'set-fcv', '--target', '8.0', '--yes'], 'burn-in')
             print('PASS set-fcv needs --yes and the burn-in')
             tool([*cli(project), 'set-fcv', '--target', '8.0', '--yes', '--burn-in-hours', '0'])
             require(server(project)['fcv'] == '8.0', 'FCV was not raised')

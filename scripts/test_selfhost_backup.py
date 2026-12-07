@@ -671,6 +671,9 @@ class SetFcv(unittest.TestCase):
     def test_already_set(self):
         self.assertRegex(self.problems({'fcv': '8.0'})[0], 'already 8.0')
 
+    def test_catching_up_an_older_fcv_skips_burn_in(self):
+        self.assertEqual(self.problems({'version': '7.0.48', 'fcv': '6.0', 'uptimeSeconds': 10}, target='7.0'), [])
+
     def test_interrupted_transition_may_resume_without_burn_in(self):
         self.assertEqual(self.problems({'fcvTarget': '8.0', 'uptimeSeconds': 10}), [])
 
@@ -698,19 +701,19 @@ class UpgradeCommands(unittest.TestCase):
 
     def test_preflight_passes_read_only(self):
         finished = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        calls = self.run_command(['upgrade-preflight', '--backup', '{dest}'], SERVER_7, {'finished': finished})
+        calls = self.run_command(['upgrade-preflight', '--from', '{dest}'], SERVER_7, {'finished': finished})
         self.assertEqual([kind(c) for c in calls], ['server-info'])
 
     def test_preflight_lists_problems_and_fails(self):
         with self.assertRaisesRegex(SystemExit, 'Upgrade preflight failed:\n  - .*older than 24'):
-            self.run_command(['upgrade-preflight', '--backup', '{dest}'], SERVER_7, {'finished': '2020-01-01T00:00:00Z'})
+            self.run_command(['upgrade-preflight', '--from', '{dest}'], SERVER_7, {'finished': '2020-01-01T00:00:00Z'})
 
     def test_preflight_rejects_tampered_backup_before_querying_mongo(self):
         dest, buckets = make_backup_dir(self)
         (dest / sb.MONGO_ARCHIVE).write_bytes(b'tampered')
         with mock.patch.object(sb, 'load', return_value=(['docker', 'compose'], buckets, ENV)), \
                 mock.patch.object(sb, 'run') as run, self.assertRaisesRegex(SystemExit, 'checksum'):
-            sb.main(['upgrade-preflight', '--backup', str(dest)])
+            sb.main(['upgrade-preflight', '--from', str(dest)])
         run.assert_not_called()
 
     def test_set_fcv_without_yes_explains_and_writes_nothing(self):

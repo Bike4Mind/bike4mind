@@ -192,7 +192,7 @@ Check the nodes first: MongoDB 8.0 recommends transparent huge pages enabled (th
 
 4. **Swap the image:** run the same `helm upgrade` without the `images.mongo` override. The StatefulSet restarts `mongod` on 8.0 against the same PVC, with data still at `featureCompatibilityVersion` "7.0". Sign in and check your data.
 5. **Burn in** for at least 24 hours; a few days of normal use is better. Until the next step, the backup from step 2 is your rollback.
-6. **Raise `featureCompatibilityVersion`.** This is the point of no return: afterwards a 7.0 binary cannot start on this data. It refuses until `mongod` has run for 24 hours (`--burn-in-hours`) and needs `--yes`:
+6. **Raise `featureCompatibilityVersion`.** This is the point of no return: afterwards a 7.0 binary cannot start on this data. It refuses until `mongod` has run for 24 hours (`--burn-in-hours`; the clock restarts with `mongod`) and needs `--yes`:
 
    ```sh
    python3 selfhost/kubernetes/backup.py set-fcv --namespace bike4mind-eval --release b4m --target 8.0 --yes
