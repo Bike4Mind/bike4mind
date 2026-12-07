@@ -111,6 +111,7 @@ import {
   useUnderChunkedCount,
   useGetDataLakesWithRetrievability,
   useGetScopedDataLakeTagCounts,
+  useGetDataLakeTagCounts,
   useRefreshLakePickerReads,
   useGetDataLakeArticles,
   useDataLakeSlugPreview,
@@ -311,6 +312,77 @@ describe('useRefreshLakePickerReads', () => {
     act(() => result.current());
 
     expect(queryClient.getQueryState(dataLakeKeys.listWithRetrievability(null))?.isInvalidated).toBe(true);
+  });
+});
+
+describe('panel scope', () => {
+  const wrapperFor = (queryClient: QueryClient): React.FC<{ children: React.ReactNode }> =>
+    function Wrapper({ children }) {
+      return React.createElement(QueryClientProvider, { client: queryClient }, children);
+    };
+
+  it('sends scope=panel on the list and tag counts, and keeps the manager read unscoped under its own key', async () => {
+    apiGet.mockReset();
+    apiGet.mockResolvedValue({ data: { data: [], tagCounts: [] } });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(
+      () => ({
+        panelList: useGetDataLakesWithRetrievability('s1', true, 'panel'),
+        panelCounts: useGetDataLakeTagCounts('datalakes', 'panel'),
+        managerCounts: useGetDataLakeTagCounts('datalakes'),
+      }),
+      { wrapper: wrapperFor(queryClient) }
+    );
+    await waitFor(() =>
+      expect(result.current.managerCounts.isSuccess && result.current.panelCounts.isSuccess).toBe(true)
+    );
+
+    expect(apiGet).toHaveBeenCalledWith('/api/data-lakes', {
+      params: { includeRetrievability: 'true', sessionId: 's1', scope: 'panel' },
+    });
+    expect(apiGet).toHaveBeenCalledWith('/api/data-lakes/tag-counts', { params: { scope: 'panel' } });
+    expect(apiGet).toHaveBeenCalledWith('/api/data-lakes/tag-counts', undefined);
+    expect(queryClient.getQueryData(dataLakeKeys.tagCounts('datalakes', 'panel'))).toBeDefined();
+    expect(queryClient.getQueryData(dataLakeKeys.tagCounts('datalakes'))).toBeDefined();
+    expect(queryClient.getQueryCache().findAll({ queryKey: dataLakeKeys.tagCountsRoot })).toHaveLength(2);
+  });
+
+  it('the picker refresh marks the panel list and tree stale and leaves the manager ones alone', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const keys = {
+      panelList: dataLakeKeys.listWithRetrievability('s1', 'panel'),
+      managerList: dataLakeKeys.listWithRetrievability('s1'),
+      panelCounts: dataLakeKeys.tagCounts('datalakes', 'panel'),
+      managerCounts: dataLakeKeys.tagCounts('datalakes'),
+    };
+    for (const key of Object.values(keys)) queryClient.setQueryData(key, { seeded: true });
+    const { result } = renderHook(() => useRefreshLakePickerReads('s1', 'datalakes', 'panel'), {
+      wrapper: wrapperFor(queryClient),
+    });
+
+    act(() => result.current());
+
+    const stale = (key: readonly unknown[]) => queryClient.getQueryState(key)?.isInvalidated;
+    expect(stale(keys.panelList)).toBe(true);
+    expect(stale(keys.panelCounts)).toBe(true);
+    expect(stale(keys.managerList)).toBe(false);
+    expect(stale(keys.managerCounts)).toBe(false);
+  });
+
+  it('a follow invalidates the tag counts so the tree shows the lake at once', async () => {
+    apiPost.mockReset();
+    apiPost.mockResolvedValue({ data: {} });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(dataLakeKeys.tagCounts('datalakes', 'panel'), { seeded: true });
+    queryClient.setQueryData(dataLakeKeys.tagCounts('opti'), { seeded: true });
+    const { result } = renderHook(() => useFollowDataLake(), { wrapper: wrapperFor(queryClient) });
+
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'lake-9', name: 'Public lake' });
+    });
+
+    expect(queryClient.getQueryState(dataLakeKeys.tagCounts('datalakes', 'panel'))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(dataLakeKeys.tagCounts('opti'))?.isInvalidated).toBe(true);
   });
 });
 

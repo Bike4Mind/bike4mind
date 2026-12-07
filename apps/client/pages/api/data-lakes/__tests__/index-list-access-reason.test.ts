@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   listAll: vi.fn(),
   followed: vi.fn(),
   reach: vi.fn(),
+  panel: vi.fn(),
 }));
 
 vi.mock('@server/entitlements/lakePlanGate', () => ({ assertLakePlanAllowed: vi.fn() }));
@@ -23,6 +24,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
   requireFeatureEnabled: () => (_r: unknown, _s: unknown, next: () => void) => next(),
 }));
+vi.mock('@server/dataLakes/resolvePanelLakes', () => ({ resolvePanelLakes: h.panel }));
 vi.mock('@server/dataLakes/resolveCallerFollowedLakeIds', () => ({ resolveCallerFollowedLakeIds: h.followed }));
 vi.mock('@bike4mind/server-utils/dataLakes/dataLakeScopes', () => ({
   DATA_LAKE_READ_SCOPES: [],
@@ -135,9 +137,9 @@ const ROWS = [
   { ...base, id: 'granted', isPublic: true },
 ];
 
-const run = async () => {
+const run = async (query: Record<string, unknown> = {}) => {
   const res = { json: vi.fn(), status: vi.fn().mockReturnThis() };
-  await h.get!({ query: {}, logger: { warn: vi.fn() }, user: { id: 'caller' } }, res);
+  await h.get!({ query, logger: { warn: vi.fn() }, user: { id: 'caller' } }, res);
   return (res.json.mock.calls[0][0] as { data: { id: string; accessReason?: string }[] }).data;
 };
 
@@ -152,6 +154,7 @@ beforeEach(() => {
   h.list.mockReset().mockResolvedValue(ROWS);
   h.listAll.mockReset();
   h.followed.mockReset().mockResolvedValue(undefined);
+  h.panel.mockReset();
   h.reach.mockReset().mockResolvedValue({ grantedLakeIds: ['granted'], orgGrantedLakes: {} });
 });
 
@@ -179,5 +182,46 @@ describe('GET /api/data-lakes - accessReason', () => {
     const data = await run();
     expect(data).toHaveLength(5);
     expect(data.every(r => r.accessReason === undefined)).toBe(true);
+  });
+});
+
+describe('GET /api/data-lakes?scope=panel', () => {
+  const ADMIN = { userId: 'admin', isAdmin: true, userTags: [] };
+  const PANEL_ROWS = [{ ...base, id: 'mine', pendingProposalCount: 2, accessReason: 'owner' }];
+
+  it('serves an admin the panel set instead of every lake, with the resolver rows untouched', async () => {
+    h.toAccessContext.mockResolvedValue(ADMIN);
+    h.panel.mockResolvedValue(PANEL_ROWS);
+    const data = await run({ scope: 'panel' });
+
+    expect(data).toEqual(PANEL_ROWS);
+    expect(h.listAll).not.toHaveBeenCalled();
+    expect(h.list).not.toHaveBeenCalled();
+    expect(h.followed).not.toHaveBeenCalled();
+  });
+
+  it('hands the resolver the proposal, GitHub and organization adapters its rows need', async () => {
+    h.toAccessContext.mockResolvedValue(ADMIN);
+    h.panel.mockResolvedValue([]);
+    await run({ scope: 'panel' });
+
+    const db = h.panel.mock.calls[0][1] as Record<string, unknown>;
+    expect(Object.keys(db)).toEqual(
+      expect.arrayContaining(['dataLakeProposals', 'gitHubLakeConnections', 'organizations', 'users'])
+    );
+  });
+
+  it('refuses a scope other than panel', async () => {
+    await expect(run({ scope: 'all' })).rejects.toThrow('scope must be "panel"');
+    expect(h.panel).not.toHaveBeenCalled();
+  });
+
+  it('leaves the unscoped admin list on listAllDataLakes', async () => {
+    h.toAccessContext.mockResolvedValue(ADMIN);
+    h.listAll.mockResolvedValue(ROWS);
+    await run();
+
+    expect(h.listAll).toHaveBeenCalledTimes(1);
+    expect(h.panel).not.toHaveBeenCalled();
   });
 });

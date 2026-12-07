@@ -30,6 +30,7 @@ import { resolveLakeListRetrievalScope } from '@server/dataLakes/resolveLakeList
 import { labelLakeRetrievability } from '@server/dataLakes/labelLakeRetrievability';
 import { labelLakeAccessReasons } from '@server/dataLakes/lakeAccessReason';
 import { resolveLakeAccessReasonCaller } from '@server/dataLakes/resolveLakeAccessReasonCaller';
+import { resolvePanelLakes } from '@server/dataLakes/resolvePanelLakes';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
 import { assertLakePlanAllowed } from '@server/entitlements/lakePlanGate';
@@ -94,10 +95,18 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
     // The `retrievable` label is opt-in (it costs a second lake/grant resolution) and must not break
     // the list, so a label failure degrades to unlabeled rows. Contract: DataLakeRetrievabilityLabel.
     const includeRetrievability = req.query.includeRetrievability === 'true';
+    // `?scope=panel` is the workspace panel's list: member reach even for an admin (see resolvePanelLakes).
+    const rawScope = req.query.scope;
+    if (rawScope !== undefined && rawScope !== 'panel') {
+      throw new BadRequestError('scope must be "panel"');
+    }
+    const panelScope = rawScope === 'panel';
     const [dataLakes, retrievalScope] = await Promise.all([
-      ctx.isAdmin
-        ? listAllDataLakes(ctx, { db, logger: req.logger, preauthorizeForUserId })
-        : listDataLakes(ctx, { db, logger: req.logger }),
+      panelScope
+        ? resolvePanelLakes(req, db)
+        : ctx.isAdmin
+          ? listAllDataLakes(ctx, { db, logger: req.logger, preauthorizeForUserId })
+          : listDataLakes(ctx, { db, logger: req.logger }),
       includeRetrievability
         ? resolveLakeListRetrievalScope(req, req.query.sessionId).catch((err: unknown) => {
             req.logger.warn('data-lakes list: retrieval scope unavailable, rows left unlabeled', { err });
@@ -108,7 +117,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
 
     // Admins keep the unfiltered list and no reason label (the admin branch is "every lake").
     let rows: ManageableDataLakeConfig[] = dataLakes;
-    if (!ctx.isAdmin) {
+    if (!ctx.isAdmin && !panelScope) {
       const { caller, followedLakeIds } = await resolveLakeAccessReasonCaller(ctx, req.logger);
       rows = labelLakeAccessReasons(dataLakes, caller, followedLakeIds !== undefined);
     }

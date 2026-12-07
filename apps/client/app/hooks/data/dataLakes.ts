@@ -232,15 +232,19 @@ export function useLakeFeed(lakeId: string | null, opts?: { enabled?: boolean })
  * The lake list labelled with `retrievable` (contract: DataLakeRetrievabilityLabel). Pass the
  * current session id so the server counts that session's pre-authorizations; `null` for none.
  */
-export function useGetDataLakesWithRetrievability(sessionId: string | null | undefined, enabled = true) {
+export function useGetDataLakesWithRetrievability(
+  sessionId: string | null | undefined,
+  enabled = true,
+  scope?: DataLakeListScope
+) {
   const sid = sessionId || null;
   return useQuery({
-    queryKey: dataLakeKeys.listWithRetrievability(sid),
+    queryKey: dataLakeKeys.listWithRetrievability(sid, scope),
     enabled,
     retry: false,
     queryFn: async () => {
       const response = await api.get<{ data: RetrievabilityLabeledDataLake[] }>('/api/data-lakes', {
-        params: { includeRetrievability: 'true', ...(sid ? { sessionId: sid } : {}) },
+        params: { includeRetrievability: 'true', ...(sid ? { sessionId: sid } : {}), ...(scope ? { scope } : {}) },
       });
       return response.data.data;
     },
@@ -1051,6 +1055,7 @@ function useLakeFollowMutation(follow: boolean) {
     onSuccess: (_data, { name }) => {
       queryClient.invalidateQueries({ queryKey: dataLakeKeys.list });
       queryClient.invalidateQueries({ queryKey: dataLakeKeys.publicRoot });
+      queryClient.invalidateQueries({ queryKey: dataLakeKeys.tagCountsRoot });
       const lake = name ? `"${name}"` : 'lake';
       toast.success(follow ? `Following ${lake}` : `Unfollowed ${lake}`);
     },
@@ -2469,15 +2474,21 @@ export interface DataLakeTagCountsResponse {
 export type DataLakeBrowseSource = 'opti' | 'datalakes';
 const browseBase = (_source: DataLakeBrowseSource) => '/api/data-lakes';
 
+/** `panel` is the workspace panel's lake set: what the caller reaches as a member and follows, even for an admin. */
+export type DataLakeListScope = 'panel';
+
 /**
  * Fetches tag counts for the Data Lake Explorer tag tree via server-side aggregation.
  * Much lighter than fetching all articles - returns ~50 tag/count pairs instead of 2000 documents.
  */
-export function useGetDataLakeTagCounts(source: DataLakeBrowseSource = 'opti') {
+export function useGetDataLakeTagCounts(source: DataLakeBrowseSource = 'opti', scope?: DataLakeListScope) {
   return useQuery({
-    queryKey: dataLakeKeys.tagCounts(source),
+    queryKey: dataLakeKeys.tagCounts(source, scope),
     queryFn: async () => {
-      const response = await api.get<DataLakeTagCountsResponse>(`${browseBase(source)}/tag-counts`);
+      const response = await api.get<DataLakeTagCountsResponse>(
+        `${browseBase(source)}/tag-counts`,
+        scope ? { params: { scope } } : undefined
+      );
       return response.data;
     },
     refetchOnWindowFocus: false,
@@ -2519,16 +2530,20 @@ export function useGetScopedDataLakeTagCounts(source: DataLakeBrowseSource, lake
  * and that is mounted by the manager surfaces, not the picker. Rows stay on screen while it runs.
  * `cancelRefetch: false` lets a read already in flight finish instead of restarting it.
  */
-export function useRefreshLakePickerReads(sessionId: string | null | undefined, source: DataLakeBrowseSource) {
+export function useRefreshLakePickerReads(
+  sessionId: string | null | undefined,
+  source: DataLakeBrowseSource,
+  scope?: DataLakeListScope
+) {
   const queryClient = useQueryClient();
   const sid = sessionId || null;
   return useCallback(() => {
     void queryClient.invalidateQueries(
-      { queryKey: dataLakeKeys.listWithRetrievability(sid), exact: true },
+      { queryKey: dataLakeKeys.listWithRetrievability(sid, scope), exact: true },
       { cancelRefetch: false }
     );
-    void queryClient.invalidateQueries({ queryKey: dataLakeKeys.tagCounts(source) }, { cancelRefetch: false });
-  }, [queryClient, sid, source]);
+    void queryClient.invalidateQueries({ queryKey: dataLakeKeys.tagCounts(source, scope) }, { cancelRefetch: false });
+  }, [queryClient, sid, source, scope]);
 }
 
 /**

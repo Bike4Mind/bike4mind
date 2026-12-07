@@ -14,7 +14,7 @@
  *   one surface.
  */
 // Type-only: keeps this module runtime-free (no cycle with dataLakes.ts, which value-imports us).
-import type { DataLakeArticlesParams, DataLakeBrowseSource } from '@client/app/hooks/data/dataLakes';
+import type { DataLakeArticlesParams, DataLakeBrowseSource, DataLakeListScope } from '@client/app/hooks/data/dataLakes';
 
 export const dataLakeKeys = {
   /** The lake list (GET /api/data-lakes). */
@@ -34,7 +34,10 @@ export const dataLakeKeys = {
    * /api/data-lakes?includeRetrievability=true&sessionId=). Distinct from `list` so an unlabeled
    * response never answers a labeled read; under the `data-lakes` prefix so list invalidations reach it.
    */
-  listWithRetrievability: (sessionId: string | null) => ['data-lakes', 'retrievability', sessionId] as const,
+  listWithRetrievability: (sessionId: string | null, scope?: DataLakeListScope) =>
+    scope
+      ? (['data-lakes', 'retrievability', sessionId, scope] as const)
+      : (['data-lakes', 'retrievability', sessionId] as const),
   /**
    * The lake list as it applies to ANOTHER user - same rows, but `canPreauthorize` resolved
    * against `userId` rather than the caller (GET /api/data-lakes?preauthorizableFor=, #2945).
@@ -121,7 +124,9 @@ export const dataLakeKeys = {
   /** One lake's memory-profile state (GET /api/data-lakes/:id/lake-memory) - polled while
    *  a build is running. */
   lakeMemory: (dataLakeId: string) => ['dataLakeMemory', dataLakeId] as const,
-  tagCounts: (source: DataLakeBrowseSource) => ['dataLakeTagCounts', source] as const,
+  /** With a `scope` the key is a sibling of the unscoped one, so the manager's and the panel's trees never share a cache entry. */
+  tagCounts: (source: DataLakeBrowseSource, scope?: DataLakeListScope) =>
+    scope ? (['dataLakeTagCounts', source, scope] as const) : (['dataLakeTagCounts', source] as const),
   /** The tree for the selected lakes only (`?lakeId=`). Under `tagCountsRoot`, so every tag-count
    *  invalidation reaches it; ids sorted so selection order does not split the cache. */
   tagCountsScoped: (source: DataLakeBrowseSource, lakeIds: readonly string[]) =>

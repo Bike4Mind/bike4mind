@@ -342,10 +342,10 @@ export default function DataLakeExplorer({
     isLoading: lakesLoading,
     isError: lakesQueryError,
     refetch: refetchLakes,
-  } = useGetDataLakesWithRetrievability(currentSessionId);
+  } = useGetDataLakesWithRetrievability(currentSessionId, true, 'panel');
   // A failed background refresh (the picker refetches on open) must not hide rows already cached.
   const lakesError = lakesQueryError && lakes === undefined;
-  const refreshPickerReads = useRefreshLakePickerReads(currentSessionId, source);
+  const refreshPickerReads = useRefreshLakePickerReads(currentSessionId, source, 'panel');
   const lakeFileTagPrefixes = useMemo(() => lakes?.map(l => l.fileTagPrefix) ?? [], [lakes]);
   const libraryFiles = useSetIncludeLibraryFiles(lakeFileTagPrefixes);
   const removeFile = useRemoveFileFromDataLake(deleteTarget?.lake.id ?? null);
@@ -405,7 +405,11 @@ export default function DataLakeExplorer({
   );
 
   // Phase 1: Lightweight counts for the tree (server-side aggregation, ~50 entries)
-  const { data: tagCountsData, isLoading: tagCountsLoading, isError: tagCountsError } = useGetDataLakeTagCounts(source);
+  const {
+    data: tagCountsData,
+    isLoading: tagCountsLoading,
+    isError: tagCountsError,
+  } = useGetDataLakeTagCounts(source, 'panel');
 
   // The SESSION owns the lake scope once one exists, so switching notebooks shows that
   // notebook's lakes rather than whatever was last browsed, and a scope set here is the same one
