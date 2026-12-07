@@ -3,6 +3,8 @@ import { User, mongoose } from '@bike4mind/database';
 import { ACCOUNT_EMAIL_COLLATION, accountsHoldingEmailsFilter } from './accountSubject';
 import { emailOnlyDataSubject, normaliseEmail, type DataSubject } from './dataSubject';
 import { erasureRegistry } from './erasureRegistry';
+import { DATA_HOLDER_REGISTRY } from './registry/index';
+import { assertErasableWithoutAccount } from './subjectErasureExecutor';
 import { assertEveryModelClassified } from './subjectMatcher';
 import { SubjectRecordExport, type ExportedRecord } from './subjectRecordExport';
 
@@ -37,7 +39,8 @@ export async function accountlessSubject(emails: readonly string[]): Promise<Dat
 }
 
 /** What an erasure would do to each collection naming the person. */
-export function previewEmailSubjectErasure(subject: DataSubject): Promise<AdminErasureCollection[]> {
+export async function previewEmailSubjectErasure(subject: DataSubject): Promise<AdminErasureCollection[]> {
+  assertErasableWithoutAccount(subject, DATA_HOLDER_REGISTRY);
   return erasureRegistry.scope(subject, async () => {});
 }
 

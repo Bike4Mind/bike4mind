@@ -65,6 +65,27 @@ function positional(segments: readonly string[], arrays: readonly number[], last
     .join('.');
 }
 
+/** The models whose deletion runs an account-only step (a personal lake purge, a file family delete). */
+const ACCOUNT_ONLY_DELETES = ['DataLake', 'FabFile'] as const;
+
+/**
+ * Throws, before anything is read or written, when `registry` could have an accountless `subject`
+ * reach an account-only step: a deletion of an ACCOUNT_ONLY_DELETES model by an email reference.
+ */
+export function assertErasableWithoutAccount(subject: DataSubject, registry: DataHolderRegistry): void {
+  if (subject.userId) return;
+  for (const model of ACCOUNT_ONLY_DELETES) {
+    const holder = registry[model];
+    if (holder?.kind !== 'holder') continue;
+    const reference = holder.references.find(
+      ({ matchBy, action, scope }) => matchBy === 'email' && action === 'deleteDocument' && scope !== 'personal'
+    );
+    if (reference) {
+      throw new Error(`Subject erasure cannot delete ${model} by ${reference.path} for a person without an account`);
+    }
+  }
+}
+
 export class SubjectErasureExecutor {
   private readonly matcher: SubjectMatcher;
   private personalWorkspaces: Promise<ReadonlySet<string>> | undefined;
@@ -77,6 +98,7 @@ export class SubjectErasureExecutor {
     private readonly registry: DataHolderRegistry = DATA_HOLDER_REGISTRY,
     private readonly session?: mongoose.ClientSession
   ) {
+    assertErasableWithoutAccount(subject, registry);
     this.matcher = new SubjectMatcher(subject, session);
     this.parents = new Set(parentKeyPaths(registry).keys());
   }
