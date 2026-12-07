@@ -70,8 +70,9 @@ function InstallConsentDialog({
         <DialogTitle>Install the Bike4Mind host on {label}?</DialogTitle>
         <DialogContent>
           <Typography level="body-sm">
-            Desktop copies the host program to <code>~/.b4m/host</code> on {label} over your SSH connection. Nothing
-            else on that machine is changed, and Node.js is not installed for you.
+            Desktop copies the host program, and the Node runtime it runs on, to <code>~/.b4m/host</code> on {label}{' '}
+            over your SSH connection. Nothing outside that folder is changed, and the machine needs no Node.js of its
+            own.
           </Typography>
           <Typography level="body-sm" sx={{ mt: 1 }}>
             You are asked once. Later updates that interrupt nothing run without asking.

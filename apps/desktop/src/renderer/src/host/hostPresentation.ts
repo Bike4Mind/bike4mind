@@ -123,12 +123,14 @@ const RUNTIME_DOWNLOAD_TITLE: Record<RuntimeDownloadFailureReason, string> = {
   offline: 'Could not download the Node runtime',
   http: 'nodejs.org did not serve the Node runtime',
   tooLarge: 'The Node runtime download was larger than expected',
+  localDiskFull: 'Not enough disk space on this computer for the Node runtime',
 };
 
 const RUNTIME_DOWNLOAD_NEXT_STEP: Record<RuntimeDownloadFailureReason, string> = {
   offline: "Check this computer's internet connection, then try again.",
   http: 'nodejs.org may be busy for a moment. Try again in a few minutes.',
   tooLarge: 'Try again. If it happens again, a proxy or firewall on this network may be changing the download.',
+  localDiskFull: 'Free up space on this computer, then try again.',
 };
 
 /**
@@ -138,7 +140,9 @@ const RUNTIME_DOWNLOAD_NEXT_STEP: Record<RuntimeDownloadFailureReason, string> =
  */
 function remoteRuntimeTitle(failure: HostConnectFailure | HostInstallFailure): string | null {
   if (failure.kind === 'runtimeDownloadFailed') return RUNTIME_DOWNLOAD_TITLE[failure.reason];
-  if (failure.kind === 'runtimeMissing') return 'The Node runtime does not run on this machine';
+  // A remote launcher exits nodeMissing when the pinned runtime is gone (remoteScripts.ts launcherScript).
+  if (failure.kind === 'runtimeMissing' || failure.kind === 'nodeMissing')
+    return 'The Node runtime does not run on this machine';
   if (failure.kind === 'hashMismatch') return 'The Node runtime did not match its checksum';
   if (failure.kind === 'diskFull') return 'Not enough disk space on this machine';
   if (failure.kind === 'unsupportedLibc') return "This machine's Linux is not supported";
@@ -211,6 +215,7 @@ function remoteRuntimeNextStep(failure: HostConnectFailure | HostInstallFailure)
     case 'diskFull':
       return 'Free up space in the home directory on this machine, then try again.';
     case 'runtimeMissing':
+    case 'nodeMissing':
       return 'If the home directory is on a filesystem mounted noexec, ask whoever runs the machine to allow programs to run there, then try again.';
     case 'unsupportedLibc':
       return 'Connect a machine running a glibc-based Linux, such as Debian, Ubuntu or Fedora, or macOS.';

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import type { HostInstallFailure } from '@shared/hostConnection';
+import type { HostInstallFailure, RuntimeDownloadFailureReason } from '@shared/hostConnection';
 import { failureForExit, type ProcessSpec } from '../processTransport';
 import { remoteRuntimePins, type RemoteRuntimeFailure, type RemoteRuntimeProvider } from '../runtime';
 import type { HostArtifact } from './hostArtifact';
@@ -9,7 +9,7 @@ import type { HostInstallDriver, InstallStepProgress } from './hostInstallDriver
 import { hasRuntime, installBlocker, parseHostProbe, type RemoteHostProbe } from './hostProbe';
 import { activateScript, INSTALL_PREFIX, installScript, PROBE_SCRIPT, STOP_DAEMON_SCRIPT } from './remoteScripts';
 import { runRemoteScript, type RemoteScriptOptions, type RemoteScriptResult } from './remoteShell';
-import { runtimeInstallScript } from './runtimeInstallScript';
+import { RUNTIME_READY_LINE, runtimeInstallScript } from './runtimeInstallScript';
 
 /** Thrown by HostInstaller; `failure` says what went wrong in terms the user can act on. */
 export class HostInstallError extends Error {
@@ -81,7 +81,7 @@ const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000)} M
 
 /** A runtime the provider could not supply, in terms the user can act on. */
 export function runtimeFailure(result: RemoteRuntimeFailure): HostInstallFailure {
-  const download = (reason: 'offline' | 'http' | 'tooLarge', detail: string): HostInstallFailure => ({
+  const download = (reason: RuntimeDownloadFailureReason, detail: string): HostInstallFailure => ({
     kind: 'runtimeDownloadFailed',
     reason,
     detail,
@@ -111,7 +111,10 @@ export function runtimeFailure(result: RemoteRuntimeFailure): HostInstallFailure
       );
     case 'io':
       return /ENOSPC/.test(result.message)
-        ? failure('diskFull', `This computer ran out of disk space while saving the Node runtime: ${result.message}`)
+        ? download(
+            'localDiskFull',
+            `This computer ran out of disk space while saving the Node runtime: ${result.message}`
+          )
         : failure('installFailed', `Could not save the Node runtime on this computer: ${result.message}`);
     case 'aborted':
       return failure('installFailed', 'The Node runtime download was cancelled');
@@ -287,7 +290,7 @@ export class HostInstaller implements HostInstallDriver<RemoteHostProbe> {
     });
     await this.runInstallStep(alias, script, onProgress, {
       upload: 'uploadingRuntime',
-      payload: { path: runtime.path, bytes: runtime.bytes },
+      payload: { path: runtime.path, bytes: runtime.bytes, readyLine: RUNTIME_READY_LINE },
       timeoutMs: this.timeouts.runtimeMs,
       stallMs: this.timeouts.runtimeStallMs,
     });

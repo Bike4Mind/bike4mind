@@ -11,10 +11,16 @@ export type RemoteScriptOptions = {
   timeoutMs: number;
   /**
    * A file whose raw bytes follow the script on stdin, streamed rather than read whole; `bytes` is
-   * its size. The script must read them itself (runtimeInstallScript.ts says how).
+   * its size. They are written only once the script prints the line `readyLine`, so the shell has
+   * parsed the whole script before any of them reach its stdin: sh may read stdin ahead of the
+   * line it runs (dash does, in buffer-sized reads), and bytes in the pipe then would be lost to
+   * the script's own reader. The script must read them itself (runtimeInstallScript.ts).
    */
-  payload?: { path: string; bytes: number };
-  /** Kills the run when no byte has been written to it or read from it for this long, in ms. */
+  payload?: { path: string; bytes: number; readyLine: string };
+  /**
+   * Kills the run when no byte has been written to it or read from it for this long, in ms. With a
+   * payload it covers only the copy: once the payload is sent, only `timeoutMs` applies.
+   */
   stallMs?: number;
   /** Kills the run when aborted; the result then reads as the kill's exit, and the caller checks the signal. */
   signal?: AbortSignal;
@@ -64,6 +70,11 @@ export function runRemoteScript(
     let drainTimer: ReturnType<typeof setTimeout> | undefined;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
+    let stallOver = false;
+    let markReady: (ready: boolean) => void = () => undefined;
+    const ready = new Promise<boolean>(resolve => {
+      markReady = resolve;
+    });
 
     const stop = () => {
       if (exited || killTimer) return;
@@ -78,7 +89,7 @@ export function runRemoteScript(
     const { stallMs } = options;
     /** Restarts the stall clock; called for every byte written or read. */
     const alive = () => {
-      if (stallMs === undefined || exited) return;
+      if (stallMs === undefined || exited || stallOver) return;
       clearTimeout(stallTimer);
       stallTimer = setTimeout(() => {
         timedOut = true;
@@ -92,6 +103,7 @@ export function runRemoteScript(
     else options.signal?.addEventListener('abort', stop, { once: true });
 
     const takeLine = (line: string) => {
+      if (line === options.payload?.readyLine) markReady(true);
       lines.push(line);
       options.onLine?.(line);
     };
@@ -133,16 +145,27 @@ export function runRemoteScript(
     });
     child.once('exit', (code, signal) => {
       exited = { code, signal };
+      markReady(false);
       clearTimeout(stallTimer);
       drainTimer = setTimeout(settle, DRAIN_AFTER_EXIT_MS);
     });
     child.once('close', settle);
 
     child.once('spawn', () => {
-      writeInput(child.stdin, script, options.payload, options.onSent, alive).catch(() => {
-        // The payload could not be read: end the run rather than let the script take a short upload.
-        stop();
-      });
+      const payloadSent = () => {
+        stallOver = true;
+        clearTimeout(stallTimer);
+      };
+      writeInput(child.stdin, script, options.payload, ready, options.onSent, alive, payloadSent).catch(
+        (error: unknown) => {
+          // The payload could not be read: end the run rather than let the script take a short upload.
+          const reason = error instanceof Error ? error.message : String(error);
+          stderrTail = `${stderrTail}\nDesktop could not read ${options.payload?.path}: ${reason}`.slice(
+            -STDERR_TAIL_LENGTH
+          );
+          stop();
+        }
+      );
     });
   });
 }
@@ -164,13 +187,18 @@ async function write(stdin: NodeJS.WritableStream, bytes: Buffer): Promise<boole
   });
 }
 
-/** Writes the script, then the payload if there is one, in chunks, and ends stdin. */
+/**
+ * Writes the script, then, once `ready` says the script asked for it, the payload if there is one,
+ * in chunks, and ends stdin. `payloadSent` runs once the whole payload is written.
+ */
 async function writeInput(
   stdin: NodeJS.WritableStream,
   script: string,
   payload: RemoteScriptOptions['payload'],
+  ready: Promise<boolean>,
   onSent: RemoteScriptOptions['onSent'],
-  alive: () => void
+  alive: () => void,
+  payloadSent: () => void
 ): Promise<void> {
   const bytes = Buffer.from(script, 'utf8');
   for (let sent = 0; sent < bytes.length;) {
@@ -182,6 +210,7 @@ async function writeInput(
     if (!flowing) return;
   }
   if (payload) {
+    if (!(await ready)) return;
     let sent = 0;
     for await (const chunk of createReadStream(payload.path, { highWaterMark: CHUNK_BYTES })) {
       const buffer = chunk as Buffer;
@@ -191,6 +220,7 @@ async function writeInput(
       onSent?.(sent, payload.bytes);
       if (!flowing) return;
     }
+    payloadSent();
   }
   stdin.end();
 }

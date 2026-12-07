@@ -182,8 +182,11 @@ export type HostInstallFailureKind =
   | 'hostKeyMismatch'
   | 'runtimeDownloadFailed'
   | 'unsupportedLibc';
-/** Why the runtime download failed: no connection (or it stalled), an HTTP answer other than the archive, or a body over the size cap. */
-export type RuntimeDownloadFailureReason = 'offline' | 'http' | 'tooLarge';
+/**
+ * Why the runtime download failed: no connection (or it stalled), an HTTP answer other than the
+ * archive, a body over the size cap, or this computer's disk filling up while saving it.
+ */
+export type RuntimeDownloadFailureReason = 'offline' | 'http' | 'tooLarge' | 'localDiskFull';
 export type HostInstallFailure =
   | { kind: Exclude<HostInstallFailureKind, 'runtimeDownloadFailed'>; detail: string; stderrTail: string }
   | { kind: 'runtimeDownloadFailed'; reason: RuntimeDownloadFailureReason; detail: string; stderrTail: string };

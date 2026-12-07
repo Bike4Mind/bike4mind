@@ -344,6 +344,18 @@ describe('HostInstaller.install, the Node runtime', () => {
     expect(probe.launcherNode).toEqual({ kind: 'pinned', nodeVersion: PINNED });
   });
 
+  // dash reads stdin ahead of the line it runs, so archive bytes in the pipe while it parses the
+  // script would be lost to the script's cat; the archive must wait for the script to ask for it.
+  it.each(['/bin/dash', '/bin/bash'].filter(shell => existsSync(shell)))(
+    "copies the runtime whole when the machine's sh is %s",
+    async shell => {
+      await installFresh(installer(scriptSpec({ command: shell })), artifact('1.0.0'), () => undefined);
+
+      expect(runtimeEntries()).toEqual([PINNED]);
+      expect(runLauncher('version').stdout.trim()).toBe('1.0.0');
+    }
+  );
+
   it('sends no runtime to a machine that has it', async () => {
     await installFresh(installer(), artifact('1.0.0'));
     const progress: InstallStepProgress[] = [];
@@ -371,7 +383,10 @@ describe('HostInstaller.install, the Node runtime', () => {
   it('activates no half runtime when the copy is cut short, and the next attempt succeeds', async () => {
     runtimeArchive = standInRuntime({ padding: 256 * 1024 });
     provider.ensure = providing(runtimeArchive);
-    const truncating = installer(scriptSpec({ command: '/bin/sh', args: ['-c', 'head -c 64000 | /bin/sh -s'] }));
+    // dd passes each byte on as it comes: head's buffered output would hold the script back.
+    const truncating = installer(
+      scriptSpec({ command: '/bin/sh', args: ['-c', '/bin/dd bs=1 count=64000 2>/dev/null | /bin/sh -s'] })
+    );
     const error = await failureOf(installFresh(truncating, artifact('1.0.0')));
     expect(error.failure.kind).toBe('hashMismatch');
     expect(runtimeEntries()).toEqual([]);

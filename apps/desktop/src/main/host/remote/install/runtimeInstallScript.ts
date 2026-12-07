@@ -16,12 +16,15 @@ export type RuntimeInstallScriptInput = {
   token: string;
 };
 
+/** The line the script prints when it is ready to read the archive (remoteShell.ts `payload`). */
+export const RUNTIME_READY_LINE = `${INSTALL_PREFIX} phase receiving`;
+
 /**
  * Installs the pinned Node runtime at `~/.b4m/host/runtime/<nodeVersion>` with no Node.js of the
- * machine's own. Desktop sends this script on stdin to `sh -s` and the archive's raw bytes right
- * after it: the script's last line, `main; exit`, is parsed whole before `main` runs, and POSIX sh
- * leaves stdin right after that line, so `cat` in `main` reads exactly the archive and nothing of
- * the archive is ever read as script.
+ * machine's own. Desktop sends this script on stdin to `sh -s` and, only after the script prints
+ * RUNTIME_READY_LINE, the archive's raw bytes on the same stdin. The script's last line,
+ * `main; exit`, is parsed whole before `main` runs, and nothing follows it in the pipe until then,
+ * so a shell that reads stdin ahead (dash) has read no archive byte when `cat` in `main` starts.
  *
  * Every temporary name carries this run's token and start time, so two Desktops installing to one
  * machine at once never touch each other's files and need no lock; another run's leftovers are
@@ -31,9 +34,9 @@ export type RuntimeInstallScriptInput = {
  * run placed meanwhile is kept and ours discarded. Whatever happens, this run's temporary files are
  * removed on exit, so an interrupted upload never leaves a runtime that looks installed.
  *
- * Prints `b4m-install phase verifying` once the upload is in, `b4m-install phase installed` at the
- * end, and `b4m-install error <code>` before failing: diskFull, runtimeWrite, runtimeTools,
- * runtimeHash, runtimeExtract or runtimeExec.
+ * Prints `b4m-install phase receiving` before reading the archive, `b4m-install phase verifying`
+ * once it is in, `b4m-install phase installed` at the end, and `b4m-install error <code>` before
+ * failing: diskFull, runtimeWrite, runtimeTools, runtimeHash, runtimeExtract or runtimeExec.
  */
 export function runtimeInstallScript(input: RuntimeInstallScriptInput): string {
   const nodeVersion = checked(input.nodeVersion, isNodeRuntimeVersion, 'the Node runtime version');
@@ -84,6 +87,7 @@ main() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
   mkdir "$T"
+  phase receiving
   if ! cat > "$U" 2>"$T/write.err"; then
     if full "$T/write.err"; then fail diskFull "the disk ran out of space while receiving the Node runtime"; fi
     fail runtimeWrite "could not save the Node runtime: $(first "$T/write.err")"
