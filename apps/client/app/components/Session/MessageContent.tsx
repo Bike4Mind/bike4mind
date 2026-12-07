@@ -64,6 +64,7 @@ import { useSendToDataLakeStore } from '@client/app/stores/useSendToDataLakeStor
 import { useAdminSettingsCache } from '@client/app/hooks/useAdminSettingsCache';
 import { usePromptMetaInspector } from '@client/app/components/Session/PromptMetaInspector';
 import { AnswerFeedbackPrompt } from '@client/app/components/Session/AnswerFeedbackPrompt';
+import ProductionSuggestionCard from '@client/app/components/Studio/productions/ProductionSuggestionCard';
 import HiveIcon from '@mui/icons-material/Hive';
 import FingerprintIcon from '@mui/icons-material/Fingerprint';
 import { copyTextWithToast } from '@client/app/utils/copyToClipboard';
@@ -1192,6 +1193,9 @@ const MessageContent: React.FC<ContentProps> = memo(
             isReported={isReported || isFeedbackLoading}
             onReport={handleOpenBugReportModal}
           />
+        )}
+        {!readOnly && !isProcessingPrompt && isLastMessage && isPersistedMessage && (
+          <ProductionSuggestionCard prompt={messageData.prompt} questId={messageData.id} />
         )}
 
         <Box
