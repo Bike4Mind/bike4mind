@@ -268,3 +268,16 @@ describe('fabFileService search - Library filters', () => {
     expect(favoritesFind).not.toHaveBeenCalled();
   });
 });
+
+describe('fabFileService search - search term', () => {
+  it.each([
+    [' pdf ', 'pdf'],
+    ['   ', ''],
+  ])('trims %j to %j before querying', async (raw, expected) => {
+    const { adapters: a, fabFilesSearch } = adapters();
+
+    await search('u1', { search: raw }, a);
+
+    expect(fabFilesSearch.mock.calls[0][1]).toBe(expected);
+  });
+});
