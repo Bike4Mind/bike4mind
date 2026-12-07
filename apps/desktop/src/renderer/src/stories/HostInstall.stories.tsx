@@ -86,4 +86,25 @@ export const RuntimeFailures: Story = () => (
   </Stack>
 );
 
+/** What a machine that already runs the host program says when an update cannot be installed or its runtime is gone. */
+export const ExistingHostFailures: Story = () => (
+  <Stack spacing={1.5} sx={{ p: 2 }}>
+    <Failed
+      failure={{
+        kind: 'unsupportedLibc',
+        detail:
+          'devbox runs Linux with the musl C library (Alpine, for example); the Node runtime the host program runs on needs glibc, as Debian, Ubuntu, Fedora and most other distributions have. The host program already installed on devbox keeps running as it is, but cannot be updated',
+        stderrTail: '',
+      }}
+    />
+    <Failed
+      failure={{
+        kind: 'nodeMissing',
+        detail: 'The Node runtime the host program runs on is missing from devbox (exit code 9)',
+        stderrTail: '',
+      }}
+    />
+  </Stack>
+);
+
 export default { title: 'Hosts / Remote install' } satisfies StoryDefault;
