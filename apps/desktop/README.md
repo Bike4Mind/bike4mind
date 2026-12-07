@@ -1324,7 +1324,10 @@ call no rule, hard-floor item or loop holds, such as a `.env` read or a command 
 follow, runs unasked when the check allows it, and shows the card when the check is unsure, fails or
 times out. Stable builds keep it off. `B4M_DESKTOP_APPROVAL_JUDGE` (`off`, `shadow`
 or `on`) overrides the default. After 2 refusals or more than 20 allows in one turn, the check is
-skipped and every such call asks until the next user message.
+skipped and every such call asks until the next user message. The check's model comes from the admin
+setting "Desktop Approval Judge Model" (default `auto`: Haiku 5.5 on Bedrock, then direct). A chosen
+model the server does not offer makes those calls ask. Desktop reads the setting once per environment,
+so a change takes effect after a restart.
 
 On macOS, Settings -> Permissions -> "Run commands in a sandbox" (off by default) runs each shell
 command under `sandbox-exec`. The command can write only in the shared folders, their git folders and
