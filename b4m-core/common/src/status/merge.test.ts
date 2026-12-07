@@ -12,7 +12,7 @@ import {
   minutesAgo,
 } from './__fixtures__/statusFixtures';
 import { projectPublicSnapshot } from './project';
-import { clampBreakGlassEntry, mergeStatusSources, parseSourceFile } from './merge';
+import { breakGlassClampViolations, clampBreakGlassEntry, mergeStatusSources, parseSourceFile } from './merge';
 import type { PublicBreakglassEntry, PublicSummary } from './schemas.public';
 
 const secondsAgo = (seconds: number) => isoSeconds(new Date(NOW.getTime() - seconds * 1000));
@@ -877,6 +877,7 @@ describe('break-glass file with a bad entry', () => {
     const result = parseSourceFile('breakglass', body([entry(), bad, { nonsense: true }]));
     expect(result.ok && result.data.entries.map(e => e.id)).toEqual(['bg00000001']);
     expect(result.ok && result.droppedEntries).toBe(2);
+    expect(result.ok && result.rejectedEntries).toEqual([bad, { nonsense: true }]);
   });
 
   it('keeps every entry when all parse', () => {
@@ -950,5 +951,33 @@ describe('headline for an incident that touches no component on the page', () =>
     expect(mergeStatusSources(summary([]), null, null, NOW).headline.kind).toBe('maintenance');
     const raised = mergeStatusSources(summary([noComponents({ id: 'inc0000001' })]), null, null, NOW).headline;
     expect(raised).toEqual({ kind: 'state', state: 'major_outage', text: null });
+  });
+});
+
+describe('breakGlassClampViolations', () => {
+  const context = { nowMs: NOW.getTime(), outageStartMs: null };
+  const W = NOW.getTime() - 60_000;
+  const at = (offsetMs: number) => isoSeconds(new Date(W + offsetMs));
+  const cases: [string, Partial<PublicBreakglassEntry>][] = [
+    ['in range', { startedAt: at(-60 * 60_000) }],
+    ['start past the 24h floor', { startedAt: at(-25 * 60 * 60_000) }],
+    ['start in the future', { startedAt: at(10 * 60_000) }],
+    ['resolved in the future', { startedAt: at(-60_000), resolvedAt: at(10 * 60_000) }],
+    ['update outside the window', { latestUpdates: [{ ...makeHead().latestUpdates[0], at: at(-60 * 60_000) }] }],
+    ['schedule too far ahead', { scheduledStartAt: at(40 * 24 * 60 * 60_000) }],
+    ['unparseable start', { startedAt: 'nope' }],
+  ];
+
+  it.each(cases)('agrees with clampBreakGlassEntry: %s', (_name, overrides) => {
+    const input = entry({ updatedAt: at(0), startedAt: at(-60_000), latestUpdates: [], ...overrides });
+    const clamped = clampBreakGlassEntry(input, context);
+    const violations = breakGlassClampViolations(input, context);
+    const unchanged = clamped !== null && JSON.stringify(clamped) === JSON.stringify(input);
+    expect(violations.length === 0).toBe(unchanged);
+  });
+
+  it('names the field the clamp would move', () => {
+    const input = entry({ updatedAt: at(0), startedAt: at(-25 * 60 * 60_000), latestUpdates: [] });
+    expect(breakGlassClampViolations(input, context)).toEqual(['startedAt']);
   });
 });

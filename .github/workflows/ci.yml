@@ -945,6 +945,28 @@ jobs:
           pnpm --filter @bike4mind/workers test:integration src/cron/telemetryCleanup.retention.e2e.test.ts
           pnpm --filter @bike4mind/workers test src/selfhost/selfHostWorker.dst.test.ts
 
+      # Break-glass CLI, reconcile and merge against real object storage. Upstream MinIO publishes no
+      # maintained image, so this builds the same pinned, commit-verified source as the self-host stack.
+      # The step starts MinIO and sets the endpoint itself, so the suite runs here and cannot skip.
+      - name: Verify the status break-glass flow against MinIO
+        if: ${{ !cancelled() && matrix.shard.name == 'scripts' && steps.select.outputs.setup == 'true' && steps.codegen.outcome == 'success' }}
+        env:
+          VITEST_MAX_WORKERS: '2'
+          TMPDIR: /dev/shm
+        run: |
+          docker build --quiet -t status-e2e-minio -f selfhost/minio/Dockerfile.minio selfhost/minio
+          secret=$(openssl rand -hex 24)
+          docker run -d --rm --name status-e2e-minio -p 127.0.0.1:19000:9000 \
+            -e MINIO_ROOT_USER=status-e2e -e MINIO_ROOT_PASSWORD="$secret" status-e2e-minio server /data
+          for _ in $(seq 1 60); do
+            curl -sf http://127.0.0.1:19000/minio/health/ready && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:19000/minio/health/ready || { echo "::error::MinIO did not become ready"; exit 1; }
+          STATUS_E2E_S3_ENDPOINT=http://127.0.0.1:19000 STATUS_E2E_S3_ACCESS_KEY_ID=status-e2e \
+            STATUS_E2E_S3_SECRET_ACCESS_KEY="$secret" \
+            pnpm --filter @bike4mind/scripts exec vitest run src/statusBreakglass/breakglass.integration.test.ts
+
       # Tests that live outside every pnpm workspace, which the sharded run above cannot reach:
       # infra/ has no package.json, and scripts/codemods and scripts/__tests__ are not in
       # pnpm-workspace.yaml, so `pnpm --recursive ... test` has no project to run in either. They passed locally and

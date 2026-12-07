@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import mongoose from 'mongoose';
 import { MAX_INCIDENT_UPDATES, parsePublicFile, type PublicFileKind } from '@bike4mind/common/status';
 import {
+  StatusBreakGlassQuarantine,
   StatusComponent,
   StatusComponentInterval,
   StatusDailyRollup,
@@ -17,6 +18,7 @@ import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../database/src/
 import { runMaintenanceMessages } from './maintenanceMessages';
 import type { AutoDraftNotification } from './autoDraft';
 import type { StatusEnvironment } from './environment';
+import type { BreakGlassSource } from './breakglass/reconcile';
 import { publishNow } from './incidents';
 import { acquireProbeLease, acquirePublishLease, ensureRunState, releaseLease } from './leases';
 import type { StatusMetricDatum, StatusMetricSink } from './metrics';
@@ -139,6 +141,7 @@ function environment(overrides: Partial<StatusEnvironment> = {}): StatusEnvironm
     probes: probeEnvironment,
     page: () => PAGE,
     publishers: () => [createMongoPublisher()],
+    breakGlassSource: () => null,
     publishRuntime: async () => {
       throw new Error('not used');
     },
@@ -265,6 +268,7 @@ beforeEach(async () => {
   closeGate();
   for (const key of Object.keys(outcomes)) delete outcomes[key];
   await Promise.all([
+    StatusBreakGlassQuarantine.deleteMany({}),
     StatusComponent.deleteMany({}),
     StatusComponentInterval.deleteMany({}),
     StatusDailyRollup.deleteMany({}),
@@ -554,6 +558,83 @@ describe('publishing', () => {
 
     expect(await storedFile('incidents/abcdefghij.json')).toBeNull();
     expect((await storedFile('incidents.json'))?.incidents).toEqual([]);
+  });
+});
+
+describe('break-glass reconcile', () => {
+  const unjournaled = {
+    id: 'bgincide01',
+    kind: 'incident',
+    title: 'Chat replies are slow',
+    status: 'investigating',
+    impact: 'minor',
+    components: [{ slug: 'web-app', impact: 'degraded' }],
+    startedAt: '2026-03-10T11:55:00Z',
+    resolvedAt: null,
+    scheduledStartAt: null,
+    scheduledEndAt: null,
+    completedEarlyAt: null,
+    updatedAt: '2026-03-10T11:55:00Z',
+    updateCount: 1,
+    latestUpdates: [
+      {
+        id: 'u_update1',
+        at: '2026-03-10T11:55:00Z',
+        status: 'investigating',
+        body: 'Looking into it.',
+        edited: false,
+        truncated: false,
+      },
+    ],
+    writtenSeq: 1,
+    journalNonce: 'nonce-unknown-journal-entry',
+  };
+  const source = (read: BreakGlassSource['readBreakglass']): BreakGlassSource => ({
+    readBreakglass: read,
+    readSummary: async () => null,
+    accountId: async () => '0'.repeat(12),
+    findJournal: async () => [],
+  });
+  const file = async () => ({
+    status: 200,
+    body: JSON.stringify({
+      schemaVersion: 1,
+      seq: 1,
+      updatedAt: iso(T0),
+      entries: [unjournaled],
+      externalOverride: null,
+    }),
+  });
+
+  it('reconciles before the build, so the advanced applied seq ships in the same publish', async () => {
+    const result = await run({}, { environment: environment({ breakGlassSource: () => source(file) }) });
+    expect(result).toMatchObject({ ran: true, published: true });
+    expect((await runState())?.breakglassAppliedSeq).toBe(1);
+    expect(
+      ((await storedFile('summary.json')) as unknown as { breakglassAppliedSeq: number }).breakglassAppliedSeq
+    ).toBe(1);
+    expect(await StatusBreakGlassQuarantine.find({}, { _id: 0, reason: 1, writtenSeq: 1 }).lean()).toEqual([
+      { reason: 'no_journal', writtenSeq: 1 },
+    ]);
+    expect((await runState())?.publishWarnings).not.toContain('breakglass_reconcile_failed');
+  });
+
+  it('skips reconcile when the environment has no break-glass source', async () => {
+    const read = vi.fn(file);
+    await run({}, { environment: environment({ breakGlassSource: () => null }) });
+    await run({}, { environment: environment({ breakGlassSource: () => source(read) }), breakGlassSource: null });
+    expect(read).not.toHaveBeenCalled();
+    expect((await runState())?.breakglassAppliedSeq ?? 0).toBe(0);
+  });
+
+  it('still publishes when reconcile throws and reports it as a publish warning', async () => {
+    const failing = source(async () => {
+      throw new Error('bucket unavailable');
+    });
+    const result = await run({}, { breakGlassSource: failing });
+    expect(result).toMatchObject({ ran: true, published: true });
+    expect(await storedFile('summary.json')).not.toBeNull();
+    expect((await runState())?.publishWarnings).toContain('breakglass_reconcile_failed');
   });
 });
 

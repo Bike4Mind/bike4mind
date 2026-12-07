@@ -33,6 +33,8 @@ export type SourceResult<K extends PublicFileKind> =
   | (Extract<ParsedPublicFile<K>, { ok: true }> & {
       /** Break-glass entries that failed their own parse and were left out; 0 for every other file. */
       droppedEntries: number;
+      /** The raw entries behind droppedEntries, for reconcile to quarantine; empty for every other file. */
+      rejectedEntries: unknown[];
     })
   | { ok: false; reason: SourceFailureReason };
 
@@ -58,15 +60,20 @@ export function parseSourceFile<K extends PublicFileKind>(
   if (kind === 'breakglass') {
     const envelope = BreakglassEnvelopeSchema.safeParse(json);
     if (!envelope.success) return { ok: false, reason: 'schema' };
-    const entries = envelope.data.entries.flatMap(entry => {
+    const entries: PublicBreakglass['entries'] = [];
+    const rejectedEntries: unknown[] = [];
+    for (const entry of envelope.data.entries) {
       const parsed = BreakglassEntrySchema.safeParse(entry);
-      return parsed.success ? [parsed.data] : [];
-    });
+      if (parsed.success) entries.push(parsed.data as PublicBreakglass['entries'][number]);
+      else rejectedEntries.push(entry);
+    }
     const data = { ...envelope.data, entries } as PublicBreakglass;
-    return { ok: true, data, droppedEntries: envelope.data.entries.length - entries.length } as SourceResult<K>;
+    return { ok: true, data, droppedEntries: rejectedEntries.length, rejectedEntries } as SourceResult<K>;
   }
   const parsed = parsePublicFile(kind, json, 'lenient');
-  return parsed.ok ? ({ ...parsed, droppedEntries: 0 } as SourceResult<K>) : { ok: false, reason: 'schema' };
+  return parsed.ok
+    ? ({ ...parsed, droppedEntries: 0, rejectedEntries: [] } as SourceResult<K>)
+    : { ok: false, reason: 'schema' };
 }
 
 export interface MergeOptions {
@@ -130,8 +137,10 @@ function headScalars(head: Omit<PublicIncidentHead, 'latestUpdates'> & { latestU
 }
 
 /**
- * Applies the same timestamp rules reconcile uses to an unreconciled break-glass entry, so the page
- * never shows a less constrained entry than reconcile would accept. W is the CLI-stamped updatedAt.
+ * The break-glass timestamp clamp shared by the page, the CLI (packages/scripts statusBreakglass/buildEntry.ts)
+ * and reconcile (packages/server-utils status/breakglass/reconcile.ts). All three take outageStartMs from
+ * summaryOutageStartMs over the published summary; only the page also widens it to an external `down`
+ * since. W is the CLI-stamped updatedAt.
  */
 export function clampBreakGlassEntry(
   entry: PublicBreakglassEntry,
@@ -180,6 +189,44 @@ export function clampBreakGlassEntry(
     scheduledEndAt: scheduledEndAt as string | null,
     latestUpdates,
   };
+}
+
+/** probesAsOf of a stale (not fresh, not future-dated) summary: the summary's share of the outage start. */
+export function summaryOutageStartMs(summary: PublicSummary | null, nowMs: number): number | null {
+  if (!summary) return null;
+  const ageSeconds = (nowMs - ms(summary.probesAsOf)) / 1000;
+  const futureDated = ageSeconds < -FUTURE_TOLERANCE_MS / 1000;
+  const fresh = !futureDated && ageSeconds <= summary.staleAfterSeconds;
+  return fresh || futureDated ? null : ms(summary.probesAsOf);
+}
+
+/**
+ * The fields clampBreakGlassEntry would move or reject, so a writer can refuse an entry the page would
+ * show differently. Empty means the entry passes through the clamp unchanged (to the second).
+ */
+export function breakGlassClampViolations(
+  entry: PublicBreakglassEntry,
+  context: { nowMs: number; outageStartMs: number | null }
+): string[] {
+  const clamped = clampBreakGlassEntry(entry, context);
+  if (!clamped) return ['unparseable_timestamp'];
+  const sameInstant = (a: string | null | undefined, b: string | null | undefined) =>
+    a == null || b == null ? a == b : Math.floor(ms(a) / 1000) === Math.floor(ms(b) / 1000);
+  const fields = [
+    'updatedAt',
+    'startedAt',
+    'resolvedAt',
+    'completedEarlyAt',
+    'scheduledStartAt',
+    'scheduledEndAt',
+  ] as const;
+  const violations: string[] = fields.filter(field => !sameInstant(entry[field], clamped[field]));
+  entry.latestUpdates.forEach((update, index) => {
+    const after = clamped.latestUpdates[index];
+    if (!sameInstant(update.at, after.at)) violations.push(`latestUpdates[${index}].at`);
+    if (!sameInstant(update.editedAt, after.editedAt)) violations.push(`latestUpdates[${index}].editedAt`);
+  });
+  return violations;
 }
 
 type UpdateWithEdit = PublicUpdate & { editedAt?: string | null };
@@ -267,7 +314,8 @@ export function mergeStatusSources(
     !externalOverrideActive;
 
   const outageCandidates: number[] = [];
-  if (S && !fresh && !futureDated) outageCandidates.push(ms(S.probesAsOf));
+  const summaryOutage = summaryOutageStartMs(S, nowMs);
+  if (summaryOutage !== null) outageCandidates.push(summaryOutage);
   if (E && E.state === 'down') outageCandidates.push(ms(E.since));
   const parseable = outageCandidates.filter(Number.isFinite);
   const outageStartMs = parseable.length > 0 ? Math.min(...parseable) : null;

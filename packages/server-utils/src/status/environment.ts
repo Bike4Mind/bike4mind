@@ -12,6 +12,8 @@ import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { assertUrlAllowed, fetchPinned } from '../utils/ssrfProtection';
 import { Config } from '../utils/config';
 import { getMailConfigStatus, isUnauthenticatedSmtpRelay, statusTransportKind } from '../utils/mailer/configStatus';
+import { createS3BreakGlassSource } from './breakglass/s3Source';
+import type { BreakGlassSource } from './breakglass/reconcile';
 import { statusSiteConfigured, statusSiteOrigin } from './config';
 import { readAgentQueueDepth } from './probes/agentQueue';
 import { listFilesProbePrefix } from './probes/filesStorage';
@@ -71,6 +73,8 @@ export interface StatusEnvironment {
   probes(): ProbeEnvironment;
   page(): StatusPageConfig;
   publishers(): StatusPublisher[];
+  /** Null when no status site is configured, so break-glass reconcile stays inert. */
+  breakGlassSource(): BreakGlassSource | null;
   publishRuntime(): Promise<PublishRuntime>;
 }
 
@@ -220,6 +224,15 @@ export function s3Publishers(env: NodeJS.ProcessEnv = process.env): StatusPublis
   return [publisher];
 }
 
+/** Same gate as s3Publishers plus the private journal bucket; a fresh source per tick so the journal is re-listed. */
+export function breakGlassSource(env: NodeJS.ProcessEnv = process.env): BreakGlassSource | null {
+  const snapshotBucket = env.STATUS_SNAPSHOT_BUCKET?.trim();
+  const privateBucket = env.STATUS_PRIVATE_BUCKET?.trim();
+  const region = env.STATUS_SNAPSHOT_REGION?.trim();
+  if (!snapshotBucket || !privateBucket || !region || !statusSiteConfigured(env)) return null;
+  return createS3BreakGlassSource({ snapshotBucket, privateBucket, region });
+}
+
 /** The deployed environment's inputs. `appUrl` overrides APP_URL for a run from a local script. */
 export function createStatusEnvironment(options: { appUrl?: string } = {}): StatusEnvironment {
   const selfHost = process.env.B4M_SELF_HOST === 'true';
@@ -306,6 +319,7 @@ export function createStatusEnvironment(options: { appUrl?: string } = {}): Stat
 
     page,
     publishers: () => [createMongoPublisher(), ...s3Publishers()],
+    breakGlassSource: () => breakGlassSource(),
 
     async publishRuntime() {
       return {
