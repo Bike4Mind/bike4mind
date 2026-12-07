@@ -1230,7 +1230,9 @@ A change to anything in `src/shared/hostProtocol` (a new protocol file, a new me
 pnpm --filter @bike4mind/desktop protocol:schema
 ```
 
-`protocol:schema:check` reports drift without writing, and the `hostProtocolSchema` test fails the build until the file matches. A new method a phone should use is also added to `PHONE_HOST_METHODS` or `PHONE_HOST_NOTIFICATIONS` in `src/shared/hostProtocol/schemaExport.ts`.
+`protocol:schema:check` reports drift without writing, and the `hostProtocolSchema` test fails the build until the file matches. The chat payloads (sessions, summaries, stream events, `turn/send` and the like) are hand-written TypeScript types that the protocol checks with structural guards, not Zod models. The schema marks each one `x-structuralGuard` and lists only the fields the host checks, so a client generating types from it must still model the rest by hand until those payloads move into Zod.
+
+A new method a phone should use is also added to `PHONE_HOST_METHODS` or `PHONE_HOST_NOTIFICATIONS` in `src/shared/hostProtocol/schemaExport.ts`.
 
 ## Importing `@bike4mind/common` into the renderer
 
