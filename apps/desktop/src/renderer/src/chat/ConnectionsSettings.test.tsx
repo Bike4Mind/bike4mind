@@ -279,6 +279,24 @@ describe('Connections page', () => {
       await act(async () => hostOperations.dismiss(HOST_ID));
     });
 
+    it('lets the user dismiss a failed uninstall, and offers no dismiss while one runs', async () => {
+      const bridge = await mountWith(current);
+      let finish: (result: HostUninstallResult) => void = () => {};
+      bridge.uninstall = () => new Promise(resolve => (finish = resolve));
+      await click('connections-action-uninstall-btn');
+      await click('host-uninstall-confirm-btn');
+      expect(byTestId('connections-host-operation-progress')).not.toBeNull();
+      expect(byTestId('host-operation-dismiss-btn')).toBeNull();
+      await act(async () =>
+        finish({ status: 'failed', failure: { kind: 'installFailed', detail: 'Could not stop it', stderrTail: '' } })
+      );
+      expect(byTestId('connections-host-operation-title')).not.toBeNull();
+      expect(byTestId('host-operation-dismiss-btn')?.getAttribute('aria-label')).toBe('Dismiss error');
+      await click('host-operation-dismiss-btn');
+      expect(byTestId('connections-host-operation-title')).toBeNull();
+      expect(byTestId('host-operation-dismiss-btn')).toBeNull();
+    });
+
     it('does not take over an update parked elsewhere as its own confirmation', async () => {
       const bridge = await mountWith(current);
       bridge.management.updateResults = [{ status: 'confirmationRequired', work: { kind: 'unknown' } }];

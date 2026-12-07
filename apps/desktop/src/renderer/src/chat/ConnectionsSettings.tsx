@@ -9,7 +9,7 @@ import type { HostEntry, SshAliasDescription, SshAliasEntry } from '@shared/host
 import type { SshHostRoute } from '@shared/sshTarget';
 import { useHostEntries } from '../host/hostRegistry';
 import { accountLine, hostStatusView, localHostNeedsAttention } from '../host/hostPresentation';
-import { OPERATION_LABEL, useHostOperation } from '../host/hostOperations';
+import { OPERATION_LABEL, hostOperations, useHostOperation } from '../host/hostOperations';
 import { useDesktopVersion } from '../host/useDesktopVersion';
 import { useNow } from '../host/useNow';
 import { useSshAliases, useSshHostRoutes } from '../host/useSshAliases';
@@ -138,6 +138,7 @@ function HostRow({
           hostLabel={entry.label}
           route={route}
           testId="connections-host-operation"
+          onDismiss={() => hostOperations.dismiss(entry.hostId)}
         />
         <HostActions entry={entry} testIdPrefix="connections-action" />
       </Stack>
