@@ -45,7 +45,10 @@ export type HostProvisionerOptions = {
    * This and `forget` are omitted for the local host, which is never uninstalled.
    */
   disconnect?(hostId: string): void;
-  /** Removes the host from this Desktop, its saved host key included (ConnectionManager.remove). */
+  /**
+   * Removes the host from this Desktop, its saved host key included (ConnectionManager.remove). It
+   * rejects only for a host already gone; saving the removal logs its own failures (SshHostDirectory).
+   */
   forget?(hostId: string): Promise<void>;
   /** What the daemon `alias` reaches is doing; see queryRunningWork. */
   runningWork(alias: string): Promise<HostRunningWork>;
@@ -174,8 +177,8 @@ export class HostProvisioner {
    * work running (or none it can list) is left alone unless `force`. The host is disconnected
    * before the daemon is stopped, as a live connection would start it again, and forgotten only
    * once the machine is clean, since forgetting drops the host key ssh still needs. Never rejects
-   * for a failure on the machine: that is `failed`, and the host stays (disconnected, unless the
-   * probe failed before anything was touched).
+   * for a failure on the machine: that is `failed`, and the host stays, disconnected only when the
+   * uninstall may have stopped its daemon (it is reconnected when the script refused untouched).
    */
   uninstall(hostId: string, options: { force: boolean }): Promise<HostUninstallResult> {
     return this.serialized(hostId, () => this.removeInstall(hostId, options.force));
@@ -190,6 +193,7 @@ export class HostProvisioner {
       throw new Error(`Host ${hostId} cannot be uninstalled from Desktop`);
     }
     const emit = this.emitter(hostId, 'user', 'uninstall');
+    let disconnected = false;
     try {
       emit({ phase: 'probing' });
       const probe = await installer.probe(alias);
@@ -202,12 +206,16 @@ export class HostProvisioner {
       }
       this.ready.delete(hostId);
       disconnect(hostId);
+      disconnected = true;
       emit({ phase: 'stopping' });
       await installer.uninstall(alias);
     } catch (error) {
       const failure = failureOf(error);
       emit({ phase: 'failed', failure });
       this.options.log(`HOST ${hostId}: uninstalling from ${alias} failed: ${failure.detail}`);
+      if (disconnected && error instanceof HostInstallError && error.machineUntouched) {
+        this.options.reconnect(hostId);
+      }
       return { status: 'failed', failure };
     }
     emit({ phase: 'removed' });
@@ -215,7 +223,7 @@ export class HostProvisioner {
     try {
       await forget(hostId);
     } catch (error) {
-      this.options.log(`HOST ${hostId}: uninstalled, but could not remove the host: ${messageOf(error)}`);
+      this.options.log(`HOST ${hostId}: uninstalled, but the host was already removed: ${messageOf(error)}`);
     }
     return { status: 'uninstalled' };
   }

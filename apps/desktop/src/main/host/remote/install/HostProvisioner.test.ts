@@ -631,6 +631,24 @@ describe('HostProvisioner.uninstall', () => {
     expect(forget).not.toHaveBeenCalled();
   });
 
+  it('reconnects the host when the uninstall refused before touching the machine', async () => {
+    const { provisioner, installer, disconnect, reconnect, forget } = setup(running);
+    const failure = { kind: 'installBusy' as const, detail: 'An install is still running', stderrTail: '' };
+    installer.uninstall.mockRejectedValueOnce(new HostInstallError(failure, true));
+    await expect(provisioner.uninstall('h1', { force: false })).resolves.toEqual({ status: 'failed', failure });
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(reconnect).toHaveBeenCalledWith('h1');
+    expect(forget).not.toHaveBeenCalled();
+  });
+
+  it('leaves the host disconnected when the uninstall may have stopped its daemon', async () => {
+    const { provisioner, installer, reconnect } = setup(running);
+    const failure = { kind: 'installFailed' as const, detail: 'could not stop', stderrTail: '' };
+    installer.uninstall.mockRejectedValueOnce(new HostInstallError(failure));
+    await provisioner.uninstall('h1', { force: false });
+    expect(reconnect).not.toHaveBeenCalled();
+  });
+
   it('runs after a connection check in flight for the same host', async () => {
     const { provisioner, installer } = setup(machine({ launcher: { state: 'works', version: VERSION } }));
     let release: (value?: undefined) => void = () => undefined;

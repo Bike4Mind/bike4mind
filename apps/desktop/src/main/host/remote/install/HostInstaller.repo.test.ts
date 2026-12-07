@@ -642,6 +642,25 @@ describe('HostInstaller.uninstall', () => {
     expect(existsSync(hostDirectory())).toBe(false);
   });
 
+  it('signals a daemon run by a versioned node binary', async () => {
+    await installFresh(installer(), artifact('1.0.0'));
+    const versionedNode = join(home, 'bin', 'node-22');
+    mkdirSync(dirname(versionedNode), { recursive: true });
+    symlinkSync(process.execPath, versionedNode);
+    const daemon = spawn(versionedNode, [join(hostDirectory(), 'versions', '1.0.0', 'b4m-host.cjs'), 'daemon'], {
+      stdio: 'ignore',
+    });
+    const exited = new Promise(resolve => daemon.once('exit', resolve));
+    const pid = daemon.pid ?? 0;
+    writeFileSync(join(hostDirectory(), 'host.lock'), JSON.stringify({ pid, version: '1.0.0', startedAt: 0 }));
+
+    await installer().uninstall('test-host');
+    await exited;
+
+    expect(alive(pid)).toBe(false);
+    expect(existsSync(hostDirectory())).toBe(false);
+  });
+
   it('leaves an unrelated process with host-like arguments alive', async () => {
     await installFresh(installer(), artifact('1.0.0'));
     const unrelated = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'b4m-host-log-reader'], {
@@ -686,6 +705,7 @@ describe('HostInstaller.uninstall', () => {
 
     expect(error.failure.kind).toBe('installFailed');
     expect(error.failure.detail).toContain('uninstall it there');
+    expect(error.machineUntouched).toBe(true);
     expect(existsSync(join(hostDirectory(), 'current.json'))).toBe(true);
   });
 
@@ -697,6 +717,7 @@ describe('HostInstaller.uninstall', () => {
     const error = await failureOf(installer(scriptSpec(), 1).uninstall('test-host'));
 
     expect(error.failure.kind).toBe('installBusy');
+    expect(error.machineUntouched).toBe(true);
     expect(readFileSync(lock, 'utf8')).toContain('"local"');
     expect(installedVersions()).toEqual(['1.0.0']);
   });

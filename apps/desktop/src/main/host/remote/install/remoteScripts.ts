@@ -414,7 +414,7 @@ if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
       # Only the installed Node entrypoint in daemon mode may be signalled.
       node_command=\${args%%" $H/versions/"*}
       case \${node_command##*/} in
-        node|nodejs) if [ ! -x "$node_command" ]; then fail running "could not identify the daemon executable"; fi ;;
+        node|nodejs|node-*|node[0-9]*) if [ ! -x "$node_command" ]; then fail running "could not identify the daemon executable"; fi ;;
         *) fail running "could not identify the daemon executable" ;;
       esac
       kill -TERM "$pid" 2>/dev/null || true

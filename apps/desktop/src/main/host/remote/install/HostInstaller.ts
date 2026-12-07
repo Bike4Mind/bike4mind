@@ -21,7 +21,11 @@ import { runRemoteScript, type RemoteScriptResult } from './remoteShell';
 
 /** Thrown by HostInstaller; `failure` says what went wrong in terms the user can act on. */
 export class HostInstallError extends Error {
-  constructor(readonly failure: HostInstallFailure) {
+  /** `machineUntouched`: the script refused before it changed anything on the machine. */
+  constructor(
+    readonly failure: HostInstallFailure,
+    readonly machineUntouched = false
+  ) {
     super(failure.detail);
     this.name = 'HostInstallError';
   }
@@ -52,6 +56,8 @@ export type { InstallStepProgress } from './hostInstallDriver';
 const BASE64_LINE = 76;
 /** Covers `b4m-host sign-out`, which bounds itself at SIGN_OUT_TIMEOUT_MS (host/headless/signOut.ts), in ms. */
 const SIGN_OUT_BUDGET_MS = 15_000;
+/** Headroom for the uninstall's Node cold starts and ssh handshake beyond its own waits, in ms. */
+const UNINSTALL_SLACK_MS = 30_000;
 /** The codes an install script reports before failing for a reason of its own. */
 const INSTALL_ERROR_KINDS: ReadonlyMap<string, HostInstallFailure['kind']> = new Map([
   ['busy', 'installBusy'],
@@ -252,7 +258,11 @@ export class HostInstaller implements HostInstallDriver {
     const script = uninstallScript({ token: this.newToken(), lockWaitSeconds });
     const reported: { errorCode: string | null; removed: boolean } = { errorCode: null, removed: false };
     const result = await this.run(alias, script, {
-      timeoutMs: this.timeouts.stopMs + (lockWaitSeconds + UNINSTALL_KILL_WAIT_SECONDS) * 1000 + SIGN_OUT_BUDGET_MS,
+      timeoutMs:
+        this.timeouts.stopMs +
+        (lockWaitSeconds + UNINSTALL_KILL_WAIT_SECONDS) * 1000 +
+        SIGN_OUT_BUDGET_MS +
+        UNINSTALL_SLACK_MS,
       onLine: line => {
         if (line.startsWith(`${UNINSTALL_PREFIX} error `)) {
           reported.errorCode = line.slice(`${UNINSTALL_PREFIX} error `.length);
@@ -272,7 +282,10 @@ export class HostInstaller implements HostInstallDriver {
             ? `Could not stop the host on ${alias}, so its files were left in place (its stored sign-in may already be cleared). ${manualUninstall(alias)}`
             : `Uninstalling the host program from ${alias} failed (the uninstall ${describeEnd(result)}${lastLine(result.stderrTail)}). ${manualUninstall(alias)}`;
     // No stderrTail: the renderer shows stderr in place of the detail, which carries the manual command.
-    throw new HostInstallError(failure(reported.errorCode === 'busy' ? 'installBusy' : 'installFailed', detail));
+    throw new HostInstallError(
+      failure(reported.errorCode === 'busy' ? 'installBusy' : 'installFailed', detail),
+      reported.errorCode === 'busy' || reported.errorCode === 'shared'
+    );
   }
 
   private async run(
