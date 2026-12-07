@@ -18,6 +18,11 @@ export type StudioShotPatch = Partial<Pick<StudioShot, 'title' | 'prompt' | 'int
 /** What a shot puts on the timeline: its animated clip when it has one, else its chosen take. */
 export const shotTimelineFileId = (shot: StudioShot): string | undefined => shot.clipFileId ?? shot.chosenFileId;
 
+// A template's starter shots have only a title and intent; a shot is part of an earlier ad once it has a prompt, a
+// voice line or takes. The shots board and the Direct launch both read this to tell "not started" from "in progress".
+export const isAuthoredShot = (shot: StudioShot): boolean =>
+  Boolean(shot.prompt?.trim() || shot.voiceLine?.trim() || (shot.fileIds?.length ?? 0) > 0);
+
 const NEW_SHOT_TITLE = 'New shot';
 
 export const mintShotId = (): string => `shot-${randomUuid()}`;

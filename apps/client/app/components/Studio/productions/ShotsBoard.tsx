@@ -20,13 +20,13 @@ import { getFabFileByIdFromServer } from '@client/app/utils/filesAPICalls';
 import { StudioPanel, StudioSectionLabel } from '../design/StudioPanel';
 import { studioColor, studioRadius } from '../design/studioTokens';
 import { toggleShotCharacter } from './characterEdits';
-import { isAuthoredShot } from './DirectButton';
 import FieldSaveStatus from './FieldSaveStatus';
 import LibraryThumb from './LibraryThumb';
 import {
   addShot,
   addTakes,
   chooseTake,
+  isAuthoredShot,
   moveShot,
   removeShot,
   removeTake,

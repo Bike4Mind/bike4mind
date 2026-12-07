@@ -17,6 +17,7 @@ import { updateSessionsQueryData } from '@client/app/hooks/data/sessions';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
 import { generateNewSession } from '@client/app/utils/sessionsAPICalls';
+import { isAuthoredShot } from './shotListEdits';
 
 const BRIEF_MAX_LENGTH = 1000;
 const SESSION_NAME_BRIEF_LENGTH = 40;
@@ -54,11 +55,6 @@ const FILM_COPY: LaunchCopy = {
 const sameBrief = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 type DirectedShot = NonNullable<StudioCompositionResponse['shots']>[number];
-
-// A template's starter shots have only a title and intent; a shot is part of an earlier ad once it has a prompt, a
-// voice line or takes.
-export const isAuthoredShot = (shot: DirectedShot): boolean =>
-  Boolean(shot.prompt?.trim() || shot.voiceLine?.trim() || (shot.fileIds?.length ?? 0) > 0);
 
 // A Direct launch on a production that already has shots is the user asking for a new ad; without saying so the
 // storyboard tool refuses the new lines and the director reads the brief as a follow-up that keeps every shot. The
