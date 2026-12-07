@@ -168,11 +168,13 @@ export interface PremiumNavDescriptor {
   useSidebarTag?: () => string | null;
   /**
    * Names the target a sign-in `redirectTo` into this item carries in its query (for example the site a
-   * product was asked to read), or null for none. Gets the redirect's query params. The sign-in and register
-   * hints then say "Sign in and <label> reads <name>". It runs for a signed-out visitor on untrusted input, so
-   * it must validate the value and return a short plain-text name (rendered as text, never a link), or null.
+   * product was asked to read), or null for none. Gets the redirect's query params and its pathname (resolved,
+   * e.g. `/product/sub`), so an item whose sub-paths do not read the query can name nothing for them. The
+   * sign-in and register hints then say "Sign in and <label> reads <name>". It runs for a signed-out visitor on
+   * untrusted input, so it must validate the value and return a short plain-text name (rendered as text, never
+   * a link), or null.
    */
-  redirectTargetName?: (params: URLSearchParams) => string | null;
+  redirectTargetName?: (params: URLSearchParams, pathname: string) => string | null;
 }
 
 /**
