@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { IDataLakeResearchConfigResponse, IDataLakeResearchRunDocument } from '@bike4mind/common';
 import {
@@ -48,8 +49,11 @@ vi.mock('@client/app/components/Session/ModelSelection', () => ({
 }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
+const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
 const Wrapper = ({ children }: { children: ReactNode }) => (
-  <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  <QueryClientProvider client={queryClient}>
+    <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  </QueryClientProvider>
 );
 
 const config = (overrides: Partial<IDataLakeResearchConfigResponse> = {}) =>
@@ -1920,6 +1924,19 @@ describe('DataLakeResearchPanel', () => {
       fireEvent.click(screen.getByTestId('datalake-research-source-select'));
       fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name }));
     };
+
+    it('hides the AI assist buttons for a feed config and shows them for web search', () => {
+      openCreate();
+      expect(screen.getByTestId('datalake-research-query-improve-btn')).toBeTruthy();
+      expect(screen.getByTestId('research-sites-suggest-btn')).toBeTruthy();
+
+      pickSource('Feed');
+      expect(screen.queryByTestId('datalake-research-query-improve-btn')).toBeNull();
+      expect(screen.queryByTestId('research-sites-suggest-btn')).toBeNull();
+
+      pickSource('Web search');
+      expect(screen.getByTestId('datalake-research-query-improve-btn')).toBeTruthy();
+    });
 
     it('shows the feed address and the topic wording only once Feed is chosen', () => {
       openCreate();

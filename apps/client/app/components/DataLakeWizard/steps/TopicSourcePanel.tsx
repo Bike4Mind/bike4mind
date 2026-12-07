@@ -20,6 +20,7 @@ import {
   topicQueryIssue,
   topicUnlistedIssue,
 } from '@client/app/components/datalake/lakeTopicTemplates';
+import { ImproveQueryButton } from '../research/ImproveQueryButton';
 import { SiteListsEditor } from '../research/SiteListsEditor';
 import type { SiteListKey } from '../research/siteListLabels';
 
@@ -34,6 +35,8 @@ export default function TopicSourcePanel() {
   const topic = useDataLakeWizardStore(s => s.topic);
   const setTopic = useDataLakeWizardStore(s => s.setTopic);
   const applyTopicTemplate = useDataLakeWizardStore(s => s.applyTopicTemplate);
+  const lakeName = useDataLakeWizardStore(s => s.config.name);
+  const lakeDescription = useDataLakeWizardStore(s => s.config.description);
   const template = getLakeTopicTemplate(topic.templateId);
   const queryIssue = topicQueryIssue(topic.query);
   const isFeed = topic.source === 'feed';
@@ -131,8 +134,16 @@ export default function TopicSourcePanel() {
               {`${topic.query.length}/${RESEARCH_CONFIG_QUERY_MAX_CHARS}`}
             </FormHelperText>
           </FormControl>
+          <ImproveQueryButton
+            testIdPrefix="topic-query"
+            lakeName={lakeName}
+            lakeDescription={lakeDescription}
+            query={topic.query}
+            onUse={value => setTopic({ query: value.slice(0, RESEARCH_CONFIG_QUERY_MAX_CHARS) })}
+          />
 
           <SiteListsEditor
+            assist={{ lakeName, lakeDescription, query: topic.query }}
             lists={{ trusted: topic.trustedDomains, review: topic.reviewDomains, blocked: topic.blockedDomains }}
             onListChange={(key, values) => setTopic({ [LIST_FIELD[key]]: values })}
             unlistedSources={topic.unlistedSources}

@@ -3361,3 +3361,54 @@ export function useStartDataLakeResearchRun(dataLakeId: string) {
     },
   });
 }
+
+export interface ResearchAssistLakeInput {
+  name: string;
+  description?: string;
+  query: string;
+}
+
+export interface ResearchAssistLists {
+  trusted: string[];
+  review: string[];
+  blocked: string[];
+}
+
+export interface ImproveQueryResult {
+  query: string | null;
+  reason: string | null;
+}
+
+export interface SuggestedSite {
+  host: string;
+  reason: string;
+}
+
+export function useImproveResearchQuery() {
+  return useMutation({
+    mutationFn: async (input: ResearchAssistLakeInput) => {
+      const response = await api.post<ImproveQueryResult>('/api/data-lakes/research-assist', {
+        op: 'improve-query',
+        ...input,
+      });
+      return response.data;
+    },
+  });
+}
+
+export function useSuggestResearchSites() {
+  return useMutation({
+    mutationFn: async (input: ResearchAssistLakeInput & { lists: ResearchAssistLists }) => {
+      const response = await api.post<{ sites: SuggestedSite[] }>('/api/data-lakes/research-assist', {
+        op: 'suggest-sites',
+        ...input,
+      });
+      return response.data.sites;
+    },
+  });
+}
+
+export function researchAssistErrorText(error: unknown): string {
+  if (isAxiosError(error) && error.response?.status === 429) return 'Too many requests. Try again in a while.';
+  return 'Could not get a suggestion. Try again.';
+}

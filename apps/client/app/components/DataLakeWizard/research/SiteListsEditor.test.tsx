@@ -1,8 +1,12 @@
 import React from 'react';
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes';
+
+const h = vi.hoisted(() => ({ post: vi.fn() }));
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post, get: vi.fn() } }));
 
 import { SiteListsEditor } from './SiteListsEditor';
 
@@ -15,15 +19,17 @@ const renderEditor = (props: Partial<React.ComponentProps<typeof SiteListsEditor
     onAutoAdmitTrustedChange: vi.fn(),
   };
   render(
-    <CssVarsProvider theme={appTheme}>
-      <SiteListsEditor
-        lists={{ trusted: [], review: [], blocked: [] }}
-        unlistedSources="review"
-        autoAdmitTrusted={false}
-        {...handlers}
-        {...props}
-      />
-    </CssVarsProvider>
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}>
+      <CssVarsProvider theme={appTheme}>
+        <SiteListsEditor
+          lists={{ trusted: [], review: [], blocked: [] }}
+          unlistedSources="review"
+          autoAdmitTrusted={false}
+          {...handlers}
+          {...props}
+        />
+      </CssVarsProvider>
+    </QueryClientProvider>
   );
   return handlers;
 };
@@ -124,5 +130,61 @@ describe('SiteListsEditor', () => {
     const column = screen.getByTestId('datalake-research-auto-admit-group');
     expect(within(column).getByTestId('datalake-research-auto-admit-toggle')).toBeDisabled();
     expect(within(column).getByTestId('datalake-research-auto-admit-disabled-reason')).toBeInTheDocument();
+  });
+
+  describe('Suggest sites', () => {
+    beforeEach(() => {
+      h.post.mockReset();
+    });
+
+    const assist = { lakeName: 'Lake', query: 'topic' };
+    const suggestions = [
+      { host: 'one.com', reason: 'primary source' },
+      { host: 'two.org', reason: 'good coverage' },
+    ];
+
+    it('is hidden without assist context and when read-only', () => {
+      renderEditor();
+      expect(screen.queryByTestId('research-sites-suggest-btn')).toBeNull();
+    });
+
+    it('adds nothing until a chip is clicked, then adds to Ask me first only', async () => {
+      h.post.mockResolvedValue({ data: { sites: suggestions } });
+      const handlers = renderEditor({ assist, lists: { trusted: ['t.com'], review: ['r.com'], blocked: [] } });
+
+      fireEvent.click(screen.getByTestId('research-sites-suggest-btn'));
+      await screen.findByTestId('research-sites-suggestion-one.com');
+      expect(handlers.onListChange).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('research-sites-suggestion-one.com'));
+      expect(handlers.onListChange).toHaveBeenCalledTimes(1);
+      expect(handlers.onListChange).toHaveBeenCalledWith('review', ['r.com', 'one.com']);
+      expect(screen.queryByTestId('research-sites-suggestion-one.com')).toBeNull();
+      expect(screen.getByTestId('research-sites-suggestion-two.org')).toBeInTheDocument();
+    });
+
+    it('sends the current lists with the request', async () => {
+      h.post.mockResolvedValue({ data: { sites: [] } });
+      renderEditor({ assist, lists: { trusted: ['t.com'], review: [], blocked: ['b.com'] } });
+      fireEvent.click(screen.getByTestId('research-sites-suggest-btn'));
+      await waitFor(() => expect(h.post).toHaveBeenCalled());
+      expect(h.post.mock.calls[0][1]).toMatchObject({
+        op: 'suggest-sites',
+        lists: { trusted: ['t.com'], review: [], blocked: ['b.com'] },
+      });
+    });
+
+    it('shows the rate limit message inline on a 429', async () => {
+      h.post.mockRejectedValue(
+        Object.assign(new Error('x'), { isAxiosError: true, response: { status: 429, data: {} } })
+      );
+      renderEditor({ assist });
+      fireEvent.click(screen.getByTestId('research-sites-suggest-btn'));
+      await waitFor(() =>
+        expect(screen.getByTestId('research-sites-suggest-error').textContent).toBe(
+          'Too many requests. Try again in a while.'
+        )
+      );
+    });
   });
 });

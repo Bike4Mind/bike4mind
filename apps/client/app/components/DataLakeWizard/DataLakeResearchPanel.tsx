@@ -75,6 +75,7 @@ import type { ResearchModelOption } from '@client/app/utils/researchJudgeModels'
 import { isHttpUrl } from '@client/app/components/datalake/lakeTopicTemplates';
 
 import { runDropHintParts, runStatusColor, runStatusWord } from './research/runVerdict';
+import { ImproveQueryButton } from './research/ImproveQueryButton';
 import { SiteListsEditor } from './research/SiteListsEditor';
 import { SITE_LIST_KEYS, SITE_LIST_LABELS } from './research/siteListLabels';
 
@@ -110,6 +111,8 @@ export interface DataLakeResearchPanelProps {
   onReviewProposals?: () => void;
   /** The scheduler skips a lake that is not live, so a draft lake's schedule says when it will start. */
   lakeIsDraft?: boolean;
+  lakeName?: string;
+  lakeDescription?: string;
 }
 
 interface ItemRuleDraft {
@@ -895,6 +898,8 @@ export function DataLakeResearchPanel({
   onDirtyChange,
   onReviewProposals,
   lakeIsDraft = false,
+  lakeName,
+  lakeDescription,
 }: DataLakeResearchPanelProps) {
   // null = the form is closed; '' = creating; an id = editing that config.
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -1428,9 +1433,23 @@ export function DataLakeResearchPanel({
                 {`${draft.source === 'feed' ? 'Each new feed item is judged against this.' : 'Used both as the web search and as the question each result is judged against.'} ${draft.query.length}/${RESEARCH_CONFIG_QUERY_MAX_CHARS}`}
               </FormHelperText>
             </FormControl>
+            {draft.source !== 'feed' && (
+              <ImproveQueryButton
+                testIdPrefix="datalake-research-query"
+                lakeName={lakeName ?? draft.name}
+                lakeDescription={lakeDescription}
+                query={draft.query}
+                onUse={value => setField('query')(value.slice(0, RESEARCH_CONFIG_QUERY_MAX_CHARS))}
+              />
+            )}
 
             <SiteListsEditor
               lists={{ trusted: draft.trustedDomains, review: draft.reviewDomains, blocked: draft.blockedDomains }}
+              assist={
+                draft.source === 'feed'
+                  ? undefined
+                  : { lakeName: lakeName ?? draft.name, lakeDescription, query: draft.query }
+              }
               onListChange={(key, values) => {
                 const field = { trusted: 'trustedDomains', review: 'reviewDomains', blocked: 'blockedDomains' }[key];
                 setDraft(prev => ({ ...prev, [field]: values }));
