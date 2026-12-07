@@ -11,10 +11,16 @@ import { useUser } from '@client/app/contexts/UserContext';
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   data: undefined as AiAdvisorySummaryResponse | undefined,
+  options: undefined as { enabled?: boolean } | undefined,
 }));
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mocks.navigate }));
-vi.mock('@client/app/hooks/data/aiAdvisory', () => ({ useAiAdvisory: () => ({ data: mocks.data }) }));
+vi.mock('@client/app/hooks/data/aiAdvisory', () => ({
+  useAiAdvisory: (options?: { enabled?: boolean }) => {
+    mocks.options = options;
+    return { data: mocks.data };
+  },
+}));
 vi.mock('../CampaignWatches/WatchAccountsButton', () => ({
   WatchAccountsButton: ({
     label,
@@ -68,6 +74,16 @@ describe('AiAdvisoryStrip', () => {
     signIn({ isAdmin: true });
     vi.clearAllMocks();
     mocks.data = undefined;
+  });
+
+  it.each([
+    ['a full admin', { isAdmin: true }, true],
+    ['a support:read delegate', { isAdmin: false, adminPermissions: ['support:read'] }, true],
+    ['an analytics:read-only delegate', { isAdmin: false, adminPermissions: ['analytics:read'] }, false],
+  ])('requests the advisory only for a viewer who can read it: %s', (_label, user, enabled) => {
+    signIn(user);
+    render(<AiAdvisoryStrip />, { wrapper: Wrapper });
+    expect(mocks.options).toEqual({ enabled });
   });
 
   it('renders nothing while loading or when nothing is flagged', () => {

@@ -102,6 +102,29 @@ describe('diffFunctionContracts', () => {
     expect(diffFunctionContracts(withTest, changed)).toEqual({ breaking: [], compatible: [] });
   });
 
+  it('names each MCP tool added or removed, as a compatible change', () => {
+    const before = baseContract();
+    before.mcp = [{ server: 'mcp.example.org', tools: ['describe_tool', 'search_tools'] }];
+    const after = baseContract();
+    after.mcp = [
+      { server: 'mcp.example.org', tools: ['search_tools'] },
+      { server: 'tools.example.org', tools: ['lambert'] },
+    ];
+    const diff = diffFunctionContracts(before, after)!;
+    expect(diff.breaking).toEqual([]);
+    expect(diff.compatible.map(sentence)).toEqual([
+      'the function no longer calls the MCP tool mcp.example.org/describe_tool',
+      'the function may now call the MCP tool tools.example.org/lambert',
+    ]);
+    expect(summary(diffFunctionContracts(baseContract(), before)!).compatible).toEqual([
+      'mcp_tool_added mcp.mcp.example.org/describe_tool',
+      'mcp_tool_added mcp.mcp.example.org/search_tools',
+    ]);
+    const reordered = baseContract();
+    reordered.mcp = [{ server: 'mcp.example.org', tools: ['search_tools', 'describe_tool'] }];
+    expect(diffFunctionContracts(before, reordered)).toEqual({ breaking: [], compatible: [] });
+  });
+
   // Breaking kinds the plan names.
   it.each<[string, Mutation, string]>([
     [

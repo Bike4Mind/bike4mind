@@ -1,6 +1,12 @@
 import { Logger } from '@bike4mind/observability';
-import { IAuthSessionRepository, IRealtimeConnectionRepository, IUserRepository } from '@bike4mind/common';
-import { NotFoundError, UnauthorizedError, secureParameters } from '@bike4mind/utils';
+import {
+  IAuthSessionRepository,
+  IRealtimeConnectionRepository,
+  IUserRepository,
+  NotFoundError,
+  UnauthorizedError,
+  secureParameters,
+} from '@bike4mind/common';
 import { z } from 'zod';
 import { endRealtimeConnections } from '../authSessionService/endRealtimeConnections';
 

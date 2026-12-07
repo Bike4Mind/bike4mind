@@ -1,4 +1,4 @@
-name: Production Release
+name: Publish Production Release
 
 # Dispatched by the deployer right after it
 # promotes a commit to production, passing that commit's SHA in `deployed_sha`.
@@ -41,9 +41,9 @@ env:
 
 jobs:
   create-release:
-    name: Create Production Release
+    name: Publish Production Release
     runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
-    # The dev AWS role trusts environment-bound jobs, so this job's OIDC subject names one.
+    # The release role trusts this environment, so the job's OIDC subject must name it.
     environment: prod-release
     env:
       NODE_OPTIONS: --max-old-space-size=14336
@@ -93,17 +93,11 @@ jobs:
 
           echo "deployed_sha=$DEPLOYED_SHA" | tee -a "$GITHUB_OUTPUT"
 
-      - name: Determine configuration
+      - name: Determine app name
         id: config
         env:
-          AWS_DEV_ROLE_ARN: ${{ secrets.AWS_DEV_ROLE_ARN }}
           APP_NAME: ${{ vars.SEED_APP_NAME || 'bike4mind' }}
         run: |
-          # The release only needs GitHub + Bedrock access, which the dev stage
-          # provides; every deployer dispatch has always resolved to dev.
-          echo "stage=dev" | tee -a "$GITHUB_OUTPUT"
-          echo "aws_role_arn=$AWS_DEV_ROLE_ARN" | tee -a "$GITHUB_OUTPUT"
-
           echo "app_name=$APP_NAME" | tee -a "$GITHUB_OUTPUT"
 
       # Check out the dispatch ref, never the deployed SHA: the scripts must match
@@ -146,7 +140,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
         with:
-          role-to-assume: ${{ steps.config.outputs.aws_role_arn }}
+          role-to-assume: ${{ secrets.AWS_RELEASE_CHANGELOG_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
           role-session-name: GitHubActions-${{ github.run_id }}-prod-release
 
@@ -155,7 +149,6 @@ jobs:
         env:
           CI: 'true'
           SEED_APP_NAME: ${{ steps.config.outputs.app_name }}
-          SEED_STAGE_NAME: ${{ steps.config.outputs.stage }}
           AWS_REGION: ${{ env.AWS_REGION }}
           # b4m-release-bot App token so the GitHub Release tag creation passes
           # the release-tag-protection ruleset (App is a bypass actor).
@@ -166,9 +159,8 @@ jobs:
           SLACK_WEBHOOK_URL: ${{ github.event.inputs.slack_webhook_url || secrets.CHANGELOG_SLACK_WEBHOOK_URL }}
           DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
           DEPLOYED_SHA: ${{ steps.resolve-sha.outputs.deployed_sha }}
-          SST_STAGE: ${{ steps.config.outputs.stage }}
         run: |
-          pnpm sst shell --stage "$SST_STAGE" --print-logs -- pnpm --filter @bike4mind/scripts create-prod-release --target-sha "$DEPLOYED_SHA"
+          pnpm --filter @bike4mind/scripts create-prod-release --target-sha "$DEPLOYED_SHA"
 
       # Release notes are best-effort: a failure here must never fail the release itself.
       # The role and queue URL are provisioned outside this repo; RELEASE_NOTES_ENABLED gates the steps until then.
@@ -237,11 +229,16 @@ jobs:
       - name: Summary
         if: success()
         env:
-          SST_STAGE: ${{ steps.config.outputs.stage }}
           DEPLOYED_SHA: ${{ steps.resolve-sha.outputs.deployed_sha }}
         run: |
           echo "Production release created successfully." >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Triggered by**: workflow_dispatch" >> $GITHUB_STEP_SUMMARY
-          echo "**Stage**: $SST_STAGE" >> $GITHUB_STEP_SUMMARY
           echo "**Deployed SHA**: $DEPLOYED_SHA" >> $GITHUB_STEP_SUMMARY
+
+      # Runs last so the release, notes and video steps are unaffected; a red run tells the deployer to alert.
+      - name: Fail when the AI changelog fell back
+        if: always() && steps.create.outputs.ai_changelog == 'fallback'
+        run: |
+          echo "::error::The release was published with the commit-message changelog because the AI changelog (Bedrock) call failed. Check the role in AWS_RELEASE_CHANGELOG_ROLE_ARN and its Bedrock access."
+          exit 1

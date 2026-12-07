@@ -124,6 +124,9 @@ export const LAKE_FIELD_VISIBILITY: Record<keyof IDataLake, 'reader' | 'withheld
   // That is intentional: a build button that cannot say "already running" is dishonest, and the
   // derived state leaks only a boolean, never the raw timestamp this field withholds.
   lakeMemoryExtractionAt: 'withheld',
+  lakeMemoryCoverageGeneration: 'withheld',
+  lakeMemoryCoverageScopeKey: 'withheld',
+  lakeMemoryPassStartedAt: 'withheld',
   lakeMemoryCursor: 'withheld',
   // Model inconsistency run lease (#3057): internal bookkeeping on the same footing as the lease
   // above, and it would tell a reader when the owner last paid to have the corpus read.

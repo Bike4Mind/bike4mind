@@ -3,6 +3,7 @@ import mongoose, { Model, Schema } from 'mongoose';
 import type {
   ILakeConfigChangeEventDocument,
   ILakeConfigChangeEventRepository,
+  LakeEventPageBefore,
   RecordLakeConfigChangeInput,
 } from '@bike4mind/common';
 import {
@@ -21,6 +22,7 @@ import {
   resolveLakeConfigAuditRetentionDays,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
+import { keysetFilter } from './DataLakeResearchConfigModel';
 
 const ModelName = 'LakeConfigChangeEvent';
 
@@ -152,7 +154,7 @@ const LakeConfigChangeEventSchema = new Schema<ILakeConfigChangeEventDocument>(
 LakeConfigChangeEventSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 // "What changed on this lake, newest first?" - the owner-facing history query, and the reason
 // this collection exists. The only query index carried, because it is the only one with a reader:
-// the repository exposes `record` and `listByLake` and nothing else.
+// History (`listByLake`) and the lake feed (`listAdmissionsBefore`) both page on it.
 //
 // Deliberately NOT carried: by-principal and by-organization compounds. Both were speculative -
 // an org-wide admin audit browser is out of scope for this issue by design, and no by-principal
@@ -217,6 +219,18 @@ class LakeConfigChangeEventRepository
     const query = this.eventModel.find({ dataLakeId: lakeId }).sort({ createdAt: -1, _id: -1 });
     if (opts?.limit) query.limit(opts.limit);
     const docs = await query;
+    return docs.map(d => d.toJSON() as unknown as ILakeConfigChangeEventDocument);
+  }
+
+  async listAdmissionsBefore(lakeId: string, page: LakeEventPageBefore): Promise<ILakeConfigChangeEventDocument[]> {
+    const docs = await this.eventModel
+      .find({
+        dataLakeId: lakeId,
+        action: { $in: ['approve-proposal', 'auto-approve-proposal'] },
+        ...keysetFilter(page.before),
+      })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(page.limit);
     return docs.map(d => d.toJSON() as unknown as ILakeConfigChangeEventDocument);
   }
 }

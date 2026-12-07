@@ -1,6 +1,7 @@
 import type { IOrganizationDocument, WithId } from '@bike4mind/common';
 import {
   dataLakeAccessGrantRepository,
+  dataLakeGrantOfferRepository,
   dataLakeRepository,
   realtimeConnectionRepository,
   userRepository,
@@ -92,6 +93,7 @@ export async function deleteSoleOwnedOrganizations(
             userApiKeys: userApiKeyRepository,
             dataLakes: dataLakeRepository,
             dataLakeAccessGrants: dataLakeAccessGrantRepository,
+            grantOffers: dataLakeGrantOfferRepository,
             ...lakeConfigAuditDb,
           },
           logger,

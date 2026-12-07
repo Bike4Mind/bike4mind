@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/utils",
-  "version": "13.2.1",
+  "version": "13.3.0",
   "publishConfig": {
     "access": "restricted"
   },
@@ -428,6 +428,16 @@
       "require": {
         "types": "./dist/tokenCounting.d.cts",
         "default": "./dist/tokenCounting.cjs"
+      }
+    },
+    "./circuitBreaker": {
+      "import": {
+        "types": "./dist/circuitBreaker.d.mts",
+        "default": "./dist/circuitBreaker.mjs"
+      },
+      "require": {
+        "types": "./dist/circuitBreaker.d.cts",
+        "default": "./dist/circuitBreaker.cjs"
       }
     }
   },

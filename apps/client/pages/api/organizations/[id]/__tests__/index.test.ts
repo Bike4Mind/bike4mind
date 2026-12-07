@@ -75,46 +75,42 @@ vi.mock('@bike4mind/server-utils/utils/errors', () => ({
     statusCode = 403;
   },
 }));
-vi.mock('@bike4mind/services', () => ({
-  organizationService: { get, update },
-  creditService: {
-    addCreditsWithLedgerRow: credits.addCreditsWithLedgerRow,
-    subtractCreditsWithLedgerRow: credits.subtractCreditsWithLedgerRow,
-  },
+vi.mock('@bike4mind/services/organizationService/get', () => ({ get }));
+vi.mock('@bike4mind/services/organizationService/update', () => ({ update }));
+vi.mock('@bike4mind/services/creditService', () => ({
+  addCreditsWithLedgerRow: credits.addCreditsWithLedgerRow,
+  subtractCreditsWithLedgerRow: credits.subtractCreditsWithLedgerRow,
 }));
-vi.mock('@bike4mind/database/infra', () => ({ organizationRepository: { findById: credits.findById } }));
-vi.mock('@bike4mind/database', () => ({
-  creditLotRepository: {},
-  creditTransactionRepository: {},
-  integrationRequestRepository: {},
-  dataLakeRepository: {},
-  dataLakeAccessGrantRepository: {},
-  lakeConfigChangeEventRepository: {},
-  adminSettingsRepository: {},
-  partnerSignupRuleRepository: {},
-  userRepository: {},
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
+  organizationRepository: { findById: credits.findById },
+}));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   withTransaction: credits.withTransaction,
 }));
-// Modules that import these from the subpath have to see the same mocks as the root importers.
-vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => {
-  const root = await import('@bike4mind/database');
-  return {
-    adminSettingsRepository: root.adminSettingsRepository,
-  };
-});
-vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => {
-  const root = await import('@bike4mind/database');
-  return {
-    lakeConfigChangeEventRepository: root.lakeConfigChangeEventRepository,
-  };
-});
-vi.mock('@bike4mind/database/social', () => ({ groupRepository: {} }));
+vi.mock('@bike4mind/database/models/billing/CreditLotModel', () => ({ creditLotRepository: {} }));
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', () => ({ creditTransactionRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/integrations/IntegrationRequestModel', () => ({
+  integrationRequestRepository: {},
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', () => ({ lakeConfigChangeEventRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/PartnerSignupRuleModel', () => ({ partnerSignupRuleRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/UserModel')>()),
+  userRepository: {},
+}));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ groupRepository: {} }));
 vi.mock('@bike4mind/server-utils/entitlements/partnerRules', () => ({ invalidatePartnerRuleCache: vi.fn() }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
   isSelfOrImpersonator: (await importOriginal<typeof import('@bike4mind/server-utils/utils/adminAudit')>())
     .isSelfOrImpersonator,
   parseAdminActionReason: (value: unknown) => String(value),
   recordAdminActionFromRequest: credits.recordAdminAction,
+  auditBalanceCapRefusal: vi.fn(),
 }));
 vi.mock('@bike4mind/server-utils/models/Subscription', () => ({ subscriptionRepository: {} }));
 vi.mock('@bike4mind/server-utils/lib/subscriptions/types', () => ({

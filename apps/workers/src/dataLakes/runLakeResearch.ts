@@ -429,10 +429,20 @@ export async function runLakeResearch(
     // Resolved once, against the live catalog: a config naming a model this deployment has since
     // retired or disabled falls back rather than failing the whole run. Disabled counts because the
     // picker drops disabled models, but a config saved before the model was disabled still names it.
+    // The fallback is the admin's ResearchJudgeDefaultModel, then the code default.
+    const offered = (id: string | null | undefined): id is string =>
+      !!id && models.some(m => m.id === id && !m.disabled);
+    const judgeSettings = await getSettingsByNames(
+      ['ResearchJudgeDefaultModel'],
+      { adminSettings: adminSettingsRepository },
+      { logger }
+    );
+    const adminDefaultModel = judgeSettings?.ResearchJudgeDefaultModel;
     const configuredModel = claimed.levers.model;
-    const model =
-      configuredModel && models.some(m => m.id === configuredModel && !m.disabled)
-        ? configuredModel
+    const model = offered(configuredModel)
+      ? configuredModel
+      : offered(adminDefaultModel)
+        ? adminDefaultModel
         : dataLakeResearchService.RELEVANCE_JUDGE_DEFAULT_MODEL;
     judgeModel = model;
     if (configuredModel && model !== configuredModel) {

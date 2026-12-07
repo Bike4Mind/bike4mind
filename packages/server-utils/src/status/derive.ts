@@ -1,15 +1,24 @@
 import type { StatusGroupDef } from '@bike4mind/common/status';
 import { VENDOR_PROBE_PREFIX } from './componentState';
+import { agentQueueProbe } from './probes/agentQueue';
 import { appHealthProbe } from './probes/appHealth';
 import { completionsHealthProbe } from './probes/completionsHealth';
 import { externalReachabilityProbe } from './probes/externalInput';
+import { filesStorageProbe } from './probes/filesStorage';
 import { createIntegrationProbe } from './probes/integrations';
+import { generationJobsProbe } from './probes/generationJobs';
+import { mailTransportProbe } from './probes/mailTransport';
+import { createOauthDiscoveryProbe, hasDiscoveryDocument, oauthProbeKey } from './probes/oauthDiscovery';
+import { realtimeAlarmsProbe } from './probes/realtimeAlarms';
 import { selfhostWsProbe } from './probes/selfhostWs';
 import { serverStatusProbe } from './probes/serverStatus';
+import { createSiteMarkerProbe, siteProbeKey } from './probes/siteMarker';
 import { createVendorFeedProbe } from './probes/vendorFeed';
 import {
   registerCoreStatusContributor,
+  SITE_KEYS,
   type DeriveContext,
+  type SiteKey,
   type StatusComponentDefinition,
   type StatusProbe,
 } from './registry';
@@ -58,6 +67,14 @@ const ALWAYS_PRESENT: readonly CoreSlot[] = [
   { key: 'sign-in', name: 'Sign in', description: 'Signing in to your account.', order: 600 },
 ];
 
+const SITE_ROWS: Readonly<Record<SiteKey, CoreSlot>> = {
+  website: { key: 'website', name: 'Website', description: 'The public website.', order: 950 },
+  docs: { key: 'docs', name: 'Documentation', description: 'The documentation site.', order: 960 },
+};
+
+/** Past any strategy row, which counts up from 601. */
+const EMAIL_SIGN_IN_ORDER = 650;
+
 const STRATEGY_LABELS: Readonly<Record<string, string>> = { google: 'Google', github: 'GitHub', apple: 'Apple' };
 
 type Definition = StatusComponentDefinition;
@@ -103,6 +120,15 @@ function vendorRow(
   };
 }
 
+function probedOrManual(slot: CoreSlot, probeKeys: string[]): Definition {
+  return base(slot, {
+    group: 'platform',
+    visibility: 'public',
+    monitoring: probeKeys.length > 0 ? 'probed' : 'manual',
+    probeKeys,
+  });
+}
+
 function uniq(values: readonly string[]): string[] {
   return [...new Set(values)];
 }
@@ -110,6 +136,8 @@ function uniq(values: readonly string[]): string[] {
 /** Rows that exist for this configuration; contributors add theirs through the registry. */
 export function deriveCoreComponents(ctx: DeriveContext): StatusComponentDefinition[] {
   const rows: Definition[] = [];
+  const strategies = uniq(ctx.signInStrategies).filter(strategy => STRATEGY_PATTERN.test(strategy));
+  const signInProbeKeys = strategies.filter(hasDiscoveryDocument).map(oauthProbeKey);
 
   for (const slot of ALWAYS_PRESENT) {
     switch (slot.key) {
@@ -134,13 +162,27 @@ export function deriveCoreComponents(ctx: DeriveContext): StatusComponentDefinit
           })
         );
         break;
-      case 'realtime':
+      case 'realtime': {
+        const probeKeys = [
+          ...(ctx.selfHost ? [selfhostWsProbe.key] : []),
+          ...(ctx.realtimeAlarmsProbed ? [realtimeAlarmsProbe.key] : []),
+        ];
+        rows.push(probedOrManual(slot, probeKeys));
+        break;
+      }
+      case 'files':
+        rows.push(probedOrManual(slot, ctx.filesProbed ? [filesStorageProbe.key] : []));
+        break;
+      case 'agents':
+        rows.push(probedOrManual(slot, ctx.agentQueueProbed ? [agentQueueProbe.key] : []));
+        break;
+      case 'sign-in':
         rows.push(
           base(slot, {
             group: 'platform',
             visibility: 'public',
-            monitoring: ctx.selfHost ? 'probed' : 'manual',
-            probeKeys: ctx.selfHost ? [selfhostWsProbe.key] : [],
+            monitoring: signInProbeKeys.length > 0 ? 'probed' : 'manual',
+            probeKeys: signInProbeKeys,
           })
         );
         break;
@@ -149,23 +191,45 @@ export function deriveCoreComponents(ctx: DeriveContext): StatusComponentDefinit
     }
   }
 
-  uniq(ctx.signInStrategies)
-    .filter(strategy => STRATEGY_PATTERN.test(strategy))
-    .forEach((strategy, index) => {
-      const key = `sign-in-${strategy}`;
-      rows.push(
-        base(
-          { key, name: `Sign in with ${STRATEGY_LABELS[strategy] ?? strategy}`, order: 601 + index },
-          { group: 'platform', visibility: 'admin', monitoring: 'manual', parentKey: 'sign-in' }
-        )
-      );
-    });
+  strategies.forEach((strategy, index) => {
+    const probeKeys = hasDiscoveryDocument(strategy) ? [oauthProbeKey(strategy)] : [];
+    rows.push(
+      base(
+        {
+          key: `sign-in-${strategy}`,
+          name: `Sign in with ${STRATEGY_LABELS[strategy] ?? strategy}`,
+          order: 601 + index,
+        },
+        {
+          group: 'platform',
+          visibility: 'admin',
+          monitoring: probeKeys.length > 0 ? 'probed' : 'manual',
+          parentKey: 'sign-in',
+          probeKeys,
+        }
+      )
+    );
+  });
+  if (ctx.notificationsConfigured) {
+    rows.push(
+      base(
+        { key: 'sign-in-email', name: 'Sign in with email', order: EMAIL_SIGN_IN_ORDER },
+        {
+          group: 'platform',
+          visibility: 'admin',
+          monitoring: ctx.mailProbed ? 'probed' : 'manual',
+          parentKey: 'sign-in',
+          probeKeys: ctx.mailProbed ? [mailTransportProbe.key] : [],
+        }
+      )
+    );
+  }
 
   if (ctx.mediaConfigured) {
     rows.push(
       base(
         { key: 'media', name: 'Media generation', description: 'Image and music generation.', order: 700 },
-        { group: 'platform', visibility: 'admin', monitoring: 'manual' }
+        { group: 'platform', visibility: 'admin', monitoring: 'probed' }
       )
     );
   }
@@ -173,7 +237,12 @@ export function deriveCoreComponents(ctx: DeriveContext): StatusComponentDefinit
     rows.push(
       base(
         { key: 'notifications', name: 'Notifications', description: 'Email and push notifications.', order: 800 },
-        { group: 'platform', visibility: 'admin', monitoring: 'manual' }
+        {
+          group: 'platform',
+          visibility: 'admin',
+          monitoring: ctx.mailProbed ? 'probed' : 'manual',
+          probeKeys: ctx.mailProbed ? [mailTransportProbe.key] : [],
+        }
       )
     );
   }
@@ -190,6 +259,18 @@ export function deriveCoreComponents(ctx: DeriveContext): StatusComponentDefinit
           ...(paymentsVendor ? { vendor: paymentsVendor } : {}),
         }
       )
+    );
+  }
+
+  for (const site of SITE_KEYS) {
+    if (!ctx.probedSites.includes(site)) continue;
+    rows.push(
+      base(SITE_ROWS[site], {
+        group: 'platform',
+        visibility: 'admin',
+        monitoring: 'probed',
+        probeKeys: [siteProbeKey(site)],
+      })
     );
   }
 
@@ -211,6 +292,17 @@ export function deriveCoreComponents(ctx: DeriveContext): StatusComponentDefinit
 export function deriveCoreProbes(ctx: DeriveContext): StatusProbe[] {
   const probes: StatusProbe[] = [appHealthProbe, serverStatusProbe, completionsHealthProbe, externalReachabilityProbe];
   if (ctx.selfHost) probes.push(selfhostWsProbe);
+  if (ctx.realtimeAlarmsProbed) probes.push(realtimeAlarmsProbe);
+  if (ctx.filesProbed) probes.push(filesStorageProbe);
+  if (ctx.agentQueueProbed) probes.push(agentQueueProbe);
+  if (ctx.mediaConfigured) probes.push(generationJobsProbe);
+  if (ctx.notificationsConfigured && ctx.mailProbed) probes.push(mailTransportProbe);
+  for (const site of SITE_KEYS) if (ctx.probedSites.includes(site)) probes.push(createSiteMarkerProbe(site));
+  for (const strategy of uniq(ctx.signInStrategies)) {
+    if (STRATEGY_PATTERN.test(strategy) && hasDiscoveryDocument(strategy)) {
+      probes.push(createOauthDiscoveryProbe(strategy));
+    }
+  }
 
   for (const name of uniq(ctx.integrations)) {
     const entry = findVendor('integration', name);

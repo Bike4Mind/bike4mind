@@ -14,6 +14,9 @@ vi.mock('@workers/organizations/retentionCleanup', () => ({
   RetentionPolicyChangedError: effects.PolicyChanged,
 }));
 vi.mock('@bike4mind/server-utils/utils/generatedFileCleanup', () => ({ retryGeneratedFileCleanup: effects.receipts }));
+vi.mock('@workers/cron/temporarySessionCleanup', () => ({
+  cleanupExpiredTemporarySessions: async () => ({ deleted: 0, failed: 0 }),
+}));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: {} }));
 vi.mock('sst', () => ({ Resource: {} }));
 import { organizationRetentionFilter, runOrganizationRetention } from './organizationRetention';

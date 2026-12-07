@@ -4,6 +4,7 @@ import { FabFile, mongoose, withTransaction } from '@bike4mind/database';
 import { findPersonalOrganizationIds, personalFilter, isSubjectOwnedPersonalLake } from '../users/purgeAccountContent';
 import { findOrganizationFileIds } from '../users/purgeAccountFiles';
 import { assertContributedRegistryValid, findUnclassifiedModels } from './registry/index';
+import { normaliseEmail, type DataSubject } from './dataSubject';
 import { valuesAt } from './documentPaths';
 import {
   isNonNullCondition,
@@ -20,7 +21,13 @@ import {
  * name the person.
  */
 
-export type DataSubject = { userId: string; email: string | null };
+export {
+  accountDataSubject,
+  emailOnlyDataSubject,
+  normaliseEmail,
+  type AccountDataSubject,
+  type DataSubject,
+} from './dataSubject';
 export type LeanDocument = Record<string, unknown> & { _id?: unknown };
 
 // One registry query must not hold a walk: past this, the read fails instead of scanning on.
@@ -57,18 +64,23 @@ export function assertEveryModelClassified(modelNames: readonly string[]): void 
 export class SubjectMatcher {
   private lakeSnapshot: Promise<{ documents: LeanDocument[]; ownedIds: ReadonlySet<string> }> | undefined;
   private personalOrganizationIds: Promise<string[]> | undefined;
+  private readonly emails: ReadonlySet<string>;
 
   constructor(
     readonly subject: DataSubject,
     private readonly session?: mongoose.ClientSession
-  ) {}
+  ) {
+    this.emails = new Set(subject.emails.map(normaliseEmail).filter(email => email.length > 0));
+  }
 
   /** Ownership and the exported body are read from one snapshot, including transferred-in lakes. */
   personalLakes(): Promise<{ documents: LeanDocument[]; ownedIds: ReadonlySet<string> }> {
+    const userId = this.subject.userId;
+    // Without an account the person owns no lake.
+    if (!userId) return Promise.resolve({ documents: [], ownedIds: new Set<string>() });
     this.lakeSnapshot ??= withTransaction(async session => {
       const database = mongoose.connection.db;
       if (!database) throw new Error('Subject lake walk requires a connected database');
-      const userId = this.subject.userId;
       const personal = await findPersonalOrganizationIds(userId, session);
       const active = { $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] };
       const grantCollection = database.collection(mongoose.model('DataLakeAccessGrant').collection.name);
@@ -123,24 +135,22 @@ export class SubjectMatcher {
     return this.lakeSnapshot;
   }
 
-  expectedValue(reference: UserReference): string | null {
-    return reference.matchBy === 'email' ? this.subject.email : this.subject.userId;
-  }
-
   filterFor(reference: UserReference): Record<string, unknown> | null {
-    const expected = this.expectedValue(reference);
-    if (!expected) return null;
-    return referenceFilter(reference, this.storedForms(reference, expected));
+    const forms = this.storedForms(reference);
+    return forms.length > 0 ? referenceFilter(reference, forms) : null;
   }
 
-  private storedForms(reference: UserReference, expected: string): unknown[] {
+  private storedForms(reference: UserReference): unknown[] {
     if (reference.matchBy === 'email') {
-      // Exact forms keep the query on the index; a stored address in any other mixed case is missed
-      // here, and the `matches` re-match compares case-insensitively.
-      return [...new Set([expected, expected.toLowerCase()])];
+      // Exact forms keep the query on the index: each address as written, trimmed and normalised. A
+      // stored copy in some other mixed case is missed here; the `matches` re-match normalises both sides.
+      const written = this.subject.emails.flatMap(email => [email, email.trim()]);
+      return [...new Set([...written, ...this.emails])].filter(email => email.length > 0);
     }
+    const { userId } = this.subject;
+    if (!userId) return [];
     // A `Mixed` path is not cast by the schema and may hold either form.
-    return mongoose.isObjectIdOrHexString(expected) ? [expected, new mongoose.Types.ObjectId(expected)] : [expected];
+    return mongoose.isObjectIdOrHexString(userId) ? [userId, new mongoose.Types.ObjectId(userId)] : [userId];
   }
 
   matches(document: LeanDocument, reference: UserReference): boolean {
@@ -155,13 +165,12 @@ export class SubjectMatcher {
   }
 
   isSubject(reference: UserReference): (value: unknown) => boolean {
-    const expected = this.expectedValue(reference);
-    if (expected === null) return () => false;
     if (reference.matchBy === 'email') {
-      const lowered = expected.toLowerCase();
-      return value => typeof value === 'string' && value.toLowerCase() === lowered;
+      return value => typeof value === 'string' && this.emails.has(normaliseEmail(value));
     }
-    return value => String(value) === expected;
+    const { userId } = this.subject;
+    if (!userId) return () => false;
+    return value => String(value) === userId;
   }
 
   /**
@@ -176,20 +185,23 @@ export class SubjectMatcher {
     onQueryFailure?: (path: string, error: unknown) => void
   ): Promise<PersonalScope> {
     const personal = new Map<UserReference, Set<string>>();
+    const { userId } = this.subject;
     for (const reference of references) {
       if (reference.scope !== 'personal') continue;
       const ids = new Set<string>();
       personal.set(reference, ids);
+      // Personal content is an account's own: without one, a personal reference matches nothing.
+      if (!userId) continue;
       if (model === 'DataLake') {
         for (const id of (await this.personalLakes()).ownedIds) ids.add(id);
         continue;
       }
       const filter = this.filterFor(reference);
       if (!filter) continue;
-      this.personalOrganizationIds ??= findPersonalOrganizationIds(this.subject.userId, this.session);
+      this.personalOrganizationIds ??= findPersonalOrganizationIds(userId, this.session);
       const scoped = {
         ...filter,
-        ...personalFilter(this.subject.userId, await this.personalOrganizationIds, reference.path),
+        ...personalFilter(userId, await this.personalOrganizationIds, reference.path),
       };
       // The raw collection, as the purge runs it: Mongoose would cast its `''` organization id.
       const cursor = mongoose
@@ -214,7 +226,8 @@ export class SubjectMatcher {
     references: readonly UserReference[],
     personal: PersonalScope
   ): Promise<ReadonlySet<string>> {
-    if (model !== FabFile.modelName) return new Set();
+    const { userId } = this.subject;
+    if (model !== FabFile.modelName || !userId) return new Set();
     const candidates = documents.filter(document =>
       references.some(
         reference =>
@@ -226,7 +239,7 @@ export class SubjectMatcher {
     if (candidates.length === 0) return new Set();
     return findOrganizationFileIds(
       candidates.map(document => FabFile.hydrate(document)),
-      this.subject.userId
+      userId
     );
   }
 
@@ -272,7 +285,9 @@ export function readDocuments(
   const query = mongoose
     .model(model)
     .find(filter, projection ? projectionOf(projection) : undefined)
-    .setOptions({ strictQuery: 'throw', includeDeleted: true, ...(session ? { session } : {}) })
+    // includeTemporary: Session and Artifact hide temporary-session rows from reads; an export or
+    // erasure must still reach them. A no-op option on every other model.
+    .setOptions({ strictQuery: 'throw', includeDeleted: true, includeTemporary: true, ...(session ? { session } : {}) })
     .maxTimeMS(QUERY_MAX_TIME_MS);
   // Opt-in for the erasure plan only: `select: false` paths can still name the person, but the
   // export must not ship them (internal leases, callbacks), so it reads without this.

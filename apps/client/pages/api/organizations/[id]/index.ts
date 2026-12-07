@@ -4,23 +4,20 @@ import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeySco
 import { z } from 'zod';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
-import {
-  organizationRepository,
-  orgSlackWorkspaceRepository,
-  slackChannelConfigRepository,
-  SlackFeedbackChannel,
-} from '@bike4mind/database/infra';
-import {
-  creditLotRepository,
-  creditTransactionRepository,
-  dataLakeAccessGrantRepository,
-  dataLakeRepository,
-  userRepository,
-  orgDomainClaimRepository,
-  withTransaction,
-} from '@bike4mind/database';
-import { groupRepository } from '@bike4mind/database/social';
-import { userApiKeyRepository } from '@bike4mind/database/auth';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { orgSlackWorkspaceRepository } from '@bike4mind/database/models/infra/integrations/OrgSlackWorkspaceModel';
+import { slackChannelConfigRepository } from '@bike4mind/database/models/infra/integrations/SlackChannelConfigModel';
+import { SlackFeedbackChannel } from '@bike4mind/database/models/infra/integrations/SlackFeedbackModel';
+import { creditLotRepository } from '@bike4mind/database/models/billing/CreditLotModel';
+import { creditTransactionRepository } from '@bike4mind/database/models/billing/CreditTransactionModel';
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { orgDomainClaimRepository } from '@bike4mind/database/models/infra/admin/OrgDomainClaimModel';
+import { withTransaction } from '@bike4mind/db-core';
+import { groupRepository } from '@bike4mind/database/models/social/GroupModel';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
+import { dataLakeGrantOfferRepository } from '@bike4mind/database/models/ai/DataLakeGrantOfferModel';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
 import { assertDataLakeShareScope, DATA_LAKE_SHARE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
@@ -28,7 +25,10 @@ import { clearDeletedOrganizationReferences } from '@bike4mind/server-utils/orga
 import { attachOrganizationLogos } from '@server/organizations/attachOrganizationLogos';
 import { recordOrganizationRead } from '@server/utils/orgReadAudit';
 import { endKeyRealtimeConnections } from '@server/utils/adminApiKeyActions';
-import { creditService, organizationService } from '@bike4mind/services';
+import * as creditService from '@bike4mind/services/creditService';
+import { get as getOrganization } from '@bike4mind/services/organizationService/get';
+import { update as updateOrganization } from '@bike4mind/services/organizationService/update';
+import { deleteOrganization } from '@bike4mind/services/organizationService/delete';
 import { belongsToOrganization } from '@server/admin/creditGrants/delegateTargets';
 import { isHeldSelfGrant } from '@server/admin/creditGrants/selfGrant';
 import {
@@ -40,7 +40,11 @@ import {
   orgDomainPathIdSchema,
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { parseAdminActionReason, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import {
+  auditBalanceCapRefusal,
+  parseAdminActionReason,
+  recordAdminActionFromRequest,
+} from '@bike4mind/server-utils/utils/adminAudit';
 import { Request } from 'express';
 import { subscriptionRepository } from '@bike4mind/server-utils/models/Subscription';
 import { recordOrganizationAuditEvent } from '@bike4mind/server-utils/utils/organizationAudit';
@@ -72,6 +76,8 @@ const applyAdminCreditEdit = async (req: Request, orgId: string, requestedBalanc
   const creditAdapters = {
     db: { creditTransactions: creditTransactionRepository, creditLots: creditLotRepository },
     creditHolderMethods: organizationRepository,
+    balanceCap: 'enforce' as const,
+    onBalanceCapExceeded: 'refuse' as const,
   };
 
   // Read the balance inside the transaction so a retry after a write conflict recomputes the delta.
@@ -150,7 +156,7 @@ const handler = baseApi({
       );
       const orgId = req.query.id!;
 
-      const organization = await organizationService.get(
+      const organization = await getOrganization(
         req.user!,
         { id: orgId },
         {
@@ -181,7 +187,7 @@ const handler = baseApi({
       const { currentCredits, ...profile } = updateOrgBodySchema.parse(req.body);
       // Non-admins cannot move credits here; their value is ignored, as before.
       const updateProfile = () =>
-        organizationService.update(
+        updateOrganization(
           req.user!,
           { ...profile, id: orgId },
           {
@@ -210,6 +216,9 @@ const handler = baseApi({
                 });
               }
               return updated;
+            }).catch(async (error: unknown) => {
+              await auditBalanceCapRefusal(req, error, 'org.credits.adjusted');
+              throw error;
             })
           : await updateProfile();
 
@@ -263,7 +272,7 @@ const handler = baseApi({
     // Repositories join the session automatically via transactionAsyncLocalStorage.
     const { revokedApiKeyIds } = await withTransaction(async session => {
       const organization = await organizationRepository.findById(id);
-      const result = await organizationService.deleteOrganization(
+      const result = await deleteOrganization(
         req.user!,
         { id },
         {
@@ -274,6 +283,7 @@ const handler = baseApi({
             userApiKeys: userApiKeyRepository,
             dataLakes: dataLakeRepository,
             dataLakeAccessGrants: dataLakeAccessGrantRepository,
+            grantOffers: dataLakeGrantOfferRepository,
             ...lakeConfigAuditDb,
           },
           auditPrincipal: lakeConfigAuditPrincipal(req.user!, req.apiKeyInfo),

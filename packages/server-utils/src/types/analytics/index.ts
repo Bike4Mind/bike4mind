@@ -57,6 +57,8 @@ import {
   FirstRunEventPayload,
   MfaEnrollmentEvents,
   MfaEnrollmentEventPayload,
+  DesktopEvents,
+  DesktopEventPayload,
 } from '@bike4mind/common';
 import {
   AdminConfigAuditEvents,
@@ -65,45 +67,66 @@ import {
   EmailAuditEvents,
 } from '../../utils/auditLogEvents';
 
-export const ANALYTICS_EVENTS = {
-  ...BriefcaseEvents,
-  ...MarketingReportEvents,
-  ...AuthEvents,
-  ...SessionEvents,
-  ...ApiKeyEvents,
-  ...UserApiKeyEvents,
-  ...UiNavigationEvents,
-  ...AppFileEvents,
-  ...CurationEvents,
-  ...LLMEvents,
-  ...RegInviteEvents,
-  ...MiscEvents,
-  ...ModalEvents,
-  ...FileEvents,
-  ...ElabsEvents,
-  ...FeedbackEvents,
-  ...InboxEvents,
-  ...AiEvents,
-  ...InviteEvents,
-  ...ProjectEvents,
-  ...ProfileEvents,
-  ...FriendshipEvents,
-  ...OrganizationEvents,
-  ...SlackEvents,
-  ...HelpEvents,
-  ...IntegrationsEvents,
-  ...CreditPurchaseEvents,
-  ...FirstRunEvents,
-  ...MfaEnrollmentEvents,
+/**
+ * Every event family logEvent accepts. A type outside these is refused as an invalid counter
+ * event, so a new family must be listed here (index.test.ts checks every family common exports).
+ */
+const ANALYTICS_EVENT_FAMILIES = [
+  BriefcaseEvents,
+  MarketingReportEvents,
+  AuthEvents,
+  SessionEvents,
+  ApiKeyEvents,
+  UserApiKeyEvents,
+  UiNavigationEvents,
+  AppFileEvents,
+  CurationEvents,
+  LLMEvents,
+  RegInviteEvents,
+  MiscEvents,
+  ModalEvents,
+  FileEvents,
+  ElabsEvents,
+  FeedbackEvents,
+  InboxEvents,
+  AiEvents,
+  InviteEvents,
+  ProjectEvents,
+  ProfileEvents,
+  FriendshipEvents,
+  OrganizationEvents,
+  SlackEvents,
+  HelpEvents,
+  IntegrationsEvents,
+  CreditPurchaseEvents,
+  FirstRunEvents,
+  MfaEnrollmentEvents,
+  DesktopEvents,
   // Audit-log event families (registered so logAuditEvent -> logEvent does
   // not throw "Invalid counter event" inside withTransaction handlers).
-  ...EmailAuditEvents,
-  ...AdminConfigAuditEvents,
-  ...AdminOrgAuditEvents,
-  ...DataLakeAuditEvents,
-};
+  EmailAuditEvents,
+  AdminConfigAuditEvents,
+  AdminOrgAuditEvents,
+  DataLakeAuditEvents,
+] as const;
 
-export type AnalyticsEvents = (typeof ANALYTICS_EVENTS)[keyof typeof ANALYTICS_EVENTS];
+type EventFamily = (typeof ANALYTICS_EVENT_FAMILIES)[number];
+type ValuesOf<Family> = Family extends unknown ? Family[keyof Family] : never;
+
+export type AnalyticsEvents = ValuesOf<EventFamily>;
+
+/**
+ * The registry, keyed by event type. Keyed by value rather than by member name because families
+ * reuse member names (two `CREATED`s), and a name-keyed spread would silently drop all but one.
+ */
+export const ANALYTICS_EVENTS: Readonly<Record<AnalyticsEvents, AnalyticsEvents>> = Object.fromEntries(
+  ANALYTICS_EVENT_FAMILIES.flatMap(family => Object.values(family).map(event => [event, event]))
+) as Record<AnalyticsEvents, AnalyticsEvents>;
+
+/** Whether logEvent will count this type; anything else is refused as an invalid counter event. */
+export function isAnalyticsEvent(value: unknown): value is AnalyticsEvents {
+  return typeof value === 'string' && Object.hasOwn(ANALYTICS_EVENTS, value);
+}
 
 export type AnalyticsEventPayloads =
   | AuthEventPayload
@@ -134,4 +157,5 @@ export type AnalyticsEventPayloads =
   | BriefcaseEventPayload
   | CreditPurchaseEventPayload
   | FirstRunEventPayload
-  | MfaEnrollmentEventPayload;
+  | MfaEnrollmentEventPayload
+  | DesktopEventPayload;

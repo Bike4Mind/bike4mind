@@ -22,13 +22,14 @@ An admin's effective permissions are their direct permissions plus the permissio
 
 Open **Admin > Roles** and choose **Create from a template** to start from one of these. Creating a role from a template copies the template's name, description and permissions into an ordinary role that you can edit freely.
 
-| Template            | Permissions                                     |
-| ------------------- | ----------------------------------------------- |
-| Support (read-only) | `support:read`                                  |
-| Support agent       | `support:read`, `users:moderate`                |
-| Billing             | `support:read`, `credits:adjust`                |
-| Trust & Safety      | `support:read`, `users:moderate`, `keys:revoke` |
-| Platform settings   | `settings:manage`, `models:curate`              |
+| Template                | Permissions                                     |
+| ----------------------- | ----------------------------------------------- |
+| Support (read-only)     | `support:read`                                  |
+| Support agent           | `support:read`, `users:moderate`                |
+| Billing                 | `support:read`, `credits:adjust`, `analytics:read` |
+| Trust & Safety          | `support:read`, `users:moderate`, `keys:revoke` |
+| Platform settings       | `settings:manage`, `models:curate`              |
+| Incident communications | `support:read`, `status:manage`                 |
 
 `users:delete`, `users:impersonate` and `users:export` are in no template. Grant them directly, or add them to a custom role, only when an admin needs them.
 

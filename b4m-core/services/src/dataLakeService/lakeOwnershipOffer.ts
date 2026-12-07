@@ -3,6 +3,7 @@ import type {
   IDataLakeDocument,
   IDataLakeOwnershipOfferDocument,
   IDataLakeOwnershipOfferRepository,
+  IDataLakeGrantOfferRepository,
   IDataLakeRepository,
   IOrganizationRepository,
   IUserRepository,
@@ -33,6 +34,7 @@ export interface LakeOwnershipOfferAdapters extends LakeConfigAuditAdapters {
   db: LakeConfigAuditAdapters['db'] & {
     dataLakes: Pick<IDataLakeRepository, 'findById' | 'update'>;
     dataLakeAccessGrants: Pick<IDataLakeAccessGrantRepository, 'upsertGrant' | 'listByLake'>;
+    grantOffers: Pick<IDataLakeGrantOfferRepository, 'findPendingFor' | 'resolve'>;
     users: Pick<IUserRepository, 'findById' | 'findByIds'>;
     organizations: Pick<IOrganizationRepository, 'findById'>;
     ownershipOffers: Pick<

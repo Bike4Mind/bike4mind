@@ -57,6 +57,7 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   getSettingsValue: () => 1000,
 }));
 vi.mock('@bike4mind/database', () => ({
+  spaceAuditRepository: { record: vi.fn(async () => undefined) },
   spaceRepository: {},
   adminSettingsRepository: {},
   inviteRepository: {},

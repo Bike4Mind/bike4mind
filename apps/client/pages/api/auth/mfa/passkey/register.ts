@@ -71,7 +71,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
       return res.json({ passkey: toPasskeySummary(credential) });
     }
 
-    const { accessToken } = await completeMfaEnrollment(req, res, user);
+    const { accessToken, firstLandingPath } = await completeMfaEnrollment(req, res, user);
     const enrolledUser = await userRepository.findById(user.id);
     if (!enrolledUser) {
       return res.status(404).json({ error: 'User not found' });
@@ -80,7 +80,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
       passkey: toPasskeySummary(credential),
       backupCodes: result.backupCodes,
       accessToken,
-      user: redactUserSecretsForSelf(await resolveRoleAdminPermissions(enrolledUser)),
+      user: { ...redactUserSecretsForSelf(await resolveRoleAdminPermissions(enrolledUser)), firstLandingPath },
     });
   })
 );

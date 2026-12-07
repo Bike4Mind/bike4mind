@@ -1,0 +1,55 @@
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import { getThemeConfig } from '@client/app/utils/themes';
+import SessionTop from './SessionTop';
+
+const { toggleState } = vi.hoisted(() => ({ toggleState: { show: false } }));
+
+vi.mock('@client/app/components/datalake/DataLakeToggle', () => ({
+  default: () => (toggleState.show ? <div data-testid="datalake-mode-toggle" style={{ height: 32 }} /> : null),
+}));
+vi.mock('@client/app/contexts/SessionsContext', () => ({
+  useSessions: () => ({ currentSession: null, currentSessionId: null }),
+}));
+vi.mock('@client/app/hooks/data/projects', () => ({ useGetProject: () => ({ data: undefined }) }));
+vi.mock('@client/app/hooks/data/sessions', () => ({ useGetSession: () => ({ data: undefined }) }));
+vi.mock('@client/app/contexts/NotebookSearchContext', () => ({
+  useNotebookSearch: () => ({ setSearch: vi.fn(), showPinnedOnly: false, setShowPinnedOnly: vi.fn() }),
+}));
+vi.mock('@tanstack/react-router', () => ({ useSearch: () => ({}) }));
+vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ getQueryData: vi.fn() }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
+vi.mock('@client/app/utils/sessionMarkdownExport', () => ({ convertSessionToMarkdown: () => '' }));
+vi.mock('./SessionOwnerBadge', () => ({ default: () => null }));
+vi.mock('./AgentExecution/BackgroundAgentBadge', () => ({ default: () => null }));
+vi.mock('./SessionHandoff', () => ({ SessionHandoffButton: () => null }));
+
+const appTheme = extendTheme({ ...getThemeConfig() });
+const wrap = () =>
+  render(
+    <CssVarsProvider theme={appTheme}>
+      <SessionTop />
+    </CssVarsProvider>
+  );
+
+describe('SessionTop row height', () => {
+  beforeEach(() => {
+    toggleState.show = false;
+  });
+
+  // The new-chat splash sits right under this row, so any change in the row's height moves it.
+  it('reserves 32px on a new chat while the Data Lakes pill is not rendered', () => {
+    wrap();
+    expect(screen.queryByTestId('datalake-mode-toggle')).not.toBeInTheDocument();
+    expect(getComputedStyle(screen.getByTestId('session-top-row')).minHeight).toBe('32px');
+  });
+
+  it('keeps the same reserve once the pill is rendered', () => {
+    toggleState.show = true;
+    wrap();
+    expect(screen.getByTestId('datalake-mode-toggle')).toBeInTheDocument();
+    expect(getComputedStyle(screen.getByTestId('session-top-row')).minHeight).toBe('32px');
+  });
+});

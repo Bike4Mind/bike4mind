@@ -13,24 +13,33 @@ import type { DataLakeConfig } from '@bike4mind/common';
 const h = vi.hoisted(() => ({
   search: vi.fn(),
   isFallbackLake: vi.fn(),
+  fabFileRepository: {
+    findById: vi.fn(),
+    update: vi.fn(),
+    countDataLakeTagsByPrefix: vi.fn(),
+    countDataLakeUniqueFilesByPrefix: vi.fn(),
+  },
+  dataLakeRepository: {
+    findByDatalakeTags: vi.fn(),
+  },
 }));
 
-vi.mock('@bike4mind/services', async () => ({
-  fabFilesService: {
-    search: h.search,
-    generateSignedUrl: (await import('../../../../b4m-core/services/src/fabFileService/get')).generateSignedUrl,
-  },
-  dataLakeService: {
-    isFallbackLake: h.isFallbackLake,
-    listDataLakes: vi.fn(),
-    listAllDataLakes: vi.fn(),
-    registryMembershipScope: (config: { datalakeTag: string; fileTagPrefix: string }) => ({
-      kind: 'registry',
-      datalakeTag: config.datalakeTag,
-      fileTagPrefix: config.fileTagPrefix,
-    }),
-    warnIfManyLakeMemberships: vi.fn(),
-  },
+vi.mock('@bike4mind/services/fabFileService/search', () => ({ search: h.search }));
+vi.mock('@bike4mind/services/dataLakeService/listDataLakes', () => ({
+  listDataLakes: vi.fn(),
+  listAllDataLakes: vi.fn(),
+}));
+vi.mock('@bike4mind/services/dataLakeService/lakeMembershipScope', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  registryMembershipScope: (config: { datalakeTag: string; fileTagPrefix: string }) => ({
+    kind: 'registry',
+    datalakeTag: config.datalakeTag,
+    fileTagPrefix: config.fileTagPrefix,
+  }),
+}));
+vi.mock('@bike4mind/services/dataLakeService/getDynamicDataLakeTags', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  warnIfManyLakeMemberships: vi.fn(),
 }));
 
 // Spread the real module: the barrel re-exports mongoose and much else that the import chain
@@ -39,27 +48,27 @@ vi.mock('@bike4mind/database', async () => {
   const actual = await vi.importActual<typeof import('@bike4mind/database')>('@bike4mind/database');
   return {
     ...actual,
-    fabFileRepository: {
-      findById: vi.fn(),
-      update: vi.fn(),
-      countDataLakeTagsByPrefix: vi.fn(),
-      countDataLakeUniqueFilesByPrefix: vi.fn(),
-    },
-    dataLakeRepository: {
-      findByDatalakeTags: vi.fn(),
-    },
+    fabFileRepository: h.fabFileRepository,
+    dataLakeRepository: h.dataLakeRepository,
   };
 });
+// The lake helpers import the repositories from the model subpaths.
+vi.mock('@bike4mind/database/models/content/FabFileModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  fabFileRepository: h.fabFileRepository,
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  dataLakeRepository: h.dataLakeRepository,
+}));
 
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getFilesStorage: () => ({ getSignedUrl: browserSigner }),
 }));
 
 import { queryDataLakeArticles } from '@bike4mind/server-utils/dataLakes/index';
-import { fabFileRepository, dataLakeRepository } from '@bike4mind/database';
-
-const findById = fabFileRepository.findById as ReturnType<typeof vi.fn>;
-const findByDatalakeTags = dataLakeRepository.findByDatalakeTags as ReturnType<typeof vi.fn>;
+const findById = h.fabFileRepository.findById;
+const findByDatalakeTags = h.dataLakeRepository.findByDatalakeTags;
 
 // `STATIC_LAKE_IDS` decides which prefixes are the OPEN (ownership-bypassing) arm, so the fixture
 // uses a lake id that is NOT in the static registry - its membership arm must be anchored to its
@@ -329,7 +338,7 @@ it.each(['clean', 'pending'] as const)(
     const before = { ...original };
     findById.mockResolvedValue(original);
     browserSigner.mockClear();
-    const update = vi.mocked(fabFileRepository.update);
+    const update = vi.mocked(h.fabFileRepository.update);
     update.mockClear();
     const result = await queryDataLakeArticles(req, [STATIC_LAKE], { id: 'f1' });
     const returned = result.data[0] as Record<string, unknown>;

@@ -28,6 +28,13 @@ export class PlatformAccountingPendingError extends Error {
   }
 }
 
+export function platformEnvironmentForStage(stage: string): IPlatformAttribution['environment'] {
+  if (stage === 'production' || stage === 'prod') return 'production';
+  if (stage === 'staging' || stage === 'dev') return 'staging';
+  if (stage === 'test') return 'test';
+  return 'development';
+}
+
 export function createPlatformAttribution(
   configuration: {
     environment: IPlatformAttribution['environment'];
@@ -121,6 +128,10 @@ export class PlatformAccounting {
 
   async register(input: IPlatformAttemptRegistration): Promise<IPlatformAttempt> {
     return this.attempts.register(PlatformAttemptRegistration.parse(input));
+  }
+
+  async get(providerCallId: string): Promise<IPlatformAttempt | null> {
+    return this.attempts.get(providerCallId);
   }
 
   async claimDispatch(providerCallId: string, dispatchedAt: Date): Promise<boolean> {

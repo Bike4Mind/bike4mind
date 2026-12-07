@@ -321,6 +321,12 @@ describe('Connections page', () => {
     expect(bridge.management.added).toEqual(['gpu']);
   });
 
+  it('marks the add button no-drive, so an agent driving this app cannot register an SSH host', async () => {
+    await mountWith(null, { aliases: [{ alias: 'gpu', hostId: null }] });
+    const marked = byTestId('connections-alias-add-btn')?.closest('[data-agent-no-drive]');
+    expect(marked?.getAttribute('data-agent-no-drive')).toBe('the remote host settings');
+  });
+
   it('lists an alias added to the SSH config while the page was open once the window regains focus', async () => {
     const bridge = await mountWith(null, {
       aliases: [{ alias: 'gpu', hostId: null }],

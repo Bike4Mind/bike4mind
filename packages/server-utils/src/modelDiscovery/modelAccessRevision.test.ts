@@ -5,7 +5,7 @@ const { findOneAndUpdate, findOne } = vi.hoisted(() => ({
   findOne: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   AdminSettings: { findOneAndUpdate, findOne },
 }));
 

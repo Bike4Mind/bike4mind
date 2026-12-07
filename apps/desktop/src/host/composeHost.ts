@@ -40,6 +40,7 @@ export type AppCollaborators = Pick<
   | 'local'
   | 'artifacts'
   | 'spareWorktrees'
+  | 'discardUnsentWebNotebook'
   | 'pullRequests'
   | 'modelServerNames'
 >;
@@ -52,8 +53,11 @@ export type AppMachineTools = Omit<HostMachineTools, 'simulator' | 'screen' | 'c
 
 /** Pieces a host may run without; see nativePieces.ts. */
 export type OptionalHostPieces = {
-  /** A store that fails to open leaves history off rather than failing the host. */
-  history?(): NonNullable<HostCollaborators['history']>;
+  /**
+   * A store that fails to open leaves history off rather than failing the host. `changed` is the
+   * index's change signal; the host fans it out to its clients.
+   */
+  history?(changed: () => void): NonNullable<HostCollaborators['history']>;
   /** Offered only where the simulator toolchain exists. */
   simulator?: NonNullable<HostMachineTools['simulator']>;
   /** True when node-pty can be found; see NativePieceProbes.resolvePty. */
@@ -113,12 +117,12 @@ function availableCapabilities(
   });
 }
 
-function openHistory(options: ComposeHostOptions): HostCollaborators['history'] {
+function openHistory(options: ComposeHostOptions, changed: () => void): HostCollaborators['history'] {
   const create = options.optional?.history;
   if (!create) return undefined;
   // History is an opt-in, rebuildable index: an unopenable file must not take chat down with it.
   try {
-    return create();
+    return create(changed);
   } catch (err) {
     options.logger.warn(`CHAT: local history is unavailable: ${err instanceof Error ? err.message : err}`);
     return undefined;
@@ -149,13 +153,13 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
     },
     options.models.local
   );
-  const history = openHistory(options);
   const simulator = native.simulator ? options.optional?.simulator : undefined;
 
   // Tools that need an app window ask through this; it is the server's, so they reach its clients.
   const clientRequests = new ClientRequestRouter();
   const relay = new HostEventRelay(error => logger.warn(`HOST: a protocol listener failed: ${String(error)}`));
   const events = relay.tee(options.events);
+  const history = openHistory(options, () => events.historyChanged?.());
   const runtime = new HostRuntime({
     environment,
     events,
@@ -185,7 +189,10 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
 
   const control = createHostControl({
     ...options.control,
-    capabilities: availableCapabilities(options.control.capabilities, native, logger),
+    // A host whose index could not open withdraws `history`, so a client can tell.
+    capabilities: availableCapabilities(options.control.capabilities, native, logger).filter(
+      capability => capability !== 'history' || history !== undefined
+    ),
   });
   const server = new HostServer(runtime, relay, logger, control, clientRequests);
 
@@ -206,6 +213,7 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
       void runtime.uploads?.dispose();
       skills.dispose();
       permissions.dispose();
+      history?.close();
     },
   };
 }

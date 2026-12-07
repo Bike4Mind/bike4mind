@@ -11,6 +11,7 @@ import { SPACE_DESCRIPTION_MAX, SPACE_NAME_MAX } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
+import { withdrawSpaceListings } from '@bike4mind/server-utils/skillMarket/market';
 import { loadSpaceView } from '@server/spaces/spaceAccess';
 import { z } from 'zod';
 
@@ -45,13 +46,14 @@ const handler = baseApi({ auth: 'jwtOnly' })
   )
   .delete(
     asyncHandler<{}, unknown, unknown, Query>(async (req, res) => {
-      await withTransaction(() =>
-        spaceService.remove(
+      await withTransaction(async () => {
+        const space = await spaceService.remove(
           req.user!,
           { spaceId: req.query.id ?? '' },
           { db: { spaces: spaceRepository, invites: inviteRepository, orgDomainClaims: orgDomainClaimRepository } }
-        )
-      );
+        );
+        await withdrawSpaceListings(space.id);
+      });
       res.status(204).end();
     })
   );

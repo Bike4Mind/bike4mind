@@ -1,11 +1,16 @@
 import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
-import { publishedArtifactRepository } from '@bike4mind/database/content';
+import { publishedArtifactRepository } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { z } from 'zod';
-import { organizationService } from '@bike4mind/services';
+import { getRoster } from '@bike4mind/services/organizationService/getUsers';
+import { addMember } from '@bike4mind/services/organizationService/addMember';
+import { leave as leaveOrganization } from '@bike4mind/services/organizationService/leave';
 import { baseApi } from '@server/middlewares/baseApi';
 import { assertDataLakeShareScope } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
-import { withTransaction, dataLakeRepository, dataLakeAccessGrantRepository } from '@bike4mind/database';
+import { withTransaction } from '@bike4mind/db-core';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
+import { dataLakeGrantOfferRepository } from '@bike4mind/database/models/ai/DataLakeGrantOfferModel';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { BadRequestError, ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
@@ -23,9 +28,10 @@ import {
 import { respond } from '@server/utils/respond';
 import { recordOrganizationRead } from '@server/utils/orgReadAudit';
 import { Request } from 'express';
-import { organizationRepository } from '@bike4mind/database/infra';
-import { userApiKeyRepository, userRepository } from '@bike4mind/database/auth';
-import { groupRepository } from '@bike4mind/database/social';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { groupRepository } from '@bike4mind/database/models/social/GroupModel';
 
 // No `force` here, deliberately. The service still accepts a seat-ceiling override for the
 // platform-admin migration path, but a client must never be able to set it and enroll past the
@@ -44,7 +50,7 @@ const handler = baseApi()
   .get(async (req, res) => {
     const { id: organizationId } = req.query;
 
-    const { organization, users } = await organizationService.getRoster(
+    const { organization, users } = await getRoster(
       req.user,
       { id: organizationId as string },
       { db: { organizations: organizationRepository, users: userRepository } }
@@ -72,7 +78,7 @@ const handler = baseApi()
 
       const body = addMemberBodySchema.parse(req.body);
       const { user: newMember } = await withTransaction(async () =>
-        organizationService.addMember(
+        addMember(
           req.user,
           { organizationId, ...body },
           {
@@ -115,7 +121,7 @@ const handler = baseApi()
     // them leaves a stale organizationId or live grants on an org the user has left. Mirrors
     // addMember above.
     const organization = await withTransaction(() =>
-      organizationService.leave(
+      leaveOrganization(
         req.user,
         { ...(req.query as any) },
         {
@@ -125,6 +131,7 @@ const handler = baseApi()
             groups: groupRepository,
             dataLakes: dataLakeRepository,
             dataLakeAccessGrants: dataLakeAccessGrantRepository,
+            grantOffers: dataLakeGrantOfferRepository,
             userApiKeys: userApiKeyRepository,
             publishedArtifacts: publishedArtifactRepository,
             ...lakeConfigAuditDb,

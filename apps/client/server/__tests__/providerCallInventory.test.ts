@@ -30,6 +30,22 @@ const platformEntries = () =>
   ).filter(entry => platformFiles.some(file => entry.id.startsWith(`${file}#`)));
 
 describe('reviewed platform provider boundaries', () => {
+  it.each([
+    ['removing the highlights meter', 'new PlatformCompletionMeter', 'undefined', 'Missing boundary call'],
+    ['bypassing the highlights meter', 'await meter.complete(', 'await llm.complete(', 'Unclassified provider site'],
+  ])('rejects %s', (_name, before, after, error) => {
+    const path = 'apps/workers/src/queueHandlers/whatsNewHighlights.ts';
+    const source = readFileSync(new URL(path, repositoryRoot), 'utf8');
+    const entries = parseProviderCatalog(
+      readFileSync(new URL('scripts/unmetered-provider-call-allowlist.txt', repositoryRoot), 'utf8')
+    ).filter(entry => entry.id.startsWith(`${path}#`));
+    expect(entries).toHaveLength(2);
+    expect(validateProviderCatalog(scanProviderSources({ [path]: source }), entries, [])).toEqual([]);
+    expect(
+      validateProviderCatalog(scanProviderSources({ [path]: source.replace(before, after) }), entries, [])
+    ).toEqual(expect.arrayContaining([expect.stringContaining(error)]));
+  });
+
   it('requires the image resolver platform meter instead of trusting a factory witness', () => {
     const path = 'apps/client/server/utils/resolveImagePrompt.ts';
     const source = readFileSync(new URL(path, repositoryRoot), 'utf8');

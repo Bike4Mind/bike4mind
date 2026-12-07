@@ -32,7 +32,9 @@ const { state, sendPrompt, setChatInputValue, logEvent } = vi.hoisted(() => ({
   logEvent: vi.fn(),
 }));
 
-vi.mock('@client/app/components/tutorial/core/TutorialOffer', () => ({ TutorialOffer: () => null }));
+vi.mock('@client/app/components/tutorial/core/TutorialOffer', () => ({
+  TutorialOffer: () => <div data-testid="tutorial-offer" />,
+}));
 vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: () => ({
     currentUser: {
@@ -401,6 +403,15 @@ describe('NewUserWelcome', () => {
       render(tree());
       expect(deciding()).toBe(false);
     });
+  });
+
+  // The offer arrives about 1.5 s after the card. The splash column is anchored at the top, so a block placed
+  // after the starters can only push content beneath them; placed above, it would move them under the cursor.
+  it('keeps the tour offer below the starter prompts', () => {
+    renderWelcome();
+    const prompts = screen.getAllByTestId(/^new-user-welcome-prompt-/);
+    const offer = screen.getByTestId('tutorial-offer');
+    expect(prompts[prompts.length - 1].compareDocumentPosition(offer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('links to the privacy page for data handling', () => {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Box, Button, Typography } from '@mui/joy';
+import { Box, Button, Stack, Typography } from '@mui/joy';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import PlayArrowOutlinedIcon from '@mui/icons-material/PlayArrowOutlined';
 import { toast } from 'sonner';
@@ -8,6 +8,8 @@ import { useSecurityScanCooldown, type SecurityScanCooldown } from '@client/app/
 import { AdminPermissionAction } from '../shared';
 import type { SecurityScan } from '../securityDashboardSearch';
 import { useCloudScanRequest } from './CloudScanRequest';
+import { ScheduledRun } from './ScheduledRun';
+import { nextWeeklyRun, PROWLER_SCHEDULE, type WeeklyUtcSchedule } from './scanSchedule';
 import { scanStartFailure } from './scanStartError';
 import { SCAN_WORKFLOW_URLS } from './scanWorkflows';
 
@@ -40,8 +42,14 @@ export type WorkflowScanRunner = {
   href: string;
 };
 
-/** How an admin starts one scan; the summary row and the scan's panel render the same one. */
-export type ScanRunner = RequestScanRunner | WorkflowScanRunner;
+/** A scan that runs on a weekly slot from outside this page, so there is nothing to start here. */
+export type ScheduledScanRunner = {
+  kind: 'scheduled';
+  schedule: WeeklyUtcSchedule;
+};
+
+/** How an admin starts one scan, or that it runs by itself; the summary row and the panel render the same one. */
+export type ScanRunner = RequestScanRunner | WorkflowScanRunner | ScheduledScanRunner;
 
 /** Why the scan's last start from this page failed; a scan started on GitHub reports there. */
 export const scanStartError = (runner: ScanRunner): string | null => (runner.kind === 'request' ? runner.error : null);
@@ -105,7 +113,7 @@ export function useScanRunners(): Record<SecurityScan, ScanRunner> {
       error: runCloud.error,
       start: runCloud.start,
     },
-    prowler: { kind: 'workflow', label: 'Start the Prowler scan on GitHub', href: SCAN_WORKFLOW_URLS.prowler },
+    prowler: { kind: 'scheduled', schedule: PROWLER_SCHEDULE },
     'active-defense': {
       kind: 'request',
       label: 'Run active defense probes',
@@ -124,9 +132,11 @@ const stopRowClick = (event: { stopPropagation: () => void }) => event.stopPropa
 
 /**
  * A scan's run control. A scan started here gets a visible button, or the cooldown in words while
- * one is active; a scan started on GitHub gets a link to its workflow page. `row` is the summary
- * table cell, `panel` the scan's own header. `testId` is the stem: the button is `<testId>-btn`,
- * the cooldown text `<testId>-cooldown` and the link `<testId>-link`.
+ * one is active; a scan started on GitHub gets a link to its workflow page; a scheduled scan gets
+ * quiet text, with its next run beside it in the panel (the summary table lists that itself). `row`
+ * is the summary table cell, `panel` the scan's own header. `testId` is the stem: the button is
+ * `<testId>-btn`, the cooldown text `<testId>-cooldown`, the link `<testId>-link`, the schedule text
+ * `<testId>-schedule` and the panel's next run `<testId>-next`.
  */
 export function RunScanControl({
   runner,
@@ -138,6 +148,23 @@ export function RunScanControl({
   testId: string;
 }) {
   const size = placement === 'row' ? 'sm' : 'md';
+  if (runner.kind === 'scheduled') {
+    const level = placement === 'row' ? 'body-md' : 'body-sm';
+    return (
+      <Stack direction="row" flexWrap="wrap" alignItems="center" columnGap={1.5} rowGap={0.25}>
+        <Typography level={level} sx={{ color: 'admin.inkMuted' }} data-testid={`${testId}-schedule`}>
+          Runs weekly
+        </Typography>
+        {placement === 'panel' && (
+          <ScheduledRun
+            at={nextWeeklyRun(runner.schedule, new Date()).toISOString()}
+            level={level}
+            testId={`${testId}-next`}
+          />
+        )}
+      </Stack>
+    );
+  }
   if (runner.kind === 'workflow') {
     return (
       <Button

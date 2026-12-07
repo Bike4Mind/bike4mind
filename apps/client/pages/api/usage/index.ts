@@ -1,10 +1,13 @@
 import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { baseApi } from '@server/middlewares/baseApi';
-import { usageEventRepository, creditTransactionRepository, userApiKeyRepository } from '@bike4mind/database';
+import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
+import { creditTransactionRepository } from '@bike4mind/database/models/billing/CreditTransactionModel';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
 import {
+  ANALYTICS_PAGE_READ,
   ApiKeyScope,
   CreditHolderType,
-  hasAdminPermission,
+  meetsAdminPermissionRequirement,
   orgMemberHasPermission,
   type IUsageDashboardResponse,
   type NamedApiKeyUsage,
@@ -41,7 +44,7 @@ const QuerySchema = z.object({
  * `ledger` adds the ledger's spend for the same window, since charges written without
  * a usage event appear only there.
  *
- * Access: platform admins see any owner. A delegate holding support:read (API keys
+ * Access: platform admins see any owner. A delegate holding support:read or analytics:read (API keys
  * need ApiKeyScope.ADMIN) gets the same read-only view minus key names/prefixes.
  * Otherwise an Organization reader needs `viewUsage` (verifyOrgPermission: owner, manager or
  * billing manager); a User owner may read only their own id.
@@ -57,21 +60,21 @@ const handler = baseApi({
 
   const { ownerType, ownerId, days = 30 } = QuerySchema.parse(req.query);
 
-  const canReadSupport =
-    hasAdminPermission(req.user, 'support:read') &&
+  const canReadAsDelegate =
+    meetsAdminPermissionRequirement(req.user, ANALYTICS_PAGE_READ) &&
     (!req.apiKeyInfo || req.apiKeyInfo.scopes.includes(ApiKeyScope.ADMIN));
 
   let viaDelegate = false;
   if (ownerType === CreditHolderType.Organization) {
-    // A support:read delegate is checked as platform admin: read-only access to any org, minus key names.
+    // A support:read or analytics:read delegate is checked as platform admin: read-only access to any org, minus key names.
     const org = await verifyOrgPermission(
-      { id: req.user.id, isAdmin: req.user.isAdmin || canReadSupport },
+      { id: req.user.id, isAdmin: req.user.isAdmin || canReadAsDelegate },
       ownerId,
       'viewUsage'
     );
     viaDelegate = !req.user.isAdmin && !orgMemberHasPermission(org, req.user.id, 'viewUsage');
   } else if (req.user.id !== ownerId && !req.user.isAdmin) {
-    if (!canReadSupport) throw new ForbiddenError('You can only view your own usage');
+    if (!canReadAsDelegate) throw new ForbiddenError('You can only view your own usage');
     viaDelegate = true;
   }
   const showKeyIdentifiers = !viaDelegate;

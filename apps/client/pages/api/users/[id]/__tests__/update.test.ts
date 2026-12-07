@@ -170,6 +170,10 @@ vi.mock('@bike4mind/database', () => ({
 }));
 
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
 
 // parseAdminActionReason and isSameUserId stay real so the 400s are the route's own.
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({

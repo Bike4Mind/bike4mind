@@ -10,7 +10,12 @@ import type { RailAccountContext } from '../chat/rail/PlaceRail';
 import { LocalRailAccount, SignedInRailAccount, updateNextStep } from './RailAccount';
 
 const navigate = vi.fn();
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
+const route = { pathname: '/' };
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => navigate,
+  useRouterState: ({ select }: { select: (state: { location: { pathname: string } }) => unknown }) =>
+    select({ location: route }),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -59,6 +64,7 @@ afterEach(() => {
   root = null;
   host = null;
   navigate.mockClear();
+  route.pathname = '/';
 });
 
 function contextWith(overrides: Partial<RailAccountContext> = {}): RailAccountContext {
@@ -292,6 +298,23 @@ describe('the rail avatar in local chat', () => {
     ]);
     act(() => byTestId('local-chat-signin-btn')?.click());
     expect(onSignIn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the Settings row on the Settings route', () => {
+  it.each([
+    [
+      'signed in',
+      'account-settings-btn',
+      <SignedInRailAccount key="s" state={signedIn} update={controllerIn('idle')} context={contextWith()} />,
+    ],
+    ['local', 'local-chat-settings-btn', <LocalRailAccount key="l" context={contextWith()} onSignIn={vi.fn()} />],
+  ])('does not navigate when %s', (_name, id, node) => {
+    route.pathname = '/settings';
+    mount(node);
+    open();
+    act(() => byTestId(id)?.click());
+    expect(navigate).not.toHaveBeenCalled();
   });
 });
 

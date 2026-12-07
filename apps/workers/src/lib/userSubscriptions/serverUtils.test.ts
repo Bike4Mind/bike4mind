@@ -1022,4 +1022,32 @@ describe('handleOrganizationSubscriptionInvoice - configured credits per seat', 
       expect.anything()
     );
   });
+
+  it('caps renewal credits on an invoice a 100%-off coupon comped, and exempts a paid one', async () => {
+    const metadata = {
+      userId: 'u1',
+      stage: 'test',
+      ownerType: SubscriptionOwnerType.Organization,
+      organizationId: 'org_team',
+    } as unknown as Parameters<typeof handleOrganizationSubscriptionInvoice>[2];
+    const comped = {
+      ...buildInvoice(),
+      billing_reason: 'subscription_cycle',
+      total: 0,
+      total_discount_amounts: [{ amount: 9600, discount: 'di_comp' }],
+    } as unknown as Stripe.Invoice;
+
+    await handleOrganizationSubscriptionInvoice(comped, buildSubscription(), metadata, logger);
+    expect(vi.mocked(creditService.addCredits).mock.calls.at(-1)?.[1]).toMatchObject({ balanceCap: 'enforce' });
+
+    vi.mocked(getTeamPlanSettings).mockResolvedValueOnce({ minSeats: 4, maxSeats: 100, creditsPerSeat: 1234 });
+    const paid = {
+      ...buildInvoice(),
+      id: 'in_paid',
+      billing_reason: 'subscription_cycle',
+      total: 9600,
+    } as Stripe.Invoice;
+    await handleOrganizationSubscriptionInvoice(paid, buildSubscription(), metadata, logger);
+    expect(vi.mocked(creditService.addCredits).mock.calls.at(-1)?.[1]).toMatchObject({ balanceCap: 'exempt' });
+  });
 });

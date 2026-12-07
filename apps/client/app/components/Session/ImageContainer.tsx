@@ -30,6 +30,7 @@ import ImageMaskerFlux from './ImageMaskerFlux';
 import { ImageModerationPlaceholder } from './ImageModerationPlaceholder';
 import { EditMaskRejectedError, uploadEditMask } from './uploadEditMask';
 import { SendMessageOptions } from '@client/app/utils/llm';
+import { useSessionExportActionsDisabled } from './SessionExportActionsContext';
 import { useSessionReadOnly } from './SessionReadOnlyContext';
 import { useStudioFeature } from '@client/app/components/Studio/useStudioFeature';
 import { useOpenStudioImageEdit } from '@client/app/components/ImageStudio/useOpenStudioImageEdit';
@@ -120,6 +121,7 @@ const ImageContainer: FC<ImageContainerProps> = ({
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   // Read-only hides Edit: the masker uploads a mask file before the (no-op) send.
   const readOnly = useSessionReadOnly();
+  const exportActionsDisabled = useSessionExportActionsDisabled();
 
   useEffect(() => {
     setCurrentIndex(index);
@@ -364,19 +366,21 @@ const ImageContainer: FC<ImageContainerProps> = ({
   // Prepare image action buttons
   const imageActions = (
     <>
-      <Tooltip title="Save Image">
-        <IconButton
-          onClick={handleSaveImage}
-          disabled={saving}
-          size="sm"
-          variant="outlined"
-          color="neutral"
-          sx={{ borderRadius: '50%' }}
-          data-testid="image-save-btn"
-        >
-          {saving ? <CircularProgress size="sm" /> : <SaveIcon sx={{ fontSize: 18 }} />}
-        </IconButton>
-      </Tooltip>
+      {!exportActionsDisabled && (
+        <Tooltip title="Save Image">
+          <IconButton
+            onClick={handleSaveImage}
+            disabled={saving}
+            size="sm"
+            variant="outlined"
+            color="neutral"
+            sx={{ borderRadius: '50%' }}
+            data-testid="image-save-btn"
+          >
+            {saving ? <CircularProgress size="sm" /> : <SaveIcon sx={{ fontSize: 18 }} />}
+          </IconButton>
+        </Tooltip>
+      )}
       <Tooltip title="Copy Image">
         <IconButton
           onClick={handleCopyImage}

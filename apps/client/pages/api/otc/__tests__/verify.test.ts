@@ -19,6 +19,18 @@ import {
 import { signupCreditsForEmail } from '@bike4mind/server-utils/lib/entitlements/registry';
 import { secretUserFields, expectSelfUserStripped } from '@server/auth/__tests__/sessionUserSecrets';
 
+const mockConsumeLanding = vi.hoisted(() => vi.fn(async (_id: string): Promise<string | null> => null));
+const { mockResolveSecondFactor } = vi.hoisted(() => ({ mockResolveSecondFactor: vi.fn() }));
+vi.mock('@server/auth/signInSecondFactor', async importOriginal => {
+  const actual = await importOriginal<typeof import('@server/auth/signInSecondFactor')>();
+  mockResolveSecondFactor.mockImplementation(actual.resolveSecondFactor);
+  return {
+    ...actual,
+    resolveSecondFactor: (...a: Parameters<typeof actual.resolveSecondFactor>) => mockResolveSecondFactor(...a),
+  };
+});
+vi.mock('@server/auth/firstLandingPath', () => ({ consumeFirstLandingPath: mockConsumeLanding }));
+
 const { refreshSignupRiskScore } = vi.hoisted(() => ({ refreshSignupRiskScore: vi.fn(async () => undefined) }));
 vi.mock('@server/auth/signupRiskScore', () => ({ refreshSignupRiskScore }));
 const mockOrganizationEnrollment = vi.hoisted(() =>
@@ -157,6 +169,27 @@ const mockTryAdd = vi.fn(async (_key: string, _amount: number, _limit: number, _
   count: 0,
   expiresAt: new Date(Date.now() + 60_000),
 }));
+vi.mock('@bike4mind/services/authSessionService', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    issueSession: root.authSessionService.issueSession,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CreditLotModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    creditLotRepository: root.creditLotRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    creditTransactionRepository: root.creditTransactionRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   cacheRepository: {
     tryIncrementWithinLimitFixedWindow: (...a: any[]) => mockTryIncrement(...a),
@@ -253,6 +286,11 @@ vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
 const mockVerifyPendingOTC = vi.fn();
 const mockRegisterViaOTC = vi.fn();
 const mockAddCredits = vi.fn();
+/** A credit write that lands in full, answering as addCreditsWithLedgerRow does. */
+const landed =
+  (creditHolder: Record<string, unknown> = {}) =>
+  async ({ credits }: { credits: number }) => ({ creditHolder, creditsAdded: credits });
+
 const mockApplyPartnerRuleMembership = vi.fn();
 vi.mock('@bike4mind/services', () => ({
   userService: {
@@ -262,7 +300,7 @@ vi.mock('@bike4mind/services', () => ({
     releasePendingFreeCredits: (...a: unknown[]) => mockReleasePending(...a),
     refundBudgetOnFailure: <T>(fn: () => Promise<T>) => fn(),
   },
-  creditService: { addCredits: (...a: any[]) => mockAddCredits(...a) },
+  creditService: { addCreditsWithLedgerRow: (...a: any[]) => mockAddCredits(...a) },
   organizationService: { applyPartnerRuleMembership: (...a: unknown[]) => mockApplyPartnerRuleMembership(...a) },
   mfaService: { userHasMFAConfigured: () => false },
   authSessionService: {
@@ -597,7 +635,7 @@ describe('/api/otc/verify — domain-grant signup credits (Register now flow)', 
     mockVerifyPendingOTC.mockResolvedValue(true);
     mockFindByEmail.mockResolvedValue(null); // new user -> registration branch
     mockRegisterViaOTC.mockResolvedValue({ id: 'user-1', tokenVersion: 0, currentCredits: 1000 });
-    mockAddCredits.mockResolvedValue({ currentCredits: 1000 + EXPECTED_DOMAIN_CREDITS });
+    mockAddCredits.mockImplementation(landed({ currentCredits: 1000 + EXPECTED_DOMAIN_CREDITS }));
     mockPartnerGrant.mockResolvedValue({ matched: false, entitlements: new Set(), signupCredits: 0, tags: [] });
   });
 
@@ -625,6 +663,7 @@ describe('/api/otc/verify — domain-grant signup credits (Register now flow)', 
     await handler(req, res);
     expect(res._getJSONData()).toEqual({ mfaSetupRequired: true, userId: 'user-1', accessToken: 'signed-token' });
     expect(authSessionService.issueSession).not.toHaveBeenCalled();
+    expect(mockConsumeLanding).not.toHaveBeenCalled();
     expect(res.getHeader('Set-Cookie')).toBeUndefined();
     expect(mockJwtSign).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: 'user-1', mfaPending: true, signInStrategy: 'otc', signInVia: 'otc-registration' }),
@@ -632,6 +671,14 @@ describe('/api/otc/verify — domain-grant signup credits (Register now flow)', 
       { algorithm: 'HS256', expiresIn: '10m' }
     );
     expect(mockEmitFunnelEvent).toHaveBeenCalledWith(expect.objectContaining({ event: 'signup_completed' }));
+  });
+
+  it('carries the new account landing on the registration user and consumes it with the session', async () => {
+    mockConsumeLanding.mockResolvedValueOnce('/some/route');
+    const { req, res } = makeReqRes(NON_DOMAIN_EMAIL);
+    await handler(req, res);
+    expect(mockConsumeLanding).toHaveBeenCalledWith('user-1');
+    expect(res._getJSONData().user.firstLandingPath).toBe('/some/route');
   });
 
   it('keeps ordinary registration sessions when the organization enrollment resolver permits them', async () => {
@@ -1337,7 +1384,7 @@ describe('/api/otc/verify - existing user verification and pending free credits'
     mockVerifyPendingOTC.mockResolvedValue(true);
     mockUserUpdate.mockResolvedValue(undefined);
     mockPartnerGrant.mockResolvedValue({ matched: false, entitlements: new Set(), signupCredits: 0, tags: [] });
-    mockAddCredits.mockResolvedValue({ currentCredits: 15_000 });
+    mockAddCredits.mockImplementation(landed({ currentCredits: 15_000 }));
     mockApplyPartnerRuleMembership.mockResolvedValue({ added: true, reason: 'added' });
   });
 
@@ -1365,6 +1412,51 @@ describe('/api/otc/verify - existing user verification and pending free credits'
     expect(authSessionService.issueSession).toHaveBeenCalledTimes(1);
     // Both attempts present the token's own nonce, so the store's rotation is what refuses the replay.
     expect(mockValidateNonce).toHaveBeenNthCalledWith(2, NON_DOMAIN_EMAIL, 'jti-1', expect.any(String));
+  });
+
+  it('returns the one-time landing on the login body and consumes it for that user only', async () => {
+    mockFindByEmail.mockResolvedValue(pendingUser({ emailVerified: true, tags: ['Customer'] }));
+    mockConsumeLanding.mockResolvedValueOnce('/some/route');
+
+    const { req, res } = makeReqRes(NON_DOMAIN_EMAIL);
+    await handler(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData().firstLandingPath).toBe('/some/route');
+    expect(mockConsumeLanding).toHaveBeenCalledWith('u-existing');
+  });
+
+  it.each([
+    ['challenge', { kind: 'challenge', mfaToken: 'pending-tok', passkeyAvailable: false }, { mfaRequired: true }],
+    ['enroll', { kind: 'enroll', mfaToken: 'pending-tok' }, { mfaSetupRequired: true }],
+  ])('leaves the landing for the full session when the existing user hits an MFA %s', async (_n, outcome, body) => {
+    mockFindByEmail.mockResolvedValue(pendingUser({ emailVerified: true, tags: ['Customer'] }));
+    mockResolveSecondFactor.mockResolvedValueOnce(outcome as never);
+
+    const { req, res } = makeReqRes(NON_DOMAIN_EMAIL);
+    await handler(req, res);
+
+    expect(res._getJSONData()).toMatchObject(body);
+    expect(res._getJSONData().firstLandingPath).toBeUndefined();
+    expect(mockConsumeLanding).not.toHaveBeenCalled();
+  });
+
+  it('returns a null landing when none was stamped', async () => {
+    mockFindByEmail.mockResolvedValue(pendingUser({ emailVerified: true, tags: ['Customer'] }));
+
+    const { req, res } = makeReqRes(NON_DOMAIN_EMAIL);
+    await handler(req, res);
+
+    expect(res._getJSONData().firstLandingPath).toBeNull();
+  });
+
+  it('does not consume the landing when the sign-in is refused before a session', async () => {
+    mockFindByEmail.mockResolvedValue(pendingUser({ emailVerified: true, tags: ['Customer'], disputePending: true }));
+
+    const { req, res } = makeReqRes(NON_DOMAIN_EMAIL);
+    await handler(req, res);
+
+    expect(mockConsumeLanding).not.toHaveBeenCalled();
   });
 
   it('refuses a payment-hold account with the hold notice instead of issuing a session', async () => {
@@ -2377,7 +2469,7 @@ describe('/api/otc/verify - role admin permissions on the session response', () 
   it('returns no role permissions, without a lookup, in the new-account registration response', async () => {
     mockFindByEmail.mockResolvedValue(null);
     mockRegisterViaOTC.mockResolvedValue({ id: 'user-1', tokenVersion: 0, currentCredits: 1000 });
-    mockAddCredits.mockResolvedValue({ currentCredits: 1000 });
+    mockAddCredits.mockImplementation(landed({ currentCredits: 1000 }));
 
     const body = await login();
 

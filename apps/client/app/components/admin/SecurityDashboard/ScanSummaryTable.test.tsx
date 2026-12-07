@@ -187,7 +187,7 @@ describe('ScanSummaryTable', () => {
     expect(screen.queryByTestId('security-scans-summary-cloud-next')).not.toBeInTheDocument();
 
     expect(screen.getByTestId('security-scans-summary-prowler-findings')).toHaveTextContent(/^None$/);
-    expect(screen.queryByTestId('security-scans-summary-prowler-next')).not.toBeInTheDocument();
+    expect(screen.getByTestId('security-scans-summary-prowler-next')).toHaveTextContent('Scheduled in 7 days');
 
     expect(screen.getByTestId('security-scans-summary-active-defense-findings')).toHaveTextContent(/^1 P1$/);
   });
@@ -302,7 +302,7 @@ describe('ScanSummaryTable', () => {
     for (const id of ['web', 'cloud']) {
       expect(screen.getByTestId(`security-scans-summary-${id}-next`)).toHaveTextContent('Schedule unavailable');
     }
-    expect(screen.queryByTestId('security-scans-summary-prowler-next')).not.toBeInTheDocument();
+    expect(screen.getByTestId('security-scans-summary-prowler-next')).toHaveTextContent('Scheduled in 7 days');
   });
 
   it('skeletons the web and cloud next run, and hides the updating bar, until the schedules arrive', () => {
@@ -435,25 +435,37 @@ describe('ScanSummaryTable', () => {
       }
     });
 
-    it.each([
-      ['web', 'Start the website scan on GitHub', 'website-owasp-zap.yml'],
-      ['prowler', 'Start the Prowler scan on GitHub', 'prowler-only.yml'],
-    ] as const)('links the %s scan to the workflow page it starts from, in a new tab', (id, name, workflow) => {
+    it('links the website scan to the workflow page it starts from, in a new tab', () => {
       const onSelect = renderTable();
-      const link = runLink(id);
+      const link = runLink('web');
       expect(link.tagName).toBe('A');
       expect(link).toHaveTextContent('Start on GitHub');
-      expect(link).toHaveAccessibleName(`${name} (opens in a new tab)`);
-      expect(link).toHaveAttribute('href', `https://github.com/Bike4Mind/bike4mind/actions/workflows/${workflow}`);
+      expect(link).toHaveAccessibleName('Start the website scan on GitHub (opens in a new tab)');
+      expect(link).toHaveAttribute(
+        'href',
+        'https://github.com/Bike4Mind/bike4mind/actions/workflows/website-owasp-zap.yml'
+      );
       expect(link).toHaveAttribute('target', '_blank');
       expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-      expect(screen.queryByTestId(`security-scans-summary-${id}-run-btn`)).not.toBeInTheDocument();
+      expect(screen.queryByTestId('security-scans-summary-web-run-btn')).not.toBeInTheDocument();
 
       fireEvent.click(link);
       expect(onSelect).not.toHaveBeenCalled();
     });
 
-    it('keeps the workflow links open to an admin without settings:manage and during a cooldown', () => {
+    it('shows the Prowler scan as running weekly, with no button and no link', () => {
+      renderTable();
+      expect(screen.getByTestId('security-scans-summary-prowler-run-schedule')).toHaveTextContent(/^Runs weekly$/);
+      expect(screen.getByTestId('security-scans-summary-prowler-next')).toHaveAttribute(
+        'datetime',
+        '2026-11-09T03:43:00.000Z'
+      );
+      expect(screen.queryByTestId('security-scans-summary-prowler-run-link')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('security-scans-summary-prowler-run-btn')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('security-scans-summary-prowler-run-cooldown')).not.toBeInTheDocument();
+    });
+
+    it('keeps the workflow link open to an admin without settings:manage and during a cooldown', () => {
       mocks.currentUser = { isAdmin: false, adminPermissions: ['support:read'] };
       const recent = { ...overview.checks[0], lastCheckedAt: '2026-11-02T11:00:00.000Z' };
       mocks.overview.mockReturnValue({
@@ -462,10 +474,8 @@ describe('ScanSummaryTable', () => {
         refetch: vi.fn(),
       });
       renderTable();
-      for (const id of ['web', 'prowler']) {
-        expect(runLink(id)).not.toHaveAttribute('aria-disabled', 'true');
-        expect(screen.queryByTestId(`security-scans-summary-${id}-run-cooldown`)).not.toBeInTheDocument();
-      }
+      expect(runLink('web')).not.toHaveAttribute('aria-disabled', 'true');
+      expect(screen.queryByTestId('security-scans-summary-web-run-cooldown')).not.toBeInTheDocument();
     });
 
     it.each([

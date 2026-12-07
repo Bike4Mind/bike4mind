@@ -2094,7 +2094,12 @@ describe('auto-fix attempts setting', () => {
 
 describe('PR automation defaults', () => {
   const SESSION = 'session-1';
-  const ALL_ON: PrAutomationDefaults = { autoFix: true, autoMerge: true, autoArchive: true };
+  const ALL_ON: PrAutomationDefaults = { ...DEFAULT_PR_AUTOMATIONS, autoFix: true, autoMerge: true, autoArchive: true };
+  const REVIEW_ON: PrAutomationDefaults = {
+    ...DEFAULT_PR_AUTOMATIONS,
+    reviewAutoReview: true,
+    reviewAutoArchive: true,
+  };
 
   function setup(defaults: PrAutomationDefaults | (() => PrAutomationDefaults), initial = snapshot()) {
     const read = typeof defaults === 'function' ? defaults : () => defaults;
@@ -2219,6 +2224,32 @@ describe('PR automation defaults', () => {
     monitor.dispose();
   });
 
+  it("turns the review defaults on for someone else's PR bound from a review", async () => {
+    const theirs = snapshot({ author: 'octo-author', viewer: 'octo-dev' });
+    const { store, monitor } = setup({ ...ALL_ON, ...REVIEW_ON }, theirs);
+    monitor.observeToolEnd(SESSION, {
+      id: 'c1',
+      name: 'bash_execute',
+      input: { command: `gh pr review ${REF.url} --request-changes -b "see notes"` },
+      status: 'done',
+      preview: `$ gh pr review\n\n[exit 0]`,
+    });
+    await monitor.idle();
+    const binding = await store.get(SESSION);
+    expect(binding).toMatchObject({ role: 'reviewer', autoReview: true, autoReviewAttempts: 0, autoArchive: true });
+    expect([binding?.autoFix, binding?.autoMerge]).toEqual([undefined, undefined]);
+    monitor.dispose();
+  });
+
+  it('turns no review default on for your own PR', async () => {
+    const { store, monitor, detect } = setup(REVIEW_ON);
+    detect();
+    await monitor.idle();
+    const binding = await store.get(SESSION);
+    expect([binding?.autoReview, binding?.autoArchive]).toEqual([undefined, undefined]);
+    monitor.dispose();
+  });
+
   it('leaves a PR bound before the defaults changed as it was', async () => {
     let defaults = DEFAULT_PR_AUTOMATIONS;
     const { store, monitor, detect } = setup(() => defaults);
@@ -2256,12 +2287,18 @@ describe('PR automation defaults', () => {
     it('saves one default and keeps the others', async () => {
       const { file, call } = await ipcSetup();
       await call(IPC_CHANNELS.prSetAutomationDefault, 'autoFix', true);
-      expect(await call(IPC_CHANNELS.prSetAutomationDefault, 'autoArchive', true)).toEqual({
-        autoFix: true,
-        autoMerge: false,
-        autoArchive: true,
+      const saved = { ...DEFAULT_PR_AUTOMATIONS, autoFix: true, autoArchive: true };
+      expect(await call(IPC_CHANNELS.prSetAutomationDefault, 'autoArchive', true)).toEqual(saved);
+      expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(saved);
+    });
+
+    it('saves a review default', async () => {
+      const { call } = await ipcSetup();
+      expect(await call(IPC_CHANNELS.prSetAutomationDefault, 'reviewAutoReview', true)).toEqual({
+        ...DEFAULT_PR_AUTOMATIONS,
+        reviewAutoReview: true,
       });
-      expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ autoFix: true, autoMerge: false, autoArchive: true });
+      await expect(call(IPC_CHANNELS.prSetAutomationDefault, 'autoReview', true)).rejects.toThrow('Unknown option.');
     });
 
     it('keeps both of two toggles sent at once', async () => {
@@ -2271,9 +2308,9 @@ describe('PR automation defaults', () => {
         call(IPC_CHANNELS.prSetAutomationDefault, 'autoMerge', true),
       ]);
       expect(await call(IPC_CHANNELS.prGetAutomationDefaults)).toEqual({
+        ...DEFAULT_PR_AUTOMATIONS,
         autoFix: true,
         autoMerge: true,
-        autoArchive: false,
       });
     });
 
@@ -2289,11 +2326,11 @@ describe('PR automation defaults', () => {
     });
 
     it('reads a stored value back after a restart', async () => {
-      const { call } = await ipcSetup('{"autoArchive":true}');
+      const { call } = await ipcSetup('{"autoArchive":true,"reviewAutoReview":true}');
       expect(await call(IPC_CHANNELS.prGetAutomationDefaults)).toEqual({
-        autoFix: false,
-        autoMerge: false,
+        ...DEFAULT_PR_AUTOMATIONS,
         autoArchive: true,
+        reviewAutoReview: true,
       });
     });
   });

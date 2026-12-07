@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthState } from '@shared/auth';
 import { initialUpdateState, reduceUpdate, type UpdateState } from '@shared/update';
+import { ambientGlow } from '../ambientGlow';
 import { REPLY_STATS } from './replyStats';
 import { SettingsScreen } from './SettingsPanel';
 import { PAGE_ENTRIES, SETTINGS_SECTIONS, type SettingsSection } from './settingsNavigation';
@@ -141,6 +142,13 @@ describe('the Settings screen', () => {
     expect(agents).toContain('data-testid="settings-worktree-default-switch"');
     expect(agents).toContain('data-testid="settings-autofix-attempts-select"');
     expect(agents).toContain('data-testid="settings-pr-default-automerge-switch"');
+  });
+
+  // A static render only sees the preference store's initial state; the switch turning the glow off
+  // is pinned in ChatShell.blankChat.test.tsx, which renders in a DOM.
+  it('offers the ambient glow switch beside appearance, and paints the glow behind the page', () => {
+    expect(html).toContain('data-testid="settings-ambient-glow-switch"');
+    expect(html).toContain(ambientGlow('60%'));
   });
 
   it('offers appearance as a three-way choice, and the suggestion switch', () => {

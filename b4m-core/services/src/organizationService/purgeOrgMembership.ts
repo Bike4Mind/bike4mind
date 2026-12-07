@@ -4,7 +4,7 @@ import {
   type LakeAccessLapseTrigger,
   type LapseDepartedMemberLakeAccessAdapters,
   type LapsingOrganization,
-} from '../dataLakeService';
+} from '../dataLakeService/lapseDepartedMemberLakeAccess';
 
 export interface PurgeOrgMembershipAdapters extends LapseDepartedMemberLakeAccessAdapters {
   db: LapseDepartedMemberLakeAccessAdapters['db'] & {

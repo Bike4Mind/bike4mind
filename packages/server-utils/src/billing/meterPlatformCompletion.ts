@@ -15,6 +15,7 @@ import {
   type IMessage,
   type IUserDocument,
   type ModelInfo,
+  type UsageEventOperation,
   type ApiKeyBillingOwnerType,
   type ApiKeyCompletionSource,
   type ReadOrgModelPolicy,
@@ -215,6 +216,8 @@ export async function settleCompletion(
     sessionId?: string;
     feature?: 'completion_api' | 'embedding';
     apiKeyId?: string;
+    /** Names the background job on the usage receipt; metadata only. */
+    operation?: UsageEventOperation;
   }
 ): Promise<number> {
   const apiKeyId = charge.apiKeyId ?? req.apiKeyInfo?.keyId;
@@ -255,6 +258,7 @@ export async function settleCompletion(
       status: 'ok',
       source,
       apiKeyId,
+      ...(charge.operation ? { requestMeta: { operation: charge.operation } } : {}),
     })
     .catch(err => req.logger.warn('[meterPlatformCompletion] usage event failed', err));
   await recordShadowTokenUsage(
@@ -277,6 +281,8 @@ type CompletionMeterOptions = {
    * never the billing owner.
    */
   apiKeyId?: string;
+  /** Labels the usage event of each settled call; metadata only, never read by billing. */
+  operation?: UsageEventOperation;
   /** Org policy snapshot the caller already loaded; skips the meter's own org lookup. Explicit null is unrestricted. */
   orgModelPolicy?: ReadOrgModelPolicy;
   /**
@@ -340,6 +346,7 @@ export function createRequestCompletionMeter(
           cacheCreationInputTokens: usage.cacheCreationInputTokens,
           sessionId: opts.sessionId,
           apiKeyId: opts.apiKeyId,
+          operation: opts.operation,
         }),
     };
   };
