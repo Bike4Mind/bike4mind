@@ -8,6 +8,7 @@ import {
   type IGrantPackageRepository,
   type ISubscriberRepository,
   RegInviteSource,
+  sanitizeLandingPath,
 } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import type { ResolvedRegistrationInvite } from './registrationInvite';
@@ -40,6 +41,8 @@ export interface ResolvedInviteGrant {
   pendingCreditGrant: number | null;
   /** True when the account is created tagged so the pending grant is released once its email is proven. */
   pendingFreeCredits: boolean;
+  /** One-time first landing for the account: the invite's own path, else the package's; null when neither is valid. */
+  landingPath: string | null;
 }
 
 const refused = (refusal: string): ResolvedInviteGrant => ({
@@ -54,6 +57,7 @@ const refused = (refusal: string): ResolvedInviteGrant => ({
   takesDefaultGrant: false,
   pendingCreditGrant: null,
   pendingFreeCredits: false,
+  landingPath: null,
 });
 
 /**
@@ -161,5 +165,6 @@ export async function resolveInviteGrant(
     // Stored even at 0 so a package grant is never mistaken for the default open-registration one.
     pendingCreditGrant: packageGrantsCredits ? freeCredits : freeCredits > 0 && !takesDefaultGrant ? freeCredits : null,
     pendingFreeCredits: freeCredits > 0 || takesDefaultGrant,
+    landingPath: sanitizeLandingPath(invite.landingPath) ?? sanitizeLandingPath(grantPackage?.landingPath),
   };
 }

@@ -106,6 +106,7 @@ const handler = adminApi({
             dailyCap: pkg.dailyCap,
             active: pkg.active,
             expiresAt: pkg.expiresAt ?? null,
+            landingPath: pkg.landingPath ?? null,
             reasonRequired,
           },
         });

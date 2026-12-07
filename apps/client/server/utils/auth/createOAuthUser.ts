@@ -102,6 +102,7 @@ export async function createUniqueOAuthUser(params: {
     grantPackageId: string | null;
     takesDefaultGrant: boolean;
     pendingFreeCredits: boolean;
+    landingPath: string | null;
   };
   /** The active OAuth client this signup's authorize flow named (resolveSignupClientId). */
   signupClientId?: string | null;
@@ -138,6 +139,7 @@ export async function createUniqueOAuthUser(params: {
       ? {
           pendingCreditGrant: inviteGrant.pendingCreditGrant,
           ...(inviteGrant.grantPackageId ? { grantPackageId: inviteGrant.grantPackageId } : {}),
+          ...(inviteGrant.landingPath ? { firstLandingPath: inviteGrant.landingPath } : {}),
           ...(inviteGrant.storageLimitOverride === null
             ? {}
             : {

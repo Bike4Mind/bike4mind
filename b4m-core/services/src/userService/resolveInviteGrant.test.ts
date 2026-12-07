@@ -88,6 +88,41 @@ describe('resolveInviteGrant', () => {
     expect(grant.pendingCreditGrant).toBe(250);
   });
 
+  it('returns the invite landing over the package landing, and the package landing alone otherwise', async () => {
+    findById.mockResolvedValue(pkg({ landingPath: '/from/package' }));
+
+    const both = await resolveInviteGrant(
+      resolved({ grantPackageId: 'pkg-1', landingPath: '/from/invite' }),
+      'CODE',
+      'ivy@example.com',
+      adapters()
+    );
+    const packageOnly = await resolveInviteGrant(
+      resolved({ grantPackageId: 'pkg-1' }),
+      'CODE',
+      'ivy@example.com',
+      adapters()
+    );
+    const neither = await resolveInviteGrant(resolved(), 'CODE', 'ivy@example.com', adapters());
+
+    expect(both.landingPath).toBe('/from/invite');
+    expect(packageOnly.landingPath).toBe('/from/package');
+    expect(neither.landingPath).toBeNull();
+  });
+
+  it('drops a stored landing that fails validation and falls through to the next source', async () => {
+    findById.mockResolvedValue(pkg({ landingPath: '/from/package' }));
+
+    const grant = await resolveInviteGrant(
+      resolved({ grantPackageId: 'pkg-1', landingPath: '//evil.example' }),
+      'CODE',
+      'ivy@example.com',
+      adapters()
+    );
+
+    expect(grant.landingPath).toBe('/from/package');
+  });
+
   it('lets a subscriber amount win over the invite amount', async () => {
     findByEmail.mockResolvedValue({ inviteCode: 'CODE', startingCredits: 400 });
 

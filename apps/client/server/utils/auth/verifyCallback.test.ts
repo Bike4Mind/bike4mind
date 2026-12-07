@@ -2164,6 +2164,50 @@ describe('OAuth signup with an email-bound invite carried through state', () => 
     redeemed();
   });
 
+  it('stamps the package landing on the new account', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockResolvedValue(pkg({ landingPath: '/pkg/route' }));
+
+    await runSelfServe();
+
+    expect(created()).toMatchObject({ firstLandingPath: '/pkg/route' });
+  });
+
+  it('lets the invite landing win over the package landing', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1', landingPath: '/invite/route' }));
+    mockFindPackage.mockResolvedValue(pkg({ landingPath: '/pkg/route' }));
+
+    await runSelfServe();
+
+    expect(created()).toMatchObject({ firstLandingPath: '/invite/route' });
+  });
+
+  it('drops a package-only landing with the package on a cap refusal', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockResolvedValue(pkg({ landingPath: '/pkg/route' }));
+    mockReserveRedemption.mockResolvedValue({ outcome: 'refused', reason: 'daily_cap' });
+
+    const { user } = await runSelfServe();
+
+    const [, update] = mockUpdateOne.mock.calls[0];
+    expect(update.$set).not.toHaveProperty('firstLandingPath');
+    expect(update.$unset).toMatchObject({ firstLandingPath: 1 });
+    expect(user.firstLandingPath).toBeUndefined();
+  });
+
+  it('keeps the invite own landing on a cap refusal', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1', landingPath: '/invite/route' }));
+    mockFindPackage.mockResolvedValue(pkg({ landingPath: '/pkg/route' }));
+    mockReserveRedemption.mockResolvedValue({ outcome: 'refused', reason: 'daily_cap' });
+
+    const { user } = await runSelfServe();
+
+    const [, update] = mockUpdateOne.mock.calls[0];
+    expect(update.$set).toMatchObject({ firstLandingPath: '/invite/route' });
+    expect(update.$unset).not.toHaveProperty('firstLandingPath');
+    expect(user.firstLandingPath).toBe('/invite/route');
+  });
+
   it('keeps invite tags but drops the package tags on a cap refusal', async () => {
     mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1', tags: ['cohort-a'] }));
     mockFindPackage.mockResolvedValue(pkg());
