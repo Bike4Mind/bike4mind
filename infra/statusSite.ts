@@ -72,6 +72,8 @@ function createStatusSite(url: string, bucket: string, region: string) {
   // and the data behavior forwards only object paths under the prefix, so it cannot return a listing.
   new aws.s3.BucketPolicy('StatusSiteDataRead', {
     bucket,
+    // The snapshot bucket can live outside the stack's own region.
+    region,
     policy: aws.iam.getPolicyDocumentOutput({
       statements: [
         {
