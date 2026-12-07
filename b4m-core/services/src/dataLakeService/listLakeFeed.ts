@@ -172,7 +172,7 @@ export async function listLakeFeed(
       const newest = latest.get(row.fabFileId);
       if (newest && !sameKey(newest, row.key)) continue;
       const file = fileById.get(row.fabFileId);
-      if (!file || file.deletedAt || !satisfiesMembershipScope(scope, file)) continue;
+      if (!file || file.deletedAt || file.archivedAt || !satisfiesMembershipScope(scope, file)) continue;
       kept.push({ kind: 'file', key: row.key, file });
     }
     return kept;

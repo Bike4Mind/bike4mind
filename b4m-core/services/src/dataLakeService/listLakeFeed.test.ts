@@ -108,7 +108,10 @@ const adapters = (): ListLakeFeedAdapters => ({
   },
 });
 
-const file = (id: string, opts: { member?: boolean; deleted?: boolean; createdAt?: Date } = {}) => {
+const file = (
+  id: string,
+  opts: { member?: boolean; deleted?: boolean; archived?: boolean; createdAt?: Date } = {}
+) => {
   world.files.set(id, {
     id,
     userId: 'alice',
@@ -117,6 +120,7 @@ const file = (id: string, opts: { member?: boolean; deleted?: boolean; createdAt
     tags: opts.member === false ? [] : [{ name: TAG, strength: 1 }],
     createdAt: opts.createdAt ?? at(0),
     ...(opts.deleted ? { deletedAt: at(0) } : {}),
+    ...(opts.archived ? { archivedAt: at(0) } : {}),
   } as unknown as IFabFileDocument);
 };
 const untag = (id: string) => {
@@ -288,6 +292,37 @@ describe('listLakeFeed - ordering and paging', () => {
     expect(first.items).toEqual([]);
     expect(first.hasMore).toBe(true);
     expect(first.nextCursor).toBeDefined();
+
+    const seen = (await walk(manager, 2)).flatMap(p => p.items.map(label));
+    expect(seen).toEqual(['keep-b', 'keep-a']);
+  });
+
+  it('leaves out an archived file for every viewer, and lists it again once unarchived', async () => {
+    file('live');
+    file('archived', { archived: true });
+    memberEvent('live', 1);
+    memberEvent('archived', 2);
+
+    expect((await feed(manager)).items.map(label)).toEqual(['live']);
+    expect((await feed(reader)).items.map(label)).toEqual(['live']);
+
+    delete (world.files.get('archived') as { archivedAt?: Date }).archivedAt;
+    expect((await feed(reader)).items.map(label)).toEqual(['archived', 'live']);
+  });
+
+  it('keeps going past a window of archived files, and reaches the older items', async () => {
+    file('keep-a');
+    file('keep-b');
+    memberEvent('keep-a', 1);
+    memberEvent('keep-b', 2);
+    for (let i = 0; i < 40; i++) {
+      file(`archived${i}`, { archived: true });
+      memberEvent(`archived${i}`, 100 + i);
+    }
+
+    const first = await feed(manager, { limit: 2 });
+    expect(first.items).toEqual([]);
+    expect(first.hasMore).toBe(true);
 
     const seen = (await walk(manager, 2)).flatMap(p => p.items.map(label));
     expect(seen).toEqual(['keep-b', 'keep-a']);
