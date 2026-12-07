@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type mongoose from 'mongoose';
 import {
   buildDriverChecks,
@@ -140,5 +140,70 @@ describe('buildDriverChecks', () => {
       serverVersion: 'warn',
       writeConcern: 'warn',
     });
+  });
+});
+
+describe('describeTopology without an elected primary', () => {
+  it('labels hosts as members rather than secondaries', () => {
+    const topology = describeTopology(
+      { setName: 'rs0', hosts: ['a:27017', 'b:27017'] },
+      { loadBalanced: false, seeds: [] }
+    );
+    expect(topology.primary).toBeNull();
+    expect(topology.members.map(member => member.role)).toEqual(['member', 'member']);
+  });
+});
+
+describe('getDatabaseView on a connected connection', () => {
+  const connected = (command: (cmd: Record<string, unknown>) => Promise<Record<string, unknown>>) => {
+    const db = {
+      databaseName: 'app',
+      command,
+      admin: () => ({ command }),
+    };
+    const client = {
+      options: {
+        hosts: ['a.example.mongodb.net:27017'],
+        tls: true,
+        retryWrites: true,
+        retryReads: true,
+        minPoolSize: 0,
+        maxPoolSize: 2,
+        serverSelectionTimeoutMS: 30_000,
+      },
+    };
+    return { readyState: 1, db, getClient: () => client } as unknown as mongoose.Connection;
+  };
+  const healthy = async (cmd: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    if ('hello' in cmd) return { setName: 'rs0', primary: 'a:27017', hosts: ['a:27017'] };
+    if ('buildInfo' in cmd) return { version: '7.0.12' };
+    return { ok: 1 };
+  };
+
+  it('keeps the other sections and hides the error detail when one read fails', async () => {
+    const view = await getDatabaseView(
+      connected(async cmd => {
+        if ('dbStats' in cmd) throw new Error('failed on mongodb://user:pw@host.example.com/app');
+        return healthy(cmd);
+      })
+    );
+    expect(view.size).toEqual({ value: null, error: 'Database size could not be read' });
+    expect(view.ping.value).not.toBeNull();
+    expect(view.topology.value?.kind).toBe('replica_set');
+    expect(view.driver?.serverVersion).toBe('7.0.12');
+    expect(JSON.stringify(view)).not.toContain('pw');
+  });
+
+  it('gives up on a read that never answers', async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = getDatabaseView(connected(cmd => ('hello' in cmd ? new Promise(() => {}) : healthy(cmd))));
+      await vi.advanceTimersByTimeAsync(5_000);
+      const view = await pending;
+      expect(view.topology).toEqual({ value: null, error: 'Topology could not be read' });
+      expect(view.size.value).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -26,6 +26,7 @@ const CHECK_CHIPS: Record<DatabaseDriverCheck['state'], { tone: AdminStatusTone;
 const ROLE_LABELS: Record<DatabaseMember['role'], string> = {
   primary: 'Primary',
   secondary: 'Secondary',
+  member: 'Member',
   passive: 'Passive',
   arbiter: 'Arbiter',
   router: 'Router',

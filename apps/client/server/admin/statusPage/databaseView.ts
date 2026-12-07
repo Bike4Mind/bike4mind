@@ -2,12 +2,14 @@ import mongoose from 'mongoose';
 import { Logger } from '@bike4mind/observability';
 
 const READ_DEADLINE_MS = 5_000;
+// Also bounds the work on the server, which a client-side deadline alone would leave running.
+const COMMAND_MAX_TIME_MS = READ_DEADLINE_MS;
 const PING_SAMPLES = 3;
 const CLOUD_HOST = /\.mongodb(gov)?\.net$/i;
 const PRIVATE_HOST = /^(localhost$|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1\]?$)/i;
 
 export type DatabaseTopologyKind = 'replica_set' | 'sharded' | 'standalone' | 'load_balanced';
-export type DatabaseMemberRole = 'primary' | 'secondary' | 'passive' | 'arbiter' | 'router' | 'standalone';
+export type DatabaseMemberRole = 'primary' | 'secondary' | 'member' | 'passive' | 'arbiter' | 'router' | 'standalone';
 export type DatabaseHosting = 'mongodb_cloud' | 'self_managed';
 export type DriverCheckState = 'pass' | 'warn' | 'fail' | 'info';
 
@@ -118,7 +120,7 @@ export function describeTopology(hello: Hello, options: { loadBalanced: boolean;
       members: [
         ...strings(hello.hosts).map(host => ({
           host,
-          role: (host === primary ? 'primary' : 'secondary') as DatabaseMemberRole,
+          role: (host === primary ? 'primary' : primary ? 'secondary' : 'member') as DatabaseMemberRole,
         })),
         ...strings(hello.passives).map(host => ({ host, role: 'passive' as const })),
         ...strings(hello.arbiters).map(host => ({ host, role: 'arbiter' as const })),
@@ -235,7 +237,7 @@ async function samplePing(db: Db): Promise<DatabasePing> {
 }
 
 async function readSize(db: Db): Promise<DatabaseSize> {
-  const stats = await db.command({ dbStats: 1, scale: 1 });
+  const stats = await db.command({ dbStats: 1, scale: 1, maxTimeMS: COMMAND_MAX_TIME_MS });
   const storageSize = numberOrNull(stats.storageSize);
   const indexSize = numberOrNull(stats.indexSize);
   return {
@@ -310,8 +312,8 @@ export async function getDatabaseView(
   // Ping alone first, so the other reads do not inflate its latency.
   const ping = await settle('Ping', () => samplePing(db));
   const [hello, buildInfo, size] = await Promise.all([
-    settle('Topology', () => db.admin().command({ hello: 1 })),
-    settle('Server version', () => db.admin().command({ buildInfo: 1 })),
+    settle('Topology', () => db.admin().command({ hello: 1, maxTimeMS: COMMAND_MAX_TIME_MS })),
+    settle('Server version', () => db.admin().command({ buildInfo: 1, maxTimeMS: COMMAND_MAX_TIME_MS })),
     settle('Database size', () => readSize(db)),
   ]);
 

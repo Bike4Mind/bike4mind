@@ -206,7 +206,7 @@ export type DatabaseSection<T> = { value: T | null; error?: string };
 
 export type DatabaseMember = {
   host: string;
-  role: 'primary' | 'secondary' | 'passive' | 'arbiter' | 'router' | 'standalone';
+  role: 'primary' | 'secondary' | 'member' | 'passive' | 'arbiter' | 'router' | 'standalone';
 };
 
 export type DatabaseDriverCheck = {
