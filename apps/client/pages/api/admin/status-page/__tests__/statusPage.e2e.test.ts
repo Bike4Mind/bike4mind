@@ -155,6 +155,7 @@ vi.mock('@bike4mind/server-utils/status/environment', () => {
         latestIntegrationHealth: async () => null,
       }),
       publishers: () => h.publishers,
+      breakGlassSource: () => null,
       publishRuntime: async () => ({
         clock: () => new Date(Date.now() + (h.clockNow += h.clockStepMs)),
         publishers: h.publishers,
