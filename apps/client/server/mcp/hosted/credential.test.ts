@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   CREDENTIAL_MESSAGES,
   isKeylessMethod,
@@ -12,7 +12,14 @@ const rpc = (method: string, extra: Record<string, unknown> = { id: 1 }) => ({ j
 const initialize = (name: string) => rpc('initialize', { id: 1, params: { clientInfo: { name, version: '0' } } });
 const refused = KEYLESS_INITIALIZE_REFUSED_CLIENTS as Set<string>;
 
-afterEach(() => refused.clear());
+let shipped: string[];
+beforeEach(() => {
+  shipped = [...refused];
+});
+afterEach(() => {
+  refused.clear();
+  shipped.forEach(n => refused.add(n));
+});
 
 describe('isKeylessMethod', () => {
   it.each(['initialize', 'ping', 'tools/list', 'prompts/list', 'resources/list', 'tools/call'])('takes %s', method => {

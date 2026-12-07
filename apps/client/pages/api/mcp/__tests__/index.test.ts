@@ -18,6 +18,7 @@ const {
   mockRegister,
   innerRoute,
   mockBlockedIP,
+  whatsNewStub,
 } = vi.hoisted(() => ({
   mockValidate: vi.fn(),
   mockFindUser: vi.fn(),
@@ -29,6 +30,8 @@ const {
   mockRegister: vi.fn(),
   innerRoute: vi.fn(),
   mockBlockedIP: vi.fn(),
+  // The real route is public; the keyed charge test makes the stub authenticate so the inner key check is visible.
+  whatsNewStub: { public: false },
 }));
 
 vi.mock('@server/middlewares/checkBlockedIP', () => ({
@@ -104,10 +107,15 @@ vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
   const listWhatsNew = async () => {
     const { baseApi } = await import('@server/middlewares/baseApi');
     return {
-      default: baseApi({ requiredScopes: ['me:read'] as never }).get((req, res) => {
-        innerRoute(req);
-        res.json({ items: [], next_cursor: null });
-      }),
+      default: baseApi(whatsNewStub.public ? { auth: false } : { requiredScopes: ['me:read'] as never }).get(
+        (req, res) => {
+          innerRoute(req);
+          res.json({
+            data: [{ id: 'n1', release_tag: 'v1', published_at: '2026-01-01', headline: 'Hello', summary: 'World' }],
+            next_cursor: null,
+          });
+        }
+      ),
     };
   };
   return { ...actual, OPERATION_HANDLERS: { ...actual.OPERATION_HANDLERS, listWhatsNew } };
@@ -163,7 +171,7 @@ const toolCall = (name: string, args: Record<string, unknown> = {}) => rpc('tool
 
 async function post(
   body: Rpc,
-  { headers = {}, query = {} }: { headers?: Record<string, string>; query?: Record<string, string> } = {}
+  { headers = {}, query = {} }: { headers?: Record<string, string | undefined>; query?: Record<string, string> } = {}
 ) {
   const search = new URLSearchParams(query).toString();
   const { req, res } = createMocks(
@@ -171,16 +179,19 @@ async function post(
       method: 'POST',
       url: `/api/mcp${search ? `?${search}` : ''}`,
       query,
-      headers: {
-        authorization: KEY,
-        host: 'localhost:3000',
-        'x-forwarded-proto': 'https',
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': '2025-06-18',
-        'user-agent': 'claude-code/2.1.0',
-        ...headers,
-      },
+      // An undefined value drops the header, as a client that never sends it.
+      headers: Object.fromEntries(
+        Object.entries({
+          authorization: KEY,
+          host: 'localhost:3000',
+          'x-forwarded-proto': 'https',
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2025-06-18',
+          'user-agent': 'claude-code/2.1.0',
+          ...headers,
+        }).filter(([, v]) => v !== undefined)
+      ),
       body,
     } as never,
     { eventEmitter: EventEmitter }
@@ -320,8 +331,19 @@ describe('credential screen', () => {
 });
 
 describe('keyless', () => {
-  const keyless = (body: Rpc, query: Record<string, string> = {}) =>
-    post(body, { headers: { authorization: '' }, query });
+  const keyless = (body: Rpc, query: Record<string, string> = {}, headers: Record<string, string> = {}) =>
+    post(body, { headers: { authorization: undefined, ...headers }, query });
+  const refused = KEYLESS_INITIALIZE_REFUSED_CLIENTS as Set<string>;
+  let shippedRefused: string[];
+  beforeEach(() => {
+    shippedRefused = [...refused];
+    whatsNewStub.public = true;
+  });
+  afterEach(() => {
+    refused.clear();
+    shippedRefused.forEach(n => refused.add(n));
+    whatsNewStub.public = false;
+  });
   const names = (r: Awaited<ReturnType<typeof post>>) => (r.json.result.tools as { name: string }[]).map(t => t.name);
 
   it('initializes without looking up a key', async () => {
@@ -330,6 +352,9 @@ describe('keyless', () => {
     expect(res.json).toMatchObject({ result: { serverInfo: { name: 'bike4mind' } } });
     expect(mockValidate).not.toHaveBeenCalled();
     expect(mockFindUser).not.toHaveBeenCalled();
+
+    const emptyHeader = await post(initialize('2025-11-25'), { headers: { authorization: '' } });
+    expect(emptyHeader.status).toBe(200);
   }, 60_000);
 
   it('answers ping and accepts an id-less notification', async () => {
@@ -375,6 +400,35 @@ describe('keyless', () => {
     expect(mockLogUsage).not.toHaveBeenCalled();
   }, 60_000);
 
+  const expectNoKeyWork = () => {
+    expect(mockValidate).not.toHaveBeenCalled();
+    expect(mockFindUser).not.toHaveBeenCalled();
+    expect(mockAcquire).not.toHaveBeenCalled();
+    expect(mockCheckRateLimit).not.toHaveBeenCalled();
+    expect(mockLogUsage).not.toHaveBeenCalled();
+  };
+
+  it('runs whats_new without a key through its public route', async () => {
+    const res = await keyless(toolCall('whats_new'));
+    expect(res.status).toBe(200);
+    expect(res.headers['www-authenticate']).toBeUndefined();
+    expect(innerRoute).toHaveBeenCalledTimes(1);
+    expect(res.json.result.isError).toBeFalsy();
+    expect(res.json.result.structuredContent).toMatchObject({
+      result: { notes: [{ id: 'n1', untrusted_title: 'Hello', untrusted_body: 'World' }] },
+    });
+    expectNoKeyWork();
+  }, 60_000);
+
+  it('answers list_public_models without a key with its own needs-a-key text, not a 401', async () => {
+    const res = await keyless(toolCall('list_public_models'));
+    expect(res.status).toBe(200);
+    expect(res.headers['www-authenticate']).toBeUndefined();
+    expect(res.json.result.isError).toBe(true);
+    expect(res.json.result.content[0].text).toContain('Listing models needs a Bike4Mind key with the ai:chat');
+    expectNoKeyWork();
+  }, 60_000);
+
   it.each(['wait_for_job', 'no_such_tool'])(
     'answers %s with HTTP 200 and the key guidance, not a 401',
     async name => {
@@ -391,13 +445,15 @@ describe('keyless', () => {
   );
 
   it('counts every keyless request against a per-IP limit, and returns its 429', async () => {
-    await keyless(rpc('tools/list'));
+    for (const ip of ['8.8.8.8', '9.9.9.9']) {
+      await keyless(rpc('tools/list'), {}, { 'x-forwarded-for': ip });
+      expect(mockHandshakeWindow).toHaveBeenLastCalledWith(
+        `rate-limit:${ip}:POST /api/mcp keyless`,
+        MCP_KEYLESS_REQUESTS_PER_MINUTE,
+        60_000
+      );
+    }
     expect(mockBlockedIP).toHaveBeenCalledWith({ surface: 'app' });
-    expect(mockHandshakeWindow).toHaveBeenCalledWith(
-      expect.stringMatching(/^rate-limit:.+:POST \/api\/mcp keyless$/),
-      MCP_KEYLESS_REQUESTS_PER_MINUTE,
-      60_000
-    );
 
     mockRegister.mockClear();
     mockHandshakeWindow.mockResolvedValue({ success: false, count: 120, expiresAt: new Date(Date.now() + 30_000) });
@@ -426,21 +482,16 @@ describe('keyless', () => {
   }, 60_000);
 
   it('answers a keyless initialize with a 401 for a client listed as refused, and keeps discovery for others', async () => {
-    const refused = KEYLESS_INITIALIZE_REFUSED_CLIENTS as Set<string>;
     refused.add('legacy-client');
-    try {
-      const init = (name: string) =>
-        rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name, version: '0' } });
-      const listed = await keyless(init('Legacy-Client'));
-      expect(listed.status).toBe(401);
-      expect(listed.headers['www-authenticate']).toBe('Bearer');
-      expect(listed.json).toMatchObject({ error: CREDENTIAL_MESSAGES.missing });
+    const init = (name: string) =>
+      rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name, version: '0' } });
+    const listed = await keyless(init('Legacy-Client'));
+    expect(listed.status).toBe(401);
+    expect(listed.headers['www-authenticate']).toBe('Bearer');
+    expect(listed.json).toMatchObject({ error: CREDENTIAL_MESSAGES.missing });
 
-      const other = await keyless(init('claude-code'));
-      expect(other.status).toBe(200);
-    } finally {
-      refused.clear();
-    }
+    const other = await keyless(init('claude-code'));
+    expect(other.status).toBe(200);
   }, 60_000);
 });
 
