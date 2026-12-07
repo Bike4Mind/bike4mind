@@ -2927,6 +2927,12 @@ UserSchema.index(
 // by a .collation() query, and without a matching collated index that $in falls back to a
 // full collection scan.
 UserSchema.index({ username: 1 }, { collation: { locale: 'en', strength: 2 }, name: 'username_ci' });
+// Serves the data subject lookup of accounts holding an address, which queries email_ci with the same
+// collation (packages/server-utils/src/dataSubject/accountSubject.ts). Built by the ensure-user-previous-emails-index migration.
+UserSchema.index(
+  { previousEmails: 1 },
+  { collation: { locale: 'en', strength: 2 }, sparse: true, name: 'user_previousEmails_ci' }
+);
 
 // resetPasswordToken index intentionally removed - password reset flow replaced by OTC email auth
 // Non-unique multikey index for the two-stage OAuth lookup (stage-1 matches by provider identity).

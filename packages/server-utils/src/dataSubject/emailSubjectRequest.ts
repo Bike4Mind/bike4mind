@@ -1,6 +1,6 @@
 import type { AdminErasureCollection } from '@bike4mind/common';
 import { User, mongoose } from '@bike4mind/database';
-import { accountsHoldingEmailsFilter } from './accountSubject';
+import { ACCOUNT_EMAIL_COLLATION, accountsHoldingEmailsFilter } from './accountSubject';
 import { emailOnlyDataSubject, normaliseEmail, type DataSubject } from './dataSubject';
 import { erasureRegistry } from './erasureRegistry';
 import { assertEveryModelClassified } from './subjectMatcher';
@@ -18,6 +18,7 @@ import { SubjectRecordExport, type ExportedRecord } from './subjectRecordExport'
 export async function findAccountsWithEmails(emails: readonly string[]): Promise<string[]> {
   const normalised = [...new Set(emails.map(normaliseEmail))].filter(email => email.length > 0);
   const accounts = await User.find(accountsHoldingEmailsFilter(normalised), { _id: 1 })
+    .collation(ACCOUNT_EMAIL_COLLATION)
     .setOptions({ includeDeleted: true })
     .lean<Array<{ _id: unknown }>>();
   return accounts.map(account => String(account._id));

@@ -1,17 +1,18 @@
 import { User } from '@bike4mind/database';
-import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { accountDataSubject, normaliseEmail, type AccountDataSubject } from './dataSubject';
 
 type AccountEmails = { id: string; email?: string | null; previousEmails?: readonly string[] | null };
 
+/** The collation every `accountsHoldingEmailsFilter` query must run with, so it seeks email_ci and user_previousEmails_ci. */
+export const ACCOUNT_EMAIL_COLLATION = { locale: 'en', strength: 2 } as const;
+
 /**
  * A filter for the accounts holding any of `emails` (normalised), as their current address or a
- * previous one. `email` is stored as written, in any case, so it is matched case-insensitively (an
- * index scan, not a seek); `previousEmails` is stored normalised.
+ * previous one. `email` is stored as written, in any case, hence the case-insensitive collation.
  */
 export function accountsHoldingEmailsFilter(emails: readonly string[]): Record<string, unknown> {
-  const current = emails.map(email => new RegExp(`^\\s*${escapeRegex(email)}\\s*$`, 'i'));
-  return { $or: [{ email: { $in: current } }, { previousEmails: { $in: emails } }] };
+  // The $type keeps the query inside email_ci's partial filter, which an $in alone does not prove.
+  return { $or: [{ email: { $in: emails, $type: 'string' } }, { previousEmails: { $in: emails } }] };
 }
 
 /**
@@ -29,6 +30,7 @@ export async function resolveAccountDataSubject(
     { _id: { $ne: account.id }, ...accountsHoldingEmailsFilter(previous) },
     { email: 1, previousEmails: 1 }
   )
+    .collation(ACCOUNT_EMAIL_COLLATION)
     .setOptions({ includeDeleted: true })
     .lean<Array<{ email?: string | null; previousEmails?: string[] }>>();
   const held = new Set(
