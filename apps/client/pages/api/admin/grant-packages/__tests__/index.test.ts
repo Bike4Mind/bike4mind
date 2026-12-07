@@ -172,6 +172,37 @@ describe('/api/admin/grant-packages (POST) managed tags', () => {
   });
 });
 
+describe('/api/admin/grant-packages (POST) inviter cap', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    repo.create.mockImplementation(async input => ({ id: 'p1', redeemedTotal: 0, capHits: 0, active: true, ...input }));
+  });
+
+  it('refuses an assignable package with no daily cap and never writes', async () => {
+    const { req, res } = makeReqRes('POST', { body: { ...small, inviterDefaultPendingCap: 3 } });
+    await expect(handlers.post(req, res)).rejects.toThrow(/inviterDefaultPendingCap/);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses a delegate setting the cap that makes a package assignable', async () => {
+    const body = { ...small, totalCap: 10, dailyCap: 5, inviterDefaultPendingCap: 3 };
+    const { req, res } = makeReqRes('POST', { user: DELEGATE, body });
+    await expect(handlers.post(req, res)).rejects.toThrow();
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('lets a full admin create it and audits the cap', async () => {
+    const body = { ...small, totalCap: 10, dailyCap: 5, inviterDefaultPendingCap: 3 };
+    const { req, res } = makeReqRes('POST', { body });
+    await handlers.post(req, res);
+    expect(res._getStatusCode()).toBe(201);
+    expect(audit).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({ details: expect.objectContaining({ inviterDefaultPendingCap: 3 }) })
+    );
+  });
+});
+
 describe('/api/admin/grant-packages (GET)', () => {
   beforeEach(() => {
     vi.clearAllMocks();

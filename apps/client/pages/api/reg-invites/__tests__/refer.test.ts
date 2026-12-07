@@ -594,3 +594,29 @@ describe('/api/reg-invites/refer - per-recipient limit', () => {
     expect(mockReserveReferrals).not.toHaveBeenCalled();
   });
 });
+
+describe('/api/reg-invites/refer - delegated invites', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockReserveReferrals.mockResolvedValue(true);
+    vi.mocked(getSettingsValue).mockReturnValue(false);
+    process.env.APP_URL = 'https://app.test.local';
+  });
+
+  it('never reuses the sender own delegated invite and treats it as another sender live invite', async () => {
+    mockInviteFind.mockResolvedValue([{ code: 'DELEG', userId: 'user-1', source: 'delegated', status: 'open' }]);
+    vi.mocked(getSettingsValue).mockImplementation(key => key === 'EnableReferralToEmail');
+    const { req, res } = makeReqRes({ id: 'user-1', emailVerified: true });
+    await invokeHandler(req, res);
+    expect(mockEmailPublish).not.toHaveBeenCalled();
+    expect(createRegInvite).not.toHaveBeenCalled();
+  });
+
+  it('still reuses an own live invite that has no source', async () => {
+    mockInviteFind.mockResolvedValue([{ code: 'LEGACY', userId: 'user-1', status: 'open' }]);
+    const { req, res } = makeReqRes({ id: 'user-1', emailVerified: true });
+    await invokeHandler(req, res);
+    expect(createRegInvite).not.toHaveBeenCalled();
+    expect(res._getStatusCode()).toBe(201);
+  });
+});
