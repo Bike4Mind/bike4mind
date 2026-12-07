@@ -1056,7 +1056,7 @@ describe('account data export worker', () => {
         expect.any(AbortSignal)
       );
       expect(h.assertClassified).toHaveBeenCalledWith(['User']);
-      expect(h.exportSubject).toHaveBeenCalledWith({ userId: USER_ID, email: 'ada@example.com' });
+      expect(h.exportSubject).toHaveBeenCalledWith({ userId: USER_ID, emails: ['ada@example.com'] });
       const entries = await unzip(h.uploaded!);
       expect(entries.get('records/Note.ndjson')).toBe('{"_id":"n1","body":"mine"}\n{"_id":"n2","body":"also mine"}\n');
       // A collection with no records is listed as searched but gets no file.
@@ -1090,7 +1090,7 @@ describe('account data export worker', () => {
 
       await runForAdmin();
 
-      expect(h.exportSubject).toHaveBeenCalledWith({ userId: USER_ID, email: null });
+      expect(h.exportSubject).toHaveBeenCalledWith({ userId: USER_ID, emails: [] });
       expect(h.uploadFile).toHaveBeenCalledWith(expect.any(String), ADMIN_KEY, expect.anything(), expect.anything());
     });
 
