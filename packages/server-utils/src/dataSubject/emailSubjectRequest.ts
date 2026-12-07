@@ -1,5 +1,7 @@
 import type { AdminErasureCollection } from '@bike4mind/common';
-import { User, mongoose } from '@bike4mind/database';
+import { User, adminAuditLogRepository, mongoose } from '@bike4mind/database';
+import { adminAuditService } from '@bike4mind/services';
+import { erasureEmailsHash, erasureKeyId } from '../privacy/erasureHash';
 import { ACCOUNT_EMAIL_COLLATION, accountsHoldingEmailsFilter } from './accountSubject';
 import { emailOnlyDataSubject, normaliseEmail, type DataSubject } from './dataSubject';
 import { erasureRegistry } from './erasureRegistry';
@@ -44,13 +46,36 @@ export async function previewEmailSubjectErasure(subject: DataSubject): Promise<
   return erasureRegistry.scope(subject, async () => {});
 }
 
-/** Erases every email-keyed record naming the person, then lists what still names them. Idempotent. */
+/**
+ * Erases every email-keyed record naming the person, then lists what still names them and records a
+ * `data_subject.email_erasure.completed` audit entry with the counts. Idempotent.
+ */
 export async function eraseEmailSubject(
   subject: DataSubject
 ): Promise<{ remaining: AdminErasureCollection[]; unclassified: string[] }> {
   assertEveryModelClassified(mongoose.modelNames());
+  const scope = await previewEmailSubjectErasure(subject);
   await erasureRegistry.erase(subject, async () => {});
-  return erasureRegistry.audit(subject);
+  const { remaining, unclassified } = await erasureRegistry.audit(subject);
+  const emailsHash = erasureEmailsHash(subject.emails);
+  await adminAuditService.recordAdminAction(
+    {
+      action: 'data_subject.email_erasure.completed',
+      actor: { kind: 'script', scope: 'platform', name: 'email-data-subject', wasAdmin: false },
+      // The record outlives the erasure, so it names the person by a keyed hash, never an address.
+      target: { kind: 'system', id: `email-subject:${emailsHash}`, displayName: 'Data subject without an account' },
+      summary:
+        remaining.length === 0 && unclassified.length === 0
+          ? 'erased the email-keyed records of a person without an account; nothing outside the stated retentions still names them'
+          : `erased the email-keyed records of a person without an account; ${remaining.length} collection(s) still ` +
+            `name them and ${unclassified.length} unclassified model(s) were not checked`,
+      // The hash stays in target.id: redactAuditPayload blanks any details key containing "hash".
+      details: { keyId: erasureKeyId(), addressCount: subject.emails.length, scope, remaining, unclassified },
+      context: { source: 'script' },
+    },
+    { db: { adminAuditLog: adminAuditLogRepository } }
+  );
+  return { remaining, unclassified };
 }
 
 export type EmailSubjectExport = {

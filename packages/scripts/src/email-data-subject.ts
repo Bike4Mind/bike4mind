@@ -11,7 +11,7 @@
  *   pnpm --filter @bike4mind/scripts db:email-data-subject --email person@example.com --export out.json
  *       writes every record naming the person to out.json (keep it outside the checkout)
  *   pnpm --filter @bike4mind/scripts db:email-data-subject --email person@example.com --execute
- *       erases, then lists anything still naming the person
+ *       erases, lists anything still naming the person, and records an admin audit entry
  * Repeat --email for each address the requester gives. Run in an SST shell for the stage.
  */
 
