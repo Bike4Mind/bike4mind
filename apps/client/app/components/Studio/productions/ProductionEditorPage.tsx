@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Button, CircularProgress, Typography } from '@mui/joy';
+import { Box, Button, CircularProgress, Typography } from '@mui/joy';
 import { useIsMutating } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { isAxiosError } from 'axios';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import {
@@ -11,11 +11,22 @@ import {
 } from '@client/app/hooks/data/studioCompositions';
 import { StudioPanel } from '../design/StudioPanel';
 import StudioV2Frame from '../v2/StudioV2Frame';
+import DirectChatPanel from './DirectChatPanel';
 import ProductionEditor from './ProductionEditor';
 import { useDirectedProductionRun } from './useDirectedProductionRun';
 
-/** /studio/productions/$compositionId: one production in the timeline editor. */
-const ProductionEditorPage = ({ compositionId }: { compositionId: string }) => {
+/**
+ * /studio/productions/$compositionId: one production in the timeline editor, with the Direct run's chat beside it
+ * when `directSessionId` (the `direct` search param) names one.
+ */
+const ProductionEditorPage = ({
+  compositionId,
+  directSessionId,
+}: {
+  compositionId: string;
+  directSessionId?: string;
+}) => {
+  const navigate = useNavigate();
   const composition = useStudioComposition(compositionId);
   // A save from a previous visit may still be in flight; the editor starts its draft from this data once, so it
   // waits for that save to land in the cache. Latched, so the editor's own saves never unmount it.
@@ -36,6 +47,13 @@ const ProductionEditorPage = ({ compositionId }: { compositionId: string }) => {
     setMounted({ locked: isLocked, version: isLocked ? mounted.version : serverVersion });
   }
   useDocumentTitle(composition.data ? `${composition.data.title} - Productions Studio` : 'Productions Studio');
+  const closeDirectChat = () =>
+    void navigate({
+      to: '/studio/productions/$compositionId',
+      params: { compositionId },
+      search: {},
+      replace: true,
+    });
 
   return (
     <StudioV2Frame area="productions" testId="production-editor-page">
@@ -60,12 +78,21 @@ const ProductionEditorPage = ({ compositionId }: { compositionId: string }) => {
           </Typography>
         </StudioPanel>
       ) : (
-        // Keyed so opening another production starts a fresh draft instead of carrying this one's state over.
-        <ProductionEditor
-          key={`${composition.data.id}:${editorMount}`}
-          composition={composition.data}
-          locked={isLocked}
-        />
+        <Box
+          sx={{ display: 'flex', flexDirection: { xs: 'column', lg: 'row' }, alignItems: { lg: 'flex-start' }, gap: 2 }}
+        >
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            {/* Keyed so opening another production starts a fresh draft instead of carrying this one's state over. */}
+            <ProductionEditor
+              key={`${composition.data.id}:${editorMount}`}
+              composition={composition.data}
+              locked={isLocked}
+            />
+          </Box>
+          {directSessionId && (
+            <DirectChatPanel key={directSessionId} sessionId={directSessionId} onClose={closeDirectChat} />
+          )}
+        </Box>
       )}
     </StudioV2Frame>
   );
