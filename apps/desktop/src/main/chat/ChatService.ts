@@ -9449,7 +9449,7 @@ export class ChatService {
     if (!gate) return { input: call.input };
 
     const askedByRule = verdict.decision === 'ask' ? `Asked because of the rule ${describeRule(verdict.rule)}.` : null;
-    if (!gatedPrompt && !askedByRule) return { input: call.input };
+    if ((!gatedPrompt || gatedPrompt.catalogSkillRead) && !askedByRule) return { input: call.input };
     let prompt: ApprovalPrompt = gatedPrompt ?? {
       detail: `${call.name} ${JSON.stringify(call.input)}`,
       key: `rule-ask\x00${call.name}\x00${JSON.stringify(call.input)}`,
