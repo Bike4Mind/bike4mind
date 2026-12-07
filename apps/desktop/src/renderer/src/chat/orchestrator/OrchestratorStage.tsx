@@ -602,22 +602,10 @@ export function OrchestratorStage({
         </Box>
       ) : (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, px: 1.5, py: 1, minWidth: 0 }}>
-          {filling ? (
+          {filling && (
             <Typography level="title-sm" noWrap data-testid="orchestrator-fill-view-name" sx={{ flexShrink: 0 }}>
               {ORCHESTRATOR_VIEW_INFO[view].label}
             </Typography>
-          ) : (
-            <ViewSwitcher
-              layout={layout}
-              onLayoutChange={onLayoutChange}
-              ambient={ambient && { on: ambient.on, onToggle: ambient.onToggle }}
-              focus={focus}
-              presenter={presenter}
-              hideDoneBubbles={hideDoneBubbles}
-              hideComposer={composer && { on: composer.hide, onToggle: composer.onToggleHide }}
-              miniWindow={miniWindow}
-              paneSessions={paneSessions && { activeId: rootId, sessions: paneSessions.sessions, presenting }}
-            />
           )}
           {presenting && <PresentingBadge />}
           <Box
@@ -674,6 +662,19 @@ export function OrchestratorStage({
             </Button>
           )}
           <Box sx={{ flex: 1 }} />
+          {!filling && (
+            <ViewSwitcher
+              layout={layout}
+              onLayoutChange={onLayoutChange}
+              ambient={ambient && { on: ambient.on, onToggle: ambient.onToggle }}
+              focus={focus}
+              presenter={presenter}
+              hideDoneBubbles={hideDoneBubbles}
+              hideComposer={composer && { on: composer.hide, onToggle: composer.onToggleHide }}
+              miniWindow={miniWindow}
+              paneSessions={paneSessions && { activeId: rootId, sessions: paneSessions.sessions, presenting }}
+            />
+          )}
           {composer && !filling && (
             // The title sits on a wrapper because a disabled Joy button takes no pointer events, so its own
             // title would never show the reason it is disabled.

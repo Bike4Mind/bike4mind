@@ -367,7 +367,7 @@ export function ViewSwitcher({
         </MenuButton>
         <Menu
           size="sm"
-          placement="bottom-start"
+          placement="bottom-end"
           modifiers={MENU_MODIFIERS}
           sx={{ minWidth: 260, overflowY: 'auto' }}
           data-testid="orchestrator-view-menu"
