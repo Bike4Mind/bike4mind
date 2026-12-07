@@ -252,6 +252,110 @@ final class AppNavigatorTests: XCTestCase {
     XCTAssertEqual(navigator.sessionPath.map(\.sessionID), ["t1"])
     XCTAssertFalse(handler.handle(url: URL(string: "https://evil.example/sessions/x")!))
   }
+
+  func testSidebarSelectionFollowsEveryRoute() {
+    let cases: [(Route, SidebarItem)] = [
+      (.home, .newChat),
+      (.sessions, .allNotebooks),
+      (.settings, .account),
+      (.session(id: "s1"), .notebook(id: "s1")),
+      (.compose(ComposeRequest(target: .newConversation)), .newChat),
+      (.compose(ComposeRequest(target: .session(id: "s2"))), .notebook(id: "s2")),
+      (.media, .studio),
+      (.brief(id: "b1"), .brief),
+    ]
+    for (route, expected) in cases {
+      let navigator = AppNavigator()
+      navigator.apply(.settings)
+      navigator.apply(route)
+      XCTAssertEqual(navigator.sidebarSelection, expected, "\(route)")
+    }
+  }
+
+  func testExternalRoutesKeepTheSelection() {
+    let navigator = AppNavigator()
+    navigator.apply(.media)
+    navigator.apply(.lakes)
+    navigator.apply(.lake(id: "l1"))
+    XCTAssertEqual(navigator.sidebarSelection, .studio)
+  }
+
+  func testSidebarSelectionFollowsTheDrawerRows() {
+    let navigator = AppNavigator()
+    XCTAssertEqual(navigator.sidebarSelection, .newChat)
+    navigator.openLatestBrief()
+    XCTAssertEqual(navigator.sidebarSelection, .brief)
+    navigator.openArtifacts()
+    XCTAssertEqual(navigator.sidebarSelection, .artifacts)
+    navigator.openSession(.placeholder(id: "s1", name: "Trip"))
+    XCTAssertEqual(navigator.sidebarSelection, .notebook(id: "s1"))
+    navigator.startVoiceConversation(.newConversation)
+    XCTAssertEqual(navigator.sidebarSelection, .newChat)
+  }
+
+  func testAConversationPushedOverAnotherScreenSelectsTheNotebook() {
+    let navigator = AppNavigator()
+    navigator.apply(.brief(id: "b1"))
+    navigator.pushSession(id: "s1")
+    XCTAssertEqual(navigator.sidebarSelection, .notebook(id: "s1"))
+    navigator.sessionPath.removeLast()
+    XCTAssertEqual(navigator.sidebarSelection, .brief)
+
+    navigator.apply(.sessions)
+    navigator.pushSession(id: "s2")
+    XCTAssertEqual(navigator.sidebarSelection, .notebook(id: "s2"))
+  }
+
+  func testWideningClosesTheDrawerAndKeepsTheScreen() {
+    let navigator = AppNavigator()
+    navigator.apply(.brief(id: "b1"))
+    navigator.isDrawerOpen = true
+    navigator.setSidebarLayout(true)
+    XCTAssertTrue(navigator.usesSidebarLayout)
+    XCTAssertFalse(navigator.isDrawerOpen)
+    XCTAssertEqual(navigator.sessionPath, [.brief(id: "b1")])
+  }
+
+  func testNarrowingLeavesTheDrawerAlone() {
+    let navigator = AppNavigator()
+    navigator.setSidebarLayout(true)
+    navigator.isDrawerOpen = true
+    navigator.setSidebarLayout(false)
+    XCTAssertFalse(navigator.usesSidebarLayout)
+    XCTAssertTrue(navigator.isDrawerOpen)
+  }
+
+  func testFlippingTheLayoutKeepsThePathAndTheDraft() {
+    let navigator = AppNavigator()
+    navigator.apply(.compose(ComposeRequest(target: .session(id: "s1"), draft: "hi")))
+    navigator.pushSession(id: "s2")
+    let path = navigator.sessionPath
+    navigator.setSidebarLayout(true)
+    navigator.setSidebarLayout(false)
+    navigator.setSidebarLayout(true)
+    XCTAssertEqual(navigator.sessionPath, path)
+    XCTAssertEqual(navigator.takeComposeRequest(forSession: "s1")?.draft, "hi")
+  }
+
+  func testAColdStartRouteLandsTheSameInTheSidebarLayout() {
+    let navigator = AppNavigator()
+    navigator.open(.session(id: "s1"), isShellReady: false)
+    navigator.setSidebarLayout(true)
+    XCTAssertTrue(navigator.sessionPath.isEmpty)
+    navigator.releasePendingRoute()
+    XCTAssertEqual(navigator.sessionPath.map(\.sessionID), ["s1"])
+    XCTAssertEqual(navigator.sidebarSelection, .notebook(id: "s1"))
+  }
+
+  func testResetKeepsTheLayout() {
+    let navigator = AppNavigator()
+    navigator.setSidebarLayout(true)
+    navigator.apply(.settings)
+    navigator.reset()
+    XCTAssertTrue(navigator.usesSidebarLayout)
+    XCTAssertEqual(navigator.sidebarSelection, .newChat)
+  }
+
 }
 
 @MainActor

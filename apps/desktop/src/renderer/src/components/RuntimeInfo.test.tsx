@@ -26,6 +26,10 @@ const info: AppInfo = {
   nodeVersion: '24.0.0',
   chromeVersion: '140.0.0',
   homeDirectory: '/home/someone',
+  buildChannel: 'stable',
+  platform: 'darwin',
+  arch: 'arm64',
+  osVersion: '26.6',
 };
 
 let root: Root | undefined;

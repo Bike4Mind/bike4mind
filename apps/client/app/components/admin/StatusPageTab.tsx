@@ -5,6 +5,9 @@ import { useUser } from '@client/app/contexts/UserContext';
 import {
   INCIDENT_LIST_STATES,
   usePublishStatusNow,
+  useRunStatusChecks,
+  runChecksNotice,
+  runChecksRefusal,
   useStatusComponents,
   useStatusIncident,
   useStatusIncidents,
@@ -132,6 +135,7 @@ export default function StatusPageTab() {
   const incidents = useStatusIncidents(view);
   const components = useStatusComponents();
   const publishNow = usePublishStatusNow();
+  const runChecks = useRunStatusChecks();
   const [detailId, setDetailId] = useState<string | null>(null);
   const detail = useStatusIncident(detailId);
   const [creating, setCreating] = useState(false);
@@ -170,6 +174,15 @@ export default function StatusPageTab() {
       );
     } catch (error) {
       if (!isStepUpCancelled(error)) setNotice(getErrorMessage(error));
+    }
+  };
+
+  const runChecksNow = async () => {
+    setNotice(null);
+    try {
+      setNotice(runChecksNotice(await runChecks.mutateAsync()));
+    } catch (error) {
+      if (!isStepUpCancelled(error)) setNotice(runChecksRefusal(error) ?? getErrorMessage(error));
     }
   };
 
@@ -299,6 +312,22 @@ export default function StatusPageTab() {
         description="Incidents and component states on the public status page."
         actions={
           <Stack direction="row" gap={1} flexWrap="wrap">
+            {overview.data?.tickMode === 'manual' && (
+              <AdminPermissionAction requirement="status:manage">
+                {disabled => (
+                  <Button
+                    variant="outlined"
+                    color="neutral"
+                    disabled={disabled || runChecks.isPending}
+                    loading={runChecks.isPending}
+                    onClick={() => void runChecksNow()}
+                    data-testid="status-run-checks-btn"
+                  >
+                    Run checks now
+                  </Button>
+                )}
+              </AdminPermissionAction>
+            )}
             <AdminPermissionAction requirement="status:manage">
               {disabled => (
                 <Button
