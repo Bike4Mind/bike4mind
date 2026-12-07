@@ -1173,6 +1173,13 @@ export function useSendMessage({
           ...systemContextField,
           ...(options?.productionCompositionId ? { productionCompositionId: options.productionCompositionId } : {}),
         });
+        // A Direct launch's session is not marked yet, so its first send carries the id in the options instead.
+        const directedRunCompositionId =
+          options?.productionCompositionId ?? (directedSession ? sessionToSend?.productionCompositionId : undefined);
+        if (directedRunCompositionId) {
+          // Lets the production editor lock while this run edits it (useDirectedProductionRun).
+          useAgentExecutionStore.getState().markDirectedSession(dispatchSessionId, directedRunCompositionId);
+        }
         const directedCompositionId = options?.productionCompositionId;
         if (directedCompositionId) {
           // Mirrors the marker the server writes on start, so the next turn in this notebook already routes as

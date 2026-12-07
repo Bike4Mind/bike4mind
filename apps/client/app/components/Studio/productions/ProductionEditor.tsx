@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
 import { styled } from '@mui/system';
 import { useBlocker } from '@tanstack/react-router';
-import { Button, Chip, Input, Modal, ModalDialog, Slider, Stack, Typography } from '@mui/joy';
+import { Alert, Button, Chip, CircularProgress, Input, Modal, ModalDialog, Slider, Stack, Typography } from '@mui/joy';
 import { toast } from 'sonner';
 import {
   STUDIO_COMPOSITION_LIMITS,
@@ -41,7 +41,7 @@ import TimelinePreview from './TimelinePreview';
 import TimelineTracks, { type AddClipRequest } from './TimelineTracks';
 import { usePlaybackClock, usePlaybackTime, type PlaybackClock } from './usePlaybackClock';
 import { useTimelineAutosave, type TimelineEditorIssue, type TimelineSaveStatus } from './useTimelineAutosave';
-import { FieldDirtyReporterContext, type AutosavedField } from './useFieldAutosave';
+import { AutosavePausedContext, FieldDirtyReporterContext, type AutosavedField } from './useFieldAutosave';
 import { useTimelineFiles } from './useTimelineFiles';
 
 // Used when the browser cannot read a picked file's length; the clip can be trimmed to fit afterwards.
@@ -144,9 +144,16 @@ const PlaybackTransport = ({ clock, durationMs }: { clock: PlaybackClock; durati
 /**
  * The editor for one production, top to bottom: its title, length and output shapes; the plan (brief, brand kit and
  * shots board, each autosaving on its own); the live preview with transport and output switch; the tracks; and the
- * selected clip's inspector. Timeline edits stay in a local draft that autosaves.
+ * selected clip's inspector. Timeline edits stay in a local draft that autosaves. While `locked` (a Direct run is
+ * editing the production) nothing can be edited and nothing autosaves; the page remounts it on each server version.
  */
-const ProductionEditor = ({ composition }: { composition: StudioCompositionResponse }) => {
+const ProductionEditor = ({
+  composition,
+  locked = false,
+}: {
+  composition: StudioCompositionResponse;
+  locked?: boolean;
+}) => {
   const [timeline, setTimelineState] = useState(composition.timeline);
   // Every edit goes through here, so captions synced to a voice clip follow its audio when it moves.
   const setTimeline = useCallback(
@@ -165,7 +172,8 @@ const ProductionEditor = ({ composition }: { composition: StudioCompositionRespo
     composition.id,
     timeline,
     composition.timeline,
-    context
+    context,
+    locked
   );
   const [dirtyFields, setDirtyFields] = useState<ReadonlySet<AutosavedField>>(new Set());
   const reportFieldDirty = useCallback(
@@ -234,130 +242,149 @@ const ProductionEditor = ({ composition }: { composition: StudioCompositionRespo
     appendFiles(picked, pickRequest === 'image' ? 'video' : pickRequest);
 
   return (
-    <FieldDirtyReporterContext.Provider value={reportFieldDirty}>
-      <Stack spacing={2.5} data-testid="production-editor">
-        <Toolbar>
-          <TitleField compositionId={composition.id} initialTitle={composition.title} />
-          <HookVariationButton composition={composition} hasUnsavedEdits={isDirty || dirtyFields.size > 0} />
-          <SecondsField
-            label="Length"
-            valueMs={timeline.durationMs}
-            testId="production-length-input"
-            onCommit={durationMs => setTimeline(current => setTimelineDuration(current, durationMs))}
-          />
-          <Stack spacing={0.5}>
-            <StudioSectionLabel>Output sizes</StudioSectionLabel>
-            <Stack direction="row" spacing={0.75}>
-              {STUDIO_OUTPUT_ASPECT_RATIOS.map(aspectRatio => (
-                <StudioChip
-                  key={aspectRatio}
-                  selected={timeline.outputs.some(candidate => candidate.aspectRatio === aspectRatio)}
-                  onClick={() => setTimeline(current => toggleOutput(current, aspectRatio))}
-                  testId={`production-output-toggle-${aspectRatio.replace(':', 'x')}`}
-                >
-                  {aspectRatio}
-                </StudioChip>
-              ))}
-            </Stack>
-          </Stack>
-          <Stack direction="row" spacing={1} alignItems="center" sx={{ marginLeft: 'auto' }}>
-            <DirectButton composition={composition} blocked={blocksNavigation} />
-            <Chip
+    <AutosavePausedContext.Provider value={locked}>
+      <FieldDirtyReporterContext.Provider value={reportFieldDirty}>
+        <Stack spacing={2.5} data-testid="production-editor" data-locked={locked}>
+          {locked && (
+            <Alert
+              color="primary"
               variant="soft"
-              color={STATUS_COLOR[status.kind]}
-              data-testid="production-save-status"
-              data-status={status.kind}
+              startDecorator={<CircularProgress size="sm" />}
+              data-testid="production-ai-editing"
             >
-              {status.kind === 'error' ? `${STATUS_LABEL.error}: ${status.message}` : STATUS_LABEL[status.kind]}
-            </Chip>
-          </Stack>
-          <ExportPanel
-            compositionId={composition.id}
-            timeline={timeline}
-            canExport={status.kind === 'saved' && dirtyFields.size === 0}
-          />
-        </Toolbar>
-
-        <PlanGrid>
-          <BriefPanel composition={composition} />
-          <BrandKitPanel composition={composition} />
-        </PlanGrid>
-        <ShotsBoard
-          composition={composition}
-          timeline={timeline}
-          onTimelineChange={setTimeline}
-          onSendTake={file => void appendFiles([file], 'video')}
-        />
-
-        <Workspace>
-          <Stack spacing={1.5}>
-            <TimelinePreview
-              timeline={timeline}
-              output={output}
-              files={files}
-              clock={clock}
-              onSourceDuration={reportDuration}
-              selectedClipId={selectedClipId}
-              onCropChange={(clipId, rect) =>
-                setTimeline(current => setClipCrop(current, clipId, output.aspectRatio, rect))
-              }
-            />
-            <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
-              <PlaybackTransport clock={clock} durationMs={timeline.durationMs} />
-              <StudioSegmentedControl
-                aria-label="Preview size"
-                value={output.id}
-                onChange={setOutputId}
-                testId="production-preview-size"
-                options={timeline.outputs.map(candidate => ({
-                  value: candidate.id,
-                  label: candidate.aspectRatio,
-                  testId: `production-preview-size-${candidate.aspectRatio.replace(':', 'x')}`,
-                }))}
+              AI is editing... Changes appear here as they land; you can edit again when it finishes.
+            </Alert>
+          )}
+          <Stack
+            spacing={2.5}
+            inert={locked}
+            data-testid="production-editor-content"
+            sx={{ opacity: locked ? 0.6 : 1, transition: 'opacity 150ms' }}
+          >
+            <Toolbar>
+              <TitleField compositionId={composition.id} initialTitle={composition.title} />
+              <HookVariationButton composition={composition} hasUnsavedEdits={isDirty || dirtyFields.size > 0} />
+              <SecondsField
+                label="Length"
+                valueMs={timeline.durationMs}
+                testId="production-length-input"
+                onCommit={durationMs => setTimeline(current => setTimelineDuration(current, durationMs))}
               />
-            </Stack>
+              <Stack spacing={0.5}>
+                <StudioSectionLabel>Output sizes</StudioSectionLabel>
+                <Stack direction="row" spacing={0.75}>
+                  {STUDIO_OUTPUT_ASPECT_RATIOS.map(aspectRatio => (
+                    <StudioChip
+                      key={aspectRatio}
+                      selected={timeline.outputs.some(candidate => candidate.aspectRatio === aspectRatio)}
+                      onClick={() => setTimeline(current => toggleOutput(current, aspectRatio))}
+                      testId={`production-output-toggle-${aspectRatio.replace(':', 'x')}`}
+                    >
+                      {aspectRatio}
+                    </StudioChip>
+                  ))}
+                </Stack>
+              </Stack>
+              <Stack direction="row" spacing={1} alignItems="center" sx={{ marginLeft: 'auto' }}>
+                <DirectButton composition={composition} blocked={blocksNavigation || locked} />
+                <Chip
+                  variant="soft"
+                  color={STATUS_COLOR[status.kind]}
+                  data-testid="production-save-status"
+                  data-status={status.kind}
+                >
+                  {status.kind === 'error' ? `${STATUS_LABEL.error}: ${status.message}` : STATUS_LABEL[status.kind]}
+                </Chip>
+              </Stack>
+              <ExportPanel
+                compositionId={composition.id}
+                timeline={timeline}
+                canExport={status.kind === 'saved' && dirtyFields.size === 0}
+              />
+            </Toolbar>
+
+            <PlanGrid>
+              <BriefPanel composition={composition} />
+              <BrandKitPanel composition={composition} />
+            </PlanGrid>
+            <ShotsBoard
+              composition={composition}
+              timeline={timeline}
+              onTimelineChange={setTimeline}
+              onSendTake={file => void appendFiles([file], 'video')}
+            />
+
+            <Workspace>
+              <Stack spacing={1.5}>
+                <TimelinePreview
+                  timeline={timeline}
+                  output={output}
+                  files={files}
+                  clock={clock}
+                  onSourceDuration={reportDuration}
+                  selectedClipId={selectedClipId}
+                  onCropChange={(clipId, rect) =>
+                    setTimeline(current => setClipCrop(current, clipId, output.aspectRatio, rect))
+                  }
+                />
+                <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
+                  <PlaybackTransport clock={clock} durationMs={timeline.durationMs} />
+                  <StudioSegmentedControl
+                    aria-label="Preview size"
+                    value={output.id}
+                    onChange={setOutputId}
+                    testId="production-preview-size"
+                    options={timeline.outputs.map(candidate => ({
+                      value: candidate.id,
+                      label: candidate.aspectRatio,
+                      testId: `production-preview-size-${candidate.aspectRatio.replace(':', 'x')}`,
+                    }))}
+                  />
+                </Stack>
+              </Stack>
+              <ClipInspector
+                timeline={timeline}
+                clipId={selectedClipId}
+                files={files}
+                sourceDurationsMs={context.sourceDurationsMs}
+                onChange={setTimeline}
+                onDeselect={() => setSelectedClipId(null)}
+              />
+            </Workspace>
+
+            <StudioPanel testId="production-timeline-panel">
+              <TimelineTracks
+                timeline={timeline}
+                files={files}
+                clock={clock}
+                selectedClipId={selectedClipId}
+                invalidClipIds={invalidClipIds}
+                onSelect={setSelectedClipId}
+                onChange={setTimeline}
+                onSeek={clock.seek}
+                onAdd={onAdd}
+              />
+            </StudioPanel>
+
+            {statusIssues.length > 0 && (
+              <IssueList data-testid="production-issues">
+                {statusIssues.map((issue, index) => (
+                  <li key={`${issue.code}-${index}`}>{issue.message}</li>
+                ))}
+              </IssueList>
+            )}
+
+            <EmbeddedFileBrowser
+              ref={pickerRef}
+              lockedFilters={{ type: PICKER_FILTER[pickRequest] }}
+              addButtonLabelKey="file_browser.add_files_to_production"
+              onAdd={picked => void onFilesPicked(picked)}
+            />
           </Stack>
-          <ClipInspector
-            timeline={timeline}
-            clipId={selectedClipId}
-            files={files}
-            sourceDurationsMs={context.sourceDurationsMs}
-            onChange={setTimeline}
-            onDeselect={() => setSelectedClipId(null)}
-          />
-        </Workspace>
-
-        <StudioPanel testId="production-timeline-panel">
-          <TimelineTracks
-            timeline={timeline}
-            files={files}
-            clock={clock}
-            selectedClipId={selectedClipId}
-            invalidClipIds={invalidClipIds}
-            onSelect={setSelectedClipId}
-            onChange={setTimeline}
-            onSeek={clock.seek}
-            onAdd={onAdd}
-          />
-        </StudioPanel>
-
-        {statusIssues.length > 0 && (
-          <IssueList data-testid="production-issues">
-            {statusIssues.map((issue, index) => (
-              <li key={`${issue.code}-${index}`}>{issue.message}</li>
-            ))}
-          </IssueList>
-        )}
-
-        <EmbeddedFileBrowser
-          ref={pickerRef}
-          lockedFilters={{ type: PICKER_FILTER[pickRequest] }}
-          addButtonLabelKey="file_browser.add_files_to_production"
-          onAdd={picked => void onFilesPicked(picked)}
-        />
-        <LeaveGuard isDirty={isDirty || dirtyFields.size > 0} blocksNavigation={blocksNavigation} />
-      </Stack>
-    </FieldDirtyReporterContext.Provider>
+          <LeaveGuard isDirty={!locked && (isDirty || dirtyFields.size > 0)} blocksNavigation={blocksNavigation} />
+        </Stack>
+      </FieldDirtyReporterContext.Provider>
+    </AutosavePausedContext.Provider>
   );
 };
 
