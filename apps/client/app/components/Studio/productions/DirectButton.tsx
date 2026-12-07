@@ -112,15 +112,19 @@ export const useStartDirect = () => {
   const setProgrammaticLaunch = useChatInput(state => state.setProgrammaticLaunch);
 
   return useCallback(
-    async (composition: DirectComposition, brief: string, product: IFabFileDocument | null = null) => {
+    async (
+      composition: DirectComposition,
+      brief: string,
+      product: IFabFileDocument | null = null,
+      steps: DirectorSteps | undefined = composition.directorSteps
+    ) => {
       const trimmedBrief = brief.trim();
       const copy = composition.template === 'short_film' ? FILM_COPY : AD_COPY;
       const { template, timeline } = composition;
-      const steps = composition.directorSteps ?? {};
       const briefing =
         template && timeline
           ? studioDirectorBriefing({ template, brief: composition.brief, timeline, directorSteps: steps })
-          : { template: 'ad_campaign' as const, steps };
+          : steps && { template: 'ad_campaign' as const, steps };
       try {
         const session = await generateNewSession(`Direct: ${trimmedBrief.slice(0, SESSION_NAME_BRIEF_LENGTH)}`);
         updateSessionsQueryData(queryClient, 'write', session);
@@ -195,7 +199,7 @@ export const DirectDialog = ({ composition, open, onClose }: DirectDialogProps) 
         return;
       }
     }
-    if (!(await startDirect({ ...composition, directorSteps }, trimmedBrief, product))) setCreating(false);
+    if (!(await startDirect(composition, trimmedBrief, product, directorSteps))) setCreating(false);
   };
 
   return (
