@@ -3,7 +3,8 @@ import mongoose from 'mongoose';
 import { Session, User } from '@bike4mind/database';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../database/src/__test__/createMongoServer';
 import defineAbilitiesFor from '../auth/ability';
-import { getSessionsByUser, getVisibleSessions } from './sessionCrud';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { getSessionsByUser, getSharedSessionsByUser, getVisibleSessions } from './sessionCrud';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -20,6 +21,7 @@ afterAll(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Session.collection.deleteMany({});
 });
 
@@ -62,5 +64,37 @@ describe('sessionCrud offset pages over a shared lastUpdated', () => {
     const ability = defineAbilitiesFor(user);
     const ids = await walk(page => getVisibleSessions(ability, undefined, { pagination: { page, limit: PAGE } }));
     expect(ids).toEqual(expected);
+  });
+});
+
+describe('getSharedSessionsByUser search term', () => {
+  const seedShared = async (names: string[]) => {
+    const user = new User({ _id: new mongoose.Types.ObjectId(), username: 'share-user', email: 'share@example.com' });
+    const docs = names.map(name => ({
+      _id: new mongoose.Types.ObjectId(),
+      name,
+      userId: 'someone-else',
+      lastUpdated: new Date(),
+      firstCreated: new Date(),
+    }));
+    await Session.collection.insertMany(docs);
+    vi.spyOn(sessionRepository.shareable, 'findAllShared').mockResolvedValue(
+      docs.map(d => ({ id: String(d._id) })) as Awaited<ReturnType<typeof sessionRepository.shareable.findAllShared>>
+    );
+    return user;
+  };
+
+  it('treats a whitespace-only term as no search', async () => {
+    const user = await seedShared(['Chain rule', 'Two  spaces']);
+    for (const search of [' ', '  ', '   ']) {
+      const { data } = await getSharedSessionsByUser(user, search);
+      expect(data.map(s => s.name).sort()).toEqual(['Chain rule', 'Two  spaces']);
+    }
+  });
+
+  it('matches a padded term as if it were typed without the padding', async () => {
+    const user = await seedShared(['Chain rule', 'Other']);
+    const { data } = await getSharedSessionsByUser(user, '  Chain  ');
+    expect(data.map(s => s.name)).toEqual(['Chain rule']);
   });
 });

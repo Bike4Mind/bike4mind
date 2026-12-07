@@ -369,6 +369,8 @@ export interface PublishResult {
 export interface PublishOptions {
   /** An admin publish always takes the full path. */
   full?: boolean;
+  /** Appended to the build's warnings in StatusRunState.publishWarnings. */
+  warnings?: readonly string[];
 }
 
 /** The per-tick change check stays on the startedAt index; an older edit waits for the next scheduled full run. */
@@ -550,7 +552,7 @@ export async function publishSnapshotInLease(
   try {
     await StatusRunState.updateOne(
       currentSequence,
-      { $set: { publishWarnings: warnings.slice(-MAX_PUBLISH_WARNINGS) } },
+      { $set: { publishWarnings: [...warnings, ...(options.warnings ?? [])].slice(-MAX_PUBLISH_WARNINGS) } },
       { runValidators: true }
     );
   } catch (error) {
