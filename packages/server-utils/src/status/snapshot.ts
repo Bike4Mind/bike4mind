@@ -37,6 +37,12 @@ import { shiftDay, utcDayKey } from './uptime';
 import { buildStatusJson } from './statusJson';
 import { renderStatusBadge, renderUnknownBadge } from './badge';
 import {
+  componentNamesOf,
+  productUnfurlDescription,
+  productUnfurlTitle,
+  renderProductUnfurlHtml,
+} from './productUnfurl';
+import {
   buildAtomFeed,
   buildFeedInput,
   buildProductFeedInput,
@@ -51,6 +57,7 @@ import {
   isS3OnlyKind,
   productBadgeKey,
   productFeedKey,
+  productUnfurlKey,
   UNKNOWN_BADGE_KEY,
   type ProductFeedFormat,
   type PublicFile,
@@ -375,6 +382,33 @@ export function badgeFiles(ecosystemFiles: readonly PublicFile[]): PublicFile[] 
   return [{ kind: 'ecosystemBadgeUnknown', key: UNKNOWN_BADGE_KEY, data: renderUnknownBadge() }, ...badges];
 }
 
+/** Each written product's link-preview stub, which the status site's edge serves to chat unfurlers. */
+export function productUnfurlFiles(
+  ecosystemFiles: readonly PublicFile[],
+  summary: ProjectedSnapshot['summary'],
+  page: StatusPageConfig,
+  nowMs: number
+): PublicFile[] {
+  const siteUrl = page.statusPageUrl.replace(/\/+$/, '');
+  const names = componentNamesOf(summary);
+  return ecosystemFiles.flatMap<PublicFile>(file =>
+    file.kind === 'ecosystemProduct'
+      ? [
+          {
+            kind: 'ecosystemUnfurl',
+            key: productUnfurlKey(file.data.product.slug),
+            data: renderProductUnfurlHtml({
+              title: productUnfurlTitle(file.data),
+              description: productUnfurlDescription(file.data, names, nowMs),
+              url: `${siteUrl}/products/${file.data.product.slug}`,
+              siteName: summary.page.title,
+            }),
+          },
+        ]
+      : []
+  );
+}
+
 /** Files in write order: per-incident objects, archives, index, feeds, uptime, then the summary and status last. */
 export function buildSnapshot(
   input: ProjectionInput,
@@ -602,8 +636,12 @@ export async function publishSnapshotInLease(
   const productFeeds =
     full && ecosystem.kind === 'ready' ? productFeedFiles(ecosystem.files, built.projected, runtime.page) : [];
   const badges = ecosystem.kind === 'ready' ? badgeFiles(ecosystem.files) : [];
+  const unfurls =
+    ecosystem.kind === 'ready'
+      ? productUnfurlFiles(ecosystem.files, built.projected.summary, runtime.page, now.getTime())
+      : [];
   const batch: PublishBatch = {
-    files: [...ecosystem.files, ...badges, ...productFeeds, ...built.batch.files],
+    files: [...ecosystem.files, ...badges, ...unfurls, ...productFeeds, ...built.batch.files],
     deleteKeys: [...new Set([...ecosystemDeletes, ...built.batch.deleteKeys])],
   };
   const warnings = [...built.warnings, ...ecosystem.warnings];

@@ -47,7 +47,24 @@ describe('status site infra', () => {
     expect(SOURCE).toContain("functionAssociations: [{ eventType: 'viewer-response', functionArn: badgeEdge.arn }]");
     expect(SOURCE).toContain("runtime: 'cloudfront-js-2.0'");
     expect(SOURCE).toContain('badgeEdgeResponse.toString()');
-    expect(SOURCE.match(/functionAssociations/g)).toHaveLength(1);
+    expect(SOURCE.match(/functionAssociations/g)).toHaveLength(2);
+  });
+
+  it('locks unfurl stubs down with the same function, ahead of the general data behavior', () => {
+    const unfurl = SOURCE.indexOf('pathPattern: `/${STATUS_DATA_PATH}/ecosystem/unfurl/*`');
+    expect(unfurl).toBeGreaterThan(-1);
+    expect(SOURCE.indexOf('pathPattern: `/${STATUS_DATA_PATH}/*`')).toBeGreaterThan(unfurl);
+  });
+
+  it('sends chat unfurlers of a product page to its stub in the data bucket, signed, before SST routing', () => {
+    expect(SOURCE).toContain('edge: { viewerRequest: { injection: unfurlInjection } }');
+    expect(SOURCE).toContain('const productUnfurlTarget = ${productUnfurlTarget.toString()};');
+    expect(SOURCE).toContain('cf.updateRequestOrigin({');
+    expect(SOURCE).toContain("domainName: '${dataDomain}'");
+    expect(SOURCE).toContain(
+      "originAccessControlConfig: { enabled: true, signingBehavior: 'always', signingProtocol: 'sigv4', originType: 's3' }"
+    );
+    expect(SOURCE).toMatch(/event\.request\.uri = unfurlUri;[\s\S]*return event\.request;/);
   });
 
   it('caches data reads without the query string and allows only read methods', () => {

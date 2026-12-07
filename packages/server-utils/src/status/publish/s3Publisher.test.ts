@@ -203,6 +203,8 @@ describe('createS3Publisher', () => {
     'ecosystem/products/x.xml',
     'ecosystem/badges/../x.svg',
     'ecosystem/badges/_unknown.svg',
+    'ecosystem/unfurl/../x.html',
+    'ecosystem/unfurl/x.htm',
     '',
   ])('refuses to delete %j', async key => {
     await expect(publisher().publish({ files: [], deleteKeys: [key] }, ctxOf())).rejects.toThrow(
@@ -241,7 +243,28 @@ describe('createS3Publisher', () => {
     expect(keys('DeleteObjectCommand')).toEqual([`${PREFIX}ecosystem/badges/old-app.svg`]);
   });
 
+  it('writes an unfurl stub as HTML and deletes a stale one', async () => {
+    const html = '<!DOCTYPE html>\n<html></html>';
+    await publisher().publish(
+      {
+        files: [{ kind: 'ecosystemUnfurl', key: 'ecosystem/unfurl/example-app.html', data: html }],
+        deleteKeys: ['ecosystem/unfurl/old-app.html'],
+      },
+      ctxOf()
+    );
+    const puts = sent.filter(item => item.name === 'PutObjectCommand').map(item => item.input);
+    expect(puts.map(input => input.Key)).toEqual([`${PREFIX}ecosystem/unfurl/example-app.html`]);
+    expect(puts[0]).toMatchObject({ ContentType: 'text/html; charset=utf-8', Body: html });
+    expect(puts[0]?.CacheControl).toMatch(/^public, max-age=300, /);
+    expect(keys('DeleteObjectCommand')).toEqual([`${PREFIX}ecosystem/unfurl/old-app.html`]);
+  });
+
   it.each([
+    ['an unfurl traversal', { kind: 'ecosystemUnfurl', key: 'ecosystem/unfurl/../x.html', data: '<!DOCTYPE html>' }],
+    [
+      'an unfurl stub that is not a document',
+      { kind: 'ecosystemUnfurl', key: 'ecosystem/unfurl/x-app.html', data: '' },
+    ],
     [
       'a badge traversal',
       {

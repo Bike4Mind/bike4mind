@@ -34,6 +34,7 @@ export const CONTENT_TYPE: Record<PublicFileKind, string> = {
   ecosystemFeedRss: 'application/rss+xml; charset=utf-8',
   ecosystemBadge: 'image/svg+xml',
   ecosystemBadgeUnknown: 'image/svg+xml',
+  ecosystemUnfurl: 'text/html; charset=utf-8',
 };
 
 export const CACHE_CONTROL: Record<PublicFileKind, string> = {
@@ -52,6 +53,7 @@ export const CACHE_CONTROL: Record<PublicFileKind, string> = {
   // No stale-if-error: an outage must let a badge age into unknown rather than keep the last state.
   ecosystemBadge: 'public, max-age=60',
   ecosystemBadgeUnknown: 'public, max-age=60',
+  ecosystemUnfurl: `public, max-age=300, ${STALE_IF_ERROR}`,
 };
 
 /** Lower writes first, so the summary and status files never point at objects not yet written. */
@@ -59,6 +61,7 @@ const WRITE_RANK: Record<PublicFileKind, number> = {
   // Badges point at nothing, and the unknown badge must exist before a stale badge redirects to it.
   ecosystemBadgeUnknown: -4,
   ecosystemBadge: -3,
+  ecosystemUnfurl: -3,
   // The hub files never point at the ecosystem files; only the index points at the product summaries.
   ecosystemProduct: -2,
   ecosystemIndex: -1,
@@ -93,6 +96,7 @@ const KEY_PATTERN: Record<PublicFileKind, RegExp> = {
   ecosystemFeedRss: productKeyPattern('rss'),
   ecosystemBadge: new RegExp(`^ecosystem/badges/${SLUG_SOURCE}\\.svg$`),
   ecosystemBadgeUnknown: /^ecosystem\/badges\/_unknown\.svg$/,
+  ecosystemUnfurl: new RegExp(`^ecosystem/unfurl/${SLUG_SOURCE}\\.html$`),
 };
 
 export class PublishKeyRefusedError extends Error {
@@ -112,6 +116,7 @@ const DELETABLE: readonly PublicFileKind[] = [
   'ecosystemFeedAtom',
   'ecosystemFeedRss',
   'ecosystemBadge',
+  'ecosystemUnfurl',
 ];
 
 function assertKnownKey(kind: PublicFileKind | undefined, key: string): PublicFileKind {

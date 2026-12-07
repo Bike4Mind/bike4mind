@@ -27,7 +27,8 @@ export type PublicFile =
   | { kind: 'ecosystemFeedAtom'; key: string; data: string }
   | { kind: 'ecosystemFeedRss'; key: string; data: string }
   | { kind: 'ecosystemBadge'; key: string; data: { svg: string; generatedAt: string } }
-  | { kind: 'ecosystemBadgeUnknown'; key: typeof UNKNOWN_BADGE_KEY; data: string };
+  | { kind: 'ecosystemBadgeUnknown'; key: typeof UNKNOWN_BADGE_KEY; data: string }
+  | { kind: 'ecosystemUnfurl'; key: string; data: string };
 
 export type PublishFileKind = PublicFile['kind'];
 export type FeedFileKind = Extract<PublishFileKind, 'feedAtom' | 'feedRss' | 'ecosystemFeedAtom' | 'ecosystemFeedRss'>;
@@ -41,11 +42,14 @@ export function isFeedKind(kind: PublishFileKind): kind is FeedFileKind {
  * Kinds only a status site serves, from the bucket: the Mongo store and the preview never hold them,
  * and the in-app routes build their own copies on read.
  */
-export type S3OnlyFileKind = FeedFileKind | BadgeFileKind;
+export type S3OnlyFileKind = FeedFileKind | BadgeFileKind | 'ecosystemUnfurl';
 
 export function isS3OnlyKind(kind: PublishFileKind): kind is S3OnlyFileKind {
-  return isFeedKind(kind) || isBadgeKind(kind);
+  return isFeedKind(kind) || isBadgeKind(kind) || kind === 'ecosystemUnfurl';
 }
+
+// Must stay in sync with UNFURL_PATH_PREFIX in b4m-core/common/src/status/productUnfurlEdge.ts.
+export const productUnfurlKey = (slug: string): string => `ecosystem/unfurl/${slug}.html`;
 
 export type BadgeFileKind = Extract<PublishFileKind, 'ecosystemBadge' | 'ecosystemBadgeUnknown'>;
 
@@ -134,6 +138,7 @@ const CONTENT_ADDRESSED: ReadonlySet<PublishFileKind> = new Set([
   'ecosystemFeedAtom',
   'ecosystemFeedRss',
   'ecosystemBadgeUnknown',
+  'ecosystemUnfurl',
 ]);
 
 export function isContentAddressed(kind: PublishFileKind): boolean {
@@ -157,6 +162,13 @@ export function serializePublicFile(file: PublicFile): SerializedPublicFile {
     const stamped = file.kind === 'ecosystemBadge' ? Number.isFinite(Date.parse(file.data.generatedAt)) : true;
     if (typeof svg !== 'string' || !svg.startsWith('<svg ') || !stamped) throw new PublishValidationError(file.kind);
     return { body: svg, etag: createHash('sha256').update(svg).digest('hex') };
+  }
+  if (file.kind === 'ecosystemUnfurl') {
+    // renderProductUnfurlHtml escapes every value itself.
+    if (typeof file.data !== 'string' || !file.data.startsWith('<!DOCTYPE html>')) {
+      throw new PublishValidationError(file.kind);
+    }
+    return { body: file.data, etag: createHash('sha256').update(file.data).digest('hex') };
   }
   if (isFeedKind(file.kind)) {
     // The feed builders escape every value themselves; the strict parse applies to their JSON inputs.

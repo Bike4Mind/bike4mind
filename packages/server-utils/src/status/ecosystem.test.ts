@@ -160,6 +160,12 @@ describe('planEcosystemDeletes', () => {
     expect(planEcosystemDeletes({ pendingKeys, staleKeys: [], files: activeFiles() })).toEqual([badge('old-app')]);
   });
 
+  it('plans unfurl stub deletes and cancels them for a product still written', () => {
+    const stub = (slug: string) => `ecosystem/unfurl/${slug}.html`;
+    const pendingKeys = [stub('old-app'), stub('active-app')];
+    expect(planEcosystemDeletes({ pendingKeys, staleKeys: [], files: activeFiles() })).toEqual([stub('old-app')]);
+  });
+
   it('accepts empty legacy intent and an empty valid active set', () => {
     expect(planEcosystemDeletes({ pendingKeys: [], staleKeys: [], files: [] })).toEqual([]);
     expect(planEcosystemDeletes({ pendingKeys: [key('old-app')], staleKeys: [], files: [] })).toEqual([key('old-app')]);
@@ -176,6 +182,8 @@ describe('planEcosystemDeletes', () => {
     'ecosystem/badges/_unknown.svg',
     'ecosystem/badges/../old-app.svg',
     'ecosystem/products/old-app.svg',
+    'ecosystem/unfurl/../old-app.html',
+    'ecosystem/unfurl/old-app.svg',
     '',
   ])('refuses out-of-contract pending or stale key %j', invalid => {
     expect(() => planEcosystemDeletes({ pendingKeys: [invalid], staleKeys: [], files: activeFiles() })).toThrow();

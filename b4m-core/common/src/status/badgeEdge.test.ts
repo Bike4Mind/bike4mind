@@ -56,6 +56,13 @@ describe('badgeEdgeResponse', () => {
     expect(missing.headers['content-security-policy']).toEqual({ value: BADGE_CSP });
   });
 
+  it('locks an unfurl stub down without treating it as a stale badge', () => {
+    const out = badgeEdgeResponse(eventOf('/data/v1/ecosystem/unfurl/example-app.html'), NOW);
+    expect(out.statusCode).toBe(200);
+    expect(out.headers['content-security-policy']).toEqual({ value: BADGE_CSP });
+    expect(out.headers['x-content-type-options']).toEqual({ value: 'nosniff' });
+  });
+
   it('runs as standalone source with no free names', () => {
     const run = new Function('event', 'now', `return (${badgeEdgeResponse.toString()})(event, now);`);
     expect(run(eventOf(BADGE, ago(1000)), NOW).statusCode).toBe(302);
