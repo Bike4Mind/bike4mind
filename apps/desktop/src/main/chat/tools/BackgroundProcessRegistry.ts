@@ -113,6 +113,8 @@ export interface BackgroundProcessEvents {
    * whoever stopped it already knows, and telling the model again would only cost a turn.
    */
   exited?(sessionId: string, processId: string): void;
+  /** The session's rows were removed without a status push, so a listing is stale. */
+  changed?(sessionId: string): void;
 }
 
 export class BackgroundProcessLimit extends Error {
@@ -383,7 +385,12 @@ export class BackgroundProcessRegistry {
     if (!tracked || tracked.info.sessionId !== sessionId) return null;
 
     const slice = tracked.buffer.read(from ?? 0, maxChars);
-    return { info: { ...tracked.info }, text: slice.text, cursor: slice.cursor, missed: from === undefined ? 0 : slice.missed };
+    return {
+      info: { ...tracked.info },
+      text: slice.text,
+      cursor: slice.cursor,
+      missed: from === undefined ? 0 : slice.missed,
+    };
   }
 
   /** bash_list has shown the model every finished process here, so none of them needs a notice. */
@@ -443,6 +450,7 @@ export class BackgroundProcessRegistry {
     }
     await Promise.all(owned.map(tracked => tracked.closed));
     for (const tracked of owned) this.processes.delete(tracked.info.id);
+    if (owned.length > 0) this.events.changed?.(sessionId);
   }
 
   /**

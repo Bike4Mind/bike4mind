@@ -54,7 +54,12 @@ export function useBackgroundProcesses(sessionId: string | null): BackgroundProc
           output: await hostChat.readBackgroundOutput(sessionId, info.id).catch(() => ''),
         }))
       );
-      if (current) setProcesses(withOutput);
+      if (!current) return;
+      // A live status event may have added a row while the load was in flight; keep it.
+      setProcesses(live => {
+        const loaded = new Set(withOutput.map(entry => entry.id));
+        return [...withOutput, ...live.filter(entry => !loaded.has(entry.id))];
+      });
     };
     // The host may be unreachable, or too old to list; show nothing rather than a stale list.
     load().catch(error => {

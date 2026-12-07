@@ -10,7 +10,18 @@ const host = vi.hoisted(() => ({
 }));
 
 vi.mock('../host/hostChat', () => ({ hostChat: host }));
-vi.mock('../host/useSessionEvents', () => ({ useSessionEvents: () => undefined }));
+const events = vi.hoisted(() => ({
+  handler: null as null | ((event: unknown) => void),
+  emit(event: unknown) {
+    events.handler?.(event);
+  },
+}));
+
+vi.mock('../host/useSessionEvents', () => ({
+  useSessionEvents: (_sessionId: string | null, handlers: { event?: (event: unknown) => void }) => {
+    events.handler = handlers.event ?? null;
+  },
+}));
 
 import { useBackgroundProcesses, type BackgroundProcessesController } from './useBackgroundProcesses';
 
@@ -61,16 +72,31 @@ describe('useBackgroundProcesses', () => {
     ]);
   });
 
-  it('clears the previous session rows when the next session load fails', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    host.listBackgroundProcesses.mockResolvedValueOnce([info('a')]).mockRejectedValueOnce(new Error('unreachable'));
+  it('ignores a slow load for a session the panel has since left', async () => {
+    let resolveFirst: (rows: BackgroundProcessInfo[]) => void = () => undefined;
+    host.listBackgroundProcesses
+      .mockReturnValueOnce(new Promise<BackgroundProcessInfo[]>(resolve => (resolveFirst = resolve)))
+      .mockResolvedValueOnce([]);
     host.readBackgroundOutput.mockResolvedValue('output of a');
 
     const { result, rerender } = await mountHook('s1');
-    expect(result.current?.processes).toHaveLength(1);
-
     await rerender('s2');
+    await act(async () => resolveFirst([info('a')]));
 
     expect(result.current?.processes).toEqual([]);
+  });
+
+  it('keeps a row a live status event added while the load was in flight', async () => {
+    let resolveList: (rows: BackgroundProcessInfo[]) => void = () => undefined;
+    host.listBackgroundProcesses.mockReturnValueOnce(
+      new Promise<BackgroundProcessInfo[]>(resolve => (resolveList = resolve))
+    );
+    host.readBackgroundOutput.mockResolvedValue('tail');
+
+    const { result } = await mountHook('s1');
+    act(() => events.emit({ type: 'background-status', sessionId: 's1', process: info('live') }));
+    await act(async () => resolveList([info('a')]));
+
+    expect(result.current?.processes.map(entry => entry.id).sort()).toEqual(['a', 'live']);
   });
 });

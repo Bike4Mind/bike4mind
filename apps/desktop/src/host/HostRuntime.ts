@@ -283,6 +283,7 @@ export class HostRuntime {
       },
       // Only ever fires once a process has run, long after the service below exists.
       exited: (sessionId, processId) => this.service.backgroundExited(sessionId, processId),
+      changed: sessionId => events.backgroundChanged?.(sessionId),
     });
     this.foreground = new ForegroundCommandRegistry();
 

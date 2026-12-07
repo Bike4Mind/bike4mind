@@ -325,6 +325,19 @@ describe('BackgroundProcessRegistry', () => {
     expect(registry.list('doomed')).toHaveLength(0);
   }, 30_000);
 
+  it('announces the emptied list when a conversation is deleted, and stays quiet when it had none', async () => {
+    const changed = vi.fn();
+    (events as { changed?: (sessionId: string) => void }).changed = changed;
+    await start('sleep 60', 'doomed');
+
+    await registry.killSession('nothing-here');
+    expect(changed).not.toHaveBeenCalled();
+
+    await registry.killSession('doomed');
+    expect(changed).toHaveBeenCalledExactlyOnceWith('doomed');
+    expect(registry.list('doomed')).toHaveLength(0);
+  }, 30_000);
+
   it('will not let one conversation read or stop another process', async () => {
     const info = await start('sleep 20', 'session-a');
 
