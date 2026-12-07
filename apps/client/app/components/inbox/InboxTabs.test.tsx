@@ -67,17 +67,21 @@ describe('InboxTabs', () => {
   });
 
   it.each(['inbox-tab-messages', 'inbox-tab-invites', 'inbox-tab-feedback'])(
-    'keeps %s at its content width instead of pinning or shrinking it',
+    'stacks the icon above the label in %s and sizes it from an equal share, never below its longest word',
     testId => {
       renderTabs();
       const style = getComputedStyle(screen.getByTestId(testId));
-      expect(style.flexShrink).toBe('0');
+      expect(style.flexDirection).toBe('column');
+      expect(style.flexGrow).toBe('1');
+      expect(style.flexShrink).toBe('1');
+      expect(style.flexBasis).toBe('0%');
+      expect(style.minWidth).toBe('min-content');
       expect(style.minHeight).toBe('48px');
       expect(style.width).not.toBe('33.33%');
     }
   );
 
-  it('scrolls the tab row sideways rather than letting tabs overlap', () => {
+  it('keeps the tab row scrollable as a last resort instead of letting tabs overlap', () => {
     renderTabs();
     const style = getComputedStyle(screen.getByRole('tablist'));
     expect(style.overflowX).toBe('auto');
