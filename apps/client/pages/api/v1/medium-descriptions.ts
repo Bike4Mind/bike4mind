@@ -14,12 +14,15 @@ import {
   describeForMedium,
 } from '@server/ai/describeForMedium';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
+import { assertFilesReadScope } from '@bike4mind/server-utils/files/fileScopes';
 import { loadAccessibleFabFile } from '@bike4mind/server-utils/files/loadAccessibleFabFile';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { NotFoundError, UnprocessableEntityError } from '@bike4mind/server-utils/utils/errors';
 import { admitRequestCompletion } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 
 const handler = nextRouteForContract(createMediumDescriptionContract).post(async (req, res) => {
+  // The model reads the file's content with the key owner's access, so it is a files read.
+  assertFilesReadScope(req);
   const { file_id: fileId, target, source_prompt: sourcePrompt } = req.validated;
   // A malformed id is a 404, not a CastError from deep in the query (CONVENTIONS.md status table).
   if (!isValidObjectId(fileId)) throw new NotFoundError('File not found');
@@ -30,7 +33,13 @@ const handler = nextRouteForContract(createMediumDescriptionContract).post(async
   try {
     const draft = await describeForMedium(
       {
-        file: { fileName: file.fileName, mimeType: file.mimeType, notes: file.notes, fileUrl: file.fileUrl },
+        file: {
+          fileName: file.fileName,
+          mimeType: file.mimeType,
+          fileSize: file.fileSize,
+          notes: file.notes,
+          fileUrl: file.fileUrl,
+        },
         target,
         sourcePrompt,
       },

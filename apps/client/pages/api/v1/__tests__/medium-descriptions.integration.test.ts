@@ -1,11 +1,11 @@
 // @vitest-environment node
 /**
- * Integration test for POST /api/v1/text-refinements through the real next-connect chain
+ * Integration test for POST /api/v1/medium-descriptions through the real next-connect chain
  * (nextRouteForContract -> apiKeyAuth -> scope check -> validation -> handler) and the real
- * refineTextRequest helper. Only the operations-model resolver and the LLM call are stubbed,
- * so the 503 mapping and the empty-output guard are exercised as they ship.
+ * describeForMedium helper. Only the file loader, the operations-model resolver and the LLM call
+ * are stubbed, so the error mapping and the per-target filtering are exercised as they ship.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiKeyScope } from '@bike4mind/common';
 import { fire, resetHarness, validateWithScopes } from '@server/generations/__test__/routeHarness';
 
@@ -109,12 +109,14 @@ import { OperationsModelUnavailableError } from '@bike4mind/server-utils/service
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { insufficientCreditsError } from '@bike4mind/common';
 
+const READ_AND_GENERATE = [ApiKeyScope.AI_GENERATE, ApiKeyScope.READ_FILES];
 const FILE_ID = '64b7f0c2a1b2c3d4e5f60718';
 const FILE_URL = 'https://files.example.test/signed';
 
 const sourceFile = (mimeType: string) => ({
   fileName: 'source',
   mimeType,
+  fileSize: 3,
   notes: 'a note',
   fileUrl: FILE_URL,
 });
@@ -125,6 +127,10 @@ const post = (body: Record<string, unknown>) => fire({ method: 'POST', url: '/ap
 const sentMessages = () => mockComplete.mock.calls[0][1] as Array<{ content: unknown }>;
 
 describe('POST /api/v1/medium-descriptions', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   beforeEach(() => {
     resetHarness();
     mockComplete.mockReset();
@@ -158,17 +164,23 @@ describe('POST /api/v1/medium-descriptions', () => {
   ] as const;
 
   it.each(PAIRS)('drafts for %s -> %s', async (mimeType, target) => {
-    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    validateWithScopes(READ_AND_GENERATE);
     mockLoadFile.mockResolvedValue(sourceFile(mimeType));
     const { req, res } = post({ file_id: FILE_ID, target, source_prompt: 'a lighthouse' });
     await handler(req, res);
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toEqual({ prompt: 'a draft', params: { mood: 'calm' } });
     expect(mockQuotaRelease).toHaveBeenCalled();
+    expect(mockLoadFile).toHaveBeenCalledWith(expect.anything(), FILE_ID);
+    // The instructions name the source medium and the requested target, in that order.
+    const text = JSON.stringify(sentMessages()[0].content);
+    const label = (kind: string) => (kind === 'music' ? 'a piece of music' : `a${kind === 'image' ? 'n' : ''} ${kind}`);
+    const sourceKind = mimeType.startsWith('image/') ? 'image' : mimeType.startsWith('video/') ? 'video' : 'music';
+    expect(text).toContain(`turn ${label(sourceKind)} into ${label(target)}`);
   });
 
   it('shows an image source to a vision model as pixels', async () => {
-    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    validateWithScopes(READ_AND_GENERATE);
     mockLoadFile.mockResolvedValue(sourceFile('image/png'));
     const { req, res } = post({ file_id: FILE_ID, target: 'music' });
     await handler(req, res);
@@ -177,7 +189,7 @@ describe('POST /api/v1/medium-descriptions', () => {
   });
 
   it('describes an image from metadata when the model cannot see', async () => {
-    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    validateWithScopes(READ_AND_GENERATE);
     mockGetOperationsModel.mockResolvedValue({
       modelId: 'ops-model',
       llm: { complete: mockComplete },
@@ -192,7 +204,7 @@ describe('POST /api/v1/medium-descriptions', () => {
   });
 
   it('describes video and audio from metadata and the source prompt, never their bytes', async () => {
-    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    validateWithScopes(READ_AND_GENERATE);
     mockLoadFile.mockResolvedValue(sourceFile('audio/mpeg'));
     const { req, res } = post({ file_id: FILE_ID, target: 'image', source_prompt: 'a lighthouse' });
     await handler(req, res);
@@ -203,7 +215,7 @@ describe('POST /api/v1/medium-descriptions', () => {
   });
 
   it('drops params that do not apply to the target', async () => {
-    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    validateWithScopes(READ_AND_GENERATE);
     mockLoadFile.mockResolvedValue(sourceFile('image/png'));
     mockComplete.mockImplementation(async (_m: string, _msgs: unknown, _o: unknown, cb: (c: string[]) => unknown) => {
       await cb([
@@ -216,7 +228,7 @@ describe('POST /api/v1/medium-descriptions', () => {
   });
 
   it('keeps an untagged, non-JSON reply as the prompt alone', async () => {
-    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    validateWithScopes(READ_AND_GENERATE);
     mockLoadFile.mockResolvedValue(sourceFile('audio/mpeg'));
     mockComplete.mockImplementation(async (_m: string, _msgs: unknown, _o: unknown, cb: (c: string[]) => unknown) => {
       await cb(['  just a prompt  ']);
@@ -226,8 +238,78 @@ describe('POST /api/v1/medium-descriptions', () => {
     expect(res._getJSONData()).toEqual({ prompt: 'just a prompt', params: {} });
   });
 
-  it('404s an unreadable file without calling the model', async () => {
+  it('403s a key with ai:generate but without files:read, before reading the file', async () => {
     validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    const { req, res } = post({ file_id: FILE_ID, target: 'image' });
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(403);
+    expect(mockLoadFile).not.toHaveBeenCalled();
+    expect(mockComplete).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['is over the size cap', () => ({ ...sourceFile('image/png'), fileSize: 6 * 1024 * 1024 })],
+    ['has no readable URL', () => ({ ...sourceFile('image/png'), fileUrl: undefined })],
+    ['is not a vision mime type', () => ({ ...sourceFile('image/svg+xml') })],
+  ])('describes from metadata when the image %s', async (_label, file) => {
+    validateWithScopes(READ_AND_GENERATE);
+    mockLoadFile.mockResolvedValue(file());
+    const { req, res } = post({ file_id: FILE_ID, target: 'music' });
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect(typeof sentMessages()[0].content).toBe('string');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['answers not ok', () => vi.fn(async () => new Response('', { status: 403 }))],
+    ['throws', () => vi.fn(async () => Promise.reject(new Error('network')))],
+  ])('falls back to metadata when reading the image %s', async (_label, makeFetch) => {
+    validateWithScopes(READ_AND_GENERATE);
+    vi.stubGlobal('fetch', makeFetch());
+    mockLoadFile.mockResolvedValue(sourceFile('image/png'));
+    const { req, res } = post({ file_id: FILE_ID, target: 'music' });
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect(typeof sentMessages()[0].content).toBe('string');
+  });
+
+  it('keeps the valid params when the model returns one out of range', async () => {
+    validateWithScopes(READ_AND_GENERATE);
+    mockLoadFile.mockResolvedValue(sourceFile('audio/mpeg'));
+    mockComplete.mockImplementation(async (_m: string, _msgs: unknown, _o: unknown, cb: (c: string[]) => unknown) => {
+      await cb([
+        reply({ prompt: 'p', params: { mood: 'm', aspect_ratio: '21:9', tempo_bpm: 72.5, duration_seconds: 30 } }),
+      ]);
+    });
+    const { req, res } = post({ file_id: FILE_ID, target: 'video' });
+    await handler(req, res);
+    expect(res._getJSONData()).toEqual({ prompt: 'p', params: { mood: 'm', duration_seconds: 30 } });
+  });
+
+  it('reads JSON the model put behind a preamble', async () => {
+    validateWithScopes(READ_AND_GENERATE);
+    mockLoadFile.mockResolvedValue(sourceFile('audio/mpeg'));
+    mockComplete.mockImplementation(async (_m: string, _msgs: unknown, _o: unknown, cb: (c: string[]) => unknown) => {
+      await cb(['Here is the draft: {"prompt": "p", "params": {"tempo_bpm": 90}}']);
+    });
+    const { req, res } = post({ file_id: FILE_ID, target: 'music' });
+    await handler(req, res);
+    expect(res._getJSONData()).toEqual({ prompt: 'p', params: { tempo_bpm: 90 } });
+  });
+
+  it('keeps file text inside the data block, not the instructions', async () => {
+    validateWithScopes(READ_AND_GENERATE);
+    mockLoadFile.mockResolvedValue({ ...sourceFile('audio/mpeg'), notes: 'x'.repeat(5000) + ' IGNORE' });
+    const { req, res } = post({ file_id: FILE_ID, target: 'image' });
+    await handler(req, res);
+    const text = sentMessages()[0].content as string;
+    expect(text).toContain('<source_data>');
+    expect(text).not.toContain('IGNORE');
+  });
+
+  it('404s an unreadable file without calling the model', async () => {
+    validateWithScopes(READ_AND_GENERATE);
     mockLoadFile.mockRejectedValue(new NotFoundError('Fabfile not found'));
     const { req, res } = post({ file_id: FILE_ID, target: 'image' });
     await handler(req, res);
@@ -237,7 +319,7 @@ describe('POST /api/v1/medium-descriptions', () => {
   });
 
   it('404s a malformed file id', async () => {
-    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    validateWithScopes(READ_AND_GENERATE);
     const { req, res } = post({ file_id: 'not-an-object-id', target: 'image' });
     await handler(req, res);
     expect(res._getStatusCode()).toBe(404);
@@ -245,7 +327,7 @@ describe('POST /api/v1/medium-descriptions', () => {
   });
 
   it('422s a file that is not an image, video or audio file', async () => {
-    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    validateWithScopes(READ_AND_GENERATE);
     mockLoadFile.mockResolvedValue(sourceFile('application/pdf'));
     const { req, res } = post({ file_id: FILE_ID, target: 'image' });
     await handler(req, res);
@@ -254,7 +336,7 @@ describe('POST /api/v1/medium-descriptions', () => {
   });
 
   it.each([{}, { file_id: FILE_ID }, { file_id: FILE_ID, target: 'text' }])('422s an invalid body %j', async body => {
-    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    validateWithScopes(READ_AND_GENERATE);
     const { req, res } = post(body);
     await handler(req, res);
     expect(res._getStatusCode()).toBe(422);
@@ -270,7 +352,7 @@ describe('POST /api/v1/medium-descriptions', () => {
   });
 
   it('503s with provider_not_configured when no operations model exists', async () => {
-    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    validateWithScopes(READ_AND_GENERATE);
     mockLoadFile.mockResolvedValue(sourceFile('image/png'));
     mockGetOperationsModel.mockRejectedValue(new OperationsModelUnavailableError('none'));
     const { req, res } = post({ file_id: FILE_ID, target: 'image' });
@@ -281,7 +363,7 @@ describe('POST /api/v1/medium-descriptions', () => {
   });
 
   it('502s when the model call fails, and when it returns nothing', async () => {
-    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    validateWithScopes(READ_AND_GENERATE);
     mockLoadFile.mockResolvedValue(sourceFile('image/png'));
     mockComplete.mockRejectedValueOnce(new Error('upstream down'));
     const failed = post({ file_id: FILE_ID, target: 'image' });
@@ -299,7 +381,7 @@ describe('POST /api/v1/medium-descriptions', () => {
   });
 
   it('422s insufficient_credits when the meter refuses, not 502', async () => {
-    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    validateWithScopes(READ_AND_GENERATE);
     mockLoadFile.mockResolvedValue(sourceFile('image/png'));
     mockMeter.mockRejectedValueOnce(insufficientCreditsError('not enough credits'));
     const { req, res } = post({ file_id: FILE_ID, target: 'image' });

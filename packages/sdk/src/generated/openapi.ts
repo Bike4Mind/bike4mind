@@ -1463,7 +1463,7 @@ export interface paths {
     put?: never;
     /**
      * Describe a file for another medium
-     * @description Reads the file `file_id` (an image, video or audio file you can read) and drafts a prompt for generating `target` (`image`, `video` or `music`) from it, with suggested `params`: `mood` for every target, `aspect_ratio` for image and video, `duration_seconds` for video and music, `tempo_bpm` for music. Every field is only a draft for the client to edit. An image source is looked at by a vision model; video and audio sources are described from their file name and notes plus the optional `source_prompt` (at most 2000 characters, typically the prompt that made the file), because no model reads audio or video bytes yet. The call is billed in credits for the tokens it used, like any chat completion. Authenticate with an API key (`b4m_live_`) carrying `ai:generate`, or a JWT.
+     * @description Reads the file `file_id` (an image, video or audio file you can read) and drafts a prompt for generating `target` (`image`, `video` or `music`) from it, with suggested `params`: `mood` for every target, `aspect_ratio` for image and video, `duration_seconds` for video and music, `tempo_bpm` for music. Every field is only a draft for the client to edit. An image source is looked at by a vision model; video and audio sources are described from their file name and notes plus the optional `source_prompt` (at most 2000 characters, typically the prompt that made the file), because no model reads audio or video bytes yet. The call is billed in credits for the tokens it used, like any chat completion. Authenticate with an API key (`b4m_live_`) carrying `ai:generate` and `files:read`, or a JWT.
      */
     post: operations['createMediumDescription'];
     delete?: never;
@@ -33667,7 +33667,7 @@ export interface operations {
           'application/json': components['schemas']['createMediumDescriptionResponse401'];
         };
       };
-      /** @description The API key does not hold `ai:generate`, or AI features are disabled on this account by an administrator. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
+      /** @description The API key does not hold `ai:generate` and `files:read`, or AI features are disabled on this account by an administrator. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

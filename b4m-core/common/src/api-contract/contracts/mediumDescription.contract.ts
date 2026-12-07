@@ -37,7 +37,7 @@ export const createMediumDescriptionContract = defineEndpoint({
     'audio sources are described from their file name and notes plus the optional `source_prompt` ' +
     `(at most ${MAX_MEDIUM_SOURCE_PROMPT_CHARS} characters, typically the prompt that made the file), because ` +
     'no model reads audio or video bytes yet. The call is billed in credits for the tokens it used, like any ' +
-    'chat completion. Authenticate with an API key (`b4m_live_`) carrying `ai:generate`, or a JWT.',
+    'chat completion. Authenticate with an API key (`b4m_live_`) carrying `ai:generate` and `files:read`, or a JWT.',
   tags: ['AI'],
   auth: 'apiKeyOrJwt',
   scopes: [ApiKeyScope.AI_GENERATE],
@@ -65,7 +65,7 @@ export const createMediumDescriptionContract = defineEndpoint({
     },
     403: {
       description:
-        'The API key does not hold `ai:generate`, or AI features are disabled on this account by an administrator. ' +
+        'The API key does not hold `ai:generate` and `files:read`, or AI features are disabled on this account by an administrator. ' +
         SPEND_FROZEN_FORBIDDEN_NOTE,
       schema: MeteredForbiddenErrorSchema,
     },
