@@ -1,4 +1,5 @@
 import { issueSessionForRequest } from '@server/auth/issueSession';
+import { consumeFirstLandingPath } from '@server/auth/firstLandingPath';
 import { blockedSignInMessage, configuredSupportEmail } from '@server/auth/blockedSignIn';
 import { signupProtection } from '@bike4mind/server-utils/auth/signupProtection';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
@@ -398,7 +399,8 @@ const handler = baseApi({ auth: false })
       // response carries the same redacted shape as GET /users/[id]. `select:false` alone
       // does not cover every secret field, so serialize at the boundary here too.
       const safeUser = redactUserSecretsForSelf(existingUser);
-      return respond(res, otcLoginResponseSchema, { ...safeUser, ...tokens });
+      const firstLandingPath = await consumeFirstLandingPath(existingUser.id);
+      return respond(res, otcLoginResponseSchema, { ...safeUser, firstLandingPath, ...tokens });
     }
 
     // --- NEW USER REGISTRATION ---
@@ -731,8 +733,9 @@ const handler = baseApi({ auth: false })
       device: buildSessionDevice(req),
     });
     setRefreshCookie(res, registrationSession.refreshToken);
+    const firstLandingPath = await consumeFirstLandingPath(newUser.id);
     return respond(res, otcRegistrationResponseSchema, {
-      user: redactUserSecretsForSelf(await resolveRoleAdminPermissions(newUser)),
+      user: { ...redactUserSecretsForSelf(await resolveRoleAdminPermissions(newUser)), firstLandingPath },
       accessToken: registrationSession.accessToken,
       ...(domainGrant.packageRefusal && {
         signupGrantNotice: signupDomainGrantRefusalNotice(domainGrant.packageRefusal),

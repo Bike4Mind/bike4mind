@@ -1165,6 +1165,8 @@ const dataLakeResearchQueueSubscription = dataLakeResearchQueue.subscribe(
     timeout: '10 minutes',
     vpc: lambdaVpc,
     link: [...allSecrets, fabFileBucket, eventBus],
+    // The relevance judge defaults to Bedrock models, which sign with this role.
+    permissions: [{ actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'], resources: ['*'] }],
     environment: {
       ...DEFAULT_LAMBDA_ENVIRONMENT,
       // Research runs resolve the web-search provider like ChatCompletion does; same wiring

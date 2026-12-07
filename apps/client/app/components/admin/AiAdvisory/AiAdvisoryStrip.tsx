@@ -9,6 +9,7 @@ import { BlockIpDialog } from '../BlockedIPs/IpBlockDialogs';
 import { AI_ADVISORY_MARK } from '../shared/AiSuggestion';
 import { usersTabLinkSearch } from '../Users/usersTabSearch';
 import { DETECTOR_LABELS } from '../shadowDetectorLabels';
+import { useMissingAdminPermission } from '../shared/MissingPermission';
 import { SectionCard } from '../shared/SectionCard';
 import { WatchAccountsButton } from '../CampaignWatches/WatchAccountsButton';
 import { AdminPermissionAction } from '../shared';
@@ -34,7 +35,8 @@ const networkLabel = (network: AiAdvisoryNetwork) =>
  */
 export function AiAdvisoryStrip() {
   const navigate = useNavigate();
-  const { data } = useAiAdvisory();
+  const canReadAdvisory = useMissingAdminPermission('support:read') === null;
+  const { data } = useAiAdvisory({ enabled: canReadAdvisory });
   const [blockingIp, setBlockingIp] = useState<string | null>(null);
   const advisories = useMemo(() => data?.advisories ?? [], [data]);
   const detector = useMemo(() => topDetector(advisories), [advisories]);

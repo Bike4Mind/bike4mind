@@ -24,7 +24,13 @@ const messages = [{ role: 'user' as const, content: 'assess' }];
 function harness(operation: 'image_prompt_resolution' | 'sre_diagnosis' = 'image_prompt_resolution') {
   const attempts = new Map<string, IPlatformAttempt>();
   const accounting = {
-    diagnostics: vi.fn(async () => ({ attempts: [...attempts.values()], total: attempts.size, byState: {} })),
+    diagnostics: vi.fn(async () => ({
+      attempts: [...attempts.values()],
+      total: attempts.size,
+      byState: {},
+      nextCursor: undefined as string | undefined,
+    })),
+    get: vi.fn(async (id: string) => attempts.get(id) ?? null),
     register: vi.fn(async input => {
       const existing = attempts.get(input.providerCallId);
       if (existing) return existing;
@@ -111,7 +117,17 @@ describe('semantic platform completion metering', () => {
     expect(h.complete).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['diagnostics', 'register', 'claimDispatch'] as const)(
+  it('admits a call by point lookup however many attempts its execution already holds', async () => {
+    const h = harness();
+    h.accounting.diagnostics.mockResolvedValue({ attempts: [], total: 5000, byState: {}, nextCursor: 'more' });
+    await h.meter.complete(h.backend, model, messages, {}, h.onText, 'resolve:first');
+    const [registered] = h.accounting.register.mock.calls[0];
+    expect(h.accounting.get).toHaveBeenCalledWith(registered.providerCallId);
+    expect(h.accounting.diagnostics).not.toHaveBeenCalled();
+    expect(h.complete).toHaveBeenCalledOnce();
+  });
+
+  it.each(['get', 'register', 'claimDispatch'] as const)(
     'keeps %s datastore failures distinct from proven local refusal',
     async phase => {
       const h = harness();

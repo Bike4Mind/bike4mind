@@ -82,6 +82,78 @@ const overview = {
   overrides: [],
 };
 
+const opsSignals = {
+  generatedAt: '2026-12-04T10:05:00.000Z',
+  queues: {
+    items: [
+      {
+        label: 'image-generation',
+        displayName: 'Image generation',
+        application: 'Images',
+        deployed: true,
+        deadLetters: 3,
+        oldestAgeSec: 7200,
+      },
+    ],
+  },
+  ecs: { items: [{ label: 'chat-completion', running: 1, desired: 2, pending: 1, rolloutState: 'COMPLETED' }] },
+  breakers: { items: [{ name: 'github', scope: 'integration', state: 'open', mode: 'auto', detail: 'Retry later.' }] },
+  alarms: { items: [{ name: 'dlq-x-messages', since: '2026-12-04T09:00:00.000Z' }], total: 4 },
+  crons: {
+    items: [
+      {
+        name: 'creditHoldSweep',
+        status: 'failing',
+        intervalSec: 900,
+        lastStartedAt: null,
+        lastSucceededAt: '2026-12-04T09:00:00.000Z',
+        lastFailedAt: '2026-12-04T10:00:00.000Z',
+        lastErrorClass: 'MongoServerError',
+      },
+    ],
+  },
+  external: { items: [], error: 'External check history could not be read' },
+};
+
+const databaseView = {
+  generatedAt: '2026-12-04T10:05:00.000Z',
+  connected: true,
+  hosting: 'mongodb_cloud',
+  ping: { value: { samplesMs: [2.1, 1.8, 2.4], medianMs: 2.1 } },
+  topology: {
+    value: {
+      kind: 'replica_set',
+      setName: 'rs0',
+      primary: 'a.example.mongodb.net:27017',
+      members: [
+        { host: 'a.example.mongodb.net:27017', role: 'primary' },
+        { host: 'b.example.mongodb.net:27017', role: 'secondary' },
+      ],
+    },
+  },
+  size: { value: null, error: 'Database size could not be read' },
+  driver: {
+    name: 'nodejs|Mongoose',
+    version: '6.20.0',
+    odmVersion: '8.24.8',
+    serverVersion: '7.0.12',
+    srv: true,
+    tls: true,
+    retryWrites: true,
+    retryReads: true,
+    readPreference: 'primary',
+    writeConcern: null,
+    minPoolSize: 0,
+    maxPoolSize: 2,
+    serverSelectionTimeoutMS: 30000,
+    compressors: [],
+  },
+  checks: [
+    { key: 'connection', label: 'Connection', state: 'pass', detail: 'Connected' },
+    { key: 'tls', label: 'TLS', state: 'pass', detail: 'On' },
+  ],
+};
+
 let current = incident();
 
 const mockGets = (rows: () => unknown[] = () => [current]) =>
@@ -90,6 +162,8 @@ const mockGets = (rows: () => unknown[] = () => [current]) =>
     if (url === `${BASE}/incidents`) return { data: { incidents: rows() } };
     if (url === `${BASE}/incidents/${ID}`) return { data: { incident: current, components: [] } };
     if (url === `${BASE}/components`) return { data: { components: [component()] } };
+    if (url === `${BASE}/ops-signals`) return { data: opsSignals };
+    if (url === `${BASE}/database`) return { data: databaseView };
     throw new Error(`unexpected GET ${url}`);
   });
 
@@ -306,6 +380,77 @@ describe('StatusPageTab', () => {
     expect(await screen.findByTestId('status-component-actions-chat')).toBeDisabled();
   });
 
+  it('shows a support reader the ops signals view, loading it only once opened', async () => {
+    user.currentUser = { isAdmin: false, adminPermissions: ['support:read'] };
+    renderTab();
+
+    await screen.findByTestId('status-component-row-chat');
+    expect(getMock).not.toHaveBeenCalledWith(`${BASE}/ops-signals`);
+    fireEvent.click(screen.getByTestId('status-tab-view-ops'));
+
+    expect(await screen.findByTestId('status-ops-dlq-image-generation')).toHaveTextContent('3');
+    expect(screen.getByTestId('status-ops-queues-row-image-generation')).toHaveTextContent('2.0h');
+    expect(screen.getByTestId('status-ops-ecs-tasks-chat-completion')).toHaveTextContent('1 / 2');
+    expect(screen.getByTestId('status-ops-breaker-integration-github')).toHaveTextContent('Open');
+    expect(screen.getByTestId('status-ops-alarms-row-dlq-x-messages')).toBeInTheDocument();
+    expect(screen.getByTestId('status-ops-cron-creditHoldSweep')).toHaveTextContent('Failing');
+    expect(screen.getByTestId('status-ops-external-error')).toHaveTextContent('could not be read');
+    expect(screen.queryByTestId('status-incidents-card')).not.toBeInTheDocument();
+  });
+
+  it('hides the database view from a status manager without settings:manage', async () => {
+    renderTab();
+
+    await screen.findByTestId('status-component-row-chat');
+    expect(screen.getByTestId('status-tab-view-ops')).toBeInTheDocument();
+    expect(screen.queryByTestId('status-tab-view-database')).not.toBeInTheDocument();
+    expect(getMock).not.toHaveBeenCalledWith(`${BASE}/database`);
+  });
+
+  it('shows a settings manager the database view, loading it only once opened', async () => {
+    user.currentUser = { isAdmin: false, adminPermissions: ['status:manage', 'settings:manage'] };
+    renderTab();
+
+    await screen.findByTestId('status-component-row-chat');
+    expect(getMock).not.toHaveBeenCalledWith(`${BASE}/database`);
+    fireEvent.click(screen.getByTestId('status-tab-view-database'));
+
+    expect(await screen.findByTestId('status-database-hosting')).toHaveTextContent('MongoDB Cloud');
+    expect(screen.getByTestId('status-database-check-tls')).toHaveTextContent('Pass');
+    expect(screen.getByTestId('status-database-member-role-a.example.mongodb.net:27017')).toHaveTextContent('Primary');
+    expect(screen.getByTestId('status-database-size-error')).toHaveTextContent('could not be read');
+    expect(screen.getByTestId('status-database-driver-version')).toHaveTextContent('6.20.0');
+    const pingTile = screen.getAllByTestId('admin-stat-tile').find(t => t.textContent?.startsWith('Ping latency'));
+    expect(pingTile).toHaveTextContent('2.1 ms');
+    expect(screen.queryByTestId('status-incidents-card')).not.toBeInTheDocument();
+  });
+
+  it('shows a dash, not 0, in a key number whose section did not load', async () => {
+    const failed = { items: [], error: 'could not be read' };
+    const others = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (url: string) =>
+      url === `${BASE}/ops-signals`
+        ? {
+            data: {
+              ...opsSignals,
+              queues: { items: [], notConfigured: true },
+              alarms: { ...failed, total: null },
+              breakers: failed,
+              crons: failed,
+            },
+          }
+        : others(url)
+    );
+    renderTab();
+    fireEvent.click(await screen.findByTestId('status-tab-view-ops'));
+
+    await screen.findByTestId('status-ops-alarms-error');
+    for (const label of ['Dead letters', 'Alarms firing', 'Breakers not closed', 'Scheduled jobs behind']) {
+      const tile = screen.getAllByTestId('admin-stat-tile').find(t => t.textContent?.startsWith(label));
+      expect(within(tile!).getByLabelText('None')).toBeInTheDocument();
+    }
+  });
+
   it('shows the error state when incidents fail to load', async () => {
     mockGets(() => {
       throw new Error('boom');
@@ -318,5 +463,25 @@ describe('StatusPageTab', () => {
     renderTab();
 
     expect(await screen.findByText("Couldn't load incidents.")).toBeInTheDocument();
+  });
+
+  it('words the empty incident list for each filter', async () => {
+    mockGets(() => []);
+    renderTab();
+
+    const card = () => within(screen.getByTestId('status-incidents-card'));
+    expect(await card().findByText('No active incidents')).toBeInTheDocument();
+
+    const expected = [
+      ['draft', 'No draft incidents'],
+      ['scheduled', 'No scheduled incidents'],
+      ['resolved', 'No resolved incidents'],
+      ['retracted', 'No retracted incidents'],
+      ['all', 'No incidents yet'],
+    ] as const;
+    for (const [id, title] of expected) {
+      fireEvent.click(screen.getByTestId(`status-incident-views-${id}-btn`));
+      expect(await card().findByText(title)).toBeInTheDocument();
+    }
   });
 });

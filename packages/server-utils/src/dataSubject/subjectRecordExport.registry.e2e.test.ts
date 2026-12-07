@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   accountDeletionNoticeRepository,
   mongoose,
+  LakeMemorySourceCoverage,
   oauthClientSignInRepository,
   PlatformAttempt,
   platformAttemptRepository,
@@ -38,6 +39,35 @@ afterAll(async () => {
 });
 
 describe('SubjectRecordExport over the real registry', () => {
+  it('exports source coverage to its owner and erases it without touching other owners', async () => {
+    const ownerUserId = new mongoose.Types.ObjectId().toString();
+    const other = new mongoose.Types.ObjectId().toString();
+    const fields = {
+      dataLakeId: 'lake',
+      fabFileId: 'source',
+      datalakeTag: 'lake:test',
+      generation: 'epoch',
+      fingerprint: 'a'.repeat(64),
+      token: 'claim',
+      status: 'pending',
+    };
+    await LakeMemorySourceCoverage.create({ ...fields, ownerUserId });
+    await LakeMemorySourceCoverage.create({ ...fields, dataLakeId: 'other-lake', ownerUserId: other });
+    const records = [];
+    for await (const record of new SubjectRecordExport({ userId: ownerUserId, emails: [] }).records(
+      'LakeMemorySourceCoverage'
+    ))
+      records.push(record);
+    expect(records).toHaveLength(1);
+    expect(records[0].ownerUserId).toBe(ownerUserId);
+    expect(records[0]).not.toHaveProperty('token');
+    await new SubjectErasureExecutor({ userId: ownerUserId, emails: [] }, async () => {}, {
+      LakeMemorySourceCoverage: DATA_HOLDER_REGISTRY.LakeMemorySourceCoverage,
+    }).run();
+    expect(await LakeMemorySourceCoverage.countDocuments({ ownerUserId })).toBe(0);
+    expect(await LakeMemorySourceCoverage.countDocuments({ ownerUserId: other })).toBe(1);
+  });
+
   it('withholds actorless platform accounting from personal exports and preserves it through person erasure', async () => {
     const userId = new mongoose.Types.ObjectId().toString();
     const at = new Date(Date.now() - 2000);
@@ -110,7 +140,7 @@ describe('SubjectRecordExport over the real registry', () => {
       expect(() => assertEveryModelClassified([...mongoose.modelNames(), 'UnclassifiedPlatformFixture'])).toThrow(
         'UnclassifiedPlatformFixture'
       );
-      const exporter = new SubjectRecordExport({ userId, email: null });
+      const exporter = new SubjectRecordExport({ userId, emails: [] });
       const attempts = [];
       for await (const row of exporter.records('PlatformAttempt')) attempts.push(row);
       expect(attempts).toEqual([]);
@@ -120,7 +150,7 @@ describe('SubjectRecordExport over the real registry', () => {
       expect(usage[0].requestId).toBe(`personal-call-${userId}`);
       const beforeAttempt = await PlatformAttempt.findOne({ providerCallId }).lean();
       const beforeUsage = await UsageEvent.findById(platform.id).lean();
-      await new SubjectErasureExecutor({ userId, email: null }, async () => {}, {
+      await new SubjectErasureExecutor({ userId, emails: [] }, async () => {}, {
         PlatformAttempt: DATA_HOLDER_REGISTRY.PlatformAttempt,
         UsageEvent: DATA_HOLDER_REGISTRY.UsageEvent,
       }).run();
@@ -150,14 +180,14 @@ describe('SubjectRecordExport over the real registry', () => {
     await model.create({ _id: 'export-client', revision: 2, reservations });
     try {
       const records = [];
-      for await (const record of new SubjectRecordExport({ userId, email: null }).records('SpokeBudget')) {
+      for await (const record of new SubjectRecordExport({ userId, emails: [] }).records('SpokeBudget')) {
         records.push(record);
       }
       expect(records).toEqual([{ _id: 'export-client', reservations: [reservations[0]] }]);
       expect(JSON.stringify(records)).not.toContain(otherUserId);
 
       const before = await model.findById('export-client').lean();
-      const result = await new SubjectErasureExecutor({ userId, email: null }, async () => {}, {
+      const result = await new SubjectErasureExecutor({ userId, emails: [] }, async () => {}, {
         SpokeBudget: DATA_HOLDER_REGISTRY.SpokeBudget,
       }).run();
       expect(result).toEqual([expect.objectContaining({ model: 'SpokeBudget', retained: 1, deleted: 0 })]);
@@ -178,7 +208,7 @@ describe('SubjectRecordExport over the real registry', () => {
     if (!claimed) throw new Error('Notice was not claimed');
 
     const records: Record<string, unknown>[] = [];
-    for await (const record of new SubjectRecordExport({ userId, email }).records('AccountDeletionNotice')) {
+    for await (const record of new SubjectRecordExport({ userId, emails: [email] }).records('AccountDeletionNotice')) {
       records.push(record);
     }
     expect(records).toHaveLength(1);
@@ -188,7 +218,7 @@ describe('SubjectRecordExport over the real registry', () => {
     expect((await accountDeletionNoticeRepository.find(idHash))?.leaseToken).toBe(claimed.leaseToken);
 
     const unrelated: Record<string, unknown>[] = [];
-    for await (const record of new SubjectRecordExport({ userId, email: 'other-export@example.com' }).records(
+    for await (const record of new SubjectRecordExport({ userId, emails: ['other-export@example.com'] }).records(
       'AccountDeletionNotice'
     )) {
       unrelated.push(record);
@@ -205,7 +235,7 @@ describe('SubjectRecordExport over the real registry', () => {
     await oauthClientSignInRepository.recordSignIn({ userId, clientId: 'export-app', at: last });
     await oauthClientSignInRepository.recordSignIn({ userId: other, clientId: 'other-app', at: last });
 
-    const exporter = new SubjectRecordExport({ userId, email: 'signin-export@example.com' });
+    const exporter = new SubjectRecordExport({ userId, emails: ['signin-export@example.com'] });
     expect(exporter.models).toContain('OAuthClientSignIn');
     const records: Record<string, unknown>[] = [];
     for await (const record of exporter.records('OAuthClientSignIn')) records.push(record);
@@ -219,7 +249,7 @@ describe('SubjectRecordExport over the real registry', () => {
   it('queries every classified model without error', async () => {
     assertEveryModelClassified(mongoose.modelNames());
     const userId = new mongoose.Types.ObjectId().toString();
-    const exporter = new SubjectRecordExport({ userId, email: 'subject@example.com' });
+    const exporter = new SubjectRecordExport({ userId, emails: ['subject@example.com'] });
 
     const order = await exporter.walkOrder();
     expect([...order].sort()).toEqual([...exporter.models].sort());
@@ -255,7 +285,7 @@ describe('SubjectRecordExport over the real registry', () => {
     const find = vi.spyOn(Organization, 'find');
     try {
       const records = [];
-      for await (const record of new SubjectRecordExport({ userId, email: null }).records('FabFile')) {
+      for await (const record of new SubjectRecordExport({ userId, emails: [] }).records('FabFile')) {
         records.push(record);
       }
 
@@ -285,7 +315,7 @@ describe('SubjectRecordExport over the real registry', () => {
       signupMeta: { ip: '10.0.0.9' },
       userNotes: [{ note: 'checked', userName: 'Admin A' }],
     });
-    const exporter = new SubjectRecordExport({ userId: userId.toString(), email: 'own-record@example.com' });
+    const exporter = new SubjectRecordExport({ userId: userId.toString(), emails: ['own-record@example.com'] });
 
     const records = [];
     for await (const record of exporter.records('User')) records.push(JSON.parse(JSON.stringify(record)));
@@ -313,7 +343,9 @@ describe('SubjectRecordExport over the real registry', () => {
     });
     const exportFor = async (userId: string, email: string | null) => {
       const records = [];
-      for await (const record of new SubjectRecordExport({ userId, email }).records('AdminApproval')) {
+      for await (const record of new SubjectRecordExport({ userId, emails: email ? [email] : [] }).records(
+        'AdminApproval'
+      )) {
         records.push(JSON.parse(JSON.stringify(record)));
       }
       return records;
@@ -346,7 +378,7 @@ describe('SubjectRecordExport over the real registry', () => {
     });
 
     const records = [];
-    for await (const record of new SubjectRecordExport({ userId: subject, email: null }).records('AdminAuditLog')) {
+    for await (const record of new SubjectRecordExport({ userId: subject, emails: [] }).records('AdminAuditLog')) {
       records.push(JSON.parse(JSON.stringify(record)));
     }
 
@@ -369,7 +401,7 @@ describe('SubjectRecordExport over the real registry', () => {
     await mongoose.model('AdminAuditLog').collection.insertMany([row([other, subject]), row([other])]);
 
     const records = [];
-    for await (const record of new SubjectRecordExport({ userId: subject, email: null }).records('AdminAuditLog')) {
+    for await (const record of new SubjectRecordExport({ userId: subject, emails: [] }).records('AdminAuditLog')) {
       records.push(JSON.parse(JSON.stringify(record)));
     }
 
@@ -377,7 +409,7 @@ describe('SubjectRecordExport over the real registry', () => {
     expect(records[0].details.removedUserIds).toEqual([subject]);
     expect(JSON.stringify(records)).not.toContain(other);
 
-    const collections = await new SubjectErasurePlan({ userId: subject, email: null }).collections();
+    const collections = await new SubjectErasurePlan({ userId: subject, emails: [] }).collections();
     expect(collections.find(({ model }) => model === 'AdminAuditLog')).toMatchObject({
       deleted: 0,
       anonymized: 0,
@@ -420,7 +452,7 @@ describe('SubjectRecordExport over the real registry', () => {
     });
     const exportFor = async (userId: string) => {
       const records = [];
-      for await (const record of new SubjectRecordExport({ userId, email: null }).records('AbuseEvalSet')) {
+      for await (const record of new SubjectRecordExport({ userId, emails: [] }).records('AbuseEvalSet')) {
         records.push(JSON.parse(JSON.stringify(record)));
       }
       return records;
@@ -472,7 +504,7 @@ describe('SubjectRecordExport over the real registry', () => {
       runs: [],
     });
     const records = [];
-    for await (const record of new SubjectRecordExport({ userId: both, email: null }).records('AbuseEvalSet')) {
+    for await (const record of new SubjectRecordExport({ userId: both, emails: [] }).records('AbuseEvalSet')) {
       records.push(JSON.parse(JSON.stringify(record)));
     }
 
@@ -489,7 +521,9 @@ describe('SubjectRecordExport over the real registry', () => {
 describe('SubjectErasurePlan over the real registry', () => {
   it('walks every classified model without error', async () => {
     const userId = new mongoose.Types.ObjectId().toString();
-    await expect(new SubjectErasurePlan({ userId, email: 'subject@example.com' }).collections()).resolves.toEqual([]);
+    await expect(new SubjectErasurePlan({ userId, emails: ['subject@example.com'] }).collections()).resolves.toEqual(
+      []
+    );
   });
 
   it('lists the apps the subject signed in to for deletion, counting only their rows', async () => {
@@ -499,7 +533,7 @@ describe('SubjectErasurePlan over the real registry', () => {
     await oauthClientSignInRepository.recordSignIn({ userId, clientId: 'plan-app-b', at });
     await oauthClientSignInRepository.recordSignIn({ userId: 'someone-else', clientId: 'plan-app-a', at });
 
-    const collections = await new SubjectErasurePlan({ userId, email: 'plan@example.com' }).collections();
+    const collections = await new SubjectErasurePlan({ userId, emails: ['plan@example.com'] }).collections();
     expect(collections.find(({ model }) => model === 'OAuthClientSignIn')).toMatchObject({
       deleted: 2,
       anonymized: 0,

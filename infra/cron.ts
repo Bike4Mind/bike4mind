@@ -48,6 +48,7 @@ import './statusPage';
 import './imageModerationReviewSweep';
 import './adminMorningBrief';
 import './organizationRetention';
+import './dataRetentionEnforcement';
 import { secrets } from './secrets';
 import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';

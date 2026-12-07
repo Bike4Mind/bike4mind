@@ -28,6 +28,7 @@ const GrantPackageSchema = new Schema<IGrantPackage>(
     expiresAt: { type: Date, default: null },
     createdBy: { type: String, required: true },
     reason: { type: String, default: null },
+    landingPath: { type: String, default: null },
     legacy: { type: Boolean, default: false },
   },
   { timestamps: true }

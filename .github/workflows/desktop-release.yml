@@ -151,16 +151,17 @@ jobs:
         run: pnpm turbo:core:build
       - name: Check desktop types
         run: pnpm --filter @bike4mind/desktop typecheck
-      # ci.yml's "Run Tests (desktop 1/2)" and "Run Tests (desktop 2/2)" legs own the desktop
-      # suite on PRs (Linux). The macOS run is kept for main only, as a guard on the build that
-      # actually ships. The local tool layer assumes a POSIX shell and paths, so Windows runs only
-      # the packaging script tests (the local package build and the bundled Node runtime) until
-      # that layer is ported.
+      # ci.yml's "Run Tests (desktop 1/2)" and "Run Tests (desktop 2/2)" legs run the desktop
+      # suite on Linux. The macOS run also runs on PRs, so a test that only fails on macOS shows a red
+      # check on the PR instead of first breaking a main release. That check is not required, so it
+      # does not stop a merge on its own. The local tool layer assumes a POSIX shell and paths, so
+      # Windows runs only the packaging script tests (the local package build and the bundled Node
+      # runtime) until that layer is ported.
       - name: Test desktop
-        if: matrix.platform == 'mac' && github.event_name != 'pull_request'
+        if: matrix.platform == 'mac'
         run: pnpm --filter @bike4mind/desktop test
       - name: Test desktop packaging script
-        if: matrix.platform != 'mac' || github.event_name == 'pull_request'
+        if: matrix.platform != 'mac'
         run: pnpm --filter @bike4mind/desktop exec node --test scripts/test_package_local.cjs scripts/test_node_runtime.cjs
       - name: Check updater transport with temporary profiles
         if: matrix.platform == 'linux'

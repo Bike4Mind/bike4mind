@@ -261,6 +261,24 @@ describe('registerUser', () => {
       expect(grantPackages.isInboxClaimed).toHaveBeenCalledWith('test@example.com');
     });
 
+    it('stamps the package landing as the one-time first landing', async () => {
+      grantPackages.findById.mockResolvedValue({ ...pkg, landingPath: '/from/package' });
+      await registerUser(baseParams, mockAdapters);
+      expect(mockAdapters.db.users.create.mock.calls[0][0].firstLandingPath).toBe('/from/package');
+    });
+
+    it('lets the invite landing win over the package landing', async () => {
+      grantPackages.findById.mockResolvedValue({ ...pkg, landingPath: '/from/package' });
+      mockInvite.landingPath = '/from/invite';
+      await registerUser(baseParams, mockAdapters);
+      expect(mockAdapters.db.users.create.mock.calls[0][0].firstLandingPath).toBe('/from/invite');
+    });
+
+    it('stamps no landing when neither the invite nor the package sets one', async () => {
+      await registerUser(baseParams, mockAdapters);
+      expect(mockAdapters.db.users.create.mock.calls[0][0]).not.toHaveProperty('firstLandingPath');
+    });
+
     it('stores a 0-credit package amount instead of leaving it to the default grant', async () => {
       grantPackages.findById.mockResolvedValue({ ...pkg, credits: 0 });
       await registerUser(baseParams, mockAdapters);
@@ -295,7 +313,9 @@ describe('registerUser', () => {
       ['daily_cap', 'This invite code has reached its signup limit for today, please try again tomorrow'],
     ])('refuses the signup naming the %s cap and leaves the invite unused', async (reason, message) => {
       grantPackages.reserveRedemption.mockResolvedValue({ outcome: 'refused', reason });
-      await expect(registerUser(baseParams, mockAdapters)).rejects.toThrow(new BadRequestError(message));
+      await expect(registerUser(baseParams, mockAdapters)).rejects.toThrow(
+        new BadRequestError(message, { field: 'inviteCode' })
+      );
       expect(mockAdapters.db.registrationInvites.update).not.toHaveBeenCalled();
       const [[claimedId, claimedAt]] = mockAdapters.db.registrationInvites.claimUnused.mock.calls;
       expect(mockAdapters.db.registrationInvites.releaseClaim).toHaveBeenCalledWith(

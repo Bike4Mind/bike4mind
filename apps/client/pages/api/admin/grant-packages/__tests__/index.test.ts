@@ -91,6 +91,21 @@ describe('/api/admin/grant-packages (POST)', () => {
     );
   });
 
+  it('stores and audits a landingPath on create, and rejects an invalid one', async () => {
+    const { req, res } = makeReqRes('POST', { body: { ...small, landingPath: '/some/route' } });
+    await handlers.post(req, res);
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ landingPath: '/some/route' }));
+    expect(audit).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({ details: expect.objectContaining({ landingPath: '/some/route' }) })
+    );
+
+    vi.clearAllMocks();
+    const bad = makeReqRes('POST', { body: { ...small, landingPath: '//evil.example' } });
+    await expect(handlers.post(bad.req, bad.res)).rejects.toThrow(/landingPath/);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
   it('refuses a large package without a reason', async () => {
     const { req, res } = makeReqRes('POST', { body: { ...small, credits: 60_000 } });
     await expect(handlers.post(req, res)).rejects.toThrow(/outdated version/i);
@@ -246,6 +261,34 @@ describe('/api/admin/grant-packages/[id] (PATCH)', () => {
       })
     );
   });
+
+  it('audits a landingPath change', async () => {
+    const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { landingPath: '/some/route' } });
+    await handlers.patch(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect(repo.updatePackage).toHaveBeenCalledWith('p1', { landingPath: '/some/route' });
+    expect(audit).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({ changes: [{ field: 'landingPath', before: null, after: '/some/route' }] })
+    );
+  });
+
+  it('clears a landingPath with null', async () => {
+    repo.findById.mockResolvedValue({ ...stored, landingPath: '/some/route' });
+    const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { landingPath: null } });
+    await handlers.patch(req, res);
+    expect(repo.updatePackage).toHaveBeenCalledWith('p1', { landingPath: null });
+  });
+
+  it.each(['//evil.example', '/\\evil', 'https://evil.example', '/login', '/a\nb'])(
+    'rejects landingPath %j with a 400 and never writes',
+    async landingPath => {
+      const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { landingPath } });
+      await expect(handlers.patch(req, res)).rejects.toThrow(/landingPath/);
+      expect(repo.updatePackage).not.toHaveBeenCalled();
+      expect(audit).not.toHaveBeenCalled();
+    }
+  );
 
   it('returns the stored package without a write or audit entry when nothing changed', async () => {
     const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { active: true, totalCap: 1 } });
