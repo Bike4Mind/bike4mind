@@ -6,16 +6,18 @@ import { normalizeSearchTerm, PublishedArtifactEventNameSchema } from '@bike4min
 import { toPublishUser } from '@server/services/publish/annotations';
 import { findAdmittedViewerArtifact } from '@server/services/publish/findAdmittedViewerArtifact';
 import { isCrawlerUserAgent } from '@server/services/publish/isCrawlerUserAgent';
-import { recordArtifactEvent } from '@server/services/publish/recordArtifactEvent';
+import { recordArtifactEvent, recordPageView } from '@server/services/publish/recordArtifactEvent';
 
 /** Count a visitor event a published artifact reported through the wrapper widget
- * (save_image, search). Aggregate counters only: nothing about the visitor is stored.
+ * (save_image, search), or the page view the widget reports for a cacheable public page (view).
+ * Aggregate counters only: nothing about the visitor is stored.
  */
 
 const BodySchema = z.object({
   /** Browser location.pathname of the viewer page: /p/..., /uc/..., or /a/<token>. */
   path: z.string().min(3).max(512),
-  name: PublishedArtifactEventNameSchema,
+  // `view` comes from the widget itself; its artifact bridge forwards only the artifact names.
+  name: z.union([PublishedArtifactEventNameSchema, z.literal('view')]),
   term: z.string().max(200).optional(),
 });
 
@@ -42,7 +44,7 @@ const handler = baseApi({ auth: false })
     const isOwner = !!viewer && String(viewer.id) === String(artifact.ownerId);
     if (isOwner || isCrawlerUserAgent(req.headers['user-agent'])) return res.status(204).end();
 
-    await recordArtifactEvent(artifact.publicId, name, term);
+    await (name === 'view' ? recordPageView(artifact.publicId) : recordArtifactEvent(artifact.publicId, name, term));
     return res.status(204).end();
   });
 

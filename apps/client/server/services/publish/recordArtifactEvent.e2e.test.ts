@@ -8,7 +8,7 @@ import {
 } from '../../../../../packages/database/src/__test__/createMongoServer';
 import { PUBLISHED_SEARCH_TERMS_CAP } from '@bike4mind/common';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
-import { recordArtifactEvent } from './recordArtifactEvent';
+import { recordArtifactEvent, recordPageView } from './recordArtifactEvent';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -106,5 +106,17 @@ describe('recordArtifactEvent (real database)', () => {
     const plain = await PublishedArtifact.findOne({ publicId: 'pub-1' }).lean<Counts>();
     expect(plain?.searchTerms).toBeUndefined();
     expect(plain?.searchCount).toBe(1);
+  });
+
+  it('counts a reported page view on viewCount only', async () => {
+    await publish();
+    await recordPageView('pub-1');
+    await recordPageView('pub-1');
+    const doc = await PublishedArtifact.findOne({ publicId: 'pub-1' })
+      .select('viewCount saveImageCount searchCount')
+      .lean<Counts & { viewCount?: number }>();
+    expect(doc?.viewCount).toBe(2);
+    expect(doc?.saveImageCount ?? 0).toBe(0);
+    expect(doc?.searchCount ?? 0).toBe(0);
   });
 });

@@ -41,3 +41,8 @@ export async function recordArtifactEvent(
   if ((await bumpExisting()).modifiedCount > 0) return;
   await PublishedArtifact.updateOne(live, { $inc: { searchCount: 1 } }, { runValidators: true });
 }
+
+/** Count one page view the widget reported. Same preconditions as recordArtifactEvent. */
+export async function recordPageView(publicId: string): Promise<void> {
+  await PublishedArtifact.updateOne({ publicId, deletedAt: null }, { $inc: { viewCount: 1 } }, { runValidators: true });
+}

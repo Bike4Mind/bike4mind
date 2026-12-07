@@ -97,7 +97,8 @@ window.parent.postMessage({ b4m: 'event', name: 'search', term: 'Oakland, CA' },
 - A search term is trimmed, lowercased and cut to 60 characters. Each page keeps counts for up to 100 distinct places; past that, searches are still counted but new places are not listed.
 - A page load sends at most 20 events, and the same search repeated within 2 seconds counts once.
 - Image saves and searches on your own page are not counted while you are signed in in that browser. If you are not signed in, they count like any visitor's.
-- Your own views are left out only on pages that require sign-in. A public page or a share link opens without your sign-in, so your own visits there count as views.
+- Views of a public bundle page are reported by the page itself, so visitors whose browser does not run the page's script (most bots) are not counted, and neither are you while you are signed in in that browser.
+- Other views are counted when the page opens. Pages that require sign-in leave you out. A public reply or file page, a share link and an embed open without your sign-in, so your own visits there count.
 - Link-preview crawlers are never counted.
 - You see views, image saves, searches and the top places on the page's card under Live Artifacts. Counts are totals; nothing about the visitor is stored.
 

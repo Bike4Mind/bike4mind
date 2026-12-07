@@ -15,8 +15,9 @@ import type { NextApiRequest, NextApiResponse } from 'next';
  *  2. The signed-in-viewer gate drop - hides the sign-up gate in a frame marked
  *     `data-b4m-gate` and reveals the bar's "Try" link. The in-frame half is
  *     server/services/publish/signupGateBridge.ts.
- *  3. The Published-gear view report - tells /api/publish/view about a signed-in viewer,
- *     only when the serve route marked this script tag with `data-b4m-count-view`.
+ *  3. The view reports - a cacheable public page counts its own view through /api/publish/event
+ *     (`data-b4m-report-view`), and a signed-in viewer is told to /api/publish/view for the
+ *     Published gear (`data-b4m-count-view`). Each runs only when the serve route marked the tag.
  *  4. The artifact event bridge - forwards the artifact's save_image / search postMessages to
  *     /api/publish/event.
  *  5. The comment overlay, which early-returns unless the #b4m-annotate-root mount node
@@ -146,6 +147,26 @@ const WIDGET_JS = String.raw`(function () {
       .catch(function () { token = null; return null; });
     return tokenPromise;
   }
+
+  // ---- page view report ----
+  // A CDN-cacheable public page is not counted by the serve route (a cached copy would count only
+  // misses and could never leave out the owner), so it marks this tag and the page counts itself
+  // through /api/publish/event. Once per load; the token is only for leaving out a signed-in owner,
+  // so an anonymous reader still makes no exchange, and it is shared with the report below.
+  (function () {
+    if (!document.querySelector('script[data-b4m-report-view]')) return;
+    (hasSession ? ensureToken(false) : Promise.resolve(null)).then(function (t) {
+      var headers = { 'Content-Type': 'application/json' };
+      if (t) headers['Authorization'] = 'Bearer ' + t;
+      return fetch(origin + '/api/publish/event', {
+        method: 'POST',
+        keepalive: true,
+        headers: headers,
+        credentials: 'same-origin',
+        body: JSON.stringify({ path: window.location.pathname, name: 'view' })
+      });
+    }).catch(function () {});
+  })();
 
   // ---- Published-gear view report ----
   // A navigation to a published page carries no credential, so the serve route counts every

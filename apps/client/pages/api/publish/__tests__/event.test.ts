@@ -9,6 +9,7 @@ const { mocks } = vi.hoisted(() => ({
     checkShareGrant: vi.fn(),
     hasGateProof: vi.fn(() => false),
     record: vi.fn(() => Promise.resolve()),
+    recordView: vi.fn(() => Promise.resolve()),
   },
 }));
 
@@ -51,6 +52,7 @@ vi.mock('@bike4mind/server-utils/services/publish/publishGateToken', () => ({
 }));
 vi.mock('@server/services/publish/recordArtifactEvent', () => ({
   recordArtifactEvent: (...a: unknown[]) => mocks.record(...a),
+  recordPageView: (...a: unknown[]) => mocks.recordView(...a),
 }));
 
 import handler from '../event';
@@ -89,6 +91,7 @@ beforeEach(() => {
   mocks.checkVisibility.mockResolvedValue({ ok: true });
   mocks.checkShareGrant.mockResolvedValue({ ok: true });
   mocks.record.mockResolvedValue(undefined);
+  mocks.recordView.mockResolvedValue(undefined);
   published();
 });
 
@@ -175,5 +178,38 @@ describe('POST /api/publish/event', () => {
     await run({ path: PATH, name: 'save_image' }, { user: { id: 'owner1', mfaPending: true } });
     expect(mocks.checkVisibility).toHaveBeenLastCalledWith(expect.anything(), undefined, expect.anything());
     expect(mocks.record).toHaveBeenCalledTimes(1);
+  });
+
+  describe('the page view the widget reports', () => {
+    it('counts an anonymous view as a view and nothing else', async () => {
+      const res = await run({ path: PATH, name: 'view' });
+      expect(res._getStatusCode()).toBe(204);
+      expect(mocks.recordView).toHaveBeenCalledWith('pub1');
+      expect(mocks.record).not.toHaveBeenCalled();
+    });
+
+    it('counts a signed-in non-owner', async () => {
+      await run({ path: PATH, name: 'view' }, { user: { id: 'friend' } });
+      expect(mocks.recordView).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips the signed-in owner', async () => {
+      const res = await run({ path: PATH, name: 'view' }, { user: { id: 'owner1' } });
+      expect(res._getStatusCode()).toBe(204);
+      expect(mocks.recordView).not.toHaveBeenCalled();
+    });
+
+    it('skips a crawler', async () => {
+      const res = await run({ path: PATH, name: 'view' }, { userAgent: 'Slackbot-LinkExpanding 1.0' });
+      expect(res._getStatusCode()).toBe(204);
+      expect(mocks.recordView).not.toHaveBeenCalled();
+    });
+
+    it('404s a viewer the page would not admit', async () => {
+      mocks.checkVisibility.mockResolvedValue({ ok: false, status: 403, error: 'Forbidden' });
+      const res = await run({ path: PATH, name: 'view' });
+      expect(res._getStatusCode()).toBe(404);
+      expect(mocks.recordView).not.toHaveBeenCalled();
+    });
   });
 });

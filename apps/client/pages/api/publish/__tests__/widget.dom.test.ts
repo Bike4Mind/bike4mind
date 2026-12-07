@@ -871,6 +871,63 @@ describe('publish widget - artifact event bridge', () => {
     }
   });
 
+  describe('page view report', () => {
+    const REPORT_TAG = '<script src="/api/publish/widget" data-b4m-report-view defer></script>';
+    const signIn = () =>
+      window.localStorage.setItem('access-token-storage', JSON.stringify({ state: { hasSession: true }, version: 1 }));
+    const viewReports = () => eventBodies().filter(b => b.name === 'view');
+
+    it('sends one anonymous view with no exchange', async () => {
+      document.body.innerHTML = `<iframe></iframe>${REPORT_TAG}`;
+      stubFetch({ signedIn: false });
+      await runWidget();
+
+      expect(viewReports()).toEqual([{ path: window.location.pathname, name: 'view' }]);
+      expect(eventCalls()[0].init?.keepalive).toBe(true);
+      expect((eventCalls()[0].init?.headers as Record<string, string>).Authorization).toBeUndefined();
+      expect(refreshCalls()).toHaveLength(0);
+    });
+
+    it('attaches a Bearer for a signed-in reader', async () => {
+      document.body.innerHTML = `<iframe></iframe>${REPORT_TAG}`;
+      signIn();
+      stubFetch({ signedIn: true });
+      await runWidget();
+
+      expect(viewReports()).toHaveLength(1);
+      expect((eventCalls()[0].init?.headers as Record<string, string>).Authorization).toBe('Bearer fresh.token');
+      expect(refreshCalls()).toHaveLength(1);
+    });
+
+    it('shares one exchange with the Published-gear report', async () => {
+      document.body.innerHTML =
+        '<iframe></iframe><script src="/api/publish/widget" data-b4m-count-view data-b4m-report-view defer></script>';
+      signIn();
+      stubFetch({ signedIn: true });
+      await runWidget();
+
+      expect(refreshCalls()).toHaveLength(1);
+      expect(viewReports()).toHaveLength(1);
+      expect(calls.filter(c => c.url.includes('/api/publish/view'))).toHaveLength(1);
+    });
+
+    it('sends no view without the marker', async () => {
+      stubFetch({ signedIn: false });
+      await runWidget();
+
+      expect(eventCalls()).toHaveLength(0);
+    });
+
+    it('ignores a view the artifact frame tries to report', async () => {
+      stubFetch({ signedIn: false });
+      await runWidget();
+
+      await fromFrame({ b4m: 'event', name: 'view' });
+
+      expect(eventCalls()).toHaveLength(0);
+    });
+  });
+
   it('costs an anonymous reader ZERO exchanges however many events the artifact sends', async () => {
     stubFetch({ signedIn: true });
     await runWidget();
