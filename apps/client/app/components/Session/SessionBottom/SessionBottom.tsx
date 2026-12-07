@@ -89,12 +89,9 @@ import {
   getInCallPlaceholder,
   sendComposerTextIntoCall,
 } from '@client/app/components/Session/ConversationalVoice/ConversationalVoiceCallBar';
-import {
-  getCallBarKind,
-  getComposerFrame,
-  getLiveState,
-} from '@client/app/components/Session/ConversationalVoice/callBarState';
+import { getCallBarKind } from '@client/app/components/Session/ConversationalVoice/callBarState';
 import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
+import { VoiceHorizon } from '@client/app/components/Session/ConversationalVoice/VoiceHorizon';
 import { useModerationScanFallback } from './useModerationScanFallback';
 import { useRollDice } from './useRollDice';
 import { useModalState } from './useModalState';
@@ -307,12 +304,6 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   const shouldShowStopButton = useMemo(
     () => isChatCompletionActiveFor(chatCompletion, currentSessionId),
     [chatCompletion, currentSessionId]
-  );
-  const callFrame = useConversationalVoiceStore(s =>
-    getComposerFrame(
-      getCallBarKind(s.phase, s.dropped),
-      getLiveState({ mode: s.mode, isMuted: s.isMuted, isGenerating: shouldShowStopButton })
-    )
   );
   const promptCache = usePromptCacheComposer({
     selectedModel: useMemo(() => modelInfo?.find(m => m.id === model), [modelInfo, model]),
@@ -729,8 +720,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
               }),
           backgroundColor: theme.palette.background.panel,
           boxShadow: theme.palette.session.boxShadow,
-          ...(callFrame && { borderColor: callFrame.borderColor, boxShadow: callFrame.boxShadow }),
-          transition: 'border-color .3s, box-shadow .3s',
+          position: 'relative',
           // 12px to every edge of the box. The pieces inside add nothing at the edges (editor wrapper
           // and Lexical have no top/left padding, the toolbar no bottom one) - keep it that way.
           // The installed app keeps wider sides and bottom for the device's safe areas.
@@ -743,6 +733,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
             isCompactLayout || isMobile || isDockedLayout || isFloatingLayout ? 0 : '.625rem .625rem 8px 8px',
         })}
       >
+        <VoiceHorizon />
         <Box>
           <Grid container spacing={0} mt={'0vh'} sx={{ width: '100%', height: '100%' }} alignContent="center">
             <Grid xs={12}>

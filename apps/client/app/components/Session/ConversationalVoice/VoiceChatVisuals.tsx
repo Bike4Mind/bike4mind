@@ -1,12 +1,8 @@
 import React from 'react';
-import Box from '@mui/joy/Box';
 import Typography from '@mui/joy/Typography';
-import { useTheme } from '@mui/joy/styles';
 import { keyframes } from '@mui/system';
 import type { PromptMeta } from '@bike4mind/common';
 import { VOICE_WORD_CLASS } from './rehypeVoiceWords';
-
-const LISTENING = 'oklch(0.74 0.14 248)';
 
 const wordIn = keyframes`
   from { opacity: 0.16; }
@@ -15,10 +11,6 @@ const wordIn = keyframes`
 const shimmer = keyframes`
   from { background-position: 200% 0; }
   to { background-position: -200% 0; }
-`;
-const eq = keyframes`
-  from { transform: scaleY(0.14); }
-  to { transform: scaleY(1); }
 `;
 
 export const isSpokenTurn = (promptMeta: Partial<PromptMeta> | undefined): boolean =>
@@ -51,43 +43,3 @@ export const VoiceThinkingLine: React.FC<{ status: string }> = ({ status }) => (
     {status}
   </Typography>
 );
-
-const EQ_BAR_DELAYS = [0, 0.18, 0.06, 0.24, 0.12];
-
-/** Stands in for the caller's words while they talk; the transcript arrives once they stop. */
-export const CallerSpeakingBubble: React.FC = () => {
-  const theme = useTheme();
-  return (
-    <Box
-      data-testid="voice-caller-speaking"
-      role="status"
-      aria-label="You are speaking"
-      sx={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: '3px',
-        height: 44,
-        padding: '12px 16px',
-        borderRadius: '8px',
-        border: '1px dashed',
-        borderColor: 'border.soft',
-        backgroundColor: theme.palette.mode === 'dark' ? 'background.panel' : '#F4F7F9',
-      }}
-    >
-      {EQ_BAR_DELAYS.map((delay, i) => (
-        <Box
-          key={i}
-          sx={{
-            width: 3,
-            height: 16,
-            borderRadius: 2,
-            backgroundColor: LISTENING,
-            transformOrigin: 'center',
-            animation: `${eq} .5s ease-in-out ${delay}s infinite alternate`,
-            '@media (prefers-reduced-motion: reduce)': { animation: 'none', transform: 'scaleY(.5)' },
-          }}
-        />
-      ))}
-    </Box>
-  );
-};

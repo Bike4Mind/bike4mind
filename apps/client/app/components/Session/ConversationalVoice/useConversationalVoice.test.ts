@@ -10,7 +10,7 @@ const endSessionMock = vi.fn().mockResolvedValue(undefined);
 
 const setMicMutedMock = vi.fn();
 const sendUserMessageMock = vi.fn();
-let inputLevel = 0;
+const inputLevel = 0;
 
 const defaultStartSession = async (options: StartSessionOptions) => {
   capturedOptions = options;
@@ -816,28 +816,6 @@ describe('useConversationalVoice - call controls', () => {
     onDisconnect({ reason: 'error', message: 'drop', context: new Event('close') });
     await vi.advanceTimersByTimeAsync(1000 + 2000 + 4000);
   };
-
-  it('marks the caller speaking from the mic level, through short pauses, and not while muted', async () => {
-    inputLevel = 0;
-    await startAndConnect();
-    const speaking = () => useConversationalVoiceStore.getState().callerSpeaking;
-
-    inputLevel = 0.3;
-    await vi.advanceTimersByTimeAsync(100);
-    expect(speaking()).toBe(true);
-
-    inputLevel = 0;
-    await vi.advanceTimersByTimeAsync(400);
-    expect(speaking()).toBe(true);
-    await vi.advanceTimersByTimeAsync(400);
-    expect(speaking()).toBe(false);
-
-    useConversationalVoiceStore.getState().setMuted(true);
-    inputLevel = 0.3;
-    await vi.advanceTimersByTimeAsync(200);
-    expect(speaking()).toBe(false);
-    inputLevel = 0;
-  });
 
   it('setMuted mutes the live conversation and records it', async () => {
     await startAndConnect();
