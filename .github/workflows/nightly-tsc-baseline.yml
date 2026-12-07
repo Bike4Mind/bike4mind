@@ -86,7 +86,7 @@ jobs:
             const body = [
               marker,
               '',
-              'The nightly **pure-tsc** typecheck failed. Because PR/deploy gates run `typecheck` (tsgo alone), classic `tsc` (TypeScript 6.0) rejects something the tsgo (TypeScript 7) gate lets through.',
+              'The nightly **pure-tsc** typecheck failed. Because PR/deploy gates run `typecheck` (tsgo alone), classic `tsc` (TypeScript 6.0) is most likely rejecting something the tsgo (TypeScript 7) gate lets through - a **tsgo-permissive divergence**. Check which step failed first; install and core-build failures open this issue too.',
               '',
               `**Failing run:** ${runUrl}`,
               '',

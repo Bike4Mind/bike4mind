@@ -1,7 +1,6 @@
 {
   "extends": "@tsconfig/node24/tsconfig.json",
   "compilerOptions": {
-    "types": ["node"],
     "module": "esnext",
     "moduleResolution": "bundler",
     "outDir": "dist",
@@ -9,7 +8,8 @@
     "declaration": true,
     "declarationMap": true,
     "sourceMap": true,
-    "stripInternal": true
+    "stripInternal": true,
+    "types": ["node"]
   },
   "include": ["src/**/*.ts"],
   "exclude": ["dist", "node_modules", "**/*.test.ts", "**/*.d.ts"]
