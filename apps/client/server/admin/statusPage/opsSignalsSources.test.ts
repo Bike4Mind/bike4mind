@@ -6,6 +6,7 @@ const m = vi.hoisted(() => ({
   cwSend: vi.fn(),
   getQueueAttributes: vi.fn(),
   registry: [] as { label: string; displayName: string; application: string; sourceQueue?: string }[],
+  ecsServices: undefined as string | undefined,
 }));
 
 vi.mock('@aws-sdk/client-ecs', () => ({
@@ -39,9 +40,15 @@ vi.mock('@bike4mind/server-utils/utils/dlqRegistry', () => ({
 }));
 vi.mock('@bike4mind/server-utils/utils/sqs', () => ({ getQueueAttributes: m.getQueueAttributes }));
 vi.mock('@bike4mind/server-utils/utils/trustedClientIpHeaders', () => ({ isSelfHost: () => m.selfHost }));
-vi.mock('sst', () => ({ Resource: {} }));
+vi.mock('sst', () => ({
+  Resource: {
+    get statusEcsServices() {
+      return { list: m.ecsServices };
+    },
+  },
+}));
 
-import { ECS_SERVICES_ENV, parseEcsTargets, readEcsServices, readQueueSignals } from './opsSignalsSources';
+import { parseEcsTargets, readEcsServices, readQueueSignals } from './opsSignalsSources';
 
 beforeEach(() => {
   m.selfHost = false;
@@ -49,7 +56,7 @@ beforeEach(() => {
   m.cwSend.mockReset().mockResolvedValue({ MetricDataResults: [] });
   m.getQueueAttributes.mockReset();
   m.registry = [];
-  delete process.env[ECS_SERVICES_ENV];
+  m.ecsServices = undefined;
 });
 
 describe('parseEcsTargets', () => {
@@ -106,7 +113,7 @@ describe('readEcsServices', () => {
   });
 
   it('marks a service missing from the reply', async () => {
-    process.env[ECS_SERVICES_ENV] = JSON.stringify([
+    m.ecsServices = JSON.stringify([
       { label: 'chat', cluster: 'c', service: 'chat-svc' },
       { label: 'fanout', cluster: 'c', service: 'fanout-svc' },
     ]);
