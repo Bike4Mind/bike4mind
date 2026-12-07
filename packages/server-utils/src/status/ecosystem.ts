@@ -101,10 +101,14 @@ export function buildEcosystemFiles(input: {
   seq: number;
   products: readonly StatusProductDoc[];
   components: readonly StatusComponentRuntime[];
+  /** The hub summary's own thresholds, so a product file and the hub agree on when it is stale. */
+  staleness?: { staleAfterSeconds: number; hardStaleAfterSeconds: number };
 }): EcosystemFiles {
   const projected = projectEcosystem({
     now: input.now,
     seq: input.seq,
+    staleAfterSeconds: input.staleness?.staleAfterSeconds,
+    hardStaleAfterSeconds: input.staleness?.hardStaleAfterSeconds,
     products: buildProductRuntimes(input.products, input.components),
     hubComponents: input.components
       .filter(runtime => runtime.component.visibility === 'public')

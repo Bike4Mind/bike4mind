@@ -2141,6 +2141,22 @@ describe('ecosystem rows', () => {
     expect((await openInterval())?.state).toBe('major_outage');
   });
 
+  it('stamps the hub summary staleness thresholds on the published product file and index', async () => {
+    await createProduct();
+
+    await run();
+
+    const summary = (await storedFile('summary.json')) as unknown as Record<string, unknown>;
+    const thresholds = {
+      staleAfterSeconds: summary.staleAfterSeconds,
+      hardStaleAfterSeconds: summary.hardStaleAfterSeconds,
+    };
+    expect(thresholds.staleAfterSeconds).toEqual(expect.any(Number));
+    expect(thresholds.hardStaleAfterSeconds).toEqual(expect.any(Number));
+    expect(await storedFile('ecosystem/products/example-app.json')).toMatchObject(thresholds);
+    expect(await storedFile('ecosystem/index.json')).toMatchObject(thresholds);
+  });
+
   it('shows a pin on a dependency but keeps history operational', async () => {
     await createProduct();
     await StatusOverride.create({

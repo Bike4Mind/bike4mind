@@ -510,7 +510,11 @@ export async function publishSnapshotInLease(
     built = await build(true, missing);
   }
 
-  const ecosystem = await buildEcosystemBatch(now, runState.seq, components);
+  const { staleAfterSeconds, hardStaleAfterSeconds } = built.projected.summary;
+  const ecosystem = await buildEcosystemBatch(now, runState.seq, components, {
+    staleAfterSeconds,
+    hardStaleAfterSeconds,
+  });
   const ecosystemDeletes =
     ecosystem.kind === 'ready'
       ? planEcosystemDeletes({
@@ -585,10 +589,11 @@ type EcosystemBatch =
 async function buildEcosystemBatch(
   now: Date,
   seq: number,
-  components: readonly StatusComponentRuntime[]
+  components: readonly StatusComponentRuntime[],
+  staleness: { staleAfterSeconds: number; hardStaleAfterSeconds: number }
 ): Promise<EcosystemBatch> {
   try {
-    const built = buildEcosystemFiles({ now, seq, products: await loadListedProducts(), components });
+    const built = buildEcosystemFiles({ now, seq, products: await loadListedProducts(), components, staleness });
     return {
       kind: 'ready',
       files: built.files,

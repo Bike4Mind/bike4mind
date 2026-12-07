@@ -106,6 +106,22 @@ describe('buildEcosystemFiles', () => {
     });
     expect(JSON.parse(serializePublicFile(files[0]).body).product.dependsOn).toEqual(['chat']);
   });
+
+  it('stamps the hub thresholds it is given on every product file and the index', () => {
+    const { files } = buildEcosystemFiles({
+      now: NOW,
+      seq: 3,
+      products: [product()],
+      components: [runtimeOf('chat')],
+      staleness: { staleAfterSeconds: 120, hardStaleAfterSeconds: 600 },
+    });
+    for (const file of files) {
+      expect(JSON.parse(serializePublicFile(file).body)).toMatchObject({
+        staleAfterSeconds: 120,
+        hardStaleAfterSeconds: 600,
+      });
+    }
+  });
 });
 
 describe('planEcosystemDeletes', () => {

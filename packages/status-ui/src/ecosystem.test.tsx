@@ -187,6 +187,7 @@ describe('ecosystem section', () => {
         { ageMs: -60_001, stale: true },
         { ageMs: -60_000, stale: false },
         { ageMs: 240_000, stale: false },
+        { ageMs: 241_000, stale: true },
         { ageMs: 900_000, stale: true },
       ].map(boundary => ({ kind, ...boundary }))
     )
@@ -207,6 +208,36 @@ describe('ecosystem section', () => {
     const note = screen.queryByText(/Last known state, as of /);
     if (stale) expect(note).toBeInTheDocument();
     else expect(note).toBeNull();
+  });
+
+  it.each([
+    {
+      label: 'the thresholds the file carries',
+      thresholds: { staleAfterSeconds: 60, hardStaleAfterSeconds: 120 },
+      staleSec: 61,
+      hardSec: 121,
+    },
+    {
+      label: 'the hub constants when the file carries none',
+      thresholds: { staleAfterSeconds: undefined, hardStaleAfterSeconds: undefined },
+      staleSec: 241,
+      hardSec: 901,
+    },
+  ])('reads staleness from $label', async ({ thresholds, staleSec, hardSec }) => {
+    const indexAged = (seconds: number) => ({
+      ...ecosystemIndex([ecosystemRow()]),
+      ...thresholds,
+      generatedAt: new Date(NOW.getTime() - seconds * 1000).toISOString(),
+    });
+    const stale = await page({ ...hub(), 'ecosystem/index.json': indexAged(staleSec) });
+    const row = await screen.findByTestId('status-ecosystem-product-example-app');
+    expect(row.textContent).toContain('Operational');
+    expect(screen.getByText(/Last known state, as of /)).toBeInTheDocument();
+    stale.unmount();
+
+    await page({ ...hub(), 'ecosystem/index.json': indexAged(hardSec) });
+    const hard = await screen.findByTestId('status-ecosystem-product-example-app');
+    expect(hard.textContent).toContain('Unknown');
   });
 
   it('is not shown off the overview route', async () => {

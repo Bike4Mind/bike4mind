@@ -72,11 +72,23 @@ function useEcosystemFile<T>(source: StatusDataSource, path: string, schema: Par
 
 type Freshness = 'fresh' | 'stale' | 'hard_stale';
 
-/** Same thresholds as the hub rows: a file the publisher stopped refreshing never stays green. */
-function freshnessOf(generatedAt: string, now: number): Freshness {
+interface FreshnessThresholds {
+  staleAfterSeconds?: number;
+  hardStaleAfterSeconds?: number;
+}
+
+/**
+ * Reads the thresholds the file carries, falling back to the hub constants for a file published
+ * before it carried them: a file the publisher stopped refreshing never stays green.
+ */
+function freshnessOf(generatedAt: string, now: number, thresholds: FreshnessThresholds): Freshness {
+  const staleAfter =
+    thresholds.staleAfterSeconds !== undefined ? thresholds.staleAfterSeconds : STATUS_STALE_AFTER_SECONDS;
+  const hardStaleAfter =
+    thresholds.hardStaleAfterSeconds !== undefined ? thresholds.hardStaleAfterSeconds : STATUS_HARD_STALE_AFTER_SECONDS;
   const age = now - Date.parse(generatedAt);
-  if (!Number.isFinite(age) || age > STATUS_HARD_STALE_AFTER_SECONDS * 1000) return 'hard_stale';
-  return age < -FUTURE_TOLERANCE_MS || age > STATUS_STALE_AFTER_SECONDS * 1000 ? 'stale' : 'fresh';
+  if (!Number.isFinite(age) || age > hardStaleAfter * 1000) return 'hard_stale';
+  return age < -FUTURE_TOLERANCE_MS || age > staleAfter * 1000 ? 'stale' : 'fresh';
 }
 
 const shownState = (state: DisplayState, freshness: Freshness): DisplayState =>
@@ -141,7 +153,7 @@ function ProductDetail({
   if (file.status !== 'ok') return <p className="su-muted">{SITES_UNAVAILABLE_TEXT}</p>;
 
   const product = file.data.product;
-  const freshness = freshnessOf(file.data.generatedAt, now);
+  const freshness = freshnessOf(file.data.generatedAt, now, file.data);
   const runsOn = product.dependsOn.flatMap(dependency => {
     const name = names.get(dependency);
     return name ? [name] : [];
@@ -249,7 +261,7 @@ export function EcosystemSection({
   if (index.status !== 'ok' || index.data.products.length === 0) return null;
   const products = [...index.data.products].sort(bySortOrder);
   const { generatedAt } = index.data;
-  const freshness = freshnessOf(generatedAt, now);
+  const freshness = freshnessOf(generatedAt, now, index.data);
   return (
     <section className="su-section" aria-labelledby="su-ecosystem-title" data-testid="status-ecosystem-section">
       <h2 id="su-ecosystem-title">Ecosystem</h2>
