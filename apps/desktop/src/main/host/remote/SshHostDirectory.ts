@@ -182,11 +182,15 @@ export class SshHostDirectory {
    * The ssh destination the host's next connection goes through, and whether the user agreed to
    * installs on it; null for a host that is not saved or has no route left.
    */
-  installTarget(id: string): { alias: string; installConsent: boolean } | null {
+  installTarget(id: string): { alias: string; installConsent: boolean; enabled: boolean } | null {
     const record = this.records.find(candidate => candidate.id === id);
     if (!record || record.routes.length === 0) return null;
     const index = (this.nextRoute.get(id) ?? 0) % record.routes.length;
-    return { alias: sshRouteDestination(record.routes[index]), installConsent: record.installConsent };
+    return {
+      alias: sshRouteDestination(record.routes[index]),
+      installConsent: record.installConsent,
+      enabled: record.enabled,
+    };
   }
 
   /** Records whether the user agreed to install and update the host program on this host. */
