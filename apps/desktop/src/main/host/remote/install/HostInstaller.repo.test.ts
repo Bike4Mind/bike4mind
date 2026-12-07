@@ -651,6 +651,13 @@ describe('HostInstaller.install', () => {
       expect(entries()).toEqual([OLD, PINNED]);
     });
 
+    it('leaves them when the daemon lock names no process', async () => {
+      await withOldRuntime();
+      writeFileSync(join(hostDirectory(), 'host.lock'), JSON.stringify({ version: '1.0.0', startedAt: 0 }));
+      await installFresh(installer(), artifact('2.0.0'));
+      expect(entries()).toEqual([OLD, PINNED]);
+    });
+
     it('prunes after activate as well, when the install staged the version first', async () => {
       await withOldRuntime();
       const target = installer();

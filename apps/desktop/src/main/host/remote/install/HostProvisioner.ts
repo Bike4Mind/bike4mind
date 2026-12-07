@@ -233,13 +233,14 @@ export class HostProvisioner<Probe extends HostProbe = HostProbe> {
       const failure = await this.installQuietly(hostId, alias, probe);
       if (!failure) return;
       if (failure.kind === 'sshFailed') throw new HostConnectError({ ...failure, kind: 'sshFailed' });
-      if (moving) {
-        // The launcher works as it is, so a failed move (no way to download the runtime, say)
-        // never costs the user a host they could use; the next run tries again.
-        this.options.log(`HOST ${hostId}: connecting to the launcher on the machine's own Node.js; ${failure.detail}`);
-        this.ready.add(hostId);
-        return;
-      }
+    }
+    if (moving) {
+      // The launcher works as it is, so a move that did not happen (no consent, or one that failed:
+      // no way to download the runtime, a home that cannot run it) never costs the user a host they
+      // could use. Only Update or Install moves it then; a failed quiet move is tried again next run.
+      this.options.log(`HOST ${hostId}: connecting to the launcher on the machine's own Node.js without moving it`);
+      this.ready.add(hostId);
+      return;
     }
     // The active build cannot run at all, so the host cannot be used until it is updated.
     throw new HostNeedsUserError({ status: 'needsUpdate', required: probe.launcher.state !== 'works' });

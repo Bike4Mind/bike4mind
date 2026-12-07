@@ -548,12 +548,19 @@ describe('HostProvisioner moves a launcher off the Node.js of the machine', () =
     expect(phases()).toEqual(['preparing', 'done']);
   });
 
-  it('offers it as an update that is not required without consent', async () => {
+  it('connects as it is without consent, so a host that works is never stranded by a move that cannot succeed', async () => {
     const { provisioner, installer } = setup(machine(ON_MACHINE_NODE));
-    await expect(provisioner.beforeConnect('h1', 'box')).rejects.toMatchObject({
-      state: { status: 'needsUpdate', required: false },
-    });
+    await expect(provisioner.beforeConnect('h1', 'box')).resolves.toBeUndefined();
     expect(installer.install).not.toHaveBeenCalled();
+  });
+
+  it('keeps a host connectable after the user asked for the move and it failed', async () => {
+    const { provisioner, installer } = setup(machine(ON_MACHINE_NODE));
+    installer.install.mockRejectedValueOnce(
+      new HostInstallError({ kind: 'runtimeMissing', detail: 'noexec', stderrTail: '' })
+    );
+    await expect(provisioner.update('h1', { force: false })).resolves.toMatchObject({ status: 'failed' });
+    await expect(provisioner.beforeConnect('h1', 'box')).resolves.toBeUndefined();
   });
 
   it('requires the update when that Node.js is gone and the launcher fails', async () => {

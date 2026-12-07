@@ -304,6 +304,7 @@ while :; do
   sleep 1
   waited=$((waited + 1))
 done
+if [ ! -x "$NODE" ]; then fail runtimeMissing "the Node runtime at $NODE was removed while this install waited for its lock"; fi
 for aside in "$LOCK".*; do
   if [ -L "$aside" ]; then
     since=$(readlink "$aside" 2>/dev/null || true)

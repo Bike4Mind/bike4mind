@@ -951,8 +951,8 @@ and about 400 MB free in the home directory while the runtime is installed.
 
 - **Hosts an older Desktop installed** have a launcher on the machine's own Node.js. It keeps
   working. When no daemon runs and the user agreed to installs on that host, the next connection
-  moves it to the pinned runtime quietly; without consent the host shows "Update available" and the
-  Update button does the same. A running daemon is never stopped for this: it keeps running where
+  moves it to the pinned runtime quietly; without that consent the host connects as it is and
+  Install or Update moves it. A running daemon is never stopped for this: it keeps running where
   it is, and the launcher moves with the next install after it has ended. If that machine's Node.js
   is gone the launcher fails and the update is required. A failed quiet move (this computer cannot
   download the runtime, say) connects to the working launcher and tries again on the next run.
