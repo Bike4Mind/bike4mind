@@ -10,12 +10,22 @@ vi.mock('./ImageContainer', () => ({
   default: ({
     src,
     alt,
+    imageAlts,
     onSendMessage,
   }: {
     src: string;
     alt?: string;
+    imageAlts?: string[];
     onSendMessage?: (...args: unknown[]) => unknown;
-  }) => <img data-testid="loaded-image" src={src} alt={alt} onClick={() => onSendMessage?.('hi')} />,
+  }) => (
+    <img
+      data-testid="loaded-image"
+      data-image-alts={JSON.stringify(imageAlts)}
+      src={src}
+      alt={alt}
+      onClick={() => onSendMessage?.('hi')}
+    />
+  ),
 }));
 vi.mock('@client/app/components/common/HighlightedCode', () => ({
   default: ({ code }: { code: string }) => <pre data-testid="highlighted-code">{code}</pre>,
@@ -97,4 +107,20 @@ it('labels an uploaded image thumbnail with its file name', () => {
     </CssVarsProvider>
   );
   expect(screen.getByTestId('loaded-image')).toHaveAttribute('alt', 'qa-red-square.png');
+});
+
+it('keeps the per-image labels aligned with the images when documents are attached too', () => {
+  const files = [
+    { id: 'f1', fileName: 'a.png', mimeType: 'image/png', fileUrl: 'https://cdn.example/a.png' },
+    { id: 'f2', fileName: 'qa-note.txt', mimeType: 'text/plain', fileUrl: 'https://cdn.example/qa-note.txt' },
+    { id: 'f3', fileName: 'b.png', mimeType: 'image/png', fileUrl: 'https://cdn.example/b.png' },
+  ] as unknown as IFabFileDocument[];
+  render(
+    <CssVarsProvider theme={appTheme}>
+      <UserPrompt prompt="see attached" messageFiles={files} onSendMessage={vi.fn()} />
+    </CssVarsProvider>
+  );
+  const thumbnails = screen.getAllByTestId('loaded-image');
+  expect(thumbnails.map(img => img.getAttribute('alt'))).toEqual(['a.png', 'b.png']);
+  thumbnails.forEach(img => expect(img).toHaveAttribute('data-image-alts', JSON.stringify(['a.png', 'b.png'])));
 });
