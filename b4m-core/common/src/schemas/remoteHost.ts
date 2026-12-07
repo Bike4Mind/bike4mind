@@ -40,7 +40,9 @@ export const RemoteHostRegisterRequestSchema = z.strictObject({
     .trim()
     .min(1)
     .max(REMOTE_HOST_NAME_MAX_LENGTH)
-    .regex(/^[^\p{Cc}]*$/u, 'Must not contain control characters'),
+    // The Cc set as explicit ranges: a `u` flag would leak into the OpenAPI pattern string.
+    // eslint-disable-next-line no-control-regex -- rejecting these characters is the point of the check.
+    .regex(/^[^\x00-\x1f\x7f-\x9f]*$/, 'Must not contain control characters'),
   platform: z.enum(REMOTE_HOST_PLATFORMS),
   hostVersion: z.string().trim().min(1).max(REMOTE_HOST_VERSION_MAX_LENGTH),
   /** Whether phone access is on for this machine; relay tickets for it are refused while false. */

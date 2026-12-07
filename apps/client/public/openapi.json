@@ -13418,7 +13418,8 @@
           "name": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*$"
           },
           "platform": {
             "type": "string",
