@@ -223,6 +223,8 @@ export function VoiceCallBar({
             color={isMuted ? 'danger' : 'neutral'}
             disabled={kind === 'connecting'}
             size="sm"
+            // Joy drops the outline on a disabled button; keep it so the button does not change shape on connect.
+            sx={{ '&.Mui-disabled': { borderColor: 'neutral.outlinedBorder' } }}
             onClick={onToggleMute}
           >
             {isMuted ? <MicOff sx={{ fontSize: 18 }} /> : <Mic sx={{ ...toolbarIconSx(), fontSize: 18 }} />}
