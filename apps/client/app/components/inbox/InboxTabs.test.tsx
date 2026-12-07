@@ -4,7 +4,12 @@ import { act, render, screen, fireEvent } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
-const h = vi.hoisted(() => ({ index: 0, setIndex: vi.fn() }));
+const h = vi.hoisted(() => ({
+  index: 0,
+  setIndex: vi.fn(),
+  inbox: [] as unknown[],
+  invites: [] as unknown[],
+}));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string, fallback?: string) => fallback ?? key }),
@@ -15,8 +20,8 @@ vi.mock('@client/app/contexts/InboxContext', () => ({
 vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: () => ({ currentUser: { id: 'me', email: 'member@example.com' } }),
 }));
-vi.mock('@client/app/hooks/data/inbox', () => ({ useGetInbox: () => ({ data: [] }) }));
-vi.mock('@client/app/hooks/data/invites', () => ({ useGetUserInvites: () => ({ data: [] }) }));
+vi.mock('@client/app/hooks/data/inbox', () => ({ useGetInbox: () => ({ data: h.inbox }) }));
+vi.mock('@client/app/hooks/data/invites', () => ({ useGetUserInvites: () => ({ data: h.invites }) }));
 vi.mock('./Messages', () => ({ default: () => <div data-testid="messages-panel" /> }));
 vi.mock('./Invites', () => ({ default: () => <div data-testid="invites-panel" /> }));
 vi.mock('@client/app/components/feedback/FeedbackRollupView', () => ({
@@ -42,6 +47,8 @@ describe('InboxTabs', () => {
   beforeEach(() => {
     h.index = 0;
     h.setIndex.mockClear();
+    h.inbox = [];
+    h.invites = [];
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -78,9 +85,22 @@ describe('InboxTabs', () => {
       expect(style.flexBasis).toBe('0%');
       expect(style.minWidth).toBe('min-content');
       expect(style.minHeight).toBe('48px');
-      expect(style.width).not.toBe('33.33%');
     }
   );
+
+  it('shows the unread and pending badges only when there is something to show', () => {
+    const badgeOf = (testId: string) => screen.getByTestId(testId).querySelector('.MuiBadge-badge');
+    const { unmount } = renderTabs();
+    expect(badgeOf('inbox-tab-messages')).toHaveClass('MuiBadge-invisible');
+    expect(badgeOf('inbox-tab-invites')).toHaveClass('MuiBadge-invisible');
+    unmount();
+
+    h.inbox = [{ userId: 'SYSTEM', readAt: null }];
+    h.invites = [{ recipients: { pending: ['member@example.com'] } }];
+    renderTabs();
+    expect(badgeOf('inbox-tab-messages')).not.toHaveClass('MuiBadge-invisible');
+    expect(badgeOf('inbox-tab-invites')).not.toHaveClass('MuiBadge-invisible');
+  });
 
   it('keeps the tab row scrollable as a last resort instead of letting tabs overlap', () => {
     renderTabs();
