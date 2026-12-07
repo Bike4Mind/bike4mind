@@ -64,6 +64,7 @@ const ALLOWED_CONTRACTS = new Set([
   'createEmbeddings',
   'listEmbeddingModels',
   'createTextRefinement',
+  'createMediumDescription',
   'createDecision',
   'listDecisionModels',
   'getQuest',
