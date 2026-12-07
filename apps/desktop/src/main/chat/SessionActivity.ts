@@ -45,29 +45,34 @@ export class SessionActivity {
 
   private readonly unread = new Set<string>();
 
+  /** Unread sessions whose last turn failed: a failure asks for the user even while a job runs. */
+  private readonly unreadFailed = new Set<string>();
+
   /** Turns each session has finished this run; see ChatSessionStatusEvent.settledTurns. */
   private readonly settled = new Map<string, number>();
 
   /**
-   * Wake-on-exit background commands still running, per session. Orthogonal to the status: a
-   * session whose turn ended is 'done' and may still be waiting on these (see BackgroundProcessRegistry).
+   * Wake-on-exit background commands still running, per session. A session whose turn ended is
+   * 'done' and may still be waiting on these (see BackgroundProcessRegistry); they hold back only
+   * an unread reply from 'needs-action', see statusOf.
    */
   private readonly background = new Map<string, SessionBackgroundJobs>();
 
   /**
-   * `statusChanged` is false for an event that only moved the setup step or the background jobs,
-   * so a listener that acts on a turn settling (PrMonitor) does not run twice for one turn.
+   * `statusChanged` is false for an event that only moved the setup step or the background jobs
+   * without changing the status, so a listener that acts on a turn settling (PrMonitor) skips it.
    */
   constructor(private readonly onChange: (event: ChatSessionStatusEvent, statusChanged: boolean) => void) {}
 
   /**
    * An unread reply asks for the user only once the session has nothing of its own left to run: a
-   * turn that ended on a job it will be woken by is waiting, not asking.
-   * Approvals, held messages and decisions outrank the jobs.
+   * turn that ended on a job it will be woken by is waiting, not asking,
+   * unless it failed. Approvals, held messages and decisions outrank the jobs.
    */
   statusOf(sessionId: string): ChatSessionStatus {
     const runtime = this.runtimeStatusOf(sessionId);
-    const unreadAsks = this.unread.has(sessionId) && !this.background.has(sessionId);
+    const unreadAsks =
+      this.unread.has(sessionId) && (!this.background.has(sessionId) || this.unreadFailed.has(sessionId));
     return runtime === 'done' && unreadAsks ? 'needs-action' : runtime;
   }
 
@@ -117,20 +122,25 @@ export class SessionActivity {
   replyStarted(sessionId: string): void {
     this.transition(sessionId, () => {
       this.unread.delete(sessionId);
+      this.unreadFailed.delete(sessionId);
       this.replying.add(sessionId);
     });
   }
 
-  replyEnded(sessionId: string, unread = false): void {
+  replyEnded(sessionId: string, unread = false, failed = false): void {
     this.transition(sessionId, () => {
       this.replying.delete(sessionId);
       this.settled.set(sessionId, (this.settled.get(sessionId) ?? 0) + 1);
       if (unread) this.unread.add(sessionId);
+      if (unread && failed) this.unreadFailed.add(sessionId);
     });
   }
 
   viewed(sessionId: string): void {
-    this.transition(sessionId, () => this.unread.delete(sessionId));
+    this.transition(sessionId, () => {
+      this.unread.delete(sessionId);
+      this.unreadFailed.delete(sessionId);
+    });
   }
 
   /**
@@ -189,6 +199,7 @@ export class SessionActivity {
     this.held.delete(sessionId);
     this.deciding.delete(sessionId);
     this.unread.delete(sessionId);
+    this.unreadFailed.delete(sessionId);
     this.background.delete(sessionId);
     this.settled.delete(sessionId);
   }
