@@ -9,6 +9,7 @@ vi.mock('../utils/config', () => ({ Config: cfg }));
 
 import {
   deriveErasureKey,
+  erasureEmailsHash,
   erasureIdHash,
   erasureIdHashWith,
   erasureKeyId,
@@ -59,5 +60,12 @@ describe('erasureHash', () => {
     } finally {
       cfg.OVERWATCH_PSEUDONYM_SALT = 'not-configured';
     }
+  });
+
+  it('hashes a set of addresses whatever their case, spacing or order', () => {
+    const hash = erasureEmailsHash(['b@example.com', ' A@Example.com']);
+    expect(hash).toBe(erasureEmailsHash(['a@example.com', 'B@example.com', 'a@example.com']));
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(hash).not.toBe(erasureEmailsHash(['a@example.com']));
   });
 });

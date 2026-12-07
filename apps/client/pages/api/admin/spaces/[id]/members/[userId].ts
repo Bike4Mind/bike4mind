@@ -14,7 +14,6 @@ import {
   recordAdminActionFromRequest,
   userAuditTarget,
 } from '@bike4mind/server-utils/utils/adminAudit';
-import { assertFullAdminForSpaces } from '@server/spaces/adminSpaces';
 
 const readParams = (req: Request) => {
   const { id, userId } = req.query;
@@ -28,9 +27,8 @@ const readParams = (req: Request) => {
 const handler = adminApi({
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
-  adminPermissions: { DELETE: 'users:moderate' },
+  adminPermissions: { DELETE: 'orgs:manage' },
 }).delete(async (req, res) => {
-  assertFullAdminForSpaces(req.user);
   const { spaceId, userId } = readParams(req);
   const reason = parseAdminActionReason((req.body as { reason?: unknown } | undefined)?.reason);
 

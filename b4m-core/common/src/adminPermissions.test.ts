@@ -12,6 +12,8 @@ import {
   canAccessAdmin,
   hasAdminPermission,
   isFullAdmin,
+  MODEL_LOGS_READ,
+  MODERATION_INCIDENTS_READ,
   meetsAdminPermissionRequirement,
   missingAdminPermissionMessage,
 } from './adminPermissions';
@@ -47,6 +49,15 @@ describe('admin permissions', () => {
 
   it.each(ADMIN_ACCESS_PERMISSIONS)('opens the admin area with %s', permission => {
     expect(canAccessAdmin({ adminPermissions: [permission] })).toBe(true);
+  });
+
+  it('lets logs:read_restricted alone open the admin area and the restricted log reads', () => {
+    const reader = { adminPermissions: ['logs:read_restricted'] };
+    expect(canAccessAdmin(reader)).toBe(true);
+    expect(meetsAdminPermissionRequirement(reader, MODEL_LOGS_READ)).toBe(true);
+    expect(meetsAdminPermissionRequirement(reader, MODERATION_INCIDENTS_READ)).toBe(true);
+    expect(MODEL_LOGS_READ).toEqual(['support:read', 'logs:read_restricted']);
+    expect(MODERATION_INCIDENTS_READ).toEqual(['support:read', 'users:moderate', 'logs:read_restricted']);
   });
 
   it.each([null, undefined, {}, { isAdmin: false }, { adminPermissions: [] }])(
@@ -200,6 +211,23 @@ describe('admin permissions', () => {
     it('is not held by a support reader, so strict analytics routes refuse one', () => {
       expect(hasAdminPermission({ adminPermissions: ['support:read'] }, 'analytics:read')).toBe(false);
     });
+  });
+});
+
+describe('orgs:manage', () => {
+  it('is a delegated permission, never holder-granted', () => {
+    expect(ADMIN_PERMISSIONS).toContain('orgs:manage');
+    expect(HOLDER_GRANTED_ADMIN_PERMISSIONS as readonly string[]).not.toContain('orgs:manage');
+    expect(AdminPermissionsSchema.parse(['orgs:manage'])).toEqual(['orgs:manage']);
+  });
+
+  it('is held by full admins and opens admin access on its own', () => {
+    expect(hasAdminPermission({ isAdmin: true }, 'orgs:manage')).toBe(true);
+    const delegate = { adminPermissions: ['orgs:manage'] };
+    expect(canAccessAdmin(delegate)).toBe(true);
+    expect(isFullAdmin(delegate)).toBe(false);
+    expect(hasAdminPermission(delegate, 'users:moderate')).toBe(false);
+    expect(hasAdminPermission({ adminPermissions: ['users:moderate'] }, 'orgs:manage')).toBe(false);
   });
 });
 

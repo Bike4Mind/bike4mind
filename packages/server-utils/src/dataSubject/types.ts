@@ -120,10 +120,11 @@ export function isNonNullCondition(value: unknown): value is NonNullCondition {
 export type UserReference = ErasureAction & {
   path: string;
   /**
-   * `email` is compared case-insensitively with the user's current email only: User does not
-   * lowercase on write and keeps no previous addresses, so a later change of address is not matched.
-   * The export queries the address as given and lowercased (to stay on the index), so a stored copy
-   * in some other mixed case is not found.
+   * `email` is compared, trimmed and lowercased (`normaliseEmail`), with every address of the subject
+   * (`DataSubject.emails`): an account's current and previous addresses (`User.previousEmails`) and any
+   * the request names. A person without an account is matched by email alone, and their `userId`
+   * references are skipped. The query sends each address as written, trimmed and normalised (to stay
+   * on the index), so a stored copy in some other mixed case is not found.
    */
   matchBy: 'userId' | 'email';
   /**

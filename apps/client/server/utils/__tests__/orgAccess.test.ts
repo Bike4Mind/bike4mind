@@ -317,6 +317,11 @@ describe('verifyOrgMemberOrManager', () => {
     await expect(verifyOrgMemberOrManager(asCaller(APPOINTED_ADMIN), ORG)).rejects.toBeInstanceOf(NotFoundError);
   });
 
+  it('404s an orgs:manage delegate who is not a member, so it gets no member-level read', async () => {
+    const delegate = asUser({ id: STRANGER, groups: [], isAdmin: false, adminPermissions: ['orgs:manage'] } as never);
+    await expect(verifyOrgMemberOrManager(delegate, ORG)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
   it('404s a missing org identically to an inaccessible one', async () => {
     const inaccessible = await verifyOrgMemberOrManager(asCaller(STRANGER), ORG).catch((e: Error) => e);
     mockFindById.mockResolvedValue(null);

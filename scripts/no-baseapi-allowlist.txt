@@ -42,6 +42,7 @@ apps/client/pages/api/status/[file].ts                  # Public status snapshot
 apps/client/pages/api/status/__tests__/file.test.ts     # Test file for the handler above (script greps by path, not export)
 apps/client/pages/api/status/__tests__/readOnly.test.ts # Test file for the handler above (script greps by path, not export)
 apps/client/pages/api/status/__tests__/harness.ts       # Test helper for the handler above (script greps by path, not export)
+apps/client/pages/api/status/ecosystem/[...path].ts     # Public ecosystem status files; same raw handler as status/[file].ts, stored public projection only, no user data
 
 # Slack — authenticated via HMAC-SHA256 signature (Slack signing secret)
 apps/client/pages/api/admin/users/[userId]/notes.ts # adminApi wraps baseApi with JWT-only auth and method-specific admin permissions
