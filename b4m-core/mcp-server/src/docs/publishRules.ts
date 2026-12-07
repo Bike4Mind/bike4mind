@@ -21,7 +21,7 @@ export const PUBLISH_RULES = `# Publishing Live Artifacts
   and the upload pins the current index.html hash (base_sha256_index).
 - If the page changed in the meantime, the publish answers 409. Run the call again to rebuild from the new version.
 - Small changes: publish_live_artifact with edits. Each old_text must occur exactly once in the current file.
-- A page rendered from a chat artifact cannot take edits or files. Republish it with artifact_id.
+- A page rendered from a chat artifact cannot take edits: change the artifact and republish it with artifact_id.
 - update_live_artifact with restore_version brings back an earlier index.html.
 
 ## Visibility, gates and confirmation
