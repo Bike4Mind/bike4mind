@@ -35,7 +35,6 @@ async function assemble(config: ProductionToolConfig, args: AssembleArgs): Promi
   if (missing.length === slots.length) {
     throw new ProductionToolError('no shot has a take yet; call production_generate_shot first.');
   }
-  const musicShortMs = musicShortfallMs(composition.timeline, totalMs);
   const video = buildVideoClips(slots, clipsOn);
   const captionsOn = args.captions !== false && stepOn('captions');
   const captions = captionsOn ? buildCaptionClips(slots) : [];
@@ -51,6 +50,7 @@ async function assemble(config: ProductionToolConfig, args: AssembleArgs): Promi
     },
     totalMs
   );
+  const musicShortMs = musicShortfallMs(timeline, totalMs);
   await config.compositions.update(args.compositionId, { timeline });
   return JSON.stringify({
     durationSeconds: totalMs / 1000,

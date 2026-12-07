@@ -1329,12 +1329,16 @@ describe('production director tools', () => {
       await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID });
       await run(productionAddAudioTool, harness, FULL_AUDIO);
       expect(harness.composition().shots.every(shot => shot.clipFileId)).toBe(true);
+      const bed = harness.composition().timeline.tracks.find(track => track.id === 'director-music')?.clips[0];
+      expect(bed).toBeDefined();
+      Object.assign(bed as object, { durationMs: 1000 });
 
       Object.assign(harness.composition(), {
         directorSteps: { clips: false, voiceover: false, music: false, soundEffects: false },
       });
       const assembled = JSON.parse(await run(productionAssembleTool, harness, { compositionId: COMPOSITION_ID }));
       expect(assembled.audio).toEqual({ music: 0, voice: 0, sfx: 0 });
+      expect(assembled.musicEndsBeforeCutMs).toBeUndefined();
       expect(assembled.stills).toHaveLength(3);
       const { shots, timeline } = harness.composition();
       const videoTrack = timeline.tracks.find(track => track.id === 'director-video');
