@@ -150,9 +150,14 @@ const PlaybackTransport = ({ clock, durationMs }: { clock: PlaybackClock; durati
 const ProductionEditor = ({
   composition,
   locked = false,
+  exportOpen,
+  onExportOpenChange,
 }: {
   composition: StudioCompositionResponse;
   locked?: boolean;
+  /** The export dialog, opened from outside by the Ready to export banner. */
+  exportOpen?: boolean;
+  onExportOpenChange?: (open: boolean) => void;
 }) => {
   const [timeline, setTimelineState] = useState(composition.timeline);
   // Every edit goes through here, so captions synced to a voice clip follow its audio when it moves.
@@ -310,6 +315,8 @@ const ProductionEditor = ({
                 compositionId={composition.id}
                 timeline={timeline}
                 canExport={status.kind === 'saved' && dirtyFields.size === 0}
+                open={exportOpen}
+                onOpenChange={onExportOpenChange}
               />
             </Toolbar>
 

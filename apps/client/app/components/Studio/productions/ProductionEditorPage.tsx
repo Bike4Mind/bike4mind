@@ -4,6 +4,7 @@ import { useIsMutating } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { isAxiosError } from 'axios';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
+import { useGetSession } from '@client/app/hooks/data/sessions';
 import {
   compositionErrorMessage,
   studioCompositionKeys,
@@ -12,12 +13,25 @@ import {
 import { StudioPanel } from '../design/StudioPanel';
 import StudioV2Frame from '../v2/StudioV2Frame';
 import DirectChatPanel from './DirectChatPanel';
+import { ReadyToExportBanner } from './ExportPanel';
 import ProductionEditor from './ProductionEditor';
 import { useDirectedProductionRun } from './useDirectedProductionRun';
+import { useDirectRunProgress } from './useDirectRunProgress';
 
 /**
- * /studio/productions/$compositionId: one production in the timeline editor, with the Direct run's chat beside it
- * when `directSessionId` (the `direct` search param) names one.
+ * The production's stored Direct notebook, once its session loads (the session route answers only its owner) and
+ * names this production as the one it directs.
+ */
+const useStoredDirectSession = (compositionId: string, storedSessionId: string | undefined, skip: boolean) => {
+  const session = useGetSession(skip ? null : (storedSessionId ?? null));
+  return session.data?.id === storedSessionId && session.data?.productionCompositionId === compositionId
+    ? storedSessionId
+    : undefined;
+};
+
+/**
+ * /studio/productions/$compositionId: one production in the timeline editor, with a Direct chat beside it: the one
+ * `directSessionId` (the `direct` search param) names, or else the production's stored one.
  */
 const ProductionEditorPage = ({
   compositionId,
@@ -47,13 +61,31 @@ const ProductionEditorPage = ({
     setMounted({ locked: isLocked, version: isLocked ? mounted.version : serverVersion });
   }
   useDocumentTitle(composition.data ? `${composition.data.title} - Productions Studio` : 'Productions Studio');
-  const closeDirectChat = () =>
+
+  const storedSessionId = useStoredDirectSession(
+    compositionId,
+    composition.data?.directSessionId,
+    Boolean(directSessionId)
+  );
+  const chatSessionId = directSessionId ?? storedSessionId ?? null;
+  const [closedSessionId, setClosedSessionId] = useState<string | null>(null);
+  const chatOpen = chatSessionId !== null && chatSessionId !== closedSessionId;
+  const run = useDirectRunProgress(chatSessionId, composition.data?.shots.length ?? 0);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [dismissedRunId, setDismissedRunId] = useState<string | null>(null);
+  const readyToExport =
+    !run.isActive && run.progress.steps.assemble.state === 'done' && run.executionId !== dismissedRunId;
+
+  const closeDirectChat = () => {
+    setClosedSessionId(chatSessionId);
+    if (!directSessionId) return;
     void navigate({
       to: '/studio/productions/$compositionId',
       params: { compositionId },
       search: {},
       replace: true,
     });
+  };
 
   return (
     <StudioV2Frame area="productions" testId="production-editor-page">
@@ -67,6 +99,17 @@ const ProductionEditorPage = ({
       >
         All productions
       </Button>
+      {chatSessionId && !chatOpen && (
+        <Button
+          size="sm"
+          variant="outlined"
+          onClick={() => setClosedSessionId(null)}
+          sx={{ alignSelf: 'flex-start' }}
+          data-testid="production-direct-chat-reopen-btn"
+        >
+          Open Direct chat
+        </Button>
+      )}
       {composition.isPending || (composition.data && !isReady) ? (
         <CircularProgress size="sm" data-testid="production-editor-loading" />
       ) : composition.isError ? (
@@ -81,16 +124,33 @@ const ProductionEditorPage = ({
         <Box
           sx={{ display: 'flex', flexDirection: { xs: 'column', lg: 'row' }, alignItems: { lg: 'flex-start' }, gap: 2 }}
         >
-          <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {readyToExport && (
+              <ReadyToExportBanner
+                timeline={composition.data.timeline}
+                onExport={() => setExportOpen(true)}
+                onDismiss={() => setDismissedRunId(run.executionId)}
+              />
+            )}
             {/* Keyed so opening another production starts a fresh draft instead of carrying this one's state over. */}
             <ProductionEditor
               key={`${composition.data.id}:${editorMount}`}
               composition={composition.data}
               locked={isLocked}
+              exportOpen={exportOpen}
+              onExportOpenChange={setExportOpen}
             />
           </Box>
-          {directSessionId && (
-            <DirectChatPanel key={directSessionId} sessionId={directSessionId} onClose={closeDirectChat} />
+          {chatOpen && (
+            <DirectChatPanel
+              key={chatSessionId}
+              sessionId={chatSessionId}
+              composition={composition.data}
+              progress={run.progress}
+              isRunning={run.isActive}
+              onExport={() => setExportOpen(true)}
+              onClose={closeDirectChat}
+            />
           )}
         </Box>
       )}

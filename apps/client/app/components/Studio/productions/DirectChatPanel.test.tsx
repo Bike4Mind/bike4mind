@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   currentSessionId: null as string | null,
   subscribedQuests: vi.fn(),
   subscribedSession: vi.fn(),
+  submit: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -44,16 +45,58 @@ vi.mock('@client/app/components/Session/SessionMiddle', () => ({
 vi.mock('@client/app/components/Session/SessionBottom', () => ({
   default: () => <div data-testid="stub-session-bottom" />,
 }));
+vi.mock('@client/app/hooks/useChatInput', () => ({
+  useChatInput: (selector: (s: { setProgrammaticSubmit: (p: string) => void }) => unknown) =>
+    selector({ setProgrammaticSubmit: h.submit }),
+}));
+vi.mock('./DirectButton', () => ({
+  DirectDialog: () => <div data-testid="stub-direct-dialog" />,
+}));
 
+import { defaultStudioTimeline, type StudioCompositionResponse } from '@bike4mind/common';
 import DirectChatPanel from './DirectChatPanel';
+import { directProgress, type DirectProgress } from './useDirectRunProgress';
+
+const composition: StudioCompositionResponse = {
+  id: 'c'.repeat(24),
+  title: 'Spring ad',
+  template: 'ad_campaign',
+  brief: {},
+  brandKit: { colors: [], productFileIds: [], characters: [] },
+  shots: [{ id: 's1', title: 'Hook', fileIds: [] }],
+  timeline: defaultStudioTimeline('ad_campaign'),
+  createdAt: new Date(),
+  updatedAt: new Date(),
+};
+
+const assembled = directProgress(
+  [
+    {
+      iteration: 0,
+      step: { type: 'observation', content: '{}', metadata: { toolName: 'production_assemble', timestamp: 0 } },
+      isComplete: true,
+      receivedAt: 0,
+    },
+  ],
+  { isActive: false, shotCount: 1 }
+);
 
 const appTheme = extendTheme({ ...getThemeConfig() });
-const renderPanel = (onClose = vi.fn()) =>
-  render(
-    <CssVarsProvider theme={appTheme}>
-      <DirectChatPanel sessionId="session1" onClose={onClose} />
-    </CssVarsProvider>
-  );
+const panel = (
+  props: { onClose?: () => void; onExport?: () => void; progress?: DirectProgress; isRunning?: boolean } = {}
+) => (
+  <CssVarsProvider theme={appTheme}>
+    <DirectChatPanel
+      sessionId="session1"
+      composition={composition}
+      progress={props.progress ?? directProgress([], { isActive: false, shotCount: 0 })}
+      isRunning={props.isRunning ?? false}
+      onExport={props.onExport ?? vi.fn()}
+      onClose={props.onClose ?? vi.fn()}
+    />
+  </CssVarsProvider>
+);
+const renderPanel = (onClose = vi.fn()) => render(panel({ onClose }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -72,11 +115,7 @@ describe('DirectChatPanel', () => {
 
   it('asks to open the session only once while it is not current', () => {
     const { rerender } = renderPanel();
-    rerender(
-      <CssVarsProvider theme={appTheme}>
-        <DirectChatPanel sessionId="session1" onClose={vi.fn()} />
-      </CssVarsProvider>
-    );
+    rerender(panel());
     expect(h.changeSession).toHaveBeenCalledTimes(1);
   });
 
@@ -95,5 +134,37 @@ describe('DirectChatPanel', () => {
     expect(screen.getByTestId('production-direct-chat-open-full-link')).toHaveAttribute('href', '/notebooks/session1');
     fireEvent.click(screen.getByTestId('production-direct-chat-close-btn'));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows no tracker or chips before the run calls a production tool', () => {
+    h.currentSessionId = 'session1';
+    renderPanel();
+    expect(screen.queryByTestId('production-direct-progress')).toBeNull();
+    expect(screen.queryByTestId('production-direct-followups')).toBeNull();
+  });
+
+  it('shows the steps and, after the run, chips that send a message or open the export', () => {
+    h.currentSessionId = 'session1';
+    const onExport = vi.fn();
+    render(panel({ progress: assembled, onExport }));
+    expect(screen.getByTestId('production-direct-step-assemble')).toHaveAttribute('data-state', 'done');
+    fireEvent.click(screen.getByTestId('production-direct-followup-shorter'));
+    expect(h.submit).toHaveBeenCalledWith(expect.stringContaining('shorter'));
+    fireEvent.click(screen.getByTestId('production-direct-followup-export'));
+    expect(onExport).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides the chips while the run is going', () => {
+    h.currentSessionId = 'session1';
+    render(panel({ progress: assembled, isRunning: true }));
+    expect(screen.queryByTestId('production-direct-followups')).toBeNull();
+    expect(screen.getByTestId('production-direct-chat-new-btn')).toBeDisabled();
+  });
+
+  it('starts a new Direct chat through the Direct dialog', () => {
+    h.currentSessionId = 'session1';
+    renderPanel();
+    fireEvent.click(screen.getByTestId('production-direct-chat-new-btn'));
+    expect(screen.getByTestId('stub-direct-dialog')).toBeInTheDocument();
   });
 });

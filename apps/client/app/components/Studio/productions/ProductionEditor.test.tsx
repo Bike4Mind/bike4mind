@@ -267,7 +267,9 @@ describe('ProductionEditor', () => {
         { id: 'shot-2', title: 'Product', fileIds: [] },
       ],
     });
-    expect(screen.getByTestId('production-shots-send-all-btn')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('production-shots-advanced-btn'));
+    expect(screen.getByTestId('production-shots-send-all-btn')).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.keyDown(screen.getByTestId('production-shots-send-all-btn'), { key: 'Escape' });
 
     fireEvent.click(screen.getByTestId('production-shot-0-add-takes-btn'));
     fireEvent.click(screen.getByTestId('picker-stub-add'));
@@ -283,6 +285,7 @@ describe('ProductionEditor', () => {
     // The take's media kind comes from its Library record, which the thumbnails load.
     await elapse(0);
     expect(screen.getByTestId(second)).toHaveAttribute('title', 'hero.mp4');
+    fireEvent.click(screen.getByTestId('production-shots-advanced-btn'));
     fireEvent.click(screen.getByTestId('production-shots-send-all-btn'));
     await elapse(0);
     expect(clipsIn('video')).toHaveLength(1);
