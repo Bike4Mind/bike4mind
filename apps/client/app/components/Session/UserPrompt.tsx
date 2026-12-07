@@ -395,11 +395,14 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], search, on
                         const allImages = messageFiles
                           .filter(f => f.mimeType?.startsWith('image/'))
                           .map(f => f.fileUrl || f.presignedUrl || '');
+                        const allAlts = messageFiles.filter(f => f.mimeType?.startsWith('image/')).map(f => f.fileName);
                         return (
                           <ImageContainer
                             key={file.id}
                             id={file.id}
                             src={imageUrl}
+                            alt={file.fileName}
+                            imageAlts={allAlts}
                             index={index}
                             totalImages={allImages.length}
                             images={allImages}
