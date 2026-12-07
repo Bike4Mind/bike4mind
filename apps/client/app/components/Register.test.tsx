@@ -349,6 +349,28 @@ describe('Register - field errors and rate limiting', () => {
     expect(screen.getByTestId('register-submit-btn')).toBeDisabled();
     expect(screen.getByTestId('register-submit-btn')).toHaveTextContent('auth.retryIn');
   });
+
+  it('shows a failed code send inline in the form, above the Login link, and clears it on dismiss', async () => {
+    const user = userEvent.setup();
+    mocks.sendOTC.mockRejectedValueOnce({ code: 'CLIENT_ERROR_500', message: 'Server down' });
+    renderRegister();
+
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, within(screen.getByTestId('register-email-input')).getByRole('textbox'), 'new@test.com');
+    await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
+    await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
+    await user.click(screen.getByTestId('register-submit-btn'));
+
+    const alert = (await screen.findByText('Server down')).closest('[role="alert"]') as HTMLElement;
+    expect(screen.getByTestId('register-form')).toContainElement(alert);
+    expect(
+      alert.compareDocumentPosition(screen.getByTestId('register-login-btn')) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(getComputedStyle(alert).position).not.toBe('fixed');
+
+    await user.click(screen.getByRole('button', { name: 'Dismiss error' }));
+    expect(screen.queryByText('Server down')).not.toBeInTheDocument();
+  });
 });
 
 describe('Register - second-factor handoff', () => {
