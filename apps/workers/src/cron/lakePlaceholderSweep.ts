@@ -42,8 +42,19 @@ const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e)
 const archiveWithService = (lake: IDataLakeDocument) =>
   dataLakeService.archiveDataLake(SYSTEM_ACTOR, lake.id, buildArchiveLakeAdapters(logger));
 
-/** True when the lake is still safe to archive; checked right before archiving, since it can change after the scan. */
-async function isStillAbandoned(lake: IDataLakeDocument): Promise<boolean> {
+/** Re-reads the lake and re-applies the full candidate predicate right before archiving, since it can change after the scan. */
+async function isStillAbandoned(lakeId: string, idleBefore: Date): Promise<boolean> {
+  const lake = await dataLakeRepository.findById(lakeId);
+  if (
+    !lake ||
+    lake.status !== 'draft' ||
+    !lake.pendingConnector ||
+    lake.name !== GITHUB_LAKE_PLACEHOLDER_NAME ||
+    !lake.updatedAt ||
+    lake.updatedAt >= idleBefore
+  ) {
+    return false;
+  }
   const files = await fabFileRepository.findIdsByDataLakeTag(dataLakeService.lakeMembershipScope(lake));
   if (files.length > 0) return false;
   try {
@@ -71,8 +82,9 @@ export async function runLakePlaceholderSweep(
   const result: LakePlaceholderSweepResult = { found: candidates.length, archived: 0, skipped: 0, failed: 0 };
   for (const lake of candidates) {
     try {
-      if (!(await isStillAbandoned(lake))) {
+      if (!(await isStillAbandoned(lake.id, idleBefore))) {
         result.skipped += 1;
+        logger.info('[lakePlaceholderSweep] skipped a lake that is no longer abandoned', { dataLakeId: lake.id });
         continue;
       }
       await archiveLake(lake);

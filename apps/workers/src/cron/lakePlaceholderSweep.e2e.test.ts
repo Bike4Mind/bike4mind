@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import {
+  dataLakeRepository,
   DataLakeModel,
   FabFile,
   LakeConnectorClaim,
@@ -119,6 +120,33 @@ describe('runLakePlaceholderSweep', () => {
 
     expect(result).toMatchObject({ found: 0, archived: 0 });
     expect(await statusOf(id)).toBe(before);
+  });
+
+  describe('a lake that changes between the scan and the archive', () => {
+    const changeAfterScan = (mutate: () => Promise<unknown>) => {
+      const scan = dataLakeRepository.findPendingPlaceholderLakes.bind(dataLakeRepository);
+      vi.spyOn(dataLakeRepository, 'findPendingPlaceholderLakes').mockImplementation(async params => {
+        const found = await scan(params);
+        await mutate();
+        return found;
+      });
+    };
+
+    it.each([
+      ['renamed', { name: 'My lake' }],
+      ['promoted out of draft', { status: 'active' }],
+      ['touched', { updatedAt: NOW }],
+    ])('skips a lake that was %s', async (_label, $set) => {
+      const id = await seedLake('raced');
+      changeAfterScan(() => DataLakeModel.collection.updateOne({ _id: new mongoose.Types.ObjectId(id) }, { $set }));
+      const archiveLake = vi.fn(async () => undefined);
+
+      const result = await runLakePlaceholderSweep({ ...deps, archiveLake });
+
+      expect(result).toEqual({ found: 1, archived: 0, skipped: 1, failed: 0 });
+      expect(archiveLake).not.toHaveBeenCalled();
+      expect(await statusOf(id)).not.toBe('archived');
+    });
   });
 
   it('keeps going when one lake fails to archive', async () => {
