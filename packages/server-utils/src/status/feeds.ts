@@ -4,9 +4,13 @@ import {
   renderMarkdownHtml,
   type LinkPolicyOptions,
   type PublicIncidentDetail,
+  type PublicIncidentsIndex,
+  type PublicSummary,
 } from '@bike4mind/common/status';
 
 export const FEED_MAX_ENTRIES = 50;
+/** The most recently updated incidents a feed is built from. */
+export const FEED_MAX_INCIDENTS = 20;
 
 /** One published update or postmortem attach. */
 export interface FeedEntry {
@@ -89,6 +93,30 @@ export function buildFeedEntries(
     }
   }
   return entries.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? -1 : 1)).slice(0, FEED_MAX_ENTRIES);
+}
+
+/** The incidents a feed reads, most recently updated first. */
+export function feedIncidentIds(index: PublicIncidentsIndex): string[] {
+  return [...index.incidents]
+    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.id < b.id ? -1 : 1))
+    .slice(0, FEED_MAX_INCIDENTS)
+    .map(row => row.id);
+}
+
+/** Both the app route and the status site build their feeds through this, so the two never drift. */
+export function buildFeedInput(
+  summary: PublicSummary,
+  index: PublicIncidentsIndex,
+  details: readonly PublicIncidentDetail[],
+  siteUrl: string,
+  feedUrl: string
+): FeedInput {
+  const entries = buildFeedEntries(
+    details,
+    { linkHosts: summary.page.linkHosts, supportEmail: summary.page.supportEmail },
+    siteUrl
+  );
+  return { title: summary.page.title, siteUrl, feedUrl, updatedAt: entries[0]?.at ?? index.generatedAt, entries };
 }
 
 const permalink = (input: FeedInput, entry: FeedEntry): string => `${input.siteUrl}/incidents/${entry.incidentId}`;

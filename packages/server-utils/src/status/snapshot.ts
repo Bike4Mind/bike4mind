@@ -35,10 +35,12 @@ import type { StatusProbe } from './registry';
 import { toUptimeComponentInput } from './rollup';
 import { shiftDay, utcDayKey } from './uptime';
 import { buildStatusJson } from './statusJson';
+import { buildAtomFeed, buildFeedInput, buildRssFeed, feedIncidentIds } from './feeds';
 import {
   archiveFileKey,
   incidentFileKey,
   isEcosystemKind,
+  isFeedKind,
   type PublicFile,
   type PublishBatch,
   type StatusPublisher,
@@ -295,7 +297,19 @@ export type SnapshotScope =
 const INDEX_WARNING = /^(incidents_index|archive_|uptime)/;
 const SUMMARY_FILES: ReadonlySet<string> = new Set(['summary', 'incident']);
 
-/** Files in write order: per-incident objects, archives, index, uptime, then the summary and status last. */
+/** The site's feeds, built from the incidents a full run has loaded: the window always covers the newest ones. */
+function feedFiles(projected: ProjectedSnapshot, page: StatusPageConfig): PublicFile[] {
+  const siteUrl = page.statusPageUrl.replace(/\/+$/, '');
+  const details = feedIncidentIds(projected.incidentsIndex).flatMap(id => projected.incidentFiles[id] ?? []);
+  const input = (format: 'atom' | 'rss') =>
+    buildFeedInput(projected.summary, projected.incidentsIndex, details, siteUrl, `${siteUrl}/data/v1/feed.${format}`);
+  return [
+    { kind: 'feedAtom', key: 'feed.atom', data: buildAtomFeed(input('atom')) },
+    { kind: 'feedRss', key: 'feed.rss', data: buildRssFeed(input('rss')) },
+  ];
+}
+
+/** Files in write order: per-incident objects, archives, index, feeds, uptime, then the summary and status last. */
 export function buildSnapshot(
   input: ProjectionInput,
   retractedIds: readonly string[],
@@ -322,6 +336,7 @@ export function buildSnapshot(
             .sort()
             .map<PublicFile>(year => ({ kind: 'archive', key: archiveFileKey(year), data: projected.archives[year] })),
           { kind: 'incidents', key: 'incidents.json', data: projected.incidentsIndex },
+          ...feedFiles(projected, page),
           { kind: 'uptime', key: 'uptime.json', data: projected.uptime },
           ...tail,
         ];
@@ -332,7 +347,7 @@ export function buildSnapshot(
     ...dropped.map(drop => `dropped_${drop.file}:${drop.ref}:${drop.reason}`),
   ];
   for (const file of files) {
-    if (file.kind === 'summary' || isEcosystemKind(file.kind)) continue;
+    if (file.kind === 'summary' || isEcosystemKind(file.kind) || isFeedKind(file.kind)) continue;
     if (!checkFileSize(SIZE_KEY[file.kind], JSON.stringify(file.data)).withinCap)
       warnings.push(`${file.kind}_over_cap`);
   }
@@ -369,6 +384,8 @@ export interface PublishResult {
 export interface PublishOptions {
   /** An admin publish always takes the full path. */
   full?: boolean;
+  /** Appended to the build's warnings in StatusRunState.publishWarnings. */
+  warnings?: readonly string[];
 }
 
 /** The per-tick change check stays on the startedAt index; an older edit waits for the next scheduled full run. */
@@ -550,7 +567,7 @@ export async function publishSnapshotInLease(
   try {
     await StatusRunState.updateOne(
       currentSequence,
-      { $set: { publishWarnings: warnings.slice(-MAX_PUBLISH_WARNINGS) } },
+      { $set: { publishWarnings: [...warnings, ...(options.warnings ?? [])].slice(-MAX_PUBLISH_WARNINGS) } },
       { runValidators: true }
     );
   } catch (error) {

@@ -7,13 +7,28 @@ import { remoteRuntimePins, type RemoteRuntimeFailure, type RemoteRuntimeProvide
 import type { HostArtifact } from './hostArtifact';
 import type { HostInstallDriver, InstallStepProgress } from './hostInstallDriver';
 import { hasRuntime, installBlocker, parseHostProbe, type RemoteHostProbe } from './hostProbe';
-import { activateScript, INSTALL_PREFIX, installScript, PROBE_SCRIPT, STOP_DAEMON_SCRIPT } from './remoteScripts';
+import {
+  activateScript,
+  INSTALL_LOCK_WAIT_SECONDS,
+  INSTALL_PREFIX,
+  installScript,
+  PROBE_SCRIPT,
+  pruneScript,
+  STOP_DAEMON_SCRIPT,
+  UNINSTALL_KILL_WAIT_SECONDS,
+  UNINSTALL_PREFIX,
+  uninstallScript,
+} from './remoteScripts';
 import { runRemoteScript, type RemoteScriptOptions, type RemoteScriptResult } from './remoteShell';
 import { RUNTIME_READY_LINE, runtimeInstallScript } from './runtimeInstallScript';
 
 /** Thrown by HostInstaller; `failure` says what went wrong in terms the user can act on. */
 export class HostInstallError extends Error {
-  constructor(readonly failure: HostInstallFailure) {
+  /** `machineUntouched`: the script refused before it changed anything on the machine. */
+  constructor(
+    readonly failure: HostInstallFailure,
+    readonly machineUntouched = false
+  ) {
     super(failure.detail);
     this.name = 'HostInstallError';
   }
@@ -56,6 +71,11 @@ export type HostInstallerOptions = {
 export type { InstallStepProgress } from './hostInstallDriver';
 
 const BASE64_LINE = 76;
+/** Covers `b4m-host sign-out`, which bounds itself at SIGN_OUT_TIMEOUT_MS (host/headless/signOut.ts), in ms. */
+const SIGN_OUT_BUDGET_MS = 15_000;
+/** Headroom for the uninstall's Node cold starts and ssh handshake beyond its own waits, in ms. */
+const UNINSTALL_SLACK_MS = 30_000;
+
 type InstallFailureKind = Exclude<HostInstallFailure['kind'], 'runtimeDownloadFailed'>;
 
 /** The codes the install scripts (remoteScripts.ts, runtimeInstallScript.ts) report before failing for a reason of their own. */
@@ -76,6 +96,11 @@ const failure = (kind: InstallFailureKind, detail: string, stderrTail = ''): Hos
   detail,
   stderrTail,
 });
+
+const lastLine = (stderrTail: string): string => {
+  const line = stderrTail.trim().split('\n').pop()?.trim() ?? '';
+  return line === '' ? '' : `: ${line}`;
+};
 
 const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000)} MB`;
 
@@ -159,6 +184,10 @@ function sshFailure(result: RemoteScriptResult, label: string): HostInstallFailu
   return failureForExit(result.code, result.signal, result.stderrTail, label);
 }
 
+/** The commands that remove an install by hand, for a failure the user may finish themselves. */
+const manualUninstall = (alias: string): string =>
+  `To remove it by hand, run: ssh ${alias} '~/.b4m/host/bin/b4m-host stop; rm -rf ~/.b4m/host'`;
+
 /**
  * Probes, installs and stops the host program on a remote machine, each step one fixed script
  * over ssh (see remoteScripts.ts). The host program runs on the pinned Node runtime, which an
@@ -223,16 +252,29 @@ export class HostInstaller implements HostInstallDriver<RemoteHostProbe> {
     for (let offset = 0; offset < encoded.length; offset += BASE64_LINE) {
       payloadLines.push(encoded.slice(offset, offset + BASE64_LINE));
     }
-    const script = installScript({
-      version: artifact.version,
-      sha256: artifact.sha256,
-      nodeVersion: this.nodeVersion,
-      token: this.newToken(),
-      payloadLines,
-      lockWaitSeconds: this.options.lockWaitSeconds,
-      activate: options.activate,
-    });
-    await this.runInstallStep(alias, script, onProgress, { upload: 'uploading', timeoutMs: this.timeouts.installMs });
+    const run = () =>
+      this.runInstallStep(
+        alias,
+        installScript({
+          version: artifact.version,
+          sha256: artifact.sha256,
+          nodeVersion: this.nodeVersion,
+          token: this.newToken(),
+          payloadLines,
+          lockWaitSeconds: this.options.lockWaitSeconds,
+          activate: options.activate,
+        }),
+        onProgress,
+        { upload: 'uploading', timeoutMs: this.timeouts.installMs }
+      );
+    try {
+      await run();
+    } catch (error) {
+      // An uninstall, or another Desktop's prune, can remove the runtime while this run waits for the lock.
+      if (!(error instanceof HostInstallError) || error.failure.kind !== 'runtimeMissing') throw error;
+      await this.installRuntime(alias, probe, onProgress);
+      await run();
+    }
   }
 
   /**
@@ -254,9 +296,29 @@ export class HostInstaller implements HostInstallDriver<RemoteHostProbe> {
     await this.runInstallStep(alias, script, onProgress, { timeoutMs: this.timeouts.installMs });
   }
 
+  /**
+   * Removes every version but `keep` and the running daemon's, and every Node runtime but the
+   * pinned one and the running daemon's. Does nothing on a machine an install would refuse.
+   */
+  async pruneVersions(alias: string, keep: string, probe: RemoteHostProbe): Promise<void> {
+    if (this.installBlocker(probe, alias)) return;
+    const script = pruneScript({
+      version: keep,
+      nodeVersion: this.nodeVersion,
+      token: this.newToken(),
+      lockWaitSeconds: this.options.lockWaitSeconds,
+    });
+    await this.runInstallStep(alias, script, () => undefined, { timeoutMs: this.timeouts.installMs });
+  }
+
   /** The remote rule (hostProbe.ts installBlocker), against this installer's pinned runtime. */
   installBlocker(probe: RemoteHostProbe, alias: string): HostInstallFailure | null {
     return installBlocker(probe, alias, this.nodeVersion);
+  }
+
+  /** Whether the launcher is one an older Desktop wrote, running on the machine's own Node.js. */
+  launcherUsesMachineNode(probe: RemoteHostProbe): boolean {
+    return probe.launcherNode.kind === 'system';
   }
 
   /** Gets the pinned runtime from the provider and copies it to the machine, reporting both steps. */
@@ -341,6 +403,45 @@ export class HostInstaller implements HostInstallDriver<RemoteHostProbe> {
     throw new HostInstallError(
       ssh ??
         failure('installFailed', `Could not stop the host on ${alias} (it ${describeEnd(result)})`, result.stderrTail)
+    );
+  }
+
+  /**
+   * Stops the daemon and removes ~/.b4m/host, sign-in included; succeeds where nothing is
+   * installed. Waits for another install's lock like an install does.
+   */
+  async uninstall(alias: string): Promise<void> {
+    const lockWaitSeconds = this.options.lockWaitSeconds ?? INSTALL_LOCK_WAIT_SECONDS;
+    const script = uninstallScript({ token: this.newToken(), lockWaitSeconds });
+    const reported: { errorCode: string | null; removed: boolean } = { errorCode: null, removed: false };
+    const result = await this.run(alias, script, {
+      timeoutMs:
+        this.timeouts.stopMs +
+        (lockWaitSeconds + UNINSTALL_KILL_WAIT_SECONDS) * 1000 +
+        SIGN_OUT_BUDGET_MS +
+        UNINSTALL_SLACK_MS,
+      onLine: line => {
+        if (line.startsWith(`${UNINSTALL_PREFIX} error `)) {
+          reported.errorCode = line.slice(`${UNINSTALL_PREFIX} error `.length);
+        }
+        if (line === `${UNINSTALL_PREFIX} phase removed`) reported.removed = true;
+      },
+    });
+    if (result.code === 0 && reported.removed) return;
+    const ssh = sshFailure(result, alias);
+    if (ssh) throw new HostInstallError(ssh);
+    const detail =
+      reported.errorCode === 'busy'
+        ? `An install to ${alias} is still running. Try again in a few minutes.`
+        : reported.errorCode === 'shared'
+          ? `${alias} reaches the host program a Bike4Mind Desktop on that machine runs; uninstall it there instead.`
+          : reported.errorCode === 'running'
+            ? `Could not stop the host on ${alias}, so its files were left in place (its stored sign-in may already be cleared). ${manualUninstall(alias)}`
+            : `Uninstalling the host program from ${alias} failed (the uninstall ${describeEnd(result)}${lastLine(result.stderrTail)}). ${manualUninstall(alias)}`;
+    // No stderrTail: the renderer shows stderr in place of the detail, which carries the manual command.
+    throw new HostInstallError(
+      failure(reported.errorCode === 'busy' ? 'installBusy' : 'installFailed', detail),
+      reported.errorCode === 'busy' || reported.errorCode === 'shared'
     );
   }
 

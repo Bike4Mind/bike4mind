@@ -34,7 +34,9 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
     if (typeof name !== 'string' || !name.trim()) throw new BadRequestError('name is required');
     // Create's schema refuses such a slug, so a preview of it would promise a lake that cannot exist.
     if (!isValidDataLakeSlug(name)) {
-      throw new BadRequestError(`name must contain at least ${MIN_DATA_LAKE_SLUG_LENGTH} letters or digits`);
+      throw new BadRequestError(
+        `name must contain at least ${MIN_DATA_LAKE_SLUG_LENGTH} Latin letters (a-z) or digits`
+      );
     }
     if (organizationId !== undefined && typeof organizationId !== 'string') {
       throw new BadRequestError('organizationId must be a single string');

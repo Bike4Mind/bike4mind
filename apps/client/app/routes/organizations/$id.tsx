@@ -83,6 +83,7 @@ import {
   canViewOrgBilling,
   canViewOrgAudit,
   canViewOrgSpaces,
+  canReadOrgPlan,
   canViewOrgUsage,
   IntegrationSections,
   isOrgTabLocked,
@@ -237,6 +238,8 @@ const OrganizationPage: FC = () => {
     [currentUser, organization, spacesEnabled]
   );
 
+  const canReadPlan = canReadOrgPlan(currentUser, organization);
+
   const canManageModelPolicy =
     !!currentUser && !!organization && hasOrgPermission(currentUser, organization, 'managePolicies');
 
@@ -380,6 +383,7 @@ const OrganizationPage: FC = () => {
       <OrganizationHeader
         organization={organization}
         canManageOrg={access.canManageOrg}
+        canReadPlan={canReadPlan}
         onSettingsClick={() => requestTab(OrganizationTabs.Settings)}
       />
 
@@ -532,7 +536,7 @@ const OrganizationPage: FC = () => {
                   onOpen={requestTab}
                 />
               )}
-              <OrganizationOverviewSection organization={organization} />
+              <OrganizationOverviewSection organization={organization} canReadPlan={canReadPlan} />
               <OrganizationRetentionSection key={organization.id} organization={organization} />
             </TabPanel>
             <TabPanel value={OrganizationTabs.Library} {...panelAccessibility(OrganizationTabs.Library)}>
@@ -725,11 +729,14 @@ const LockedBillingSummary: FC<{ organization: WithId<IOrganizationDocument> }> 
 const OrganizationHeader: FC<{
   organization: WithId<IOrganizationDocument>;
   canManageOrg: boolean;
+  canReadPlan: boolean;
   onSettingsClick: () => void;
-}> = ({ organization, canManageOrg, onSettingsClick }) => {
+}> = ({ organization, canManageOrg, canReadPlan, onSettingsClick }) => {
   const { t } = useTranslation();
   const { name, description } = organization;
-  const { data: subscriptions } = useGetSubscriptionsByOwner(SubscriptionOwnerType.Organization, organization.id);
+  const { data: subscriptions } = useGetSubscriptionsByOwner(SubscriptionOwnerType.Organization, organization.id, {
+    enabled: canReadPlan,
+  });
   const planState = getOrgPlanState(pickDisplayedSubscription(subscriptions ?? []));
   const { activeSeats } = useOrganizationSeats(organization.id);
 
@@ -773,14 +780,16 @@ const OrganizationHeader: FC<{
             >
               {t('organization.x_credits', creditBalanceParams(organization.currentCredits))}
             </Chip>
-            <Chip
-              size="sm"
-              variant="soft"
-              color={orgPlanChipColor(planState)}
-              startDecorator={<WorkspacePremiumOutlinedIcon sx={{ fontSize: 14 }} />}
-            >
-              {t(`organization.plan_states.${planState}`)}
-            </Chip>
+            {canReadPlan && (
+              <Chip
+                size="sm"
+                variant="soft"
+                color={orgPlanChipColor(planState)}
+                startDecorator={<WorkspacePremiumOutlinedIcon sx={{ fontSize: 14 }} />}
+              >
+                {t(`organization.plan_states.${planState}`)}
+              </Chip>
+            )}
           </Stack>
         </Stack>
       </Stack>
@@ -788,10 +797,15 @@ const OrganizationHeader: FC<{
   );
 };
 
-const OrganizationOverviewSection: FC<{ organization: IOrganizationDocument }> = ({ organization }) => {
+const OrganizationOverviewSection: FC<{ organization: IOrganizationDocument; canReadPlan: boolean }> = ({
+  organization,
+  canReadPlan,
+}) => {
   const { t, i18n } = useTranslation();
   const { activeSeats } = useOrganizationSeats(organization.id);
-  const { data: subscriptions } = useGetSubscriptionsByOwner(SubscriptionOwnerType.Organization, organization.id);
+  const { data: subscriptions } = useGetSubscriptionsByOwner(SubscriptionOwnerType.Organization, organization.id, {
+    enabled: canReadPlan,
+  });
 
   const subscription = pickDisplayedSubscription(subscriptions ?? []);
   const planState = getOrgPlanState(subscription);
@@ -828,48 +842,50 @@ const OrganizationOverviewSection: FC<{ organization: IOrganizationDocument }> =
         </Card>
       </Stack>
 
-      {/* Second row - Detailed cards */}
-      <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
-        {/* Subscription Status Card */}
-        <Card variant="outlined" sx={{ flex: 1, minWidth: 280, p: 3 }} data-testid="subscription-status-card">
-          <Stack spacing={2}>
-            <Typography level="title-md" startDecorator={<WorkspacePremiumOutlinedIcon sx={{ fontSize: 20 }} />}>
-              {t('organization.overview.subscription_status')}
-            </Typography>
-            <Stack spacing={1}>
-              <Stack direction="row" justifyContent="space-between" alignItems="center">
-                <Typography level="body-sm" color="neutral">
-                  {t('organization.overview.plan')}
-                </Typography>
-                <Chip size="sm" variant="soft" color={orgPlanChipColor(planState)}>
-                  {t(`organization.plan_states.${planState}`)}
-                </Chip>
+      {/* Second row - Detailed cards (canReadOrgPlan) */}
+      {canReadPlan && (
+        <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
+          {/* Subscription Status Card */}
+          <Card variant="outlined" sx={{ flex: 1, minWidth: 280, p: 3 }} data-testid="subscription-status-card">
+            <Stack spacing={2}>
+              <Typography level="title-md" startDecorator={<WorkspacePremiumOutlinedIcon sx={{ fontSize: 20 }} />}>
+                {t('organization.overview.subscription_status')}
+              </Typography>
+              <Stack spacing={1}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center">
+                  <Typography level="body-sm" color="neutral">
+                    {t('organization.overview.plan')}
+                  </Typography>
+                  <Chip size="sm" variant="soft" color={orgPlanChipColor(planState)}>
+                    {t(`organization.plan_states.${planState}`)}
+                  </Chip>
+                </Stack>
+                {activeSubscription && (
+                  <>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center">
+                      <Typography level="body-sm" color="neutral">
+                        {t('organization.overview.status')}
+                      </Typography>
+                      <Typography level="body-sm">
+                        {planState === 'ending'
+                          ? t('organization.overview.canceling')
+                          : t('organization.overview.active')}
+                      </Typography>
+                    </Stack>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center">
+                      <Typography level="body-sm" color="neutral">
+                        <EventAvailableOutlinedIcon sx={{ fontSize: 14, mr: 0.5, verticalAlign: 'text-bottom' }} />
+                        {t('organization.overview.next_billing')}
+                      </Typography>
+                      <Typography level="body-sm">{formatDate(activeSubscription.periodEndsAt)}</Typography>
+                    </Stack>
+                  </>
+                )}
               </Stack>
-              {activeSubscription && (
-                <>
-                  <Stack direction="row" justifyContent="space-between" alignItems="center">
-                    <Typography level="body-sm" color="neutral">
-                      {t('organization.overview.status')}
-                    </Typography>
-                    <Typography level="body-sm">
-                      {planState === 'ending'
-                        ? t('organization.overview.canceling')
-                        : t('organization.overview.active')}
-                    </Typography>
-                  </Stack>
-                  <Stack direction="row" justifyContent="space-between" alignItems="center">
-                    <Typography level="body-sm" color="neutral">
-                      <EventAvailableOutlinedIcon sx={{ fontSize: 14, mr: 0.5, verticalAlign: 'text-bottom' }} />
-                      {t('organization.overview.next_billing')}
-                    </Typography>
-                    <Typography level="body-sm">{formatDate(activeSubscription.periodEndsAt)}</Typography>
-                  </Stack>
-                </>
-              )}
             </Stack>
-          </Stack>
-        </Card>
-      </Stack>
+          </Card>
+        </Stack>
+      )}
     </Stack>
   );
 };

@@ -850,6 +850,18 @@ export async function shellApproval(
   // A script unread as a whole has no part the scan can vouch for, so none is decided alone.
   const byPart =
     !scriptAsks && !scriptAsksInFull && !runsSessionCode && !scan.setsEnvironment && scan.unreadScript !== true;
+  // A part's own effects (shellEffects.ts) are the only reasons to stop auto that belong to one part alone.
+  const partEffects = scan.commands.map(entry => shellEffectReasons([entry]).map(([code]) => code));
+  const partEffectCodes = new Set(partEffects.flat());
+  // When those are the script's only reasons to stop auto, it is still decided part by part: each part with an
+  // effect, or that is not a readable read, needs an allow rule (see ApprovalPrompt.byPartWithRules).
+  const byPartWithRules =
+    scriptAsks &&
+    !scriptAsksInFull &&
+    !runsSessionCode &&
+    !scan.setsEnvironment &&
+    scan.unreadScript !== true &&
+    reasonList.every(reason => !reason.stopsAuto || partEffectCodes.has(reason.code));
   const reasons = reasonList.map(reason => reason.sentence);
   const codes = reasonList.map(reason => reason.code);
   const asks = scriptAsks || parts.some(ask => ask !== undefined && ask.mode !== 'ask');
@@ -907,10 +919,15 @@ export async function shellApproval(
     ...(scriptCheckFailed || signingRisk || escape ? { allowOnce: true as const } : {}),
     ...(offered ? { sandboxed } : {}),
     ...(byPart ? { byPart: true as const } : {}),
+    ...(byPartWithRules ? { byPartWithRules: true as const } : {}),
     always: {
       namespace: tool,
-      commands: scan.commands.map(({ text, always, coverable, words, opaque, expanded }, index) => {
-        const ask = byPart ? parts[index] : undefined;
+      commands: scan.commands.map(({ text, always, coverable, words, opaque, expanded, readOnly, unread }, index) => {
+        const ask = byPart || byPartWithRules ? parts[index] : undefined;
+        const codes = partEffects[index] ?? [];
+        // The mode never covers a part the scan cannot read, or one whose rule pattern drops what it runs.
+        const modeCoverable = readOnly === true && !unread && !opaque && coverable;
+        const needsRule = byPartWithRules && (codes.length > 0 || !modeCoverable);
         return {
           text,
           pattern: always,
@@ -920,6 +937,7 @@ export async function shellApproval(
           ...(expanded ? { expanded } : {}),
           ...(opaque ? { opaque } : {}),
           ...(ask ? { ask } : {}),
+          ...(needsRule ? { needsRule: { codes } } : {}),
         };
       }),
       directories: [...new Set([...directories, ...outside])],

@@ -183,6 +183,21 @@ const methodSamples: Record<HostMethod, { params: unknown; badParams: unknown; r
     },
   },
   'history/clear': { params: undefined, badParams: { extra: 1 }, result: { state: { entries: 0 } } },
+  'background/list': {
+    params: { sessionId: 's1' },
+    badParams: { sessionId: '' },
+    result: { processes: [{ id: 'p1', sessionId: 's1', status: 'running' }] },
+  },
+  'background/read': {
+    params: { sessionId: 's1', processId: 'p1', cursor: 4 },
+    badParams: { sessionId: 's1', processId: 'p1', cursor: -1 },
+    result: { process: { id: 'p1', sessionId: 's1', status: 'running' }, text: 'x', cursor: 5, missed: 0 },
+  },
+  'background/moveToBackground': {
+    params: { sessionId: 's1', callId: 'c1' },
+    badParams: { sessionId: 's1', callId: '' },
+    result: { ok: false, message: 'That command is no longer running.' },
+  },
   'skills/list': {
     params: { scope: { sessionId: 's1' } },
     badParams: { scope: { sessionId: 's1', draftDirectory: '/repo' } },
@@ -264,6 +279,10 @@ const notificationSamples: Record<HostNotificationName, { params: unknown; badPa
   'session/contextNotice': {
     params: { event: { type: 'context-notice', sessionId: 's1', message: 'Budget at 80%', kind: 'run-budget' } },
     badParams: { event: { type: 'context-notice-cleared', sessionId: 's1' } },
+  },
+  'background/changed': {
+    params: { sessionId: 's1', processes: [{ id: 'p1', sessionId: 's1', status: 'running' }] },
+    badParams: { sessionId: 's1', processes: 'none' },
   },
   'history/changed': { params: { state: { entries: 2 } }, badParams: { state: { entries: -1 } } },
   'session/summaryChanged': { params: { summary }, badParams: { summary: null } },

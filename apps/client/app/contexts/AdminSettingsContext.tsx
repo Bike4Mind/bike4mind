@@ -125,6 +125,30 @@ const fetchPublicSettingsArtifact = async (): Promise<Record<string, string | ob
   }
 };
 
+const isTrueSetting = (value: string | object | undefined): boolean => {
+  if (!value || typeof value === 'object') return false;
+  const stringValue = String(value);
+  return stringValue.toLowerCase() === 'true' || stringValue === '1';
+};
+
+/**
+ * One boolean setting for components mounted outside AdminSettingsProvider (the app shell above the
+ * route tree). Shares the provider's query key, so it reuses the same cached fetch. False while the
+ * settings are unknown: signed out, still loading, or failed.
+ */
+export function useAdminSettingFlag(key: string): boolean {
+  const hasAccessToken = useAccessToken(state => !!state.accessToken);
+  const { data } = useQuery({
+    queryKey: ADMIN_SETTINGS_QUERY_KEY,
+    queryFn: fetchAdminSettings,
+    staleTime: 5 * 60 * 1000,
+    gcTime: 24 * 60 * 60 * 1000,
+    enabled: hasAccessToken,
+    retry: false,
+  });
+  return isTrueSetting(data?.[key]);
+}
+
 export const AdminSettingsProvider: React.FC<AdminSettingsProviderProps> = ({
   children,
   cacheTTL = 5 * 60 * 1000, // 5 minutes default
@@ -183,8 +207,7 @@ export const AdminSettingsProvider: React.FC<AdminSettingsProviderProps> = ({
     (key: string, defaultValue: boolean = false): boolean => {
       const value = settings[key];
       if (!value || typeof value === 'object') return defaultValue;
-      const stringValue = String(value);
-      return stringValue.toLowerCase() === 'true' || stringValue === '1';
+      return isTrueSetting(value);
     },
     [settings]
   );

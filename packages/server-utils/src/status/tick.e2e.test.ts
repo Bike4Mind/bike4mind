@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import mongoose from 'mongoose';
 import { MAX_INCIDENT_UPDATES, parsePublicFile, type PublicFileKind } from '@bike4mind/common/status';
 import {
+  StatusBreakGlassQuarantine,
   StatusComponent,
   StatusComponentInterval,
   StatusDailyRollup,
@@ -18,13 +19,21 @@ import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../database/src/
 import { runMaintenanceMessages } from './maintenanceMessages';
 import type { AutoDraftNotification } from './autoDraft';
 import type { StatusEnvironment } from './environment';
+import type { BreakGlassSource } from './breakglass/reconcile';
+import { breakGlassEntryHash, journalKey } from './breakglass/entryHash';
 import { publishNow } from './incidents';
 import { acquireProbeLease, acquirePublishLease, ensureRunState, releaseLease } from './leases';
 import type { StatusMetricDatum, StatusMetricSink } from './metrics';
 import { createMongoPublisher } from './publish/mongoPublisher';
 import { createS3Publisher } from './publish/s3Publisher';
 import { createMongoSyncState } from './publish/s3SyncState';
-import { PublishDeadlineError, type PublishBatch, type PublishContext, type StatusPublisher } from './publish/types';
+import {
+  isFeedKind,
+  PublishDeadlineError,
+  type PublishBatch,
+  type PublishContext,
+  type StatusPublisher,
+} from './publish/types';
 import type { CollectedStatusDefinitions, ProbeResult, StatusComponentDefinition, StatusProbe } from './registry';
 import { needsFullRun } from './snapshot';
 import { runStatusTick, type TickDeps, type TickInput } from './tick';
@@ -141,6 +150,7 @@ function environment(overrides: Partial<StatusEnvironment> = {}): StatusEnvironm
     probes: probeEnvironment,
     page: () => PAGE,
     publishers: () => [createMongoPublisher()],
+    breakGlassSource: () => null,
     publishRuntime: async () => {
       throw new Error('not used');
     },
@@ -269,6 +279,7 @@ beforeEach(async () => {
   closeGate();
   for (const key of Object.keys(outcomes)) delete outcomes[key];
   await Promise.all([
+    StatusBreakGlassQuarantine.deleteMany({}),
     StatusComponent.deleteMany({}),
     StatusComponentInterval.deleteMany({}),
     StatusDailyRollup.deleteMany({}),
@@ -343,6 +354,8 @@ describe('publishing', () => {
     const readBeforeTheOtherWrite = () =>
       vi.spyOn(StatusSnapshot, 'find').mockReturnValueOnce({ select: () => ({ lean: async () => [] }) } as never);
     const storedSeqs = async () => (await StatusSnapshot.find().select('seq').lean()).map(doc => doc.seq);
+    // The Mongo store leaves the feeds out: the app route builds them from the stored files.
+    const storedFiles = (batch: PublishBatch) => batch.files.filter(file => !isFeedKind(file.kind));
 
     it('keeps the higher sequence when the lower one inserted first', async () => {
       const batch = await firstBatch();
@@ -352,8 +365,8 @@ describe('publishing', () => {
       const outcome = await createMongoPublisher().publish(batch, contextFor(2));
       read.mockRestore();
 
-      expect(outcome).toMatchObject({ written: batch.files.length, skipped: 0 });
-      expect(await storedSeqs()).toEqual(batch.files.map(() => 2));
+      expect(outcome).toMatchObject({ written: storedFiles(batch).length, skipped: 0 });
+      expect(await storedSeqs()).toEqual(storedFiles(batch).map(() => 2));
     });
 
     it('leaves the higher sequence in place when the lower one arrives late', async () => {
@@ -364,8 +377,8 @@ describe('publishing', () => {
       const outcome = await createMongoPublisher().publish(batch, contextFor(1));
       read.mockRestore();
 
-      expect(outcome).toMatchObject({ written: 0, skipped: batch.files.length });
-      expect(await storedSeqs()).toEqual(batch.files.map(() => 2));
+      expect(outcome).toMatchObject({ written: 0, skipped: storedFiles(batch).length });
+      expect(await storedSeqs()).toEqual(storedFiles(batch).map(() => 2));
     });
 
     it('settles on the higher sequence when two first writes run at once', async () => {
@@ -380,7 +393,7 @@ describe('publishing', () => {
         await StatusSnapshot.collection.dropIndex('key_1');
       }
 
-      expect(await storedSeqs()).toEqual(batch.files.map(() => 2));
+      expect(await storedSeqs()).toEqual(storedFiles(batch).map(() => 2));
     });
 
     it('stops before writing once its deadline has passed', async () => {
@@ -562,6 +575,123 @@ describe('publishing', () => {
   });
 });
 
+describe('break-glass reconcile', () => {
+  const unjournaled = {
+    id: 'bgincide01',
+    kind: 'incident',
+    title: 'Chat replies are slow',
+    status: 'investigating',
+    impact: 'minor',
+    components: [{ slug: 'web-app', impact: 'degraded' }],
+    startedAt: '2026-03-10T11:55:00Z',
+    resolvedAt: null,
+    scheduledStartAt: null,
+    scheduledEndAt: null,
+    completedEarlyAt: null,
+    updatedAt: '2026-03-10T11:55:00Z',
+    updateCount: 1,
+    latestUpdates: [
+      {
+        id: 'u_update1',
+        at: '2026-03-10T11:55:00Z',
+        status: 'investigating',
+        body: 'Looking into it.',
+        edited: false,
+        truncated: false,
+      },
+    ],
+    writtenSeq: 1,
+    journalNonce: 'nonce-unknown-journal-entry',
+  };
+  const source = (read: BreakGlassSource['readBreakglass']): BreakGlassSource => ({
+    readBreakglass: read,
+    readSummary: async () => null,
+    accountId: async () => '0'.repeat(12),
+    findJournal: async () => [],
+  });
+  const file = async () => ({
+    status: 200,
+    body: JSON.stringify({
+      schemaVersion: 1,
+      seq: 1,
+      updatedAt: iso(T0),
+      entries: [unjournaled],
+      externalOverride: null,
+    }),
+  });
+
+  it('reconciles before the build, so the advanced applied seq ships in the same publish', async () => {
+    const result = await run({}, { environment: environment({ breakGlassSource: () => source(file) }) });
+    expect(result).toMatchObject({ ran: true, published: true });
+    expect((await runState())?.breakglassAppliedSeq).toBe(1);
+    expect(
+      ((await storedFile('summary.json')) as unknown as { breakglassAppliedSeq: number }).breakglassAppliedSeq
+    ).toBe(1);
+    expect(await StatusBreakGlassQuarantine.find({}, { _id: 0, reason: 1, writtenSeq: 1 }).lean()).toEqual([
+      { reason: 'no_journal', writtenSeq: 1 },
+    ]);
+    expect((await runState())?.publishWarnings).not.toContain('breakglass_reconcile_failed');
+  });
+
+  it('ships an applied incident in the same publish when its journal is authentic', async () => {
+    const journaled = { ...unjournaled, journalNonce: 'nonce-journaled-entry-0001' };
+    const record = {
+      entry: journaled,
+      entryHash: breakGlassEntryHash(journaled),
+      actorId: `${['arn', 'aws'].join(':')}:iam::${'0'.repeat(12)}:user/alice`,
+      writtenAt: journaled.updatedAt,
+    };
+    const authentic: BreakGlassSource = {
+      ...source(async () => ({
+        status: 200,
+        body: JSON.stringify({
+          schemaVersion: 1,
+          seq: 1,
+          updatedAt: iso(T0),
+          entries: [journaled],
+          externalOverride: null,
+        }),
+      })),
+      findJournal: async () => [
+        {
+          key: journalKey('alice', new Date(journaled.updatedAt), journaled.journalNonce),
+          body: JSON.stringify(record),
+        },
+      ],
+    };
+    await run({}, { breakGlassSource: authentic });
+    expect(await StatusIncident.findOne({ publicId: 'bgincide01' }).lean()).toMatchObject({
+      published: true,
+      source: 'break_glass',
+    });
+    const summary = (await storedFile('summary.json')) as unknown as {
+      activeIncidents: { id: string }[];
+      breakglassAppliedSeq: number;
+    };
+    expect(summary.breakglassAppliedSeq).toBe(1);
+    expect(summary.activeIncidents.map(incident => incident.id)).toContain('bgincide01');
+    expect(await StatusBreakGlassQuarantine.countDocuments()).toBe(0);
+  });
+
+  it('skips reconcile when the environment has no break-glass source', async () => {
+    const read = vi.fn(file);
+    await run({}, { environment: environment({ breakGlassSource: () => null }) });
+    await run({}, { environment: environment({ breakGlassSource: () => source(read) }), breakGlassSource: null });
+    expect(read).not.toHaveBeenCalled();
+    expect((await runState())?.breakglassAppliedSeq ?? 0).toBe(0);
+  });
+
+  it('still publishes when reconcile throws and reports it as a publish warning', async () => {
+    const failing = source(async () => {
+      throw new Error('bucket unavailable');
+    });
+    const result = await run({}, { breakGlassSource: failing });
+    expect(result).toMatchObject({ ran: true, published: true });
+    expect(await storedFile('summary.json')).not.toBeNull();
+    expect((await runState())?.publishWarnings).toContain('breakglass_reconcile_failed');
+  });
+});
+
 describe('S3 publisher catch-up', () => {
   const s3Keys = () =>
     s3Send.mock.calls.map(([command]) => String(command.input.Key).replace(/^data\/v1\//, '')).filter(isHubKey);
@@ -702,6 +832,8 @@ describe('publish cadence', () => {
       'incidents/abcdefghij.json',
       'archive/2026.json',
       'incidents.json',
+      'feed.atom',
+      'feed.rss',
       'uptime.json',
       'summary.json',
       'status.json',
@@ -721,7 +853,14 @@ describe('publish cadence', () => {
     await run({}, publishDeps);
 
     expect(keysOf(batches[1])).toEqual(['summary.json', 'status.json']);
-    expect(keysOf(batches[2])).toEqual(['incidents.json', 'uptime.json', 'summary.json', 'status.json']);
+    expect(keysOf(batches[2])).toEqual([
+      'incidents.json',
+      'feed.atom',
+      'feed.rss',
+      'uptime.json',
+      'summary.json',
+      'status.json',
+    ]);
     expect((await storedFile('incidents.json'))?.generatedAt).toBe(iso(now));
     expect((await storedFile('incidents.json'))?.incidents).toHaveLength(1);
   });
@@ -788,7 +927,14 @@ describe('publish cadence', () => {
     });
 
     expect(result).toEqual({ published: true });
-    expect(keysOf(batches[0])).toEqual(['incidents.json', 'uptime.json', 'summary.json', 'status.json']);
+    expect(keysOf(batches[0])).toEqual([
+      'incidents.json',
+      'feed.atom',
+      'feed.rss',
+      'uptime.json',
+      'summary.json',
+      'status.json',
+    ]);
   });
 });
 
