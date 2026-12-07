@@ -328,6 +328,18 @@ describe('listLakeFeed - ordering and paging', () => {
     expect(seen).toEqual(['keep-b', 'keep-a']);
   });
 
+  it('leaves out an archived file that joined through a research admission', async () => {
+    file('live');
+    file('archived', { archived: true });
+    memberEvent('live', 1);
+    proposal('archived');
+    memberEvent('archived', 10);
+    configEvent('approve-proposal', 11, 'archived');
+
+    expect((await feed(manager)).items.map(label)).toEqual(['live']);
+    expect((await feed(reader)).items.map(label)).toEqual(['live']);
+  });
+
   it('dates an old file added with "Add existing" by the add, so it is at the top', async () => {
     file('old', { createdAt: new Date('2020-01-01T00:00:00Z') });
     file('recent');
