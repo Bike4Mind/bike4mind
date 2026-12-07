@@ -612,8 +612,10 @@ describe('orchestrate mode in the chat shell', () => {
     expect(el('orchestrator-dock-hidden').querySelector('[data-testid="chat-thread-empty-host"]')).not.toBeNull();
 
     act(() => el('orchestrator-dock-toggle-btn').click());
-    // The dock's own close button hands focus to the header's dock toggle.
-    act(() => el('orchestrator-dock-close-btn').click());
+    // Escape closes the dock and hands focus to the header's dock toggle.
+    act(() =>
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    );
     expect(query('orchestrator-dock')).toBeNull();
     expect(document.activeElement).toBe(el('orchestrator-dock-toggle-btn'));
 
