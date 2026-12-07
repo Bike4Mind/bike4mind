@@ -879,7 +879,7 @@ export interface ApprovalPart {
   opaque?: string;
   /**
    * Why this part asks, and the most permissive mode that still asks: 'ask' only in "Ask for approval",
-   * 'auto' there and in "Approve for me". Only set with `byPart`.
+   * 'auto' there and in "Approve for me". Only set with `byPart` or `byPartWithRules`.
    */
   ask?: { mode: 'ask' | 'auto'; reason: string; kinds: readonly PartAskKind[] };
   /**
