@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import { CreateBucketCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 import { createS3Client } from '@bike4mind/fab-pipeline';
@@ -24,8 +24,9 @@ const secretAccessKey = process.env.STATUS_E2E_S3_SECRET_ACCESS_KEY;
 const REGION = 'us-east-1';
 const pkgRoot = path.resolve(__dirname, '../..');
 const run = randomUUID().slice(0, 8);
-const snapshotBucket = `status-e2e-snapshot-${run}`;
-const privateBucket = `status-e2e-private-${run}`;
+let snapshotBucket = '';
+let privateBucket = '';
+let bucketCount = 0;
 const arn = (user: string) => `${ARN}:iam::${ACCOUNT_ID}:user/${user}`;
 const plus8 = (ms: number) => `${new Date(ms + 8 * 3_600_000).toISOString().slice(0, 19)}+08:00`;
 const isoZ = (ms: number) => `${new Date(ms).toISOString().slice(0, 19)}Z`;
@@ -117,11 +118,6 @@ describe.skipIf(!endpoint)('break-glass CLI, reconcile and merge against object 
       region: REGION,
       credentials: { accessKeyId, secretAccessKey },
     });
-    await s3.send(new CreateBucketCommand({ Bucket: snapshotBucket }));
-    await s3.send(new CreateBucketCommand({ Bucket: privateBucket }));
-    await s3.send(
-      new PutObjectCommand({ Bucket: snapshotBucket, Key: 'data/v1/summary.json', Body: JSON.stringify(summary) })
-    );
     database = await createMongoServer();
     await mongoose.connect(database.getUri(), { autoIndex: false });
     await StatusComponent.create({
@@ -137,6 +133,18 @@ describe.skipIf(!endpoint)('break-glass CLI, reconcile and merge against object 
       probeKeys: [],
     });
   }, MONGO_TEST_TIMEOUT_MS);
+
+  // Fresh buckets per test so no test reads another's journal or breakglass state.
+  beforeEach(async () => {
+    bucketCount += 1;
+    snapshotBucket = `status-e2e-snapshot-${run}-${bucketCount}`;
+    privateBucket = `status-e2e-private-${run}-${bucketCount}`;
+    await s3.send(new CreateBucketCommand({ Bucket: snapshotBucket }));
+    await s3.send(new CreateBucketCommand({ Bucket: privateBucket }));
+    await s3.send(
+      new PutObjectCommand({ Bucket: snapshotBucket, Key: 'data/v1/summary.json', Body: JSON.stringify(summary) })
+    );
+  });
 
   afterAll(async () => {
     await mongoose.disconnect();
@@ -192,6 +200,10 @@ describe.skipIf(!endpoint)('break-glass CLI, reconcile and merge against object 
   });
 
   it('reconciles journaled entries, quarantines tampered ones, and the merge stops flagging them', async () => {
+    for (const title of ['Chat is down', 'Chat is slow', 'Chat replies fail']) {
+      expect(cli(post(title, 'now')).status).toBe(0);
+    }
+    expect(cli(post('Chat is down (PH)', 'now'), { actor: 'bob' }).status).toBe(0);
     const current = await breakglass();
     const [first, ...rest] = current.entries;
     const tampered = { ...first, title: 'Edited by hand' };
