@@ -1,6 +1,6 @@
 import React from 'react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelInfo, ModelName } from '@bike4mind/common';
@@ -662,16 +662,31 @@ describe('ModelSelection duplicate and unavailable rows', () => {
       );
     });
 
-    it('treats a spaces-only query as no search', async () => {
+    it('treats a spaces-only query as no search', () => {
+      vi.useFakeTimers();
+      try {
+        renderSelection({});
+
+        searchFor('   ');
+        act(() => {
+          vi.advanceTimersByTime(600);
+        });
+
+        expect(screen.queryByTestId('model-selection-no-results')).not.toBeInTheDocument();
+        expect(screen.getByTestId('model-card-ws-sonnet')).toBeInTheDocument();
+        expect(screen.getByTestId('model-card-ws-haiku')).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps the raw typed value in the input while matching the trimmed query', async () => {
       renderSelection({});
 
-      searchFor('   ');
+      searchFor('  haiku  ');
 
-      // Let the 500ms debounce settle before asserting nothing changed.
-      await new Promise(resolve => setTimeout(resolve, 600));
-      expect(screen.queryByTestId('model-selection-no-results')).not.toBeInTheDocument();
-      expect(screen.getByTestId('model-card-ws-sonnet')).toBeInTheDocument();
-      expect(screen.getByTestId('model-card-ws-haiku')).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByTestId('model-card-ws-sonnet')).not.toBeInTheDocument());
+      expect(screen.getByTestId('model-search-input').querySelector('input')).toHaveValue('  haiku  ');
     });
 
     it('matches a padded query like the trimmed one', async () => {
@@ -1002,6 +1017,18 @@ describe('ModelSelection locked (paid-only) models', () => {
     await waitFor(() => expect(screen.queryByTestId('locked-model-row-paid-text-model')).toBeNull());
     expect(screen.getByTestId('locked-model-row-paid-opus')).toBeInTheDocument();
     expect(screen.queryByTestId('model-selection-no-results')).toBeNull();
+  });
+
+  it('matches locked rows with a padded query', async () => {
+    locked.models = [paidModel, { ...paidModel, id: 'paid-opus', name: 'Claude Opus X', description: '' }];
+    renderSelection({});
+
+    fireEvent.change(screen.getByTestId('model-search-input').querySelector('input') as HTMLInputElement, {
+      target: { value: '  opus  ' },
+    });
+
+    await waitFor(() => expect(screen.queryByTestId('locked-model-row-paid-text-model')).toBeNull());
+    expect(screen.getByTestId('locked-model-row-paid-opus')).toBeInTheDocument();
   });
 
   it('shows the locked group instead of the no-access message when only locked models exist', () => {
