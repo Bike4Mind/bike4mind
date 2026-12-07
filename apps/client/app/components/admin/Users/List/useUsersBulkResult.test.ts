@@ -39,7 +39,7 @@ describe('bulk outcome feedback', () => {
         subscriptionCancelFailures: [{ userId: 'b', error: 'cancel failed' }],
       })
     );
-    expect(toast.warning).toHaveBeenCalledWith('1 users could not be changed.');
+    expect(toast.warning).toHaveBeenCalledWith('1 user could not be changed.', { description: 'failed' });
     expect(toast.warning).toHaveBeenCalledWith('Stopped after 1 user; 2 users not changed. Run it again for the rest.');
     expect(toast.warning).toHaveBeenCalledWith(
       'Could not cancel the Stripe subscriptions of 1 user. Cancel them in Stripe.'
@@ -57,6 +57,25 @@ describe('bulk outcome feedback', () => {
     expect(toast.warning).toHaveBeenCalledWith(
       '1 canceled Stripe subscription(s) stay canceled; the users must subscribe again.'
     );
+  });
+
+  it('names each distinct refusal reason, capped so the toast stays short', () => {
+    const { result } = renderHook(() => useUsersBulkResult());
+    const capped = "This grant needs another admin's approval.";
+    result.current(
+      resultOf({
+        failed: [
+          { userId: 'a', error: capped },
+          { userId: 'b', error: capped },
+          { userId: 'c', error: 'User not found.' },
+          { userId: 'd', error: 'Balance cap reached.' },
+          { userId: 'e', error: 'Timed out.' },
+        ],
+      })
+    );
+    expect(toast.warning).toHaveBeenCalledWith('5 users could not be changed.', {
+      description: `${capped} User not found. (+2 more)`,
+    });
   });
 
   it('does not offer undo after its deadline', () => {

@@ -96,8 +96,8 @@ describe('buildRoster', () => {
   });
 });
 
-describe('the sidebar review chip', () => {
-  it("shows a session's review from main's records", async () => {
+describe('the sidebar review status', () => {
+  it("names a session's review on its badge from main's records", async () => {
     let push: ((event: ReviewRecordEvent) => void) | undefined;
     (window as unknown as { b4m: unknown }).b4m = {
       pullRequests: {
@@ -120,14 +120,12 @@ describe('the sidebar review chip', () => {
     expect(seen.at(-1)).toBe(1);
 
     const markup = renderSidebar(undefined);
-    expect(markup).toContain('data-testid="session-review-chip"');
-    expect(markup).toContain('data-review-state="unposted"');
-    expect(markup).toContain('>not posted<');
-    expect(markup).toContain('PR #611');
-    expect(renderSidebar(undefined, 'processing')).toContain('data-review-state="reviewing"');
+    expect(markup).not.toContain('session-review-chip');
+    expect(markup).toContain('aria-label="Verdict not posted, PR #611"');
+    expect(renderSidebar(undefined, 'processing')).toContain('aria-label="Reviewing, PR #611"');
 
     await act(async () => push?.({ sessionId: 'session-1', record: null }));
-    expect(renderSidebar(undefined)).not.toContain('session-review-chip');
+    expect(renderSidebar(undefined)).not.toContain('PR #611');
     act(() => root.unmount());
   });
 });
