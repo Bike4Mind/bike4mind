@@ -28,9 +28,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 /**
- * A full-screen message (loading failed, nothing here yet) with an optional single action. Its title is a live region
- * ([LiveRegionMode.Assertive] for a failure), so a title change is announced; a Notice that is newly composed may not
- * be announced, so a message that must be heard on arrival belongs in a [LiveRegionText] that is already on screen.
+ * A full-screen message with an optional action. Its title is a live region, but a newly composed Notice may not be
+ * announced, so a message that must be heard on arrival belongs in a [LiveRegionText] already on screen.
  */
 @Composable
 internal fun Notice(
@@ -64,10 +63,8 @@ internal fun Notice(
 }
 
 /**
- * Status or error text that stays composed, as a 1dp placeholder while [text] is null or empty, so the message arriving is a
- * text change TalkBack announces. Compose sends live-region events only for a node that was already on screen, and
- * drops a zero-size node from the accessibility tree, so a Text composed only once the message exists, or collapsed
- * to nothing while empty, is not announced reliably. [modifier] applies only while there is text.
+ * Status text that stays composed (a 1dp placeholder while empty): Compose announces a live region only for a node
+ * already on screen and not zero-size. [modifier] applies only while there is text.
  */
 @Composable
 internal fun LiveRegionText(
