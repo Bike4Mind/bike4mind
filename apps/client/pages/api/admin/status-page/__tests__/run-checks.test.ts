@@ -44,9 +44,12 @@ import '../run-checks';
 const DELEGATE = { id: 'b'.repeat(24), isAdmin: false, adminPermissions: ['status:manage'] };
 const SUPPORT = { id: 'c'.repeat(24), isAdmin: false, adminPermissions: ['support:read'] };
 
+let logger = { error: vi.fn() };
+
 async function post(user: object, csrf = 'ok') {
   const { req, res } = createMocks({ method: 'POST', headers: { 'x-csrf-token': csrf } });
-  Object.assign(req, { user, logger: { error: vi.fn() } });
+  logger = { error: vi.fn() };
+  Object.assign(req, { user, logger });
   try {
     for (const middleware of h.uses) await middleware(req, res, () => undefined);
     await h.handlers.POST(req, res);
@@ -160,8 +163,10 @@ describe('POST /api/admin/status-page/run-checks', () => {
     class PublisherDown extends Error {
       name = 'PublisherDown';
     }
-    h.runStatusTick.mockRejectedValue(new PublisherDown('store unavailable'));
+    const thrown = new PublisherDown('store unavailable');
+    h.runStatusTick.mockRejectedValue(thrown);
     const reply = await post(DELEGATE);
+    expect(logger.error).toHaveBeenCalledWith(expect.any(String), thrown);
     expect(reply).toMatchObject({ status: 500, body: { reason: 'run_failed', retryAfterSeconds: 60 } });
     expect(reply.retryAfter).toBeUndefined();
     expect(h.audit).toHaveBeenCalledTimes(1);

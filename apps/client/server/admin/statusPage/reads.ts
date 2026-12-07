@@ -153,6 +153,8 @@ export async function runChecksNow(req: StatusRequest) {
       { metrics: noopMetricSink, notify: null }
     );
   } catch (error) {
+    // The 500 below replaces this error, so log it here or its stack is lost.
+    req.logger.error('[status] manual check run failed', error);
     const errorClass = error instanceof Error ? error.name : 'UnknownError';
     await recordAdminActionFromRequest(req, {
       action: 'status.probes.manual_run',
