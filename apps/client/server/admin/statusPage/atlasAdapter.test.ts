@@ -67,6 +67,12 @@ const processesBody = {
       port: 27017,
       typeName: 'REPLICA_PRIMARY',
     },
+    {
+      id: 'cluster0-analytics-shard-00-00.abc12.mongodb.net:27017',
+      userAlias: 'cluster0-analytics-shard-00-00.abc12.mongodb.net',
+      port: 27017,
+      typeName: 'REPLICA_PRIMARY',
+    },
   ],
 };
 
@@ -344,6 +350,23 @@ describe('createAtlasReader', () => {
     const total = [...perMinute.values()].reduce((a, b) => a + b, 0);
     expect(total / 10).toBeLessThan(6);
     expect(Math.max(...perMinute.values())).toBeLessThanOrEqual(ATLAS_CALLS_PER_MINUTE);
+  });
+
+  it('drops a rejected token so the next refresh asks for a new one', async () => {
+    let now = Date.parse('2026-12-07T10:00:00Z');
+    let reject = true;
+    const fetchImpl = fakeFetch({
+      api: path => (reject && path.includes('/clusters') ? json(401, { errorCode: 'UNAUTHORIZED' }) : undefined),
+    });
+    const cache: AtlasCache = { ...memoryCache(), claim: async () => true, reserve: async () => true };
+    const read = createAtlasReader({ credentials: CREDENTIALS, stage: 'dev', cache, fetchImpl, now: () => now });
+
+    expect((await read({ hostnames: HOSTS })).state).toBe('access_denied');
+    reject = false;
+    now += ATLAS_REFRESH_MS;
+    expect((await read({ hostnames: HOSTS })).state).toBe('ok');
+    const tokenCalls = fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/api/oauth/token'));
+    expect(tokenCalls).toHaveLength(2);
   });
 
   it('refuses a refresh that would exceed the shared call budget', async () => {

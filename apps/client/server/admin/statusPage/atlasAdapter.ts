@@ -219,7 +219,11 @@ export function createAtlasReader(deps: AtlasDeps): AtlasReader {
       headers: { Authorization: `Bearer ${bearer}`, Accept: `application/vnd.atlas.${version}+json` },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    if (!response.ok) throw new AtlasHttpError(response.status, await errorCodeOf(response));
+    if (!response.ok) {
+      // A revoked token would otherwise keep failing until its hour runs out.
+      if (response.status === 401) token = null;
+      throw new AtlasHttpError(response.status, await errorCodeOf(response));
+    }
     return asRecord(await response.json());
   }
 
@@ -229,7 +233,11 @@ export function createAtlasReader(deps: AtlasDeps): AtlasReader {
     } catch (error) {
       const status = error instanceof AtlasHttpError ? error.status : undefined;
       Logger.globalInstance.warn(`Database view: Atlas ${name} read failed`, { status });
-      return { value: null, error: classifyAtlasError(error).detail };
+      const { state, detail } = classifyAtlasError(error);
+      return {
+        value: null,
+        error: state === 'access_denied' || state === 'rate_limited' ? detail : `Atlas ${name} could not be read`,
+      };
     }
   }
 
@@ -249,14 +257,17 @@ export function createAtlasReader(deps: AtlasDeps): AtlasReader {
       const cluster = toCluster(rawCluster);
       const strings = asRecord(rawCluster.connectionStrings);
       const clusterHosts = new Set([...hostsOf(strings.standardSrv), ...hostsOf(strings.standard)]);
-      const prefix = `${cluster.name.toLowerCase()}-`;
+      // Shard and config hosts are absent from a sharded cluster's connection string; match them by name, and
+      // stop at the role segment so a sibling such as "cluster0-analytics" is not taken for "cluster0".
+      const escaped = cluster.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const ownHost = new RegExp(`^${escaped}-(shard|config)-\\d`);
 
       const processes = records(
         (await getJson(`${group}/processes?itemsPerPage=500`, DEFAULT_VERSION, bearer)).results
       ).filter(process => {
         const alias = (str(process.userAlias) ?? '').toLowerCase();
         const host = (str(process.hostname) ?? '').toLowerCase();
-        return clusterHosts.has(alias) || clusterHosts.has(host) || alias.startsWith(prefix) || host.startsWith(prefix);
+        return clusterHosts.has(alias) || clusterHosts.has(host) || ownHost.test(alias) || ownHost.test(host);
       });
       const members: AtlasMember[] = processes.map(process => ({
         host: `${str(process.userAlias) ?? str(process.hostname) ?? ''}:${num(process.port) ?? 27017}`,
