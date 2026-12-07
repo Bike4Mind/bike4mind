@@ -232,7 +232,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
     setMemberPermissions.mutate(
       { sessionId: id!, userId: String(member.userId), permissions },
       {
-        onSuccess: () => setSharedUsers(prev => prev.map(u => (u === member ? { ...u, permissions } : u))),
+        onSuccess: session => setSharedUsers(session.users ?? []),
         onError: error => toast.error(getErrorMessage(error)),
       }
     );

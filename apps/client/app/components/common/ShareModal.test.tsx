@@ -667,7 +667,9 @@ describe('ShareModal - member roles', () => {
   });
 
   it("grants edit by adding update to the member's permissions", async () => {
-    mocks.setMemberPermissions.mockImplementation((_vars, options) => options.onSuccess());
+    mocks.setMemberPermissions.mockImplementation((vars, options) =>
+      options.onSuccess({ users: [{ ...linkJoiner, permissions: vars.permissions }] })
+    );
     renderNotebook();
     const user = setupUser();
 
@@ -679,6 +681,48 @@ describe('ShareModal - member roles', () => {
       expect.any(Object)
     );
     expect(screen.getByTestId('share-modal-member-role-select')).toHaveTextContent('Can edit');
+  });
+
+  it('takes edit away by dropping update and keeping read', async () => {
+    const editor = { userId: 'u2', permissions: [Permission.read, Permission.share, Permission.update] };
+    mocks.setMemberPermissions.mockImplementation((vars, options) =>
+      options.onSuccess({ users: [{ ...editor, permissions: vars.permissions }] })
+    );
+    render(
+      <TestWrapper>
+        <ShareDocumentModal
+          id="notebook-1"
+          name="My Notebook"
+          type={InviteType.Session}
+          ownerId="u1"
+          users={[editor]}
+          open
+          onClose={vi.fn()}
+        />
+      </TestWrapper>
+    );
+    const user = setupUser();
+
+    await user.click(screen.getByTestId('share-modal-member-role-select'));
+    await user.click(await screen.findByTestId('share-modal-member-role-view'));
+
+    expect(mocks.setMemberPermissions).toHaveBeenCalledWith(
+      { sessionId: 'notebook-1', userId: 'u2', permissions: [Permission.read, Permission.share] },
+      expect.any(Object)
+    );
+    expect(screen.getByTestId('share-modal-member-role-select')).toHaveTextContent('Can view');
+  });
+
+  it('keeps the old role and shows the error when the server refuses the change', async () => {
+    mocks.setMemberPermissions.mockImplementation((_vars, options) => options.onError(new Error('policy')));
+    renderNotebook();
+    const user = setupUser();
+
+    await user.click(screen.getByTestId('share-modal-member-role-select'));
+    await user.click(await screen.findByTestId('share-modal-member-role-edit'));
+
+    expect(mocks.toast.error).toHaveBeenCalled();
+    expect(screen.getByTestId('share-modal-member-role-select')).toHaveTextContent('Can view');
   });
 
   it('re-reads the members on open, so a link join after the list loaded shows up', async () => {
