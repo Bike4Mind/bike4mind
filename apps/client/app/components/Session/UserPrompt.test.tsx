@@ -3,12 +3,19 @@ import { it, expect, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
+import type { IFabFileDocument } from '@bike4mind/common';
 import UserPrompt from './UserPrompt';
 
 vi.mock('./ImageContainer', () => ({
-  default: ({ src, onSendMessage }: { src: string; onSendMessage?: (...args: unknown[]) => unknown }) => (
-    <img data-testid="loaded-image" src={src} onClick={() => onSendMessage?.('hi')} />
-  ),
+  default: ({
+    src,
+    alt,
+    onSendMessage,
+  }: {
+    src: string;
+    alt?: string;
+    onSendMessage?: (...args: unknown[]) => unknown;
+  }) => <img data-testid="loaded-image" src={src} alt={alt} onClick={() => onSendMessage?.('hi')} />,
 }));
 vi.mock('@client/app/components/common/HighlightedCode', () => ({
   default: ({ code }: { code: string }) => <pre data-testid="highlighted-code">{code}</pre>,
@@ -78,4 +85,16 @@ it('draws empty fences as empty code blocks, not the word undefined', () => {
   blocks.forEach(block => expect(block).toBeEmptyDOMElement());
   screen.getAllByTestId('code-block-header').forEach(header => expect(header).toHaveAttribute('data-code', ''));
   expect(container.textContent).not.toContain('undefined');
+});
+
+it('labels an uploaded image thumbnail with its file name', () => {
+  const files = [
+    { id: 'f1', fileName: 'qa-red-square.png', mimeType: 'image/png', fileUrl: 'https://cdn.example/a.png' },
+  ] as unknown as IFabFileDocument[];
+  render(
+    <CssVarsProvider theme={appTheme}>
+      <UserPrompt prompt="see attached" messageFiles={files} onSendMessage={vi.fn()} />
+    </CssVarsProvider>
+  );
+  expect(screen.getByTestId('loaded-image')).toHaveAttribute('alt', 'qa-red-square.png');
 });
