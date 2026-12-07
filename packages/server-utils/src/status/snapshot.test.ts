@@ -110,10 +110,23 @@ describe('buildSnapshot', () => {
       'incidents/bcdefghijk.json',
       expect.stringMatching(/^archive\/\d{4}\.json$/),
       'incidents.json',
+      'feed.atom',
+      'feed.rss',
       'uptime.json',
       'summary.json',
       'status.json',
     ]);
+  });
+
+  it('builds the feeds against the status site, with permalinks to its incident pages', () => {
+    const built = buildSnapshot(projectionInput({ incidents: [incidentDoc()] }), [], PAGE);
+    const atom = built.batch.files.find(file => file.kind === 'feedAtom');
+    const rss = built.batch.files.find(file => file.kind === 'feedRss');
+    expect(atom?.data).toContain(
+      '<link rel="self" type="application/atom+xml" href="https://status.example.com/data/v1/feed.atom"/>'
+    );
+    expect(atom?.data).toContain('https://status.example.com/incidents/abcdefghij');
+    expect(rss?.data).toContain('https://status.example.com/data/v1/feed.rss');
   });
 
   it('asks for the object of each retracted incident that is no longer projected', () => {
@@ -139,6 +152,8 @@ describe('buildSnapshot', () => {
     expect(built.batch.files.map(file => file.key)).toEqual([
       'incidents/bcdefghijk.json',
       'incidents.json',
+      'feed.atom',
+      'feed.rss',
       'uptime.json',
       'summary.json',
       'status.json',
@@ -203,7 +218,8 @@ describe('serializePublicFile', () => {
   it('serializes every built file through the strict parse', () => {
     for (const file of files()) {
       const { body, etag } = serializePublicFile(file);
-      expect(JSON.parse(body)).toEqual(file.data);
+      if (file.kind === 'feedAtom' || file.kind === 'feedRss') expect(body).toBe(file.data);
+      else expect(JSON.parse(body)).toEqual(file.data);
       expect(etag).toMatch(/^[0-9a-f]{64}$/);
     }
   });

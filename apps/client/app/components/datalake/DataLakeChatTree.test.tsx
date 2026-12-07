@@ -334,3 +334,15 @@ describe('DataLakeChatTree lake-root rows', () => {
     expect(screen.getByTestId('datalake-nodecount-curation-qa-0930').textContent).toBe('12');
   });
 });
+
+describe('DataLakeChatTree containerSx', () => {
+  it('lets the caller override the fixed width and display', () => {
+    renderTree({ containerSx: { width: '100%', minWidth: 0, display: 'none' } });
+    expect(screen.getByTestId('datalake-tree')).toHaveStyle({ width: '100%', minWidth: '0', display: 'none' });
+  });
+
+  it('keeps the fixed 260px width when no override is given', () => {
+    renderTree();
+    expect(screen.getByTestId('datalake-tree')).toHaveStyle({ width: '260px', display: 'flex' });
+  });
+});

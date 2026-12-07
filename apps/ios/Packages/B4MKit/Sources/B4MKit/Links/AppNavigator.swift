@@ -18,6 +18,10 @@ public final class AppNavigator {
   public private(set) var externalURL: URL?
   /// The hands-free voice conversation on screen, presented over the whole stack.
   public private(set) var voiceRequest: VoiceRequest?
+  /// Whether the shell shows the persistent notebook sidebar (iPad at regular width) instead of the drawer.
+  /// Window state, not account state: `reset()` leaves it alone, and it never touches `sessionPath`, so the screen
+  /// on show survives a size-class change.
+  public private(set) var usesSidebarLayout = false
 
   /// A route that arrived before the user was signed in (cold-start notification tap). Applied by
   /// `releasePendingRoute()` once the shell is on screen.
@@ -52,6 +56,28 @@ public final class AppNavigator {
     externalURL = nil
     voiceRequest = nil
     openingTurns = [:]
+  }
+
+  /// Switches between the sidebar and drawer layouts. A drawer opened at compact width is closed on
+  /// widening, since the sidebar replaces it and nothing would be left to dismiss it.
+  public func setSidebarLayout(_ isOn: Bool) {
+    usesSidebarLayout = isOn
+    if isOn { isDrawerOpen = false }
+  }
+
+  /// The sidebar row matching the screen on show, derived from `sessionPath` so both layouts share one
+  /// stack. A conversation on top wins over whatever it was pushed from.
+  public var sidebarSelection: SidebarItem {
+    if let id = sessionPath.last?.sessionID { return .notebook(id: id) }
+    switch sessionPath.first {
+    case nil: return .newChat
+    case .sessionList: return .allNotebooks
+    case .studio: return .studio
+    case .brief: return .brief
+    case .artifacts: return .artifacts
+    case .settings: return .account
+    case .session(let session): return .notebook(id: session.id)
+    }
   }
 
   /// Opens the voice conversation over the current screen. A request from the drawer lands on home first so
@@ -220,6 +246,17 @@ extension SessionSummary {
   static func placeholder(id: String, name: String = "") -> SessionSummary {
     SessionSummary(id: id, name: name, lastUsedModel: nil, firstCreated: .distantPast, lastUpdated: .distantPast)
   }
+}
+
+/// A row of the notebook sidebar (and drawer), for highlighting the one on show.
+public enum SidebarItem: Hashable, Sendable {
+  case newChat
+  case studio
+  case brief
+  case artifacts
+  case notebook(id: String)
+  case allNotebooks
+  case account
 }
 
 /// A request to show the voice conversation. Identifiable so SwiftUI presents each one fresh.

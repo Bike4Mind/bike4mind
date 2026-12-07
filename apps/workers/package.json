@@ -73,7 +73,7 @@
     "@types/yauzl": "^3.4.0",
     "mongodb-memory-server": "^11.3.0",
     "tsx": "^4.23.0",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12",
     "yauzl": "^3.4.0"
   }

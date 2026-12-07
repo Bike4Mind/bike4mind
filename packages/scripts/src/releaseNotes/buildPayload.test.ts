@@ -3,6 +3,7 @@ import type { ReleaseNotesJobPayload } from '@bike4mind/common';
 import type { GitHubRelease } from '../utils/githubApi';
 import {
   buildReleaseNotesPayload,
+  MAX_PAYLOAD_BYTES,
   capPayloadSize,
   enqueueReleaseNotes,
   excerptDescription,
@@ -309,6 +310,39 @@ describe('selectBackfillPairs', () => {
 });
 
 describe('enqueueReleaseNotes', () => {
+  it('rejects an invalid explicit intent before enqueue', async () => {
+    const send = vi.fn();
+    await expect(
+      enqueueReleaseNotes({ send } as never, 'https://queue.example', { ...payloadWith(10, 1), generationId: ' ' })
+    ).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+  });
+  it('assigns a fresh intent once per deliberate enqueue and preserves an explicit intent', async () => {
+    const send = vi.fn(async (_command: unknown) => ({}));
+    const payload = payloadWith(10, 1);
+    await enqueueReleaseNotes({ send } as never, 'https://queue.example', payload);
+    await enqueueReleaseNotes({ send } as never, 'https://queue.example', payload);
+    const bodies = send.mock.calls.map(([command]) =>
+      JSON.parse((command as { input: { MessageBody: string } }).input.MessageBody)
+    );
+    expect(bodies[0].generationId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(bodies[1].generationId).not.toBe(bodies[0].generationId);
+    expect(payload).not.toHaveProperty('generationId');
+    await enqueueReleaseNotes({ send } as never, 'https://queue.example', {
+      ...payload,
+      generationId: 'explicit-intent',
+    });
+    expect(
+      JSON.parse((send.mock.calls[2][0] as { input: { MessageBody: string } }).input.MessageBody).generationId
+    ).toBe('explicit-intent');
+  });
+  it('caps the actual enriched message body before enqueue', async () => {
+    const send = vi.fn(async (_command: unknown) => ({}));
+    await enqueueReleaseNotes({ send } as never, 'https://queue.example', payloadWith(8000, 40));
+    const body = (send.mock.calls[0][0] as { input: { MessageBody: string } }).input.MessageBody;
+    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(MAX_PAYLOAD_BYTES);
+    expect(JSON.parse(body).generationId).toBeTruthy();
+  });
   it('sends the payload as the message body', async () => {
     const send = vi.fn(async (_command: unknown) => ({}));
     const payload = payloadWith(10, 1);

@@ -13,14 +13,19 @@ import {
 import { apiKeyService } from '@bike4mind/services';
 import { builtInAgentModelReferences } from '@bike4mind/services/llm/agents/ServerAgentStore';
 import { DEFAULT_FALLBACK_CHAIN, FALLBACK_PREFERENCES, getSettingsByNames } from '@bike4mind/utils';
-import { allSettingDefinitions, type SettingKey } from '@bike4mind/common';
+import { allSettingDefinitions, APPROVAL_JUDGE_MODEL_AUTO, type SettingKey } from '@bike4mind/common';
 // The audit cron enters here without baseApi, so load the contributed definitions for it too.
 import '../lib/settings/registerContributedSettings';
 
 // voiceSessionTranscriptionModel is deliberately absent: it goes straight to the
 // OpenAI Realtime API (pages/api/ai/voice-sessions), never through the merged
 // model list, so that list cannot judge it and flags the *-transcribe options.
-const MODEL_SETTINGS = ['DefaultAPIModel', 'OrgFeedbackSummaryModel', 'EmailAnalysisModel'] as const;
+const MODEL_SETTINGS = [
+  'DefaultAPIModel',
+  'OrgFeedbackSummaryModel',
+  'EmailAnalysisModel',
+  'ApprovalJudgeModel',
+] as const;
 
 export async function configuredModelReferences(): Promise<Record<string, string>> {
   const entries = await Promise.all(
@@ -28,7 +33,7 @@ export async function configuredModelReferences(): Promise<Record<string, string
   );
   const references: Record<string, string> = {};
   for (const [key, value] of entries) {
-    if (value) references[key] = value;
+    if (value && value !== APPROVAL_JUDGE_MODEL_AUTO) references[key] = value;
   }
   const defaults = await adminSettingsRepository.getSettingsValue('orchestrationDefaults');
   if (!defaults) throw new Error('Orchestration defaults are unavailable for the model reference audit');

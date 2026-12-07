@@ -208,11 +208,15 @@ if (isMonitoredStage) {
       });
     }
 
+    // Two failed hourly runs in a row: one slow provider read that outlasts the poller's retries is
+    // not an outage. okActions posts the Resolved line once a run succeeds again.
     new aws.cloudwatch.MetricAlarm('providerUsagePollErrors', {
       name: `${prefix}-provider-usage-poll-errors`,
-      alarmDescription: 'The hourly provider usage poller failed, so the provider-reported spend alarms are blind',
+      alarmDescription:
+        'The hourly provider usage poller failed on 2 consecutive runs, so the provider-reported spend alarms are blind',
       comparisonOperator: 'GreaterThanOrEqualToThreshold',
-      evaluationPeriods: 1,
+      evaluationPeriods: 2,
+      datapointsToAlarm: 2,
       metricName: 'Errors',
       namespace: 'AWS/Lambda',
       period: 3600,
@@ -221,6 +225,7 @@ if (isMonitoredStage) {
       treatMissingData: 'notBreaching',
       dimensions: { FunctionName: providerUsagePollCron.nodes.function.name },
       alarmActions: [dlqAlarmTopic.arn],
+      okActions: [dlqAlarmTopic.arn],
       tags: { Application: 'LLMSpend', Severity: 'Medium' },
     });
   }

@@ -224,7 +224,7 @@ describe('app tools', () => {
     const { key } = await ask('app_launch', { command: 'pnpm dev' });
     const result = await call('app_launch', { command: 'pnpm dev' }, { approvedKey: key });
     expect(registry.start).toHaveBeenCalledWith(
-      expect.objectContaining({ command: `pnpm dev --remoteDebuggingPort ${PORT}`, sandboxed: false, sessionId: 's1' })
+      expect.objectContaining({ command: `pnpm dev --remoteDebuggingPort ${PORT}`, sandboxed: false, sessionId: 's1', longRunning: true })
     );
     expect(result).toContain('Launched app "bg1"');
     expect(result).toContain('Bike4Mind Dev');

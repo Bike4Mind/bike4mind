@@ -4,8 +4,8 @@
     "ai_settings": "AI Settings",
     "session": "Notebook",
     "session_plural": "Notebooks",
-    "favorite": "Add to Favorites",
-    "unfavorite": "Remove from Favorites",
+    "favorite": "Favorite",
+    "unfavorite": "Unfavorite",
     "favorites": "Favorites",
     "favorites_count_one": "{{count}} Favorite",
     "favorites_count_other": "{{count}} Favorites",
@@ -19,8 +19,8 @@
   "guide": {
     "title": "Guide"
   },
-  "intro": {
-    "title": "Introduction"
+  "about": {
+    "title": "About Us"
   },
   "developers": {
     "title": "Developers",
@@ -61,7 +61,7 @@
       },
       "new": "New Chat",
       "item": {
-        "genTags": "Generate Tags"
+        "genTags": "Generate tags"
       }
     }
   },
@@ -272,7 +272,7 @@
     "card": {
       "actions_menu": "Project actions"
     },
-    "add_to_project": "Add to Project",
+    "add_to_project": "Add to project",
     "modals": {
       "files": {
         "title": "Add Files to Project",
@@ -706,9 +706,14 @@
     "pending": "Pending"
   },
   "notebooks": {
-    "view_info": "View Info",
+    "view_info": "Info",
     "clone": "Clone",
-    "download": "Download",
+    "edit_name": "Edit name",
+    "export": "Export",
+    "export_plain_text": "Plain text (.txt)",
+    "clone_to": "Clone to",
+    "move_to": "Move to",
+    "ai_tools": "AI tools",
     "summarize": "Summarize",
     "delete": "Delete",
     "delete_confirm": "Are you sure you want to permanently delete \"{{ name }}\"? This action cannot be undone.",

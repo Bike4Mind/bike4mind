@@ -4,7 +4,7 @@
 // A sibling of index.ts rather than a new method on it: that route is gated on `datalake:share`,
 // which says nothing about credit budgets.
 
-import { ApiKeyScope, toSafeOrganization } from '@bike4mind/common';
+import { ApiKeyScope, orgViewerOf, toSafeOrganization } from '@bike4mind/common';
 import { organizationService } from '@bike4mind/services';
 import { organizationRepository } from '@bike4mind/database/infra';
 import { userRepository } from '@bike4mind/database/auth';
@@ -40,7 +40,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.ADMIN] }).put(
       details: { memberUserId: userId },
     });
 
-    return res.json(toSafeOrganization(change.organization, { userId: req.user!.id, isAdmin: req.user!.isAdmin }));
+    return res.json(toSafeOrganization(change.organization, orgViewerOf(req.user!)));
   })
 );
 

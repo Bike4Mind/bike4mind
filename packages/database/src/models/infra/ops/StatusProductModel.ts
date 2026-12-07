@@ -49,6 +49,7 @@ const StatusProductSchema = new Schema<StatusProductDoc>(
     sites: { type: [SiteSchema], default: [] },
     egress: { type: EgressSchema },
     ownerIds: { type: [String], default: [] },
+    linkedClientId: { type: String },
     contactEmail: { type: String },
     internalNotes: { type: String },
     publishedAt: { type: Date },

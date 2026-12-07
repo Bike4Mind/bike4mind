@@ -708,7 +708,13 @@ describe('scanShell', () => {
           coverable: true,
           words: 'pnpm --filter @x/y exec vitest run foo',
         },
-        { text: 'git status -s', always: 'git status *', coverable: true, words: 'git -C sub status -s' },
+        {
+          text: 'git status -s',
+          always: 'git status *',
+          coverable: true,
+          words: 'git -C sub status -s',
+          readOnly: true,
+        },
       ]);
     });
 

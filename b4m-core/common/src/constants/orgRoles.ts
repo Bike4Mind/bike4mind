@@ -1,3 +1,5 @@
+import { hasAdminPermission, type AdminIdentity } from '../adminPermissions';
+
 /**
  * Organization ("Team") roles and the permissions each one grants - the single answer to "may this
  * person administer this part of the team?". Server gates (`verifyOrgPermission`,
@@ -20,8 +22,8 @@
 export const ORG_PERMISSIONS = [
   /**
    * Invite and remove members, manage groups, and see the roster's activity.
-   * Direct add via organizations/[id]/members POST or addUser.ts intentionally requires a
-   * platform admin, even for owners and managers; they use accepted invitations instead.
+   * Direct add via organizations/[id]/members POST or addUser.ts intentionally requires a full
+   * admin or an `orgs:manage` delegate, even for owners and managers; they use accepted invitations instead.
    * The internal organizationService.addMember gate remains manageMembers.
    */
   'manageMembers',
@@ -82,8 +84,14 @@ export type OrgRoleSubject = {
   users?: ReadonlyArray<{ userId: string }> | null;
 };
 
-/** The actor slice a permission decision needs - resolved from auth, never from a request body. */
-export type OrgPermissionActor = { id: string; isAdmin?: boolean | null };
+/**
+ * The actor slice a permission decision needs - resolved from auth, never from a request body. The admin
+ * grants are optional: an actor passed without them simply gets no platform roster authority.
+ */
+export type OrgPermissionActor = { id: string } & Pick<
+  AdminIdentity,
+  'isAdmin' | 'adminPermissions' | 'roleAdminPermissions'
+>;
 
 /** The user's role in the org, or null when they are neither its owner nor on its roster. */
 export const organizationMemberRole = (org: OrgRoleSubject, userId: string): OrganizationMemberRole | null => {
@@ -106,6 +114,31 @@ export const orgMemberHasPermission = (org: OrgRoleSubject, userId: string, perm
   return role !== null && orgRoleHasPermission(role, permission);
 };
 
-/** May this actor exercise `permission` on the org? A platform admin holds every permission. */
+/**
+ * Platform roster authority: a full admin, or a delegated admin holding `orgs:manage`. On every org it stands
+ * in for `manageMembers`, and for the owner's say over removing role holders (canRevokeOrgMember). It never
+ * assigns roles, moves content, or confers billing, keys, integrations, audit or the owner's own acts; the
+ * `manageMembers` gates that would otherwise let it ask hasTeamOrgPermission instead.
+ */
+export const isPlatformRosterAdmin = (actor: OrgPermissionActor): boolean => hasAdminPermission(actor, 'orgs:manage');
+
+/**
+ * May this actor exercise `permission` on the org? A platform admin holds every permission; an `orgs:manage`
+ * delegate holds `manageMembers` only (isPlatformRosterAdmin).
+ */
 export const hasOrgPermission = (actor: OrgPermissionActor, org: OrgRoleSubject, permission: OrgPermission): boolean =>
-  actor.isAdmin === true || orgMemberHasPermission(org, actor.id, permission);
+  actor.isAdmin === true ||
+  (permission === 'manageMembers' && isPlatformRosterAdmin(actor)) ||
+  orgMemberHasPermission(org, actor.id, permission);
+
+/**
+ * hasOrgPermission without the `orgs:manage` arm: a full admin or the actor's own team role. For acts a
+ * `manageMembers` holder can do that reach past the roster (assigning roles, transferring a member's
+ * content, sharing projects into groups, domain claims), so a roster delegate cannot use them to give
+ * itself, or another account, more than membership.
+ */
+export const hasTeamOrgPermission = (
+  actor: OrgPermissionActor,
+  org: OrgRoleSubject,
+  permission: OrgPermission
+): boolean => actor.isAdmin === true || orgMemberHasPermission(org, actor.id, permission);

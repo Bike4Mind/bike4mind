@@ -77,6 +77,7 @@ describe('Config eager-read hardening', () => {
     expect(Config.OVERWATCH_PSEUDONYM_SALT).toBeUndefined();
     expect(Config.B4M_ANALYTICS_ENABLED).toBeUndefined();
     expect(Config.OAUTH_RSA_PRIVATE_KEY).toBeUndefined();
+    expect(Config.RELAY_TICKET_SIGNING_KEY).toBeUndefined();
     expect(Config.GITHUB_LAKE_APP_ID).toBeUndefined();
     expect(Config.GITHUB_LAKE_APP_PRIVATE_KEY).toBeUndefined();
     expect(Config.GITHUB_LAKE_APP_CLIENT_SECRET).toBeUndefined();
