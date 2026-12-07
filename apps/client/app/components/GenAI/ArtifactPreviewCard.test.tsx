@@ -7,6 +7,7 @@ import { getThemeConfig } from '@client/app/utils/themes';
 import { CodeBlockActionOutput } from '@client/app/components/common/CodeBlockActions';
 import { registerCodeBlockAction, type CodeBlockActionProps } from '@client/app/utils/codeBlockActions';
 import { setSessionLayout } from '@client/app/hooks/useSessionLayout';
+import { ArtifactViewerAvailableProvider } from '@client/app/components/Session/ArtifactViewerContext';
 import ArtifactPreviewCard from './ArtifactPreviewCard';
 
 vi.mock('@client/app/contexts/SessionsContext', () => ({
@@ -113,5 +114,42 @@ describe('ArtifactPreviewCard actions', () => {
     renderCard({ source: SOURCE });
 
     expect(screen.queryByTestId('code-block-run-btn')).toBeNull();
+  });
+});
+
+describe('ArtifactPreviewCard without a viewer host', () => {
+  afterEach(() => vi.mocked(setSessionLayout).mockClear());
+
+  it('offers the full viewer where the page has one', () => {
+    renderCard({ source: SOURCE });
+
+    fireEvent.click(screen.getByTestId('python-artifact-expand-btn'));
+    expect(setSessionLayout).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides the full-viewer button and ignores card clicks where the page has none', () => {
+    render(
+      <ArtifactViewerAvailableProvider available={false}>
+        <QueryClientProvider client={new QueryClient()}>
+          <CssVarsProvider theme={appTheme}>
+            <ArtifactPreviewCard
+              artifactId="artifact_python_script_1"
+              artifactType="python"
+              mimeType="application/vnd.ant.python"
+              artifactContent={{} as never}
+              contentKey={SOURCE}
+              title="Python Script"
+              chipLabel="Python"
+              testIdPrefix="python"
+              source={SOURCE}
+            />
+          </CssVarsProvider>
+        </QueryClientProvider>
+      </ArtifactViewerAvailableProvider>
+    );
+
+    expect(screen.queryByTestId('python-artifact-expand-btn')).toBeNull();
+    fireEvent.click(screen.getByTestId('python-artifact-card'));
+    expect(setSessionLayout).not.toHaveBeenCalled();
   });
 });
