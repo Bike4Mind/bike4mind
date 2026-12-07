@@ -10,6 +10,7 @@ vi.mock('../billing/isOperationalBillingEnabled', () => ({
 
 import {
   addCadence,
+  firstResearchRunAt,
   nextResearchRunAfter,
   RESEARCH_SCHEDULE_BATCH_MAX,
   RESEARCH_SCHEDULE_LEASE_MS,
@@ -72,6 +73,7 @@ const makeAdapters = (
     createRun: vi.fn(async (input: { configId: string }) => ({ id: `run-of-${input.configId}`, ...input })),
     countActiveByLake: vi.fn(async () => overrides.active ?? 0),
     countStartedSince: vi.fn(async () => 0),
+    findActiveRunTrigger: vi.fn(async () => 'periodic' as const),
   };
   const proposals = { countPendingByLakes: vi.fn(async () => overrides.pending ?? {}) };
   const record = vi.fn(async () => undefined);
@@ -100,6 +102,34 @@ describe('addCadence', () => {
   it('steps a month on the calendar, clamping to the last day of a shorter month', () => {
     expect(addCadence('monthly', new Date('2026-01-31T08:00:00.000Z'))).toEqual(new Date('2026-02-28T08:00:00.000Z'));
     expect(addCadence('monthly', new Date('2026-12-15T08:00:00.000Z'))).toEqual(new Date('2027-01-15T08:00:00.000Z'));
+  });
+});
+
+describe('sub-daily cadences', () => {
+  const HOUR = 60 * 60 * 1000;
+  const cases = [
+    ['hourly', 1],
+    ['every_4_hours', 4],
+    ['every_6_hours', 6],
+    ['every_8_hours', 8],
+  ] as const;
+
+  it.each(cases)('%s steps by its period from the first slot and from the anchor', (cadence, hours) => {
+    expect(addCadence(cadence, DUE_AT)).toEqual(new Date(DUE_AT.getTime() + hours * HOUR));
+    expect(firstResearchRunAt(cadence, NOW)).toEqual(new Date(NOW.getTime() + hours * HOUR));
+    const justAfter = new Date(DUE_AT.getTime() + hours * HOUR + 60_000);
+    expect(nextResearchRunAfter(cadence, DUE_AT, justAfter)).toEqual(new Date(DUE_AT.getTime() + 2 * hours * HOUR));
+  });
+
+  it('claims an hourly config and schedules its next slot an hour after the anchor', async () => {
+    const { adapters, configs } = makeAdapters({ due: [scheduledConfig({ cadence: 'hourly' })] });
+
+    await runDueResearchSchedules(adapters);
+
+    const [, claimed, outcome, nextRunAt] = configs.recordScheduleOutcome.mock.calls[0];
+    expect(claimed).toBe('hourly');
+    expect(outcome).toMatchObject({ outcome: 'started' });
+    expect(nextRunAt).toEqual(new Date(DUE_AT.getTime() + HOUR));
   });
 });
 

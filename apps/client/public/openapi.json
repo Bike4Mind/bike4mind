@@ -21517,6 +21517,10 @@
                   "type": "string",
                   "enum": [
                     "off",
+                    "hourly",
+                    "every_4_hours",
+                    "every_6_hours",
+                    "every_8_hours",
                     "daily",
                     "weekly",
                     "monthly"
@@ -21837,6 +21841,10 @@
                 "type": "string",
                 "enum": [
                   "off",
+                  "hourly",
+                  "every_4_hours",
+                  "every_6_hours",
+                  "every_8_hours",
                   "daily",
                   "weekly",
                   "monthly"
@@ -22142,10 +22150,15 @@
             "type": "string",
             "enum": [
               "off",
+              "hourly",
+              "every_4_hours",
+              "every_6_hours",
+              "every_8_hours",
               "daily",
               "weekly",
               "monthly"
-            ]
+            ],
+            "description": "How often the config runs on its own. Web search configs can run every_6_hours or slower; hourly and every_4_hours need a feed source."
           },
           "review_backlog_limit": {
             "type": "integer",
@@ -22311,6 +22324,10 @@
                 "type": "string",
                 "enum": [
                   "off",
+                  "hourly",
+                  "every_4_hours",
+                  "every_6_hours",
+                  "every_8_hours",
                   "daily",
                   "weekly",
                   "monthly"
@@ -22623,6 +22640,10 @@
                 "type": "string",
                 "enum": [
                   "off",
+                  "hourly",
+                  "every_4_hours",
+                  "every_6_hours",
+                  "every_8_hours",
                   "daily",
                   "weekly",
                   "monthly"
@@ -22926,10 +22947,15 @@
             "type": "string",
             "enum": [
               "off",
+              "hourly",
+              "every_4_hours",
+              "every_6_hours",
+              "every_8_hours",
               "daily",
               "weekly",
               "monthly"
-            ]
+            ],
+            "description": "How often the config runs on its own. Web search configs can run every_6_hours or slower; hourly and every_4_hours need a feed source."
           },
           "review_backlog_limit": {
             "type": "integer",
@@ -23084,6 +23110,10 @@
                 "type": "string",
                 "enum": [
                   "off",
+                  "hourly",
+                  "every_4_hours",
+                  "every_6_hours",
+                  "every_8_hours",
                   "daily",
                   "weekly",
                   "monthly"

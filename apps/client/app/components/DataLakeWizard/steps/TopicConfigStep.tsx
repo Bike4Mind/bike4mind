@@ -13,16 +13,25 @@ import {
   RadioGroup,
   Select,
   Stack,
+  Tooltip,
   Typography,
 } from '@mui/joy';
-import { RESEARCH_PRESET_IDS, RESEARCH_SCHEDULE_CADENCES, submittedTagPrefix, tagPrefixIssue } from '@bike4mind/common';
+import {
+  isCadenceAllowedForSource,
+  RESEARCH_PRESET_IDS,
+  RESEARCH_SCHEDULE_CADENCES,
+  submittedTagPrefix,
+  tagPrefixIssue,
+} from '@bike4mind/common';
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import { useDuplicatePrefixLake } from '@client/app/hooks/data/dataLakes';
 import { useWizardIdentityPreview } from '@client/app/hooks/data/useWizardIdentityPreview';
 import { useWizardLakeSlug } from '@client/app/components/DataLakeWizard/useWizardLakeSlug';
 import {
+  SEARCH_CADENCE_FLOOR_NOTE,
   TOPIC_CADENCE_LABEL,
   TOPIC_DEPTH_LABEL,
+  TOPIC_RESEARCH_SOURCE,
   getLakeTopicTemplate,
   topicSummaryLine,
 } from '@client/app/components/datalake/lakeTopicTemplates';
@@ -97,11 +106,27 @@ export default function TopicConfigStep({ onRetry, onDone }: TopicConfigStepProp
                 onChange={(_e, value) => value && setTopic({ cadence: value })}
                 slotProps={{ button: { 'data-testid': 'topic-cadence-select' } }}
               >
-                {RESEARCH_SCHEDULE_CADENCES.map(cadence => (
-                  <Option key={cadence} value={cadence}>
-                    {TOPIC_CADENCE_LABEL[cadence]}
-                  </Option>
-                ))}
+                {RESEARCH_SCHEDULE_CADENCES.map(cadence => {
+                  const blocked = !isCadenceAllowedForSource(TOPIC_RESEARCH_SOURCE, cadence);
+                  return (
+                    <Option
+                      key={cadence}
+                      value={cadence}
+                      disabled={blocked}
+                      data-testid={`topic-cadence-option-${cadence}`}
+                    >
+                      {blocked ? (
+                        <Tooltip title={SEARCH_CADENCE_FLOOR_NOTE} placement="right">
+                          <Box component="span" sx={{ display: 'block', width: '100%' }}>
+                            {TOPIC_CADENCE_LABEL[cadence]}
+                          </Box>
+                        </Tooltip>
+                      ) : (
+                        TOPIC_CADENCE_LABEL[cadence]
+                      )}
+                    </Option>
+                  );
+                })}
               </Select>
             </FormControl>
             <FormControl sx={{ minWidth: 200 }}>

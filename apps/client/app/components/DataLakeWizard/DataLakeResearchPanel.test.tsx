@@ -2464,6 +2464,84 @@ describe('DataLakeResearchPanel usability copy', () => {
     });
   });
 
+  describe('sub-daily schedules', () => {
+    const FLOOR_NOTE = 'Web search can run every 6 hours at most. Feeds can run hourly.';
+    const openNew = () => {
+      const spies = renderPanel();
+      fireEvent.click(screen.getByTestId('datalake-research-new-btn'));
+      return spies;
+    };
+    const pickCadence = (label: string) => {
+      fireEvent.click(screen.getByTestId('datalake-research-cadence-select'));
+      fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: label }));
+    };
+    const pickSourceOption = (label: string) => {
+      fireEvent.click(screen.getByTestId('datalake-research-source-select'));
+      fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: label }));
+    };
+
+    it('disables the options under 6 hours for a search config, with the floor note on hover', async () => {
+      openNew();
+      fireEvent.click(screen.getByTestId('datalake-research-cadence-select'));
+      expect(screen.getByTestId('datalake-research-cadence-option-hourly').getAttribute('aria-disabled')).toBe('true');
+      expect(screen.getByTestId('datalake-research-cadence-option-every_4_hours').getAttribute('aria-disabled')).toBe(
+        'true'
+      );
+      expect(
+        screen.getByTestId('datalake-research-cadence-option-every_6_hours').getAttribute('aria-disabled')
+      ).not.toBe('true');
+      fireEvent.mouseOver(within(screen.getByTestId('datalake-research-cadence-option-hourly')).getByText('Hourly'));
+      expect(await screen.findByText(FLOOR_NOTE)).toBeTruthy();
+    });
+
+    it('offers hourly for a feed config', () => {
+      openNew();
+      pickSourceOption('Feed');
+      fireEvent.click(screen.getByTestId('datalake-research-cadence-select'));
+      expect(screen.getByTestId('datalake-research-cadence-option-hourly').getAttribute('aria-disabled')).not.toBe(
+        'true'
+      );
+    });
+
+    it('resets an hourly feed schedule to every 6 hours when the source goes back to search', () => {
+      openNew();
+      pickSourceOption('Feed');
+      pickCadence('Hourly');
+      expect(screen.getByTestId('datalake-research-cadence-select').textContent).toBe('Hourly');
+      pickSourceOption('Web search');
+      expect(screen.getByTestId('datalake-research-cadence-select').textContent).toBe('Every 6 hours');
+    });
+
+    it('shows the per-run ceiling and the most a day can cost, per schedule', () => {
+      openNew();
+      pickSourceOption('Feed');
+      fireEvent.change(screen.getByTestId('datalake-research-cost-ceiling-input'), { target: { value: '0.25' } });
+      pickCadence('Hourly');
+      expect(screen.getByTestId('datalake-research-daily-cost').textContent).toBe(
+        'Up to $0.25 a run, up to $6.00 a day for this schedule.'
+      );
+      expect(screen.getByTestId('datalake-research-monthly-cost').textContent).toBe(
+        'Roughly up to $186.00 a month at this schedule.'
+      );
+    });
+
+    it('shows no daily line for a daily schedule', () => {
+      openNew();
+      pickCadence('Daily');
+      expect(screen.queryByTestId('datalake-research-daily-cost')).toBeNull();
+    });
+
+    it('shows the clock time on a sub-daily config card and not on a weekly one', () => {
+      const next = new Date('2026-04-01T14:30:00.000Z');
+      const { unmount } = renderPanel({ configs: [config({ cadence: 'every_4_hours', nextRunAt: next })] });
+      const hourlyLine = screen.getByTestId('datalake-research-schedule').textContent ?? '';
+      expect(hourlyLine).toMatch(/Runs every 4 hours\. Next run: .*\d{1,2}:\d{2}/);
+      unmount();
+      renderPanel({ configs: [config({ cadence: 'weekly', nextRunAt: next })] });
+      expect(screen.getByTestId('datalake-research-schedule').textContent).not.toMatch(/\d{1,2}:\d{2}/);
+    });
+  });
+
   describe('site lists', () => {
     it('lays out the three lists, the auto-add switch, then the unlisted choice', () => {
       renderPanel();

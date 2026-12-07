@@ -112,10 +112,19 @@ export const topicQueryIssue = (query: string): string | undefined => {
 
 export const TOPIC_CADENCE_LABEL: Record<ResearchScheduleCadence, string> = {
   off: 'Only when you run it',
+  hourly: 'Hourly',
+  every_4_hours: 'Every 4 hours',
+  every_6_hours: 'Every 6 hours',
+  every_8_hours: 'Every 8 hours',
   daily: 'Daily',
   weekly: 'Weekly',
   monthly: 'Monthly',
 };
+
+/** The source a topic lake's research config is created with. */
+export const TOPIC_RESEARCH_SOURCE: ResearchSource = 'search';
+
+export const SEARCH_CADENCE_FLOOR_NOTE = 'Web search can run every 6 hours at most. Feeds can run hourly.';
 
 export const TOPIC_DEPTH_LABEL: Record<ResearchPresetId, string> = {
   quick: 'Quick',
