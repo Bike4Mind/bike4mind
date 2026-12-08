@@ -578,6 +578,8 @@ async function markDirectedSession(input: StartAgentExecutionInput, logger: Logg
       return;
     }
     await sessionRepository.update({ id: sessionId, productionCompositionId });
+    // The session was checked as the caller's before this point (session_not_found above).
+    await studioCompositionRepository.setDirectSession(productionCompositionId, userId, sessionId);
   } catch (error) {
     logger.warn('[Start] Could not mark the session as directed', {
       sessionId,

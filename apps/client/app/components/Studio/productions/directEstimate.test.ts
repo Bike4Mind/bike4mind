@@ -42,6 +42,21 @@ describe('estimateDirectCredits', () => {
     expect(estimateDirectCredits({ ...base, steps: off })).toEqual({ credits: 40, partial: false });
   });
 
+  it.each([{ videoModel: undefined }, { musicModel: undefined }, { videoModel: undefined, musicModel: undefined }])(
+    'marks enabled steps partial while their models are unknown: %j',
+    models => {
+      expect(
+        estimateDirectCredits({ ...base, ...models, steps: { voiceover: false, soundEffects: false } })?.partial
+      ).toBe(true);
+    }
+  );
+
+  it('does not invent an estimate when no enabled step can be priced', () => {
+    expect(
+      estimateDirectCredits({ plan, imageCredits: null, steps: { voiceover: false, soundEffects: false } })
+    ).toBeNull();
+  });
+
   it('marks the estimate partial when the image price is unknown', () => {
     expect(estimateDirectCredits({ ...base, imageCredits: null, steps: {} })?.partial).toBe(true);
   });

@@ -103,8 +103,8 @@ type DirectComposition = Pick<StudioCompositionResponse, 'id' | 'brief' | 'brand
   Partial<Pick<StudioCompositionResponse, 'template' | 'timeline' | 'directorSteps'>>;
 
 /**
- * Starts a Direct run: a new notebook launched in agent mode with the director tools, then opens it. Resolves false
- * (after a toast) when it could not start.
+ * Starts a Direct run: a new notebook launched in agent mode with the director tools, then opens the production with
+ * that notebook in its chat panel. Resolves false (after a toast) when it could not start.
  */
 export const useStartDirect = () => {
   const navigate = useNavigate();
@@ -152,9 +152,12 @@ export const useStartDirect = () => {
           productionCompositionId: composition.id,
         };
         setProgrammaticLaunch(dispatch);
-        // Leaving the editor is intentional: it autosaves its local timeline draft, which would overwrite the
-        // agent's writes if it stayed open.
-        await navigate({ to: '/notebooks/$id', params: { id: session.id } });
+        // The editor locks while the run edits the production (useDirectedProductionRun), so it can stay open.
+        await navigate({
+          to: '/studio/productions/$compositionId',
+          params: { compositionId: composition.id },
+          search: { direct: session.id },
+        });
         return true;
       } catch (error) {
         toast.error(error instanceof Error ? error.message : 'Could not start directing. Please try again.');
@@ -199,7 +202,8 @@ export const DirectDialog = ({ composition, open, onClose }: DirectDialogProps) 
         return;
       }
     }
-    if (!(await startDirect(composition, trimmedBrief, product, directorSteps))) setCreating(false);
+    if (await startDirect(composition, trimmedBrief, product, directorSteps)) onClose();
+    else setCreating(false);
   };
 
   return (

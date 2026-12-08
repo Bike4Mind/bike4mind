@@ -162,6 +162,18 @@ describe('StudioCompositionRepository', () => {
     expect(summary).not.toHaveProperty('userId');
   });
 
+  it('records the Direct session only for the owner, without moving updatedAt', async () => {
+    const created = await studioCompositionRepository.createOwned(composition());
+    await studioCompositionRepository.setDirectSession(created.id, OTHER, 'session-other');
+    expect((await studioCompositionRepository.findOwned(created.id, OWNER))?.directSessionId).toBeUndefined();
+
+    await studioCompositionRepository.setDirectSession(created.id, OWNER, 'session-1');
+    const found = await studioCompositionRepository.findOwned(created.id, OWNER);
+    expect(found?.directSessionId).toBe('session-1');
+    expect(found?.updatedAt).toEqual(created.updatedAt);
+    expect(StudioCompositionResponseSchema.parse(found).directSessionId).toBe('session-1');
+  });
+
   it('deletes an owned composition', async () => {
     const created = await studioCompositionRepository.createOwned(composition());
     expect(await studioCompositionRepository.deleteOwned(created.id, OWNER)).toBe(true);

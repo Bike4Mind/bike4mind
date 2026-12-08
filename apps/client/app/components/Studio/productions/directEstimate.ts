@@ -126,8 +126,8 @@ export function estimateDirectCredits({
   const { shots, seconds } = plan;
   const shotSeconds = seconds / shots;
   const parts: (number | null)[] = [imageCredits === null ? null : imageCredits * shots];
-  if (directorStepOn(steps, 'clips') && videoModel) {
-    const clip = clipCredits(videoModel, shotSeconds);
+  if (directorStepOn(steps, 'clips')) {
+    const clip = videoModel ? clipCredits(videoModel, shotSeconds) : null;
     parts.push(clip === null ? null : clip * shots);
   }
   if (directorStepOn(steps, 'voiceover')) {
@@ -139,7 +139,7 @@ export function estimateDirectCredits({
       estimateSoundCreditCost('elevenlabs', { durationSeconds: Math.min(SFX_MAX_SECONDS, shotSeconds) }) * shots
     );
   }
-  if (directorStepOn(steps, 'music') && musicModel) parts.push(musicCredits(musicModel, seconds));
+  if (directorStepOn(steps, 'music')) parts.push(musicModel ? musicCredits(musicModel, seconds) : null);
   const priced = parts.filter((part): part is number => part !== null);
   if (priced.length === 0) return null;
   return { credits: priced.reduce((sum, part) => sum + part, 0), partial: priced.length < parts.length };

@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({ patch: vi.fn(), toastError: vi.fn() }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: vi.fn(), post: vi.fn(), patch: h.patch } }));
 vi.mock('sonner', () => ({ toast: { error: h.toastError } }));
 
-import { FIELD_AUTOSAVE_DELAY_MS, useFieldAutosave } from './useFieldAutosave';
+import { AutosavePausedContext, FIELD_AUTOSAVE_DELAY_MS, useFieldAutosave } from './useFieldAutosave';
 
 const ID = 'c'.repeat(24);
 
@@ -43,10 +43,12 @@ const unavailable = () =>
 
 const echo = async (_url: string, body: { brief: StudioBrief }) => savedResponse(body.brief);
 
-const renderField = () => {
+const renderField = (paused = false) => {
   const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    <QueryClientProvider client={queryClient}>
+      <AutosavePausedContext.Provider value={paused}>{children}</AutosavePausedContext.Provider>
+    </QueryClientProvider>
   );
   return renderHook(() => useFieldAutosave(ID, 'brief', {}), { wrapper });
 };
@@ -122,5 +124,16 @@ describe('useFieldAutosave', () => {
     await elapse(0);
     expect(h.toastError).toHaveBeenCalledTimes(1);
     expect(sentSummaries()).toEqual(['Last']);
+  });
+
+  it('sends nothing while paused, not even on unmount', async () => {
+    h.patch.mockImplementation(echo);
+    const { result, unmount } = renderField(true);
+
+    act(() => result.current.set({ summary: 'Mine' }));
+    await elapse(FIELD_AUTOSAVE_DELAY_MS * 3);
+    unmount();
+    await elapse(0);
+    expect(h.patch).not.toHaveBeenCalled();
   });
 });

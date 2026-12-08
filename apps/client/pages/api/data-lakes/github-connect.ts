@@ -91,6 +91,8 @@ async function findReusablePendingLake(
   try {
     // A bind whose best-effort pending-connector clear failed still matches the finder.
     await resolveConnectableLake(req.user, lake.id);
+    // Marks the placeholder as in use, so the abandoned-placeholder sweep does not archive it mid-OAuth.
+    await dataLakeRepository.touchIfStable(lake.id);
     return lake;
   } catch (error) {
     if (!(error instanceof HTTPError)) throw error;

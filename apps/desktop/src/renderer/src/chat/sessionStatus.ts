@@ -85,8 +85,8 @@ export function applyUnreadReplyEvents(
 }
 
 /**
- * Fold the same pushes into each session's running wake-on-exit background jobs. Orthogonal to the
- * status like the setup step: a 'done' session can still be waiting on them. Every event carries the
+ * Fold the same pushes into each session's running wake-on-exit background jobs. A 'done' session can
+ * still be waiting on them, and while it is an unread reply does not ask for the user. Every event carries the
  * full current value, so an event without `background` clears it. Returns the map it was given when
  * nothing changed.
  */

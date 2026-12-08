@@ -144,6 +144,9 @@ export type StudioCompositionContent = z.infer<typeof StudioCompositionContentSc
 export const StudioCompositionSchema = StudioCompositionContentSchema.extend({
   userId: z.string().min(1),
   organizationId: z.string().optional(),
+  // The latest Direct notebook for this production. Server-set when a directed run starts, only after both the
+  // session and the composition are checked as the caller's (startAgentExecution markDirectedSession).
+  directSessionId: z.string().optional(),
 });
 export type IStudioComposition = z.infer<typeof StudioCompositionSchema>;
 
@@ -153,6 +156,7 @@ export type IStudioComposition = z.infer<typeof StudioCompositionSchema>;
  */
 export const StudioCompositionResponseSchema = StudioCompositionContentSchema.extend({
   id: z.string(),
+  directSessionId: z.string().optional(),
   createdAt: z.coerce.date(),
   updatedAt: z.coerce.date(),
 });

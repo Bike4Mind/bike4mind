@@ -82,6 +82,7 @@ export * from './OrgFeedbackSummaryTypes';
 export * from './ModalTypes';
 export * from './RegistrationInviteType';
 export * from './GrantPackageTypes';
+export * from './PackageInviterAssignmentTypes';
 export * from './CounterTypes';
 export * from './IdentityProviderTypes';
 export * from './LLMTypes';

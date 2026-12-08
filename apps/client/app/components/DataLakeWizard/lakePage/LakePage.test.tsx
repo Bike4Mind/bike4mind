@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import LakePage from './LakePage';
-import type { LakePageTab } from './lakePageSearch';
+import type { LakePageTab, LakeSettingsSheetTab } from './lakePageSearch';
 
 const h = vi.hoisted(() => ({
   get: vi.fn(),
@@ -49,13 +49,16 @@ vi.mock('./LakeSettingsSheet', () => ({
     lake,
     onClose,
     onReviewProposals,
+    initialTab,
   }: {
     lake: { id: string } | null;
     onClose: () => void;
     onReviewProposals?: () => void;
+    initialTab?: string;
   }) =>
     lake ? (
-      <div data-testid="lake-page-settings-sheet">
+      <div data-testid="lake-page-settings-sheet" data-initial-tab={initialTab}>
+        <button data-testid="lake-page-settings-sheet-close-btn" onClick={onClose} />
         {onReviewProposals && (
           <button
             data-testid="lake-page-settings-sheet-review-btn"
@@ -66,7 +69,9 @@ vi.mock('./LakeSettingsSheet', () => ({
           />
         )}
       </div>
-    ) : null,
+    ) : (
+      <div data-testid="lake-page-settings-sheet-closed" />
+    ),
 }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -98,6 +103,7 @@ const proposal = {
 };
 
 let lakeResponse: () => unknown;
+let runsResponse: () => unknown[];
 let feedResponse: (config?: { params?: { before?: string } }) => Promise<unknown>;
 
 const FEED_FILE = {
@@ -119,22 +125,29 @@ const routeGet = (url: string, config?: { params?: { before?: string } }) => {
   if (url === '/api/data-lakes/lake1/proposals/host-counts') return Promise.resolve({ data: { data: {} } });
   if (url === '/api/data-lakes/lake1/research/configs')
     return Promise.resolve({ data: { data: [], pendingProposals: 0 } });
-  if (url === '/api/data-lakes/lake1/research/runs') return Promise.resolve({ data: { data: [] } });
+  if (url === '/api/data-lakes/lake1/research/runs') return Promise.resolve({ data: { data: runsResponse() } });
   return Promise.reject(Object.assign(new Error('not found'), { isAxiosError: true, response: { status: 404 } }));
 };
 
-const renderPage = (tab?: LakePageTab, lakeId = 'lake1') => {
+const renderPage = (tab?: LakePageTab, lakeId = 'lake1', settings?: LakeSettingsSheetTab) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onTabChange = vi.fn();
+  const onSettingsClose = vi.fn();
   const tree = (t?: LakePageTab) => (
     <QueryClientProvider client={client}>
       <CssVarsProvider theme={appTheme}>
-        <LakePage lakeId={lakeId} tab={t} onTabChange={onTabChange} />
+        <LakePage
+          lakeId={lakeId}
+          tab={t}
+          onTabChange={onTabChange}
+          settings={settings}
+          onSettingsClose={onSettingsClose}
+        />
       </CssVarsProvider>
     </QueryClientProvider>
   );
   const view = render(tree(tab));
-  return { onTabChange, setTab: (t: LakePageTab) => view.rerender(tree(t)) };
+  return { onTabChange, onSettingsClose, setTab: (t: LakePageTab) => view.rerender(tree(t)) };
 };
 
 const feedPages = (pages: { items: unknown[]; hasMore: boolean }[]) => (config?: { params?: { before?: string } }) => {
@@ -152,6 +165,7 @@ describe('LakePage', () => {
     h.get.mockImplementation(routeGet);
     lakeResponse = () => ({ ...LAKE, viewer: { ...managerViewer, pendingProposalCount: 1 } });
     feedResponse = feedWith([]);
+    runsResponse = () => [];
   });
   afterEach(() => vi.useRealTimers());
 
@@ -390,6 +404,35 @@ describe('LakePage', () => {
     expect(h.post).not.toHaveBeenCalled();
   });
 
+  it('opens the sheet on the tab named in ?settings= and clears the param on close', async () => {
+    const { onSettingsClose } = renderPage('knows', 'lake1', 'research');
+    const user = userEvent.setup({ delay: null });
+
+    const sheet = await screen.findByTestId('lake-page-settings-sheet');
+    expect(sheet).toHaveAttribute('data-initial-tab', 'research');
+
+    await user.click(screen.getByTestId('lake-page-settings-sheet-close-btn'));
+    expect(onSettingsClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands a reader no lake for the sheet even when ?settings= is set', async () => {
+    lakeResponse = () => ({ ...LAKE, viewer: readerViewer });
+    renderPage('knows', 'lake1', 'research');
+
+    expect(await screen.findByTestId('lake-page-settings-sheet-closed')).toBeInTheDocument();
+    await screen.findByTestId('lake-page-title');
+    expect(screen.queryByTestId('lake-page-settings-sheet')).toBeNull();
+  });
+
+  it('opens the sheet on Settings from the page button when no deep link is set', async () => {
+    renderPage('knows');
+    const user = userEvent.setup({ delay: null });
+
+    await user.click(await screen.findByTestId('lake-page-settings-btn'));
+
+    expect(screen.getByTestId('lake-page-settings-sheet')).toHaveAttribute('data-initial-tab', 'settings');
+  });
+
   it('opens the settings sheet, and its Review proposals closes it and moves to Needs a decision', async () => {
     const { onTabChange } = renderPage('knows');
     const user = userEvent.setup({ delay: null });
@@ -429,5 +472,50 @@ describe('LakePage', () => {
     expect(hiddenRuleDisplays(panelKnows)).toEqual(['none']);
     expect(panelNew).not.toHaveAttribute('hidden');
     expect(getComputedStyle(panelNew).display).toBe('flex');
+  });
+
+  describe('research running banner', () => {
+    const queuedRun = { id: 'run-1', dataLakeId: 'lake1', status: 'queued', createdAt: new Date().toISOString() };
+    const doneRun = { ...queuedRun, status: 'completed' };
+
+    it('shows for a manager on What is new while the newest run is queued', async () => {
+      lakeResponse = () => ({ ...LAKE, viewer: managerViewer });
+      runsResponse = () => [queuedRun];
+      renderPage('new');
+
+      expect(await screen.findByTestId('lake-research-running-banner')).toHaveTextContent(
+        'Research is running. New items show up here when it finishes, usually within a few minutes.'
+      );
+    });
+
+    it('reads the runs on every tab for a manager, but the configs only on Needs a decision', async () => {
+      lakeResponse = () => ({ ...LAKE, viewer: managerViewer });
+      runsResponse = () => [queuedRun];
+      renderPage('knows');
+
+      expect(await screen.findByTestId('lake-research-running-banner')).toBeInTheDocument();
+      expect(calledUrls()).toContain('/api/data-lakes/lake1/research/runs');
+      expect(calledUrls()).not.toContain('/api/data-lakes/lake1/research/configs');
+    });
+
+    it('stays hidden once the newest run has finished', async () => {
+      lakeResponse = () => ({ ...LAKE, viewer: managerViewer });
+      runsResponse = () => [doneRun];
+      renderPage('new');
+
+      await waitFor(() => expect(calledUrls()).toContain('/api/data-lakes/lake1/research/runs'));
+      await screen.findByTestId('lake-page-tab-new');
+      expect(screen.queryByTestId('lake-research-running-banner')).toBeNull();
+    });
+
+    it('is not shown to a reader, who also never reads the runs', async () => {
+      lakeResponse = () => ({ ...LAKE, viewer: readerViewer });
+      runsResponse = () => [queuedRun];
+      renderPage('new');
+
+      await screen.findByTestId('lake-page-tab-new');
+      expect(screen.queryByTestId('lake-research-running-banner')).toBeNull();
+      expect(calledUrls().filter(u => u.includes('/research/'))).toEqual([]);
+    });
   });
 });

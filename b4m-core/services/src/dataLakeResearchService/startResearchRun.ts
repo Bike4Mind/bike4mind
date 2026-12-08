@@ -8,6 +8,7 @@ import {
   type IOrganizationRepository,
   type ISpendFreezeRepository,
   type IUserRepository,
+  type ResearchRunTrigger,
   type ResearchScheduleSkipReason,
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/utils';
@@ -77,7 +78,10 @@ export function isResearchRunCreditRefusal(error: unknown): boolean {
 export interface StartResearchRunAdapters extends LakeConfigAuditAdapters {
   db: LakeConfigAuditAdapters['db'] & {
     dataLakeResearchConfigs: Pick<IDataLakeResearchConfigRepository, 'findByIdInLake' | 'recordRunStarted'>;
-    dataLakeResearchRuns: Pick<IDataLakeResearchRunRepository, 'createRun' | 'countActiveByLake' | 'countStartedSince'>;
+    dataLakeResearchRuns: Pick<
+      IDataLakeResearchRunRepository,
+      'createRun' | 'countActiveByLake' | 'countStartedSince' | 'findActiveRunTrigger'
+    >;
     // REQUIRED - see the matching note on ResearchConfigAdapters.
     lakeConfigChangeEvents: NonNullable<LakeConfigAuditAdapters['db']['lakeConfigChangeEvents']>;
     // REQUIRED, not optional: the balance pre-flight cannot run without them, and a caller that
@@ -93,17 +97,22 @@ export interface StartResearchRunAdapters extends LakeConfigAuditAdapters {
 }
 
 /**
- * How many runs one lake may start per day. A spend rail rather than an abuse control - the manage
- * gate already decides who may start one at all - so it is generous, and it is per LAKE rather than
- * per user because the money a run spends is charged against the lake's owner, not its starter.
+ * How many manual runs, and separately how many scheduled runs, one lake may start per day. A spend
+ * rail rather than an abuse control - the manage gate already decides who may start one at all - so
+ * it is generous, and it is per LAKE rather than per user because the money a run spends is charged against the lake's owner, not its starter.
  */
 export const RESEARCH_RUNS_PER_LAKE_PER_DAY = 25;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+const MANUAL_TRIGGERS: readonly ResearchRunTrigger[] = ['on_demand'];
+const SCHEDULED_TRIGGERS: readonly ResearchRunTrigger[] = ['periodic', 'scheduled'];
+
+export const SCHEDULED_RUN_IN_PROGRESS_MESSAGE = 'A scheduled run is in progress. Run now again when it finishes.';
+
 /**
  * Refuse to start a run the lake owner cannot pay for. The per-run ceiling bounds ONE run; this is
- * what bounds them across runs, and it is the rail the 25-runs-a-day cap deliberately does not
+ * what bounds them across runs, and it is the rail the per-lake daily caps deliberately do not
  * substitute for ($125/day per lake at the $5 ceiling).
  *
  * The ceiling, not the expected spend, is what has to be covered: a run may legitimately spend its
@@ -187,16 +196,29 @@ export async function startResearchRun(
   // primitive, and `claimForExecution` is where correctness actually lives.
   const active = await db.dataLakeResearchRuns.countActiveByLake(dataLakeId);
   if (active > 0) {
-    throw researchRunRefused('A research run is already in progress for this data lake', 'run_in_progress');
+    const activeTrigger =
+      starter.trigger === 'on_demand' ? await db.dataLakeResearchRuns.findActiveRunTrigger(dataLakeId) : null;
+    throw researchRunRefused(
+      activeTrigger && activeTrigger !== 'on_demand'
+        ? SCHEDULED_RUN_IN_PROGRESS_MESSAGE
+        : 'A research run is already in progress for this data lake',
+      'run_in_progress'
+    );
   }
 
+  // Manual and scheduled runs are counted apart so a busy schedule never uses up Run now's budget.
   const startedAt = now();
-  const started = await db.dataLakeResearchRuns.countStartedSince(dataLakeId, new Date(startedAt.getTime() - DAY_MS));
+  const scheduled = starter.trigger !== 'on_demand';
+  const started = await db.dataLakeResearchRuns.countStartedSince(
+    dataLakeId,
+    new Date(startedAt.getTime() - DAY_MS),
+    scheduled ? SCHEDULED_TRIGGERS : MANUAL_TRIGGERS
+  );
   if (started >= RESEARCH_RUNS_PER_LAKE_PER_DAY) {
     // "in the last 24 hours", not "today": the window is rolling (see DAY_MS), so a manager
     // refused at 10am because of a 3pm burst yesterday can act on the former and not the latter.
     throw researchRunRefused(
-      `This data lake has already started ${RESEARCH_RUNS_PER_LAKE_PER_DAY} research runs in the last 24 hours`,
+      `This data lake has already started ${RESEARCH_RUNS_PER_LAKE_PER_DAY} ${scheduled ? 'scheduled' : 'manual'} research runs in the last 24 hours`,
       'daily_cap'
     );
   }

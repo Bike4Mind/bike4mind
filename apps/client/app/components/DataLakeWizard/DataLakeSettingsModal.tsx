@@ -89,6 +89,8 @@ export function DataLakeSettingsModal({
     lakeId: lake?.id ?? null,
     canManage: !!lake?.canManage,
     lakeIsDraft: lake?.status === 'draft',
+    lakeName: lake?.name,
+    lakeDescription: lake?.description,
     research,
     onReviewProposals: showProposalsTab ? () => setTab('proposals') : undefined,
   });

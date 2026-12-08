@@ -854,6 +854,8 @@ const Register: React.FC = () => {
                       <Typography sx={{ color: 'text.tertiary', fontSize: '14px' }}>
                         {t('auth.haveAccount')}{' '}
                         <Link
+                          component="button"
+                          type="button"
                           className="register-login-link"
                           data-testid="register-login-btn"
                           color="primary"
@@ -941,8 +943,11 @@ const Register: React.FC = () => {
 
               <Box sx={{ display: 'flex', justifyContent: 'center', mt: '20px', gap: 2 }}>
                 <Link
+                  component="button"
+                  type="button"
                   className="resend-code-link"
                   data-testid="register-resend-btn"
+                  aria-disabled={resendBlockedSeconds > 0}
                   color="primary"
                   onClick={handleResendCode}
                   sx={{
@@ -968,7 +973,10 @@ const Register: React.FC = () => {
 
               <Box sx={{ display: 'flex', justifyContent: 'center', mt: '12px' }}>
                 <Link
+                  component="button"
+                  type="button"
                   className="back-to-form-link"
+                  data-testid="register-back-btn"
                   onClick={() => {
                     setCurrentStep('form');
                     setOtcCode('');
