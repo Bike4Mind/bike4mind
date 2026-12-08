@@ -88,6 +88,14 @@ final class ObligationHandoffModelTests: XCTestCase {
     XCTAssertEqual(call?.text, "Invoice 42")
   }
 
+  func testALoadedPayeeIsKeptOnOneLine() async throws {
+    let multiLine = Obligation(id: "ob-1", fileID: "file-1", payee: "Acme \nCorp")
+    let api = FakeObligationAPI(handOff: [.success(multiLine)], update: .success(multiLine))
+    let model = try model(api)
+    await model.start()
+    XCTAssertEqual(model.payee, "Acme Corp")
+  }
+
   func testLongOcrTextIsCutToTheServerLimit() async throws {
     let api = FakeObligationAPI(handOff: [.success(extracted)], update: .success(extracted))
     let long = String(repeating: "a", count: ObligationHandoffModel.handOffTextLimit - 1) + "\u{1F600}tail"
@@ -143,6 +151,24 @@ final class ObligationHandoffModelTests: XCTestCase {
     XCTAssertTrue(midway.submitted)
   }
 
+  func testReturnOverASelectionKeepsThePayeeAndSubmits() {
+    let partial = ObligationHandoffModel.singleLinePayee(old: "City Water", new: "City \n")
+    XCTAssertEqual(partial.text, "City Water")
+    XCTAssertTrue(partial.submitted)
+    let all = ObligationHandoffModel.singleLinePayee(old: "City Water", new: "\n")
+    XCTAssertEqual(all.text, "City Water")
+    XCTAssertTrue(all.submitted)
+  }
+
+  func testPastedLinesInThePayeeAreNotAReturn() {
+    let overSelection = ObligationHandoffModel.singleLinePayee(old: "City Water", new: "Acme\nCorp")
+    XCTAssertEqual(overSelection.text, "Acme Corp")
+    XCTAssertFalse(overSelection.submitted)
+    let twoLines = ObligationHandoffModel.singleLinePayee(old: "City", new: "City\nWater\n")
+    XCTAssertEqual(twoLines.text, "City Water")
+    XCTAssertFalse(twoLines.submitted)
+  }
+
   func testPastedLinesInThePayeeJoinWithSpaces() {
     let pasted = ObligationHandoffModel.singleLinePayee(old: "", new: "City\nWater\n\nDept\n")
     XCTAssertEqual(pasted.text, "City Water Dept")
@@ -150,6 +176,9 @@ final class ObligationHandoffModelTests: XCTestCase {
     let crlf = ObligationHandoffModel.singleLinePayee(old: "", new: "City\r\nWater")
     XCTAssertEqual(crlf.text, "City Water")
     XCTAssertFalse(crlf.submitted)
+    let padded = ObligationHandoffModel.singleLinePayee(old: "City", new: "City \n Water")
+    XCTAssertEqual(padded.text, "City Water")
+    XCTAssertFalse(padded.submitted)
   }
 
   func testPayeeWithoutNewlinesPassesThrough() {

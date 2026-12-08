@@ -133,7 +133,7 @@ public final class ObligationHandoffModel {
       currency = amount.currency
       amountText = amount.value.formatted(.number.locale(locale).grouping(.never))
     }
-    payee = extracted.payee ?? ""
+    payee = Self.singleLinePayee(old: "", new: extracted.payee ?? "").text
     dueDate = extracted.dueDate.flatMap(date(fromDay:))
     destinationLakeID = extracted.destination?.lakeID
     if let destination = extracted.destination, !lakes.contains(where: { $0.id == destination.lakeID }) {
@@ -158,12 +158,24 @@ public final class ObligationHandoffModel {
   }
 
   /// Keeps the payee on one line for a field that wraps (`axis: .vertical`), where Return types a newline.
-  /// A single newline added to the old text is a Return press: it is dropped and reported as `submitted`.
-  /// Any other newlines, such as a pasted address, become single spaces.
+  /// A Return press is undone, any selection it replaced included, and reported as `submitted`.
+  /// Any other newlines, such as a pasted address, become single spaces with the blanks around them dropped.
   public static func singleLinePayee(old: String, new: String) -> (text: String, submitted: Bool) {
     guard new.contains(where: \.isNewline) else { return (new, false) }
-    if new.count == old.count + 1, new.filter({ !$0.isNewline }) == old { return (old, true) }
-    return (new.split(whereSeparator: \.isNewline).joined(separator: " "), false)
+    if isReturnPress(old: old, new: new) { return (old, true) }
+    let lines = new.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+    return (lines.filter { !$0.isEmpty }.joined(separator: " "), false)
+  }
+
+  /// Return replaces the selection (or the empty cursor) with one newline: `new` is then a prefix of `old`,
+  /// the newline, and a suffix of `old` that does not overlap the prefix.
+  private static func isReturnPress(old: String, new: String) -> Bool {
+    guard !old.contains(where: \.isNewline), new.filter(\.isNewline).count == 1,
+      let newline = new.firstIndex(where: \.isNewline)
+    else { return false }
+    let before = new[..<newline]
+    let after = new[new.index(after: newline)...]
+    return before.count + after.count <= old.count && old.hasPrefix(before) && old.hasSuffix(after)
   }
 
   static func parseAmount(_ raw: String, locale: Locale) -> Result<Decimal?, AmountProblem> {
