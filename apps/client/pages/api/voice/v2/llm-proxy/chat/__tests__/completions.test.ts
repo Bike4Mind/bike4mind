@@ -28,6 +28,7 @@ const {
   mockSseChunk,
   mockMarkStopped,
   mockDeleteSessionMessage,
+  mockCurrentTurnUserMessage,
   processState,
 } = vi.hoisted(() => ({
   mockVerifyVoiceSessionToken: vi.fn(),
@@ -43,6 +44,7 @@ const {
   mockSseChunk: vi.fn(),
   mockMarkStopped: vi.fn(),
   mockDeleteSessionMessage: vi.fn(),
+  mockCurrentTurnUserMessage: vi.fn(),
   processState: {
     terminalError: undefined as Error | undefined,
     options: undefined as unknown,
@@ -140,7 +142,7 @@ vi.mock('@bike4mind/services/llm', () => ({
 
 vi.mock('@bike4mind/voice', () => ({
   buildClientToolPassthrough: () => ({}),
-  currentTurnUserMessage: () => 'hello there',
+  currentTurnUserMessage: (...args: unknown[]) => mockCurrentTurnUserMessage(...args),
   diffAccumulated: (sent: string, visible: string) => visible.slice(sent.length),
   extractSystemPrompt: () => '',
   scheduleInitialBuffer: (emit: (phrase: string) => void) => {
@@ -198,6 +200,7 @@ function primeSuccessfulTurn() {
     authOrigin: 'session',
     voiceHoldStartedAt: recentHold(),
   });
+  mockCurrentTurnUserMessage.mockReturnValue('hello there');
   mockFindDuplicateQuests.mockResolvedValue([]);
   mockMarkStopped.mockResolvedValue(undefined);
   mockDeleteSessionMessage.mockResolvedValue(undefined);
@@ -751,6 +754,44 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - voice activity', () =>
     await handler(makeReq() as never, { ...makeRes(), status } as never);
 
     expect402(status);
+    expect(mockFindDuplicateQuests).not.toHaveBeenCalled();
+    expect(mockUserFindById).not.toHaveBeenCalled();
+  });
+
+  it('reads nothing for a silent turn, which only keeps the hold alive', async () => {
+    mockCurrentTurnUserMessage.mockReturnValue(null);
+
+    await handler(makeReq() as never, makeRes() as never);
+
+    expect(mockRecordVoiceActivity).toHaveBeenCalled();
+    expect(mockWriteStaticCompletion).toHaveBeenCalled();
+    expect(mockFindDuplicateQuests).not.toHaveBeenCalled();
+    expect(mockUserFindById).not.toHaveBeenCalled();
+  });
+
+  it('reads the recent turns and the user while the hold write is still in flight', async () => {
+    let openHold!: (open: boolean) => void;
+    mockRecordVoiceActivity.mockReturnValue(new Promise<boolean>(resolve => (openHold = resolve)));
+
+    const turn = handler(makeReq() as never, makeRes() as never);
+    await vi.waitFor(() => expect(mockRecordVoiceActivity).toHaveBeenCalled());
+
+    expect(mockFindDuplicateQuests).toHaveBeenCalled();
+    expect(mockUserFindById).toHaveBeenCalledWith('user-1');
+    openHold(true);
+    await turn;
+    expect(mockProcess).toHaveBeenCalled();
+  });
+
+  it('refuses a closed hold even when the reads it overlapped failed', async () => {
+    mockRecordVoiceActivity.mockResolvedValue(false);
+    mockFindDuplicateQuests.mockRejectedValue(new Error('db blip'));
+    mockUserFindById.mockRejectedValue(new Error('db blip'));
+    const status = vi.fn(() => ({ json: vi.fn() }));
+
+    await handler(makeReq() as never, { ...makeRes(), status } as never);
+
+    expect402(status);
   });
 });
 
@@ -895,5 +936,62 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - turn timings', () => {
       req.logger.info.mock.calls.find(call => call[1] === '[voice-v2/llm-proxy] turn timings')?.[0].timings;
     expect(timingsOf(sent)).toHaveProperty('fillerSent');
     expect(timingsOf(closed)).not.toHaveProperty('fillerSent');
+  });
+});
+
+describe('POST /api/voice/v2/llm-proxy/chat/completions - per-call lookups', () => {
+  beforeEach(primeSuccessfulTurn);
+
+  type Reuse = (name: string, load: () => Promise<unknown>) => Promise<unknown>;
+  const turnWithToken = async (token: string): Promise<Reuse> => {
+    const req = makeReq();
+    req.body.elevenlabs_extra_body.b4m_session = token;
+    await handler(req as never, makeRes() as never);
+    return (processState.options as { reuseLookup: Reuse }).reuseLookup;
+  };
+
+  it('reads a per-user lookup once for the turns of one call', async () => {
+    const load = vi.fn().mockResolvedValue({ openai: 'key' });
+
+    const firstTurn = await turnWithToken('call-token-a');
+    await firstTurn('llmApiKeys', load);
+    const secondTurn = await turnWithToken('call-token-a');
+    await secondTurn('llmApiKeys', load);
+
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('never shares a lookup between two calls', async () => {
+    const load = vi.fn().mockResolvedValue({ openai: 'key' });
+
+    const oneCall = await turnWithToken('call-token-b');
+    await oneCall('llmApiKeys', load);
+    const otherCall = await turnWithToken('call-token-c');
+    await otherCall('llmApiKeys', load);
+
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('logs which lookups each turn read fresh', async () => {
+    mockProcess.mockImplementation(async () => {
+      const { reuseLookup } = processState.options as { reuseLookup: Reuse };
+      await reuseLookup('llmApiKeys', async () => ({ openai: 'key' }));
+    });
+    const turn = async () => {
+      const req = makeReq();
+      req.body.elevenlabs_extra_body.b4m_session = 'call-token-e';
+      await handler(req as never, makeRes() as never);
+      return req.logger.info.mock.calls.find(call => call[1] === '[voice-v2/llm-proxy] turn timings')?.[0];
+    };
+
+    expect(await turn()).toMatchObject({ lookupsLoaded: ['llmApiKeys'] });
+    expect(await turn()).toMatchObject({ lookupsLoaded: [] });
+  });
+
+  it('gives invoke the same cache as process, so the key table is read once per turn', async () => {
+    const reuse = await turnWithToken('call-token-d');
+
+    expect(reuse).toEqual(expect.any(Function));
+    expect((mockInvokeOptions.mock.calls[0][0] as { reuseLookup: Reuse }).reuseLookup).toBe(reuse);
   });
 });

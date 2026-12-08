@@ -43,6 +43,7 @@ import { verifyVoiceSessionToken, type VoiceSessionContext } from '@server/voice
 import { voiceSessionTokenExpiresAtMs } from '@bike4mind/server-utils/voice/voiceSessionLimits';
 import { createTurnTimer, spokenUserTurns, type TurnStage } from '@server/voice/turnTimings';
 import { supersededTurnIds } from '@server/voice/supersededTurns';
+import { callLookups, type ReuseLookup } from '@server/voice/callLookups';
 
 // Built-in tools enabled for voice turns. Curated to ones that execute INLINE
 // (no SQS/Lambda dispatch): web search, knowledge-base RAG, datetime,
@@ -93,6 +94,27 @@ type DuplicateTurn = 'in-flight' | 'video-started';
  * ask for another clip.
  */
 type RecentQuests = Awaited<ReturnType<typeof questRepository.findAllBySessionIdAndGreaterThanOrEqualToTimestamp>>;
+
+interface TurnReads {
+  recent: Promise<RecentQuests>;
+  storedUser: Promise<Awaited<ReturnType<typeof userRepository.findById>>>;
+}
+
+function startTurnReads(sessionCtx: VoiceSessionContext): TurnReads {
+  const reads: TurnReads = {
+    recent: Promise.resolve(
+      questRepository.findAllBySessionIdAndGreaterThanOrEqualToTimestamp(
+        sessionCtx.sessionId,
+        new Date(Date.now() - DUPLICATE_LOOKBACK_MS)
+      )
+    ),
+    storedUser: Promise.resolve(userRepository.findById(sessionCtx.userId)),
+  };
+  // A turn refused on its hold never awaits them.
+  reads.recent.catch(() => {});
+  reads.storedUser.catch(() => {});
+  return reads;
+}
 
 function findDuplicateTurn(recent: RecentQuests, message: string): DuplicateTurn | null {
   const sameTurn = recent.filter(q => q.prompt === message);
@@ -145,9 +167,11 @@ async function runFullPipeline(
   // ElevenLabs system tools (end_call, ...) the model may call; passed through to
   // the pipeline so it offers them to the model and we can echo the calls back.
   clientTools: Record<string, ToolDefinition>,
-  onStage: (stage: TurnStage) => void
+  onStage: (stage: TurnStage) => void,
+  reuseLookup: ReuseLookup,
+  storedUserRead: TurnReads['storedUser']
 ): Promise<string> {
-  const storedUser = await userRepository.findById(sessionCtx.userId);
+  const storedUser = await storedUserRead;
   if (!storedUser) throw new Error(`Voice v2: user not found for id ${sessionCtx.userId}`);
   onStage('userLoaded');
   const user = sessionCtx.adminRoleWithheld ? withholdAdminRole(storedUser) : storedUser;
@@ -177,6 +201,7 @@ async function runFullPipeline(
     // Forward streamed reply updates to the SSE writer in the handler.
     onReplyStream,
     onLlmMilestone: onStage,
+    reuseLookup,
     // No-op: we run process() inline in this request handler, so we deliberately
     // do NOT dispatch out-of-process (to the ChatCompletion service). invoke() requires
     // a callback (it throws if missing) but we want zero out-of-process work - the
@@ -346,9 +371,12 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   // them would otherwise serve turns the reserve does not cover.
   const holdStartedAt = sessionCtx.voiceHoldStartedAt ? new Date(sessionCtx.voiceHoldStartedAt) : null;
   const now = new Date();
+  const holdInWindow = holdStartedAt !== null && now.getTime() <= voiceSessionTokenExpiresAtMs(holdStartedAt);
+  const message = currentTurnUserMessage(body.messages);
+  // Read-only and independent of the hold, so they overlap its write; a closed hold discards them.
+  const reads = holdInWindow && message ? startTurnReads(sessionCtx) : undefined;
   const holdOpen =
-    holdStartedAt !== null &&
-    now.getTime() <= voiceSessionTokenExpiresAtMs(holdStartedAt) &&
+    holdInWindow &&
     (await sessionRepository.recordVoiceActivity(sessionCtx.sessionId, now, holdStartedAt).catch((err: unknown) => {
       logger.warn({ err }, '[voice-v2/llm-proxy] failed to record voice activity');
       return false;
@@ -369,8 +397,7 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   // Early bail: no fresh user input this turn (silence / "..." marker). Speak a
   // static re-engagement line so the agent checks the user is still there -
   // no ChatCompletionProcess run, no quest created.
-  const message = currentTurnUserMessage(body.messages);
-  if (!message) {
+  if (!message || !reads) {
     writeStaticCompletion(res, model, '');
     return;
   }
@@ -379,10 +406,7 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   // Close the stream with no spoken content; the original turn's stream speaks.
   // If that turn already started a video job the original stream may be gone, so
   // say so instead of staying silent - and never start a second billed job.
-  const recent = await questRepository.findAllBySessionIdAndGreaterThanOrEqualToTimestamp(
-    sessionCtx.sessionId,
-    new Date(Date.now() - DUPLICATE_LOOKBACK_MS)
-  );
+  const recent = await reads.recent;
   const duplicate = findDuplicateTurn(recent, message);
   timer.mark('dedupChecked');
   if (duplicate) {
@@ -445,6 +469,7 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
   // doesn't keep running tools / burning tokens with no consumer. The pipeline's
   // cancellation watcher aborts the underlying request when the quest goes 'stopped'.
   let questId: string | null = null;
+  const lookupsLoaded: string[] = [];
   let settled = false;
   let outcome: 'ok' | 'aborted' | 'error' = 'ok';
   res.on('close', () => {
@@ -468,7 +493,10 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
         questId = id;
       },
       clientTools,
-      timer.mark
+      timer.mark,
+      // Keyed by the token: one per call, and it carries every claim these lookups depend on.
+      callLookups.forCall(rawToken, name => lookupsLoaded.push(name)),
+      reads.storedUser
     );
     if (!res.writableEnded) {
       // Call ElevenLabs system tools (e.g end_call)
@@ -568,6 +596,8 @@ export async function handleVoiceLlmProxyTurn({ body: rawBody, res, logger, requ
         semaphoreWaitMs: usage?.semaphoreWaitMs,
         retries: usage?.retries,
         toolCalls: usage?.toolCalls,
+        // Per-call cache misses on this task; the turns of a call spread over the service's tasks.
+        lookupsLoaded,
         timings: timer.timings(),
       },
       '[voice-v2/llm-proxy] turn timings'
